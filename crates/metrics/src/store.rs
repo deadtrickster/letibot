@@ -93,6 +93,41 @@ CREATE TEMP VIEW IF NOT EXISTS feedback AS
          attrs->>'note' AS note, attrs->>'tags' AS tags, attrs->>'item_id' AS item_id,
          attrs->>'head' AS head, attrs->>'identity' AS identity, attrs->>'at_state' AS at_state
   FROM event WHERE kind = 'operator.feedback';
+CREATE TEMP VIEW IF NOT EXISTS compaction AS
+  SELECT id, ts_ms, dur_ms, session_id, turn_id, name AS door, outcome,
+         n1 AS before_tokens, n2 AS after_tokens, attrs->>'before_ledger' AS before_ledger,
+         attrs->>'after_ledger' AS after_ledger, attrs->>'unit' AS unit,
+         attrs->>'sent_before' AS sent_before, attrs->>'sent_after' AS sent_after,
+         attrs->>'system' AS system_tokens, attrs->>'tools' AS tools_tokens,
+         attrs->>'template' AS template_tokens, attrs->>'summary' AS summary_tokens,
+         attrs->>'tail' AS tail_tokens, attrs->>'late' AS late_tokens
+  FROM event WHERE kind = 'compaction';
+CREATE TEMP VIEW IF NOT EXISTS window_full_ttft AS
+  SELECT id, ts_ms, dur_ms, session_id, turn_id, round, name AS door, outcome,
+         n1 AS ttft_ms, n2 AS fold_ms, n3 AS round_ttft_ms,
+         attrs->>'provider' AS provider, attrs->>'model' AS model, attrs->>'how' AS how,
+         attrs->>'rounds' AS hit_rounds, attrs->>'folds_ok' AS folds_ok,
+         attrs->>'folds_failed' AS folds_failed, attrs->>'resident' AS resident,
+         attrs->>'window' AS window, attrs->>'unit' AS unit,
+         attrs->>'first_token' AS first_token
+  FROM event WHERE kind = 'window_full.ttft';
+CREATE TEMP VIEW IF NOT EXISTS chunk_summary AS
+  SELECT id, ts_ms, dur_ms, session_id, name AS door, outcome,
+         n1 AS prompt_tokens, n2 AS generated_tokens, n3 AS chunk_tokens,
+         attrs->>'chunk' AS chunk, attrs->>'realized_per_mille' AS realized_per_mille,
+         attrs->>'reused_tokens' AS reused_tokens, attrs->>'predicted_ms' AS predicted_ms,
+         attrs->>'preemptions' AS preemptions, attrs->>'fidelity' AS fidelity,
+         attrs->>'forward_misses' AS forward_misses, attrs->>'status_misses' AS status_misses
+  FROM event WHERE kind = 'chunk_summary';
+CREATE TEMP VIEW IF NOT EXISTS swap AS
+  SELECT id, ts_ms, session_id, name AS door, outcome AS kind,
+         n1 AS resident_before, n2 AS resident_after, n3 AS delta_tokens,
+         attrs->>'ttft_ms' AS ttft_ms, attrs->>'predicted_ttft_ms' AS predicted_ttft_ms,
+         attrs->>'realized_per_mille' AS realized_per_mille,
+         attrs->>'reused_tokens' AS reused_tokens, attrs->>'rounds' AS rounds,
+         attrs->>'rereads' AS rereads, attrs->>'repeat_calls' AS repeat_calls,
+         attrs->>'chunks' AS chunks
+  FROM event WHERE kind = 'swap';
 ";
 
 /// `[metrics]`, resolved - what the daemon read from `providers.toml`.
@@ -1655,5 +1690,154 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM turn_end", [], |r| r.get(0))
             .unwrap();
         assert_eq!(n, 0);
+    }
+
+    /// The four views this seat adds name every slot the row carries: a reader joins on the slot
+    /// names, so a renamed column is a query that silently reads NULL.
+    #[test]
+    fn the_new_views_name_their_slots() {
+        let p = temp("new-views");
+        let mut w = writer(&p);
+        let batch = vec![
+            Event::new(kind::COMPACTION)
+                .at(1_700_000_000_000)
+                .session("s-v")
+                .turn("t-v", None)
+                .dur(40)
+                .name("pre-wall")
+                .outcome("ok")
+                .n1(900)
+                .n2(400)
+                .attr("before_ledger", 900)
+                .attr("after_ledger", 400)
+                .attr("unit", "tokens")
+                .attr("sent_before", 100)
+                .attr("sent_after", 50)
+                .attr("system", 10)
+                .attr("tools", 5)
+                .attr("template", 3)
+                .attr("summary", 12)
+                .attr("tail", 15)
+                .attr("late", 5),
+            Event::new(kind::WINDOW_FULL_TTFT)
+                .at(1_700_000_000_000)
+                .session("s-v")
+                .turn("t-v", Some(2))
+                .dur(250)
+                .name("glm/glm-5.3")
+                .outcome("answered")
+                .n1(250)
+                .n2(40)
+                .n3(30)
+                .attr("provider", "glm")
+                .attr("model", "glm-5.3")
+                .attr("how", "pre-turn")
+                .attr("rounds", 0)
+                .attr("folds_ok", 1)
+                .attr("folds_failed", 0)
+                .attr("resident", 900)
+                .attr("window", 1024)
+                .attr("unit", "glm tokens"),
+            Event::new(kind::CHUNK_SUMMARY)
+                .at(1_700_000_000_000)
+                .session("s-v")
+                .dur(12)
+                .name("glm/glm-5.3")
+                .outcome("ok")
+                .n1(30)
+                .n2(10)
+                .n3(40)
+                .attr("chunk", 2)
+                .attr("realized_per_mille", 250)
+                .attr("reused_tokens", 5)
+                .attr("predicted_ms", 9)
+                .attr("preemptions", 1)
+                .attr(
+                    "fidelity",
+                    serde_json::json!({"files": 90, "commands": 80, "decisions": 100}),
+                )
+                .attr("forward_misses", 3)
+                .attr("status_misses", 2),
+            Event::new(kind::SWAP)
+                .at(1_700_000_000_000)
+                .session("s-v")
+                .name("glm/glm-5.3")
+                .outcome("warm")
+                .n1(100)
+                .n2(60)
+                .n3(40)
+                .attr("ttft_ms", 900)
+                .attr("predicted_ttft_ms", 700)
+                .attr("realized_per_mille", 600)
+                .attr("reused_tokens", 300)
+                .attr("rounds", 4)
+                .attr("rereads", 1)
+                .attr("repeat_calls", 2)
+                .attr("chunks", 3),
+        ];
+        w.write_batch(&batch).unwrap();
+        let c = Connection::open(&p).unwrap();
+        c.execute_batch(VIEWS).unwrap();
+        let one = |sql: &str| -> String {
+            let mut st = c.prepare(sql).unwrap();
+            let n = st.column_count();
+            st.query_row([], |r| {
+                let mut out = Vec::new();
+                for i in 0..n {
+                    let v: rusqlite::types::Value = r.get(i)?;
+                    out.push(format!("{v:?}"));
+                }
+                Ok(out.join("|"))
+            })
+            .unwrap()
+        };
+        assert_eq!(
+            one(
+                "SELECT door, outcome, before_tokens, after_tokens, sent_before, sent_after, \
+                 system_tokens, tools_tokens, template_tokens, summary_tokens, tail_tokens, \
+                 late_tokens FROM compaction"
+            ),
+            "Text(\"pre-wall\")|Text(\"ok\")|Integer(900)|Integer(400)|Integer(100)|\
+             Integer(50)|Integer(10)|Integer(5)|Integer(3)|Integer(12)|Integer(15)|Integer(5)"
+        );
+        assert_eq!(
+            one(
+                "SELECT door, outcome, ttft_ms, fold_ms, round_ttft_ms, provider, model, how, \
+                 hit_rounds, folds_ok, folds_failed, resident, window, unit, first_token \
+                 FROM window_full_ttft"
+            ),
+            "Text(\"glm/glm-5.3\")|Text(\"answered\")|Integer(250)|Integer(40)|Integer(30)|\
+             Text(\"glm\")|Text(\"glm-5.3\")|Text(\"pre-turn\")|Integer(0)|Integer(1)|\
+             Integer(0)|Integer(900)|Integer(1024)|Text(\"glm tokens\")|Null"
+        );
+        let chunk = one(
+            "SELECT door, outcome, prompt_tokens, generated_tokens, chunk_tokens, chunk, \
+             realized_per_mille, reused_tokens, predicted_ms, preemptions, fidelity, \
+             forward_misses, status_misses FROM chunk_summary",
+        );
+        assert!(
+            chunk.starts_with(
+                "Text(\"glm/glm-5.3\")|Text(\"ok\")|Integer(30)|Integer(10)|Integer(40)|\
+                 Integer(2)|Integer(250)|Integer(5)|Integer(9)|Integer(1)|Text("
+            ),
+            "the chunk summary slots: {chunk}"
+        );
+        for level in ["files\\\":90", "commands\\\":80", "decisions\\\":100"] {
+            assert!(chunk.contains(level), "{level} in {chunk}");
+        }
+        assert!(
+            chunk.ends_with("|Integer(3)|Integer(2)"),
+            "the two miss counters: {chunk}"
+        );
+        assert_eq!(
+            one(
+                "SELECT door, kind, resident_before, resident_after, delta_tokens, ttft_ms, \
+                 predicted_ttft_ms, realized_per_mille, reused_tokens, rounds, rereads, \
+                 repeat_calls, chunks FROM swap"
+            ),
+            "Text(\"glm/glm-5.3\")|Text(\"warm\")|Integer(100)|Integer(60)|Integer(40)|\
+             Integer(900)|Integer(700)|Integer(600)|Integer(300)|Integer(4)|\
+             Integer(1)|Integer(2)|Integer(3)"
+        );
     }
 }

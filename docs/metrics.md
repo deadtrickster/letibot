@@ -84,8 +84,9 @@ CREATE TABLE daily (                                           -- rollups, kept 
 list - and the writer projects it onto the row. Readers get **one temporary view per kind** naming the slots
 (`VIEWS`, same file), made by the reader rather than migrated, so a new kind is never an `ALTER`:
 
-The views are `turn_start`, `turn_end`, `round_event`, `tool_call`, `delivery`, `wake`, `worker_cmd` and
-`feedback`; a kind without one is queried from `event`. Why not a table per kind: many kinds times mixed builds
+The views are `turn_start`, `turn_end`, `round_event`, `tool_call`, `delivery`, `wake`, `worker_cmd`,
+`feedback`, `compaction`, `window_full_ttft`, `chunk_summary` and `swap`; a kind without one is queried
+from `event`. Why not a table per kind: many kinds times mixed builds
 times migrations is the store's problem again. Why not pure JSON: `SUM(n1)` over a month must not parse JSON.
 
 ### 2.3 Kinds - the vocabulary
@@ -106,7 +107,10 @@ not in `n1/n2/n3` is in `attrs`.
 | `wake` | first cause: `queue`, `monitor`, `result`, `due`, `held`, `none` | `ran`, `empty` | notices gathered | causes, each count |
 | `nag` | `plan-check` | `sent` | - | row, row_status, operator_row |
 | `nag.followup` | `plan-check` | `touched`, `untouched` | - | row, status_before, status_after |
-| `compaction` | `pre-wall`, `refused-door`, `operator` | `ok`, `failed` | before / after, shown unit | before_ledger, after_ledger, unit |
+| `compaction` | `pre-wall`, `refused-door`, `operator` | `ok`, `failed` | before / after, shown unit | before_ledger, after_ledger, unit, sent_before, sent_after, system, tools, template, summary, tail, late |
+| `window_full.ttft` | the door: `provider/model` (own server: its model) | `answered`, `unanswered` | ms from the wall to the first token (or the turn's end) / ms folding / the answering round's own time to first token | provider, model, how, rounds, folds_ok, folds_failed, resident, window, unit, first_token |
+| `chunk_summary` | the door | `ok`, `failed` | prompt / generated / chunk tokens | chunk, realized_per_mille, reused_tokens, predicted_ms, preemptions, fidelity, forward_misses, status_misses |
+| `swap` | the door | `warm`, `cold`, `fold-fallback` | resident before / after / delta | ttft_ms, predicted_ttft_ms, realized_per_mille, reused_tokens, rounds, rereads, repeat_calls, chunks |
 | `model.retry` | the endpoint | `answered`, `gave_up` | failed attempts | turn |
 | `wall` | - | `stopped` | resident / window / rounds | unit, ledger_resident, ledger_window, continues |
 | `wall` | - | `helped`, `escalated`, `stuck`, `released` | before / measured / window | fold, next, unit |
@@ -126,6 +130,16 @@ not in `n1/n2/n3` is in `attrs`.
 
 `turn.start` is written with the turn's end and stamped with the moment the turn **began**, so a turn's two
 rows are one write and the start row still says when.
+
+**Window-full TTFT** is the time a session is blocked at its context wall: from the moment the wall is hit
+(`how` = `pre-turn`, `mid-turn`, `round-stop`, `refused` or `cold-wake`) to the first token of the round
+that answers it (`answered`), or to the turn's end when no token came (`unanswered`). `ts_ms` is the hit's
+own wall clock, `n1` (`dur_ms`) the wait, `n2` the ms spent folding between the two and `n3` the answering
+round's own time to first token, so a long wait is split between the fold and the door. When the round
+reported no `first_byte_ms` but generated tokens, `n3` is its wall time - an upper bound - and
+`attrs.first_token = "round-end"` says so. The compaction row's `sent_before`/`sent_after` and its six
+parts (`system`, `tools`, `template`, `summary`, `tail`, `late`) are all ledger tokens as the next request
+sends them; the six sum to `sent_after` exactly.
 
 ### 2.4 Retention
 
@@ -300,6 +314,7 @@ rest are direct emits.
 | worker queue wait | `worker_cmd` with a `Clock` | `Daemon::run`, `sessions.rs` |
 | slow idle passes | `worker_pass` | the idle arm: sweep, room, todo-check, queue-census, park, review |
 | compaction and wall | `compaction`, `operator_compaction`, `wall`, `wall_change` | `Harness::meter_compaction`, `Sessions::compact`, the turn tail, `harness/wall.rs` |
+| window-full TTFT | `window_full_ttft` | `harness/turns.rs` (the answering round), `instruments::turn_ends` (the turn that ended without one) |
 | retry ladders | `TurnMeter::retry` via `Harness::settle_outage` | `harness/turns.rs`; the count is also on `turn.end`'s `retries`, because a recovered retry leaves no row |
 | nags | `TurnMeter::nag` via `Harness::meter_nag` | `harness/nags.rs`; the follow-up by `turn_ends` |
 | context claims | `context_claim` | `harness/turns.rs` |

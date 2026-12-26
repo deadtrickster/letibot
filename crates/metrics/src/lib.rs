@@ -42,8 +42,20 @@ pub mod kind {
     /// Whether the turn after a nag touched the row it named - a second, small row, keyed by
     /// the nag's turn, because the answer is only known a turn later.
     pub const NAG_FOLLOWUP: &str = "nag.followup";
-    /// A compaction. n = before / after (shown unit); `attrs` carry the ledger unit.
+    /// A compaction. n = before / after (shown unit); `attrs` carry the ledger unit, the two sent
+    /// lengths, and the six parts of the prompt that sum to `sent_after`.
     pub const COMPACTION: &str = "compaction";
+    /// The wait from a session's context wall to the token that answered it: `name` = the door,
+    /// `outcome` = `answered` / `unanswered`; n1 = ms from the wall to the first token (or the
+    /// turn's end), n2 = ms folding, n3 = the answering round's own time to first token.
+    pub const WINDOW_FULL_TTFT: &str = "window_full.ttft";
+    /// One summarised chunk of a rolling fold. Reserved for L1 and written by tests only now:
+    /// `name` = the door; `outcome` = `ok` / `failed`; n = prompt / generated / chunk tokens.
+    pub const CHUNK_SUMMARY: &str = "chunk_summary";
+    /// A cache-preserving swap of the resident history. Reserved for L1 and written by tests only
+    /// now: `name` = the door; `outcome` = `warm` / `cold` / `fold-fallback`; n = resident before /
+    /// after / delta tokens.
+    pub const SWAP: &str = "swap";
     /// One model endpoint's outage, once its ladder is over: `name` = the host, `outcome` =
     /// `answered` / `gave_up` / `moved` - the last is the session going to another door while this
     /// one was still being retried, which is not this host's failure to answer - n1 = the failed
@@ -210,6 +222,152 @@ impl Event {
     /// [`emit`] this event. The spelling every site uses, so a site is one line.
     pub fn emit(self) {
         emit(self);
+    }
+}
+
+/// The two shapes rolling compaction reserves for L1. No daemon site calls them yet: they are
+/// written by tests only, so the row each one lands as is pinned before the fold that emits it.
+pub mod rolling {
+    use crate::{Event, Value, kind};
+
+    /// Part of a whole in per-mille, or 0 when the whole is nothing.
+    fn per_mille(part: u64, whole: u64) -> u64 {
+        part.saturating_mul(1000).checked_div(whole).unwrap_or(0)
+    }
+
+    /// Per-cent per level - files, commands, decisions - of what a chunk's summary kept.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub struct Fidelity {
+        pub files: u32,
+        pub commands: u32,
+        pub decisions: u32,
+    }
+
+    impl Fidelity {
+        fn value(&self) -> Value {
+            let pairs = [
+                ("files", self.files),
+                ("commands", self.commands),
+                ("decisions", self.decisions),
+            ];
+            Value::Object(
+                pairs
+                    .into_iter()
+                    .map(|(k, n)| (k.to_string(), n.into()))
+                    .collect(),
+            )
+        }
+    }
+
+    /// One chunk of a rolling fold, summed and re-read: what it was asked, what it generated, what
+    /// the prediction was and what of the chunk's own facts survived the summary.
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct ChunkSummary {
+        pub session: String,
+        /// The 0-based chunk's index within the fold.
+        pub chunk: u32,
+        /// The door that wrote the summary.
+        pub door: String,
+        pub prompt_tokens: u64,
+        pub generated_tokens: u64,
+        /// The chunk's own size, the denominator of `realized_per_mille`.
+        pub chunk_tokens: u64,
+        pub reused_tokens: u64,
+        pub wall_ms: u64,
+        pub predicted_ms: u64,
+        pub preemptions: u32,
+        pub fidelity: Fidelity,
+        pub forward_misses: u32,
+        pub status_misses: u32,
+        pub ok: bool,
+    }
+
+    impl ChunkSummary {
+        /// The row: `chunk_summary`, `name` = door, `outcome` = `ok` / `failed`, n = prompt /
+        /// generated / chunk tokens.
+        pub fn event(&self) -> Event {
+            Event::new(kind::CHUNK_SUMMARY)
+                .session(&self.session)
+                .dur(self.wall_ms)
+                .name(self.door.as_str())
+                .outcome(if self.ok { "ok" } else { "failed" })
+                .n1(self.prompt_tokens)
+                .n2(self.generated_tokens)
+                .n3(self.chunk_tokens)
+                .attr("chunk", self.chunk)
+                .attr(
+                    "realized_per_mille",
+                    per_mille(self.generated_tokens, self.chunk_tokens),
+                )
+                .attr("reused_tokens", self.reused_tokens)
+                .attr("predicted_ms", self.predicted_ms)
+                .attr("preemptions", self.preemptions)
+                .attr("fidelity", self.fidelity.value())
+                .attr("forward_misses", self.forward_misses)
+                .attr("status_misses", self.status_misses)
+        }
+    }
+
+    /// Which swap the row records: a warm door, a cold door, or the fold it fell back to.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum SwapKind {
+        Warm,
+        Cold,
+        FoldFallback,
+    }
+
+    impl SwapKind {
+        /// The word the row's `outcome` carries.
+        pub fn word(&self) -> &'static str {
+            match self {
+                SwapKind::Warm => "warm",
+                SwapKind::Cold => "cold",
+                SwapKind::FoldFallback => "fold-fallback",
+            }
+        }
+    }
+
+    /// A cache-preserving swap of the resident history: what it held before and after, how long the
+    /// next first token took against what was predicted, and what it had to re-read or repeat.
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct Swap {
+        pub session: String,
+        pub kind: SwapKind,
+        pub door: String,
+        pub resident_before: u64,
+        pub resident_after: u64,
+        pub delta_tokens: u64,
+        pub ttft_ms: Option<u64>,
+        pub predicted_ttft_ms: Option<u64>,
+        pub reused_tokens: Option<u64>,
+        pub rounds: u32,
+        pub rereads: u32,
+        pub repeat_calls: u32,
+        pub chunks: u32,
+    }
+
+    impl Swap {
+        /// The row: `swap`, `name` = door, `outcome` = kind, n = resident before / after / delta.
+        pub fn event(&self) -> Event {
+            Event::new(kind::SWAP)
+                .session(&self.session)
+                .name(self.door.as_str())
+                .outcome(self.kind.word())
+                .n1(self.resident_before)
+                .n2(self.resident_after)
+                .n3(self.delta_tokens)
+                .attr_opt("ttft_ms", self.ttft_ms)
+                .attr_opt("predicted_ttft_ms", self.predicted_ttft_ms)
+                .attr(
+                    "realized_per_mille",
+                    per_mille(self.resident_after, self.resident_before),
+                )
+                .attr_opt("reused_tokens", self.reused_tokens)
+                .attr("rounds", self.rounds)
+                .attr("rereads", self.rereads)
+                .attr("repeat_calls", self.repeat_calls)
+                .attr("chunks", self.chunks)
+        }
     }
 }
 
@@ -418,5 +576,147 @@ mod tests {
         let e = Event::new(kind::ROUND).session("").turn("", Some(0));
         assert_eq!(e.session_id, None);
         assert_eq!(e.turn_id, None);
+    }
+
+    /// The `chunk_summary` shape L1 reserves: every field lands in the slot the view names, the
+    /// realized tokens are per-mille of the chunk, and the fidelity is one object per level.
+    #[test]
+    fn a_chunk_summary_row_pins_every_field() {
+        let row = rolling::ChunkSummary {
+            session: "s-chunk".into(),
+            chunk: 2,
+            door: "glm/glm-5.3".into(),
+            prompt_tokens: 30_000,
+            generated_tokens: 1_500,
+            chunk_tokens: 40_000,
+            reused_tokens: 25_000,
+            wall_ms: 4_200,
+            predicted_ms: 3_900,
+            preemptions: 1,
+            fidelity: rolling::Fidelity {
+                files: 92,
+                commands: 85,
+                decisions: 100,
+            },
+            forward_misses: 3,
+            status_misses: 1,
+            ok: true,
+        }
+        .event();
+        assert_eq!(row.kind, kind::CHUNK_SUMMARY);
+        assert_eq!(row.name.as_deref(), Some("glm/glm-5.3"));
+        assert_eq!(row.outcome.as_deref(), Some("ok"));
+        assert_eq!(row.dur_ms, Some(4_200));
+        assert_eq!(row.session_id.as_deref(), Some("s-chunk"));
+        assert_eq!(row.n, [Some(30_000), Some(1_500), Some(40_000)]);
+        assert_eq!(row.get("chunk"), Some(&Value::from(2u64)));
+        assert_eq!(row.get("realized_per_mille"), Some(&Value::from(37u64)));
+        assert_eq!(row.get("reused_tokens"), Some(&Value::from(25_000u64)));
+        assert_eq!(row.get("predicted_ms"), Some(&Value::from(3_900u64)));
+        assert_eq!(row.get("preemptions"), Some(&Value::from(1u64)));
+        assert_eq!(
+            row.get("fidelity"),
+            Some(&serde_json::json!({
+                "files": 92,
+                "commands": 85,
+                "decisions": 100,
+            }))
+        );
+        assert_eq!(row.get("forward_misses"), Some(&Value::from(3u64)));
+        assert_eq!(row.get("status_misses"), Some(&Value::from(1u64)));
+
+        let failed = rolling::ChunkSummary {
+            session: "s-chunk".into(),
+            chunk: 0,
+            door: "glm/glm-5.3".into(),
+            prompt_tokens: 0,
+            generated_tokens: 0,
+            chunk_tokens: 0,
+            reused_tokens: 0,
+            wall_ms: 0,
+            predicted_ms: 0,
+            preemptions: 0,
+            fidelity: rolling::Fidelity::default(),
+            forward_misses: 0,
+            status_misses: 0,
+            ok: false,
+        }
+        .event();
+        assert_eq!(failed.outcome.as_deref(), Some("failed"));
+        assert_eq!(
+            failed.get("realized_per_mille"),
+            Some(&Value::from(0u64)),
+            "a chunk of nothing divides by nothing"
+        );
+    }
+
+    /// The `swap` shape L1 reserves: the three resident counts in `n`, the outcome is the kind's
+    /// word, and the optional facts are absent rather than invented when there are none.
+    #[test]
+    fn a_swap_row_pins_every_field() {
+        let row = rolling::Swap {
+            session: "s-swap".into(),
+            kind: rolling::SwapKind::FoldFallback,
+            door: "deepseek/deepseek-flash".into(),
+            resident_before: 120_000,
+            resident_after: 40_000,
+            delta_tokens: 80_000,
+            ttft_ms: Some(900),
+            predicted_ttft_ms: Some(700),
+            reused_tokens: Some(300),
+            rounds: 4,
+            rereads: 1,
+            repeat_calls: 2,
+            chunks: 3,
+        }
+        .event();
+        assert_eq!(row.kind, kind::SWAP);
+        assert_eq!(row.name.as_deref(), Some("deepseek/deepseek-flash"));
+        assert_eq!(row.outcome.as_deref(), Some("fold-fallback"));
+        assert_eq!(row.session_id.as_deref(), Some("s-swap"));
+        assert_eq!(
+            row.n,
+            [Some(120_000), Some(40_000), Some(80_000)],
+            "before, after, delta"
+        );
+        assert_eq!(row.get("ttft_ms"), Some(&Value::from(900u64)));
+        assert_eq!(row.get("predicted_ttft_ms"), Some(&Value::from(700u64)));
+        assert_eq!(row.get("realized_per_mille"), Some(&Value::from(333u64)));
+        assert_eq!(row.get("reused_tokens"), Some(&Value::from(300u64)));
+        assert_eq!(row.get("rounds"), Some(&Value::from(4u64)));
+        assert_eq!(row.get("rereads"), Some(&Value::from(1u64)));
+        assert_eq!(row.get("repeat_calls"), Some(&Value::from(2u64)));
+        assert_eq!(row.get("chunks"), Some(&Value::from(3u64)));
+
+        let words: Vec<&str> = [
+            rolling::SwapKind::Warm,
+            rolling::SwapKind::Cold,
+            rolling::SwapKind::FoldFallback,
+        ]
+        .iter()
+        .map(|k| k.word())
+        .collect();
+        assert_eq!(words, ["warm", "cold", "fold-fallback"]);
+        let bare = rolling::Swap {
+            session: "s-swap".into(),
+            kind: rolling::SwapKind::Warm,
+            door: "glm/glm-5.3".into(),
+            resident_before: 0,
+            resident_after: 0,
+            delta_tokens: 0,
+            ttft_ms: None,
+            predicted_ttft_ms: None,
+            reused_tokens: None,
+            rounds: 0,
+            rereads: 0,
+            repeat_calls: 0,
+            chunks: 0,
+        }
+        .event();
+        assert_eq!(bare.outcome.as_deref(), Some("warm"));
+        assert_eq!(bare.get("ttft_ms"), None, "an absent fact is absent");
+        assert_eq!(bare.get("predicted_ttft_ms"), None);
+        assert_eq!(bare.get("reused_tokens"), None);
+        assert_eq!(bare.get("realized_per_mille"), Some(&Value::from(0u64)));
     }
 }
