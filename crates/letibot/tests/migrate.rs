@@ -10,6 +10,7 @@ use letibot_sessionlog::activity::{Activity, Waiting};
 use letibot_sessionlog::registry::{Registry, SessionWiring};
 use letibot_sessionlog::server::serve_registry_rooted;
 use letibot_sessionlog::testing::FOREIGN_TREE;
+use letibot_tokencore::apparatus;
 use letibot_tokencore::store::{SessionRecord, StablePrefixRecord, Store};
 use letibot_transcript::TranscriptItem;
 
@@ -1124,10 +1125,9 @@ fn a_default_src_is_above_the_binary() -> bool {
 /// folder's own `.letibotignore` names - are what did NOT arrive.
 #[test]
 fn a_plain_folder_moves_with_rsync_and_lands_where_the_host_path_says() {
-    if !have_rsync() {
-        eprintln!("skipping: this box has no rsync to copy with");
+    let Some(_) = apparatus::present("rsync, to copy a plain folder with", have_rsync()) else {
         return;
-    }
+    };
     let f = Fixture::plain("folder-rsync");
     let dest = f.remotes.join("lab2x1").join("planner-loop");
     let out = f.migrate(&[
@@ -1365,7 +1365,9 @@ fn no_src_is_asked_when_the_host_already_runs_this_build() {
         .map(|(_, c)| c.to_string())
         .filter(|c| c.len() >= 7 && c.chars().all(|ch| ch.is_ascii_hexdigit()))
     else {
-        eprintln!("skipping: this binary's build stamp names no commit ({stamp})");
+        apparatus::absent(&format!(
+            "a build stamp that names a commit (this one: {stamp})"
+        ));
         return;
     };
     let f = Fixture::new("no-src");
@@ -1397,10 +1399,12 @@ fn no_src_is_asked_when_the_host_already_runs_this_build() {
     // The same box, a host that does NOT run this build: now the tree is needed, and the refusal
     // says that instead of pretending it could compile from nothing. Skipped when this binary has a
     // checkout above it, because then `--src` has a default and no refusal is owed.
-    if a_default_src_is_above_the_binary() {
-        eprintln!("skipping the half that needs no tree above the binary: one is above it");
+    let Some(_) = apparatus::present(
+        "a test binary with no source tree above it",
+        !a_default_src_is_above_the_binary(),
+    ) else {
         return;
-    }
+    };
     let g = Fixture::new("no-src-build");
     let out = g.migrate_without_src(&[SESSION, "--to", "lab2x1"]);
     let text = said(&out);
