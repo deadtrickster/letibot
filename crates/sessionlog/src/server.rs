@@ -2785,6 +2785,8 @@ pub fn serve_conn_on(
                             option_id,
                             pattern,
                             note,
+                            // The hub decides it from the head that sent it.
+                            bounded: false,
                         },
                     },
                 );

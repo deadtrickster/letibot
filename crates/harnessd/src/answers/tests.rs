@@ -91,6 +91,7 @@ fn a_head_answers_a_decision_the_daemons_stdin_could_not() {
                             option_id: "allow_once".into(),
                             pattern: None,
                             note: None,
+                            bounded: false,
                         },
                     },
                 );
@@ -166,6 +167,7 @@ fn a_seats_answer_and_a_persons_take_the_same_door_and_differ_only_in_who() {
                                 option_id: "grant_read".into(),
                                 pattern: None,
                                 note: None,
+                                bounded: false,
                             },
                         },
                     );
@@ -270,6 +272,7 @@ fn a_head_answers_the_memory_card_above_the_ceiling() {
                             option_id: "grant_memory_session".into(),
                             pattern: None,
                             note: None,
+                            bounded: false,
                         },
                     },
                 );
@@ -768,6 +771,7 @@ fn a_card_raised_with_no_head_waits_for_one_and_runs_when_it_answers() {
                     option_id: "allow_once".into(),
                     pattern: None,
                     note: None,
+                    bounded: false,
                 },
             },
         );
@@ -945,6 +949,7 @@ fn a_subagents_ask_lands_on_the_roots_card_and_the_answer_comes_back() {
                             option_id: "allow_once".into(),
                             pattern: None,
                             note: None,
+                            bounded: false,
                         },
                     },
                 );
@@ -1232,7 +1237,8 @@ fn an_answer_with_nothing_waiting_settles_nothing() {
         &Reply::Permission {
             option_id: "allow_once".into(),
             pattern: None,
-            note: None
+            note: None,
+            bounded: false,
         }
     ));
 }
@@ -1313,7 +1319,8 @@ fn an_answer_that_lands_before_the_wait_begins_is_still_the_answer() {
         &Reply::Permission {
             option_id: "allow_once".into(),
             pattern: None,
-            note: None
+            note: None,
+            bounded: false,
         },
     ));
     // And now the wait begins. It must find the answer, not overwrite it. No clock: nobody
@@ -1349,6 +1356,7 @@ fn a_late_answer_is_refused_as_expired_with_the_decision_the_model_got() {
         option_id: "allow_once".into(),
         pattern: None,
         note: None,
+        bounded: false,
     };
     assert!(
         !answers.answer("adj-1", "alice", &late),
@@ -1687,6 +1695,7 @@ fn a_card_reaches_a_head_attached_to_another_session_of_the_daemon() {
                             option_id: "allow_once".into(),
                             pattern: None,
                             note: None,
+                            bounded: false,
                         },
                     },
                 );
@@ -1763,6 +1772,7 @@ fn a_card_waiting_with_no_head_reaches_one_that_attaches_to_a_sibling_later() {
                     option_id: "allow_once".into(),
                     pattern: None,
                     note: None,
+                    bounded: false,
                 },
             },
         );
@@ -1834,6 +1844,7 @@ fn an_answer_on_one_head_takes_the_card_off_every_head() {
                             option_id: "allow_once".into(),
                             pattern: None,
                             note: None,
+                            bounded: false,
                         },
                     },
                 );
@@ -1921,6 +1932,7 @@ fn an_escalated_answer_on_one_head_takes_the_card_off_every_head() {
                             option_id: "allow_once".into(),
                             pattern: None,
                             note: None,
+                            bounded: false,
                         },
                     },
                 );
@@ -2002,6 +2014,7 @@ fn a_late_answer_to_an_already_answered_ask_is_refused() {
         option_id: "allow_once".into(),
         pattern: None,
         note: None,
+        bounded: false,
     };
     assert!(answers.answer("adj-late-1", "alice", &first));
 
@@ -2011,6 +2024,7 @@ fn a_late_answer_to_an_already_answered_ask_is_refused() {
         option_id: "allow_always".into(),
         pattern: None,
         note: None,
+        bounded: false,
     };
     assert!(
         !answers.answer("adj-late-1", "bob", &second),

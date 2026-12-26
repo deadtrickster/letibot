@@ -122,6 +122,36 @@ pub fn evaluate(permission: &str, pattern: &str, rulesets: &[&Ruleset]) -> Rule 
         .unwrap_or_else(|| Rule::new(permission, "*", Action::Ask))
 }
 
+/// Whether every input `narrow` matches is also matched by `wide`. Conservative: a `false` may
+/// be a pattern that is in fact narrower, never the reverse. A typed always-allow rule must pass
+/// this against the rule derived from the call, so an answer cannot widen what it was shown.
+pub fn pattern_within(narrow: &str, wide: &str) -> bool {
+    let n: Vec<char> = narrow.replace('\\', "/").chars().collect();
+    let w: Vec<char> = wide.replace('\\', "/").chars().collect();
+    // A trailing ` *` also matches the text without the space (see `compile`), so that shorter
+    // form must be covered too.
+    let without_tail = n.ends_with(&[' ', '*']).then(|| n[..n.len() - 2].to_vec());
+    covered(&n, &w) && without_tail.is_none_or(|t| covered(&t, &w))
+}
+
+/// `narrow`'s language inside `wide`'s, read token by token: a `*` in `wide` takes any run of
+/// `narrow`, a `?` one literal or `?`, a literal only itself. A `*` in `narrow` needs a `*`.
+fn covered(n: &[char], w: &[char]) -> bool {
+    // can[i][j]: n[i..] is covered by w[j..].
+    let mut can = vec![vec![false; w.len() + 1]; n.len() + 1];
+    can[n.len()][w.len()] = true;
+    for i in (0..=n.len()).rev() {
+        for j in (0..w.len()).rev() {
+            can[i][j] = match w[j] {
+                '*' => can[i][j + 1] || (i < n.len() && can[i + 1][j]),
+                '?' => i < n.len() && n[i] != '*' && can[i + 1][j + 1],
+                c => i < n.len() && n[i] == c && can[i + 1][j + 1],
+            };
+        }
+    }
+    can[0][0]
+}
+
 /// A `permission` config as JSON: an action string or a nested `{ pattern: action }` object, with `"*"`
 /// as the default key. Key order is preserved, because last-match precedence depends on it.
 pub fn config_to_ruleset(
@@ -995,6 +1025,23 @@ mod tests {
 
     fn json(s: &str) -> serde_json::Map<String, serde_json::Value> {
         serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(s).unwrap()
+    }
+
+    #[test]
+    fn pattern_within_refuses_a_wider_glob() {
+        assert!(pattern_within("cargo test", "cargo test"));
+        assert!(pattern_within("cargo test --lib", "cargo *"));
+        assert!(pattern_within("anything at all", "*"));
+        assert!(pattern_within("src/a.rs", "src/?.rs"));
+        assert!(pattern_within("src\\a.rs", "src/a.rs"));
+        assert!(!pattern_within("*", "cargo test"));
+        assert!(!pattern_within("cargo *", "cargo test"));
+        assert!(!pattern_within("cargo tes?", "cargo test"));
+        assert!(!pattern_within("src/?.rs", "src/a.rs"));
+        assert!(!pattern_within("rm -rf", "rm"));
+        // `cargo *` also admits `cargo`, which `cargo x*` does not.
+        assert!(!pattern_within("cargo *", "cargo x*"));
+        assert!(pattern_within("cargo *", "cargo*"));
     }
 
     #[test]

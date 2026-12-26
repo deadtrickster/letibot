@@ -525,6 +525,11 @@ pub const FEATURE_QUEUE_PROMPT: &str = "queue_prompt_v1";
 /// opens. A daemon that did not echo it has no such frame.
 pub const FEATURE_USAGE_POLL: &str = "usage_poll_v1";
 
+/// A `Caps.features` string a chat head declares when the person it relays holds an owner's
+/// token. A chat head's always-allow glob without it may narrow the rule derived from the call and
+/// never widen it. It is a claim the daemon reads, never one it echoes.
+pub const FEATURE_OWNER_TOKEN: &str = "owner_token_v1";
+
 /// The features this build's daemon understands, and therefore the only ones it echoes. A feature
 /// is a name two builds agree on, which is why the list is here and not read from a head.
 pub const DAEMON_FEATURES: [&str; 2] = [FEATURE_QUEUE_PROMPT, FEATURE_USAGE_POLL];

@@ -61,7 +61,7 @@ pub struct Answers {
     /// `(req_id, glob)` for the last answer that carried one, so
     /// [`HeadAdjudicator::last_pattern`] can pick it up after `ask` returns. Keyed by request
     /// so a pattern can only be applied to the call it was typed against.
-    pattern: Mutex<Option<(String, String)>>,
+    pattern: Mutex<Option<(String, String, bool)>>,
 }
 
 impl Default for Answers {
@@ -83,11 +83,13 @@ impl Answers {
     /// The glob that came with the answer to `req_id`, taken so it cannot be read twice. `None`
     /// for any other request: a pattern typed against one call must never reach the rule
     /// written for another.
-    pub fn take_pattern(&self, req_id: &str) -> Option<String> {
+    /// The glob typed with `req_id`'s answer, and whether that answer was bounded (see
+    /// [`Reply::Permission`]).
+    pub fn take_pattern(&self, req_id: &str) -> Option<(String, bool)> {
         let mut g = self.pattern.lock().unwrap_or_else(|e| e.into_inner());
         match g.as_ref() {
-            Some((id, p)) if id == req_id => {
-                let p = p.clone();
+            Some((id, p, bounded)) if id == req_id => {
+                let p = (p.clone(), *bounded);
                 *g = None;
                 Some(p)
             }
@@ -330,11 +332,13 @@ impl Answers {
             }
             Waited::Answered { reply, by } => {
                 if let Reply::Permission {
-                    pattern: Some(p), ..
+                    pattern: Some(p),
+                    bounded,
+                    ..
                 } = &reply
                 {
                     *self.pattern.lock().unwrap_or_else(|e| e.into_inner()) =
-                        Some((req.id.clone(), p.clone()));
+                        Some((req.id.clone(), p.clone(), *bounded));
                 }
                 let mut d = settle(req, &reply, &by, latency_ms);
                 // The card named the queue on its session rungs, so the answer does too.
@@ -1515,9 +1519,9 @@ pub struct HeadAdjudicator {
     /// row's `shown`: a person is shown the brief, and recording it keeps the trail honest for
     /// a human adjudicator as well as a model one.
     shown: Mutex<Option<String>>,
-    /// The glob the operator typed with the last answer, for [`Adjudicator::last_pattern`].
-    /// `None` when they typed none, which means *use the pattern derived from the call*.
-    pattern: Mutex<Option<String>>,
+    /// The glob the operator typed with the last answer, for [`Adjudicator::last_pattern`], and
+    /// whether it is bounded. `None` when they typed none: *use the pattern derived from the call*.
+    pattern: Mutex<Option<(String, bool)>>,
     /// This session's own gate, for a judge of its relayed asks.
     gate: Option<letibot_sessionlog::pending_asks::AskerGate>,
     /// What a session with no head attached does with a call that would be a card: the operator's
@@ -1605,7 +1609,16 @@ impl Adjudicator for HeadAdjudicator {
         self.pattern
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .clone()
+            .as_ref()
+            .map(|(p, _)| p.clone())
+    }
+
+    fn last_pattern_bounded(&self) -> bool {
+        self.pattern
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|(_, b)| *b)
     }
 
     fn last_brief(&self) -> Option<String> {
@@ -1731,6 +1744,14 @@ impl Adjudicator for EscalateOnTimeout {
             .or_else(|| self.inner.last_pattern())
     }
 
+    fn last_pattern_bounded(&self) -> bool {
+        if self.human.last_pattern().is_some() {
+            self.human.last_pattern_bounded()
+        } else {
+            self.inner.last_pattern_bounded()
+        }
+    }
+
     fn last_brief(&self) -> Option<String> {
         self.human.last_brief().or_else(|| self.inner.last_brief())
     }
@@ -1770,6 +1791,7 @@ mod tell_tests {
                 option_id: "deny_and_tell".into(),
                 pattern: None,
                 note: Some("  use the scratch dir, not /tmp  ".into()),
+                bounded: false,
             },
             "deadtrickster",
             10,
@@ -1793,6 +1815,7 @@ mod tell_tests {
                     option_id: "deny_and_tell".into(),
                     pattern: None,
                     note: empty,
+                    bounded: false,
                 },
                 "deadtrickster",
                 10,
@@ -1816,6 +1839,7 @@ mod tell_tests {
                 option_id: "allow_once".into(),
                 pattern: None,
                 note: None,
+                bounded: false,
             },
             "deadtrickster",
             10,

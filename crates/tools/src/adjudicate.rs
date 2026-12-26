@@ -1098,6 +1098,12 @@ pub trait Adjudicator: Send + Sync {
     fn last_pattern(&self) -> Option<String> {
         None
     }
+
+    /// Whether [`Adjudicator::last_pattern`] came from a person without an owner's token, relayed
+    /// by a chat head: such a glob may narrow the derived rule and never widen it.
+    fn last_pattern_bounded(&self) -> bool {
+        false
+    }
 }
 
 /// The wider of two memory grants: uncapped beats any cap, a larger cap a smaller one.
@@ -5151,6 +5157,7 @@ impl Gate for AdjudicatedGate {
         let mut decision = self.adjudicator.decide(&req);
         self.file_exchange();
         let typed_pattern = self.adjudicator.last_pattern();
+        let typed_bounded = self.adjudicator.last_pattern_bounded();
         // The directory a `grant read` answer grants, re-derived from the same reading the card was
         // built from - which is what stops an answer naming a path the card did not offer - and read
         // here because the arms below are branches of one answer. Only a card that OFFERED the rung
@@ -5226,12 +5233,33 @@ impl Gate for AdjudicatedGate {
                             // older head or a test must not write a rule the gate would not honour.
                             && unconfined_code.is_none()
                         {
-                            // The operator's own glob wins over the derived one, which is only ever
-                            // the shape in front of them; and a rule that could never match is not
-                            // written, since `derived_pattern` answers `None` for a heredoc.
-                            let pattern = match typed_pattern {
-                                Some(p) => Some(p),
-                                None => derived_pattern(call, &baseline, &self.permission),
+                            // The operator's own glob wins over the derived one. A bounded glob, from
+                            // a person without an owner's token, may narrow it and never widen it.
+                            // No rule is written where none could match (`derived_pattern` answers
+                            // `None` for a heredoc).
+                            let derived = derived_pattern(call, &baseline, &self.permission);
+                            let pattern = match typed_pattern.filter(|p| !p.trim().is_empty()) {
+                                None => derived,
+                                Some(p) if !typed_bounded => Some(p),
+                                Some(p)
+                                    if derived.as_deref().is_some_and(|d| {
+                                        crate::permission::pattern_within(&p, d)
+                                    }) =>
+                                {
+                                    Some(p)
+                                }
+                                Some(p) => {
+                                    decision.basis = format!(
+                                        "{}; no always-allow rule was kept: `{p}` is wider than \
+                                         this call ({})",
+                                        decision.basis,
+                                        derived.as_deref().map_or_else(
+                                            || "which has no rule".to_string(),
+                                            |d| format!("`{d}`")
+                                        )
+                                    );
+                                    None
+                                }
                             };
                             if let Some(pattern) = pattern {
                                 let rule = crate::permission::Rule::new(

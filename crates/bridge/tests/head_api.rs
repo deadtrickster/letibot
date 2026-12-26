@@ -418,6 +418,17 @@ fn answer_card(addr: SocketAddr, model: &str, req_id: &str, extra: Value) -> (u1
 
 /// The same, as the bytes answered: R693's goldens are the real output, not a re-serialisation.
 fn answer_card_raw(addr: SocketAddr, model: &str, req_id: &str, extra: Value) -> (u16, String) {
+    answer_card_as(addr, TOKEN_A, model, req_id, extra)
+}
+
+/// The same answer sent with `token`.
+fn answer_card_as(
+    addr: SocketAddr,
+    token: &str,
+    model: &str,
+    req_id: &str,
+    extra: Value,
+) -> (u16, String) {
     let mut body = json!({ "model": model, "req_id": req_id });
     if let Some(obj) = extra.as_object() {
         for (k, v) in obj {
@@ -428,7 +439,7 @@ fn answer_card_raw(addr: SocketAddr, model: &str, req_id: &str, extra: Value) ->
         addr,
         "POST",
         PATH_CARDS_ANSWER,
-        Some(TOKEN_A),
+        Some(token),
         Some(&body.to_string()),
     )
 }
@@ -3111,7 +3122,24 @@ fn allow_always_is_listed_and_answered_with_a_rule() {
         "a refused pattern answered nothing"
     );
 
-    // allow_always on the own card answers it with the trimmed pattern, which becomes the rule.
+    // A token without the owner bit may not grant beyond the call, nor type a rule.
+    for extra in [
+        json!({"choice": 2}),
+        json!({"choice": 2, "pattern": "out.txt"}),
+        json!({"choice": 1, "pattern": "*"}),
+    ] {
+        let (status, body) = answer_card_as(addr, TOKEN_B, &model, &req_id, extra.clone());
+        assert_eq!(status, 403, "{extra}: {body}");
+        assert!(body.contains("not_owner"), "{body}");
+    }
+    assert_eq!(
+        world.fake.requests().len(),
+        1,
+        "the refused answers answered nothing"
+    );
+
+    // allow_always on the own card answers it with the owner's trimmed pattern, however wide,
+    // which becomes the rule.
     let (status, body) = answer_card_raw(
         addr,
         &model,
@@ -3148,16 +3176,31 @@ fn allow_always_is_listed_and_answered_with_a_rule() {
         second_id = card["req_id"].as_str().unwrap_or_default().to_string();
         true
     });
-    let (status, body) = answer_card_raw(addr, &model, &second_id, json!({"choice": 2}));
-    assert_eq!(status, 200, "{body}");
-    wait_until("the default rule was written", || {
-        std::fs::read_to_string(&permission)
-            .map(|r| r.contains("\"other.txt\""))
-            .unwrap_or(false)
-    });
-    wait_until("the granted turn continues", || {
-        assistant_said(&world, "after-answer-marker")
-    });
+    // An answer sent past head-api as a chat head, saying nothing about an owner, cannot widen
+    // the rule: the call runs and no rule is written for it.
+    {
+        use letibot_sessionlog::client::HeadClient;
+        let (mut forged, _hello, _reader) = HeadClient::attach(
+            &world.socket,
+            &world.session,
+            0,
+            letibot_sessionlog::peer::CHAT_HEAD_KIND,
+            "librechat:kid",
+            Caps::default(),
+        )
+        .expect("a chat head attaches");
+        forged
+            .answer_with(&second_id, "allow_always", Some("*"), None)
+            .expect("the answer is sent");
+        wait_until("the granted turn continues", || {
+            assistant_said(&world, "after-answer-marker")
+        });
+    }
+    let rules = std::fs::read_to_string(&permission).expect("the permission file");
+    assert!(
+        !rules.contains("\"*\"") && !rules.contains("other.txt"),
+        "a bounded wide glob wrote no rule: {rules}"
+    );
 }
 
 #[test]

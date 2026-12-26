@@ -269,6 +269,7 @@ fn a_permission_ask_is_a_card_and_each_rung_answers_it() {
             option_id: id.into(),
             pattern: None,
             note: None,
+            bounded: false,
         }))
     };
     let once = rung("allow_once");
