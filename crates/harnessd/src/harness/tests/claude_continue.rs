@@ -148,3 +148,93 @@ fn continuing_a_claude_code_conversation_resumes_it_on_the_claude_engine_and_reo
     drop(h);
     drop(own);
 }
+
+/// A Claude Code transcript of `rows` exchanges, each answer `pad` bytes long.
+fn big_transcript(own: &OwnBox, rows: usize, pad: usize) -> std::path::PathBuf {
+    use std::io::Write;
+    let projects = own.workspace().join("home/.claude/projects");
+    let project = projects.join("-mac-build");
+    std::fs::create_dir_all(&project).expect("Claude Code's project directory");
+    let cwd = own.workspace().display().to_string();
+    let file = std::fs::File::create(project.join(format!("{ID}.jsonl"))).expect("the transcript");
+    let mut w = std::io::BufWriter::new(file);
+    let body = "x".repeat(pad);
+    let mut parent = String::from("null");
+    for n in 0..rows {
+        writeln!(
+            w,
+            r#"{{"type":"user","uuid":"u{n}","parentUuid":{parent},"sessionId":"{ID}","timestamp":"2026-12-26T10:00:00.000Z","cwd":"{cwd}","origin":{{"kind":"human"}},"promptSource":"typed","message":{{"role":"user","content":"QUESTION-{n}"}}}}"#
+        )
+        .expect("a line");
+        writeln!(
+            w,
+            r#"{{"type":"assistant","uuid":"a{n}","parentUuid":"u{n}","sessionId":"{ID}","timestamp":"2026-12-26T10:00:05.000Z","message":{{"model":"claude-opus-5-5","id":"msg_{n}","role":"assistant","content":[{{"type":"text","text":"ANSWER-{n} {body}"}}]}}}}"#
+        )
+        .expect("a line");
+        parent = format!("\"a{n}\"");
+    }
+    w.flush().expect("written");
+    projects
+}
+
+/// Claude Code keeps the context of a continued conversation and letibot never sends its copy: a
+/// transcript far past letibot's window runs its turn on Claude Code with no fold, no rolling
+/// record and no keep-warm on letibot's door.
+#[test]
+fn a_continued_claude_conversation_past_the_window_runs_its_turn_without_compacting() {
+    let (mut own, bin) = a_box_with_claude("continue-no-fold");
+    let projects = big_transcript(&own, 200, 2_000);
+    own._env.set("CLAUDE_PROJECTS_DIR", &projects);
+    let mut cfg = Config::for_this_box(own.workspace());
+    cfg.mode = Mode::ALLOW_ALL_HERE;
+    cfg.store = Some(own.workspace().join("sessions.db"));
+    cfg.notes_home = Some(own.notes().to_path_buf());
+    cfg.providers_file = Some(own.providers().to_path_buf());
+    cfg.web_search = None;
+    // Nothing listens here: a fold that ran would fail, never reach a model.
+    cfg.endpoint = letibot_turn::Endpoint::new("127.0.0.1", 1);
+    cfg.context_window = Some(8_192);
+    cfg.session_id = format!("claude-{ID}");
+    let hub = letibot_sessionlog::Hub::new(&cfg.session_id);
+    let parts = Parts::load(&cfg).expect("the byte vocabulary needs no file");
+    let mut h = Harness::open(&parts, cfg.clone(), hub.clone()).expect("the session opens");
+    assert_eq!(h.config().engine, Engine::Claude);
+    let before = h.items().len();
+    assert!(before >= 400, "the history is imported: {before}");
+
+    assert!(!h.compact_if_at_the_wall(), "no fold on the claude engine");
+    assert!(h.compact().is_err(), "`/compact` is Claude Code's here");
+    h.rolling_force(true);
+    assert!(!h.rolling_due(), "no rolling records either");
+    assert!(matches!(
+        h.keep_warm_check(),
+        crate::harness::warm::CacheGap::Nothing
+    ));
+
+    h.submit_operator("carry on from the mac")
+        .expect("the fake answers the turn");
+    let stdin = std::fs::read_to_string(bin.join("stdin")).expect("claude was told");
+    assert!(stdin.contains("carry on from the mac"), "{stdin}");
+    let folds: Vec<String> = hub
+        .retained()
+        .into_iter()
+        .filter_map(|e| match e.event {
+            SessionEvent::CompactionProgress { half, halves, .. } => {
+                Some(format!("progress {half}/{halves}"))
+            }
+            SessionEvent::Warning { code, .. } if code == "compacting" || code == "compacted" => {
+                Some(code)
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(folds.is_empty(), "nothing compacted: {folds:?}");
+    assert!(
+        h.items().iter().any(|i| matches!(i,
+            TranscriptItem::Assistant { text, .. } if text.contains("ANSWER-0 "))),
+        "the oldest row is still the session's"
+    );
+    drop(h);
+    crate::harness::claude_turn::release(&cfg.session_id);
+    drop(own);
+}
