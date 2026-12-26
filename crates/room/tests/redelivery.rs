@@ -430,3 +430,161 @@ fn a_seen_frame_writes_the_mark_and_a_restart_resumes_there() {
     }
     second.stop();
 }
+
+/// A `welcome` names where the seat's model stands: the cursor, the room's own record of the newest
+/// `seq` the seat's last `ack` carried. A daemon that restarted has no memory of what it said and
+/// starts from this, so a line the room pushes again below it is dropped at the pen. And a `say`
+/// whose `id` the replay window already holds is ANSWERED with the old line - pushed to nobody,
+/// since every connection that could hear it had it when it was said. MEASURED 2026-12-25: a
+/// coordinator restart re-pushed a held id's line, and the session that read it ran a 425k-token
+/// turn to answer "Nothing pending."
+#[test]
+fn a_welcome_carries_the_cursor_and_a_repeated_say_id_pushes_nothing() {
+    let dir = Scratch::new();
+    let first = coordinator(&dir);
+    let listener = seat(&first, "s-listen", "", Seat::Session);
+    let talker = seat(&first, "s-talk", "", Seat::Session);
+    assert_eq!(
+        listener.client.welcome().cursor,
+        0,
+        "a seat that never acked has no cursor"
+    );
+
+    let one = said(talker.call(Request::Say {
+        id: "say-1".into(),
+        room: String::new(),
+        text: "a line the room will hear twice".into(),
+        to: None,
+        thread: None,
+        refs: Vec::new(),
+        attachments: Vec::new(),
+        kind: Default::default(),
+    }));
+    let (heard, _) = listener.next();
+    assert_eq!(heard.seq, one.seq, "said once, heard once");
+    match listener.call(Request::Ack { seq: one.seq }) {
+        Response::Acked { cursor } => assert_eq!(cursor, one.seq),
+        other => panic!("{other:?}"),
+    }
+
+    // The same id, the same words: the client's retry after a lost reply. The room answers with
+    // the line it already made, wakes nobody, and pushes nothing.
+    let again = talker.call(Request::Say {
+        id: "say-1".into(),
+        room: String::new(),
+        text: "a line the room will hear twice".into(),
+        to: None,
+        thread: None,
+        refs: Vec::new(),
+        attachments: Vec::new(),
+        kind: Default::default(),
+    });
+    match again {
+        Response::Said { message, woke, .. } => {
+            assert_eq!(message.seq, one.seq, "the same line, not a second one");
+            assert!(woke.is_empty(), "a repeat wakes nobody: {woke:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+    listener.silent();
+
+    // Across the coordinator's own restart the cursor is the store's, and it rides the welcome.
+    drop(listener);
+    first.stop();
+    drop(talker);
+    wait_socket_gone(&dir.0.join("room.sock"));
+    let second = coordinator(&dir);
+    let back = seat(&second, "s-listen", "", Seat::Session);
+    assert_eq!(
+        back.client.welcome().cursor,
+        one.seq,
+        "the welcome names where this seat's model stands"
+    );
+    back.silent();
+    second.stop();
+}
+
+/// The socket listens before the log is attached, and under socket activation the connections are
+/// queued before the process starts. A `hello` answered in that gap was answered from an empty
+/// chat: its join digest was taken from nothing, so the seat was never told what it missed, and it
+/// kept the empty chat's head - 0 - as its join mark, so every later push of an OLD line (a repeat
+/// id, an introduction re-fired) reached it and what it had already read was read again. The
+/// attach brings such a connection to where a `hello` answered after it would stand.
+#[test]
+fn a_hello_answered_before_the_log_was_attached_is_brought_to_the_stores_head() {
+    let dir = Scratch::new();
+    let first = coordinator(&dir);
+    let talker = seat(&first, "s-a", "", Seat::Session);
+    let away = seat(&first, "s-b", "", Seat::Session);
+    let one = said(talker.call(Request::Say {
+        id: "r1".into(),
+        room: String::new(),
+        text: "@s-b one, read while here".into(),
+        to: None,
+        thread: None,
+        refs: Vec::new(),
+        attachments: Vec::new(),
+        kind: Default::default(),
+    }));
+    assert_eq!(away.next().0.seq, one.seq);
+    away.ack_delivered(one.seq);
+    drop(away);
+    wait_until("the connection to close", || first.connections() == 1);
+    // Said while `s-b` is away and naming it: the store's mark for the seat stands at one.
+    let two = said(talker.call(Request::Say {
+        id: "r2".into(),
+        room: String::new(),
+        text: "@s-b two, said while away".into(),
+        to: None,
+        thread: None,
+        refs: Vec::new(),
+        attachments: Vec::new(),
+        kind: Default::default(),
+    }));
+    first.stop();
+    drop(talker);
+    wait_socket_gone(&dir.0.join("room.sock"));
+
+    // The next life, the way the coordinator starts it: the socket first, then the log. The
+    // session's daemon redials in that gap, so its `hello` is answered before there is a log to
+    // answer from.
+    let second = Server::serve(&dir.0.join("room.sock"), Room::new()).expect("a coordinator");
+    second.with_seat_host("lab2x1");
+    let early = seat(&second, "s-b", "", Seat::Session);
+    assert_eq!(
+        early.client.welcome().cursor,
+        0,
+        "an empty chat has no cursor to name"
+    );
+    early.silent();
+    second.with_chat_store(&dir.chat());
+
+    // Told what it missed, by the mark the store keeps: the line said while it was away, once.
+    let (heard, names) = early.next();
+    assert_eq!(heard.seq, two.seq, "the row it missed");
+    assert!(names);
+    assert!(
+        heard.text.contains("two, said while away"),
+        "{}",
+        heard.text
+    );
+    early.silent();
+
+    // And its join mark is the store's head: a line said now reaches it once, under the log's own
+    // numbering, and the row it was just told is not pushed a second time by anything.
+    let talker = seat(&second, "s-a", "", Seat::Session);
+    let three = said(talker.call(Request::Say {
+        id: "r3".into(),
+        room: String::new(),
+        text: "@s-b three, said now".into(),
+        to: None,
+        thread: None,
+        refs: Vec::new(),
+        attachments: Vec::new(),
+        kind: Default::default(),
+    }));
+    assert_eq!(three.seq, two.seq + 1, "the log went on from where it was");
+    assert_eq!(early.next().0.seq, three.seq);
+    early.silent();
+    second.stop();
+}
