@@ -25,7 +25,11 @@ MASTER_PORT=${MASTER_PORT:-29500}
 MAX_STEPS=${MAX_STEPS:-300}
 SAVE_STEPS=${SAVE_STEPS:-5}
 NUM_GEN=${NUM_GEN:-8}
-INFLIGHT=${INFLIGHT:-32}
+# 32 in flight kept vLLM at 5% KV while the trainer starved once most groups had no reward spread;
+# staleness 4 halves the queued samples (spark1 headroom) that the larger supply would otherwise fill.
+INFLIGHT=${INFLIGHT:-128}
+MAX_STALENESS=${MAX_STALENESS:-4}
+LINK_TIMEOUT_S=${LINK_TIMEOUT_S:-7200}
 RESUME=${RESUME:-}
 PYINC=/home/dead/.local/share/uv/python/cpython-3.12-linux-aarch64-gnu/include/python3.12
 if [ "$DRY" = 1 ]; then
@@ -231,7 +235,7 @@ start() {
     lstart vllm python3 -I "$HERE/window/dry_fakes.py" vllm --listen "127.0.0.1:$VLLM_PORT" --log "$LRUN/logs/fake-vllm.jsonl"
   else
     lstart vllm env RUN="$LRUN" ENVS=/data/envs GPU=0,1 TP=2 HOST=127.0.0.1 PORT="$VLLM_PORT" SYNC=lora \
-      WINDOW=16384 MAX_INFLIGHT="$INFLIGHT" "$HERE/window/vllm-serve.sh" B --gpu-memory-utilization 0.85
+      WINDOW=16384 MAX_INFLIGHT="$INFLIGHT" MAX_STALENESS="$MAX_STALENESS" "$HERE/window/vllm-serve.sh" B --gpu-memory-utilization 0.85
   fi
   log "vLLM pid $(cat "$LRUN/pids/vllm.pid"), waiting for /health (${VLLM_WAIT_S} s)"
   local t=0
@@ -258,7 +262,7 @@ start() {
   done
 
   local env_=(env RUN="$RUN" FLOOR_MIB="$FLOOR_MIB" ENVS=/home/dead/envs C_INCLUDE_PATH="$PYINC"
-    HF_DEACTIVATE_ASYNC_LOAD=1 NCCL_SOCKET_IFNAME=enp1s0f0np0)
+    HF_DEACTIVATE_ASYNC_LOAD=1 NCCL_SOCKET_IFNAME=enp1s0f0np0 PP_LINK_TIMEOUT_S="$LINK_TIMEOUT_S")
   local s2cmd s1cmd
   if [ "$DRY" = 1 ]; then
     s2cmd=(python3 -I code/adapters/window/dry_fakes.py stage --seconds 3600)
@@ -273,7 +277,7 @@ start() {
     s1cmd=(env GPU=0 VLLM_URL="http://127.0.0.1:$FWD_VLLM" WORKLOAD=letichat
       code/adapters/window/train.sh B --pipeline-split "$SPLIT" --pipeline-master "$LINK1:$MASTER_PORT"
       --vllm-sync-pull "http://127.0.0.1:$FWD_PULL/pull" --sync-log "$RUN/sync.jsonl"
-      --keep-ids "$RUN/keep.json" --num-generations "$NUM_GEN" --max-inflight "$INFLIGHT"
+      --keep-ids "$RUN/keep.json" --num-generations "$NUM_GEN" --max-inflight "$INFLIGHT" --max-staleness "$MAX_STALENESS"
       --save-steps "$SAVE_STEPS" --max-steps "$MAX_STEPS")
     if [ -n "$RESUME" ]; then s1cmd+=(--resume-from-checkpoint "$RESUME"); fi
   fi
