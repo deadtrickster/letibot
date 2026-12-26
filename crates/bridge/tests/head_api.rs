@@ -4568,6 +4568,81 @@ fn a_board_question_is_never_answered_by_a_chat_message() {
     assert_eq!(stale["code"], "card_expired", "{stale}");
 }
 
+/// The session's own row in `GET /v1/sessions`, and its status.
+fn the_session_row(addr: SocketAddr, session: &str) -> (Value, Value) {
+    let (status, body) = call(addr, "GET", "/v1/sessions", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let row = v["sessions"]
+        .as_array()
+        .expect("sessions")
+        .iter()
+        .find(|r| r["id"] == session)
+        .expect("the session's row")
+        .clone();
+    let model = row["model_id"].as_str().expect("the model id");
+    let (status, body) = call(
+        addr,
+        "GET",
+        &format!("/v1/sessions/{model}/status"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    (row, serde_json::from_str(&body).unwrap())
+}
+
+/// A question relayed from a Claude Code seat's board is the dock's on this session, never the
+/// session's own block: the row says `idle` with that card counted apart (`board_cards`), where
+/// until 2026-12-26 every relayed card made the row `asking` and a chat showed the main session
+/// waiting on another seat's answer. The session's own card is what makes it `asking`, and the
+/// relayed one is still counted beside it.
+#[test]
+fn a_relayed_board_question_does_not_make_the_session_asking() {
+    let _env = lock_env();
+    let world = World::start_with_seat_board(
+        "boardstate",
+        vec![Script::Text("answered".into())],
+        SEAT,
+        vec![asking_row()],
+    );
+    expose(&world);
+    let board = wait_for_seat_ask(&world);
+    let addr = start_server(&world);
+
+    let (row, chip) = the_session_row(addr, &world.session);
+    assert_eq!(row["live"], true, "{row}");
+    assert_eq!(row["state"], "idle", "the row: {row}");
+    assert_eq!(row["open_cards"], 1, "the dock still lists it: {row}");
+    assert_eq!(row["board_cards"], 1, "{row}");
+    assert_eq!(chip["state"], "idle", "the chip: {chip}");
+    assert_eq!(chip["board_cards"], 1, "{chip}");
+    // And the dock does list it, as the board's.
+    let model = model_id(&world);
+    let (status, listed) = cards_of(addr, &model);
+    assert_eq!(status, 200, "{listed}");
+    let cards = listed["cards"].as_array().expect("cards");
+    assert_eq!(cards.len(), 1, "{listed}");
+    assert_eq!(cards[0]["req_id"], board.as_str(), "{listed}");
+    assert_eq!(cards[0]["owner"], "board", "{listed}");
+
+    // The session's own question is its block: `asking`, both cards counted, the relayed one apart.
+    let hub = world.registry.get(&world.session).expect("the hub");
+    hub.publish(own_question(
+        &format!("q-{}-0001", world.session),
+        &world.session,
+        &["postgres", "sqlite"],
+    ));
+    wait_until("the own card is the session's block", || {
+        let (row, chip) = the_session_row(addr, &world.session);
+        row["state"] == "asking" && chip["state"] == "asking"
+    });
+    let (row, chip) = the_session_row(addr, &world.session);
+    assert_eq!(row["open_cards"], 2, "{row}");
+    assert_eq!(row["board_cards"], 1, "{row}");
+    assert_eq!(chip["board_cards"], 1, "{chip}");
+}
+
 /// R683: plain text is the operator's next prompt, never a silent free answer to the session's
 /// own question card; a choice number answers it, and the queued prompt runs after.
 #[test]
