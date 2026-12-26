@@ -5,6 +5,9 @@
 #[path = "../tests/common/mod.rs"]
 pub mod http;
 
+/// A loopback door that keeps the delta-turn contract, for tests here and in the daemon.
+pub mod delta_door;
+
 /// How long a test waits for a thing to happen before it calls it never-happened. Generous on
 /// purpose: nothing here asserts how FAST anything is, and a loaded box is slow.
 pub const PATIENCE: std::time::Duration = std::time::Duration::from_secs(60);

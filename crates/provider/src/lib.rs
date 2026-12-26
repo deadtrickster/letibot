@@ -33,7 +33,7 @@ pub mod usage;
 pub mod usage_poll;
 pub mod usage_warn;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
 pub use anthropic::AnthropicProvider;

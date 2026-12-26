@@ -685,6 +685,11 @@ impl OpenAiProvider {
             let set = body["max_tokens"].as_u64().unwrap_or(u64::MAX);
             body["max_tokens"] = json!(set.min(u64::from(n)));
         }
+        // A prefill-only request on a door we host (a shadow-lineage extension): no generation
+        // prompt is rendered, so the prefix it leaves is the next turn's.
+        if self.self_hosted && req.max_output_tokens == Some(0) {
+            body["add_generation_prompt"] = json!(false);
+        }
         let cap_field = self.preset.compat.max_tokens_field;
         if cap_field != "max_tokens"
             && let Some(cap) = body.as_object_mut().and_then(|o| o.remove("max_tokens"))
@@ -1383,6 +1388,19 @@ impl OpenAiProvider {
         budget: crate::budget::Budget,
         thoughts: Thoughts,
     ) -> Result<Completion, BackendError> {
+        // A prefill-only request ending on the model's own message would be taken as a request to
+        // continue it, which a chat template may refuse with a 500: it is not sent.
+        if self.self_hosted
+            && req.max_output_tokens == Some(0)
+            && matches!(
+                req.items.iter().chain(req.tail.iter()).last(),
+                Some(letibot_transcript::TranscriptItem::Assistant { .. })
+            )
+        {
+            return Err(BackendError::Malformed(
+                "a prefill-only request must not end with an assistant message".into(),
+            ));
+        }
         let body = self.body_for(req, senses, withheld, budget, thoughts)?;
         // Serialised once and kept, so a refusal can say how large the request was
         // without paying for a second pass over a body that may be megabytes.
@@ -1451,6 +1469,34 @@ impl OpenAiProvider {
             } else {
                 None
             };
+            // A shadow chain does not resend: its miss drops the chain, and the request fails.
+            if let (Some(again), Some(d)) = (again, delta)
+                && !d.resend_on_miss
+            {
+                d.chain.forget();
+                if let Some(sink) = &d.sink {
+                    sink(&dt::Turn {
+                        door: self.preset.name.to_string(),
+                        model: self.model.clone(),
+                        outcome: again,
+                        sent_bytes: sent_payload.len(),
+                        full_bytes: payload.len(),
+                        wasted_bytes: sent_payload.len(),
+                        messages: full_split.as_ref().map_or(0, |f| f.len()),
+                        reported: None,
+                        hit_header: None,
+                        miss_reason: miss_reason.clone(),
+                    });
+                }
+                return Err(BackendError::Refused {
+                    status,
+                    body: format!(
+                        "the shadow chain missed ({}); it is dropped",
+                        miss_reason.as_deref().unwrap_or(again.word())
+                    ),
+                    retry_after: None,
+                });
+            }
             if let Some(again) = again {
                 drop(resp);
                 wasted = sent_payload.len();
