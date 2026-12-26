@@ -1040,6 +1040,18 @@ if "--latest-session" in sys.argv:
         sys.exit(1)
     print(rows[0][0])
     sys.exit(0)
+# `--continue claude-ID`: the session continuing a Claude Code conversation, as the real
+# `--find-foreign` prints it - `new` for an id the open makes, `open` for the one that holds it.
+if "--find-foreign" in sys.argv:
+    word = sys.argv[sys.argv.index("--find-foreign") + 1]
+    if word == "claude-e903":
+        print("new\tclaude-e90320f4-b550-4aa0-aa11-1c2673df88e8\tmac build\t")
+        sys.exit(0)
+    if word == "cc-e90320f4-b550-4aa0-aa11-1c2673df88e8":
+        print("open\tclaude-e90320f4-b550-4aa0-aa11-1c2673df88e8\tmac build\t")
+        sys.exit(0)
+    sys.stderr.write("no Claude Code conversation `nope` under /p. The closest:\n  cc-e90320f4\n")
+    sys.exit(1)
 if "--find-session" in sys.argv:
     name = sys.argv[sys.argv.index("--find-session") + 1]
     # An id this folder's store holds is this folder's session, whatever project file its rows
@@ -1107,7 +1119,7 @@ STUB
 
   # A `--resolve-session` call is the launcher's store query, not a daemon start: none of the three
   # store verbs is the daemon this case is reading the flags of.
-  daemon_argv() { grep '^harnessd ' "$T/argv.log" 2> /dev/null | grep -v -e '--find-session' -e '--show-session' -e '--latest-session' || true; }
+  daemon_argv() { grep '^harnessd ' "$T/argv.log" 2> /dev/null | grep -v -e '--find-session' -e '--find-foreign' -e '--show-session' -e '--latest-session' || true; }
   head_argv() { grep '^tui ' "$T/argv.log" 2> /dev/null || true; }
   # `printf '%s'`, no newline: the launcher hashes the bare workspace path, and a piped
   # `$(pwd -P)` would hash a different one.
@@ -1235,6 +1247,27 @@ PYTTY
       "--session s-latest"
     stop_case "$d"
   done
+
+  # 5a. `--continue claude-ID` opens the session the lookup names: a new `claude-` id the first
+  # time, the one holding the conversation after. An unknown id is refused with the closest.
+  mkdir -p "$T/contcc"
+  fresh
+  out="$(RUN_WS="$T/contcc" run "$DEFAULT_ONLY" --continue claude-e903)"
+  expect "--continue claude-ID starts the daemon on a claude- session" "$(daemon_argv)" \
+    "--session claude-e90320f4-b550-4aa0-aa11-1c2673df88e8( |\$)"
+  expect "  ...and says it is new" "$out" "opening mac build \(new: its history imported, turns on Claude Code\)"
+  expect "  ...and the head runs" "$out" "THE HEAD RAN"
+  stop_case "$T/contcc"
+  fresh
+  out="$(RUN_WS="$T/contcc" run "$DEFAULT_ONLY" --continue cc-e90320f4-b550-4aa0-aa11-1c2673df88e8)"
+  expect "--continue cc-ID reopens the session that holds it" "$(daemon_argv)" \
+    "--session claude-e90320f4-b550-4aa0-aa11-1c2673df88e8( |\$)"
+  expect "  ...and says which" "$out" "it continues cc-e90320f4"
+  stop_case "$T/contcc"
+  fresh
+  out="$(RUN_WS="$T/contcc" run "$DEFAULT_ONLY" --continue claude-nope)"
+  expect "--continue claude-ID with no such transcript lists the closest" "$out" "The closest:"
+  refuse "  ...and starts nothing" "$(daemon_argv)" "--session"
 
   # 5b. A FLAG AFTER A REOPEN VERB is a flag in the wrong place. The flag loop is ABOVE the verb, so
   # nothing has read the word, and below the verb `$@` is a one-shot's prompt: `letibot --session ID
