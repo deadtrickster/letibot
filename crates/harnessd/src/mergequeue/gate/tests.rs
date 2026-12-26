@@ -748,6 +748,9 @@ fn run_a_scratch_step(wt: &Path) {
 /// tree is too long for the AF_UNIX sockets this workspace's own tests bind.
 #[test]
 fn a_steps_scratch_is_short_on_a_real_disk_and_gone_when_the_run_ends() {
+    // The step inherits `$HOME`, and what it prints is asserted: with another test's box in force
+    // and gone, git's complaint about that box's `.gitconfig` lands in the output.
+    let _env = letibot_testenv::EnvGuard::lock();
     // A fixture name, so this test cannot collide with the live landing tree: a test that reuses the
     // real name passes or fails by accident of the box it runs on.
     let tree = Path::new("/landing/letibot-fixture-abcdef123456");
