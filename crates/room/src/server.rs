@@ -47,6 +47,8 @@ pub const DEFAULT_SWEEP_EVERY_MS: u64 = 5_000;
 
 /// Marks kept for lines that have not arrived yet, at most: past it the oldest is dropped.
 const PARKED_MARKS: usize = 256;
+/// How many ids the blob uploader and reader sets hold before they start again.
+const BLOB_ACL_CAP: usize = 4096;
 /// How long a mark waits for its line before it is dropped.
 const PARKED_MARK_MS: u64 = 10 * 60_000;
 
@@ -305,6 +307,10 @@ struct Inner {
     /// The pictures and files a message carries, in `room-<host key>.blobs` beside the socket. Always
     /// present: the directory is made by the first upload, so a room with no pictures touches no disk.
     blobs: Mutex<crate::blob::Blobs>,
+    /// Who finished each upload, so the uploader may read and attach it before any line names it.
+    blob_uploaders: Mutex<BTreeMap<String, BTreeSet<String>>>,
+    /// `(seat, blob id)` pairs already found readable, so a blob's later parts skip the log walk.
+    blob_readers: Mutex<BTreeSet<(String, String)>>,
     /// The chat store's rewrite count when blobs were last collected, so the collection runs on a
     /// rewrite and not on every message.
     blob_rewrites: AtomicU64,
@@ -521,6 +527,8 @@ impl Server {
                 consent_asks: Mutex::new(BTreeMap::new()),
                 ask_grace_ms: AtomicU64::new(ASK_GRACE_MS),
                 blobs: Mutex::new(crate::blob::Blobs::open(&path.with_extension("blobs"))),
+                blob_uploaders: Mutex::new(BTreeMap::new()),
+                blob_readers: Mutex::new(BTreeSet::new()),
                 blob_rewrites: AtomicU64::new(0),
                 stop: AtomicBool::new(false),
                 served: AtomicU64::new(0),
@@ -5265,7 +5273,7 @@ impl Server {
                     Ok(r) => r,
                     Err(why) => return refuse(Some(id), why),
                 };
-                let attachments = match self.attach_blobs(attachments) {
+                let attachments = match self.attach_blobs(name, seat, project, attachments) {
                     Ok(a) => a,
                     Err(why) => return refuse(Some(id), why),
                 };
@@ -5530,8 +5538,9 @@ impl Server {
                     .collect();
                 Response::History(history)
             }
-            // The blob store is the room's, not a room's: an upload is a file with an id and no
-            // audience until a message names it, so it is not gated on which room this seat is in.
+            // The blob store is the room's, not a room's: an upload is not gated on which room this
+            // seat is in. Its bytes are read back only by the uploader or by a seat that can see a
+            // line naming it.
             Request::PutBlob {
                 upload,
                 name: blob_name,
@@ -5548,11 +5557,19 @@ impl Server {
                     .expect("the blob lock")
                     .put_part(upload, blob_name, mime, *part, &bytes, *last, now);
                 match out {
-                    Ok(attachment) => Response::Blob { attachment },
+                    Ok(attachment) => {
+                        if let Some(a) = &attachment {
+                            self.note_uploader(&a.id, name);
+                        }
+                        Response::Blob { attachment }
+                    }
                     Err(why) => refuse(None, why),
                 }
             }
             Request::GetBlob { id, offset } => {
+                if !self.may_read_blob(name, seat, project, id) {
+                    return refuse(None, crate::Refused::UnknownBlob { id: id.clone() });
+                }
                 let part = self
                     .inner
                     .blobs
@@ -5874,12 +5891,25 @@ impl Server {
 
     /// The message's attachments, as the store holds them. An id the store does not have is
     /// refused: a message naming bytes nobody can fetch is a line a reader cannot draw.
-    fn attach_blobs(&self, ids: &[String]) -> Result<Vec<chat::Attachment>, crate::Refused> {
+    /// A blob `name` may not read is refused as unknown, so the answer does not say it exists.
+    fn attach_blobs(
+        &self,
+        name: &str,
+        seat: Seat,
+        project: &str,
+        ids: &[String],
+    ) -> Result<Vec<chat::Attachment>, crate::Refused> {
         if ids.len() > chat::MAX_ATTACHMENTS {
             return Err(crate::Refused::TooManyAttachments {
                 max: chat::MAX_ATTACHMENTS as u64,
                 got: ids.len() as u64,
             });
+        }
+        if let Some(id) = ids
+            .iter()
+            .find(|id| !self.may_read_blob(name, seat, project, id))
+        {
+            return Err(crate::Refused::UnknownBlob { id: id.clone() });
         }
         let blobs = self.inner.blobs.lock().expect("the blob lock");
         ids.iter()
@@ -5889,6 +5919,60 @@ impl Server {
                     .ok_or(crate::Refused::UnknownBlob { id: id.clone() })
             })
             .collect()
+    }
+
+    /// Remember who finished an upload. Bounded: past the cap the oldest-named ids are forgotten,
+    /// and their uploader reads them through the line that names them.
+    fn note_uploader(&self, id: &str, name: &str) {
+        let mut g = self.inner.blob_uploaders.lock().expect("the uploader lock");
+        if g.len() >= BLOB_ACL_CAP && !g.contains_key(id) {
+            g.clear();
+        }
+        g.entry(id.to_string())
+            .or_default()
+            .insert(name.to_string());
+    }
+
+    /// May `name` read blob `id`: the operator, its uploader, or a seat that can see a line that
+    /// carries it.
+    fn may_read_blob(&self, name: &str, seat: Seat, project: &str, id: &str) -> bool {
+        if seat == Seat::Operator {
+            return true;
+        }
+        if self
+            .inner
+            .blob_uploaders
+            .lock()
+            .expect("the uploader lock")
+            .get(id)
+            .is_some_and(|who| who.contains(name))
+        {
+            return true;
+        }
+        let key = (name.to_string(), id.to_string());
+        if self
+            .inner
+            .blob_readers
+            .lock()
+            .expect("the readers lock")
+            .contains(&key)
+        {
+            return true;
+        }
+        let seen = self
+            .inner
+            .chat
+            .lock()
+            .expect("the chat lock")
+            .find_naming_blob(id, |m| self.visible(name, seat, project, m));
+        if seen {
+            let mut g = self.inner.blob_readers.lock().expect("the readers lock");
+            if g.len() >= BLOB_ACL_CAP {
+                g.clear();
+            }
+            g.insert(key);
+        }
+        seen
     }
 
     /// Drop the blobs no message names, once the state has been written whole: that rewrite is the
@@ -6431,7 +6515,7 @@ impl Server {
             Ok(t) => t,
             Err(why) => return refuse(why),
         };
-        let attachments = match self.attach_blobs(attachments) {
+        let attachments = match self.attach_blobs(name, seat, project, attachments) {
             Ok(a) => a,
             Err(why) => return refuse(why),
         };
