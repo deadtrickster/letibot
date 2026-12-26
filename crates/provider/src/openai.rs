@@ -590,6 +590,11 @@ impl OpenAiProvider {
         if self.self_hosted {
             body["return_progress"] = json!(true);
         }
+        // The body's half of the batch claim the header carries: work nobody waits on must not
+        // take the front queue. A metered door is told nothing, for the same reason as above.
+        if self.self_hosted && self.priority_claim() == Some(crate::priority::Priority::Batch) {
+            body["priority"] = json!("background");
+        }
         // The router's hint, and nothing more: a miss costs a re-prefill on a door we host and a
         // bill on a metered one. Which value it is - the session's or the instance's - is
         // [`Self::prompt_cache_key_value`]'s to say.
@@ -2964,6 +2969,65 @@ mod tests {
         assert!(
             MessagesBackend::progress_on_the_stream(&self_hosted),
             "and the daemon must not poll an endpoint for it"
+        );
+    }
+
+    /// The body's `priority` rides beside the header: batch work on a door we host says
+    /// `background`, and neither an interactive claim nor a metered door writes the field.
+    #[test]
+    fn a_self_hosted_batch_door_asks_for_background_work_and_a_metered_one_does_not() {
+        let creds = Credentials {
+            key: "k".into(),
+            from: "test".into(),
+            prices: Default::default(),
+            url: None,
+        };
+        let req = TurnRequest {
+            system: "be terse",
+            tools_json: &[],
+            items: &[],
+            tail: &[],
+            max_output_tokens: None,
+            thinking: None,
+            json: false,
+        };
+        let metered = OpenAiProvider::new(
+            &crate::presets::DEEPSEEK,
+            Some("deepseek-flash"),
+            creds.clone(),
+        );
+        let body = metered.body(&req).expect("the body builds");
+        assert!(
+            body.get("priority").is_none(),
+            "a metered door is not sent a field it did not ask for: {body:#?}"
+        );
+
+        let batch = OpenAiProvider::new(
+            &crate::presets::DEEPSEEK,
+            Some("deepseek-flash"),
+            creds.clone(),
+        )
+        .with_self_hosted(true);
+        assert_eq!(
+            batch.priority_claim(),
+            Some(crate::priority::Priority::Batch)
+        );
+        let body = batch.body(&req).expect("the body builds");
+        assert_eq!(
+            body["priority"], "background",
+            "batch work on a door we host joins the background queue: {body:#?}"
+        );
+
+        let interactive =
+            OpenAiProvider::new(&crate::presets::DEEPSEEK, Some("deepseek-flash"), creds)
+                .with_self_hosted(true)
+                .with_waiting(crate::priority::Waiting::new(|| {
+                    crate::priority::Priority::Interactive
+                }));
+        let body = interactive.body(&req).expect("the body builds");
+        assert!(
+            body.get("priority").is_none(),
+            "a person is waiting on the answer, so nothing says background: {body:#?}"
         );
     }
 
