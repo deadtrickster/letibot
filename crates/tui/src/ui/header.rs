@@ -51,42 +51,64 @@ impl App {
         // padding was the gap itself the two ran together - `(master!1?1)1/156`, the sweep's tui-02.
         let ctx = self.ctx_said();
         let fit = w.saturating_sub(ctx.as_ref().map_or(0, |c| c.extra));
-        // rano counts the WHOLE path before it drops one tail fact, and shortens the path only once
-        // the tail is gone: at 80 columns a long workspace took the model and the context with it
-        // while the path kept columns it could have given up (the sweep's tui-23). The head gives
-        // them back, by rano's own fit, in two passes: the path shortens until the MODEL is on the
-        // row and, where it cannot fit at any width, until the context size is - rano drops the
-        // model before the rate and the clock, which are on the composer row anyway.
+        // rano drops the model before the rate, the clock and the spend, and never shortens the
+        // title. The head gives the model its place back: see the shrinks below.
         let mut line = h.line(fit);
         // Whether a line carries a fact, read off its spans: the tail is one span, and no string is
         // built to ask - this runs every frame, and the frame has an allocation budget.
         let says = |l: &rano::render::text::Line, want: &str| {
             l.spans.iter().any(|s| s.content.contains(want))
         };
-        if !h.workspace.is_empty() {
-            let model: &str = h.model.split(" · ").next().unwrap_or("");
-            let passes: [&str; 2] = [model, " ctx"];
-            'pass: for want in passes.iter().filter(|w| !w.is_empty()) {
-                if says(&line, want) {
+        // The model stays on the row ahead of the price window, the title, the last turn's numbers,
+        // the spend, the git field and the path: each gives way in that order until it fits.
+        let model_cols = h.model.find(" · ").unwrap_or(h.model.len());
+        if model_cols > 0 && !says(&line, &h.model[..model_cols]) {
+            let model = h.model[..model_cols].to_string();
+            let shrinks: [fn(&mut Header, &str) -> bool; 5] = [
+                |h, model| {
+                    let had = h.model != model;
+                    h.model = model.to_string();
+                    had
+                },
+                |h, _| {
+                    let had = h.out_tokens.is_some() || h.duration_ms.is_some();
+                    h.out_tokens = None;
+                    h.duration_ms = None;
+                    h.tok_per_s = None;
+                    had
+                },
+                |h, _| h.spent_micros.take().is_some(),
+                |h, _| {
+                    let had = !h.git.is_empty();
+                    h.git.clear();
+                    had
+                },
+                |h, _| {
+                    let had = !h.workspace.is_empty();
+                    h.workspace.clear();
+                    had
+                },
+            ];
+            for shrink in shrinks {
+                if !shrink(&mut h, &model) {
+                    continue;
+                }
+                line = h.line(fit);
+                if says(&line, &model) {
                     break;
                 }
-                // Only a row that has to shrink pays for the path's copy.
-                let full = h.workspace.clone();
-                let mut room = visible_width(&full);
-                while room > PATH_FLOOR {
-                    room = room.saturating_sub(4).max(PATH_FLOOR);
-                    h.workspace = ellipsise_left(&full, room);
-                    let try_ = h.line(fit);
-                    if says(&try_, want) {
-                        line = try_;
-                        break 'pass;
-                    }
+                if let Some(l) = self.shrink_left(&mut h, fit, &model) {
+                    line = l;
+                    break;
                 }
-                // Nothing at this rung: the path is whole again before the next pass asks for less.
-                h.workspace = full;
             }
         }
-        // A row too narrow for either keeps its whole path: `line` is the row the whole path drew.
+        if h.context.is_some_and(|c| c.tokens > 0)
+            && !says(&line, " ctx")
+            && let Some(l) = self.shrink_left(&mut h, fit, " ctx")
+        {
+            line = l;
+        }
         // The door's price window, cut out of the tail and given its own register: the expensive
         // hours are the warning, and every other state keeps the tail's faint. The door is
         // `header_door`'s answer - the same one the segment was built with - and a segment it
@@ -116,6 +138,40 @@ impl App {
             at += s.width();
         }
         (crate::ui::render::row(&line, self.cfg.palette()), path)
+    }
+
+    /// The left half shortened until `want` is on the row: the path from its left down to its
+    /// floor, then a long title from its right. `None` when no length brings it back, with `h`
+    /// whole again.
+    fn shrink_left(
+        &self,
+        h: &mut Header,
+        fit: usize,
+        want: &str,
+    ) -> Option<rano::render::text::Line> {
+        let says = |l: &rano::render::text::Line| l.spans.iter().any(|s| s.content.contains(want));
+        let (path, name) = (h.workspace.clone(), h.name.clone());
+        let mut room = visible_width(&path);
+        while !path.is_empty() && room > PATH_FLOOR {
+            room = room.saturating_sub(4).max(PATH_FLOOR);
+            h.workspace = ellipsise_left(&path, room);
+            let l = h.line(fit);
+            if says(&l) {
+                return Some(l);
+            }
+        }
+        let mut room = visible_width(&name);
+        while room > TITLE_FLOOR {
+            room = room.saturating_sub(4).max(TITLE_FLOOR);
+            h.name = crate::ui::render::trim_to(&name, room);
+            let l = h.line(fit);
+            if says(&l) {
+                return Some(l);
+            }
+        }
+        h.workspace = path;
+        h.name = name;
+        None
     }
 
     /// The header's facts, in rano's words - `rano::agent::header` lays them out (most
@@ -268,6 +324,9 @@ pub(crate) use rano::agent::header::header_model;
 
 /// The shortest the header's path gets: rano's own floor, below which it drops the path instead.
 const PATH_FLOOR: usize = 8;
+
+/// The fewest columns a long title is cut to so the model fits beside it.
+const TITLE_FLOOR: usize = 16;
 
 /// The context size as the head says it, and how much wider that is than rano's field.
 struct CtxSaid {

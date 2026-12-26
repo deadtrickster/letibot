@@ -1,0 +1,9 @@
+80: audit@lab2x1  /tmp/ta/ws (master!1)  deepseek/deepseek-flash · $0.0123 · 100 ctx
+120: audit@lab2x1  /tmp/ta/ws (master!1)   1/1 · deepseek/deepseek-flash · $0.0123 · 100 ctx · 0% cached · 10000 tok/s · 2 ms
+200: audit@lab2x1  /tmp/ta/ws (master!1)                                          1/1 · deepseek/deepseek-flash · off-peak -50% until Mon 02:00 · $0.0123 · 100 ctx · 0% cached · 10000 tok/s · 2 ms · 10 out
+80: long-explain-the-cache-…  …/ta/ws (master!1)   deepseek/deepseek-flash · 100 ctx
+120: long-explain-the-cache-miss-3@l…  …/ta/ws (master!1)    deepseek/deepseek-flash · $0.0123 · 100 ctx · 10000 tok/s · 2 ms
+200: long-explain-the-cache-miss-3@lab2x1  /tmp/ta/ws (master!1)                  1/1 · deepseek/deepseek-flash · off-peak -50% until Mon 02:00 · $0.0123 · 100 ctx · 0% cached · 10000 tok/s · 2 ms · 10 out
+80: longslow-why-did-the-pre…  (master!1)          deepseek/deepseek-flash · 100 ctx
+120: longslow-why-did-the-prefix-cach…  …/ta/ws (master!1)   deepseek/deepseek-flash · $0.0123 · 100 ctx · 10000 tok/s · 2 ms
+200: longslow-why-did-the-prefix-cache-miss-on-the-second-round@lab2x1  /tmp/ta/ws (master!1)    deepseek/deepseek-flash · off-peak -50% until Mon 02:00 · $0.0123 · 100 ctx · 0% cached · 10000 tok/s · 2 ms
