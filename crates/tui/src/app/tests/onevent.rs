@@ -436,6 +436,7 @@ fn the_trouble_lines_on_screen_are_the_model_s_standing_lines() {
             log: vec!["10:31:01 · connection refused".into()],
             ended: None,
             gone: false,
+            next_ms: None,
         },
         SessionEvent::Warning {
             code: "limit_park".into(),
@@ -452,6 +453,7 @@ fn the_trouble_lines_on_screen_are_the_model_s_standing_lines() {
             log: vec![],
             ended: Some("the endpoint at 127.0.0.1:8080 answers again".into()),
             gone: true,
+            next_ms: None,
         },
         SessionEvent::Warning {
             code: "self_door_back".into(),

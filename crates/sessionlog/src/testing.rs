@@ -429,6 +429,7 @@ pub fn one_of_each() -> Vec<SessionEvent> {
             ],
             ended: Some("answered after 3 attempts, 52s".into()),
             gone: false,
+            next_ms: None,
         },
         // A prompt out on a door with nothing back yet (`PROTOCOL_VERSION` 89): the door, the
         // prompt's size, whether the door has been sent it before, and the silence it is given.

@@ -97,7 +97,7 @@ pub(crate) fn is_park_reason(reason: &str) -> bool {
 }
 
 /// `00:08` in the local zone, with the weekday when it is not today.
-fn local_clock(now_ms: u64, ms: u64) -> String {
+pub(crate) fn local_clock(now_ms: u64, ms: u64) -> String {
     let (Some(now), Some(at)) = (local_tm(now_ms), local_tm(ms)) else {
         return String::new();
     };

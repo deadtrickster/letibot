@@ -288,6 +288,7 @@ mod tests {
             log: Vec::new(),
             ended: None,
             gone,
+            next_ms: None,
         }
     }
 

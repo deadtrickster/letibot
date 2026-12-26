@@ -524,6 +524,7 @@ impl App {
             log,
             ended,
             gone,
+            next_ms,
         } = e
         else {
             unreachable!("on_model_retry was handed an event it does not handle")
@@ -537,8 +538,17 @@ impl App {
             }
             return Disposition::Rendered;
         }
+        // The send failed: its wait for a first byte is over, whatever the row said. A self door's
+        // wait and a seat wait are other waits and stay.
+        self.first_byte = None;
+        self.door_queue = None;
         match live {
-            None => self.file_retry(host, attempts, said, log, ended, ts),
+            None => {
+                self.file_retry(host, attempts, said, log, ended, ts);
+                if let Some((_, Note::Retrying(r))) = self.notes.last_mut() {
+                    r.next_ms = next_ms;
+                }
+            }
             Some(i) => {
                 let seam = match self.notes[i].0 {
                     Placed::Seam(at) => at,
@@ -551,6 +561,7 @@ impl App {
                     r.log = log;
                     r.ended = ended;
                     r.moved_ms = ts;
+                    r.next_ms = next_ms;
                 }
                 // The row is a seam the walk has already passed and the walk is incremental, so the
                 // one honest way to move a drawn row is to make it draw again from the row before.
@@ -580,6 +591,7 @@ impl App {
             ended,
             ts,
             moved_ms: ts,
+            next_ms: None,
         }));
     }
 }

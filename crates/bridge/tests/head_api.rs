@@ -6626,6 +6626,7 @@ fn a_provider_trouble_rides_the_completion_and_never_ends_it() {
         log: Vec::new(),
         ended: None,
         gone,
+        next_ms: None,
     };
     hub.publish(retry(false));
     let standing = |addr: SocketAddr, model: &str| -> Option<Value> {

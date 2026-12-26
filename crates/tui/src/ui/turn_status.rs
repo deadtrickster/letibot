@@ -888,9 +888,14 @@ fn first_byte_line(wait: &FirstByteWait, now_ms: u64, w: usize, slow: bool) -> L
 /// count the notice gives. Facts drop from the right as the row narrows.
 fn retry_line(r: &crate::app::Retry, wait: Option<&FirstByteWait>, now_ms: u64, w: usize) -> Line {
     let count = format!("retry {}", r.attempts);
-    let clock = match wait.filter(|f| f.since_ms >= r.moved_ms) {
-        Some(f) => format!("sent again {}", span(now_ms.saturating_sub(f.since_ms))),
-        None => format!("failed {} ago", span(now_ms.saturating_sub(r.moved_ms))),
+    let clock = match (wait.filter(|f| f.since_ms >= r.moved_ms), r.next_ms) {
+        (Some(f), _) => format!("sent again {}", span(now_ms.saturating_sub(f.since_ms))),
+        (None, Some(next)) if next > now_ms => format!(
+            "again at {} (in {})",
+            crate::ui::transcript::turn::local_clock(now_ms, next),
+            span(next - now_ms)
+        ),
+        (None, _) => format!("failed {} ago", span(now_ms.saturating_sub(r.moved_ms))),
     };
     let candidates = [
         format!("{count} · {} · {clock}", r.reason()),

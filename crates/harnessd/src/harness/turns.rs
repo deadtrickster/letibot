@@ -5028,8 +5028,8 @@ impl Harness {
                     }
                 }
             };
-            // Nothing is published here: the wait is not news. The attempt that just failed moved the row
-            // (`outage_failed`), and a row per attempt - three in three seconds for one endpoint - is the wall.
+            // The one row moves to say when the next send goes; it is still one row, not one per attempt.
+            self.announce_wait(wait);
             match self.wait_through_retry(wait) {
                 Waited::Out => {}
                 Waited::Reask => {
@@ -5413,6 +5413,7 @@ impl Harness {
                 // count alone.
                 unreachable_of: (refused_connection(e) && !restarting)
                     .then(|| UNREACHABLE_ATTEMPTS.min(self.cfg.http_retries.saturating_add(1))),
+                shown: false,
             }),
         };
         if let Some(old) = displaced {
@@ -5422,17 +5423,33 @@ impl Harness {
             // switch to GLM, whose request was the one that timed out).
             self.end_outage(&old, Ended::Moved);
         }
-        if let Some(o) = self.outage.as_ref()
+        if let Some(o) = self.outage.as_mut()
             && (o.attempts >= 2 || o.unreachable_of.is_some_and(|of| of > 1))
         {
-            self.publish_live(o);
+            o.shown = true;
+        }
+        if let Some(o) = self.outage.as_ref().filter(|o| o.shown) {
+            self.publish_live(o, None);
+        }
+    }
+
+    /// The ladder is about to wait: the line moves to say when it sends again. From the first
+    /// failure, so a 429's wait is on the screen at once and not after the second attempt fails.
+    fn announce_wait(&mut self, wait: std::time::Duration) {
+        let Some(o) = self.outage.as_mut() else {
+            return;
+        };
+        o.shown = true;
+        let next = letibot_sessionlog::event::now_ms().saturating_add(wait.as_millis() as u64);
+        if let Some(o) = self.outage.as_ref() {
+            self.publish_live(o, Some(next));
         }
     }
 
     /// The line's current value, published: the ladder is still trying, so there is no ending on it.
     /// The wire still has a field for one - a daemon ahead of this build may settle a line - and this
     /// build ends one only by withdrawing it.
-    fn publish_live(&self, outage: &Outage) {
+    fn publish_live(&self, outage: &Outage, next_ms: Option<u64>) {
         self.hub.publish(SessionEvent::ModelRetry {
             host: outage.host.clone(),
             attempts: outage.attempts,
@@ -5440,6 +5457,7 @@ impl Harness {
             log: outage.log.clone(),
             ended: None,
             gone: false,
+            next_ms,
         });
     }
 
@@ -5447,7 +5465,7 @@ impl Harness {
     /// says the news is filed beside it. A head drops the line rather than settling it, because a
     /// recovered retry is not a finding and a spent ladder has a row of its own.
     fn withdraw_series(&self, outage: &Outage) {
-        if outage.attempts < 2 {
+        if !outage.shown {
             return;
         }
         self.hub.publish(SessionEvent::ModelRetry {
@@ -5457,6 +5475,7 @@ impl Harness {
             log: outage.log.clone(),
             ended: None,
             gone: true,
+            next_ms: None,
         });
     }
 
@@ -7278,6 +7297,8 @@ pub(crate) struct Outage {
     /// R683: the bound an address with nothing behind it is retried to, so the live line reads
     /// `provider unreachable, retry n/N` rather than a count with no end in sight.
     unreachable_of: Option<u32>,
+    /// The live line was published, so its ending has to withdraw it.
+    shown: bool,
 }
 
 impl Outage {
@@ -8256,6 +8277,7 @@ mod endpoint_retry {
             reason: "429 rate limited".into(),
             log: Vec::new(),
             unreachable_of: None,
+            shown: false,
         };
         let counted = fallback_notice(
             "glm/glm-4.6",
@@ -8290,6 +8312,7 @@ mod endpoint_retry {
             reason: "timeout".into(),
             log: Vec::new(),
             unreachable_of: None,
+            shown: false,
         };
         let moved = fallback_notice(
             "darwin/darwin-180b",
@@ -8340,6 +8363,7 @@ mod endpoint_retry {
             reason: "502 server error".into(),
             log: Vec::new(),
             unreachable_of: None,
+            shown: false,
         };
         let failed = outage.did_not_answer();
         assert!(
@@ -8370,6 +8394,7 @@ mod endpoint_retry {
                 "10:32:03 · 502 server error".into(),
             ],
             unreachable_of: None,
+            shown: false,
         };
         assert_eq!(
             outage.retrying(),

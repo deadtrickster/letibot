@@ -1919,6 +1919,10 @@ pub enum SessionEvent {
         /// line - a recovered retry is not a finding, so it leaves no row at all.
         #[serde(default)]
         gone: bool,
+        /// When the next attempt is sent, Unix ms: set on the publish made as the wait starts,
+        /// so a head can say `retry at 01:12` from the first failure. Absent from older daemons.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        next_ms: Option<u64>,
     },
     /// The prompt is OUT on a door and nothing has come back yet, as the facts a reader watching a
     /// silent screen needs. One per SEND: a round that retries publishes a second with `attempt`
