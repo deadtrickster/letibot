@@ -66,7 +66,10 @@ fn a_typed_query_tints_its_hits_and_counts_them() {
     type_query(&mut a, "cache key");
     let after = frame(&mut a, 100, 20);
     assert!(a.find.is_some(), "ctrl-f opened no bar");
-    assert!(after.contains("\u{1b}[7m"), "no match was tinted:\n{after}");
+    assert!(
+        after.contains("\u{1b}[7;33m"),
+        "no match was tinted:\n{after}"
+    );
     let bar = bar(&mut a, 100, 20);
     assert!(bar.contains("1/2"), "the counter is wrong: {bar:?}");
     // The reader is on the first hit, and that row was not on the screen a frame ago.
@@ -303,4 +306,130 @@ fn a_project_search_draws_the_hits_and_opens_the_one_under_the_cursor() {
     });
     assert_eq!(all, Some(true), "alt-o did not widen the scope");
     assert_eq!(a.find.as_ref().and_then(|f| f.scope), Some(Scope::Sessions));
+}
+
+/// The counter counts every match the screen tints: a row carrying the words three times is three
+/// matches of four, not one row of two - the bar and the tint say the same number.
+#[test]
+fn the_counter_counts_every_occurrence_the_screen_tints() {
+    let mut a = app();
+    a.session_id = "s-find".into();
+    a.items = vec![
+        SnapshotItem {
+            item_id: "i1".into(),
+            kind: "assistant".into(),
+            ledger_head: String::new(),
+            ts: 0,
+            item: Some(TranscriptItem::Assistant {
+                text: "cache key here, cache key there, cache key again".into(),
+                tool_calls: Vec::new(),
+                truncated: false,
+            }),
+            citations: Vec::new(),
+        },
+        SnapshotItem {
+            item_id: "i2".into(),
+            kind: "assistant".into(),
+            ledger_head: String::new(),
+            ts: 0,
+            item: Some(TranscriptItem::Assistant {
+                text: "one more cache key".into(),
+                tool_calls: Vec::new(),
+                truncated: false,
+            }),
+            citations: Vec::new(),
+        },
+    ];
+    a.invalidate_history();
+    a.key(Key::CtrlF);
+    type_query(&mut a, "cache key");
+    let screen = frame(&mut a, 100, 20);
+    let bar = bar(&mut a, 100, 20);
+    assert!(
+        bar.contains("1/4"),
+        "the counter does not count occurrences: {bar:?}"
+    );
+    // Every occurrence is tinted - the current one with its own mark, the rest plain.
+    let tints = screen.matches("\u{1b}[7;33m").count() + screen.matches("\u{1b}[7m").count();
+    assert_eq!(
+        tints, 4,
+        "the tinted matches do not match the count:\n{screen}"
+    );
+}
+
+/// The match the counter names is tinted apart from the rest of its own row.
+#[test]
+fn the_current_match_is_drawn_apart_from_the_others() {
+    let mut a = app();
+    a.session_id = "s-find".into();
+    a.items = vec![SnapshotItem {
+        item_id: "i1".into(),
+        kind: "assistant".into(),
+        ledger_head: String::new(),
+        ts: 0,
+        item: Some(TranscriptItem::Assistant {
+            text: "cache key here and cache key there".into(),
+            tool_calls: Vec::new(),
+            truncated: false,
+        }),
+        citations: Vec::new(),
+    }];
+    a.invalidate_history();
+    a.key(Key::CtrlF);
+    type_query(&mut a, "cache key");
+    let screen = frame(&mut a, 100, 20);
+    let bar = bar(&mut a, 100, 20);
+    assert!(bar.contains("1/2"), "{bar:?}");
+    assert_eq!(
+        screen.matches("\u{1b}[7;33m").count(),
+        1,
+        "the current match is not drawn apart:\n{screen}"
+    );
+    assert_eq!(
+        screen.matches("\u{1b}[7m").count(),
+        1,
+        "the neighbour did not keep the plain mark:\n{screen}"
+    );
+}
+
+/// A failure row is searched by the reason the row draws - a failed call nobody can find by what
+/// it says it failed at is a failure find does not search.
+#[test]
+fn a_failure_rows_reason_is_searched() {
+    let mut a = app();
+    a.session_id = "s-find".into();
+    a.items = vec![SnapshotItem {
+        item_id: "r1".into(),
+        kind: "tool_result".into(),
+        ledger_head: String::new(),
+        ts: 0,
+        item: Some(TranscriptItem::ToolResult {
+            call_id: "c1".into(),
+            name: "bash".into(),
+            outcome: letibot_transcript::ToolOutcome::Failed {
+                reason: "missing credential".into(),
+            },
+            payload: "ok".into(),
+            edits: Vec::new(),
+            origin: None,
+            media: None,
+            blobs: Vec::new(),
+            ran_ms: None,
+            decision: None,
+        }),
+        citations: Vec::new(),
+    }];
+    a.invalidate_history();
+    a.key(Key::CtrlF);
+    type_query(&mut a, "missing credential");
+    let screen = frame(&mut a, 100, 20);
+    let bar = bar(&mut a, 100, 20);
+    assert!(
+        bar.contains("1/1"),
+        "a failure's reason is not searched: {bar:?}\n{screen}"
+    );
+    assert!(
+        screen.contains("\u{1b}[7;33m"),
+        "the failure row was not tinted:\n{screen}"
+    );
 }

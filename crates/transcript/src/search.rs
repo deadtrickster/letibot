@@ -12,7 +12,7 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use crate::{Speaker, TranscriptItem, UserPart};
+use crate::{Speaker, ToolOutcome, TranscriptItem, UserPart};
 
 /// Who a row's words belong to, as far as a search is concerned. Three, because that is what a
 /// person filters by: their own turns, the model's, and what a tool did.
@@ -460,11 +460,38 @@ pub fn segments(item: &TranscriptItem) -> Vec<Seg<'_>> {
             }
             out
         }
-        TranscriptItem::ToolResult { name, payload, .. } => vec![Seg {
-            role: Role::Tool,
-            tool: name.as_str(),
-            text: Cow::Borrowed(payload),
-        }],
+        TranscriptItem::ToolResult {
+            name,
+            payload,
+            outcome,
+            ..
+        } => {
+            // The payload is the row's body; a failed call's REASON is drawn on the row too (its red
+            // card says `FAILED — <reason>`), so it is words this query searches as well: a failure
+            // nobody can find by its reason is a failure find does not search.
+            let mut out = vec![Seg {
+                role: Role::Tool,
+                tool: name.as_str(),
+                text: Cow::Borrowed(payload),
+            }];
+            let why = match outcome {
+                ToolOutcome::Failed { reason } => Some(reason.as_str()),
+                ToolOutcome::Abstained { reason } => Some(reason.as_str()),
+                ToolOutcome::NotRun { why } => Some(why.as_str()),
+                ToolOutcome::Ok
+                | ToolOutcome::Denied { .. }
+                | ToolOutcome::Timeout
+                | ToolOutcome::Backgrounded { .. } => None,
+            };
+            if let Some(why) = why.filter(|w| !w.trim().is_empty()) {
+                out.push(Seg {
+                    role: Role::Tool,
+                    tool: name.as_str(),
+                    text: Cow::Owned(why.to_string()),
+                });
+            }
+            out
+        }
         TranscriptItem::Notice { text, .. } => vec![Seg {
             role: Role::Agent,
             tool: "",
@@ -507,6 +534,20 @@ pub struct RowMatch {
     pub role: Role,
     pub tool: String,
     pub excerpt: String,
+}
+
+/// How many matches one row holds for `query`: every occurrence of every wanted needle in every
+/// segment this query accepts. A row is one hit to jump between, and one match per occurrence to
+/// count - the bar tints each one, so it counts each one.
+pub fn match_count(query: &Query, item: &TranscriptItem) -> usize {
+    if query.is_empty() {
+        return 0;
+    }
+    segments(item)
+        .iter()
+        .filter(|seg| query.wants().accepts(seg.role, seg.tool))
+        .map(|seg| query.hits(&seg.text).len())
+        .sum()
 }
 
 /// The first piece of `item` this query wants and finds, with an excerpt around the match.
