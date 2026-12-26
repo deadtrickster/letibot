@@ -627,6 +627,13 @@ fn compute(
     at_ms: i64,
     out: &mut Pass,
 ) {
+    // The row as it is now, not as the pass's list read it: a pass can run for minutes, and a
+    // daemon that took the owner over meanwhile has written its own pid and start.
+    let owner = &store
+        .owner(&owner.id)
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| owner.clone());
     match owner.state {
         OwnerState::Live => {
             let mut a = activity(store, owner, places);
@@ -651,9 +658,13 @@ fn compute(
                 }
                 return;
             };
-            store
-                .set_owner_state(&owner.id, OwnerState::Closing, &why, at_ms)
-                .ok();
+            if !store.begin_close(owner, &why, at_ms).unwrap_or(false) {
+                out.kept.push(format!(
+                    "{}: its row changed while it was judged, so it is judged again next pass",
+                    owner.id
+                ));
+                return;
+            }
             out.acts.push(journal(
                 store,
                 at_ms,
@@ -676,6 +687,10 @@ fn compute(
         .ok()
         .flatten()
         .unwrap_or_else(|| owner.clone());
+    // A daemon's open puts the row back to `live`: its compute is that daemon's again.
+    if owner.state != OwnerState::Closing {
+        return;
+    }
     reap_compute(store, places, ops, owner, at_ms, out);
 }
 
