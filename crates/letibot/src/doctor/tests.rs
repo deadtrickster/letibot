@@ -431,7 +431,7 @@ fn a_duplicate_table_is_named_and_hosts_tables_nest() {
     assert_eq!(unknown, vec!["host.lab.weird"]);
 }
 
-/// R649: a broken `leticode.toml` that kept its last good copy is a WARNING naming the file, the
+/// A broken `leticode.toml` that kept its last good copy is a WARNING naming the file, the
 /// line, the key and what was kept - not a fail row and never the built-in defaults silently.
 #[test]
 fn a_broken_leticode_toml_with_a_good_copy_is_a_warning() {

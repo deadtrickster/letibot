@@ -391,7 +391,7 @@ fn one_shot(tag: &str, scope: &str, probe_hangs: bool) -> OneShot {
     let ran = launcher(
         &script,
         // One quoted argument: a bare lowercase first word is a command shape, and `say`
-        // is no command (R428), so the one-shot prompt goes the way the usage names it.
+        // is no command, so the one-shot prompt goes the way the usage names it.
         &["say hi"],
         &wt,
         &bin,

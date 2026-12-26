@@ -31,8 +31,7 @@ struct Fixture {
     src: PathBuf,
     /// Whether this box's own store is a SPLIT set (`shared.db` + `projects/<key>.db`) rather than
     /// one `sessions.db`. Every box an operator runs today is the first, and a transfer out of it
-    /// carries `session.project` - a column a single-file store has never had, which is what made
-    /// arangodb1 refuse a move from mac1 (mac1 #4664).
+    /// carries `session.project` - a column a single-file store has never had.
     split_store: bool,
 }
 
@@ -456,8 +455,8 @@ impl Fixture {
 
     /// Where a host's OWN store is: that box's data directory - the store its daemons, its
     /// launcher and its `letibot --session ID` all read. Not a file inside the migration root:
-    /// a daemon started against the split set cannot see one, which is what made a moved session
-    /// unopenable on the box it had just been moved to (mac1 #4664, arangodb1).
+    /// a daemon started against the split set cannot see one, so a moved session there is
+    /// unopenable.
     fn remote_data(&self, host: &str) -> PathBuf {
         self.remotes.join(host).join(".local/share/letibot")
     }
@@ -666,9 +665,8 @@ fn a_move_to_a_host_carries_the_rows_the_tree_and_the_socket() {
 
 /// The daemon a move starts on the host carries the SEAT the source recorded: the point from the
 /// session's own row, and the shell and its read-only grants from the record `scripts/letibot` left
-/// beside its socket. Started without them the moved session had no `bash` and no `monitor` - `harnessd`
-/// defaults to no shell - and it opened at the destination's default point, because a box has no
-/// mode row for a folder it has just been handed. That is the report from arangodb1 (#4700).
+/// beside its socket. Without them the moved session has no shell - `harnessd`'s default - and
+/// opens at the destination's default point, since a box has no mode row for a new folder.
 #[test]
 fn the_daemon_a_move_starts_carries_the_seat_the_source_recorded() {
     let f = Fixture::new("seat");
@@ -729,8 +727,8 @@ fn the_daemon_a_move_starts_carries_the_seat_the_source_recorded() {
     assert!(text.contains("`writes allowed`"), "{text}");
     assert!(text.contains("daemon record"), "{text}");
 
-    // And the record a head lists on this box tells the truth about the session's seat: it used to
-    // carry `"bash": false` whatever the daemon on the host had been started with.
+    // And the record a head lists on this box tells the truth about the session's seat, not
+    // `"bash": false` whatever the daemon on the host was started with.
     let body = std::fs::read_to_string(f.record()).unwrap();
     assert!(body.contains("\"bash\": true"), "{body}");
     assert!(body.contains("\"mode\": \"writes allowed\""), "{body}");
@@ -1423,8 +1421,7 @@ fn no_src_is_asked_when_the_host_already_runs_this_build() {
 /// A session whose rows come out of a SPLIT store - which is every box an operator runs - carries
 /// `session.project`, and a single file inside the migration root has never had that column. The
 /// rows land in the store that box's own `letibot` reads: `~/.local/share/letibot`, its index and
-/// the project file that index names. mac1 #4664: `--to arangodb1` exported 43 transcripts and
-/// 22401 items, and arangodb1 refused to read them.
+/// the project file that index names.
 #[test]
 fn a_split_store_lands_in_the_hosts_own_data_directory() {
     let f = Fixture::split("split-destination");
@@ -1496,9 +1493,8 @@ fn a_split_store_lands_in_the_hosts_own_data_directory() {
 }
 
 /// A box whose only store is a legacy `sessions.db`: the move refuses - it does not write into a
-/// store the box's own daemons do not read - and the refusal says what is actually wrong. Not
-/// `the destination build is not the build that wrote the file`, which mac1 #4664 printed for two
-/// boxes at ONE commit, but the schema of the file it opened, named by path.
+/// store the box's own daemons do not read - and the refusal says what is actually wrong: not a
+/// build mismatch, but the schema of the file it opened, named by path.
 #[test]
 fn a_host_with_only_a_legacy_store_is_refused_with_the_file_and_the_column() {
     let f = Fixture::split("legacy-only-far");

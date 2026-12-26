@@ -831,8 +831,7 @@ pub struct Facts {
 /// launcher handed the daemon. Both are READ — the store's `session_mode` / `project_mode` rows and
 /// the record `scripts/letibot` writes beside its socket — because a daemon started with neither
 /// opens the session at `harnessd`'s own default and with no shell at all, which is a session that
-/// cannot run a command (arangodb1 #4700: the moved session had no `bash`, no `monitor`, and a
-/// point nobody had chosen for the box it landed on).
+/// cannot run a command.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Seat {
     /// The point, in a name this build's `Mode::parse` accepts — never the raw row, which a newer
@@ -1830,9 +1829,8 @@ impl Move {
         let stamp = format!("{}/.letibot/build-commit", endpoint.root);
         // The migration root's directory, before anything else and whatever the ending is: the
         // bundle is dropped into it, the store is written there and the daemon's socket is bound
-        // there, and on a host that has only ever been *deployed to* nothing has made it. The build
-        // path used to make it as a step of building; an installed daemon builds nothing, so the
-        // preparation is the step's own rather than a side effect of compiling.
+        // there, and on a host that has only ever been *deployed to* nothing has made it. An
+        // installed daemon builds nothing, so this cannot be a side effect of compiling.
         endpoint.run_ok(&format!(
             "mkdir -p {}",
             sh_quote(&format!("{}/.letibot", endpoint.root))?
@@ -3194,9 +3192,8 @@ fn parse_far_store(said: &str) -> Result<FarStore, String> {
 ///
 /// The WRITE is always the box's own data directory - the store that box's build opens for
 /// `--store DIR` (crates/harnessd/src/config.rs `store_at`), which is the store its daemon, its
-/// launcher and `letibot --session ID` read. `{root}/.letibot/sessions.db`, which is what this
-/// verb used to write, is invisible to all three: mac1 #4664, where `--to arangodb1` carried 43
-/// transcripts and 22401 items into a file arangodb1 then refused to open. A box whose ONLY store
+/// launcher and `letibot --session ID` read; `{root}/.letibot/sessions.db` is invisible to all
+/// three. A box whose ONLY store
 /// is a legacy `sessions.db` is not migrated into it either - the move makes the set that box's
 /// build reads, and the refusal says which file lacks which column.
 ///
@@ -3236,8 +3233,8 @@ fn store_path_of(
 /// session's ID, never by a hash of the folder the verb was typed in.
 ///
 /// Three shapes arrive here: a data directory, one of its files (`shared.db`, the `sessions.db`
-/// a split was carved out of, or `projects/<key>.db` - which is what `letibot --migrate` used to
-/// be handed, hashed from the cwd), and a single-file store (a pre-split box, and a host's).
+/// a split was carved out of, or `projects/<key>.db` hashed from the cwd), and a single-file store
+/// (a pre-split box, and a host's).
 ///
 /// For a set the project file is the one the session's OWN row names - `session.project` in
 /// `shared.db`, the store of record. `project_key(workspace_root)` is NOT that key for a session
@@ -3546,8 +3543,7 @@ mod tests {
 
     /// The daemon a move starts carries the seat the source RECORDED. `harnessd`'s own default is
     /// no shell (`allow_bash` is false) and a destination's store has no point row for a folder it
-    /// has just been handed, so a script without these opens a session that cannot run a command -
-    /// which is what a session moved to arangodb1 came back saying (#4700).
+    /// has just been handed, so a script without these opens a session that cannot run a command.
     #[test]
     fn the_daemon_script_carries_the_recorded_point_the_shell_and_the_grants() {
         let seat = Seat {
@@ -3778,9 +3774,9 @@ mod tests {
 
     /// A split set holding one session filed under a key its folder does NOT hash to - which is
     /// what every moved session is, since an import rewrites `workspace_root` and keeps the row's
-    /// `project`. The folder's own hash is a key with a real project file of its own (mac1's
-    /// `77ef789ede8c` was the letibot checkout's), so reading the wrong file answers with a store
-    /// that simply does not hold the session rather than with an error.
+    /// `project`. The folder's own hash is a key with a real project file of its own, so reading
+    /// the wrong file answers with a store that does not hold the session rather than with an
+    /// error.
     fn a_set_where_the_row_and_the_folder_disagree(session: &str) -> (PathBuf, String, String) {
         let dir = std::env::temp_dir().join(format!(
             "letibot-migrate-row-{}-{:?}",
@@ -3829,11 +3825,9 @@ mod tests {
         (dir, recorded, by_folder)
     }
 
-    /// mac1 #4632, measured at c2909d15c: `letibot migrate s-1796124070089117000 --to arangodb1`
-    /// from `~/Projects/letibot/letibot` said `no session … in projects/77ef789ede8c.db`. The
-    /// launcher handed the verb this folder's project file and the verb took the session's project
-    /// from a hash of its workspace, so it opened a project that never held the session. The id is
-    /// the whole question: its row in `shared.db` names the file.
+    /// A session's project is not a hash of the folder the verb was typed in, which can name a
+    /// project that never held it. The id is the whole question: its row in `shared.db` names the
+    /// file.
     #[test]
     fn a_session_is_found_by_its_id_and_not_by_a_hash_of_its_folder() {
         let (dir, recorded, by_folder) = a_set_where_the_row_and_the_folder_disagree("s-1");
@@ -4216,8 +4210,7 @@ mod tests {
     }
 
     /// The rule that makes the check worth having: a daemon that names NO commit cannot be
-    /// proved to be this build - `harnessd --version` printed exactly this for every commit
-    /// until R546 - so it is not used.
+    /// proved to be this build, so it is not used.
     #[test]
     fn an_installed_harnessd_that_names_no_commit_is_not_a_match() {
         let why =

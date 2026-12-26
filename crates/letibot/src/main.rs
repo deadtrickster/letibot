@@ -426,7 +426,7 @@ fn edit_distance(a: &str, b: &str, bound: usize) -> usize {
 /// For `unknown` the second line is the nearest verb, or `-` when nothing is near, and the third
 /// the verbs there are, so the launcher refuses in its own words with the list it is able to run.
 /// A binary too old to answer this door prints nothing and exits 2, and the launcher takes the word
-/// as the prompt it always was: the door can sharpen a refusal, never invent one.
+/// as a prompt: the door can sharpen a refusal, never invent one.
 fn check_word(args: &[String]) -> ExitCode {
     let Some(word) = args.first().map(String::as_str) else {
         eprintln!("letibot: --check-word takes one word");
@@ -523,8 +523,8 @@ fn main() -> ExitCode {
                     ExitCode::SUCCESS
                 } else if word == "--check-word" {
                     // The launcher's other question: not "what are the words" but "is THIS one of
-                    // them", with the nearest one attached. `docs/` R428: a word shaped like a
-                    // command used to reach the one-shot and bill a turn for a typo.
+                    // them", with the nearest one attached, so a typo of a command is not billed
+                    // as a one-shot turn.
                     check_word(&tail())
                 } else if word == "holds" {
                     // What every owner of this box holds, read off the store and the disk: a plan's
@@ -803,7 +803,7 @@ mod tests {
         );
     }
 
-    /// The shape that makes R428's refusal safe: only a bare lowercase word reads as a command, so
+    /// The shape that makes the refusal safe: only a bare lowercase word reads as a command, so
     /// every prompt anyone has ever passed — a phrase, a capitalised word, an accented one, a
     /// possessive — is still a prompt, and a flag was never a candidate.
     #[test]
@@ -835,7 +835,7 @@ mod tests {
     }
 
     /// A suggestion is offered only for a word that is plausibly a typo of one. `whereis` is the
-    /// operator's mistake from R428; `hello` and a word from another language are offered nothing,
+    /// operator's own typo; `hello` and a word from another language are offered nothing,
     /// because a refusal that guesses is worse than one that says it knows none.
     #[test]
     fn the_nearest_word_is_a_typo_and_not_a_guess() {
