@@ -1570,10 +1570,7 @@ fn a_note_that_is_a_document_folds_to_its_head_and_the_verb_has_the_rest() {
         .collect();
     assert_eq!(rows.len(), 1, "{screen}");
     assert!(rows[0].contains("denied: the gate timed out"), "{screen}");
-    assert!(
-        rows[0].contains("· click for details"),
-        "the hint is missing: {screen}"
-    );
+    assert!(rows[0].contains('…'), "the cut is not marked: {screen}");
     assert!(
         !screen.contains("line 1 of the rule it cites"),
         "the document is on the screen: {screen}"

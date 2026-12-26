@@ -389,10 +389,9 @@ mod tests {
         }
     }
 
-    /// A long line is cut in its facts, and the hint survives: the hint at the end of
-    /// a line is the first thing a narrow terminal cuts.
+    /// A long line gives up its hint and then its facts' tail, and stays one row.
     #[test]
-    fn a_long_account_is_trimmed_and_the_hint_is_kept() {
+    fn a_long_account_is_trimmed_and_the_hint_goes_first() {
         let cfg = RenderConfig {
             width: 80,
             color: false,
@@ -407,8 +406,8 @@ mod tests {
         assert_eq!(rows.len(), 1, "still one row at a narrow width: {rows:?}");
         assert!(rows[0].contains('…'), "the elision is visible: {rows:?}");
         assert!(
-            rows[0].contains("· click for details"),
-            "and it says how to read the rest: {rows:?}"
+            !rows[0].contains("click for details") && !rows[0].contains("session ·"),
+            "the boilerplate went before the facts: {rows:?}"
         );
     }
 }

@@ -63,17 +63,12 @@ impl Card {
     }
 
     /// The line cut to `cols` with the head's ellipsis, the accent kept to what survived the cut. The
-    /// hint is cut LAST, because a reader who cannot see it never learns the row opens: the facts
-    /// give way to it, and it goes only when the facts could not keep a stub beside it.
+    /// hint goes FIRST: the row opens on a click whether or not it says so, and the columns are
+    /// worth more to the facts.
     pub(crate) fn cut(&self, cols: usize) -> CardLine {
         let hint = format!(" · {CLICK}");
-        // The facts keep at least this much beside the hint; narrower, the line is cut whole.
-        const FACTS: usize = 16;
-        let hint_cols = visible_width(&hint);
         let text = match self.line.strip_suffix(hint.as_str()) {
-            Some(facts) if visible_width(&self.line) > cols && cols >= hint_cols + FACTS => {
-                format!("{}{hint}", trim_to(facts, cols - hint_cols))
-            }
+            Some(facts) if visible_width(&self.line) > cols => trim_to(facts, cols),
             _ => trim_to(&self.line, cols),
         };
         let kept = text

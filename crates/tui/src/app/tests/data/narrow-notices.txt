@@ -1,0 +1,6 @@
+a restart 80:     restarted, stopped by operator · down 4m12s · restored: 2 subagents, 1 …
+a restart 120:     session · restarted, stopped by operator · down 4m12s · restored: 2 subagents, 1 monitor · reminded: 1 job
+a restart 200:     session · restarted, stopped by operator · down 4m12s · restored: 2 subagents, 1 monitor · reminded: 1 job · click for details
+a red target 80:     ‼ main RED at 60bf819c · firecode · bin/firecode test failed (step 1/1)…
+a red target 120:     session · ‼ main RED at 60bf819c · firecode · bin/firecode test failed (step 1/1) · review red-main-60bf819c3342
+a red target 200:     session · ‼ main RED at 60bf819c · firecode · bin/firecode test failed (step 1/1) · review red-main-60bf819c3342 · click for details
