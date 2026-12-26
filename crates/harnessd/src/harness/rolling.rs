@@ -109,6 +109,67 @@ fn text_hash(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
+/// How many rounds after a swap its row waits for, counting re-reads and repeated calls.
+pub(crate) const WATCH_ROUNDS: usize = 10;
+
+/// A swap whose row is held until the rounds after it show whether the record hid something: a
+/// file read again that was read before, a call made again exactly as before.
+struct SwapWatch {
+    transcript_id: String,
+    at: usize,
+    files: HashSet<String>,
+    calls: HashSet<String>,
+    counts: (usize, usize, usize),
+    before: u64,
+    after: u64,
+    tail: u64,
+    chunks: usize,
+}
+
+/// Rounds, re-reads and repeated calls in `after`, up to [`WATCH_ROUNDS`] rounds. A re-read is a
+/// read of a file read before the swap; a repeat is a call identical to one made before it.
+pub(crate) fn watch_counts(
+    after: &[TranscriptItem],
+    files: &HashSet<String>,
+    calls: &HashSet<String>,
+) -> (usize, usize, usize) {
+    let (mut rounds, mut rereads, mut repeats) = (0usize, 0usize, 0usize);
+    for item in after {
+        let TranscriptItem::Assistant { tool_calls, .. } = item else {
+            continue;
+        };
+        if rounds == WATCH_ROUNDS {
+            break;
+        }
+        rounds += 1;
+        for c in tool_calls {
+            if calls.contains(&format!("{}\u{0}{}", c.name, c.arguments)) {
+                repeats += 1;
+            }
+            let args: serde_json::Value = serde_json::from_str(&c.arguments).unwrap_or_default();
+            let path = ["path", "file_path", "file"]
+                .iter()
+                .find_map(|k| args.get(*k).and_then(|v| v.as_str()));
+            let reads = c.name.contains("read") || c.name.contains("view");
+            let shell_read = args
+                .get("command")
+                .and_then(|v| v.as_str())
+                .filter(|cmd| {
+                    let first = cmd.split_whitespace().next().unwrap_or("");
+                    matches!(
+                        first,
+                        "cat" | "head" | "tail" | "sed" | "less" | "grep" | "rg"
+                    )
+                })
+                .is_some_and(|cmd| files.iter().any(|f| cmd.contains(f.as_str())));
+            if (reads && path.is_some_and(|p| files.contains(p))) || shell_read {
+                rereads += 1;
+            }
+        }
+    }
+    (rounds, rereads, repeats)
+}
+
 /// The harness's rolling state: the piece in flight, the session's pauses, and what was refused.
 #[derive(Default)]
 pub(crate) struct Rolling {
@@ -127,6 +188,8 @@ pub(crate) struct Rolling {
     pub(crate) door: Option<Arc<dyn MessagesBackend>>,
     /// The switch for this harness alone, over the daemon's: tests and the benchmark.
     pub(crate) forced: Option<bool>,
+    /// The last swap, until its row is written.
+    watch: Option<SwapWatch>,
 }
 
 struct Running {
@@ -295,6 +358,31 @@ impl Harness {
     /// A turn has ended: the session is idle from now.
     pub(crate) fn rolling_turn_ends(&mut self) {
         self.rolling.idle_since = Some(Instant::now());
+        self.rolling_watch_tick(false);
+    }
+
+    /// Count the rounds since the last swap, and write its row once it has [`WATCH_ROUNDS`] of
+    /// them, the conversation moved to another transcript, or `done` says so.
+    pub(crate) fn rolling_watch_tick(&mut self, done: bool) {
+        let Some(mut w) = self.rolling.watch.take() else {
+            return;
+        };
+        let same = w.transcript_id == self.transcript_id;
+        if same {
+            let after = self.session.items.get(w.at..).unwrap_or_default();
+            w.counts = watch_counts(after, &w.files, &w.calls);
+        }
+        if !done && same && w.counts.0 < WATCH_ROUNDS {
+            self.rolling.watch = Some(w);
+            return;
+        }
+        self.meter_swap(
+            "cold",
+            (w.before, w.after, w.tail),
+            w.chunks,
+            None,
+            Some(w.counts),
+        );
     }
 
     /// Whether rolling compaction runs for this session.
@@ -773,6 +861,8 @@ impl Harness {
         self.rolling_collect();
         self.rolling.running = None;
         let started = Instant::now();
+        // A swap still being watched is over: this one replaces it.
+        self.rolling_watch_tick(true);
         let Some(c) = self.compose() else {
             return Ok(None);
         };
@@ -806,7 +896,13 @@ impl Harness {
             } else {
                 "small_shrink"
             };
-            self.meter_swap("fold-fallback", before, base, tail, c.chunks, Some(why));
+            self.meter_swap(
+                "fold-fallback",
+                (before, base, tail),
+                c.chunks,
+                Some(why),
+                None,
+            );
             return Ok(None);
         }
         self.hub.warn(
@@ -848,7 +944,29 @@ impl Harness {
         });
         let (gained, lost) = self.adopt_reseat(reseat);
         let after = self.sent_len();
-        self.meter_swap("cold", before, after, tail, c.chunks, None);
+        let summarised = &items[..c.tail_from];
+        let mut calls = HashSet::new();
+        for item in summarised {
+            if let TranscriptItem::Assistant { tool_calls, .. } = item {
+                for t in tool_calls {
+                    calls.insert(format!("{}\u{0}{}", t.name, t.arguments));
+                }
+            }
+        }
+        self.rolling.watch = Some(SwapWatch {
+            transcript_id: self.transcript_id.clone(),
+            at: self.session.items.len(),
+            files: letibot_turn::Facts::of(summarised)
+                .files
+                .into_iter()
+                .collect(),
+            calls,
+            counts: (0, 0, 0),
+            before,
+            after,
+            tail,
+            chunks: c.chunks,
+        });
         eprintln!(
             "  {}: rolling swap: {} chunk record(s), {} -> {} in {} ms",
             self.cfg.session_id,
@@ -870,11 +988,10 @@ impl Harness {
     fn meter_swap(
         &self,
         outcome: &str,
-        before: u64,
-        after: u64,
-        tail: u64,
+        (before, after, tail): (u64, u64, u64),
         chunks: usize,
         why: Option<&'static str>,
+        watched: Option<(usize, usize, usize)>,
     ) {
         if !letibot_metrics::enabled() {
             return;
@@ -890,6 +1007,12 @@ impl Harness {
             .attr("unit", self.token_unit());
         if let Some(why) = why {
             e = e.attr("why", why);
+        }
+        if let Some((rounds, rereads, repeats)) = watched {
+            e = e
+                .attr("rounds", rounds as u64)
+                .attr("rereads", rereads as u64)
+                .attr("repeat_calls", repeats as u64);
         }
         e.emit();
     }

@@ -209,12 +209,13 @@ fn a_wall_with_stored_chunks_folds_with_no_summary_turn() {
     let ((), got) = letibot_metrics::capture(|| {
         h.compact().expect("the wall folds");
     });
+    let swapped = h.items().to_vec();
     assert_eq!(
         asked.summary_turns.load(Ordering::SeqCst),
         0,
         "no summary turn ran at the wall"
     );
-    let items = h.items();
+    let items = &swapped;
     assert!(items.len() < before, "{} -> {}", before, items.len());
     let head = letibot_turn::chunks::head(items);
     assert_eq!(
@@ -224,18 +225,59 @@ fn a_wall_with_stored_chunks_folds_with_no_summary_turn() {
     assert!(
         matches!(&items[head.raw_from], TranscriptItem::User { .. }),
         "the raw tail opens on an exchange: {:?}",
-        &items[head.raw_from]
+        items[head.raw_from]
     );
     assert!(matches!(
         &items[0],
         TranscriptItem::System { text, .. } if text.starts_with("Summary of an earlier part of this conversation (part 1).")
     ));
+    assert!(
+        !got.iter().any(|e| e.kind == letibot_metrics::kind::SWAP),
+        "the swap's row waits for the rounds after it"
+    );
+    // Ten rounds later the row is written, with what those rounds did again.
+    let ((), got) = letibot_metrics::capture(|| talk(&mut h, 24, 10));
     let swaps: Vec<_> = got
         .iter()
         .filter(|e| e.kind == letibot_metrics::kind::SWAP)
         .collect();
     assert_eq!(swaps.len(), 1, "{swaps:#?}");
     assert_eq!(swaps[0].outcome.as_deref(), Some("cold"));
+    assert_eq!(swaps[0].get("rounds"), Some(&10u64.into()));
+    assert_eq!(swaps[0].get("repeat_calls"), Some(&0u64.into()));
+}
+
+/// The cheap online signs of a record that hid something: a file read again, a call made again.
+#[test]
+fn the_rounds_after_a_swap_count_rereads_and_repeated_calls() {
+    use crate::harness::rolling::watch_counts;
+    use std::collections::HashSet;
+    let call = |name: &str, args: &str| TranscriptItem::Assistant {
+        text: String::new(),
+        tool_calls: vec![letibot_transcript::ToolCall {
+            id: "c".into(),
+            name: name.into(),
+            arguments: args.into(),
+        }],
+        truncated: false,
+    };
+    let files: HashSet<String> = ["/src/a.rs".to_string()].into();
+    let calls: HashSet<String> = ["bash\u{0}{\"command\":\"cargo test\"}".to_string()].into();
+    let after = vec![
+        call("read", r#"{"path":"/src/a.rs"}"#),
+        call("bash", r#"{"command":"cargo test"}"#),
+        call("bash", r#"{"command":"sed -n 1,9p /src/a.rs"}"#),
+        call("read", r#"{"path":"/src/b.rs"}"#),
+    ];
+    assert_eq!(watch_counts(&after, &files, &calls), (4, 2, 1));
+    let many: Vec<TranscriptItem> = (0..15)
+        .map(|_| call("read", r#"{"path":"/src/a.rs"}"#))
+        .collect();
+    assert_eq!(
+        watch_counts(&many, &files, &calls).0,
+        10,
+        "ten rounds at most"
+    );
 }
 
 /// The default: with the switch off, chunk records are ignored and the wall runs today's fold.
