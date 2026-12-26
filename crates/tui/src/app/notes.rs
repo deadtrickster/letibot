@@ -543,6 +543,8 @@ pub(crate) struct Retry {
     pub(crate) ts: u64,
     /// When the row last moved: the failed attempt the status row's clock counts from.
     pub(crate) moved_ms: u64,
+    /// When the daemon sends again, Unix ms, while it waits to.
+    pub(crate) next_ms: Option<u64>,
 }
 
 impl Retry {

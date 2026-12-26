@@ -12,6 +12,7 @@ fn series(attempts: u32) -> SessionEvent {
             .collect(),
         ended: None,
         gone: false,
+        next_ms: None,
     }
 }
 
@@ -108,8 +109,46 @@ fn a_withdrawn_series_gives_the_row_back() {
             log,
             ended: None,
             gone: true,
+            next_ms: None,
         },
     )));
     let row = a.turn_status(120);
     assert!(row.contains("attempt 1 of 3"), "{row}");
+}
+
+/// A 429 on the first send: the daemon says when it sends again, and the row says it at once.
+#[test]
+fn a_rate_limit_shows_when_the_next_send_goes_from_the_first_failure() {
+    let mut a = app();
+    a.clock(1_000);
+    a.apply(ServerFrame::Event(env_at(
+        1,
+        1_000,
+        testing::turn_started("t1"),
+    )));
+    a.apply(ServerFrame::Event(env_at(2, 2_000, first_byte(1))));
+    a.apply(ServerFrame::Event(env_at(
+        3,
+        3_000,
+        SessionEvent::ModelRetry {
+            host: "api.deepseek.com".into(),
+            attempts: 1,
+            said: "retrying: 1 attempt, 429 rate limited, 0s".into(),
+            log: vec!["01:10:01 · 429 rate limited".into()],
+            ended: None,
+            gone: false,
+            next_ms: Some(123_000),
+        },
+    )));
+    a.clock(5_000);
+    for w in [80, 120, 200] {
+        let row = a.turn_status(w);
+        assert!(!row.contains("attempt 1 of 3"), "{w}: {row}");
+        assert!(row.contains("retry 1 · 429 rate limited"), "{w}: {row}");
+    }
+    let row = a.turn_status(120);
+    assert!(
+        row.contains("again at ") && row.contains("(in 1m58s)"),
+        "{row}"
+    );
 }

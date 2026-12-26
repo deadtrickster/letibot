@@ -47,6 +47,7 @@ fn series(attempts: u32, ended: Option<&str>) -> SessionEvent {
             .collect(),
         ended: ended.map(str::to_string),
         gone: false,
+        next_ms: None,
     }
 }
 
@@ -123,6 +124,7 @@ fn withdrawn(attempts: u32) -> SessionEvent {
         log,
         ended: None,
         gone: true,
+        next_ms: None,
     }
 }
 

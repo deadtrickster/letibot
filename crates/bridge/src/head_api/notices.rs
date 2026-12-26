@@ -464,6 +464,7 @@ mod tests {
             log: Vec::new(),
             ended: ended.map(str::to_string),
             gone,
+            next_ms: None,
         }
     }
 

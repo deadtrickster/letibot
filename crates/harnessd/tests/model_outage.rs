@@ -141,6 +141,8 @@ struct Row {
     said: String,
     log: Vec<String>,
     gone: bool,
+    /// When the daemon said it sends again, on the frame made as a wait starts.
+    next_ms: Option<u64>,
 }
 
 fn classify(frame: ServerFrame) -> Option<Seen> {
@@ -160,12 +162,14 @@ fn classify(frame: ServerFrame) -> Option<Seen> {
                 said,
                 log,
                 gone,
+                next_ms,
                 ..
             } => Some(Seen::Series(Row {
                 attempts: *attempts,
                 said: said.clone(),
                 log: log.clone(),
                 gone: *gone,
+                next_ms: *next_ms,
             })),
             _ => None,
         },
@@ -376,14 +380,30 @@ fn one_outage_is_one_row_with_a_counter() {
         attempts, 3,
         "the ladder did not take the round three times, so this scenario measured nothing"
     );
-    let moves: Vec<(u32, bool)> = rec.series.iter().map(|r| (r.attempts, r.gone)).collect();
+    let moves: Vec<(u32, bool, bool)> = rec
+        .series
+        .iter()
+        .map(|r| (r.attempts, r.gone, r.next_ms.is_some()))
+        .collect();
     assert_eq!(
         moves,
-        vec![(2, false), (3, false), (3, true)],
-        "three failed attempts are ONE line that moves - 2, then 3 - and then goes: {:?}",
+        vec![
+            (1, false, true),
+            (2, false, false),
+            (2, false, true),
+            (3, false, false),
+            (3, true, false)
+        ],
+        "three failed attempts are ONE line that moves - 1, 2, then 3 - and then goes, and each \
+         wait says when the next send goes: {:?}",
         rec.series
     );
-    let live = &rec.series[0];
+    let first = &rec.series[0];
+    assert!(
+        first.said.starts_with("retrying: 1 attempt") && first.log.len() == 1,
+        "the line is up from the first failure: {first:?}"
+    );
+    let live = &rec.series[1];
     assert!(
         live.said
             .starts_with("retrying: 2 attempts, 503 server error, ")
