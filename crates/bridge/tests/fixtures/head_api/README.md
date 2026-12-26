@@ -1,7 +1,6 @@
 # head-api goldens - the contract LibreChat's staging mock replays
 
-These files are what `letibot-mcp head-api` really answered in `crates/bridge/tests/head_api.rs`
-(R693), with the volatile parts replaced by placeholders. The LibreChat staging mock replays them
+These files are what `letibot-mcp head-api` really answered in `crates/bridge/tests/head_api.rs`, with the volatile parts replaced by placeholders. The LibreChat staging mock replays them
 verbatim, and a change here is a change to teach there: the test that writes a file fails on the
 next byte that differs.
 
@@ -17,7 +16,7 @@ Rules the set pins:
 - Only an own card is written into a completion's text, as one `letibot-card` fence that ends the
   stream there. A board question raised mid-turn never enters the text: the stream carries on.
 - `GET /v1/cards` lists both kinds. `POST /v1/cards/answer` answers both, by the card's `req_id`.
-- A value ask (R706) - `sudo`'s password, an `ssh` passphrase, a key `letibot-secret` was asked for
+- A value ask - `sudo`'s password, an `ssh` passphrase, a key `letibot-secret` was asked for
   by name - is listed too, as `kind: "sudo"` or `"secret"` with `"masked": true`, `"choices": []`,
   `"free_reply": false`, `"owner": "session"` and `deadline_ms` (when the helper gives up), plus
   `waiting` and, when the ask carried them, `key`, `keep_ms`, `host`, `for_what`. `text`, a plain
@@ -55,7 +54,7 @@ Rules the set pins:
   card showed. A turn that changed nothing writes no fence and no tool fence carries `edits`.
 - `GET /v1/sessions`, `/v1/hosts` and `/v1/folders` are owner-only: a valid non-owner token is
   `403` `{"error":{"code":"not_owner",...}}`. A session the daemon does not hold is `stopped`
-  and `live: false`; rows are newest activity first. The panel's own filter (R731) is the store's:
+  and `live: false`; rows are newest activity first. The panel's own filter is the store's:
   by default `/v1/sessions` lists only the top-level sessions with `/remote-control` on, live or
   stopped - a session nobody exposed, a subagent and a shadow are not rows - and `?all=1` is the
   old answer, every row the head can see (still no subagent). Every row carries `held`, additive
@@ -74,9 +73,9 @@ Rules the set pins:
   the store does not hold is `404` `not_in_store`, one another live process holds is `409`
   `held_elsewhere`, and anything else is `502` `wake_failed`. A wake whose daemon is answering and
   still working through the resume is `202 {"waking":true,"session":<id>,"message":…}` - a wait,
-  not a failure (R731): the bound is `WAKE_PATIENCE`, 180 s, the resume's own.
+  not a failure: the bound is `WAKE_PATIENCE`, 180 s, the resume's own.
 - `GET /v1/models` lists every session the store exposes, daemon or none, and says which is which
-  with `state` (R731): `"running"` for one a daemon answers with, `"stopped"` for one on disk only.
+  with `state`: `"running"` for one a daemon answers with, `"stopped"` for one on disk only.
   The key is additive - a client that ignores it lists the model exactly as it did - and an archived
   session is on no list at all.
 - A chat message addressed to a stopped session wakes it when the token is the owner's, and the
@@ -100,7 +99,7 @@ Rules the set pins:
   `{"interrupting":true,"turn_id":...}` when a turn was running, `200 {"interrupting":false}`
   when idle, `404` for an unknown model. A completion following the interrupted turn ends on one
   `_Stopped._` line; an aborted stream is still only a detach.
-- A verb is explicit, never parsed out of a chat message (R683): `GET /v1/sessions/{model}/verbs`
+- A verb is explicit, never parsed out of a chat message: `GET /v1/sessions/{model}/verbs`
   lists what a chat may run and `POST /v1/sessions/{model}/verb` runs one line of it, both
   owner-only. The daemon's own reply comes back as `text`; a verb it knows and a chat may not run
   is `400 verb_not_allowed`, a word nobody knows `400 unknown_verb`.
@@ -274,7 +273,7 @@ Rules the set pins:
 - `POST /v1/sessions/{model}/blobs` puts the raw body (up to 64 MiB, optional `X-Filename`) in the
   box's store and answers `201` `{"id","mime","bytes","kind"}`, the mime sniffed from the bytes. The
   blob is readable through the route above once a row of the session names it.
-- A session's own two settings are owner-only too (R697). `GET /v1/sessions/{model}/models` lists
+- A session's own two settings are owner-only too. `GET /v1/sessions/{model}/models` lists
   the picker as the rows this box can take, always with exactly one `"current": true`; `window` is
   the catalogue's count or `null`. `POST …/model` answers `{"current":…, "applies":…}`, where
   `applies` is the moment the switch took (`now`, or the moment the daemon parked it for); a door
@@ -282,11 +281,11 @@ Rules the set pins:
   door whose window cannot hold the conversation, when no door could fold it to fit,
   `409 window_too_small` with `resident` and `window` beside the message. `POST …/mode` answers `{"mode": …}` with the point as the daemon's row
   spells it, `400 unknown_mode` for a word that names none, and `202 {"pending_card": …}` for
-  `allow-all` - which this server may not grant on a program's word, only ask (R486/R535). The dock
+  `allow-all` - which this server may not grant on a program's word, only ask. The dock
   lists that ask as a `"kind": "mode"` card of this session's, and answering it from the dock is the
   daemon's refusal, because a `remote` head cannot give a person's consent.
 - Which of the box's two llama-server queues a session's model requests claim is a person's setting
-  and a page's fact (R723). `POST /v1/sessions/{model}/visibility` with `{"visible":true|false}` says
+  and a page's fact. `POST /v1/sessions/{model}/visibility` with `{"visible":true|false}` says
   whether somebody is looking at the conversation right now - the word is required, and a body without
   a boolean `visible` is `400 no_visible` - and answers `200 {"visible":<the word said>}`: the frame
   is the whole request and nothing is read back. The daemon keeps the clock: the front queue while a
@@ -311,7 +310,7 @@ Rules the set pins:
 | `completion-turn-continues.sse` | a completion whose turn outlives the stream's deadline: the text it had so far, then one `letibot-notice` fence (`level: info`, `code: turn_continues`, the `follow` route), `finish_reason: "stop"`, `[DONE]` - never a 502. |
 | `completion-follow-after-timeout.sse` | the follow-on that picks that same turn up: the rest of its text, `finish_reason: "stop"`, `[DONE]`. |
 | `cards-list.json` | `GET /v1/cards` with one board question, one own permission and one own question open: all three, oldest first. The board's seat is one the room knows as `letibot`, so `seat` is `letibot@lab2x1`. The own permission's `allow_always` choice carries `kind` and `rule`; only the board card has `allow_always_hidden`. |
-| `cards-list-secret.json` | `GET /v1/cards` with one value ask open (R706): `kind: "sudo"`, `masked: true`, no choices, `owner: "session"`, and no value under any key. |
+| `cards-list-secret.json` | `GET /v1/cards` with one value ask open: `kind: "sudo"`, `masked: true`, no choices, `owner: "session"`, and no value under any key. |
 | `cards-secret-200.json` | `POST /v1/cards/secret` with `{"model","req_id","value"}` on an open ask: `{"accepted":true}`, and the program waiting on the helper channel gets exactly that value. |
 | `cards-secret-200-late.json` | the same POST after the helper's connection went away while its card stayed open: `{"accepted":false}` - nothing took the value. |
 | `cards-secret-404-stale.json` | the same card answered again: `404` `stale`. |
@@ -326,7 +325,7 @@ Rules the set pins:
 | `cards-answer-409-stale.json` | the same card answered again: `409`, `error: "stale"` and `code: "card_expired"`. |
 | `cards-answer-board-200.json` | the right choice on a board question: the answer lands on the asking seat's row, with `follow: false` (not an own card's turn). |
 | `notify-card.json` | the POST body to `/api/letibot/notify` when an own card is raised with no completion attached. |
-| `notify-secret-card.json` | the POST body when a value ask opens with no completion attached (R706): the fence is the card, with `kind`, `masked: true` and no options - and no value, in the body or in the fence. |
+| `notify-secret-card.json` | the POST body when a value ask opens with no completion attached: the fence is the card, with `kind`, `masked: true` and no options - and no value, in the body or in the fence. |
 | `notify-board-card.json` | the same for a board question relayed onto the session, from a seat the room knows as `letibot`. |
 | `notify-resolved.json` | the POST body when an own card is answered at a terminal head. |
 | `sessions-list.json` | `GET /v1/sessions` for an owner with one live session and one stored session the daemon does not hold. Also the panel's filter: a session with `/remote-control` off and a subagent, present in the store and in no row. |

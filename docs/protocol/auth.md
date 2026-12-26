@@ -474,8 +474,7 @@ What must not break, and is checked by the conformance suite (`conformance.md`):
 
 ## Sources checked
 
-Fetched 2026-12-22 from the pages named; `raw.githubusercontent.com` was unreachable from this box, so
-the rendered spec pages were read instead of the Markdown sources.
+Read from the rendered spec pages named.
 
 * MCP specification 2025-11-25, **Authorization**
   (`modelcontextprotocol.io/specification/2025-11-25/basic/authorization`): resource server and client
