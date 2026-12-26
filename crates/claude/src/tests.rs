@@ -666,6 +666,11 @@ fn a_fresh_cc_session_imports_and_a_resumed_one_does_not() {
     // Other namespaces are other packages' business.
     assert_eq!(import_target(false, &format!("oc-{id}")), None);
     assert_eq!(import_target(false, "s-1793010881933039000"), None);
+    assert_eq!(import_target(false, &format!("claude-{id}")), Some(id));
+    assert_eq!(import_target(true, &format!("claude-{id}")), None);
+    assert_eq!(continued(&format!("claude-{id}")), Some(id));
+    assert_eq!(continued(&format!("cc-{id}")), None);
+    assert_eq!(continued("claude-../etc"), None);
     // `cc-` with nothing behind it names no transcript.
     assert_eq!(import_target(false, "cc-"), None);
 }
