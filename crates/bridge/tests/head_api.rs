@@ -8549,6 +8549,128 @@ fn a_dm_said_through_the_api_reaches_the_seat_and_reads_back() {
     );
 }
 
+/// A thread reply in a dm goes through with or without `to` - the room reads the party off the
+/// root - and the seat it is for hears it on the thread. A plain dm with neither has no party
+/// anywhere, and is refused here by name rather than with the room's sentence about rooms.
+#[test]
+fn a_dm_thread_reply_needs_no_to_and_a_plain_dm_is_refused_by_name() {
+    let _env = lock_env();
+    let world = World::start("rmdmthread", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("rmdmthread");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let sam = seat(&room.socket(), "s-sam");
+
+    // Sam opens the dm: the thread's root.
+    let root = match sam
+        .request(&letibot_room::Request::Dm {
+            id: "w-1".into(),
+            to: "operator".into(),
+            text: "which port?".into(),
+            thread: None,
+            attachments: Vec::new(),
+        })
+        .expect("the dm lands")
+    {
+        letibot_room::Response::Said { message, .. } => message.seq,
+        other => panic!("the seat was refused: {other:?}"),
+    };
+
+    // Without `to`: the shape a pane sends once it has lost the peer.
+    let (status, body) = call(
+        addr,
+        "POST",
+        "/v1/rooms/dm/messages",
+        Some(TOKEN_A),
+        Some(&json!({ "text": "5433", "thread": root }).to_string()),
+    );
+    assert_eq!(status, 201, "{body}");
+    // With `to` naming the same party: the same reply.
+    let (status, body) = call(
+        addr,
+        "POST",
+        "/v1/rooms/dm/messages",
+        Some(TOKEN_A),
+        Some(&json!({ "text": "and only that one", "thread": root, "to": "s-sam" }).to_string()),
+    );
+    assert_eq!(status, 201, "{body}");
+    let last: u64 = serde_json::from_str::<Value>(&body).unwrap()["seq"]
+        .as_u64()
+        .unwrap();
+
+    // Sam reads the thread and finds both, each said to it - the first without the body having
+    // named it.
+    match sam
+        .request(&letibot_room::Request::Read {
+            room: "dm".into(),
+            since: 0,
+            last: None,
+            thread: Some(root),
+            before: None,
+        })
+        .expect("the seat reads its thread")
+    {
+        letibot_room::Response::History(h) => {
+            let texts: Vec<&str> = h.rows.iter().map(|m| m.text.as_str()).collect();
+            assert_eq!(texts, ["which port?", "5433", "and only that one"], "{h:?}");
+            assert!(
+                h.rows
+                    .iter()
+                    .skip(1)
+                    .all(|m| m.to.as_deref().is_some_and(|t| t.starts_with("s-sam"))),
+                "{h:?}"
+            );
+        }
+        other => panic!("the seat's thread read: {other:?}"),
+    }
+
+    // A plain dm - no `to`, no thread - has no party anywhere. Refused by name, not with the
+    // room's sentence about rooms, and nothing was said.
+    let (status, body) = call(
+        addr,
+        "POST",
+        "/v1/rooms/dm/messages",
+        Some(TOKEN_A),
+        Some(r#"{"text":"hello?"}"#),
+    );
+    assert_eq!(status, 400, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["error"]["code"], "dm_needs_to", "{body}");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("`to`"),
+        "{body}"
+    );
+    assert!(!body.contains("not a room you can see"), "{body}");
+    // A `thread` that is not a whole number is that refusal, never a silently dropped thread that
+    // would read as the plain dm above.
+    let (status, body) = call(
+        addr,
+        "POST",
+        "/v1/rooms/dm/messages",
+        Some(TOKEN_A),
+        Some(r#"{"text":"hello?","thread":-1}"#),
+    );
+    assert_eq!(status, 400, "{body}");
+    assert!(body.contains("invalid_request"), "{body}");
+
+    // Nothing past the two replies reached Sam.
+    match sam
+        .request(&letibot_room::Request::Read {
+            room: "dm".into(),
+            since: last,
+            last: None,
+            thread: None,
+            before: None,
+        })
+        .expect("the seat reads its dms")
+    {
+        letibot_room::Response::History(h) => assert!(h.rows.is_empty(), "{h:?}"),
+        other => panic!("the seat's dm read: {other:?}"),
+    }
+}
+
 #[test]
 fn the_room_routes_are_owner_only() {
     let _env = lock_env();
