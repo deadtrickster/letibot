@@ -12,7 +12,8 @@
 //! `Config`, it is the client, so the follow has to build the client again - and the door leaving
 //! the file altogether must NOT stop a session that is answering fine. These tests are the whole
 //! door on one file stamp: address, key, window, the notice a removal owes the operator, and the
-//! broken file that changes nothing.
+//! broken file that changes nothing. And the door's picture cap, which is the client's as its url
+//! is: a `max_images` edited under a running session trims the next request.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -23,9 +24,10 @@ use std::time::Duration;
 
 use letibot_harnessd::config::{Config, ProviderConfig, Seat};
 use letibot_harnessd::harness::HarnessError;
-use letibot_harnessd::{Dialect, Harness, Parts};
+use letibot_harnessd::{Dialect, Harness, Parts, Voice};
 use letibot_sessionlog::SessionEvent;
 use letibot_sessionlog::hub::Hub;
+use letibot_sessionlog::protocol::{Attachment, AttachmentKind};
 
 /// Bytes one history row carries; the byte ledger counts a byte as a token.
 const ROW_BYTES: usize = 96 * 1024;
@@ -46,6 +48,9 @@ struct Door {
     auths: Arc<Mutex<Vec<String>>>,
     /// The `model` field of every request body answered, oldest first.
     models: Arc<Mutex<Vec<String>>>,
+    /// Per request answered, oldest first: the pictures it SENT, and the ones it named in place
+    /// because the door's cap left them out.
+    pictures: Arc<Mutex<Vec<(usize, usize)>>>,
 }
 
 impl Door {
@@ -57,6 +62,7 @@ impl Door {
             asks: Arc::new(AtomicU64::new(0)),
             auths: Arc::new(Mutex::new(Vec::new())),
             models: Arc::new(Mutex::new(Vec::new())),
+            pictures: Arc::new(Mutex::new(Vec::new())),
         });
         let d = door.clone();
         std::thread::spawn(move || {
@@ -82,6 +88,14 @@ impl Door {
     /// The `model` each request carried, oldest first.
     fn models(&self) -> Vec<String> {
         self.models
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Per request, oldest first: the pictures it sent, and the ones it named in place.
+    fn pictures(&self) -> Vec<(usize, usize)> {
+        self.pictures
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
@@ -118,6 +132,10 @@ fn answer(mut stream: TcpStream, door: &Door) -> std::io::Result<()> {
             .and_then(|v| v.get("model").and_then(|m| m.as_str()).map(str::to_string))
             .unwrap_or_default(),
     );
+    door.pictures
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(pictures(&body));
     let counted = prompt_tokens(&body);
     door.asks.fetch_add(1, Ordering::SeqCst);
     let sse = format!(
@@ -168,6 +186,46 @@ fn prompt_tokens(body: &str) -> u64 {
                     .unwrap_or(0)
         })
         .unwrap_or(0)
+}
+
+/// The pictures one request carried, and the ones it named in place: a sent picture is an
+/// `image_url` part, and a dropped one is a text part saying so. A message whose every part is
+/// text is one string on the wire, so a message that lost three pictures says so three times in
+/// it, and the placeholders are counted rather than the messages.
+fn pictures(body: &str) -> (usize, usize) {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(body) else {
+        return (0, 0);
+    };
+    let (mut sent, mut named) = (0, 0);
+    for m in v
+        .get("messages")
+        .and_then(|m| m.as_array())
+        .into_iter()
+        .flatten()
+    {
+        match m.get("content") {
+            Some(serde_json::Value::String(s)) => {
+                named += s.matches("dropped from context").count();
+            }
+            Some(serde_json::Value::Array(parts)) => {
+                for p in parts {
+                    match p.get("type").and_then(|t| t.as_str()) {
+                        Some("image_url") => sent += 1,
+                        Some("text")
+                            if p.get("text")
+                                .and_then(|t| t.as_str())
+                                .is_some_and(|t| t.contains("dropped from context")) =>
+                        {
+                            named += 1
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    (sent, named)
 }
 
 /// One request: the request line, its header block, and the body its `Content-Length` names.
@@ -273,6 +331,17 @@ fn write_providers_key(file: &path::Path, door: &Door, window: u64, key: &str) {
 /// The same entry with a chosen `model` line: what the door's default is edited to.
 fn write_providers_model(file: &path::Path, door: &Door, window: u64, model: &str) {
     write_file(file, &entry(&door.url, KEY_ONE, model, window));
+}
+
+/// The same entry with the door's own picture cap: the `[provider.wfollow] max_images` line an
+/// operator adds when the server behind the door starts refusing requests too rich in pictures.
+/// `None` is the entry without the line, which is how every other test here writes it.
+fn write_providers_cap(file: &path::Path, door: &Door, window: u64, max_images: Option<usize>) {
+    let mut text = entry(&door.url, KEY_ONE, "w-model", window);
+    if let Some(n) = max_images {
+        text.push_str(&format!("max_images = {n}\n"));
+    }
+    write_file(file, &text);
 }
 
 fn write_file(file: &path::Path, text: &str) {
@@ -715,5 +784,113 @@ fn a_moved_default_model_does_not_move_the_running_conversation() {
     assert!(
         warnings(&hub, "provider_door_moved").is_empty(),
         "nothing the client holds moved, so nothing was rebuilt"
+    );
+}
+
+/// One prompt with `chips` attached, in the operator's own voice. The door answers in one round, so
+/// one call is one request.
+fn ask_with(h: &mut Harness, chips: &[Attachment], text: &str) {
+    h.submit_with_context_from(text, chips, None, &Voice::Operator(None), Vec::new())
+        .expect("the turn answers");
+}
+
+/// A door's `max_images` is the client's as its url is: `build_provider` folds the file's number
+/// into the client at open, and no client says it afterwards. So a cap written under a running
+/// session reached nothing until a `/models` switch, and the session kept sending every picture,
+/// to be refused again. The request after the edit carries the newest pictures to the file's number
+/// and names the rest in place; a raised cap is followed the same way, and dropping the line drops
+/// the cap.
+#[test]
+fn a_picture_cap_edited_in_providers_toml_trims_the_next_request() {
+    let _serial = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let door = Door::start();
+    let dir = TempDir::new("harnessd-cap-follow");
+    let providers = dir
+        .path()
+        .join("config/letibot/providers.toml")
+        .to_path_buf();
+    let (mut h, hub) = opened(&dir, &door, "r712-cap-follow", 262_144, false);
+
+    // Three real pictures, chipped into every prompt below. The file caps none, so all are sent.
+    let shots = dir.path().join("shots");
+    std::fs::create_dir_all(&shots).expect("the pictures' directory");
+    let chips: Vec<Attachment> = (0..3)
+        .map(|i| {
+            let path = shots.join(format!("shot-{i}.png"));
+            std::fs::write(&path, letibot_transcript::testing::png(8 + i, 8)).expect("a picture");
+            Attachment {
+                kind: AttachmentKind::Image,
+                path: path.display().to_string(),
+                media_type: "image/png".into(),
+                bytes_len: std::fs::metadata(&path).unwrap().len(),
+                name: format!("shot-{i}.png"),
+            }
+        })
+        .collect();
+    ask_with(&mut h, &chips, "three pictures, and no cap");
+    assert_eq!(
+        door.pictures(),
+        vec![(3, 0)],
+        "the premise: with no cap in the file, every picture is sent"
+    );
+
+    // The operator's edit, under the running daemon: the door's own cap, at one picture.
+    write_providers_cap(&providers, &door, 262_144, Some(1));
+    touch_later(&providers);
+    ask_with(&mut h, &chips, "three more, under a cap of one");
+    assert_eq!(
+        door.pictures(),
+        vec![(3, 0), (1, 5)],
+        "the request after the edit carries the file's ONE newest picture and names the other five \
+         in place"
+    );
+    let said = warnings(&hub, "provider_door_moved");
+    assert_eq!(
+        said.len(),
+        1,
+        "the cap's move is said once, per edit: {said:?}"
+    );
+    assert!(
+        said[0].contains("its picture cap moved: none -> 1"),
+        "and names both numbers: {}",
+        said[0]
+    );
+
+    // Widened, and followed the same way: two a request now.
+    write_providers_cap(&providers, &door, 262_144, Some(2));
+    touch_later(&providers);
+    ask_with(&mut h, &chips, "and three more, under two");
+    assert_eq!(
+        door.pictures(),
+        vec![(3, 0), (1, 5), (2, 7)],
+        "a raised cap is as much the file's as a lowered one"
+    );
+
+    // The line dropped: the cap goes with it, and nothing is named in place anymore.
+    write_providers_cap(&providers, &door, 262_144, None);
+    touch_later(&providers);
+    ask_with(&mut h, &chips, "and three more, uncapped again");
+    assert_eq!(
+        door.pictures(),
+        vec![(3, 0), (1, 5), (2, 7), (12, 0)],
+        "the door says nothing now, so every picture goes"
+    );
+    assert_eq!(
+        warnings(&hub, "provider_door_moved").len(),
+        3,
+        "one notice per edit, which is what makes the last one the current state"
+    );
+
+    // And once per edit, not once per round: the same file is not said again.
+    ask_with(&mut h, &chips, "three more, no edit");
+    assert_eq!(
+        door.pictures(),
+        vec![(3, 0), (1, 5), (2, 7), (12, 0), (15, 0)],
+        "an unmoved file changes nothing"
+    );
+    assert_eq!(
+        warnings(&hub, "provider_door_moved").len(),
+        3,
+        "and says nothing"
     );
 }

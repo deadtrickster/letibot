@@ -249,6 +249,10 @@ fn the_read_says_whether_the_file_is_what_names_the_door() {
         !bare.from_file,
         "the file named another door, so nothing here names this one: {bare:?}"
     );
+    assert_eq!(
+        bare.max_images, None,
+        "a door the file does not describe caps no pictures of its own: {bare:?}"
+    );
 
     // The same door with an entry of its own: the file names it now, and the entry's url is the
     // address a rebuild would post to. This is the bare `[<name>] url` line, which overrides the
@@ -267,10 +271,11 @@ fn the_read_says_whether_the_file_is_what_names_the_door() {
     );
 
     // The other line that puts an address on a door: the entry that defines it. Same address, and
-    // the same answer about where the address comes from.
+    // the same answer about where the address comes from. The entry is also where the door's own
+    // picture cap lives, and the read carries it: the client holds that cap, so the follow has to.
     std::fs::write(
         &file,
-        "[provider.deepseek]\nprotocol = \"chat-completions\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\nkey = \"k\"\nmodel = \"deepseek-chat\"\n",
+        "[provider.deepseek]\nprotocol = \"chat-completions\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\nkey = \"k\"\nmodel = \"deepseek-chat\"\nmax_images = 3\n",
     )
     .unwrap();
     let crate::harness::DoorReading::Here(defined) =
@@ -282,6 +287,11 @@ fn the_read_says_whether_the_file_is_what_names_the_door() {
     assert_eq!(
         defined.authority, over.authority,
         "the same address, said by another line"
+    );
+    assert_eq!(
+        defined.max_images,
+        Some(3),
+        "the entry's `max_images` is the door's own fact: {defined:?}"
     );
 
     // A name NOTHING answers is `Gone`, not a built-in reached by accident.

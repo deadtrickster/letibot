@@ -863,6 +863,10 @@ pub(crate) struct DoorFacts {
     key: Option<[u8; 32]>,
     /// The window the file names for this door, when it names one.
     window: Option<u64>,
+    /// The door's own `max_images`, when its entry says one: the most pictures one request to it
+    /// carries. It is folded into the client `build_provider` builds and no client says it
+    /// afterwards, so a session keeps the one it opened with until the client is built again.
+    max_images: Option<usize>,
 }
 
 /// What a follow's read of `providers.toml` found. A file that cannot be read as doors at all is
@@ -942,6 +946,7 @@ pub(crate) fn read_door(
             .has_key()
             .then(|| Sha256::digest(creds.key.as_bytes()).into()),
         window,
+        max_images: preset.budget.images,
     }))
 }
 
@@ -956,6 +961,12 @@ pub(crate) fn door_authority(url: &str) -> String {
         .next()
         .unwrap_or(url)
         .to_string()
+}
+
+/// A door's `max_images` as a row says it: the number, or `none` where the file dropped the line -
+/// which, for a door the operator hosts, is the server's own count again.
+fn cap_said(cap: Option<usize>) -> String {
+    cap.map_or_else(|| "none".to_string(), |n| n.to_string())
 }
 
 impl Harness {
@@ -2303,8 +2314,9 @@ impl Harness {
     /// on 12-22 kept posting to the old box, so every reply re-prefilled on hardware the operator
     /// had retired and nothing said so. The client is what holds the url, so the act is to build
     /// the client again when the file's door is no longer the door the running client was built
-    /// from: url, protocol and key (the three a client holds) and the window (`Config` holds that
-    /// one). `max_concurrent` needs nothing: `harness::seats` reads it from the file per check.
+    /// from: url, protocol, key and the picture cap (the four a client holds) and the window
+    /// (`Config` holds that one). `max_concurrent` needs nothing: `harness::seats` reads it from
+    /// the file per check.
     ///
     /// What does NOT move is the conversation's MODEL. The file's `model` line is a door's default
     /// for a session that named none; a running session's model is its own choice, in its row and
@@ -2393,9 +2405,9 @@ impl Harness {
     /// Move the running client to the door the file describes now, when it is not the door the
     /// running client was built from. Two ways to find that out: the ADDRESS differs from the one
     /// the client posts to (`authority`, read off the very url the client uses, so it cannot
-    /// drift), or the PROTOCOL or KEY differs from what this follow last saw applied - and a
-    /// client says nothing about either, so those are compared against `door_built`, this
-    /// session's own record of what is in force.
+    /// drift), or the PROTOCOL, the KEY or the PICTURE CAP differs from what this follow last saw
+    /// applied - and a client says nothing about any of them, so those are compared against
+    /// `door_built`, this session's own record of what is in force.
     ///
     /// That record speaks only for the door it was taken on, which is how a `/models` switch is
     /// told from a file edit: a switch builds the client from this same file and moves the door
@@ -2461,21 +2473,44 @@ impl Harness {
             s.name == facts.name
                 && (s.protocol != facts.protocol || s.key != facts.key || s.model != facts.model)
         });
-        if !address_moved && !identity_moved {
+        // And the picture cap, which `build_provider` folds into the client and no client says
+        // aloud: this record is the only place a moved `max_images` shows.
+        let cap_moved = seen
+            .as_ref()
+            .is_some_and(|s| s.name == facts.name && s.max_images != facts.max_images);
+        if !address_moved && !identity_moved && !cap_moved {
             // The file moved somewhere else, or a switch left this door's facts exactly here. Either
             // way the record now describes the client, which is what the next edit is compared to.
             *self.door_built.lock().unwrap_or_else(|e| e.into_inner()) = Some(facts);
             return;
         }
-        // What to say: the address is the operator's own fact and is named on both sides. A key is
-        // never said and its digest is no use to a reader, so a protocol, key or default-model move
-        // is named by what moved and not by the values.
+        // What to say: the address and the picture cap are the operator's own facts, named on both
+        // sides. A key is never said and its digest is no use to a reader, so a protocol, key or
+        // default-model move is named by what moved and not by the values.
         let what = if address_moved {
             format!("its address moved: {from} -> {}", facts.authority)
-        } else {
+        } else if identity_moved {
             "its protocol, its key or its default model moved".to_string()
+        } else {
+            format!(
+                "its picture cap moved: {} -> {}",
+                cap_said(seen.as_ref().and_then(|s| s.max_images)),
+                cap_said(facts.max_images)
+            )
         };
         let to = facts.authority.clone();
+        // The cost is the move's and not the rebuild's: a new address is a door that holds no copy
+        // of this prefix; a new cap on its own is the same door, asked for fewer or more pictures.
+        let cost = if !address_moved && !identity_moved {
+            "the next request carries the newest pictures to the cap and names every older one in \
+             place"
+                .to_string()
+        } else {
+            format!(
+                "the next request goes to {to}. A door this session has never been sent to holds no \
+                 copy of its prefix, so that one re-prefills"
+            )
+        };
         let rebuilt = build_provider(
             pc,
             self.cfg.providers_file.as_deref(),
@@ -2518,11 +2553,7 @@ impl Harness {
         *self.door_built.lock().unwrap_or_else(|e| e.into_inner()) = Some(facts);
         self.hub.warn(
             "provider_door_moved",
-            format!(
-                "providers.toml moved `{}`: {} — the next request goes to {to}. A door this session \
-                 has never been sent to holds no copy of its prefix, so that one re-prefills",
-                pc.name, what,
-            ),
+            format!("providers.toml moved `{}`: {what} — {cost}", pc.name),
         );
     }
 
