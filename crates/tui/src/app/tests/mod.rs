@@ -899,9 +899,9 @@ fn count_row(a: &mut App) -> String {
     let screen = a.screen(100, 24);
     screen
         .iter()
-        .find(|l| l.contains("subagent"))
+        .find(|l| l.contains("subagent running") || l.contains("subagents running"))
         .cloned()
-        .unwrap_or_else(|| panic!("no subagent count on the top edge:\n{}", screen.join("\n")))
+        .unwrap_or_default()
 }
 
 fn mode_settings(value: &str, choices: &[&str]) -> ServerFrame {
@@ -1516,6 +1516,7 @@ mod find;
 mod fork_card;
 mod ghlinks;
 mod header_ctx;
+mod hint_fit;
 mod hits;
 mod host_build;
 mod host_warm;

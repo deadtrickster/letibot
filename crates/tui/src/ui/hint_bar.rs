@@ -275,6 +275,8 @@ impl App {
             };
             return crate::ui::render::row(&HintBar { editor, mode }.line(w), p);
         }
+        let conversation =
+            self.focused_surface().is_none() && !self.run_is_open() && self.payload_sel.is_none();
         let tail = match self.focused_surface() {
             Some(s) => self.surface_hint(s),
             // The ctrl-v window: the arrows and the page keys page it and Esc
@@ -310,13 +312,59 @@ impl App {
             tail
         };
         let (esc_lands, ctrl_c_lands) = self.double_taps_land();
+        let editor = self.editor_hint(esc_lands, ctrl_c_lands);
+        let room = match editor.width() {
+            0 => w,
+            n => w.saturating_sub(n + 3),
+        };
+        let tail = fit_items(&tail, room, conversation.then_some(MORE_KEYS));
         crate::ui::render::row(
             &HintBar {
-                editor: self.editor_hint(esc_lands, ctrl_c_lands),
+                editor,
                 mode: HintMode::Conversation,
             }
             .line_with_tail(&tail, w),
             p,
         )
+    }
+}
+
+/// What ends a conversation bar that had to drop keys: the help lists every one.
+pub(crate) const MORE_KEYS: &str = "f1 all keys";
+
+/// A pane's own `?` item, which lists every key the pane takes.
+const PANE_MORE: &str = "? keys";
+
+/// `tail` cut to `room` columns by whole ` · ` items from the right, never inside one. With `more`,
+/// a bar that lost items ends with it in place of the last of them.
+pub(crate) fn fit_items(tail: &str, room: usize, more: Option<&str>) -> String {
+    use crate::ui::render::visible_width;
+    if visible_width(tail) <= room {
+        return tail.to_string();
+    }
+    // A pane that binds `?` to its key card keeps that item last, as the way to the rest.
+    if tail.split(" · ").any(|i| i == PANE_MORE) {
+        let rest: Vec<&str> = tail.split(" · ").filter(|i| *i != PANE_MORE).collect();
+        return fit_with(&rest.join(" · "), room, Some(more.unwrap_or(PANE_MORE)));
+    }
+    fit_with(tail, room, more)
+}
+
+/// The longest run of whole items of `tail` that leaves room for `more`, then `more`. This runs
+/// every frame, so it walks the item boundaries instead of building candidates.
+fn fit_with(tail: &str, room: usize, more: Option<&str>) -> String {
+    use crate::ui::render::visible_width;
+    let more_cols = more.map_or(0, |m| visible_width(m) + 3);
+    let end = tail
+        .match_indices(" · ")
+        .map(|(i, _)| i)
+        .chain(std::iter::once(tail.len()))
+        .take_while(|&i| visible_width(&tail[..i]) + more_cols <= room)
+        .last();
+    match (end, more) {
+        (Some(i), Some(m)) => format!("{} · {m}", &tail[..i]),
+        (Some(i), None) => tail[..i].to_string(),
+        (None, Some(m)) if visible_width(m) <= room => m.to_string(),
+        _ => crate::ui::render::trim_to(tail.split(" · ").next().unwrap_or(tail), room),
     }
 }

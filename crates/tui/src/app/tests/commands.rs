@@ -360,8 +360,8 @@ fn the_facts_and_the_keys_are_on_their_own_rows_not_in_the_field() {
         screen[row + 1]
     );
     // …and the keys on a bar below the box, never in the field.
-    assert!(screen[row + 2].contains("ctrl-r"), "{:?}", screen[row + 2]);
-    assert!(!screen[row].contains("ctrl-r"), "{:?}", screen[row]);
+    assert!(screen[row + 2].contains("ctrl-s"), "{:?}", screen[row + 2]);
+    assert!(!screen[row].contains("ctrl-s"), "{:?}", screen[row]);
     assert!(!joined.contains("dropped 0"), "{joined}");
     // Reachable in one command, with the sequence numbers, the full id, and
     // the verbosity.
