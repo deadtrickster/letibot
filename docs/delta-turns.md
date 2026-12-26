@@ -39,13 +39,14 @@ delta. It holds the door, model and URL, the response id, the contract hash, our
 full body's prefix with its message count, the prompt-shaping fields after `messages`
 (`chat_template_kwargs`, reasoning settings, `tool_choice`, `response_format`), and the last
 reported tier and age. It is rewritten after every answered turn and deleted when a fold or a
-rolling swap lands (`fork_onto`).
+rolling swap lands (`fork_onto`, which `/compact` also takes) and replaced by a fold mark.
 
 A delta is sent only when all of these hold, else the turn goes full and the row says why:
 
 | why not | |
 |---|---|
-| `no_state` | no chain: first turn, or reset by a fold |
+| `no_state` | no chain: the first turn |
+| `full_after_swap` | the first send after a fold, a rolling swap or `/compact`: expected, not a miss, says nothing to a head |
 | `other_door` | the chain is another door's, model's or URL's |
 | `unconfirmed` | the previous response carried no `delta_state` |
 | `no_record` | its `delta_state.response_id` was null (media, unsafe template) |

@@ -435,8 +435,8 @@ fn the_local_fold_prompt_starts_with_the_turns_tokens() {
     );
 }
 
-/// A fold replaces the prefix the server holds, so the delta-turn chain is dropped and the next
-/// turn on the door goes full.
+/// An operator `/compact` replaces the prefix the server holds, so the delta-turn chain is
+/// dropped and the next turn on the door goes full as `full_after_swap`.
 #[test]
 fn a_fold_forgets_the_delta_chain() {
     let dir = Scratch::new("fold-delta-chain");
@@ -458,5 +458,10 @@ fn a_fold_forgets_the_delta_chain() {
     std::fs::create_dir_all(chain.parent().unwrap()).unwrap();
     std::fs::write(&chain, "{\"response_id\":\"chatcmpl-1\"}").unwrap();
     h.compact().expect("the fold lands");
-    assert!(!chain.exists(), "the fold left the chain at {chain:?}");
+    let left = letibot_provider::delta_turns::Chain::at(&chain);
+    assert!(
+        left.load().is_none(),
+        "the fold left the chain at {chain:?}"
+    );
+    assert!(left.folded(), "the next send is counted as the fold's own");
 }

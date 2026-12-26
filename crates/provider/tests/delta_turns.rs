@@ -600,8 +600,8 @@ fn a_compaction_forgets_the_chain_and_a_fold_never_sends_a_delta() {
     // Even without the reset, the prefix check refuses a delta over a folded history.
     run(&p, &tools, &folded);
     // What the harness does when a fold or a rolling swap lands (`fork_onto`).
-    letibot_provider::delta_turns::forget(&chain);
-    assert!(!chain.exists());
+    letibot_provider::delta_turns::forget_after_fold(&chain);
+    assert!(Chain::at(&chain).folded());
     let mut next = folded.clone();
     next.extend([
         said("", &[("call_9", r#"{"command":"ls src"}"#)]),
@@ -613,7 +613,7 @@ fn a_compaction_forgets_the_chain_and_a_fold_never_sends_a_delta() {
     run(&p, &tools, &after);
     assert_eq!(
         outcomes(&rows),
-        ["no_state", "prefix_changed", "no_state", "hit"]
+        ["no_state", "prefix_changed", "full_after_swap", "hit"]
     );
     assert_eq!(d.last_conversation(), full_messages(&p, &tools, &after));
     let bodies = d.bodies();
@@ -622,6 +622,10 @@ fn a_compaction_forgets_the_chain_and_a_fold_never_sends_a_delta() {
             .iter()
             .all(|b| b.get("previous_response_id").is_none())
     );
+    // The swap's own full send is expected: only the unreset prefix change was said.
+    let heard = heard.lock().unwrap();
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert!(heard[0].1.contains("history changed"), "{}", heard[0].1);
 }
 
 #[test]
