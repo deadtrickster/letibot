@@ -144,9 +144,16 @@ impl Drop for Machine {
 
 impl Machine {
     fn open(tag: &str, deaf: Deaf) -> Machine {
+        Machine::open_watched(tag, deaf, |_| ()).0
+    }
+
+    /// `watch` runs on the served room before the beacon starts. The notice is pushed to the seats
+    /// connected when it is said, so a reader connected after the first failures never hears it.
+    fn open_watched<T>(tag: &str, deaf: Deaf, watch: impl FnOnce(&Server) -> T) -> (Machine, T) {
         let dir = scratch(tag);
         let server = Server::serve(&dir.join("room.sock"), Room::new()).expect("a room");
         server.with_seat_host("lab1");
+        let watching = watch(&server);
         let (peer, events) = Peer::open(
             PeerConfig::new("lab1", Cookie::of(COOKIE))
                 .with_bind(IpAddr::V4(Ipv4Addr::LOCALHOST))
@@ -155,7 +162,7 @@ impl Machine {
         )
         .expect("a peer");
         server.with_peer(peer.clone(), events);
-        Machine { dir, server, peer }
+        (Machine { dir, server, peer }, watching)
     }
 }
 
@@ -204,8 +211,7 @@ impl Operator {
 #[test]
 fn a_coordinator_that_cannot_send_tells_the_operator_once_and_opens_a_new_socket() {
     let deaf = Deaf::new(true, false);
-    let machine = Machine::open("deaf", deaf.clone());
-    let op = Operator::open(&machine.server);
+    let (_machine, op) = Machine::open_watched("deaf", deaf.clone(), Operator::open);
 
     wait_until("the operator is told the beacon cannot send", || {
         op.count("Local Network") == 1
@@ -219,7 +225,12 @@ fn a_coordinator_that_cannot_send_tells_the_operator_once_and_opens_a_new_socket
     assert_eq!(said.say_kind(), letibot_room::SayKind::Blocker, "{said:?}");
     assert!(said.text.contains(WHY), "{}", said.text);
     assert!(said.text.contains("224.0.0.0/4"), "{}", said.text);
-    // The socket went, and it went for a socket that can be made again: three failures in.
+    // The socket went, and it went for a socket that can be made again: three failures in. The
+    // notice is due on a clock (`cut_after_ms`) and the reopen on a count, so on a loaded box the
+    // third failure can come after the notice.
+    wait_until("the third failure opens a new socket", || {
+        deaf.reopens() >= 1
+    });
     assert_eq!(deaf.reopens(), 1, "one outage opens one socket");
 
     // A thousand more failed ticks are one notice, not a thousand: this is the line the Mac logged
