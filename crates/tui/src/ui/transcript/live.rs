@@ -194,9 +194,9 @@ fn card_head(mut lines: Vec<String>, width: usize) -> Vec<String> {
     lines
 }
 
-/// Draw the run's count in a row the frame has, in this order: the row `App::marker_row` reserved for
-/// it (`own_row`) - the row AFTER the air the reply ends with; the pane's own trailing air; the
-/// frame's blank under the history; the last line of the history, for a count that hugs the sentence
+/// Draw the run's count in a row the frame has, ABOVE the pane's text - where the thinking happened -
+/// in this order: the row `App::marker_row` reserved for it (`own_row`), under the frame's blank
+/// under the history; the frame's own air; the last line of the history, for a count that hugs the sentence
 /// it continues; and, for a frame with nothing above it at all, a line of its own.
 ///
 /// This is the ONE door for both sources of a foot marker - the walk's marker for a run of hidden rows

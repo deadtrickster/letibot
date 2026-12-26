@@ -122,9 +122,10 @@ fn work_after_a_reply_is_drawn_below_it_and_not_folded_into_the_run_above() {
     assert_ne!(live, above, "and not folded into the marker above:\n{text}");
 }
 
-/// While the reply is still streaming, the counts sit below it.
+/// While the reply is still streaming, the counts sit ABOVE it - where the thinking happened, not
+/// under the answer it preceded.
 #[test]
-fn the_live_counts_sit_below_the_reply_that_is_streaming() {
+fn the_live_counts_sit_above_the_reply_that_is_streaming() {
     let mut a = conversation();
     a.apply(ServerFrame::Event(env(
         2,
@@ -142,7 +143,19 @@ fn the_live_counts_sit_below_the_reply_that_is_streaming() {
     let text = screen.join("\n");
     let reply = line_of(&screen, "Now I will run the build:");
     let marker = line_of(&screen, "tool call");
-    assert!(marker >= reply, "the counts are below the reply:\n{text}");
+    assert!(
+        marker < reply,
+        "the counts are not above the streaming reply:\n{text}"
+    );
+    assert_eq!(
+        reply,
+        marker + 1,
+        "the answer is not the line directly under the counts:\n{text}"
+    );
+    assert!(
+        marker > 0 && screen[marker - 1].trim().is_empty(),
+        "the air above the counts is gone:\n{text}"
+    );
 }
 
 /// A row landing in a later round of a run re-counts the marker the run's first round drew: the
