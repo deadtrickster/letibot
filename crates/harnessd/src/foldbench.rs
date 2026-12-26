@@ -656,13 +656,14 @@ struct Ask {
     first_token_ms: Option<u64>,
 }
 
-/// The request's messages as the door serialises them, one string per message: the door's body
-/// when it can show one, else the items themselves.
+/// The conversation's messages as the door serialises them, one string per message, with no
+/// system prompt and no tools: the door's body when it can show one, else the items themselves.
+/// The head is left out because the benchmark seats an exported prompt that its own daemon
+/// re-seats at any fold, which no session speaking its daemon's own prompt does.
 fn wire_messages(h: &Harness, door: &dyn MessagesBackend) -> Vec<String> {
-    let system = h.provider_system();
     let req = TurnRequest {
-        system: &system,
-        tools_json: h.bench_tools_json(),
+        system: "",
+        tools_json: &[],
         items: h.items(),
         tail: &[],
         max_output_tokens: None,
@@ -673,38 +674,26 @@ fn wire_messages(h: &Harness, door: &dyn MessagesBackend) -> Vec<String> {
         && let Ok(v) = serde_json::from_str::<serde_json::Value>(&body)
         && let Some(msgs) = v.get("messages").and_then(|m| m.as_array())
     {
-        // The tools and the system message first: the head a fold leaves alone unless it re-seats.
-        let mut out = vec![serde_json::to_string(&v.get("tools")).unwrap_or_default()];
-        out.extend(msgs.iter().map(|m| m.to_string()));
-        return out;
+        return msgs.iter().map(|m| m.to_string()).collect();
     }
-    let mut out = vec![h.bench_tools_json().join("\n"), system];
-    out.extend(
-        h.items()
-            .iter()
-            .map(|i| serde_json::to_string(i).unwrap_or_default()),
-    );
-    out
+    h.items()
+        .iter()
+        .map(|i| serde_json::to_string(i).unwrap_or_default())
+        .collect()
 }
 
-/// How many entries of [`wire_messages`] are the head: the tools and the system message.
-const HEAD_ENTRIES: usize = 2;
-
-/// Bytes of whole conversation messages that lead both lists unchanged, the head left out: the
-/// benchmark seats an exported prompt that its own daemon re-seats at any fold, which no session
-/// that speaks its daemon's own prompt does.
+/// Bytes of whole conversation messages that lead both lists unchanged.
 pub fn prefix_kept(before: &[String], after: &[String]) -> u64 {
     before
         .iter()
-        .skip(HEAD_ENTRIES)
-        .zip(after.iter().skip(HEAD_ENTRIES))
+        .zip(after)
         .take_while(|(a, b)| a == b)
         .map(|(a, _)| a.len() as u64)
         .sum()
 }
 
 fn conversation_bytes(msgs: &[String]) -> u64 {
-    msgs.iter().skip(HEAD_ENTRIES).map(|m| m.len() as u64).sum()
+    msgs.iter().map(|m| m.len() as u64).sum()
 }
 
 /// Ask a door for the next action under the prompt the harness speaks now.
@@ -875,6 +864,19 @@ pub fn run_arm(
         cost.before_bytes = conversation_bytes(&before_msgs);
         cost.after_bytes = conversation_bytes(&after_msgs);
         cost.prefix_kept_bytes = prefix_kept(&before_msgs, &after_msgs);
+        let same = before_msgs
+            .iter()
+            .zip(&after_msgs)
+            .take_while(|(a, b)| a == b)
+            .count();
+        if let (Some(a), Some(b)) = (before_msgs.get(same), after_msgs.get(same)) {
+            let clip = |s: &str| s.chars().take(160).collect::<String>();
+            eprintln!(
+                "  fold-bench: {same} leading entr(ies) unchanged; the first change:\n    before {}\n    after  {}",
+                clip(a),
+                clip(b)
+            );
+        }
         cost.wall = if report.summary_turn.turn_id.ends_with("#rolling") {
             "composed"
         } else if arm == Arm::Rolling {
