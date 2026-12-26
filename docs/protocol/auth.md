@@ -19,7 +19,7 @@ phone 3a91… 2026-12-01 owner
 
 * The grammar is `[label token]`, `[label token owner]`, `[label token YYYY-MM-DD]` or
   `[label token YYYY-MM-DD owner]`, in that order; `label:token` as one field is the other spelling
-  of the separator; blank lines and `#` comments are skipped (`parse_tokens` `head_api.rs:626-653`).
+  of the separator, accepted only with a token of 32 characters or more; blank lines and `#` comments are skipped (`parse_tokens` `head_api.rs:626-653`).
 * A malformed line is refused **with its line number** and a token is never printed
   (`head_api.rs:647-653`, `docs/remote-control.md:44-46`).
 * A token that appears twice is refused: one token has one label and one source
