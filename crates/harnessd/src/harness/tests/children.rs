@@ -1756,7 +1756,7 @@ fn a_row_written_before_the_cause_existed_still_reads_as_a_persons_stop() {
 /// A guessed `person` is FINAL, so the first refusal is the direction that cannot cost a resume.
 #[test]
 fn the_two_ungated_doors_leave_different_rows_on_one_child() {
-    let Some(_) = a_scope_tree() else {
+    let Some(_env) = a_scope_tree() else {
         return;
     };
     use letibot_tools::builtins::task::TaskRunner as _;
@@ -5528,10 +5528,13 @@ fn an_unsaid_stop_survives_the_row_and_refuses_a_resume() {
 }
 
 /// A box that cannot make a command a cgroup of its own seats no `bash` and refuses a confined
-/// seat, so a test that runs a command or opens one needs the tree.
-fn a_scope_tree() -> Option<()> {
+/// seat, so a test that runs a command or opens one needs the tree. Held with the environment
+/// still: the boundary binds paths under `$HOME`, which another test may move and delete meanwhile.
+fn a_scope_tree() -> Option<letibot_testenv::EnvGuard> {
+    let env = letibot_testenv::EnvGuard::lock();
     letibot_tokencore::apparatus::present(
         "a process-lifetime tree (cgroup v2; process groups on macOS)",
         letibot_tools::host_tree().map(|t| t.prune()).is_ok(),
     )
+    .map(|()| env)
 }
