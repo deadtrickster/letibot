@@ -22,7 +22,8 @@ use crate::room::{
 /// error, plus this box's own beacon. 19 widens `MayPrompt`'s `because` from an operator's seq to a
 /// [`PromptBasis`]: a number still means the seq, a string names a consent the operator wrote
 /// beforehand. A 18 coordinator parses `because` as a number only, so a string fails its reader -
-/// which is why [`schedule_basis_refusal`] exists beside [`frame_refusal`].
+/// which is why [`schedule_basis_refusal`] exists beside [`frame_refusal`]. `Welcome.cursor` rides
+/// under an unchanged number: an unknown field an older client ignores rather than misreads.
 pub const ROOM_PROTOCOL_VERSION: u16 = 19;
 
 /// The oldest client this coordinator still serves. Only a bump that changes what an old client
@@ -746,6 +747,12 @@ pub enum Response {
         /// drops marks it kept against the old one. `0` from a `Room` driven without a server.
         #[serde(default)]
         instance: u64,
+        /// Where the seat's model stands: the newest chat `seq` its last `ack` named. A client that
+        /// reconnects, or a daemon that restarted, drops a line at or below it - the room's delivery
+        /// is at least once, and this is the mark that makes what the model reads once. `0` from a
+        /// seat that never acked, from a wide seat, and from a `Room` driven without a server.
+        #[serde(default)]
+        cursor: u64,
     },
     Refused {
         /// The frame's id, when it had one.
@@ -1122,6 +1129,7 @@ impl Room {
                     missed: 0,
                     missed_since_ms: 0,
                     instance: 0,
+                    cursor: 0,
                 })
             }
             Request::Post { id, tag, body } => {

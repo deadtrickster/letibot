@@ -1762,11 +1762,17 @@ fn segments(path: &Path) -> Vec<PathBuf> {
 /// The `seq` of the message `author` filed under `request` in `room`, walking the log at `path`
 /// newest first. A whole-log walk, so a caller makes it without the chat's lock held.
 pub fn logged_request(path: &Path, room: &str, author: &str, request: &str) -> Option<u64> {
+    // A line that does not carry the id as text cannot be the record: the look is a substring
+    // first, and the parse only for the lines that pass it. Only for an id JSON writes as itself.
+    let plain = request.is_ascii() && !request.contains(['"', '\\']);
     for seg in segments(path).into_iter().rev() {
         let Ok(bytes) = std::fs::read(&seg) else {
             continue;
         };
         for line in String::from_utf8_lossy(&bytes).lines().rev() {
+            if plain && !line.contains(request) {
+                continue;
+            }
             if let Ok(Record::Msg {
                 request: r,
                 message,
