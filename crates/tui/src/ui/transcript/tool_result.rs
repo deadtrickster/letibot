@@ -35,16 +35,9 @@ const LOOKED_FOR: &str = "looked for:";
 /// The tool whose call is an exchange with a person (`harnessd`'s `ASK_USER_QUESTION`).
 const ASK_USER_QUESTION: &str = "ask_user_question";
 
-/// The payload's own line that says the one thing the card's header already says.
-///
-/// `ToolResult::render` puts `outcome: <word> — <why>` first in every payload that did not succeed,
-/// the header carries that same word, and rano draws the reason on its own line under the header -
-/// so a failed card said the failure twice, once in each place (R457). rano drops the `<<<…>>>`
-/// markers and a line equal to the reason; this is the head's third filter, and [`folded_rest`]
-/// applies it too, so the seam's `+N lines` counts what the card was actually folded with.
-///
-/// Only the row's own word is dropped: a payload saying `outcome: ok` under a `failed` header is
-/// saying something the header does not, and stays.
+/// The payload's own `outcome: <word>` line when the card's header already says that word. rano
+/// drops the markers and the reason line; this is the head's third filter, and [`folded_rest`]
+/// applies it too so `+N lines` counts what was folded. A different word than the header's stays.
 fn restates_outcome(line: &str, word: &str) -> bool {
     let Some(rest) = line.trim().strip_prefix("outcome:") else {
         return false;
@@ -91,16 +84,9 @@ const ASKED_LOOKBACK_ROWS: usize = 64;
 /// list of things nobody asked the board to do.
 const EDGE_KEYS: [&str; 2] = ["wait_on", "needs"];
 
-/// The rows the call behind a result row asked for, read off the assistant row that proposed it.
-///
-/// A result row carries how a call ended and never what was written into it. So the card of a call
-/// that refused its own argument shows the refusal with nothing to refuse: `todo_write` rejects a
-/// malformed entry and the person reads `entry 1 has an unknown field` without any of the rows that
-/// carried it (R457). The transcript has them - a round's calls are on the assistant row directly
-/// above its results - so the card that needs them reads them back.
-///
-/// Empty for a call that succeeded (its own answer already names what it wrote), for a call whose
-/// arguments carry no list of rows, and for a call with no round above it (an operator-run call).
+/// The rows the call behind a result row asked for, read off the assistant row that proposed it: a
+/// result carries how a call ended, never its arguments, so a refusal would show with nothing to
+/// refuse. Empty for a success, for arguments with no rows, and for a call with no round above it.
 pub(crate) fn rows_asked(items: &[SnapshotItem], at: usize) -> Vec<String> {
     let Some(TranscriptItem::ToolResult {
         call_id, outcome, ..
@@ -285,7 +271,7 @@ pub(crate) fn tool_result_row_lines(
     // The envelope is the model's, so it is noise on a screen. What is left is the command's own
     // bytes, drawn as code where the payload has a language and by `letibot_ui::ansi::line` where a
     // program coloured them itself (see [`payload_lines`]).
-    // The envelope's `outcome:` line is the header's word a second time (R457): the header carries
+    // The envelope's `outcome:` line is the header's word a second time: the header carries
     // the word, rano draws the reason under it, and this line repeated both. Dropped here, where the
     // payload is laid out, so the fold, the seam's count and the window all see one text.
     let word = display_outcome(outcome).word();
@@ -462,7 +448,7 @@ pub(crate) fn tool_result_row_lines(
     if let Some(rows) = detected {
         rendered.extend(rows);
     }
-    // The rows the call asked for, under the failure that refused them (R457). The payload says how
+    // The rows the call asked for, under the failure that refused them. The payload says how
     // a call ended; on a card that refused its own argument it never says what the argument was.
     // The head's half, drawn under the row's card and never instead of it - `markdown_card`'s rule.
     if !ctx.asked.is_empty() {

@@ -2,8 +2,8 @@
 //! until 18:30` in the warning register while the expensive hours run, `off-peak -50% until 02:30`
 //! outside them, and `flat` for a door whose price does not move. The words are the daemon's
 //! reading of the provider's published data - the head draws them and nothing else decides them.
-//! Which DOOR they are about is the other half, and the one a bare alias used to get wrong: see
-//! [`App::header_door`].
+//! Which DOOR they are about is the other half, and a bare alias is the easy one to get wrong:
+//! see [`App::header_door`].
 
 use super::*;
 
@@ -165,7 +165,7 @@ fn a_row_that_names_only_a_published_door_is_that_door() {
     });
     a_round_on(&mut a, "deepseek-flash");
     // The live alias is the NAME (it outranks the row for it); the ROW is what named the door, and
-    // without this arm the `None` it used to answer would leave the expensive window unstated.
+    // without this arm a `None` would leave the expensive window unstated.
     assert_eq!(a.header_view().model, "deepseek-flash · PEAK until 18:30");
 }
 

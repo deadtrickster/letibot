@@ -3,7 +3,7 @@
 use super::*;
 
 /// A permission that arrives under somebody's half-thought does not answer itself with it: a line
-/// in the composer is the prompt it was typed as (R688), and the words a rung takes come from the
+/// in the composer is the prompt it was typed as, and the words a rung takes come from the
 /// card's own box - where a rung that takes none refuses them and keeps them.
 #[test]
 fn a_line_under_a_card_is_a_prompt_whatever_the_rung_takes() {
@@ -621,7 +621,7 @@ fn the_cursor_scrolls_itself_into_view() {
 
 /// The arrows belong to the decision once it has the keys, and `↑` is how it gets them over a
 /// half-typed line: the line is untouched, and Enter in the composer still sends it as the prompt it
-/// is (R688). The rung's own words are typed in the card's box: on a grant of one call they are
+/// is. The rung's own words are typed in the card's box: on a grant of one call they are
 /// refused and kept; on the refusal they are its reason.
 #[test]
 fn enter_on_an_ask_is_the_prompts_and_the_rungs_words_come_from_the_box() {
@@ -3964,7 +3964,7 @@ fn status_at(screen: &[String], needle: &str) -> usize {
 
 /// The operator's margin, and the one rule the foot of the conversation has: the transcript's last
 /// row ends on `status_row - 2`, `status_row - 1` is blank, and the only blanks above it are the ones
-/// every history row carries under itself. `547d7025e` removed the empty BAND and took this row.
+/// every history row carries under itself. Trimming the empty band must not take this row.
 #[test]
 fn a_full_pane_follows_the_transcript_down_to_the_status_row() {
     let mut a = app();
@@ -4350,7 +4350,7 @@ fn the_status_row_is_one_joined_row_under_a_fixed_margin() {
         written.contains("writing tool call `bash`") && written.contains(" chars"),
         "the count of what has arrived is on the row: {written:?}"
     );
-    // A round's first byte of MARKUP is its first byte: the bar goes with it (R523), and what is
+    // A round's first byte of MARKUP is its first byte: the bar goes with it, and what is
     // left on the one row is the call being written beside the turn's own words.
     let both = joined("the bar, then a call being written");
     assert!(
@@ -4373,8 +4373,7 @@ fn the_status_row_is_one_joined_row_under_a_fixed_margin() {
 
 /// The operator's repro, as a sequence: the prefill bar is up, the first tool-call delta arrives, and
 /// NOTHING moves - one row, the call being written on it, and the transcript's last row where it was.
-/// The call used to be a pane row that landed on the bar and pushed the glass up. Its arrival is
-/// also the round's first byte, so the bar is what it replaces (R523).
+/// Its arrival is also the round's first byte, so the bar is what it replaces.
 #[test]
 fn the_first_tool_call_delta_takes_the_bars_place_and_moves_nothing() {
     let mut a = app();
@@ -4474,24 +4473,10 @@ fn a_selections_hold_ends_with_the_next_key() {
 // ---------------------------------------------------------------------------
 // The reply drawn twice, once on each side of the question.
 //
-// The operator's photograph, in order:
-//
-// ```text
-//   so, update the docs ?                                          10:19:38
-// [2 tool calls, 53 thinking lines]
-// The doc is stale in six places - … Rewriting it to what the code does:
-//   » Wrote rano/docs/pdf.md · ok · 7ms · 147 lines
-// [1 tool call, 19 thinking lines]
-// Different thread, and a useful one - waiting on a real *-json.log:
-//   also maybe we have docker on this host now? …                  10:20:10
-// [1 tool call, 18 thinking lines]
-// Different thread, and a useful one - waiting on a real *-json.log: [1 tool call, 36 thinking lines]
-// ```
-//
-// The counts are drawn AFTER the reply in the pane, so the copy carrying `[1 tool call, 36 thinking lines]` is the LIVE one and
-// the copy above the question is the stored row. The two copies are two buffers (`items` and `TurnPane::text`), so a rule
-// about the list cannot see this. The live path hands the prose over at the row's BODY; a snapshot carries the turn's text
-// beside rows whose bodies are in `items`, so a re-attach would show one paragraph twice. The second test is that door.
+// The live pane (`TurnPane::text`) and the stored rows (`items`) are two buffers, so a rule about
+// the list cannot see a paragraph held by both. The live path hands the prose over at the row's
+// BODY; a snapshot carries the turn's text beside rows whose bodies are in `items`, so a re-attach
+// is the second door.
 
 /// How many times the frame draws this text, which is the assertion a duplicate needs - a
 /// count of rows can be right while the screen shows a paragraph twice.

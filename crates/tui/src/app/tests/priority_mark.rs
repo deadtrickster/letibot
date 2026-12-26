@@ -1,4 +1,4 @@
-//! R734: the `priority <word>` mark says only what `auto` would not have claimed, in a dim role.
+//! The `priority <word>` mark says only what `auto` would not have claimed, in a dim role.
 
 use super::*;
 

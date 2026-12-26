@@ -1,10 +1,7 @@
-//! A card versus the line the operator is typing. Since R688 the two never share a field: the
-//! composer's line is a prompt whatever card is up, and a card is answered from its own rows and
-//! its own reply box. What is pinned here is the seam - a card that arrives over a draft takes no
-//! keys from it, `↑` or `tab` hands it the keyboard without the draft moving, and the keys go back
-//! to the composer with the first character typed. Every case is one the operator met in the wild:
-//! a permission or a question arriving mid-sentence, and the only way to answer it being to delete
-//! what they wrote.
+//! A card versus the line the operator is typing. The two never share a field: the composer's line
+//! is a prompt whatever card is up, and a card is answered from its own rows and reply box. Pinned
+//! here: a card over a draft takes no keys from it, `↑` or `tab` hands it the keyboard without the
+//! draft moving, and the keys go back to the composer with the first character typed.
 
 use super::*;
 use letibot_sessionlog::question::QuestionAnswer;
@@ -94,7 +91,7 @@ fn the_card_is_answered_over_a_draft_and_the_draft_stays_untouched() {
 }
 
 /// And the line the operator was writing goes where it was going: Enter sends it, alone, and never
-/// answers a card - over a draft or over an empty composer alike (R688).
+/// answers a card - over a draft or over an empty composer alike.
 #[test]
 fn enter_sends_the_draft_alone_and_never_answers_a_card() {
     let mut a = app();

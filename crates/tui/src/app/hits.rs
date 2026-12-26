@@ -162,8 +162,7 @@ pub(crate) enum Target {
     /// the drawn row for `ModelWhen`'s reason, and there is none when the frame cut them.
     Written,
     /// The `waiting on: monitor …` words on the status row: a click opens the monitors view,
-    /// the same door the box-top count and `/monitors` take (mac1 #4423: the row said
-    /// `waiting on: monitor …` and was not a door). The rectangle is the drawn wait text's
+    /// the same door the box-top count and `/monitors` take. The rectangle is the drawn wait text's
     /// cells, read off the drawn row for `ModelWhen`'s reason, and there is none when the
     /// frame cut the words.
     WaitingMonitor,

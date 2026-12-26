@@ -462,8 +462,7 @@ fn esc_closes_the_diff_popup_onto_the_conversation() {
 }
 
 /// A turn is running under the detail view: the Esc that closes the view is the first half of
-/// the pair, so the NEXT Esc stops the turn (R710 - the operator read a restart notice over a
-/// prefill and Esc did nothing until a third press).
+/// the pair, so the NEXT Esc stops the turn, not a third press.
 #[test]
 fn esc_over_a_detail_view_closes_it_and_the_next_esc_interrupts_the_turn() {
     let ws = workspace("popinterrupt");

@@ -425,7 +425,7 @@ fn allow_all_asks_before_it_is_sent_and_nothing_else_does() {
     assert!(a.mode_confirm.is_none(), "the question outlived its answer");
 }
 
-/// Only `y`/`Y` confirms the allow-all card (R681): Enter changes no mode, and puts the card
+/// Only `y`/`Y` confirms the allow-all card: Enter changes no mode, and puts the card
 /// away the way any other non-answer does.
 #[test]
 fn only_y_confirms_the_allow_all_card() {
@@ -675,7 +675,7 @@ fn a_second_confirmation_waits_behind_the_card_in_front() {
     assert!(a.mode_confirm.is_none() && a.mode_asked.is_none());
 }
 
-/// R405: an ask the ASKER took back, because it stopped waiting, is a refusal - the card goes
+/// An ask the ASKER took back, because it stopped waiting, is a refusal - the card goes
 /// down like any settlement, and the line says taken back rather than declined, because nobody
 /// answered and the person must not read a decision they never made.
 #[test]
@@ -2132,10 +2132,8 @@ fn no_surface_lets_the_wheel_through_to_the_conversation() {
     }
 }
 
-/// `/status` used to have no mode row at all, so the only word on it a person could read as "the
-/// mode" was the HEAD's verbosity profile — `read-edits` — while a permission card drawn at the same
-/// moment said `mode allow-all`. One reader for both: the card's `mode \`x\`` line and this row are
-/// `mode_current`.
+/// `/status` has a mode row, so the HEAD's verbosity profile is never read as "the mode". One
+/// reader for both: the card's `mode \`x\`` line and this row are `mode_current`.
 #[test]
 fn the_status_names_the_mode_the_permission_card_reads() {
     let mut a = app();

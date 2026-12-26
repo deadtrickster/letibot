@@ -1386,10 +1386,8 @@ fn a_fold_leaves_the_prefill_bar_when_the_writing_starts() {
     );
 }
 
-/// R514: a round whose prompt is OUT and whose door has said nothing says what it is waiting for.
-/// Before it the row said `Responding` from the instant the prompt was sent, so a cold 700k prefill
-/// was minutes of a word that describes the step AFTER this one - the operator's `Responding ·
-/// 4m37s` with nothing happening (mac1 #4531).
+/// A round whose prompt is OUT and whose door has said nothing says what it is waiting for, not
+/// `Responding`, which describes the step AFTER this one.
 #[test]
 fn a_wait_for_the_first_byte_says_what_it_is_waiting_for() {
     let (mut a, _hub) = conversation(true);
@@ -1497,7 +1495,7 @@ fn a_prefill_the_daemon_guessed_is_drawn_as_a_guess_and_a_measured_frame_takes_i
     assert!(!row.contains("~38.0k tok"), "{row}");
 }
 
-/// R542: an address with nothing behind it is not a slow door. The daemon says so on the attempt
+/// An address with nothing behind it is not a slow door. The daemon says so on the attempt
 /// that found it, and the wait row - a claim that the prompt is out and being worked on - goes
 /// down with it, rather than counting silence up to `27s of 5m00s` for a port that is empty.
 #[test]
@@ -1547,7 +1545,7 @@ fn a_refused_connection_takes_the_wait_row_down() {
 }
 
 /// A door this session HAS been sent to is not called cold, and a narrow row keeps the clock: the
-/// one fact on it that moves on its own is the last thing it gives up (R514).
+/// one fact on it that moves on its own is the last thing it gives up.
 #[test]
 fn a_second_send_is_not_called_cold_and_a_narrow_row_keeps_the_clock() {
     let (mut a, _hub) = conversation(true);
@@ -1741,7 +1739,7 @@ fn a_retry_does_not_keep_the_depth_of_the_send_it_replaced() {
     assert!(row.contains("attempt 2 of 3"), "{row}");
 }
 
-/// R570: the first-byte wait holds one state - queued once the door names a depth, else waiting -
+/// The first-byte wait holds one state - queued once the door names a depth, else waiting -
 /// and the events about it (the slow notice, a stall, a filling tick, an activity change) do not
 /// drive the tone back to green or put another state on the row.
 #[test]
@@ -1871,7 +1869,7 @@ fn a_first_byte_wait_holds_one_state_and_tone_across_its_events() {
     assert_eq!(role, Role::Pending, "{text}");
 }
 
-/// R631: `/remote-control on` is a durable mark on the status row while the session is exposed,
+/// `/remote-control on` is a durable mark on the status row while the session is exposed,
 /// so an exposed conversation is never one the operator forgot about. The row clears when the
 /// settings say off.
 #[test]

@@ -139,13 +139,8 @@ pub(crate) const FIRST: [&str; 2] = ["sessions", "queue"];
 /// The archived group's share of the feed, on top of [`letibot_plugin::pane::SESSION_FEED_ROWS`]:
 /// the two are ONE allowance, and what the live list does not spend, a put-away row may.
 ///
-/// The guest is paid for by BYTES, not by rows: MEASURED at ~154 fuel a byte (250 rows, 119 658
-/// bytes, 18.4M of the hook's 50M). The archived group is the half of this feed that grows without
-/// end and it used to ride uncapped - this Mac's store holds 462 live sessions and **1708 archived
-/// ones**, so one ask was handed 1958 rows and 808 692 bytes, burned `fuel 50000000` in 30.7 ms and
-/// trapped with no answer at all. That is the empty session pane on a box with a long history: not a
-/// parse, not a wait, a budget. 350 rows of a real row (~600 bytes) is ~210 KB, ~32M, with room for
-/// the wall clock of a slow box.
+/// The guest is paid for by BYTES, not by rows, and the archived group grows without end. Uncapped,
+/// a long history spends the hook's whole fuel budget and the pane draws nothing.
 pub(crate) const ARCHIVED_FEED_ROWS: usize = 100;
 
 #[derive(Default)]
@@ -753,21 +748,10 @@ impl Host {
         }
     }
 
-    /// The answer a hook gave, as the pane's view - and a sentence KEPT when it is not one.
-    ///
-    /// A layer that answers a document this head cannot read is not a layer that answered
-    /// nothing: the stack parsed it, so no failure names it and the walk below finds nobody at
-    /// fault. Dropping the answer here is therefore the one refusal that has no other voice, and a
-    /// pane drawn from it looks exactly like a daemon with nothing in it - which is how an empty
-    /// session list has twice been read as an empty daemon.
-    ///
-    /// Which sentence is decided here, once, for every pane this host asks: a head older than its
-    /// daemon cannot read a newer build's document, and no layer is at fault for answering one, so
-    /// the pane is owed the BUILD's sentence and the layer is not named. A shape at the head's own
-    /// build is the layer's.
-    ///
-    /// `fresh` is the resolution this head has just made and how long it took; `None` is a cache
-    /// hit, which measured nothing and has no reason of its own to give.
+    /// The answer a hook gave, as the pane's view - and a sentence KEPT when it is not one. An
+    /// answer this head cannot read is otherwise silent, and the empty pane reads as an empty
+    /// daemon. A head older than its daemon gets the BUILD's sentence and names no layer. `fresh`
+    /// is the resolution just made and its time; `None` is a cache hit.
     fn drawable(
         &self,
         answer: Option<&Value>,
@@ -1010,17 +994,9 @@ fn refuse_the_list(host: &Host, what: &str, why: &str) {
     );
 }
 
-/// The sentence a pane owes its reader when a hook answered nothing, and `None` when there is
-/// nothing to say - no layer claims the hook at all, which is what the pane's own *no layer
-/// answered* line means, or a layer masked it on purpose.
-///
-/// The engine's words are always the body of it, and they lead: a module that returned an error is
-/// shown with what it said, in the pane's one row, before anything the head adds. A spent budget is
-/// said BESIDE them, because the engine reports it as a trap in the same words as any other (the
-/// fuel is the only witness) - never in their place, which is how a pane came to read *ran out of
-/// fuel/time (5 ms of its 50000000 fuel budget)* about a layer that had said exactly where it
-/// trapped. Only fuel is measured on a call - there is no clock on one - and the number printed is
-/// what the call spent.
+/// The sentence a pane owes its reader when a hook answered nothing, and `None` when no layer
+/// claims the hook or one masked it on purpose. The engine's own words lead; a spent fuel budget is
+/// said BESIDE them, never in their place, because the engine reports it as an ordinary trap.
 fn no_answer(
     pane: &str,
     resolved: &letibot_plugins::Resolved,

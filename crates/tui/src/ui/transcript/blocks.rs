@@ -283,16 +283,10 @@ pub(crate) fn session_text_cols(ts: u64, cfg: &RenderConfig) -> usize {
         .max(8)
 }
 
-/// What a child was asked, as one line - the rule the subagents pane and the folded completion
-/// notice share. One function because a row and the pane it points at must not disagree; `task` is
-/// the subtask and `prompt` the fallback. As words, not markdown: see [`one_plain_line`].
-///
-/// A WAIT or a STOP sentence is never the title. The daemon puts its words about a STATE in `prompt`
-/// (the jobs a held child is waiting over, the note beside a queued one), and a row titled by that
-/// tells the reader which state the child is in and not WHICH child it is, while the pane draws the
-/// same sentence under the row anyway. A stopped child keeps the wait the hold left in `prompt`,
-/// because the stop itself says nothing. With no brief to put there, the child's own name is the
-/// best title this head has.
+/// What a child was asked, as one line - shared by the subagents pane and the folded completion
+/// notice so they cannot disagree; `task`, else `prompt`. As words, not markdown: see
+/// [`one_plain_line`]. A WAIT or STOP sentence in `prompt` describes a state, not the child, so it
+/// is never the title; the child's own name is the fallback.
 pub(crate) fn subagent_asked(s: &SubagentState) -> String {
     let brief = one_plain_line(&s.task);
     if !brief.is_empty() {

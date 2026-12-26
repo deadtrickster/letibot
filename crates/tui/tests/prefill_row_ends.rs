@@ -1,8 +1,7 @@
 //! The round's prefill row comes down at the round's first streamed byte, not at its end.
 //!
-//! A server's last prompt-progress frame can stop short of its own total: the operator's screen on
-//! lab1x1 read `prefill 97% … ~5.6s left` under reasoning that had been streaming for minutes, for
-//! the whole round, because nothing but an ending took the bar down (R523, mac1 #4548).
+//! A server's last prompt-progress frame can stop short of its own total, so only the first
+//! streamed byte proves the prefill is over.
 
 use letibot_sessionlog::event::{Envelope, PromptProgress, SessionEvent};
 use letibot_sessionlog::protocol::{PROTOCOL_VERSION, ServerFrame};

@@ -635,10 +635,9 @@ fn a_key_typed_on_the_line_goes_through_the_masked_card_and_nowhere_else() {
     assert!(!leaked(&mut a));
 }
 
-/// `/flowy login --token …` is the second secret the masked card collects. It used to be refused
-/// with a `--token-file` flag, which left a person holding a token with nowhere to put it: the card
-/// asks for it, on a line of its own, and what the operator typed beside the flag - the seat - rides
-/// into the verb Enter sends. Nothing of the token reaches the history, the notice or the screen.
+/// `/flowy login --token …` is the second secret the masked card collects: the card asks for it on
+/// a line of its own, and what the operator typed beside the flag - the seat - rides into the verb
+/// Enter sends. Nothing of the token reaches the history, the notice or the screen.
 #[test]
 fn a_flowy_token_is_typed_into_the_masked_card_and_sent_as_the_login_verb() {
     let mut a = app();

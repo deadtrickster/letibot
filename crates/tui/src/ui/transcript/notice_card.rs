@@ -49,7 +49,7 @@ fn chars_words(n: usize) -> String {
 }
 
 /// `958k`, `1.2M`, `512` - a token count as a person reads it. `pub(crate)` for the status row's
-/// first-byte wait, which names the prompt it is waiting on (R514), so the two cannot disagree.
+/// first-byte wait, which names the prompt it is waiting on, so the two cannot disagree.
 pub(crate) fn tokens(n: u64) -> String {
     match n {
         n if n >= 1_000_000 => format!("{:.1}M", n as f64 / 1_000_000.0),
@@ -82,8 +82,8 @@ pub(crate) fn session_notice(text: &str) -> Card {
 
 /// A room message whose card's one line cannot hold it (`cols` columns), drawn as the chat it is:
 /// the row naming who said it and where, then the message's own lines under it. The room files a
-/// post it cannot carry, so a body that reached this row is one a reader can read HERE - a line cut
-/// at its first clause is what sent the operator to `room read` for a paragraph (#1109).
+/// post it cannot carry, so a body that reached this row is one a reader can read HERE, not cut at
+/// its first clause.
 ///
 /// `None` when the card fits - the row a short message still draws - and for a filed post, whose
 /// body IS the pointer and whose card names the read.

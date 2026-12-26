@@ -29,13 +29,8 @@ const FINISHED_MAX: usize = 200;
 const ROW_TEXT: usize = 200;
 
 /// How many bytes of finished rows the feed carries per queue, newest first. Sized to the layer's
-/// FUEL, which is the limit that bites first: rano gives a call 50 000 000 (`HOOK_FUEL`), and this
-/// layer spends about 149 units parsing a byte of this feed and about 117 000 drawing a row with its
-/// detail. MEASURED 2026-11-30 on the operator's queue (the tui's `tests/queue_fuel.rs`): 32 KiB a
-/// queue is a 109 KB feed, 16.9M with the history folded and 24.7M with it open; 48 KiB was 21.4M
-/// and 33.0M. Two allowances of 500 000 - sized to the guest's one-mebibyte input arena
-/// (`letibot_guest_abi::IN_CAP`), the limit after this one - were a megabyte that spent the whole
-/// budget inside the JSON parser, and the pane drew nothing at all.
+/// FUEL (`HOOK_FUEL`), which runs out before the input arena does: the guest pays per byte parsed,
+/// so a feed sized to the arena spends the whole budget in the JSON parser. `tests/queue_fuel.rs`.
 const FINISHED_BUDGET: usize = 32 * 1024;
 
 /// The resolution of the feed's clock - one second, because that is the finest thing a row can say.

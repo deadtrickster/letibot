@@ -1130,10 +1130,10 @@ fn a_jobs_completion_draws_the_files_it_changed() {
     );
 }
 
-/// A RUNNING child's job is on the parent's pane too, and named to the child that holds it: the
-/// defect (mac1 #4421) was a parent whose pane was empty while its child ran `j8935`. The row's
-/// `id` stays the job's own handle - a row that rewrote it would send `ReadJobOutput` for a job the
-/// parent's daemon does not hold, which is the one act a parent must never take on a child's work.
+/// A RUNNING child's job is on the parent's pane too, and named to the child that holds it. The
+/// row's `id` stays the job's own handle - a row that rewrote it would send `ReadJobOutput` for a
+/// job the parent's daemon does not hold, which is the one act a parent must never take on a
+/// child's work.
 #[test]
 fn a_childs_job_is_on_the_parents_pane_and_named_to_the_child() {
     let mut a = App::new(plain_cfg(100));

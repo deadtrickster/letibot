@@ -286,7 +286,8 @@ fn two_steps() -> App {
 
 /// A run lifted on its thinking draws the calls too, each thought followed by the calls it
 /// announced - the transcript's own order, which is the order the model worked in. A thought that
-/// ends "let me look here:" used to have the NEXT thought under it. Collapsed is one header still.
+/// ends "let me look here:" has its call under it, not the NEXT thought. Collapsed is one header
+/// still.
 #[test]
 fn a_thinking_lift_draws_each_thought_and_then_the_calls_it_announced() {
     let mut a = two_steps();

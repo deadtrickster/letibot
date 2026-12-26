@@ -244,8 +244,8 @@ fn an_unresolved_edit_with_no_proposal_promises_no_lines() {
 }
 
 /// A `notes` write is a file write like any other, and the card shows it: the note as it is against
-/// the note the call would leave. It used to get none, because the file is outside the session's
-/// tree and nothing but the `notes` tool knows where it is.
+/// the note the call would leave, although the file is outside the session's tree and only the
+/// `notes` tool knows where it is.
 #[test]
 fn a_notes_write_shows_the_note_it_would_change() {
     let edit = excerpt(

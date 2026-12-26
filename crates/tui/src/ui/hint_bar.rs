@@ -231,7 +231,7 @@ impl App {
             );
         } else if self.quit_card {
             // Ahead of a decision, because the head's card is drawn ahead of one and owns the keys
-            // while it is up (R654): the bar names the card's own `1/2` and `esc stays`.
+            // while it is up: the bar names the card's own `1/2` and `esc stays`.
             Some(HintMode::QuitCard)
         } else if !self.open.is_empty() {
             // The decision's own bar - which field has the keys, and, with the composer's, the way

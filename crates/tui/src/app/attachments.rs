@@ -1154,9 +1154,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// A PDF is a DOCUMENT, and the chip says so. Every sniffed type used to become `Image`, which
-    /// promised the model a picture of a file the daemon hands over as bytes - and the document card
-    /// the conversation draws for it never got the part it is drawn from.
+    /// A PDF is a DOCUMENT, and the chip says so: calling it `Image` promises the model a picture
+    /// of a file the daemon hands over as bytes.
     #[test]
     fn a_pdf_is_a_file_chip_and_not_an_image() {
         let d = dir("document");

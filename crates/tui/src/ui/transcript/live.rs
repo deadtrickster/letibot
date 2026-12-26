@@ -166,17 +166,9 @@ pub(crate) fn push_turn_pane<'a>(
     cards
 }
 
-/// The live pane draws a call's HEAD - exactly one line - and never its body.
-///
-/// A card's body is the transcript's: the payload, the diff and the outcome belong to the row that
-/// lands. Drawn here as well, the card grew when the call finished (a running call was one line and
-/// a finished one three, the payload's size and the diff under it) and shrank when the row replaced
-/// it - every line above it moving twice per call, which is the defect this file is answering.
-///
-/// So the head is the card's first line, and the size the second line carried joins it when that
-/// second line is all there was and the joined line still fits: `● Read · 12 B`, the same single
-/// line a running call takes. A card with a body of its own (an edit's diff) keeps the head alone -
-/// its body arrives with the row, at a settle point.
+/// The live pane draws a call's HEAD - exactly one line - and never its body, which belongs to the
+/// row that lands; drawn here too, every line above would move twice per call. A lone size line
+/// joins the head when it fits (`● Read · 12 B`).
 fn card_head(mut lines: Vec<String>, width: usize) -> Vec<String> {
     let Some(first) = lines.first().cloned() else {
         return lines;
@@ -196,18 +188,13 @@ fn card_head(mut lines: Vec<String>, width: usize) -> Vec<String> {
 
 /// Draw the run's count in a row the frame has, ABOVE the pane's text - where the thinking happened -
 /// in this order: the row `App::marker_row` reserved for it (`own_row`), under the frame's blank
-/// under the history; the frame's own air; the last line of the history, for a count that hugs the sentence
-/// it continues; and, for a frame with nothing above it at all, a line of its own.
+/// under the history; the frame's own air; the last line of the history, for a count that hugs the
+/// sentence it continues; and, for a frame with nothing above it at all, a line of its own. One door
+/// for the walk's and the pane's markers, so a count appearing or changing never moves the lines
+/// above.
 ///
-/// This is the ONE door for both sources of a foot marker - the walk's marker for a run of hidden rows
-/// that reaches the end of the transcript, and the pane's own count of the work in flight. The counts
-/// appear when a call is proposed and go when that call's row lands, so a line of its own moved every
-/// line above it twice per call, which is the defect this file is answering. Standing under the air
-/// instead costs that row ONCE while a marker is up (twice where nothing has streamed), moves nothing
-/// when the count changes, and gives the row back when it goes.
-///
-/// The history is COPIED into the seg rather than written: `hist_lines` is the walk's cache, and a
-/// transient that edited it would be baked into the next frame's buffer.
+/// The history is COPIED into the seg: `hist_lines` is the walk's cache, and an edit would be baked
+/// into the next frame.
 pub(crate) fn count_at_the_foot(
     segs: &mut Vec<Seg<'_>>,
     painted: String,
@@ -226,9 +213,8 @@ pub(crate) fn count_at_the_foot(
         Seg::Borrowed(lines) => lines.last().is_some_and(|l| l.trim().is_empty()),
         Seg::Owned(lines) => lines.last().is_some_and(|l| l.trim().is_empty()),
     });
-    // The reserved row is the marker's OWN, so the counts go AFTER that air and never in it. Taking
-    // the air glued them to whatever drew last - the operator's prompt, a reply's last line, a
-    // `[meanwhile]` card's last row (measured 2026-12-03). An air that is not there is made here.
+    // The reserved row is the marker's OWN, so the counts go AFTER that air and never in it: in the
+    // air they glue to whatever drew last. An air that is not there is made here.
     if own_row {
         if !air {
             segs.push(Seg::Owned(vec![String::new()]));

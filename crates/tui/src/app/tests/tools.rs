@@ -740,23 +740,12 @@ fn a_settled_rows_register_comes_from_the_outcome_not_from_a_not_ok_test() {
     );
 }
 
-/// The three lines read as one paragraph: the screen carries the prose, then the marker, then the report, with no blank line
-/// between. Run with `--nocapture` to see it. A run of hidden rows neither count can describe says `[1 head event]`, never `[]`:
-/// the counts walked only `ToolResult` and `Reasoning` while the rung also hides `System` and `SegmentMark`.
+/// The three lines read as one paragraph: prose, marker, report, no blank line between. Run with
+/// `--nocapture` to see it. A run of hidden rows neither count describes says `[1 head event]`,
+/// never `[]`, and that clause appears only when the other two counts are empty.
 ///
-/// The clause is drawn only when the other two counts are empty: a run of real calls must not grow a `, 1 head event`.
-/// One call, one word, live or settled. The live card's word came from `card::Outcome` and the settled row's from a function
-/// in this file, and they disagreed on the same call:
-///
-/// ```text
-///   live       refused            failed · timed out        failed · not run — {why}
-///   settled    REFUSED            timeout                   not run
-/// ```
-///
-/// The word changed as the row landed, twice into a different word and once only in case. One place decides now, and this
-/// table pins every outcome, not only the three that were wrong.
-///
-/// Putting the word back in either renderer fails it: the words are a vocabulary, not a coincidence.
+/// One call, one word, live or settled: one place decides the outcome word, and this table pins
+/// every outcome so the live card and the landed row cannot disagree.
 #[test]
 fn one_call_reads_the_same_word_whatever_row_draws_it() {
     use letibot_transcript::ToolOutcome as O;
@@ -1628,7 +1617,7 @@ fn ctrl_o_promotes_a_running_command_even_after_the_turn_went_terminal() {
     );
 }
 
-/// Ctrl+O on a call whose tool does not consume the promote flag (R449): the flag would sit
+/// Ctrl+O on a call whose tool does not consume the promote flag: the flag would sit
 /// until the NEXT `bash` call took it by mistake, so the move is refused here, in one line, and
 /// no `Promote` is sent. A running `digest` is the other tool that can be moved.
 #[test]
@@ -1852,14 +1841,9 @@ fn asked_two_rows(a: &mut App, payload: String) {
     a.apply(ServerFrame::Event(env(5, testing::turn_finished("t1"))));
 }
 
-/// A failed `todo_write` card, the operator's own case (R457): the refusal was said twice - once by
-/// rano's reason line under the header, once as the payload's own `outcome: failed — …` line - and
-/// none of the rows the call carried were anywhere on the screen, because a result row stores how a
-/// call ended and never what was written into it.
-///
-/// The card says the refusal once, lists the rows under it, and keeps ONE rule for the seam, the key
-/// and the pointer: the `+N lines` the seam shows is the rest `folded_rest` counts, so the card that
-/// offers `ctrl-v opens it` lights the hand and a click on it opens the same window the key does.
+/// A failed `todo_write` card says the refusal once and lists the rows the call carried under it.
+/// The seam, the key and the pointer keep ONE rule: the `+N lines` is what `folded_rest` counts, so
+/// `ctrl-v opens it` lights the hand and a click opens the same window the key does.
 #[test]
 fn a_failed_todo_write_card_says_the_refusal_once_and_lists_the_rows_it_asked_for() {
     let mut a = app();
@@ -1961,7 +1945,7 @@ fn a_failed_todo_write_card_says_the_refusal_once_and_lists_the_rows_it_asked_fo
     );
 }
 
-/// The other side of that one rule (R457): a card with nothing under a seam offers no key and lights
+/// The other side of that one rule: a card with nothing under a seam offers no key and lights
 /// no hand, because the hand is a promise that the click opens something. Red without the head's
 /// filter in `folded_rest` - the card drops the envelope's line and the count keeps it, so the card
 /// offers nothing while the pointer still says there is a window behind it.
@@ -2216,7 +2200,7 @@ fn a_bash_call_whose_command_has_quotes_and_backslashes_is_titled_unescaped() {
     );
 }
 
-/// R617: a call the daemon has not started is not `Running`. A queued call says what holds it
+/// A call the daemon has not started is not `Running`. A queued call says what holds it
 /// with the empty marker, and only a started one is Running.
 #[test]
 fn a_queued_call_is_not_titled_running() {

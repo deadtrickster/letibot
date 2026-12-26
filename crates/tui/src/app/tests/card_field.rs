@@ -1,4 +1,4 @@
-//! R688: text typed into the composer never answers a card. A card is answered from its own rows
+//! Text typed into the composer never answers a card. A card is answered from its own rows
 //! and from its own reply box, never from the line under it, and the composer's Enter is a prompt
 //! whatever is up. Each case is one the operator met: a prompt typed under another seat's board
 //! question went out as that question's free answer, and the session never got it.

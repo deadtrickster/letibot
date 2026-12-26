@@ -496,8 +496,8 @@ fn the_real_layer_spending_its_budget_is_said_with_its_milliseconds() {
     std::fs::remove_dir_all(&workspace).ok();
 }
 
-/// The sessions feed a box with a long history used to hand its layer: 1958 rows - 462 live and 1708
-/// put away, MEASURED on this Mac - which spends the layer's whole fuel budget before the last of them.
+/// An uncapped feed from a box with a long history: 1958 rows - 462 live and 1708 put away - which
+/// spends the layer's whole fuel budget before the last of them.
 fn the_sessions_feed_that_spends_the_budget() -> letibot_plugin::pane::Input {
     let row = |i: usize| {
         serde_json::json!({

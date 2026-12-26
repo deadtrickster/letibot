@@ -15,7 +15,7 @@ use super::*;
 const STUB: &str = "#221 [dm] from cc@etcd-a36 (external) to dm\n> Tranche, in order of value: … \
                     [record #221, 1645 bytes: room read #221]";
 
-/// `#1109` as the operator was sent it: 353 bytes and two numbered gaps, under the room's own bound
+/// A real message: 353 bytes and two numbered gaps, under the room's own bound
 /// (`chat::RECORD_LINES` 20 lines, `RECORD_INLINE` 600 bytes), so the room carries the message
 /// rather than a pointer. `Message::delivered` writes the header, then every body line under `> `.
 const DM: &str = "#1109 [dm] from cc@letibot-835 (external) to dm\n\
@@ -228,8 +228,7 @@ fn a_room_wide_message_the_room_carries_is_drawn_and_not_cut_on_the_way_out() {
 }
 
 /// A post past the bound still reaches the reader as its pointer, and the pointer says how to read
-/// the rest: `room read #221`, on the card as well as in the popup. The clause cut used to leave
-/// `Tranche, in order of value…` and no pointer at all.
+/// the rest: `room read #221`, on the card as well as in the popup. A clause cut must not drop it.
 #[test]
 fn a_recorded_post_still_shows_its_pointer_and_names_how_to_read_it() {
     let mut a = with_row(STUB);

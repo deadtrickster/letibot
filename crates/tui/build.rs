@@ -3,13 +3,8 @@
 //! `cargo test --workspace --features local` feature unification links `libllama` into that test
 //! even though this crate asks for no default features.
 //!
-//! MEASURED 2026-11-29, on the gate's red: of 534 test executables built under the gate's own
-//! environment, 213 linked `libllama` and exactly ONE carried no rpath at all - this crate's
-//! `permission_card`, the one llama-linking package with no build script to emit what the other
-//! seven emit. dyld aborted it (`Library not loaded: @rpath/libllama.0.dylib`). Nothing else
-//! reaches it: `DYLD_FALLBACK_LIBRARY_PATH` does not survive the gate's shell hops, because SIP
-//! strips `DYLD_*` at `/usr/bin/env` and `/bin/sh` (the step saw it unset), and the library's
-//! directory is not one of dyld's defaults.
+//! Without it dyld aborts that test: SIP strips `DYLD_*` at `/usr/bin/env` and `/bin/sh`, and
+//! the library's directory is not one of dyld's defaults.
 
 include!("../llama/build-support.rs");
 

@@ -29,7 +29,7 @@ impl App {
 
     /// [`App::turn_status`] as a [`Line`], so [`App::status_row`] can add to it before painting.
     pub(crate) fn turn_line(&self, w: usize) -> Line {
-        // R737: a self-hosted door the turn is waiting for. The row names the model and how long
+        // A self-hosted door the turn is waiting for. The row names the model and how long
         // the wait has held, in place of `Responding` - nothing is being answered.
         if let Some((model, since)) = self.waiting_provider.as_ref() {
             let held = self.now_ms.saturating_sub(*since);
@@ -142,9 +142,8 @@ impl App {
             )]),
             None => match waiting_on {
                 Some(c) => self.call_wait_line(c, &status, w),
-                // The door's wait: queued when known, else waiting for its first byte - not
-                // `Responding`: over a cold 700k prefill that word was 4m37s of a screen that
-                // told a person nothing (mac1 #4531, R514).
+                // The door's wait: queued when known, else waiting for its first byte. Not
+                // `Responding`, which tells a person nothing over a long cold prefill.
                 None => match (self.live_retry(), door_wait) {
                     (Some(r), _) => retry_line(r, self.first_byte.as_ref(), self.now_ms, w),
                     (None, door_wait) => match door_wait {
@@ -828,7 +827,7 @@ impl App {
     }
 }
 
-/// The wait before a door's first byte, in the row's own words (R514):
+/// The wait before a door's first byte, in the row's own words:
 /// `waiting for glm-coding/glm-5.4 · 700k sent cold · attempt 2 of 3 · 45s of 2m00s`.
 ///
 /// The facts are the daemon's ([`FirstByteWait`]); the clock is the head's, counted from the envelope

@@ -1,6 +1,5 @@
 //! The page a child with no session gets: what the head holds of it, drawn on the conversation's
-//! own surface. Enter on such a row used to be refused by the daemon's store door, which left the
-//! person at the row they pressed with a sentence about a session that is not there.
+//! own surface, so Enter on such a row lands somewhere instead of on a refusal.
 
 use crate::app::*;
 use crate::ui::render::{RenderConfig, row_strings};

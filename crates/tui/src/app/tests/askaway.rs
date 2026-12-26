@@ -302,7 +302,7 @@ fn a_question_settled_while_away_is_gone() {
 }
 
 /// `/restart` acts while an operator card is up: a card is the model's question and must not hold
-/// the operator's own command (R612, as R597 made `/restart` act during a compaction).
+/// the operator's own command, as `/restart` acts during a compaction.
 #[test]
 fn a_restart_runs_while_a_question_card_is_up() {
     let mut a = app();

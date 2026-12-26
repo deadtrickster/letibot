@@ -10,13 +10,13 @@ use std::ops::ControlFlow;
 pub(crate) const MODE_ARM_MS: u64 = 500;
 
 /// How long a `/login chat <code>` card ignores every key: it opens from the Enter that
-/// submitted the line, and a second key in that read is not an answer (R681).
+/// submitted the line, and a second key in that read is not an answer.
 pub(crate) const LINK_ARM_MS: u64 = 300;
 
 impl App {
     /// The `allow-all` confirmation owns the keyboard, as the password field does: a question this
-    /// consequential must not be answered by a key aimed at the composer. Only `y`/`Y` confirms
-    /// (R681), everything else is a no, and the pointer answers nothing - a wheel scrolls on.
+    /// consequential must not be answered by a key aimed at the composer. Only `y`/`Y` confirms,
+    /// everything else is a no, and the pointer answers nothing - a wheel scrolls on.
     pub(crate) fn key_mode_confirm(&mut self, k: &Key) -> ControlFlow<Option<Action>> {
         if self.mode_confirm.is_some() {
             match k {
@@ -192,14 +192,11 @@ impl App {
         ControlFlow::Continue(())
     }
 
-    /// A password field owns the keyboard: while a command is waiting, characters and pastes go
-    /// into the buffer, Enter sends it, and Esc and Ctrl+C both refuse it - the same frame, because
-    /// both are the operator declining, and a card that only looks refused leaves the program
-    /// waiting out its deadline for a password nobody is going to type. Esc on the operator's own
-    /// `!` run, while that run is in flight and the daemon can take the stop, stops the run
-    /// instead, the way it would with no card up, and the daemon settles the card with the run.
-    /// Nothing reaches the composer, the ladder or the scrollback while the card is up, so a
-    /// password cannot land in a prompt; when it comes down, the composer takes keys and echo back.
+    /// A password field owns the keyboard: characters and pastes go into the buffer, Enter sends
+    /// it, and Esc and Ctrl+C both refuse it on the same frame - a card that only looks refused
+    /// leaves the program waiting out its deadline. Esc on the operator's own running `!` stops the
+    /// run instead. Nothing reaches the composer, the ladder or the scrollback while the card is
+    /// up.
     pub(crate) fn key_secret(&mut self, k: &Key) -> ControlFlow<Option<Action>> {
         if let Some(ask) = &self.secret {
             let req_id = ask.req_id.clone();
@@ -256,10 +253,8 @@ impl App {
                     return ControlFlow::Break(self.esc_on_operator_run());
                 }
                 Key::Esc => {
-                    // The refusal, on ctrl-c's frame. This arm used to put the card away and send
-                    // nothing: the ask stayed open at the daemon, and the composer, still masked,
-                    // drew nothing the operator typed after it - a prompt that read as dead until
-                    // the head was restarted.
+                    // The refusal, on ctrl-c's frame. Putting the card away without sending one
+                    // leaves the ask open at the daemon and the composer masked.
                     self.secret_buf.clear();
                     self.secret = None;
                     self.say(&if keyless {
@@ -292,7 +287,7 @@ impl App {
     /// `/login chat <code>`, waiting for the operator: `y`/`Y` sends the code to the daemon to
     /// link the account, `n` declines so LibreChat hears so at once, and anything else - Enter
     /// and Esc included - puts the card away with nothing linked. Every key in the submitting
-    /// read and the card's first moments are ignored (R681).
+    /// read and the card's first moments are ignored.
     pub(crate) fn key_link_ask(&mut self, k: &Key) -> ControlFlow<Option<Action>> {
         if let Some(ask) = self.link_ask.take() {
             match k {
@@ -489,7 +484,7 @@ impl App {
     /// The card takes the keys: `↑` or `tab` from the composer, a click on one of its rows or on its
     /// reply box, or alt-a opening it. A card with rows starts on the marked row; one without has
     /// only its reply box to focus. The composer keeps whatever is in it - it is never the card's
-    /// field (R688) - so nothing is held and nothing comes back afterwards.
+    /// field - so nothing is held and nothing comes back afterwards.
     pub(crate) fn focus_card(&mut self) {
         let Some(d) = self.open.first() else {
             return;
@@ -520,12 +515,12 @@ impl App {
 
     /// An open decision, before the composer: while it has the keys its rows and its reply box are
     /// the keyboard's, and while it does not, `↑` and `tab` are how it gets them. The composer's line
-    /// is never the card's (R688): a character typed with a row marked is the start of a prompt, and
+    /// is never the card's: a character typed with a row marked is the start of a prompt, and
     /// the keys go back to the composer with it.
     pub(crate) fn key_decision(&mut self, k: &Key) -> ControlFlow<Option<Action>> {
         // Not while a draft card or the head's own leave card is drawn in front of it: ↑↓ and
         // the digits moved a ladder the operator could not see, and tab is the leave card's slot
-        // (R654).
+        //.
         let Some(d) = self
             .open
             .first()

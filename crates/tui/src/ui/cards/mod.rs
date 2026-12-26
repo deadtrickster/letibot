@@ -9,13 +9,7 @@ pub mod reseat;
 pub mod todo;
 
 /// Wrap a block whose first row is indented so that EVERY row the wrap produces carries that
-/// indent, at the width the indent leaves.
-///
-/// `wrap(&format!("  {text}"), w)` indents the first row only: the tail of a wrapped sentence
-/// lands flush-left, where the card's next field starts, and reads as a new field rather than the
-/// end of the one above it. The card is a stack of labelled fields, which is exactly where that
-/// reads wrong — `password` under `for: the daemon's restart, which needs the box's` looks like a
-/// field of its own.
+/// indent, at the width the indent leaves. A flush-left tail reads as the card's next field.
 pub(crate) fn wrap_hung(text: &str, w: usize) -> Vec<String> {
     let lead = text.len() - text.trim_start_matches(' ').len();
     let pad = &text[..lead];

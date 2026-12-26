@@ -183,7 +183,7 @@ fn a_typed_line_is_the_marked_rungs_material() {
 
 /// A refusal carries the operator's own words, on either refusal rung: the card says where they
 /// will go, and the label is one line rather than a paragraph about the mode. The words are typed
-/// in the card's own box, `↓` off the refusal (R688).
+/// in the card's own box, `↓` off the refusal.
 #[test]
 fn a_refusal_carries_the_operators_words() {
     use letibot_sessionlog::event::OptionKind;
@@ -249,7 +249,7 @@ fn a_refusal_carries_the_operators_words() {
 
 /// A rung that takes no words answers nothing while the card's box holds some, and says where they
 /// could go: the words are not dropped, and the card is not answered with words it would discard. A
-/// line typed in the composer is the prompt's and is never offered to the rung at all (R688).
+/// line typed in the composer is the prompt's and is never offered to the rung at all.
 #[test]
 fn a_rung_that_takes_no_words_refuses_them() {
     use letibot_sessionlog::event::OptionKind;
@@ -1152,7 +1152,7 @@ fn a_decision_is_answered_with_the_arrows_and_enter() {
 fn an_open_decision_is_not_answered_by_typing_an_option_id() {
     use letibot_sessionlog::event::OptionKind;
     // Digits and the arrows are the selectors. An id typed in the composer is the prompt's: it
-    // selects nothing, and the card stays open (R688). The same letters typed in the card's box on
+    // selects nothing, and the card stays open. The same letters typed in the card's box on
     // the refusal are the reason the model is given.
     let mut a = app();
     a.apply(hello(

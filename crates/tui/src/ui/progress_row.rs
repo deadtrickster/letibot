@@ -180,14 +180,10 @@ impl App {
             } else {
                 format!("Compacting half {} of {}", c.half, c.halves)
             };
-            // The bar, its counts and its rate are the SERVER's, frame against frame: `processed` is
-            // a fraction of the frame's own `total`, never of the ledger's `prompt_tokens`. The
-            // prompt's SIZE is the MODEL's count of it: the server's total where it named one, else
-            // what the daemon says — the provider's usage for the round, or the ledger through the
-            // pair the session measured. The ledger's own count rides the row only with its unit
-            // NAMED: on a door that renders through another tokenizer it is 3x the fold, and `tok`
-            // is the other unit's name. That was the bug — `727,552 tok prompt` for a fold the
-            // model was sent 228,000 of.
+            // The bar, its counts and its rate are the SERVER's: `processed` is a fraction of the
+            // frame's own `total`. The prompt's SIZE is the model's count (the server's total, else
+            // the provider's usage or the measured ledger pair). The ledger's own count rides only
+            // with its unit NAMED: on a door with another tokenizer it is a different number.
             let frame = c.prefill.frame();
             let reading = frame.filter(|f| f.processed > 0 && f.processed < f.total);
             // `(tokens, estimated?)`, in the order the sources are believed.

@@ -145,9 +145,8 @@ fn enter_shows_the_monitor_and_the_call_that_armed_it() {
     assert!(a.is_open(Surface::Monitors), "esc comes back to the pane");
 }
 
-/// A RUNNING child's watch is on the parent's pane, named to the child that armed it - the same
-/// defect as the jobs pane (mac1 #4421): a parent shown an empty table while its child was waiting
-/// on a port. The child's name rides the words a reader reads (`declared_by`); the row's own `name`
+/// A RUNNING child's watch is on the parent's pane, named to the child that armed it, as the jobs
+/// pane does. The child's name rides the words a reader reads (`declared_by`); the row's own `name`
 /// is untouched, because the parent may see the watch and may not retire it.
 #[test]
 fn a_childs_monitor_is_named_to_the_child_and_keeps_its_own_name() {
@@ -175,9 +174,8 @@ fn a_childs_monitor_is_named_to_the_child_and_keeps_its_own_name() {
 }
 
 /// The daemon's activity says a monitor exists - declared, retired or fired - and no `Jobs`
-/// frame has come: the head asks for the table itself, the way a job event does. Before this a
-/// head that attached to a session with a live monitor drew `waiting on: monitor …` forever
-/// with an empty box-top and an empty pane (mac1 #4423).
+/// frame has come: the head asks for the table itself, the way a job event does, so
+/// `waiting on: monitor …` never sits over an empty box-top and pane.
 #[test]
 fn a_monitor_in_the_wait_list_asks_for_the_table_and_the_box_top_counts_it() {
     let mut a = attached();

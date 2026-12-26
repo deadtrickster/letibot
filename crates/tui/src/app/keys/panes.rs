@@ -510,10 +510,8 @@ impl App {
         }
     }
 
-    /// `O`: the REOPEN door on the child under the cursor - the store, which opens a closed child's
-    /// session from its rows and seats the head in it. This is the act Enter performed without being
-    /// asked until R558 took it out of the view door and onto this key: a person looking at a row
-    /// must not be the act that reopens a session, and a person meaning to reopen presses `O`.
+    /// `O`: reopen the child under the cursor from the store and seat the head in it. Looking at
+    /// a row (Enter) must never reopen a session, so reopening has its own key.
     /// `queued`/`opening` have no session anywhere yet, store included, and say so.
     fn subagents_resume(&mut self) -> ControlFlow<Option<Action>> {
         let stops = self.subagent_stops();

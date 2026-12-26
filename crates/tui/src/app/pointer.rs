@@ -305,11 +305,8 @@ impl App {
             Target::LiveCall => {
                 let k = hit.stop_at(row)?;
                 let id = self.call_rows.get(k)?.1.clone();
-                // R450's rule, said generally: the hand is a promise that the click acts, and a
-                // live card's click goes through `App::open_call` - which opens something for a call
-                // with a change behind it, or for a `digest` whose part reader is up, and says one
-                // sentence for every other call still running. A sentence is not an act, so the
-                // cards that only explain keep no hand.
+                // The hand promises the click acts. A card whose click only says a sentence
+                // (see `App::open_call`) keeps no hand.
                 if !self.live_call_acts(&id) {
                     return None;
                 }

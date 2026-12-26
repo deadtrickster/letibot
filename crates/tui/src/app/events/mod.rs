@@ -25,7 +25,7 @@ mod turn;
 mod warnings;
 
 /// The daemon's last word on a round that has sent its prompt and had nothing back
-/// (`SessionEvent::FirstByte`, R514). Every field but `since_ms` is the daemon's reading at the send:
+/// (`SessionEvent::FirstByte`). Every field but `since_ms` is the daemon's reading at the send:
 /// the model, the prompt's size, whether the door has ever been sent this session's prompt, which
 /// send of the ladder this is, and the silence it is given. `since_ms` is the head's own clock, which
 /// is what makes the row's `45s of 2m` move while nothing else does.
@@ -1105,7 +1105,7 @@ impl App {
         }
         if let Some(call) = self.running_call().map(|c| c.name.clone()) {
             // Only a call whose tool CONSUMES the promote flag can be moved: a `bash` command's
-            // wait loop, and a `digest` fold, which moves its remaining parts to a job (R449).
+            // wait loop, and a `digest` fold, which moves its remaining parts to a job.
             // Any other call would leave the flag sitting for the next `bash` to take by mistake,
             // so the move is refused here, in one line, rather than promised and not delivered.
             const MOVES: [&str; 2] = ["bash", "digest"];
@@ -1163,7 +1163,7 @@ impl App {
     /// is in flight or parked, and nothing closer to the key would take the press first (the
     /// operator's own `!` run, the model's running command). A detail view that closed on the first
     /// Esc arms the pair on this, so a reader over a running turn is two presses from the stop and
-    /// not three (R710).
+    /// not three.
     pub(crate) fn an_esc_would_stop_a_turn(&self) -> bool {
         (self.turn_busy() || self.turn_parked())
             && self.operator_run.is_none()

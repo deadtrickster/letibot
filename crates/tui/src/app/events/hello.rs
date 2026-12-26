@@ -30,13 +30,9 @@ impl App {
                 // seated it in has a session, which is the fact the frozen rows stood in for. The
                 // usual way here is `esc` out of a child whose session ended (`App::dead_view`).
                 self.dead_view = None;
-                // A fold is the SESSION's and not this head's: `compacting`, its clock and its why,
-                // and a compaction announced but not yet running were set by one session's own
-                // warning and are ended only by that session's report. Carried across a `Hello`
-                // that moves the head, every view said `Compacting` over a fold that was never its
-                // own (mac1 #4458). What THIS session is folding is read from its own snapshot in
-                // `load`; a `Hello` for the session the head is already in is a re-attach, and
-                // keeps what this head watched.
+                // A fold is the SESSION's, not this head's, so a `Hello` that moves the head drops
+                // it; `load` reads the new session's own. A `Hello` for the session the head is
+                // already in is a re-attach and keeps what this head watched.
                 if self.session_id != session_id {
                     self.fold_ends();
                 }
@@ -255,7 +251,7 @@ impl App {
                     self.say(&said);
                 }
                 // A model card asked for while this head sat in ANOTHER session — the subagents pane's
-                // `m` (R482) — is opened here or not at all. The card lists, prices and addresses the
+                // `m` — is opened here or not at all. The card lists, prices and addresses the
                 // session the head is seated in, so it can only be built once the switch has landed;
                 // opened over the parent it would have offered to move the parent's model while saying
                 // it was the child's. A `Hello` for any other session spends the ask and opens nothing:

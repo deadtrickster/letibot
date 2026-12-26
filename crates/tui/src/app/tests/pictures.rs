@@ -363,7 +363,7 @@ fn copy_rows(a: &mut App, from: usize, to: usize) -> Option<String> {
 }
 
 /// The marks the protocol uses to say which row of a picture a placeholder is - a cell of them is
-/// part of the noise a copy used to carry, never a word.
+/// noise a copy must drop, never a word.
 fn placeholder_marks(copied: &str) -> usize {
     copied
         .chars()

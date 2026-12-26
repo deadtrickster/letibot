@@ -1614,14 +1614,9 @@ fn pane_passthrough_args(proto: rano::term::Proto, pane: Option<&str>) -> Option
     })
 }
 
-/// Ask the terminal for its focus reports (`?1004`) and take the ask back on the way out.
-///
-/// rano writes the mode itself only where it detected `notify`, which is a desktop terminal it
-/// recognises and not a pane under tmux. The word the reports buy is the daemon's: a session
-/// nobody is looking at takes the batch queue rather than the one an operator is waiting on. A
-/// terminal without the mode ignores a DEC private set rather than echoing it, so asking directly
-/// is cheap; a guard rather than two writes because a head that died with the mode left on would
-/// leave the terminal reporting focus to whatever ran in it next.
+/// Ask the terminal for its focus reports (`?1004`) and take the ask back on the way out. rano only
+/// sets it for desktop terminals it recognises, not under tmux, and the daemon uses focus to put an
+/// unwatched session on the batch queue. A guard, so a head that dies never leaves the mode on.
 struct FocusReporting(bool);
 
 impl FocusReporting {

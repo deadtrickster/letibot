@@ -378,7 +378,7 @@ fn a_shadow_is_not_a_row_of_the_session_list() {
 }
 
 /// A running shadow's facts reach a person on the watched session's composer edge and nowhere else
-/// on this screen: the row that used to carry them is gone.
+/// on this screen.
 #[test]
 fn a_running_shadow_says_so_on_the_watched_sessions_bar() {
     let mut shadow = child("s-habr-shadow", "shadow · turn_end on", "s-habr", LETIBOT);
