@@ -145,30 +145,33 @@ impl App {
                 // The door's wait: queued when known, else waiting for its first byte - not
                 // `Responding`: over a cold 700k prefill that word was 4m37s of a screen that
                 // told a person nothing (mac1 #4531, R514).
-                None => match door_wait {
-                    Some(DoorWait::Queued { queued, door }) => queued_line(
-                        queued,
-                        door,
-                        self.first_byte.as_ref(),
-                        status.elapsed_ms,
-                        self.now_ms,
-                        w,
-                        status.slow,
-                    ),
-                    Some(DoorWait::Waiting(wait)) => {
-                        first_byte_line(wait, self.now_ms, w, status.slow)
-                    }
-                    None if t.generated_tokens > 0 && t.gen_started_ms != 0 => {
-                        generating_line(t, &status, w)
-                    }
-                    // Nothing is out yet because the server has no free seat: said, with its clock,
-                    // so the wait does not read as a hang.
-                    None if self.seat_wait.is_some() && t.text.raw().is_empty() => {
-                        let (said, since) = self.seat_wait.as_ref().expect("checked");
-                        seat_wait_line(said, self.now_ms.saturating_sub(*since), &status, w)
-                    }
-                    None if thinking(t) => thinking_line(t, &status, w),
-                    None => status.line(w),
+                None => match (self.live_retry(), door_wait) {
+                    (Some(r), _) => retry_line(r, self.first_byte.as_ref(), self.now_ms, w),
+                    (None, door_wait) => match door_wait {
+                        Some(DoorWait::Queued { queued, door }) => queued_line(
+                            queued,
+                            door,
+                            self.first_byte.as_ref(),
+                            status.elapsed_ms,
+                            self.now_ms,
+                            w,
+                            status.slow,
+                        ),
+                        Some(DoorWait::Waiting(wait)) => {
+                            first_byte_line(wait, self.now_ms, w, status.slow)
+                        }
+                        None if t.generated_tokens > 0 && t.gen_started_ms != 0 => {
+                            generating_line(t, &status, w)
+                        }
+                        // Nothing is out yet because the server has no free seat: said, with its clock,
+                        // so the wait does not read as a hang.
+                        None if self.seat_wait.is_some() && t.text.raw().is_empty() => {
+                            let (said, since) = self.seat_wait.as_ref().expect("checked");
+                            seat_wait_line(said, self.now_ms.saturating_sub(*since), &status, w)
+                        }
+                        None if thinking(t) => thinking_line(t, &status, w),
+                        None => status.line(w),
+                    },
                 },
             },
         };
@@ -685,6 +688,19 @@ impl App {
             .min()
     }
 
+    /// The retry series still trying, while nothing of the round has streamed: the status row then
+    /// counts the series' attempts, the same count its notice gives, and not the send's own place.
+    pub(crate) fn live_retry(&self) -> Option<&crate::app::Retry> {
+        let t = self.turn.as_ref()?;
+        if t.generated_tokens > 0 || !t.text.raw().is_empty() {
+            return None;
+        }
+        self.notes.iter().rev().find_map(|(_, n)| match n {
+            Note::Retrying(r) if r.live() => Some(r),
+            _ => None,
+        })
+    }
+
     /// What the daemon is holding back from the model, in a few words (`held: 2 jobs · 1 room
     /// line`), or `None`. Results are held only so a running turn is not interrupted, and room
     /// lines until their quiet window passes, so it sits after the turn's own words.
@@ -865,6 +881,36 @@ fn first_byte_line(wait: &FirstByteWait, now_ms: u64, w: usize, slow: bool) -> L
         Span::role(rano::agent::text::spinner(now_ms).to_string(), tone),
         Span::raw(" "),
         Span::role(text, tone),
+    ])
+}
+
+/// The row while a retry series runs: `retry 11 · 503 server error · sent again 4s`, the attempt
+/// count the notice gives. Facts drop from the right as the row narrows.
+fn retry_line(r: &crate::app::Retry, wait: Option<&FirstByteWait>, now_ms: u64, w: usize) -> Line {
+    let count = format!("retry {}", r.attempts);
+    let clock = match wait.filter(|f| f.since_ms >= r.moved_ms) {
+        Some(f) => format!("sent again {}", span(now_ms.saturating_sub(f.since_ms))),
+        None => format!("failed {} ago", span(now_ms.saturating_sub(r.moved_ms))),
+    };
+    let candidates = [
+        format!("{count} · {} · {clock}", r.reason()),
+        format!("{count} · {}", r.reason()),
+        format!("{count} · {clock}"),
+        count.clone(),
+    ];
+    let room = w.saturating_sub(2);
+    let text = candidates
+        .into_iter()
+        .find(|c| visible_width(c) <= room)
+        .unwrap_or(count);
+    let text = trim_to(&text, room);
+    Line::new(vec![
+        Span::role(
+            rano::agent::text::spinner(now_ms).to_string(),
+            Role::Pending,
+        ),
+        Span::raw(" "),
+        Span::role(text, Role::Pending),
     ])
 }
 

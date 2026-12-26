@@ -541,9 +541,19 @@ pub(crate) struct Retry {
     pub(crate) ended: Option<String>,
     /// When this head filed the row: the clock a watermark compares, as every note has.
     pub(crate) ts: u64,
+    /// When the row last moved: the failed attempt the status row's clock counts from.
+    pub(crate) moved_ms: u64,
 }
 
 impl Retry {
+    /// The last attempt's reason, `503 server error`, off the newest `<clock> · <reason>` entry.
+    pub(crate) fn reason(&self) -> &str {
+        self.log
+            .last()
+            .and_then(|l| l.split_once(" · ").map(|(_, r)| r))
+            .unwrap_or(&self.said)
+    }
+
     /// The row's line as it stands: the ending once there is one, because a settled row that still
     /// said `retrying` would be a row about a call nothing is doing anything about.
     pub(crate) fn line(&self) -> &str {
