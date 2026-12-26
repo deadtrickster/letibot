@@ -13,7 +13,7 @@ never weights.
 The link is a private process group (TCPStore + NCCL, or Gloo on CPU), not torch's default group, so
 accelerate on stage 0 still sees a world of one. Stage 1's optimizer steps when stage 0's does, after one
 gradient clip over both stages; its LoRA tensors are merged into every adapter stage 0 saves, under the
-layer numbers vLLM knows.
+layer numbers vLLM knows, and each checkpoint carries its optimizer state for resume.
 """
 import argparse
 import json
@@ -302,6 +302,10 @@ class Stage1:
                 self.link.send_obj(self.lora_state(grads=True))
             elif op == "load":
                 self.load_lora_state(cmd["state"])
+            elif op == "save_state":
+                self.link.send_obj(self.full_state())
+            elif op == "load_state":
+                self.link.send_obj(self.load_full_state(cmd["state"]))
             elif op == "stop":
                 return
 
@@ -318,6 +322,21 @@ class Stage1:
                 out[f"base_model.model.{LAYERS}.{self.lo + int(i)}.{rest}"] = t.detach().cpu().clone()
         return out
 
+    def full_state(self):
+        """What a resumed stage 1 needs to take the next step exactly as this one would: LoRA, AdamW, RNG."""
+        rng = {"cpu": torch.get_rng_state()}
+        if self.link.device.type == "cuda":
+            rng["cuda"] = torch.cuda.get_rng_state_all()
+        return {"lora": self.lora_state(), "optimizer": self.opt.state_dict(), "rng": rng}
+
+    def load_full_state(self, state):
+        n = self.load_lora_state(state["lora"])
+        self.opt.load_state_dict(state["optimizer"])
+        torch.set_rng_state(state["rng"]["cpu"])
+        if "cuda" in state["rng"] and self.link.device.type == "cuda":
+            torch.cuda.set_rng_state_all(state["rng"]["cuda"])
+        return {"lora": n, "optimizer": len(self.opt.state)}
+
     def load_lora_state(self, state):
         own = {}
         for k, v in state.items():
@@ -330,6 +349,7 @@ class Stage1:
         names = dict(self.layers.named_parameters())
         for k, v in own.items():
             names[k].data.copy_(v)
+        return len(own)
 
 
 # --- stage 0 -------------------------------------------------------------------------------------
@@ -493,9 +513,43 @@ def clip_grad_norm_global(params, link, max_norm):
     return total
 
 
+STAGE1_STATE = "stage1_state.pt"
+
+
+def save_remote_state(link, ckpt_dir):
+    """Stage 1's LoRA, AdamW state and RNG into the checkpoint stage 0 just wrote."""
+    link.send_obj({"op": "save_state"})
+    state = link.recv_obj()
+    path = os.path.join(ckpt_dir, STAGE1_STATE)
+    torch.save(state, path + ".part")
+    os.replace(path + ".part", path)
+    return path
+
+
+def load_remote_state(link, ckpt_dir):
+    """Restore stage 1 from a checkpoint. One written before stage1_state.pt existed still has stage 1's
+    LoRA in its adapter: that is loaded and AdamW starts fresh on stage 1, with a warning."""
+    path = os.path.join(ckpt_dir, STAGE1_STATE)
+    if os.path.exists(path):
+        link.send_obj({"op": "load_state", "state": torch.load(path, weights_only=False)})
+        got = link.recv_obj()
+        if not got["lora"]:
+            raise SystemExit(f"{path}: no stage 1 LoRA tensor matched")
+        print(f"pp_stage: stage 1 resumed from {path}: {got}", file=sys.stderr, flush=True)
+        return got
+    from safetensors.torch import load_file
+
+    adapter = load_file(os.path.join(ckpt_dir, "adapter_model.safetensors"))
+    link.send_obj({"op": "load", "state": adapter})
+    print(f"pp_stage: {ckpt_dir} has no {STAGE1_STATE}: stage 1 LoRA loaded from the adapter, its AdamW "
+          "state starts fresh", file=sys.stderr, flush=True)
+    return {"lora": None, "optimizer": 0}
+
+
 def pipeline_hooks(trainer, link):
     """Stage 1 follows the trainer: one global gradient clip over both stages, a step on every optimizer
-    step, and its LoRA in every checkpoint adapter."""
+    step, its LoRA in every checkpoint adapter plus its full state beside it, and back from a checkpoint
+    on resume."""
     from transformers import TrainerCallback
 
     def clip(model):
@@ -503,7 +557,14 @@ def pipeline_hooks(trainer, link):
         params = [p for p in model.parameters() if p.requires_grad]
         return clip_grad_norm_global(params, link, trainer.args.max_grad_norm)
 
+    load = trainer._load_from_checkpoint
+
+    def load_both(resume_from_checkpoint, model=None):
+        load(resume_from_checkpoint, model)
+        load_remote_state(link, resume_from_checkpoint)
+
     trainer._clip_grad_norm = clip
+    trainer._load_from_checkpoint = load_both
 
     class StageSync(TrainerCallback):
         def on_optimizer_step(self, args, state, control, **kwargs):
@@ -513,6 +574,7 @@ def pipeline_hooks(trainer, link):
             ckpt = os.path.join(args.output_dir, f"checkpoint-{state.global_step}")
             if os.path.exists(os.path.join(ckpt, "adapter_model.safetensors")):
                 merge_remote_lora(link, ckpt)
+                save_remote_state(link, ckpt)
 
         def on_train_end(self, args, state, control, **kwargs):
             link.send_obj({"op": "stop"})

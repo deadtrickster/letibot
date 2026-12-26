@@ -1,4 +1,5 @@
-"""The layer split trains like the whole model: gradient clipping uses one norm over both stages. Two processes on CPU over Gloo, a tiny random Qwen4 MoE.
+"""The layer split trains like the whole model: gradient clipping uses one norm over both stages, and a
+resumed run takes the same steps as one that never stopped. Two processes on CPU over Gloo, a tiny random Qwen4 MoE.
 
     python pp_trainer.py TINY_MODEL_DIR SPLIT WORK_DIR     (the `train` venv: torch, transformers, peft)
 """
@@ -135,12 +136,88 @@ def test_clip(model_dir, split, ids, port):
     return ok
 
 
+# --- 3. checkpoint and resume through the HF Trainer ---------------------------------------------
+
+def train_split(model_dir, split, port, lora, rows, out_dir, max_steps, resume):
+    from datasets import Dataset
+    from transformers import Trainer, TrainingArguments
+
+    m, link = split_model(model_dir, split, port, lora)
+
+    class T(Trainer):
+        def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
+            ids = inputs["input_ids"]
+            out = model(input_ids=ids, labels=ids, output_router_logits=True)
+            return out.loss
+
+    args = TrainingArguments(output_dir=out_dir, per_device_train_batch_size=1, gradient_accumulation_steps=2,
+                             max_steps=max_steps, learning_rate=5e-3, lr_scheduler_type="linear", warmup_steps=1,
+                             max_grad_norm=0.5, save_strategy="steps", save_steps=1, logging_steps=1,
+                             report_to="none", use_cpu=True, seed=7, data_seed=7, optim="adamw_torch",
+                             dataloader_num_workers=0, save_only_model=False)
+    ds = Dataset.from_dict({"input_ids": rows})
+    trainer = T(model=m, args=args, train_dataset=ds)
+    pp_stage.pipeline_hooks(trainer, link)
+    trainer.train(resume_from_checkpoint=resume)
+    norms = [r["grad_norm"] for r in trainer.state.log_history if "grad_norm" in r]
+    return {"norms": norms}
+
+
+def adapter(ckpt):
+    from safetensors.torch import load_file
+
+    return load_file(os.path.join(ckpt, "adapter_model.safetensors"))
+
+
+def stage1_moments(ckpt):
+    st = torch.load(os.path.join(ckpt, pp_stage.STAGE1_STATE), weights_only=False)["optimizer"]["state"]
+    return {f"{i}.{k}": v for i, s in st.items() for k, v in s.items() if torch.is_tensor(v)}
+
+
+def test_resume(model_dir, split, work, port):
+    ref = reference_model(model_dir)
+    lora = {n: p.detach().clone() for n, p in ref.named_parameters() if "lora_" in n}
+    del ref
+    g = torch.Generator().manual_seed(3)
+    rows = torch.randint(2, 500, (16, 20), generator=g).tolist()
+    a, b, c = (os.path.join(work, x) for x in ("straight", "resumed", "control"))
+    for d in (a, b, c):
+        shutil.rmtree(d, ignore_errors=True)
+    full = run_pair(model_dir, split, port, train_split, lora, rows, a, 4, None)
+    # Resume from step 2 in fresh processes: a new stage 1 knows nothing but the checkpoint.
+    os.makedirs(b)
+    shutil.copytree(os.path.join(a, "checkpoint-2"), os.path.join(b, "checkpoint-2"))
+    resumed = run_pair(model_dir, split, port + 1, train_split, lora, rows, b, 4, os.path.join(b, "checkpoint-2"))
+    # Control: the same resume without stage 1's optimizer state must not match.
+    os.makedirs(c)
+    shutil.copytree(os.path.join(a, "checkpoint-2"), os.path.join(c, "checkpoint-2"))
+    os.remove(os.path.join(c, "checkpoint-2", pp_stage.STAGE1_STATE))
+    run_pair(model_dir, split, port + 2, train_split, lora, rows, c, 4, os.path.join(c, "checkpoint-2"))
+    ok = True
+    for step in (3, 4):
+        ka, kb, kc = (os.path.join(d, f"checkpoint-{step}") for d in (a, b, c))
+        wa, wb, wc = adapter(ka), adapter(kb), adapter(kc)
+        stage1_keys = [k for k in wa if int(k.split("layers.", 1)[1].split(".", 1)[0]) >= split]
+        dw, n = max_diff(wb, wa)
+        dm, nm = max_diff(stage1_moments(kb), stage1_moments(ka))
+        dc, _ = max_diff(wc, wa)
+        step_ok = dw == 0.0 and dm == 0.0 and n == len(wa) and stage1_keys and nm > 0 and dc > 0
+        ok = ok and step_ok
+        print({"test": f"resume_step_{step}", "lora_tensors": n, "stage1_lora_tensors": len(stage1_keys),
+               "lora_max_abs_diff": dw, "stage1_adam_tensors": nm, "stage1_adam_max_abs_diff": dm,
+               "control_without_stage1_state_diff": dc, "ok": bool(step_ok)})
+    # Steps after the resume log the same global norm.
+    same_norms = full["norms"][2:] == resumed["norms"][-2:]
+    print({"test": "resume_grad_norms", "straight": full["norms"], "resumed": resumed["norms"], "ok": same_norms})
+    return ok and same_norms
+
+
 def main():
     model_dir, split, work = sys.argv[1], int(sys.argv[2]), sys.argv[3]
     os.makedirs(work, exist_ok=True)
     torch.manual_seed(0)
     ids = torch.randint(2, 500, (1, 24))
-    results = [test_clip(model_dir, split, ids, 29623)]
+    results = [test_clip(model_dir, split, ids, 29623), test_resume(model_dir, split, work, 29624)]
     print("PASS" if all(results) else "FAIL")
     return 0 if all(results) else 1
 
