@@ -820,6 +820,8 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
     // The build a re-exec replaced (`crate::reexec`): each reopened session is told the new one.
     let mut updated_from: Option<String> = None;
     let mut tsv = false;
+    // `--forget-foreign`'s confirmation: rows go, so the verb is refused without it.
+    let mut yes = false;
     // `--all` asks the listing for every session there is, not just the conversations: the census,
     // grouped by what each one is, which is what a plain listing drew before it could tell them
     // apart.
@@ -904,6 +906,10 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
             "--find-session" => query = Some(Query::Find(next()?)),
             // `letibot --continue claude-<id>`: the session continuing that conversation.
             "--find-foreign" => query = Some(Query::Foreign(next()?)),
+            // `letibot --forget claude-<id>`: remove the session an import made, so the next
+            // `--continue` imports the conversation again.
+            "--forget-foreign" => query = Some(Query::Forget(next()?)),
+            "--yes" => yes = true,
             "--tsv" => tsv = true,
             "--all" => list_all = true,
             "--rename" => {
@@ -1497,6 +1503,7 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
             scope.as_deref(),
             QueryAsk {
                 tsv,
+                yes,
                 list_all,
                 show_archived,
                 any_origin,
@@ -2750,7 +2757,25 @@ fn find_foreign(cfg: &Config, word: &str) -> Result<i32, String> {
                 .ok_or("no $HOME, so no Claude Code transcript directory to read")?;
             let src = letibot_claude::Source::open(&dir).map_err(|e| e.to_string())?;
             let list = src.sessions().map_err(|e| e.to_string())?;
-            continue_foreign::claude_target(&list, &stored, typed, &dir)?
+            let target = continue_foreign::claude_target(&list, &stored, typed, &dir)?;
+            let grown = (!target.fresh && !target.id.starts_with("s-"))
+                .then(|| stored.iter().find(|s| s.id == target.id))
+                .flatten()
+                .and_then(|s| {
+                    let id = s.id.split_once('-').map(|(_, id)| id)?;
+                    list.iter()
+                        .find(|m| m.id == id)
+                        .filter(|m| continue_foreign::grown_since(m, s))
+                });
+            if grown.is_some() {
+                eprintln!(
+                    "letibot: the Claude Code transcript was written after {} last was, so what \
+                     was said there since is not in letibot's copy. `letibot --forget {word}` \
+                     then `letibot --continue {word}` imports it fresh.",
+                    target.id
+                );
+            }
+            target
         }
         Some(Word::Opencode(typed)) => continue_foreign::opencode_target(&stored, typed)?,
         None => {
@@ -2760,6 +2785,50 @@ fn find_foreign(cfg: &Config, word: &str) -> Result<i32, String> {
         }
     };
     println!("{}", target.line());
+    Ok(0)
+}
+
+/// Remove the letibot session an import of `word` made: its rows go, the source transcript stays,
+/// and the next `--continue` imports it again. Refused while a daemon holds the session open.
+pub(crate) fn forget_foreign(cfg: &Config, word: &str, yes: bool) -> Result<i32, String> {
+    let at = cfg
+        .store_at()
+        .ok_or("no --store, and forgetting an import needs one")?;
+    let stored = at
+        .open_existing()
+        .map_err(|e| format!("opening {}: {e}", at.display()))?
+        .list_sessions()
+        .map_err(|e| e.to_string())?;
+    let id = continue_foreign::forget_target(&stored, word)?;
+    let at = session_project(&at, &id).unwrap_or(at);
+    let store = at
+        .open_existing()
+        .map_err(|e| format!("opening {}: {e}", at.display()))?;
+    if let Some(h) = crate::writer::holder(&store, &id)? {
+        return Err(format!(
+            "session {id} is open in a daemon (pid {} on {}), so it was not forgotten. Stop that \
+             daemon first (`letibot --stop` in the session's folder, or `letibot --ls` to find \
+             it), then forget it again.",
+            h.pid, h.host
+        ));
+    }
+    if !yes {
+        return Err(format!(
+            "this removes session {id} and every row letibot keeps for it; the conversation's own \
+             transcript is not touched. Run again with --yes to do it."
+        ));
+    }
+    let report = store.forget_session(&id).map_err(|e| e.to_string())?;
+    if let Err(why) = crate::room::link::retire(&id)
+        && crate::room::socket_exists()
+    {
+        eprintln!("note: the room was not told `{id}` is gone ({why})");
+    }
+    println!(
+        "forgot {id}: {} transcript(s), {} row(s). The source transcript is untouched; \
+         `letibot --continue {word}` imports it again.",
+        report.transcripts, report.items
+    );
     Ok(0)
 }
 
@@ -3021,6 +3090,8 @@ enum Query {
     Find(String),
     /// The session that continues a Claude Code (`claude-`/`cc-`) or opencode conversation.
     Foreign(String),
+    /// Remove the session an import of that conversation made.
+    Forget(String),
     Rename(String, String),
     Delete(String),
     /// Put a session out of sight, or bring it back, with the reason the operator gave.
@@ -3267,6 +3338,7 @@ struct QueryAsk {
     show_archived: letibot_tokencore::store::Archived,
     any_origin: bool,
     limit: usize,
+    yes: bool,
 }
 
 fn run_query(
@@ -3277,6 +3349,7 @@ fn run_query(
 ) -> Result<i32, String> {
     let QueryAsk {
         tsv,
+        yes,
         list_all,
         show_archived,
         any_origin,
@@ -3291,6 +3364,7 @@ fn run_query(
         Query::Note { transcript, text } => return append_note(transcript, text),
         Query::Revert { transcript, backup } => return revert_transcript(transcript, backup),
         Query::Foreign(word) => return find_foreign(cfg, word),
+        Query::Forget(word) => return forget_foreign(cfg, word, yes),
         _ => {}
     }
     // `--note-continued` needs the store - it composes the line out of the session's own
@@ -3328,7 +3402,8 @@ fn run_query(
         | Query::Providers
         | Query::Note { .. }
         | Query::Revert { .. }
-        | Query::Foreign(_) => Ok(0),
+        | Query::Foreign(_)
+        | Query::Forget(_) => Ok(0),
         // This session's conversation, as a transcript Claude Code can resume, plus a
         // Markdown copy (Package H). The rows come from the store, which is the only place
         // a finished conversation exists whole.
