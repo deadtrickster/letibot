@@ -41,7 +41,11 @@ fn fill_absent(body: &mut Value, every_assistant: bool) {
             && (every_assistant || calls)
             && !object.contains_key("reasoning_content")
         {
-            object.insert(
+            // Beside `role`, where an echoed thought goes, so every assistant message has one
+            // key order.
+            let at = usize::from(object.contains_key("role"));
+            object.shift_insert(
+                at,
                 "reasoning_content".to_string(),
                 Value::String(String::new()),
             );

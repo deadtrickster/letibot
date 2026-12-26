@@ -565,25 +565,32 @@ impl OpenAiProvider {
         let off = crate::effort::Effort::Off;
         let asked = req.thinking.or(level.map(|l| l != off));
         let thinking = asked.unwrap_or(self.thinking);
-        let echo = self.preset.compat.echoes_reasoning(carries_tools, thinking);
-        let mut body = json!({
-            "model": self.model,
-            "messages": crate::messages::convert_with_tail(
-                req.system,
-                self.mid_system(),
-                req.items,
-                req.tail,
-                echo,
-                senses,
-                withheld,
-                budget,
-            ),
-            "stream": true,
-            "stream_options": {"include_usage": true},
-        });
+        // A door we host matches the previous request by its bytes, so the history is shaped as
+        // for a thinking round on every round: a cheap round must not drop or add past thoughts.
+        let history_thinks = thinking || self.self_hosted;
+        let echo = self
+            .preset
+            .compat
+            .echoes_reasoning(carries_tools, history_thinks);
+        // Key order is wire order (`preserve_order`): what a conversation never changes, then
+        // `messages`, then the per-request fields, so a door we host can match the previous
+        // body by its bytes up to the last message it saw.
+        let mut body = json!({"model": self.model});
         if carries_tools {
             body["tools"] = Value::Array(tools);
         }
+        body["messages"] = Value::Array(crate::messages::convert_with_tail(
+            req.system,
+            self.mid_system(),
+            req.items,
+            req.tail,
+            echo,
+            senses,
+            withheld,
+            budget,
+        ));
+        body["stream"] = json!(true);
+        body["stream_options"] = json!({"include_usage": true});
         // A server we run reports the prompt being processed on the stream itself - llama.cpp's
         // `prompt_progress`, ignored by a door that does not know the field. A metered door is not
         // asked: the field means nothing there, and a strict one may refuse a body it did not expect.
@@ -672,7 +679,7 @@ impl OpenAiProvider {
         // that arrived from another door - gets the field on every assistant turn from then on.
         let learned = thoughts == Thoughts::All
             || crate::messages::known_absent_thoughts(self.preset.name, &self.model);
-        match self.preset.compat.fills_absent_thoughts(thinking) {
+        match self.preset.compat.fills_absent_thoughts(history_thinks) {
             _ if learned => crate::kimi::fill_every_absent_thought(&mut body),
             crate::presets::AbsentThoughts::EveryAssistant => {
                 crate::kimi::fill_every_absent_thought(&mut body)
