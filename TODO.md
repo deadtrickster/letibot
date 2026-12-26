@@ -70,6 +70,17 @@ Review residue, fix-only, do now:
 - R351 the reviewer checklist question.
 - R357 rano protocol compare; plugin `letibot-mcp` skew.
 
+Flake hunt 2026-12-26, found and not fixed (record: [docs/review/flake-hunt-1226.md](docs/review/flake-hunt-1226.md)):
+- R744 bridge `head_api` steer: a session opened under load seats no `bash` and says nothing.
+- R745 bridge `head_api` follow-completion: the second card's fence never reached the follow stream.
+- R746 bridge `permission_relay` unknown id: `timed out waiting`, and which wait is not said.
+- R747 bridge `no_spin`: a CPU budget test red under parallel load.
+- R748 the merge queue's gate deadline covers the gate's setup, so a loaded box times out before the step.
+- R749 `a_train_whose_target_moved_lands_nothing_and_requeues_every_car` red once under load, not looked into.
+- R750 bwrap masks hidden room sockets one file at a time, so a coordinator stop during an open refuses the session.
+- R751 the environment class: readers of `HOME`/`XDG_*` hold no lock; `citations` and `loglevel` write the env raw.
+- R752 the remaining temp leakers: room `Server` threads, harnessd lib, launcher-paths, disks, work-trash, sel-cache.
+
 After the stability bar:
 - R341b warning routing redesign.
 - R350 facts frame, TUI structure, launcher shim, `RoomLink`, carve cut, gc timer, host reaper.
@@ -6301,6 +6312,101 @@ A rano review-queue reviewer (`s-gatekeeper-c74d1fd17483-sub-1794789410934096562
 
 **Left.** The seatbelt regex rule for children is not exercised on Linux.
 
+
+## R744 - A session opened under load seats no `bash`, and nothing tells it
+
+**Status:** open, filed 2026-12-26 from the flake hunt on `ik/flake-hunt-1226`. Record: [docs/review/flake-hunt-1226.md](docs/review/flake-hunt-1226.md).
+
+`crates/bridge/tests/head_api.rs` `a_steer_joins_the_running_turn_and_says_so_first` failed once at `--test-threads=16` in the bridge suite under parallel load: the golden SSE carried an extra block, `bash ... no tool called bash is available here`. The session seated no `bash`, which happens when the cgroup scope tree cannot be made at open; under load the user manager is slow. Green 30 of 30 alone. Product question as well as a test one: a session opened under load loses `bash` silently, and a transient failure becomes a session without a shell.
+
+**Still open?** run the bridge suite under the record's parallel load (`--test-threads` 16/32/64, lib binaries beside it) and grep the head_api SSE for `no tool called bash`.
+
+**Done when:** a scope tree that cannot be made at open is retried or said to the session as a row, and the test does not depend on the user manager's speed.
+
+## R745 - `head_api` follow-completion never carried the second card's fence
+
+**Status:** open, filed 2026-12-26 from the flake hunt on `ik/flake-hunt-1226`. Record: [docs/review/flake-hunt-1226.md](docs/review/flake-hunt-1226.md).
+
+`crates/bridge/tests/head_api.rs` `a_follow_completion_ends_at_an_own_card_raised_before_it_attached` failed once at `--test-threads=32` under load: the follow stream never carried the second card's fence, and the held model stream stalled to the 60 s endpoint wait. Green 30 of 30 alone.
+
+**Still open?** rerun the test beside the bridge suite at t32 with load binaries, as in the record.
+
+**Done when:** the cause is found (test ordering or a fence the follow misses) and fixed, and the test is green under the record's load.
+
+## R746 - `permission_relay` unknown id times out under load and does not say which wait
+
+**Status:** open, filed 2026-12-26 from the flake hunt on `ik/flake-hunt-1226`. Record: [docs/review/flake-hunt-1226.md](docs/review/flake-hunt-1226.md).
+
+`crates/bridge/tests/permission_relay.rs` `an_unknown_id_sends_nothing_and_costs_one_line` failed once at `--test-threads=32`: `timed out waiting` against a 20 s bound, and the message does not say which of the test's three waits it was.
+
+**Still open?** rerun under load; the first step is a failure message per wait.
+
+**Done when:** each wait names itself on timeout, the stalled one is found and fixed, and the test is green under load.
+
+## R747 - `no_spin` CPU budget test is red under parallel load
+
+**Status:** open, filed 2026-12-26 from the flake hunt on `ik/flake-hunt-1226`. Record: [docs/review/flake-hunt-1226.md](docs/review/flake-hunt-1226.md).
+
+`crates/bridge/tests/no_spin.rs` `a_daemon_with_nothing_to_do_does_not_burn_a_core` failed once at `--test-threads=64`. It measures CPU time against a budget, and the gate already runs it apart for that reason; a plain `cargo test -p letibot-bridge` does not.
+
+**Still open?** run the bridge suite at t64 with load beside it.
+
+**Done when:** the test measures something load does not move (the daemon's own CPU against wall time it was runnable, or a wakeup count), or it is marked to run alone in every runner, not only the gate.
+
+## R748 - The gate deadline also covers the gate's setup, so a loaded box times out before the step's first line
+
+**Status:** open, filed 2026-12-26 from the flake hunt on `ik/flake-hunt-1226`. Record: [docs/review/flake-hunt-1226.md](docs/review/flake-hunt-1226.md).
+
+`mergequeue::serve::tests::a_gate_past_its_deadline_is_killed_and_timed_out_is_its_own_outcome` failed once under load on the hunt's final tip: the target's health said `TimedOut` but no step carried the `TimedOut` outcome. The test's 10 s gate deadline also has to cover the gate's setup (scratch, cgroup), and on a loaded box the deadline can pass before the step starts. Raising the 10 s is not the fix.
+
+**Still open?** run harnessd `--lib` with 2-4 lib binaries beside it, as the record's `load.sh` does.
+
+**Done when:** the deadline starts at the step, or the test drives a gate that can be told to expire, and the outcome is deterministic under load.
+
+## R749 - `a_train_whose_target_moved_lands_nothing_and_requeues_every_car` red once under load
+
+**Status:** open, filed 2026-12-26 from the flake hunt on `ik/flake-hunt-1226`. Record: [docs/review/flake-hunt-1226.md](docs/review/flake-hunt-1226.md).
+
+`mergequeue::serve::tests::a_train_whose_target_moved_lands_nothing_and_requeues_every_car` failed once in a load run on the final tip (found at 06:55): the target's log ended at `work on two` where `work on three` was expected on top. Not looked into.
+
+**Still open?** run harnessd `--lib` under load and filter on the test.
+
+**Done when:** the cause is found; a product defect gets its fix and test, a test race gets the test waiting on the state it asserts.
+
+## R750 - bwrap masks hidden room sockets one file at a time, so a coordinator stop during an open refuses the session
+
+**Status:** open, filed 2026-12-26 from the flake hunt on `ik/flake-hunt-1226`. Record: [docs/review/flake-hunt-1226.md](docs/review/flake-hunt-1226.md).
+
+A hidden room file is masked per file (`--ro-bind /dev/null <socket>`, `crates/tools/src/exec/confine.rs`, the `hidden`/`room_files()` loop). A coordinator that stops between the listing and bwrap's mount makes the session refuse to open (`bwrap: Can't bind mount /oldroot/dev/null on /newroot/tmp/letibot-room-coord-<pid>/room.sock`). `covered` directories already moved to one `--tmpfs` per directory for this reason; the hidden room sockets did not. Found through the hunt's fix 17 (the test half is `c2425e433`); on a box it is a `letibot rooms restart` during a session open.
+
+**Still open?** read the `hidden` loop in `confine.rs`: a socket path is still bound one file at a time.
+
+**Done when:** a hidden room socket is covered in a way that does not fail when the file disappears (its directory as a tmpfs, or a missing file skipped), with a test that removes the socket between the listing and the mount.
+
+## R751 - Tests that read `HOME`/`XDG_*` hold no lock while other tests move them
+
+**Status:** open, filed 2026-12-26 from the flake hunt on `ik/flake-hunt-1226`. Record: [docs/review/flake-hunt-1226.md](docs/review/flake-hunt-1226.md).
+
+`EnvGuard` serialises the tests that WRITE `HOME`/`XDG_*`; nothing holds the readers. Any test that opens a confined session (bwrap binds `$HOME/.gitconfig`, the gc dir under `$XDG_CACHE_HOME`) or reads the user's config while an `OwnBox` or `config-keyed` test has the environment moved reads the other test's box, which is deleted when its test ends. The hunt's fixes 3, 8-12, 15-17, 19 and 24 each hold the guard in one more reader. Two harnessd tests still write the environment raw with no `EnvGuard`: `crates/harnessd/src/harness/tests/citations.rs` (`LETIBOT_GH`) and `crates/harnessd/src/loglevel.rs` (under a lock of its own).
+
+**Still open?** grep harnessd for `set_var`/`remove_var` outside `EnvGuard`, and for session-opening tests that do not hold the guard.
+
+**Done when:** either `EnvGuard` is an `RwLock` (writers exclusive, every reader shared) or the writers stop moving the process environment and pass the directories to what they test, as `b5771d81e` did for two tests; `citations` and `loglevel` go through the same door.
+
+## R752 - Tests still leave temp entries behind
+
+**Status:** open, filed 2026-12-26 from the flake hunt on `ik/flake-hunt-1226`. Record: [docs/review/flake-hunt-1226.md](docs/review/flake-hunt-1226.md).
+
+`scripts/check-tmp-leaks.sh <crate>` names what a crate's tests leave. Left after the hunt's hygiene commits:
+
+- room `dm`, `chat`, `redelivery`: the coordinator's connection threads write `chat.json.state` after the scratch is removed. Needs `Server` to stop and join its connection threads on drop, a product change.
+- harnessd lib: about 337 entries in TMPDIR plus 81+ `letibot-tmux-*` in `/tmp` per run: `shadow-*`, `s-floor-*.db*`, `restart-promise-*`, `switch-cost-*`, `letibot-r588-*`, `letibot-commands-ws`, `letibot-roster-cache`, `harnessd-recall-*`, `letibot-plugins-*`, and more.
+- `letibot-launcher-paths-*` (a 1.3 GB `letibot-multi` copy each; the test wants a symlink), `letibot-disks-*` (read-only Go module files), `letibot-work-trash-*`, `lb-sel-cache-*`.
+- testenv's own `isolate()` dir (`letibot-testenv-<pid>`) lives for the process and is never removed.
+
+**Still open?** `scripts/check-tmp-leaks.sh letibot-room`, `scripts/check-tmp-leaks.sh letibot-harnessd --lib`, and the launcher crate's tests.
+
+**Done when:** `scripts/check-tmp-leaks.sh` passes for room and harnessd, the launcher, disks, work-trash and sel-cache fixtures use `TempDir` or `remove_tree`, and the launcher-paths test links instead of copying.
 
 
 # Needs the operator
