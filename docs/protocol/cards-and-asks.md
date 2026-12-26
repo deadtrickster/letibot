@@ -189,8 +189,12 @@ IS. Owner-only. Everything on this box waiting on a person, oldest first:
 | `card` | `card:<req_id>` | the open cards of every exposed session that is asking or running, each card once; `card` is the row `GET /v1/cards` would give, `model` the session to answer it in | `card`: `POST /v1/cards/answer` |
 | `blocker` | `blocker:<room>:<seq>` | a room `blocker` line (the newest 200 of each room and `dm`, under a week old) that no operator line has answered in its thread; `seq`, `room`, `author`, `to` | `room`: `POST /v1/rooms/{room}/messages` with `thread` |
 | `board` | `board:<seat>:<hash>` | a board row's operator question no card carries yet; `seat`, `seat_id`, `options` (`title` is the row's words, `body` the question) | `seat`: `POST /v1/seats/{seat_id}/todos/answer` with `content` the title and `question` the body |
-| `external` | `external:<seat>:<hash>` | a board row waiting on something outside the box | `none` |
 | `notice` | `notice:<session>:<code>` | provider trouble still standing on a session | `none` |
+
+Only what the operator can act on is listed. A row waiting on something outside the box reads on its
+board (`GET /v1/seats/{id}/todos`), not here. A seat board is left out when the seat is not
+connected and the board was last written over 3 days ago; the seat listings keep it with
+`"stale": true`.
 
 A source that could not be read is named in `errors` (`{"source","session"?,"why"}`) and the rest is
 listed: a stuck daemon costs its own cards, not the list.

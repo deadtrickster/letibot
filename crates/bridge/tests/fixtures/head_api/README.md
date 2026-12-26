@@ -116,11 +116,15 @@ Rules the set pins:
   Reading moves no cursor: the room's `unread` does not fall because a chat looked.
 - The seats are the owner's alone too, and answer for the coordinator's whole roster: `GET /v1/seats`
   lists `{"seats":[…]}` with each row `{"id","name","kind","box","live","who","open_rows",
-  "last_activity_ms"}` - the stable seat id, the printed `name@box` handle, `cc-seat` or `session`,
-  the box, whether the coordinator holds its connection, the `who` line, the open board rows (`null`
-  for a seat on another box) and when it was last active. `?all=1` adds the local store's subagent
+  "last_activity_ms","stale"}` - the stable seat id, the printed `name@box` handle, `cc-seat` or
+  `session`, the box, whether the coordinator holds its connection, the `who` line, the open board
+  rows (`null` for a seat on another box), when it was last active, and `stale` (not connected, board
+  last written over 3 days ago). Each board row carries `changed_ms`, when its status or waits last
+  changed. `?all=1` adds the local store's subagent
   sessions (`"subagent": true`, the parent named in `who`). `GET /v1/seats/{id}/todos` answers
-  `{"seat","rows"}` from this store's board for that seat, finished rows only with `?all=1`;
+  `{"seat","rows","updated_ms","stale"}` from this store's board for that seat, finished rows only
+  with `?all=1`; a `job` or `pid` wait carries `state` (`running`, `ended`, `unknown`) and, when
+  recorded, `exit_code` and `detail`;
   `GET /v1/seats/{id}/messages` is the operator's DM thread with that seat - the `dm` room
   filtered to the seat, one history with `GET /v1/rooms/dm/messages` - `POST` says one as the
   operator; `POST /v1/seats/{id}/todos/answer {"content","question","choice"|"text"|"abstain"}`

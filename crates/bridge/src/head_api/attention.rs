@@ -1,6 +1,7 @@
 //! `GET /v1/attention`: everything on this box waiting on the operator, in one list, oldest first -
 //! open cards of every exposed session, room `blocker` lines no operator line has answered, board
-//! rows waiting on the operator or on something outside, and provider trouble still standing.
+//! rows asking the operator a question, and provider trouble still standing. Only what the operator
+//! can act on: an `external` wait reads on its board, and a stale seat's board is left out.
 //!
 //! A read: nothing here answers anything. A card is answered through `POST /v1/cards/answer` and a
 //! blocker by a reply in its thread, each an explicit act on that one item.
@@ -242,8 +243,8 @@ fn session_cards(
     out
 }
 
-/// Board rows waiting on the operator that no card carries yet, and rows waiting on something
-/// outside this box's bookkeeping. Both read from this box's store.
+/// Board rows waiting on the operator that no card carries yet, read from this box's store. A
+/// seat board that is stale (`seats::is_stale`) is skipped: nobody is there to take the answer.
 fn board_items(
     server: &Server,
     model_of: &HashMap<String, (String, String)>,
@@ -254,9 +255,25 @@ fn board_items(
         return Vec::new();
     }
     let mut boards: BTreeMap<String, (String, Vec<TodoItem>)> = BTreeMap::new();
+    let connected = super::seats::connected_seats(server);
+    let updated: HashMap<String, u64> = crate::store::open_read(&server.store, "seat_todo", None)
+        .ok()
+        .and_then(|s| s.seat_boards_updated().ok())
+        .map(|rows| rows.into_iter().collect())
+        .unwrap_or_default();
+    let now = super::now_ms();
     match crate::store::open_read(&server.store, "seat_todo", None).map(|s| s.seat_boards()) {
         Ok(Ok(rows)) => {
             for (seat, todos) in rows {
+                if let Some(connected) = &connected
+                    && super::seats::is_stale(
+                        connected.contains(&seat),
+                        updated.get(&seat).copied(),
+                        now,
+                    )
+                {
+                    continue;
+                }
                 let name = server.seat_names.printed(&seat);
                 boards.insert(seat, (name, todos));
             }
@@ -287,40 +304,24 @@ fn board_items(
             )
         }) {
             for need in &row.needs {
-                match need {
-                    TodoNeed::Operator { question, options } => {
-                        if carded.contains(&(seat.clone(), row.content.clone())) {
-                            continue;
-                        }
-                        let mut v = item(
-                            "board",
-                            format!("board:{seat}:{}", fnv(&[&row.content, question])),
-                            0,
-                            &row.content,
-                            question,
-                        );
-                        v["seat"] = json!(name);
-                        v["seat_id"] = json!(seat);
-                        v["options"] = json!(options);
-                        // The door is the seat board's own: `title` is the row's words and `body`
-                        // the question, which is all `POST /v1/seats/{seat_id}/todos/answer` takes.
-                        v["answer"] = json!("seat");
-                        out.push(v);
+                if let TodoNeed::Operator { question, options } = need {
+                    if carded.contains(&(seat.clone(), row.content.clone())) {
+                        continue;
                     }
-                    TodoNeed::External { what, since_ms } => {
-                        let mut v = item(
-                            "external",
-                            format!("external:{seat}:{}", fnv(&[&row.content, what])),
-                            since_ms.unwrap_or(0),
-                            &row.content,
-                            what,
-                        );
-                        v["seat"] = json!(name);
-                        v["seat_id"] = json!(seat);
-                        v["answer"] = json!("none");
-                        out.push(v);
-                    }
-                    _ => {}
+                    let mut v = item(
+                        "board",
+                        format!("board:{seat}:{}", fnv(&[&row.content, question])),
+                        0,
+                        &row.content,
+                        question,
+                    );
+                    v["seat"] = json!(name);
+                    v["seat_id"] = json!(seat);
+                    v["options"] = json!(options);
+                    // The door is the seat board's own: `title` is the row's words and `body`
+                    // the question, which is all `POST /v1/seats/{seat_id}/todos/answer` takes.
+                    v["answer"] = json!("seat");
+                    out.push(v);
                 }
             }
         }
