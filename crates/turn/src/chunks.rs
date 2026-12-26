@@ -408,6 +408,12 @@ pub fn instruction(
     out
 }
 
+/// The line the harness appends to a record that still misses names later turns used after its
+/// re-ask: the names, verbatim, so the base carries them.
+pub fn patch_line(names: &[String]) -> String {
+    format!("Also used later: {}", names.join(", "))
+}
+
 /// The frozen segment for one chunk, rendered once: the constant lead, the model's record, then
 /// the two parts the harness writes.
 pub fn render_segment(part: u64, summary: &str, operator: &str, calls: &str) -> String {
@@ -461,8 +467,8 @@ impl Verdict {
     }
 
     /// Whether a record that failed its second ask is refused rather than kept: only for what would
-    /// freeze a wrong fact into the prefix. A gap after the second ask is kept and counted, as
-    /// today's fold keeps a thin record after its one re-ask.
+    /// freeze a wrong fact into the prefix. A gap after the second ask is patched in by the
+    /// harness ([`patch_line`]).
     pub fn refuses(&self) -> bool {
         !self.fidelity.introduced.is_empty() || !self.contradictions.is_empty()
     }

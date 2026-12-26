@@ -720,10 +720,27 @@ impl Harness {
             });
             return;
         }
-        // After the second ask a gap is kept and counted; only a wrong fact is refused.
+        // After the second ask only a wrong fact is refused. A gap is patched in: the names later
+        // turns used are appended to the record by the harness, with no model call.
         let keep = passed || (!summary.is_empty() && !verdict.refuses());
+        let patch: &[String] = if keep && !passed {
+            &verdict.forward_misses
+        } else {
+            &[]
+        };
+        let rendered = if patch.is_empty() {
+            rendered
+        } else {
+            let patched = format!("{summary}\n\n{}", chunks::patch_line(patch));
+            chunks::render_segment(job.part, &patched, &operator, &calls)
+        };
+        let outcome = match (keep, patch.is_empty()) {
+            (false, _) => "refused",
+            (true, false) => "patched",
+            (true, true) => "written",
+        };
         let state = if keep { "written" } else { "refused" };
-        self.meter_chunk(&job, &answer, state, Some(&verdict));
+        self.meter_chunk(&job, &answer, outcome, Some(&verdict));
         let row = FoldChunk {
             transcript_id: job.transcript_id.clone(),
             item_from: job.chunk.from as u64,
@@ -800,6 +817,9 @@ impl Harness {
                 .attr("status_misses", v.unconfirmed as u64)
                 .attr("contradictions", v.contradictions.len() as u64)
                 .attr("introduced", v.fidelity.introduced.len() as u64);
+            if outcome == "patched" {
+                e = e.attr("patched", v.forward_misses.len() as u64);
+            }
         }
         if let Some(err) = &answer.error {
             e = e.attr("error", err.clone());

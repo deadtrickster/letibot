@@ -46,6 +46,9 @@ struct Asked {
 struct Door {
     asked: Arc<Asked>,
     slow: bool,
+    /// Records that name nothing, and live rounds that go on using `/src/part_0.rs`: a gap the
+    /// re-ask does not close.
+    thin: bool,
 }
 
 fn completion(text: &str, prompt_tokens: u64) -> letibot_backend::Completion {
@@ -115,6 +118,12 @@ impl letibot_backend::MessagesBackend for Door {
                     std::thread::sleep(Duration::from_millis(5));
                 }
             }
+            if self.thin {
+                return Ok(completion(
+                    "## Decisions\n- keep going\n## Established\n## Unresolved\n## Failed\n## Files\n",
+                    prompt_tokens,
+                ));
+            }
             let mut ids: Vec<String> = Vec::new();
             for item in req.items {
                 for id in
@@ -147,7 +156,12 @@ impl letibot_backend::MessagesBackend for Door {
         }
         self.asked.live_rounds.fetch_add(1, Ordering::SeqCst);
         on_delta(&letibot_backend::Delta::Text("x".into()));
-        Ok(completion("done", prompt_tokens))
+        let said = if self.thin {
+            "checked /src/part_0.rs again"
+        } else {
+            "done"
+        };
+        Ok(completion(said, prompt_tokens))
     }
 }
 
@@ -172,10 +186,12 @@ fn session(dir: &Scratch, id: &str, slow: bool) -> (Harness, Arc<Asked>) {
     h.provider = Some(Box::new(Door {
         asked: asked.clone(),
         slow: false,
+        thin: false,
     }));
     h.rolling_set_door(Arc::new(Door {
         asked: asked.clone(),
         slow,
+        thin: false,
     }));
     (h, asked)
 }
@@ -445,4 +461,52 @@ fn a_turn_stops_a_piece_in_flight() {
         .fold_chunks(h.transcript_id())
         .expect("the rows read");
     assert!(stored.is_empty(), "a stopped piece stores nothing");
+}
+
+/// A gap that survives the re-ask is patched in by the harness: the names later turns used are
+/// appended to the stored record, and the row says `patched`.
+#[test]
+fn a_gap_left_after_the_reask_is_patched_into_the_record() {
+    let dir = Scratch::new("rc-l1-patch");
+    let (mut h, asked) = session(&dir, "s-rc-patch", false);
+    let thin = || {
+        Box::new(Door {
+            asked: asked.clone(),
+            slow: false,
+            thin: true,
+        })
+    };
+    h.provider = Some(thin());
+    h.rolling_set_door(Arc::new(*thin()));
+    h.rolling_force(true);
+    talk(&mut h, 0, 24);
+    let (caught, got) = letibot_metrics::capture(|| h.rolling_catch_up());
+    assert!(caught.written >= 1, "{caught:?}");
+    let rows = h
+        .store()
+        .expect("a store")
+        .fold_chunks(h.transcript_id())
+        .expect("the rows read");
+    let first = &rows[0];
+    assert_eq!(first.state, "written");
+    assert!(
+        first.rendered.contains("/src/part_0.rs"),
+        "the name later turns used is in the record: {}",
+        first.rendered
+    );
+    let patched: Vec<_> = got
+        .iter()
+        .filter(|e| {
+            e.kind == letibot_metrics::kind::CHUNK_SUMMARY
+                && e.outcome.as_deref() == Some("patched")
+        })
+        .collect();
+    assert!(!patched.is_empty(), "{got:#?}");
+    assert!(
+        patched[0]
+            .get("patched")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0)
+            >= 1
+    );
 }
