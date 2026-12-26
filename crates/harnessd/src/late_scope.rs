@@ -125,7 +125,11 @@ mod tests {
         let p = path.clone();
         let t = std::thread::spawn(move || watch(&r, &p, Duration::from_millis(20)));
         std::thread::sleep(Duration::from_millis(100));
-        std::fs::write(&path, "0\t3\t\n").unwrap();
+        // Written aside and renamed in, as `scripts/letibot` does: `watch` reads the first file it
+        // finds, and a plain write lets it read the file created but still empty.
+        let aside = dir.join("answer.tmp");
+        std::fs::write(&aside, "0\t3\t\n").unwrap();
+        std::fs::rename(&aside, &path).unwrap();
         let said = t.join().unwrap();
         let warned = hub.retained().iter().any(|e| {
             matches!(&e.event, letibot_sessionlog::SessionEvent::Warning { code, .. } if code == CODE)
