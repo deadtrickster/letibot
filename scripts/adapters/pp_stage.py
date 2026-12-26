@@ -19,6 +19,7 @@ import json
 import os
 import pickle
 import sys
+import time
 
 import torch
 import torch.distributed as dist
@@ -204,11 +205,22 @@ class Stage1:
                 h = checkpoint(layer, h, use_reentrant=False, **kw) if grad else layer(h, **kw)
         return h
 
+    def _log(self, op, t0, **kw):
+        """One line per forward and backward: shape, seconds and the CUDA peak since the last line."""
+        row = {"ts": round(time.time(), 3), "op": op, "s": round(time.monotonic() - t0, 2), **kw}
+        if self.link.device.type == "cuda":
+            torch.cuda.synchronize()
+            row["peak_gib"] = round(torch.cuda.max_memory_allocated() / 2**30, 2)
+            row["reserved_gib"] = round(torch.cuda.memory_reserved() / 2**30, 2)
+            torch.cuda.reset_peak_memory_stats()
+        print(json.dumps(row), file=sys.stderr, flush=True)
+
     def serve(self):
         dev = self.link.device
         while True:
             cmd = self.link.recv_obj()
             op = cmd["op"]
+            t0 = time.monotonic()
             if op == "fwd":
                 hidden = self.link.recv_tensor(cmd["shape"], cmd["dtype"])
                 meta = _to(cmd["meta"], dev)
@@ -222,11 +234,14 @@ class Stage1:
                         out = self.run(hidden, meta, False)
                 self.link.send_obj({"shape": tuple(out.shape), "dtype": out.dtype})
                 self.link.send_tensor(out.detach())
+                self._log("fwd", t0, mb=cmd["mb"], grad=cmd["grad"], shape=list(cmd["shape"]),
+                          dtype=str(cmd["dtype"]).removeprefix("torch."), held=len(self.graphs))
             elif op == "bwd":
                 hidden, out = self.graphs.pop(cmd["mb"])
                 grad = self.link.recv_tensor(out.shape, out.dtype)
                 out.backward(grad)
                 self.link.send_tensor(hidden.grad.to(hidden.dtype))
+                self._log("bwd", t0, mb=cmd["mb"], held=len(self.graphs))
             elif op == "drop":
                 self.graphs.pop(cmd["mb"], None)
             elif op == "step":
