@@ -789,7 +789,7 @@ fn a_box_that_never_answered_adds_nothing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A hub in front of a stub box, with an owner and a non-owner token.
+/// A hub in front of a stub box, with an owner and a non-owner token that shares `s-1` there.
 fn stub_hub(tag: &str, stub: &StubBox) -> (SocketAddr, Serving, std::path::PathBuf) {
     let _ = letibot_bridge::exe_stamp::refuse_if_replaced();
     let dir = std::env::temp_dir().join(format!("hub-{tag}-{}", std::process::id()));
@@ -798,7 +798,7 @@ fn stub_hub(tag: &str, stub: &StubBox) -> (SocketAddr, Serving, std::path::PathB
     let users = dir.join("tokens");
     private_file(
         &users,
-        &format!("alice {TOKEN_A} 2026-12-21 owner\nphone {TOKEN_B}\n"),
+        &format!("alice {TOKEN_A} 2026-12-21 owner\nphone {TOKEN_B} sessions=s-1@{BOX}\n"),
     );
     let link = dir.join("testbox.token");
     private_file(&link, &format!("{TOKEN_LINK}\n"));
