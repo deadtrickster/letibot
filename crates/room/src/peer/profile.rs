@@ -60,11 +60,9 @@ impl RepoIdentity {
 
 /// A remote URL as `host/path`, or `None` when it is not one two boxes could agree on.
 ///
-/// The forms a git remote is written in are all one thing: `git@github.com:o/r.git`,
-/// `https://github.com/o/r`, `ssh://git@github.com:22/o/r.git`. The user, the scheme, the port and
-/// the `.git` are how a box reaches it, not which repository it is - two boxes clone one repository
-/// through two of these. A remote that is a PATH is dropped on purpose: a path is exactly the thing
-/// lead 71 says an identity may not be, and two boxes never spell one path the same way.
+/// `git@github.com:o/r.git`, `https://github.com/o/r` and `ssh://git@github.com:22/o/r.git` are one
+/// repository: user, scheme, port and `.git` are how a box reaches it. A PATH remote is dropped:
+/// two boxes never spell one path the same way, so it cannot be an identity.
 pub fn normalise_remote(url: &str) -> Option<String> {
     let url = url.trim();
     if url.is_empty() {
@@ -261,12 +259,9 @@ impl SeatProfile {
     }
 }
 
-/// One of this box's projects, as the mesh has to know it: the room a seat lands in, the repository
-/// that room is, and whether this project wants to be introduced to its own repository elsewhere.
-///
-/// The identity is handed in by the coordinator's owner because it is read from git, and the room
-/// crate reads no repository: what it does is compare two identities, which is the whole of
-/// matching.
+/// One of this box's projects, as the mesh has to know it: the room a seat lands in, its
+/// repository, and whether it wants introducing to the same repository elsewhere. The identity is
+/// handed in because the room crate reads no git; it only compares identities.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ProjectProfile {
     /// The project key a room is named by here.

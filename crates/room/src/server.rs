@@ -574,18 +574,14 @@ impl Server {
         f(room)
     }
 
-    /// End a room whose last member's link has closed - a seat's SUBTREE room, whose name is derived
-    /// and whose members are the sessions that seat started. The room is dropped, not archived: its
-    /// chat stays in the chat log and its queue in the item store, and the next member to connect
-    /// recreates it by the same name.
+    /// End a room whose last member's link has closed - a seat's SUBTREE room, whose name is
+    /// derived and whose members are the sessions that seat started. The room is dropped, not
+    /// archived: chat and queue stay in their stores, and the next member to connect recreates it
+    /// by name.
     ///
-    /// Three facts, and every one of them is needed. The room is a SEAT's SUBTREE, which is the
-    /// daemon's word (`Request::Members`' `subtree`) and not something a key or a root could say: a
-    /// project's room of a fixture is folder-less and empty too, and is not a subtree. Nobody is
-    /// CONNECTED to it - a member's last word about the tree is a second old, so its rows say
-    /// nothing about who is here now. And the tree left in it is EMPTY: the daemon whose link closes
-    /// says what is left of its tree. A wide seat - the operator - is not a member and keeps no
-    /// room open; a room with a queue in it is not empty in the sense that matters.
+    /// All three facts are needed: the daemon calls it a subtree (`Request::Members`' `subtree`; a
+    /// fixture's folder-less project room is not one), nobody is CONNECTED to it, and the daemon
+    /// whose link closed says its tree is empty. A wide seat (the operator) is not a member.
     fn end_if_empty(&self, project: &str) {
         if project.is_empty() {
             return;
@@ -653,12 +649,9 @@ impl Server {
         }
     }
 
-    /// Give this coordinator a peer: the mesh it is one node of. `events` is [`Peer::open`]'s own
-    /// channel, and what arrives on it is acted on here on a thread of its own, so the peer's
-    /// sockets never wait for a room lock.
-    ///
-    /// A coordinator with no cookie has no peer and never calls this: every seat an id can name is
-    /// then on this box, which is exactly the behaviour this server had before peering existed.
+    /// Give this coordinator a peer: the mesh it is one node of. Events from [`Peer::open`]'s
+    /// channel are handled on a thread of their own, so the peer's sockets never wait for a room
+    /// lock. Without a cookie there is no peer, and every seat an id can name is on this box.
     pub fn with_peer(&self, peer: Peer, events: std::sync::mpsc::Receiver<PeerEvent>) -> &Self {
         // The seats a box announces are kept as its frame arrives, not when the event behind it is
         // drained: the mesh answers *held* at once, and a stop in between must not lose the seat.
@@ -718,15 +711,10 @@ impl Server {
         }
     }
 
-    /// Is `id` an addressee this box may take a line for?
-    ///
-    /// A seat the mesh has - linked now, or away with its seats still in it - or a seat on a box
-    /// this one CANNOT ask. A well-formed id of another box whose box is not answering (down,
-    /// restarting, or linked but not yet announced its seats) is an address worth holding for: the
-    /// queue is per host, kept in the chat store and sent over the link when it returns, so taking
-    /// the line costs nothing a refusal would not and refusing it loses the line. A seat on a box
-    /// that IS answering and did not announce it is still nobody, refused by name rather than
-    /// waited on - that is the only answer the far side has given us.
+    /// Is `id` an addressee this box may take a line for? A seat the mesh has, or a well-formed id
+    /// on a box that is not answering: the per-host queue holds the line until the link returns,
+    /// and refusing would lose it. A seat on a box that IS answering and did not announce it is
+    /// nobody.
     fn peer_holds(&self, id: &crate::SeatId) -> bool {
         let seat = id.to_string();
         // A box with no cookie has no mesh, and nothing of it is elsewhere: an id this one cannot
@@ -2476,13 +2464,10 @@ impl Server {
         all
     }
 
-    /// The held-queue half of the clock: a box that has not come back for [`chat::HELD_MAX_MS`] is
-    /// unreachable, not restarting. Its queue is emptied and each line's sender is told in a dm of
-    /// its own - the alternative is a line that sits there until another for that host overflows
-    /// it, which leaves the sender with neither delivery nor refusal.
-    ///
-    /// It is the room that says the sentence, as a `System` line, because the sender may be gone
-    /// itself by then and there is no ask to settle: the words are the answer, not a state.
+    /// The held-queue half of the clock: a box gone for [`chat::HELD_MAX_MS`] is unreachable, not
+    /// restarting. Its queue is emptied and each sender told in a dm, rather than leaving the line
+    /// with neither delivery nor refusal. The room says it as a `System` line: the sender may be
+    /// gone too, and there is no ask to settle.
     fn sweep_held(&self, now: u64) {
         let max_ms = self.inner.held_ms.load(Ordering::SeqCst);
         let expired = {
@@ -2943,16 +2928,10 @@ impl Server {
         out
     }
 
-    /// The seats a written word is the LABEL of, when it names a seat by something other than the
-    /// name that seat speaks as - each with the project whose room holds it. Empty for an address.
-    /// More than one is a name that fits several, which the room refuses as `Ambiguous`.
-    ///
-    /// Precedence is `resolve_handle`'s: a word that IS a handle is that member's, and only when no
-    /// handle answers does a title count.
-    ///
-    /// THIS BOX's seats only: another box's are what that box announced, and they are
-    /// [`Server::remote_behind_label`]'s. The two are added together in [`Server::resolve_name`],
-    /// which is where a name both boxes answer to becomes one refusal naming both ids.
+    /// The seats a written word is the LABEL of, each with the project whose room holds it. Empty
+    /// for an address; more than one is `Ambiguous`. A handle beats a title. This box's seats only:
+    /// [`Server::resolve_name`] adds [`Server::remote_behind_label`]'s, so a name both boxes answer
+    /// to becomes one refusal naming both ids.
     fn seats_behind_label(&self, written: &str) -> Vec<(String, String, String)> {
         let word = written.trim().trim_start_matches('@').trim();
         let own = self.seat_host();
@@ -3061,19 +3040,13 @@ impl Server {
         (parsed.is_session() && !parsed.host().is_empty()).then(|| parsed.local().to_string())
     }
 
-    /// What a name a sender wrote means: itself when somebody answers to it, else the one
-    /// connected bridge a short name (`cc`, `claude-code`) stands for, else the session whose
-    /// handle it is. `Err` says why the name named nobody, and what it could have been.
+    /// What a name a sender wrote means: itself when somebody answers to it, else the one connected
+    /// bridge a short name (`cc`, `claude-code`) stands for, else the session whose handle it is.
+    /// `Err` says why the name named nobody, and what it could have been.
     ///
-    /// A seat ID is the address itself and is resolved first. When `labels` is [`Labels::Refuse`] a
-    /// word that is a seat's NAME - a handle, a title, a bridge's nick, or any of those behind
-    /// `<box>/` - is that seat when exactly one answers to it, and a refusal naming the candidates
-    /// when several do.
-    ///
-    /// A name is looked for HERE first and then in what the linked boxes announced
-    /// ([`Server::remote_behind_label`]): one seat answering is that seat, two are two addresses and
-    /// neither is guessed - a word this box's own seats already fit several of keeps its refusal and
-    /// gains the far seat in it.
+    /// A seat ID resolves first. Under [`Labels::Refuse`] a seat's NAME is that seat only when
+    /// exactly one answers to it. Local seats are searched before the linked boxes' announcements
+    /// ([`Server::remote_behind_label`]), and an ambiguous name is refused with every candidate.
     fn resolve_name(&self, project: &str, name: &str, labels: Labels) -> Result<String, Miss> {
         let here = self.resolve_name_here(project, name, labels);
         // A mention and an invite are names the room DRAWS, not addresses it invents: `Rewrite`
@@ -5943,7 +5916,7 @@ impl Server {
 
     /// The one-message grant a dm rode is spent here, once the room has TAKEN the line. A send the
     /// room refused before delivery - a repeat, a queue gate, a budget - delivered nothing, so the
-    /// grant is still there for the next one (R460, mac1 #4236).
+    /// grant is still there for the next one.
     fn spend_consent(&self, from: &str, to: &str) {
         self.inner
             .chat
@@ -6860,7 +6833,7 @@ impl Server {
         );
         // The one-message grant the consent gate read is spent HERE, by the message that arrives,
         // and not by the gate that read it: a send the room refused - this repeat, a queue gate, a
-        // budget - delivered nothing to spend it on (R460, mac1 #4236).
+        // budget - delivered nothing to spend it on.
         if matches!(response, Response::Said { .. })
             && let Some(to) = consented.as_deref()
         {
@@ -8390,12 +8363,9 @@ impl Server {
                         } if !named.trim().is_empty() => named.trim().to_string(),
                         _ => project.clone(),
                     };
-                    // Routed BEFORE the answer is written, because the answer is what a client acts
-                    // on: a bell rung for a session that is away is counted at this instant, and a
-                    // session that reconnected on the strength of the answer would take a `Welcome`
-                    // reading zero - a gap it is then never told, while the event it missed is not
-                    // pushed to it either. An event that is queued first is one the client cannot
-                    // outrun.
+                    // Routed BEFORE the answer is written: a client reconnecting on the strength of
+                    // the answer would otherwise take a `Welcome` reading zero and never learn of
+                    // the event it missed.
                     me.route(&landed_in, &answer.events);
                     if let Response::Marked { room, seq, marks } = &answer.response {
                         me.mark_moved(Some(id), &speaker.session, &frame, room, *seq, marks);

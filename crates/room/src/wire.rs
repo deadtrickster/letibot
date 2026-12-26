@@ -543,13 +543,11 @@ pub enum Request {
         #[serde(default)]
         root: String,
         /// This room is one Claude/MCP SEAT's subtree and no folder's - the daemon's word, and the
-        /// only way the room can tell such a room from a project's. It is what lets the room end
-        /// with its last member (`Server::end_if_empty`) without ending a project's room that
-        /// happens to be empty, which is a state a fixture is in.
+        /// only way to tell it from an empty project room, so it can end with its last member
+        /// (`Server::end_if_empty`).
         ///
-        /// `serde(default)` and no protocol bump: a coordinator older than this field parses the
-        /// frame and drops it, so a subtree room on an old coordinator simply never ends (what it
-        /// did before), and a daemon older than it sends `false`, which is the same nothing.
+        /// `serde(default)`, no protocol bump: an older coordinator drops the field and never ends
+        /// such a room, and an older daemon sends `false`.
         #[serde(default)]
         subtree: bool,
     },
