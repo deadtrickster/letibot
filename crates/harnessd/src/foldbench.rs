@@ -76,7 +76,7 @@ letibot-fold-bench — the tier-1 fidelity benchmark for rolling compaction
   letibot-fold-bench export --store <dir|file> [--session ID | --all] --out DIR
   letibot-fold-bench run --from DIR --providers FILE --door NAME [--model M] [--window N]
                          [--cuts K | --at i,j,..] [--max-output N] [--scratch DIR]
-                         [--out FILE.jsonl] [--summary FILE.json]
+                         [--out FILE.jsonl] [--summary FILE.json] [--arm fold|rolling]
   letibot-fold-bench --help
 
 export  writes one JSON file per session into DIR, read-only from the store: the session's
@@ -84,7 +84,8 @@ export  writes one JSON file per session into DIR, read-only from the store: the
 run     replays cuts of the exported transcripts against one door: at each cut the history
         before the cut is seated on a scratch harness and the model's next action is asked
         for under the full prompt and again under the compacted base, both scored against
-        the action the recorded conversation took.
+        the action the recorded conversation took. --arm rolling writes the chunk records
+        first (rolling compaction L1) and folds at the wall from them.
 
 --providers FILE names the door's providers.toml (never ~/.config/letibot/providers.toml).
 Every request the benchmark makes must go at BATCH priority, so pin the door in that file:
@@ -577,6 +578,9 @@ fn record_text(items: &[TranscriptItem]) -> String {
 pub struct ArmResult {
     pub prompt_tokens: Option<u64>,
     pub wall_ms: u64,
+    /// From the request to the first token of any kind: the wait a person sees.
+    #[serde(default)]
+    pub first_token_ms: Option<u64>,
     pub action: Action,
     pub agreement: Agreement,
     pub arg_match: f64,
@@ -608,12 +612,99 @@ pub struct CutResult {
     pub agreed_compacted: bool,
     pub tool_agreed_full: bool,
     pub tool_agreed_compacted: bool,
+    /// What the arm did besides the fold, and how much of the request survived it.
+    #[serde(default)]
+    pub arm: ArmCost,
+}
+
+/// Which fold the benchmark runs at each cut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Arm {
+    /// Today's fold: one summary turn at the wall.
+    #[default]
+    Fold,
+    /// Rolling compaction L1: chunk records written first, as the session's pauses would have, then
+    /// a wall that composes its base from them.
+    Rolling,
+}
+
+/// One cut's costs outside the agreement: the pieces run before the wall, how the wall folded, and
+/// the request bytes the fold kept unchanged from the front.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ArmCost {
+    /// `fold` or `rolling`.
+    pub arm: String,
+    /// `summary-turn` (today's), `composed` (from chunk records), or `fold-fallback`.
+    pub wall: String,
+    /// The chunk pieces' own time, which a session spends in its pauses rather than at the wall.
+    pub background_ms: u64,
+    pub chunk_requests: usize,
+    pub chunks_written: usize,
+    pub chunks_refused: usize,
+    /// The conversation's messages before and after the fold (system prompt and tools left out), as
+    /// the door's body serialises them, and how many bytes of whole messages lead both unchanged:
+    /// what a byte-matching server reuses past the head.
+    pub before_bytes: u64,
+    pub after_bytes: u64,
+    pub prefix_kept_bytes: u64,
 }
 
 struct Ask {
     action: Action,
     prompt_tokens: Option<u64>,
     wall_ms: u64,
+    first_token_ms: Option<u64>,
+}
+
+/// The request's messages as the door serialises them, one string per message: the door's body
+/// when it can show one, else the items themselves.
+fn wire_messages(h: &Harness, door: &dyn MessagesBackend) -> Vec<String> {
+    let system = h.provider_system();
+    let req = TurnRequest {
+        system: &system,
+        tools_json: h.bench_tools_json(),
+        items: h.items(),
+        tail: &[],
+        max_output_tokens: None,
+        thinking: None,
+        json: false,
+    };
+    if let Some(body) = door.probe_body(&req)
+        && let Ok(v) = serde_json::from_str::<serde_json::Value>(&body)
+        && let Some(msgs) = v.get("messages").and_then(|m| m.as_array())
+    {
+        // The tools and the system message first: the head a fold leaves alone unless it re-seats.
+        let mut out = vec![serde_json::to_string(&v.get("tools")).unwrap_or_default()];
+        out.extend(msgs.iter().map(|m| m.to_string()));
+        return out;
+    }
+    let mut out = vec![h.bench_tools_json().join("\n"), system];
+    out.extend(
+        h.items()
+            .iter()
+            .map(|i| serde_json::to_string(i).unwrap_or_default()),
+    );
+    out
+}
+
+/// How many entries of [`wire_messages`] are the head: the tools and the system message.
+const HEAD_ENTRIES: usize = 2;
+
+/// Bytes of whole conversation messages that lead both lists unchanged, the head left out: the
+/// benchmark seats an exported prompt that its own daemon re-seats at any fold, which no session
+/// that speaks its daemon's own prompt does.
+pub fn prefix_kept(before: &[String], after: &[String]) -> u64 {
+    before
+        .iter()
+        .skip(HEAD_ENTRIES)
+        .zip(after.iter().skip(HEAD_ENTRIES))
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.len() as u64)
+        .sum()
+}
+
+fn conversation_bytes(msgs: &[String]) -> u64 {
+    msgs.iter().skip(HEAD_ENTRIES).map(|m| m.len() as u64).sum()
 }
 
 /// Ask a door for the next action under the prompt the harness speaks now.
@@ -629,18 +720,33 @@ fn ask(h: &Harness, door: &dyn MessagesBackend, max_output: u32) -> Ask {
         json: false,
     };
     let started = Instant::now();
-    let out = door.complete(&req, &mut |_| StreamFlow::Continue);
+    let mut first: Option<u64> = None;
+    let out = door.complete(&req, &mut |d| {
+        if first.is_none()
+            && matches!(
+                d,
+                letibot_backend::Delta::Text(_)
+                    | letibot_backend::Delta::Reasoning(_)
+                    | letibot_backend::Delta::ToolCall { .. }
+            )
+        {
+            first = Some(started.elapsed().as_millis() as u64);
+        }
+        StreamFlow::Continue
+    });
     let wall_ms = started.elapsed().as_millis() as u64;
     match out {
         Ok(c) => Ask {
             action: Action::of_completion(&c),
             prompt_tokens: Some(c.cost.prompt_tokens),
             wall_ms,
+            first_token_ms: first,
         },
         Err(_) => Ask {
             action: Action::default(),
             prompt_tokens: None,
             wall_ms,
+            first_token_ms: None,
         },
     }
 }
@@ -654,6 +760,19 @@ pub fn run_one(
     t: &Transcript,
     cut: usize,
     max_output: u32,
+) -> CutResult {
+    run_arm(h, door, t, cut, max_output, Arm::Fold)
+}
+
+/// [`run_one`] with the fold chosen. The rolling arm writes the chunk records first, through
+/// whatever rolling door the harness holds (`Harness::rolling_set_door`), then folds at the wall.
+pub fn run_arm(
+    h: &mut Harness,
+    door: &dyn MessagesBackend,
+    t: &Transcript,
+    cut: usize,
+    max_output: u32,
+    arm: Arm,
 ) -> CutResult {
     let cut = cut.min(t.items.len());
     let history: &[TranscriptItem] = &t.items[..cut];
@@ -670,6 +789,7 @@ pub fn run_one(
         full: ArmResult {
             prompt_tokens: None,
             wall_ms: 0,
+            first_token_ms: None,
             action: Action::default(),
             agreement: Agreement::BothNoCall,
             arg_match: 0.0,
@@ -686,6 +806,7 @@ pub fn run_one(
         agreed_compacted: false,
         tool_agreed_full: false,
         tool_agreed_compacted: false,
+        arm: ArmCost::default(),
     };
 
     // The prefix first, then the history, so the fold has the conversation the record was cut
@@ -715,17 +836,49 @@ pub fn run_one(
     let full = ArmResult {
         prompt_tokens: full_ask.prompt_tokens,
         wall_ms: full_ask.wall_ms,
+        first_token_ms: full_ask.first_token_ms,
         action: full_ask.action,
         agreement: full_agreement,
         arg_match: full_arg,
     };
 
+    let mut cost = ArmCost {
+        arm: match arm {
+            Arm::Fold => "fold",
+            Arm::Rolling => "rolling",
+        }
+        .into(),
+        ..ArmCost::default()
+    };
+    if arm == Arm::Rolling && setup.is_none() {
+        h.rolling_force(true);
+        let caught = h.rolling_catch_up();
+        cost.background_ms = caught.wall_ms;
+        cost.chunk_requests = caught.requests;
+        cost.chunks_written = caught.written;
+        cost.chunks_refused = caught.refused;
+    }
+    let before_msgs = wire_messages(h, door);
     let fold_started = Instant::now();
     let folded = match setup {
         Some(e) => Err(e),
         None => h.compact().map_err(|e| e.to_string()),
     };
     let fold_ms = fold_started.elapsed().as_millis() as u64;
+    if let Ok(report) = &folded {
+        let after_msgs = wire_messages(h, door);
+        cost.before_bytes = conversation_bytes(&before_msgs);
+        cost.after_bytes = conversation_bytes(&after_msgs);
+        cost.prefix_kept_bytes = prefix_kept(&before_msgs, &after_msgs);
+        cost.wall = if report.summary_turn.turn_id.ends_with("#rolling") {
+            "composed"
+        } else if arm == Arm::Rolling {
+            "fold-fallback"
+        } else {
+            "summary-turn"
+        }
+        .into();
+    }
 
     let (compacted, summary_chars, tail_items, tail_holds_trigger, record) = match folded {
         Ok(report) => {
@@ -739,6 +892,7 @@ pub fn run_one(
             let arm = ArmResult {
                 prompt_tokens: post_ask.prompt_tokens,
                 wall_ms: post_ask.wall_ms,
+                first_token_ms: post_ask.first_token_ms,
                 action: post_ask.action,
                 agreement: post_agreement,
                 arg_match: post_arg,
@@ -774,6 +928,7 @@ pub fn run_one(
         forward_misses: misses,
         agreed_compacted,
         tool_agreed_compacted,
+        arm: cost,
         ..entry
     }
 }
@@ -797,6 +952,21 @@ pub struct Summary {
     pub compacted: ArmSummary,
     pub mean_forward_misses: Option<f64>,
     pub mean_fold_ms: Option<f64>,
+    /// The wait at the first request after the fold, and before it under the full prompt.
+    #[serde(default)]
+    pub mean_first_token_ms_full: Option<f64>,
+    #[serde(default)]
+    pub mean_first_token_ms_compacted: Option<f64>,
+    /// Cuts whose wall composed its base from chunk records, and the pieces' own time.
+    #[serde(default)]
+    pub composed: usize,
+    #[serde(default)]
+    pub mean_background_ms: Option<f64>,
+    #[serde(default)]
+    pub chunk_requests: usize,
+    /// Per mille of the folded request's bytes that lead it unchanged from before the fold.
+    #[serde(default)]
+    pub mean_prefix_kept_per_mille: Option<f64>,
 }
 
 /// Summarise a run: per arm the agreement share and means, plus the fold's own costs.
@@ -813,7 +983,27 @@ pub fn summary(results: &[CutResult]) -> Summary {
     let mut misses = Vec::new();
     let mut folds = Vec::new();
     let mut folds_failed = 0usize;
+    let mut ft_full = Vec::new();
+    let mut ft_comp = Vec::new();
+    let mut background = Vec::new();
+    let mut kept = Vec::new();
+    let mut composed = 0usize;
+    let mut chunk_requests = 0usize;
     for r in results {
+        if let Some(ms) = r.full.first_token_ms {
+            ft_full.push(ms as f64);
+        }
+        if let Ok(Some(ms)) = r.compacted.as_ref().map(|c| c.first_token_ms) {
+            ft_comp.push(ms as f64);
+        }
+        if r.arm.arm == "rolling" {
+            background.push(r.arm.background_ms as f64);
+        }
+        if r.arm.after_bytes > 0 {
+            kept.push(r.arm.prefix_kept_bytes as f64 * 1000.0 / r.arm.after_bytes as f64);
+        }
+        composed += (r.arm.wall == "composed") as usize;
+        chunk_requests += r.arm.chunk_requests;
         full.n += 1;
         full.agreed += r.agreed_full as usize;
         full.tool_agreed += r.tool_agreed_full as usize;
@@ -847,6 +1037,12 @@ pub fn summary(results: &[CutResult]) -> Summary {
         compacted,
         mean_forward_misses: mean(&misses),
         mean_fold_ms: mean(&folds),
+        mean_first_token_ms_full: mean(&ft_full),
+        mean_first_token_ms_compacted: mean(&ft_comp),
+        composed,
+        mean_background_ms: mean(&background),
+        chunk_requests,
+        mean_prefix_kept_per_mille: mean(&kept),
     }
 }
 
@@ -870,7 +1066,9 @@ impl Summary {
             )
         };
         format!(
-            "cuts={} folds_failed={}\n{}{}mean_forward_misses={} mean_fold_ms={}\n",
+            "cuts={} folds_failed={}\n{}{}mean_forward_misses={} mean_fold_ms={}\n\
+             mean_first_token_ms full={} compacted={}\n\
+             composed={} chunk_requests={} mean_background_ms={} mean_prefix_kept_per_mille={}\n",
             self.cuts,
             self.folds_failed,
             row(
@@ -887,6 +1085,12 @@ impl Summary {
             ),
             num(self.mean_forward_misses, 2),
             num(self.mean_fold_ms, 1),
+            num(self.mean_first_token_ms_full, 0),
+            num(self.mean_first_token_ms_compacted, 0),
+            self.composed,
+            self.chunk_requests,
+            num(self.mean_background_ms, 0),
+            num(self.mean_prefix_kept_per_mille, 0),
         )
     }
 }
@@ -969,6 +1173,7 @@ fn run_cli(args: &[String]) -> Result<(), String> {
     let mut scratch: Option<PathBuf> = None;
     let mut out: Option<PathBuf> = None;
     let mut summary_path: Option<PathBuf> = None;
+    let mut arm = Arm::Fold;
     let mut it = args.iter().cloned();
     while let Some(arg) = it.next() {
         let mut next = || it.next().ok_or_else(|| format!("{arg} needs a value"));
@@ -997,6 +1202,13 @@ fn run_cli(args: &[String]) -> Result<(), String> {
             "--scratch" => scratch = Some(PathBuf::from(next()?)),
             "--out" => out = Some(PathBuf::from(next()?)),
             "--summary" => summary_path = Some(PathBuf::from(next()?)),
+            "--arm" => {
+                arm = match next()?.as_str() {
+                    "fold" => Arm::Fold,
+                    "rolling" => Arm::Rolling,
+                    other => return Err(format!("--arm: {other} is not fold or rolling")),
+                }
+            }
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -1067,7 +1279,8 @@ fn run_cli(args: &[String]) -> Result<(), String> {
                 .ok_or_else(|| format!("the door {door} was built but the harness holds none"))?;
             let shared: Arc<dyn MessagesBackend> = Arc::from(boxed);
             h.bench_set_door(Box::new(SharedDoor(shared.clone())));
-            let result = run_one(&mut h, shared.as_ref(), t, cut, max_output);
+            h.rolling_set_door(Arc::new(SharedDoor(shared.clone())));
+            let result = run_arm(&mut h, shared.as_ref(), t, cut, max_output, arm);
             println!(
                 "{} cut {}: full={:?} compacted={}",
                 t.session_id,

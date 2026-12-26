@@ -239,6 +239,7 @@ fn summary_counts_each_arm() {
     let arm = |agreement, arg_match| ArmResult {
         prompt_tokens: Some(100),
         wall_ms: 1,
+        first_token_ms: None,
         action: Action::default(),
         agreement,
         arg_match,
@@ -265,6 +266,7 @@ fn summary_counts_each_arm() {
         agreed_compacted: false,
         tool_agreed_full: true,
         tool_agreed_compacted: true,
+        arm: ArmCost::default(),
     };
     let mut failed = base.clone();
     failed.compacted = Err("no room".into());
@@ -589,4 +591,27 @@ fn the_cli_refuses_a_run_with_no_door_and_an_export_naming_nothing() {
     ])
     .unwrap_err();
     assert!(err.contains("--session") && err.contains("--all"), "{err}");
+}
+
+/// The rolling arm with nothing old enough to chunk folds as today, says so, and both arms report
+/// the request bytes the fold left unchanged at the front.
+#[test]
+fn the_rolling_arm_with_no_chunk_falls_back_and_reports_the_kept_prefix() {
+    let dir = Scratch::new("foldbench-rolling");
+    let sid = "s-foldbench-rolling";
+    let mut h = open(&dir, sid);
+    let fake = Arc::new(Fake {
+        requests: Mutex::new(Vec::new()),
+    });
+    h.bench_set_door(Box::new(SharedDoor(fake.clone())));
+    h.rolling_set_door(fake.clone());
+    let t = a_transcript(sid);
+    let result = run_arm(&mut h, fake.as_ref(), &t, 9, 256, Arm::Rolling);
+    assert!(result.compacted.is_ok(), "{result:?}");
+    assert_eq!(result.arm.arm, "rolling");
+    assert_eq!(result.arm.wall, "fold-fallback");
+    assert_eq!(result.arm.chunk_requests, 0);
+    // Today's fold rewrites the whole conversation: nothing past the head is kept.
+    assert_eq!(result.arm.prefix_kept_bytes, 0, "{:?}", result.arm);
+    assert!(result.arm.after_bytes > 0 && result.arm.before_bytes > 0);
 }
