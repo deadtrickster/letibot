@@ -701,7 +701,7 @@ fn timeout_arg(policy: &ForegroundPolicy) -> String {
     )
 }
 
-/// The fixed substitutes for the policy sentences in the head schema (R602); the real numbers
+/// The fixed substitutes for the policy sentences in the head schema; the real numbers
 /// are in [`head_context`], in the late tier.
 const HEAD_FOREGROUND: &str = "The foreground deadline, the auto-background threshold and the default `memory` cap in \
      force for this session are stated in the context block after the prompt.";
@@ -712,7 +712,7 @@ const HEAD_MEMORY_ARG: &str = "Memory cap: size (`512M`, `4G`) or fraction of fr
      at once; more, or `uncapped`, asks the operator first and does not start unless they \
      agree. The result says when killed at or near the cap.";
 
-/// The session's bash policy, for the late tier: the same sentences the schema used to carry.
+/// The session's bash policy, for the late tier.
 pub fn head_context(foreground: &ForegroundPolicy, memory: &MemoryPolicy) -> String {
     format!(
         "Bash in this session: {} {}\n- `timeout_ms`: {}\n- `memory`: {}",
@@ -828,7 +828,7 @@ impl Tool for Bash {
     }
 
     fn head_schema(&self) -> ToolSchema {
-        // The policy in force is a session's config (R602): the head carries one fixed text and
+        // The policy in force is a session's config: the head carries one fixed text and
         // the numbers ride in the late context block, so two sessions on two boxes share the
         // schema bytes and one server checkpoint.
         ToolSchema::new(
@@ -957,11 +957,9 @@ impl Tool for Bash {
         // Before anything is started, because the diagnosis is only useful if it arrives instead
         // of the damage.
         let mut protected = host.protected();
-        // R458 (mac1 #4227): a live `ssh` client on this box carries the operand it was given in
-        // its own argv, so a `pgrep -f` over command lines matches the CLIENT - an artifact of
-        // the call that started it (a `nohup` launcher lingers), not the thing being watched.
-        // Only a command that reads processes pays for the scan, and the client a recorded call
-        // matches is named by that call's transcript row.
+        // A live `ssh` client on this box carries its operand in its argv, so `pgrep -f` matches
+        // the CLIENT, not the thing watched. Only a command that reads processes pays for the
+        // scan, and a matched client is named by its call's transcript row.
         if !crate::exec::predicate::predicates(command).is_empty() {
             let mine: Vec<u32> = protected.iter().map(|p| p.pid).collect();
             let this_target = crate::exec::predicate::ssh_in(command).map(|(t, _)| t);
@@ -997,7 +995,7 @@ impl Tool for Bash {
             .get("background")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-        // R617: the threshold counts from the PROPOSAL, not from the spawn. A call a sibling held
+        // The threshold counts from the PROPOSAL, not from the spawn. A call a sibling held
         // past it opens in the background rather than spend another minute in the foreground.
         let waited_past = !ctx.tty
             && self.foreground.auto_background
@@ -1730,7 +1728,7 @@ fn operator_stop(
 
 /// The result of a run the operator's stop reached: the output so far and what became of the run.
 /// `seat` is what this session holds, so a sentence naming the verb that reads or ends the job is
-/// said only where the verb is (R513).
+/// said only where the verb is.
 fn interrupted(
     body: &str,
     label: &str,

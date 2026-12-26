@@ -17,8 +17,6 @@ const SUITES: &[&str] = &[
     "tests/install.sh",
     "tests/install-gate-build.sh",
     // The fake daemons of the suites above, judged on one property: they cannot outlive the run.
-    // Ten of them sat on lab1x2 for up to five days on 2026-12-23, which is why this is a suite and
-    // not a comment beside the stub that leaked.
     "tests/fixture-leak.sh",
 ];
 

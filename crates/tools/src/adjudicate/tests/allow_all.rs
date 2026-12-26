@@ -1,4 +1,4 @@
-//! R416: a point that admits everything asks nobody, whatever the class of the call. The card
+//! A point that admits everything asks nobody, whatever the class of the call. The card
 //! this is filed for was "asks every time: it runs code the agent wrote, and this host has no
 //! boundary" - a venv python outside the worktree, put to the seat before every suite run, in a
 //! session the operator had put at allow-all. The rule (operator, twice): allow-all is literal.
@@ -106,8 +106,7 @@ fn the_other_points_keep_asking_for_the_same_calls() {
 }
 
 /// A review-queue seat's limits narrow every point that can still ask; at a point that admits
-/// everything there is no card left to narrow, and the seat ran the project's own tests behind
-/// one anyway (R416, "whatever the class").
+/// everything there is no card left to narrow, whatever the class.
 #[test]
 fn a_reviewers_limits_do_not_outrank_a_point_that_admits_everything() {
     for mode in [
@@ -140,9 +139,8 @@ fn a_reviewers_limits_do_not_outrank_a_point_that_admits_everything() {
     );
 }
 
-/// The spawn-widening card is an ask too (R416, "whatever the class"): at a point that admits
-/// everything the child inherits the point and the parent's word already covers what the wider
-/// perimeter would let it do. A narrower point still puts the widening to a person.
+/// The spawn-widening card is an ask too: at a point that admits everything the child inherits the
+/// point and the parent's word already covers the wider perimeter. A narrower point still asks.
 #[test]
 fn a_spawn_widening_asks_nothing_at_a_point_that_admits_everything() {
     use crate::exec::perimeter::{PerimeterAsk, PerimeterGrant, WidenItem};

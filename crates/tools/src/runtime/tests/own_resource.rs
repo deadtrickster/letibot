@@ -610,7 +610,7 @@ fn what_the_tools_say_is_theirs() {
     assert!(!JobResume.owns_target(&backend, &serde_json::json!({})));
 }
 
-// ---------------------------------------------------------------- R490: children's work
+// ---------------------------------------------------------------- children's work
 
 /// A finished backgrounded job: `background` says it was one, so the listing calls it settled
 /// rather than a one-shot command nobody needs to be told about twice.

@@ -465,7 +465,7 @@ pub fn run_bounded_env(
 /// A stop reads as the deadline because the two endings are the same act - kill what the client
 /// started and return nothing - and the caller that plugged the stop in already knows which
 /// happened, so it does not have to be told twice. Used by a placement: a boot nobody wants any
-/// more must not keep a VM coming up for five minutes (R519).
+/// more must not keep a VM coming up for five minutes.
 pub fn run_bounded_env_until(
     program: &Path,
     args: &[String],
@@ -517,7 +517,7 @@ fn run_with_input(
     stop: Option<&dyn Fn() -> bool>,
 ) -> Ended {
     // A stop that is already in says nothing is started at all: the poll below would kill the client
-    // in a few tens of milliseconds, and a boot nobody wants must not even open (R519).
+    // in a few tens of milliseconds, and a boot nobody wants must not even open.
     if stop.is_some_and(|asked| asked()) {
         return Ended::TimedOut;
     }
@@ -562,7 +562,7 @@ fn run_with_input(
                 break None;
             }
             // The caller no longer wants the answer, and the poll is already here: the same act as
-            // the deadline, so a boot nobody is waiting for takes the same exit (R519).
+            // the deadline, so a boot nobody is waiting for takes the same exit.
             Ok(None) if stop.is_some_and(|asked| asked()) => {
                 kill_group(pid);
                 let _ = child.kill();

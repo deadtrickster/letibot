@@ -229,7 +229,7 @@ pub fn find(pattern: &str, exclude: &[u32]) -> Vec<ProcInfo> {
 }
 
 /// The rows of `all` whose command line or program name carries `pattern` - the substring
-/// [`find`] answers with, over a table read somewhere else (a placed machine's, R452).
+/// [`find`] answers with, over a table read somewhere else (a placed machine's).
 pub fn matching(all: &[ProcInfo], pattern: &str) -> Vec<ProcInfo> {
     let pattern = pattern.trim();
     if pattern.is_empty() {

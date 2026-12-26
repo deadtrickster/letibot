@@ -1,4 +1,4 @@
-//! R617: every tool call is interruptible. The operator's stop reaches a running built-in tool
+//! Every tool call is interruptible. The operator's stop reaches a running built-in tool
 //! through `InvokeCtx::cancelled`, and the call answers with an interrupted result rather than
 //! holding a turn nobody is waiting on any more.
 

@@ -1,7 +1,6 @@
 //! A call on the session's OWN resource - a job, a scope or a subagent this session started,
-//! which the tool has checked against what the session holds before the gate was asked. The
-//! operator's ruling (2026-12-03): a model is free to manage its own resources, so no point puts
-//! such a call to a card - and nothing that refused it before stops refusing it.
+//! checked by the tool against what the session holds. The operator's ruling: a model manages its
+//! own resources without a card, and nothing that refused such a call stops refusing it.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};

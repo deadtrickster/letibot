@@ -119,13 +119,9 @@ fn placement_arg(
     Ok((placement, true))
 }
 
-/// The refusal, plus the one sentence that ends the host-or-provider search, when the word the
-/// caller typed names a provider door. `where: host:NAME` and `model: PROVIDER/MODEL` are the same
-/// shape - a word, a slash at most - so until R484 a `where: glm-coding` got a refusal about hosts
-/// and nothing else, and the caller spent turns hunting the file that did know the word. A refusal
-/// the caller cannot act on is no answer, and this is the half the host file cannot give. The other
-/// half - a machine named where a provider belongs - is harnessd's `subagent_model_in`, which asks
-/// [`crate::remote::Hosts`] the same question.
+/// The refusal plus one sentence when the word names a provider door: `where: host:NAME` and
+/// `model: PROVIDER/MODEL` share a shape, and a host refusal alone sends the caller hunting.
+/// The reverse case is harnessd's `subagent_model_in`.
 fn with_provider_hint(refusal: &str, word: &str, providers: &[String]) -> String {
     match provider_not_a_host(word, providers) {
         Some(provider) => format!(
@@ -214,7 +210,7 @@ const NO_OP_WORDS: &[&str] = &[
 ///
 /// Two shapes a placeholder takes: too short to be a program (`x`, `..`), and a single word that no
 /// shell on this box can run - which is what `verify: "x"` was, and it was accepted, spawned, and
-/// recorded as a failed check nobody had written (R519). `resolves` is the caller's answer to *is
+/// recorded as a failed check nobody had written. `resolves` is the caller's answer to *is
 /// this word a program here*, so a test says which words exist instead of inheriting a box.
 pub fn verify_placeholder(cmd: &str, resolves: &dyn Fn(&str) -> bool) -> Option<String> {
     let cmd = cmd.trim();
@@ -265,7 +261,7 @@ fn a_program_here(word: &str) -> bool {
 ///
 /// One sentence, in the tool's own words, because a caller that named a child it is already running
 /// meant to reach that child: silently starting a second under `<name>-2` is two agents on one job,
-/// and no answer says so (R519).
+/// and no answer says so.
 pub fn a_running_child_has_that_name(slug: &str) -> String {
     format!("`{slug}` is running; `task_message` reaches it; another slug starts a new child")
 }
@@ -407,7 +403,7 @@ pub struct LandedModel {
     /// The model the switch landed ON. Carried because the record outlives the switch: a per-turn
     /// override, a fleet move or a `/models` that landed by another door changes what the child
     /// answers on without writing one, and a moment paired with a model it was not taken on says
-    /// "on X since 22:41" about a switch somebody made about Y (R537).
+    /// "on X since 22:41" about a switch somebody made about Y.
     pub model: String,
     pub when: String,
     /// The clock it landed at, as the daemon renders it (`22:41`).
@@ -423,12 +419,9 @@ pub struct WaitingModel {
 
 /// Whether the spawn a tree PLACEMENT belongs to has been stopped while it opened.
 ///
-/// A stop is a question the opening thread asks at every step it can leave - one file of the
-/// tree copy, a `firecode up` in flight, an ssh step of a checkout's send - so a `job_kill` that
-/// lands on a child which has not opened yet ends the work instead of waiting for a 5 GiB copy
-/// and a VM boot to finish for nobody (R519). It is a question and not a message because the
-/// reader is blocked inside a call: nothing can be delivered to it, so the call it is in has to
-/// look for itself.
+/// The opening thread asks at every step it can leave (each file of the copy, a `firecode up`,
+/// each ssh step), so a `job_kill` on an unopened child ends the work rather than waiting for a
+/// copy and a boot nobody wants. A flag, not a message: the reader is blocked inside a call.
 #[derive(Clone, Default)]
 pub struct Stop(Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>);
 
@@ -960,19 +953,12 @@ fn patched_crates(text: &str) -> Vec<String> {
     out
 }
 
-/// The paths a brief names that the child's OWN view will not hold, so the spawn's answer can say
-/// so while the parent still has the words in front of it.
+/// The paths a brief names that the child's OWN view will not hold, so the spawn's answer says
+/// so while the parent still has the words in front of it. Nothing is widened and nothing is
+/// refused; the parent copies the file into the child's tree or rephrases.
 ///
-/// A `task_start` child is confined to the worktree it was given, and a parent's brief that points
-/// it at a sibling unit's artifacts is three refused reads with nothing in the answer to say why
-/// (R508, mac1 #4491: "not in this session's filesystem view", three times, and the parent only
-/// learned it from the child). Nothing is widened here - the child's view is not this function's to
-/// move - and nothing is refused: an existence check on a path that is ABOUT to be refused is not
-/// worth a failed spawn. The parent either copies the file into the child's tree or rephrases.
-///
-/// A child working in the parent's own tree inherits the parent's view, so the fence answers
-/// instead: a path the parent's own `read` cannot see is one the child cannot either. The system
-/// roots every view binds (`/usr`, `/etc`, …) are never named, because no parent can copy those in.
+/// A child in the parent's own tree inherits the parent's view, so the fence answers instead.
+/// System roots every view binds (`/usr`, `/etc`, …) are never named.
 pub fn outside_the_childs_view(
     prompt: &str,
     backend: &dyn crate::backend::ExecBackend,
@@ -1199,7 +1185,7 @@ fn model_said(m: &ChildModel) -> String {
     }
     // The moment is said only when the switch was taken ON this model. A record left over from
     // another switch - a per-turn override, a fleet move, a `/models` that landed by another door -
-    // names a time and a moment that belong to a model the child is not on (R537).
+    // names a time and a moment that belong to a model the child is not on.
     let mut said = match &m.taken {
         Some(t) if t.model == m.model => format!(" · on {} since {} ({})", m.model, t.at, t.when),
         _ => format!(" · on {}", m.model),
@@ -1229,16 +1215,12 @@ pub enum Finished {
     NoBranch { why: String },
 }
 
-/// WHO stopped a child, kept in `subagent_run.stopped_by` beside the `killed` state, and read at
-/// the resume door. The distinction is the whole reason it exists: a stop by a PERSON or by the
-/// PARENT is final - the child is not brought back - while a stop the DAEMON made for its own
-/// reasons (it closed the session the child ran under, it was reaping a VM, it was going away) is
-/// not something anybody asked for, and the child stays resumable.
+/// WHO stopped a child, kept in `subagent_run.stopped_by` and read at the resume door. A stop by a
+/// PERSON or the PARENT is final; a stop the DAEMON made for its own reasons (session close, VM
+/// reap, shutdown) leaves the child resumable.
 ///
-/// The words are the store's: `as_word` is what the column holds and `from_word` reads it back.
-/// A `killed` row with no cause was written before the column existed, and the only doors that
-/// could have written it then were a person's and a parent's, so [`StopBy::from_word`] answers
-/// `Person` for `None`.
+/// `as_word`/`from_word` are the column's words. A `killed` row with no cause predates the column,
+/// when only a person or a parent could write it, so `None` reads as `Person`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StopBy {
     /// A person stopped this child - an act on the child itself, from outside its parent.
@@ -1358,15 +1340,11 @@ impl StopBy {
         }
     }
 
-    /// The id the interrupt goes out under, so the act arrives at the far end named: the tag and the
-    /// child's short id, and for an ancestor's the ACTOR after a `:` at the end. A session id holds
-    /// no `:`, so the actor is the part after the colon and nothing else can be.
+    /// The id the interrupt goes out under: the tag and the child's short id, and for an ancestor's
+    /// the ACTOR after a trailing `:`. A session id holds no `:`, so the split is unambiguous.
     ///
-    /// An ID is what a fixture and a parent's watcher match on - it is not how the cause is read
-    /// back. The cause is a value on the interrupt itself (`CommandKind::Interrupt`'s `by`), because
-    /// reading an actor off an id was three guesses: the tag said `parent` for a person's stop, a
-    /// head's real id is `h1-7` and named no door at all, and nobody owned the words for an id the
-    /// daemon did not write.
+    /// The id is what fixtures and a parent's watcher match on, not how the cause is read back: the
+    /// cause is a value on the interrupt (`CommandKind::Interrupt`'s `by`).
     pub fn interrupt_id(&self, child_short: &str) -> String {
         match self {
             StopBy::Ancestor(actor) if !actor.is_empty() => {
@@ -1501,7 +1479,7 @@ pub trait TaskRunner: Send + Sync {
 
     /// Whether this child has been told to stop and has not ended yet: `job_kill` reached it - an
     /// opening child included - so it is winding down, and its state is not news about the work.
-    /// A reader that had only *running* to say about it read a stop as business as usual (R519).
+    /// A reader that had only *running* to say about it read a stop as business as usual.
     fn stopping(&self, _handle: &str) -> bool {
         false
     }
@@ -1552,7 +1530,7 @@ pub trait TaskRunner: Send + Sync {
         None
     }
 
-    /// R509: what this spawn's answer has to add about where the child really went, when the runner
+    /// What this spawn's answer has to add about where the child really went, when the runner
     /// had to move it off a door that cannot pay onto the same model on a sibling door. `None` for
     /// the ordinary spawn - a caller that asked for `glm` and got `glm` owes nobody a sentence, and
     /// the answer already names the model it was given.
@@ -1560,7 +1538,7 @@ pub trait TaskRunner: Send + Sync {
         None
     }
 
-    /// The doors this session can answer on, each with the model a bare word for it sends (R511).
+    /// The doors this session can answer on, each with the model a bare word for it sends.
     /// `task`'s description is built from this, so a model that has been told "use X subagents" can
     /// name a door it can see instead of guessing at one and spending a spawn on it. Empty for a
     /// runner with no configuration of its own, and the description then says nothing at all.
@@ -1593,13 +1571,10 @@ pub trait TaskRunner: Send + Sync {
     }
 
     /// Stop a subagent. `Ok` is what was done, in the words the operator gets; `Err` is why it
-    /// could not be, said rather than swallowed. A subagent is not a process, so the kill is an
-    /// interrupt of the child's turn, the only thing it is doing.
+    /// could not be. A subagent is not a process, so the kill is an interrupt of the child's turn.
     ///
-    /// This is the door for a caller that cannot say WHO stood at it. A runner that keeps a row
-    /// about the child reads the cause off the call - its own session for a runner, nothing for one
-    /// that holds none - so a caller that DOES know, a person's tool call or an ancestor session, goes
-    /// through [`Self::kill_by`] and the row says what happened rather than what was inferred.
+    /// The door for a caller that cannot say WHO stood at it; a caller that knows (a person's tool
+    /// call, an ancestor session) uses [`Self::kill_by`], so the row records rather than infers.
     fn kill(&self, handle: &str) -> Result<String, String> {
         Err(format!(
             "this session's runner cannot stop `{handle}`: a subagent is stopped by \
@@ -1885,7 +1860,7 @@ impl TaskTool {
                     .unwrap_or(self.roles[0].name.as_str())
             )
         };
-        // R511: and the doors, with the model a bare word for each sends. A model told "use darwin
+        // And the doors, with the model a bare word for each sends. A model told "use darwin
         // subagents" had no way to see which door that is: it read the word as a machine, tried
         // `local`, and then `darwin/darwin`, which died of `404 Unknown model id`. Three spawns for
         // one line. The runner answers live, so a door appended to providers.toml is here.
@@ -1911,7 +1886,7 @@ impl TaskTool {
     }
 
     /// The schema with the two operator-data pieces passed in: the real ones for a call's own
-    /// `schema`, and the build's fixed substitutes for `head_schema` (R602).
+    /// `schema`, and the build's fixed substitutes for `head_schema`.
     fn schema_with(&self, role: String, config: String) -> ToolSchema {
         let description = format!(
             "{}{}{}",
@@ -2200,7 +2175,7 @@ impl Tool for TaskTool {
             ),
             None => String::new(),
         };
-        // R509: where the child really went, when the runner had to move off a door that cannot
+        // Where the child really went, when the runner had to move off a door that cannot
         // pay. The answer names the model the CALLER asked for above, so the two lines together say
         // both halves - and a caller who is not told would go on believing the child is on the door
         // it named.
@@ -2209,7 +2184,7 @@ impl Tool for TaskTool {
             None => String::new(),
         };
         // A child in a tree of its own sees that tree only, so a brief that points it at a sibling's
-        // artifacts is refused reads the parent never hears about (R508).
+        // artifacts is refused reads the parent never hears about.
         let child_root = match &placed {
             Some(p) => p.path.clone(),
             None => ctx.backend.workspace_path().unwrap_or_default(),
@@ -2938,7 +2913,7 @@ pub struct RoleOffer {
     pub purpose: String,
 }
 
-/// One door this session can answer on, as `task`'s description lists it (R511): the name a `model`
+/// One door this session can answer on, as `task`'s description lists it: the name a `model`
 /// argument writes, and the model a bare word for that door sends.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DoorOffer {
@@ -3045,13 +3020,13 @@ fn role_arg(roles: &[RoleOffer]) -> String {
     )
 }
 
-/// The fixed `role` argument in the prompt head (R602): the roles list is a seat's, so it rides
+/// The fixed `role` argument in the prompt head: the roles list is a seat's, so it rides
 /// in the late context block.
 const HEAD_ROLE_ARG: &str = "The subagent's role: a name from the roles list in the context block. Defaults to `coder`; \
      a name that is not one of these is refused with the list.";
 
-/// The roles and doors a seat's `task` may use, for the late tier (R602). The same sentences the
-/// schema used to carry; empty when the box has neither.
+/// The roles and doors a seat's `task` may use, for the late tier; empty when the box has
+/// neither.
 pub fn config_context(
     roles: &[RoleOffer],
     doors: &[DoorOffer],
@@ -3095,7 +3070,7 @@ pub fn config_context(
 }
 
 /// What a `Reach::OwnChildren` seat's `task_result`/`task_message`/`task_model` refuse, for the
-/// late tier (R602): the fixed head schema names the wider reach.
+/// late tier: the fixed head schema names the wider reach.
 pub fn reach_context(reach: &TaskReach) -> Option<String> {
     match reach.scope {
         Reach::Anywhere => None,
@@ -3396,7 +3371,7 @@ impl Tool for TaskResultTool {
             ),
             // A stop reached it and it has not ended yet. Said before the two Running arms, or a
             // `job_kill` would leave the model reading *running* about a child that is winding
-            // down - the state the report's caller could do nothing about (R519).
+            // down - the state the report's caller could do nothing about.
             TaskStatus::Running { .. } if self.runner.stopping(handle) => Invocation::abstained(
                 format!("subagent `{label}` is stopping"),
                 format!(

@@ -193,10 +193,8 @@ fn a_trail_source_is_what_puts_the_operators_words_in_front_of_an_adjudicator() 
     assert!(req.trail.render().contains("yeah restart it"));
 }
 
-/// A `deny_and_tell` is the seat's correction, sent to the model with the reason in it - and the
-/// operator's word on R420 is that it still COUNTS. Three of them close the direction exactly as
-/// three plain denials do, because what this breaker stops is the re-asking, and being told why
-/// each time is what has not stopped it.
+/// A `deny_and_tell` still COUNTS: three close the direction as three plain denials do, because
+/// what the breaker stops is the re-asking.
 #[test]
 fn three_told_refusals_still_open_the_breaker() {
     let consulted = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -257,7 +255,7 @@ fn three_told_refusals_still_open_the_breaker() {
     );
 }
 
-/// The breaker's other half (R420): the seat that started this session may say "ask again", and
+/// The breaker's other half: the seat that started this session may say "ask again", and
 /// the next call reaches the adjudicator instead of the breaker's sentence. `reopen_breaker`
 /// answers WHAT was open, so the reply can name the directions it lifted instead of claiming a
 /// change that was not needed.
@@ -327,9 +325,8 @@ fn reopening_the_breaker_lets_the_next_call_be_asked_again() {
     );
 }
 
-/// `/gate grant` at a head is the older door onto the same breaker, and R420 leaves it alone: the
-/// operator ruling on the row they were shown still closes the direction, because a human answered
-/// - the only thing that closes an open one.
+/// `/gate grant` at a head is the older door onto the same breaker: a human ruling on the row
+/// still closes the direction.
 #[test]
 fn a_grant_at_a_head_still_lifts_the_direction_it_rules_on() {
     let consulted = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -379,10 +376,9 @@ fn a_grant_at_a_head_still_lifts_the_direction_it_rules_on() {
 
 #[test]
 fn a_rule_that_refuses_three_times_does_not_close_bash_at_allow_all() {
-    // The misread of 2026-11-23: three commands that a denylist or a fixture made look like a read
-    // of `~/.netrc` were refused `boundary:flow`, the breaker counted them, and the rest of the
-    // session's `bash` calls went to `Escalate { to: human }` - in a mode where nobody is there to
-    // lift it. A rule's refusal is the same refusal every time; it is not a loop to break.
+    // Commands a denylist or fixture made look like a read of `~/.netrc` are refused
+    // `boundary:flow`; the breaker must not count them, or the rest of the session escalates to a
+    // human nobody is there to be. A rule's refusal is the same every time, not a loop to break.
     let mut g = AdjudicatedGate::closed()
         .with_surroundings(pinned())
         .with_mode(crate::mode::Mode::ALLOW_ALL_HERE);

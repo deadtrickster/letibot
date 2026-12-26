@@ -1,16 +1,15 @@
-//! The user manager's own table, and the two bounds G5 puts on it (`docs/lifecycle.md` d.7):
-//! how many units it holds against its limit, which failed `letibot-*` units are ours to reset,
-//! and `letibot.slice`'s `MemoryHigh`.
+//! The user manager's own table, and the two bounds on it (`docs/lifecycle.md` d.7): how many
+//! units it holds against its limit, which failed `letibot-*` units are ours to reset, and
+//! `letibot.slice`'s `MemoryHigh`.
 //!
-//! Every call is bounded (`CALL_BOUND_SECONDS`): R192 measured a manager pegged at 100% CPU, and a
-//! sweep that blocks on one never runs. The door is [`UnitManager`], so a test drives the decisions
-//! without a manager and nothing in a test reaches the operator's.
+//! Every call is bounded (`CALL_BOUND_SECONDS`): a manager can peg a CPU, and a sweep that blocks
+//! on it never runs. The door is [`UnitManager`], so tests never reach the operator's manager.
 
 use std::path::PathBuf;
 use std::process::Command;
 
 /// `MANAGER_MAX_NAMES` in systemd's `manager.h`: reaching it is the `E2BIG`/"Argument list too
-/// long" that made every new daemon come up without a scope (R191, R192).
+/// long" that made every new daemon come up without a scope.
 pub const UNIT_LIMIT: usize = 131_072;
 
 /// How long any one `systemctl` call may take. A manager that is pegged answers nothing, and the
@@ -117,7 +116,7 @@ impl Systemd {
         cmd.arg("--user").args(args);
         #[cfg(unix)]
         // No core dump from a manager probe either: a `systemctl` that dies of SIGXFSZ under a
-        // file-size limit is not a crash anyone should be told about (R191).
+        // file-size limit is not a crash anyone should be told about.
         crate::exec::scope::keep_no_core(&mut cmd);
         let out = cmd
             .stdin(std::process::Stdio::null())

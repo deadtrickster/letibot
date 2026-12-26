@@ -59,12 +59,9 @@ impl Tool for Pkill {
                 "an empty pattern matches everything; refused.",
             );
         }
-        // This tool answers for the machine the session's tools run on (R452): the local box's
-        // `/proc` is the fast path, and a placement's table is read through the placement's own
-        // backend - the same door `bash` goes through - so the pattern matches the placed
-        // machine's processes and the signals go there. R447 refused a placed session's `pkill`
-        // outright, because matching locally would signal processes of the daemon's box that
-        // happen to carry the placed host's process name; a host the backend cannot reach still
+        // Answers for the machine the session's tools run on: local `/proc`, or the placement's
+        // table through its own backend, so the signals go to the placed machine. Matching
+        // locally would signal this box's processes that share a name; an unreachable host
         // refuses by naming it.
         let placed = ctx.backend.host_label();
         // A placed session's rows are the placed machine's, so this daemon's protected set and
@@ -147,7 +144,7 @@ impl Tool for Pkill {
                         }
                     },
                 };
-                // The placed machine's kill path (R452): the same report, but the pids are the
+                // The placed machine's kill path: the same report, but the pids are the
                 // placed machine's - re-checked there before any signal, signalled with the
                 // machine's own `kill`, and re-listed there after the grace.
                 if let Some(host) = &placed {
@@ -268,7 +265,7 @@ fn listing(
     s
 }
 
-/// The placed machine's kill path (R452): the same report as the local loop above, but every
+/// The placed machine's kill path: the same report as the local loop above, but every
 /// step is a step on that machine - the pids are re-checked there with one `ps -p` before any
 /// signal, the signal goes with the machine's own `kill`, and what is still running after the
 /// grace is re-listed there. A machine that cannot be reached mid-kill says so per pid: a
@@ -510,7 +507,7 @@ mod tests {
         assert!(bad.contains("there are four"), "{bad}");
     }
 
-    /// A placed session's `pkill` refuses by the placed host's name (R447): a pattern that
+    /// A placed session's `pkill` refuses by the placed host's name: a pattern that
     /// matches a live local process must not reach the local listing, or the signal goes to
     /// the daemon's box instead of the placement.
     #[test]
@@ -555,7 +552,7 @@ mod tests {
         );
     }
 
-    /// R452: a placed session's `pkill` signals the placed machine's pid - the machine's own
+    /// A placed session's `pkill` signals the placed machine's pid - the machine's own
     /// `kill` receives it - and the local child with the same marker survives: the signal went
     /// to the machine, not to the daemon's box.
     #[test]

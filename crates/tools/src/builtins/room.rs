@@ -84,7 +84,7 @@ pub fn beat_sentence(beats: bool) -> &'static str {
     }
 }
 
-/// The session's room link state, for the late tier (R602): the fixed head schema names no beat.
+/// The session's room link state, for the late tier: the fixed head schema names no beat.
 pub fn head_context(beats: bool) -> String {
     format!("Room in this session: {}", beat_sentence(beats))
 }
@@ -902,9 +902,8 @@ mod tests {
         }
     }
 
-    /// The `no verb` refusal used to list only the queue verbs, and a model that wanted to say a
-    /// line read it as "no verb here does what I want" and gave up. Both halves of the tool are
-    /// named, chat first, because chat is the half most calls want.
+    /// The `no verb` refusal names both halves of the tool, chat first, because chat is the half
+    /// most calls want.
     #[test]
     fn the_no_verb_refusal_lists_the_chat_verbs_and_the_queue_verbs() {
         let link = Recorder::new(Ok("never"));
@@ -1281,9 +1280,8 @@ mod tests {
         assert!(text.contains("letibot --room"), "{text}");
     }
 
-    /// The sentence this refusal used to carry said no socket was there when the session opened and
-    /// that a session opened after the coordinator starts has one - false on a box whose coordinator
-    /// was up the whole time, and a model read it as *the room is down, wait*.
+    /// The refusal must not claim the socket was missing at open: on a box whose coordinator was
+    /// up the whole time, a model reads that as *the room is down, wait*.
     #[test]
     fn a_refusal_does_not_blame_a_coordinator_that_is_running() {
         let (ok, text) = invoke(Arc::new(NoRoom), json!({"verb": "rooms"}));

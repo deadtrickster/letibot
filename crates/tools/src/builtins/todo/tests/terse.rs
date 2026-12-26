@@ -1,4 +1,4 @@
-//! R443: a `todo_write` reply is a few lines — the rows THIS call changed, one count line, and a
+//! A `todo_write` reply is a few lines — the rows THIS call changed, one count line, and a
 //! warning only when it carries information. The board itself is `todos`' to list.
 
 use super::*;
@@ -35,7 +35,7 @@ fn measure_the_reply_bytes_on_an_eighty_row_board() {
     );
     let native = r.payload.len();
     println!("R443 native payload: {native} bytes");
-    // R443: before the fix the bridge's write answer carried a `rows` array of the WHOLE board —
+    // Before the fix the bridge's write answer carried a `rows` array of the WHOLE board —
     // 6983 bytes on this board, ~8454 bytes end to end. The answer is now `{"said": …}` alone:
     // the changed rows in the reply, the board behind `todos`.
     println!("--- the native reply ---\n{}", r.payload);

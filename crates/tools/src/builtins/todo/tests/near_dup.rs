@@ -1,8 +1,6 @@
-//! The near-duplicate gate on rows being ADDED (R483): a new row whose content nearly matches
-//! an OPEN row on the board is refused and names that row, the todo board's counterpart of the
-//! notes gate (`builtins::notes`, R422). The operator's case: a respawned child re-added its
-//! old open row verbatim plus a suffix, the old row stayed open forever, and both waited on a
-//! killed child. A whole list that rewords a row it leaves out is an edit, renamed in place.
+//! The near-duplicate gate on rows being ADDED: a new row nearly matching an OPEN row is refused
+//! and names that row, the board's counterpart of `builtins::notes`. A whole list that rewords a
+//! row it leaves out is an edit, renamed in place.
 
 use super::*;
 

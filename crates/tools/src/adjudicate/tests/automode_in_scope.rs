@@ -1,4 +1,4 @@
-//! R414: in automode, the package's own read-only and test commands are the session's work.
+//! In automode, the package's own read-only and test commands are the session's work.
 //!
 //! The operator's complaint was a card for every ordinary call a package session makes: a loop that
 //! runs the test binary once per name in a file it wrote itself, the repository's own `sh
@@ -212,7 +212,7 @@ fn another_mode_is_unchanged() {
     }
 }
 
-/// R426: a package that prefixes every call with `cd "$(git rev-parse --show-toplevel)" &&` is
+/// A package that prefixes every call with `cd "$(git rev-parse --show-toplevel)" &&` is
 /// working in its own worktree, and the prefix is not a widening. `2>&1` and a pipe into a read-only
 /// filter are not either, before or after it - the row's second half, measured as already true and
 /// pinned here so the fix below cannot quietly break it.
@@ -271,7 +271,7 @@ fn a_range_computed_in_the_command_is_the_sessions() {
     }
 }
 
-/// R454: `sed -n '/PAT/,+25p' FILE` — a regex address with a line OFFSET, GNU sed's `addr,+N`
+/// `sed -n '/PAT/,+25p' FILE` — a regex address with a line OFFSET, GNU sed's `addr,+N`
 /// for "the match and the next 25 lines" — was not in the print-only script's address grammar,
 /// so the seed's `sed -n*` row refused it and the ownership screen asked about a read: the
 /// script word, starting with `/`, was placed as the path `/PAT/,+25p` and the call read as a
@@ -304,13 +304,10 @@ fn a_printed_range_with_an_offset_address_is_the_sessions() {
     }
 }
 
-/// R454: the `cd "$(git rev-parse --show-toplevel)"` prefix stopped widening at R426, but a
-/// session that had already `cd`ed somewhere else had no way back: an unresolved target left the
-/// directory alone, so a delete on the line was placed against wherever the shell last literally
-/// was - `cd /home/dead && cd "$(git rev-parse --show-toplevel)" && rm -rf crates` deleted a path
-/// in the operator's home as far as the reading could tell. A substitution that is exactly git's
-/// question "where am I" - `--show-toplevel`, `--show-prefix`, `--git-dir` - resolves to the
-/// workspace; every other target still leaves the directory where it was.
+/// A substitution that is exactly git's "where am I" (`--show-toplevel`, `--show-prefix`,
+/// `--git-dir`) resolves to the workspace, so `cd /home/dead && cd "$(git rev-parse
+/// --show-toplevel)" && rm -rf crates` is placed in the worktree. Any other unresolved target
+/// leaves the directory where it was.
 #[test]
 fn a_cd_back_to_the_tree_by_asking_git_resolves_to_the_workspace() {
     // The delete's target is placed where the `cd` left the shell: resolved to the workspace, it
@@ -347,7 +344,7 @@ fn a_cd_back_to_the_tree_by_asking_git_resolves_to_the_workspace() {
     );
 }
 
-/// R454: the third shape was already a read on main - the sqlite3 arm reads the `-readonly`
+/// The third shape was already a read on main - the sqlite3 arm reads the `-readonly`
 /// flag and a URI whose query says `mode=ro` or `immutable=1`, and takes the read back for the
 /// dot-commands that write whatever the mode says - so this pins the URI spellings beside the
 /// flag, and the same URIs WITHOUT the read-only query stay writes.
@@ -375,7 +372,7 @@ fn a_database_uri_opened_read_only_is_a_read() {
     }
 }
 
-/// R436: a package that serialises its own calls with `flock` was asked about every one of them,
+/// A package that serialises its own calls with `flock` was asked about every one of them,
 /// because `flock` was a program the table had never heard of - so no `allow_session` could cover
 /// it and the card said "a program in it is not classified". `flock` is a wrapper: the lock file is
 /// the write it holds, and the command under the lock is judged on its own words. A read-only one
@@ -415,7 +412,7 @@ fn a_destructive_command_under_a_lock_still_asks() {
     }
 }
 
-/// R438: `command -v X` is the shell answering where a name resolves, and `git --version` prints a
+/// `command -v X` is the shell answering where a name resolves, and `git --version` prints a
 /// version. Neither reaches anything, so neither is a reason to ask - and neither was a reason a
 /// grant could be taken on, which is what the report hit: the card for
 /// `command -v filterdiff awk python3; git --version` read `[execute_code unknown]` and named
@@ -463,13 +460,9 @@ fn a_lookup_does_not_cover_the_run_beside_it() {
     }
 }
 
-/// R438's second half (cc@dead #4141: "every `sccache --show-stats` from a child asks"). A compiler
-/// cache has two acts. Its OWN verbs talk to the cache and name no program: the stats are a read,
-/// `--zero-stats` writes the cache's own counters the way a build runner writes `target/`, and
-/// `--start-server`/`--stop-server` are this session's own daemon - `remote.rs` gives each session a
-/// server on a port of its own and stops it at close with this very verb. In front of a compiler it
-/// is that compiler, judged on its own words, so an ordinary compile in the worktree is the session's
-/// work too.
+/// A compiler cache has two acts. Its own verbs (`--show-stats`, `--zero-stats`, the session's own
+/// server start and stop) name no program and are the session's work. In front of a compiler it is
+/// that compiler, judged on its own words.
 #[test]
 fn the_compilers_cache_is_the_sessions_own_work() {
     for command in [
@@ -489,10 +482,8 @@ fn the_compilers_cache_is_the_sessions_own_work() {
     }
 }
 
-/// The guard the brief asked for, and the reason `sccache` went into `WRAPPERS` and not
-/// `BUILD_RUNNERS`: a runner entry would have read the first line as a runner writing its own tree
-/// and ADMITTED it. The third is the R437 rule unchanged - a path handed to a named runner is still
-/// placed, and a cache in front of it changes nothing about where the compiler writes.
+/// Why `sccache` is in `WRAPPERS` and not `BUILD_RUNNERS`: a runner entry would admit the first
+/// line as a runner writing its own tree. A path handed to a named runner is still placed.
 #[test]
 fn a_destructive_or_outside_command_under_sccache_still_asks() {
     for command in [
@@ -508,11 +499,8 @@ fn a_destructive_or_outside_command_under_sccache_still_asks() {
     }
 }
 
-/// R438's third report (cc@dead #4143): children run their builds under a priority AND a cpu mask,
-/// `nice -n 19 taskset -c 24-31 cargo test …`, and every run asked - `taskset` was in no table, so
-/// one word made the whole line unread. Which cores a build runs on adds no reach, so the wrapped
-/// build lands exactly where the bare one lands, in every spelling of the two wrappers and of the
-/// chain three deep with a deadline on top.
+/// Which cores a build runs on adds no reach: `nice -n 19 taskset -c 24-31 cargo test …` lands
+/// where the bare build lands, in every spelling and three deep under a deadline.
 #[test]
 fn a_build_wrapped_in_a_priority_and_a_cpu_mask_is_the_sessions() {
     let bare = automode("cargo test -p letibot-tools --lib")
@@ -528,15 +516,10 @@ fn a_build_wrapped_in_a_priority_and_a_cpu_mask_is_the_sessions() {
     }
 }
 
-/// The exception cc@dead #4143 named, and the half of it this change does NOT close. Layer A reads
-/// `taskset -p` as `kill`'s reach - a process outside the call, no inner program, its own name - so
-/// no grant over a build reaches it and the wrapper pass does not apply. What is still open is the
-/// automode screen: it asks about effects that LAND somewhere, and a signal lands nowhere, so this
-/// line is admitted there, on the same ground `kill 1234` has stood on all along. Refusing
-/// `Intent::ProcessControl` in the screen is not the answer - the same intent carries the shell's own
-/// job control (`wait`, `jobs`, `fg`, `nohup`), which a session's script runs constantly - so the
-/// residual is pinned here, as the pair, until someone decides what the screen should do with a
-/// signal.
+/// The residual, pinned as the pair: layer A reads `taskset -p` as `kill`'s reach, so no grant
+/// over a build reaches it. The automode screen asks about effects that LAND somewhere and a
+/// signal lands nowhere, so it is admitted there, as `kill 1234` is. Refusing
+/// `Intent::ProcessControl` would also refuse the shell's own job control.
 #[test]
 fn a_signal_to_a_process_outside_the_call_is_admitted_by_the_screen_too() {
     for command in ["taskset -p 0f 1234", "taskset --pid 0x1f 1234", "kill 1234"] {

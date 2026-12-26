@@ -1,11 +1,7 @@
 //! The spill directory the daemon opened for this session, and nothing else under that name.
 //!
-//! `<owner root>/tmp/spill` is where a session's own tool output lands: `lifecycle::session_dirs`
-//! makes it 0700 for that session alone (`lifecycle.rs`), `lifecycle::own_view` binds it read-write
-//! into the confined view at its own path, and `open.rs` adds it to the file fence beside the
-//! session's `/tmp`. The shell and the file tools can both write there already - only the gate did
-//! not know the directory belongs to this session, so a `write` into it asked (R474, the gap R455
-//! named and left for its own row).
+//! `<owner root>/tmp/spill` is 0700 for this session (`lifecycle::session_dirs`), bound read-write
+//! into its confined view and on its file fence, so the gate treats a write there as its own.
 
 use super::*;
 

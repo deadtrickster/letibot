@@ -2,7 +2,7 @@
 //! the ones it only adds. A test that changes is a behaviour change, and a green suite cannot tell
 //! a rewrite that was meant from one that quietly dropped a promise: 9cf82ec7f removed an
 //! operator-requested feature and rewrote the tests that pinned it to expect the opposite, so
-//! everything stayed green (R557).
+//! everything stayed green.
 
 use std::collections::HashMap;
 use std::path::Path;

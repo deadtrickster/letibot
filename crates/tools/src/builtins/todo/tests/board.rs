@@ -472,9 +472,8 @@ fn an_unknown_field_other_than_operator_is_refused_too() {
     );
 }
 
-/// A `wait_on` inside an entry that is WRONG: neither an object nor a list of them. R498 took the
-/// refusal off the FORM - an entry's own `wait_on` is the shape this tool prefers - so what is
-/// refused now is a shape no wait can be read from, and it names the row it sits on.
+/// A `wait_on` inside an entry that is neither an object nor a list of them: the shape no wait
+/// can be read from is refused, naming the row it sits on.
 #[test]
 fn a_wait_on_inside_a_todos_entry_that_is_not_a_wait_is_refused_and_names_its_row() {
     let (rt, board) = runtime();
@@ -837,7 +836,7 @@ fn the_whole_list_upserts_and_a_row_left_out_stays_on_the_board() {
         &mut sink,
     );
     assert_eq!(r.outcome, ToolOutcome::Ok, "{}", r.payload);
-    // R443: the answer lists the rows this call WROTE (all three are new here) and counts the
+    // The answer lists the rows this call WROTE (all three are new here) and counts the
     // board in one line.
     assert!(r.payload.contains("[x] read the harness"), "{}", r.payload);
     assert!(
@@ -884,7 +883,7 @@ fn the_whole_list_upserts_and_a_row_left_out_stays_on_the_board() {
         TodoStatus::InProgress,
         "and the named row moved"
     );
-    // R443: the warning names the OPEN rows it did not remove, said once. The finished row is
+    // The warning names the OPEN rows it did not remove, said once. The finished row is
     // history, not work left out, and the row the call moved is listed with its new state.
     assert!(
         r2.payload.contains("left out of this `todos` call")
@@ -937,8 +936,8 @@ fn a_missing_list_a_bad_status_and_an_empty_entry_all_refuse_by_name() {
     assert!(board.snapshot().is_empty());
 }
 
-/// Closing a long plan one `update` at a time used to read the whole board back per row. R443:
-/// the answer lists the row the call moved and counts the board in one line.
+/// Closing a long plan one `update` at a time: the answer lists the row the call moved and
+/// counts the board in one line, not the whole board per row.
 #[test]
 fn an_update_answers_with_the_row_it_moved_and_a_count_line() {
     let (rt, _board) = runtime();

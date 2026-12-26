@@ -21,7 +21,7 @@ pub const DEFAULT_TTL: Duration = Duration::from_secs(300);
 /// How often the poller looks. Unhurried on purpose: a monitor exists because nobody is waiting
 /// on it this instant.
 const TICK: Duration = Duration::from_millis(250);
-/// How often an `until: true` command is re-run when the call names no `every_s` (R511). The same
+/// How often an `until: true` command is re-run when the call names no `every_s`. The same
 /// twenty seconds the loop this tool's own refusal suggests sleeps: one cadence, one sentence.
 pub const UNTIL_EVERY: Duration = Duration::from_secs(20);
 /// The shortest interval an `until: true` command may be re-run at: every attempt is a process,
@@ -279,7 +279,7 @@ pub struct Monitor {
     repeat: bool,
 }
 
-/// What the daemon is told about an ending (R458): one call per settled watch, from every
+/// What the daemon is told about an ending: one call per settled watch, from every
 /// settling path. A name of its own so the field and the setter spell it once.
 pub type SettleSink = Arc<dyn Fn(&Firing) + Send + Sync>;
 
@@ -653,8 +653,8 @@ pub struct Monitors {
     /// daemon that serves no plugins.
     plugins: Mutex<Option<Arc<dyn PluginConditions>>>,
     /// Told about every ENDING, once the registry lock is dropped: the daemon's one chance to
-    /// write down that a watch is over (its row in the store, so a restart cannot re-arm it -
-    /// R458, mac1 #4224). `None` in a test or a daemon with no store to write to.
+    /// write down that a watch is over, so a restart cannot re-arm it. `None` in a test or a
+    /// daemon with no store to write to.
     settle_sink: Mutex<Option<SettleSink>>,
 }
 
@@ -1167,7 +1167,7 @@ pub enum CommandExpect {
 }
 
 /// What the declaring call's two-second probe learned. Three answers, because each is a
-/// different thing to tell the caller and the empty `Ok(())` said none of them (R511).
+/// different thing to tell the caller and the empty `Ok(())` said none of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandProbe {
     /// The line was still running when the window closed: the first look watches it.
@@ -1187,7 +1187,7 @@ pub enum CommandProbe {
 pub struct CommandCondition {
     argv: Vec<String>,
     expect: CommandExpect,
-    /// `until: true` (R511): the line is re-run until it exits 0, once every this interval, the
+    /// `until: true`: the line is re-run until it exits 0, once every this interval, the
     /// way a `github` watch asks `gh` again. `None` is the ordinary shape - the line runs ONCE
     /// and its exit is the news.
     retry: Option<Duration>,
@@ -1221,7 +1221,7 @@ impl CommandCondition {
         Self::make(argv, CommandExpect::AnyExit, env, None)
     }
 
-    /// R511: fire when the command exits 0, re-running it every `every` until it does - the
+    /// Fire when the command exits 0, re-running it every `every` until it does - the
     /// shape a `test -f X` on another machine needs, where a non-zero exit is "not yet" rather
     /// than news. Bounded by the monitor's ttl, like every watch.
     pub fn until_zero_in(
@@ -1301,11 +1301,11 @@ impl CommandCondition {
         Ok(())
     }
 
-    /// R458: the declaring call's probe. Spawn the child HERE and watch it for `within`: a
+    /// The declaring call's probe. Spawn the child HERE and watch it for `within`: a
     /// child that is already dead fails its declare, instead of being accepted and quietly
     /// dying between turns as a broken watch nobody hears from. What the window saw is a
     /// [`CommandProbe`], because "still running", "already true" and "not yet" are three
-    /// different things to say back (R511).
+    /// different things to say back.
     ///
     /// Three refusals: a child that could not be spawned at all, one that exited with a
     /// shell's 126/127 ("never ran", the same reading [`CommandCondition::met`] gives - and the
@@ -1557,7 +1557,7 @@ fn did_not_run(code: Option<i32>, out: &str, err: &str) -> Option<String> {
     })
 }
 
-/// The tail of a command's stderr for a failure sentence (R458): its last three non-empty
+/// The tail of a command's stderr for a failure sentence: its last three non-empty
 /// lines, joined. Empty when there was nothing there, so the sentence carries the code alone.
 fn stderr_tail(err: &str) -> String {
     let lines: Vec<&str> = err

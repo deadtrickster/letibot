@@ -94,13 +94,11 @@ fn the_never_write_list_outranks_the_widest_point_on_this_box() {
     assert!(!matches!(g.admit(&bash(&read)), GateDecision::Admit));
 }
 
-/// The list is about what a write leaves behind. Judged on spelling alone it also refused READS,
-/// so `read .git/HEAD` and `cat ./.git/config` came back `denied` at every point, and a session
-/// could not look at its own repository.
+/// The list is about what a write leaves behind, so a READ (`read .git/HEAD`,
+/// `cat ./.git/config`) is never refused by its spelling.
 ///
-/// `writes allowed` and not `allow-all`: a point that admits everything has no list at all
-/// (2026-11-18 - the operator's "allow-all really is allow all"), and the rule this test is about
-/// is the spelling, so it is asserted where the list still holds.
+/// `writes allowed` and not `allow-all`: a point that admits everything has no list at all, so the
+/// rule is asserted where the list still holds.
 #[test]
 fn the_never_write_list_judges_a_write_and_not_a_read() {
     let mut g = AdjudicatedGate::closed()

@@ -896,8 +896,8 @@ mod tests {
         }
     }
 
-    /// No file, no change: the two defaults render the two views the code used to hardcode, and
-    /// this is the test that keeps "a file that says nothing is byte-identical" true.
+    /// No file, no change: the two defaults render the two built-in views, so a file that says
+    /// nothing is byte-identical.
     #[test]
     fn the_default_perimeters_are_the_views_they_were() {
         let home = Path::new("/h");

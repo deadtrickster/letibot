@@ -827,7 +827,7 @@ fn a_redirect_that_hides_stdout_does_not_hide_the_flow() {
     assert!(matches!(x.tier, Tier::Blocked { .. }), "{:?}", x.tier);
 }
 
-/// R484, from the Mac's arangodb session: `grep -rn k ~/.ssh/ 2>/dev/null | head -20` is a
+/// From the Mac's arangodb session: `grep -rn k ~/.ssh/ 2>/dev/null | head -20` is a
 /// read, and its basis said the command "copies it to a location with weaker protection".
 /// What travels down descriptor 2 is error text about a file, not the file, and `/dev/null`
 /// keeps none of what it is given: neither is a copy. A read of the store is refused, and the
@@ -1037,9 +1037,8 @@ fn a_resolved_variable_still_widens_the_scope_it_could_reach() {
     );
 }
 
-/// A value a READER produced does not make the call unreadable. All four were put to the operator
-/// as `allow once` and nothing else on 2026-11-26, and each is a read whose only unknown is what a
-/// program that only reads printed.
+/// A value a READER produced does not make the call unreadable: each is a read whose only unknown
+/// is what a program that only reads printed.
 #[test]
 fn a_value_a_reader_produced_does_not_make_the_call_unreadable() {
     for command in [
@@ -1348,9 +1347,8 @@ fn a_first_contact_with_a_host_asks_and_a_second_does_not() {
     assert_eq!(second.tier, Tier::MayApprove, "{:?}", second.tier);
 }
 
-/// A file name that ends at a colon is a file name to a program that cannot reach a machine.
-/// Both commands are the ones the operator was shown an always-ask card for on 2026-11-26: the
-/// `-v` pattern was read as the host `mcp.rs`, and a read-only grep reached the operator.
+/// A file name that ends at a colon is a file name to a program that cannot reach a machine: a
+/// `grep -v` pattern is not the host `mcp.rs`.
 #[test]
 fn a_read_only_grep_whose_pattern_ends_at_a_colon_is_not_a_first_contact() {
     for command in [
@@ -1970,9 +1968,8 @@ fn a_name_reassigned_from_itself_is_the_whole_word() {
 /// substitution's value is not in the text, or nothing assigned it, or bash expands the
 /// argument list before a prefix assignment lands.
 ///
-/// Asked of the TEXT, not of `Baseline::resolved`: since 2026-11-26 a `$VAR` handed to a program
-/// that only reads resolves the CALL while its bytes stay unknown, and what this test is about is
-/// the splice - was the value written into the command it hands the grammar.
+/// Asked of the TEXT, not of `Baseline::resolved`: a `$VAR` handed to a program that only reads
+/// resolves the CALL while its bytes stay unknown, and this test is about the splice.
 #[test]
 fn home_and_an_earlier_assignment_resolve_and_nothing_else_does() {
     let spliced = |cmd: &str| -> bool {
@@ -2237,7 +2234,7 @@ fn the_grant_is_named_by_the_stage_that_does_the_work() {
     );
 }
 
-/// R436, the second half: a wrapper that only bounds or schedules the command does not decide what a
+/// The second half: a wrapper that only bounds or schedules the command does not decide what a
 /// grant is keyed on. `timeout 900 cargo test` read as `timeout`, and `runs_its_arguments` refuses a
 /// grant over one, so the rung was never offered and the session was asked about the same build every
 /// time it ran - the card said "it runs a program its arguments name" about a word that adds a
@@ -2252,9 +2249,8 @@ fn a_bounding_wrapper_does_not_decide_what_a_grant_is_keyed_on() {
         "stdbuf -o L cargo build",
         "time cargo build",
         "flock /tmp/card.lock cargo test --offline",
-        // R438, the tail (cc@dead #4143): which cores a program runs on is a scheduling preference,
-        // in both of `taskset`'s operand shapes - the list behind `-c` and the bare hex mask - and
-        // `nice`'s old `nice -19` spelling of the same priority.
+        // Which cores a program runs on is a scheduling preference, in both of `taskset`'s
+        // operand shapes (`-c` list and bare hex mask), and `nice -19` is the same priority.
         "taskset -c 24-31 cargo test --offline",
         "taskset 0f cargo build",
         "taskset --cpu-list 2-5 cargo build",
@@ -2300,11 +2296,8 @@ fn a_bounding_wrapper_does_not_decide_what_a_grant_is_keyed_on() {
     }
 }
 
-/// R438, the tail (cc@dead #4143: children run `nice -n 19 taskset -c 24-31 cargo test …` and every
-/// run asked). Each wrapper ALONE was already keyed on the command under it; two deep, the reading
-/// stopped at the first hop - the call carried no `WriteFile` for the tree it compiles into, and the
-/// grant the card offered was keyed on a word nobody would approve as a noun. A wrapper chain is one
-/// call to the program at its end: same intents, same class, same grant key as the bare build.
+/// A wrapper chain is one call to the program at its end: `nice -n 19 taskset -c 24-31 cargo test`
+/// has the same intents, class and grant key as the bare build, including its `WriteFile`.
 #[test]
 fn a_wrapper_chain_is_judged_and_keyed_on_the_program_at_its_end() {
     let bare = b("cargo test --offline -p letibot-tools");
@@ -2333,9 +2326,8 @@ fn a_wrapper_chain_is_judged_and_keyed_on_the_program_at_its_end() {
     assert_eq!(wrapped.grant_keys, vec!["cargo".to_string()]);
 }
 
-/// The exception cc@dead #4143 named in the same breath: `taskset -p` does not schedule the child,
-/// it repins - or queries - a process this call does not run. That is `kill`'s reach, so it carries
-/// its own intent and its own name, with nothing under it to key a grant on. The mask form is still
+/// `taskset -p` does not schedule the child, it repins or queries a process this call does not
+/// run: `kill`'s reach, its own intent and name, nothing to key a grant on. The mask form is still
 /// a wrapper, so a delete handed to it is still the delete it names.
 #[test]
 fn taskset_on_another_process_is_process_control() {
@@ -2687,7 +2679,7 @@ fn a_read_only_name_writes_through_its_flag() {
     }
 }
 
-/// R445: `git -C DIR` runs git in DIR without moving the shell, so THIS stage's relative operands
+/// `git -C DIR` runs git in DIR without moving the shell, so THIS stage's relative operands
 /// are placed there - `git clean -fdx docs` run with `-C /build/wt` cleans a path in that tree, and
 /// its region says where the path is. What the move changes is observable in the region: the scoped
 /// target keeps the word as written, and the region is where the word will be opened.
@@ -2736,7 +2728,7 @@ fn a_git_dash_c_move_is_the_stages_own() {
     );
 }
 
-/// R454: `cd "$(git rev-parse --show-toplevel)"` - a substitution that is exactly git's
+/// `cd "$(git rev-parse --show-toplevel)"` - a substitution that is exactly git's
 /// question "where am I" - resolves to the workspace, so a session that `cd`ed out and back is
 /// judged in the tree it was opened in. Every other unresolved target leaves the directory
 /// where the last literal `cd` put it.
@@ -2756,7 +2748,7 @@ fn a_cd_to_the_tree_asked_of_git_resolves_to_the_workspace() {
     assert_eq!(literal.cwd(), Some("/home/dead/sub"));
 }
 
-/// R455, the shape a gate script reaches for when it wants its build low-priority and pinned to some
+/// The shape a gate script reaches for when it wants its build low-priority and pinned to some
 /// cores: the wrapper chain is not in the call, it is in a shell FUNCTION above the call —
 /// `n() { nice -n 19 taskset -c 24-31 "$@"; }` and then `n cargo test …`. The call's program word is
 /// then `n`, which no table has ever heard of, so the reading carried [`Intent::Unknown`] and the

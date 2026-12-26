@@ -447,10 +447,8 @@ fn secs(d: Duration) -> String {
 /// The two lines a `job_list` opens with: the denominator, and where the rest went when
 /// nothing is running. Pure so the wording is assertable without a host or a cgroup tree.
 ///
-/// `child_rows` is "the listing below carries a RUNNING child's open work": the sentence this
-/// function used to lead with, `Nothing is running`, was FALSE for the tree while a child was
-/// mid-build (mac1 #4421), and a reader who saw it had no reason to read on. A clause that names
-/// what it is talking about is cheaper than a reader's wrong `job_kill`.
+/// `child_rows` means the listing carries a RUNNING child's open work, so the opening must not
+/// say `Nothing is running` about a tree that is.
 fn job_list_summary(
     want: Option<&str>,
     everything: bool,
@@ -806,10 +804,9 @@ impl Tool for JobList {
         };
 
         let mut body = String::new();
-        // A RUNNING child's open work, gathered BEFORE the opening line: the line has to know it
-        // exists, because `Nothing is running` over a tree that is running something is the lie
-        // this whole section exists to end (mac1 #4421). Read-only — every row names its child,
-        // and a child's handle is refused at `job_kill` from here.
+        // A RUNNING child's open work, gathered BEFORE the opening line, which has to know it
+        // exists. Read-only: every row names its child, and a child's handle is refused at
+        // `job_kill` from here.
         let mut child_rows = String::new();
         // Not under a `scope`: that word names one of THIS session's scopes, and a child's jobs
         // live in the child's — filtering them by the parent's scope name would answer a question
@@ -997,8 +994,8 @@ impl Tool for JobOutput {
         };
         let denominator = slice.denominator(&jid, &label);
         // The model has read this job's output. An ENDED job's output is its ending, so the daemon
-        // records that delivery here and a restart does not list the job as a result nobody was
-        // told about (mac1 #4480). A running job's window is not its ending, so it reports nothing.
+        // records that delivery and a restart does not list it as unreported. A running job's
+        // window is not its ending, so it reports nothing.
         if !view.state.is_running() {
             ctx.read_a_completion(&jid.0);
         }
@@ -1062,9 +1059,8 @@ impl Tool for JobOutput {
             view.state_phrase(),
             denominator,
             if view.state.is_running() {
-                // The age beside the fact, because "still running" without one cannot be told
-                // from a job that has been running for ten minutes (mac1 #4421 read it as the
-                // difference, after fifty seconds). Same `secs` every job row already uses.
+                // The age beside the fact: "still running" without one cannot be told from a job
+                // running for ten minutes. Same `secs` every job row already uses.
                 format!(
                     "`{label}` is still running ({}); this window is what it had written \
                      when it was read. {} {}\n",
@@ -1232,7 +1228,7 @@ fn wait_on_job(
         Ok(v) => v,
         // A handle this table does not hold is not always a stranger: the session's own RECORD
         // says what became of a job a restart cut off. Answering `no job called j…` left the model
-        // retrying a handle its own row explains, so a lost job is waited on for ever (R531).
+        // retrying a handle its own row explains, so a lost job is waited on for ever.
         Err(inv) => match ctx.job_fate(id) {
             Some(state) => return recorded_job_answer(id, &state),
             None => return inv,
@@ -2484,8 +2480,7 @@ mod tests {
     }
 
     /// `Nothing is running` is a different sentence from `Nothing of your own is running`, and the
-    /// second is the true one when a child is holding work: the whole defect was a parent told the
-    /// tree was idle while its child ran a job (mac1 #4421).
+    /// second is the true one when a child is holding work.
     #[test]
     fn nothing_of_ones_own_is_said_when_a_child_holds_work() {
         let own = job_list_summary(None, false, 3, 3, 0, false);

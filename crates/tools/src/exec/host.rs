@@ -35,9 +35,8 @@ pub struct Protected {
     /// runs. The model server serving the turn is the case that matters: a waiter
     /// on it is a deadlock the harness can see and the model cannot.
     pub outlives_the_turn: bool,
-    /// R458 (mac1 #4227): an `ssh` client on this box, whose argv IS the command it carries - so
-    /// a `pgrep -f` over command lines matches it. An artifact, not the thing being watched, and
-    /// the notice says so instead of the process's own name.
+    /// An `ssh` client on this box, whose argv IS the command it carries, so `pgrep -f` matches
+    /// it. An artifact, not the thing watched, and the notice says so.
     pub ssh_client: bool,
     /// The transcript row of the call that started it, when one is known: a `nohup` launcher
     /// lingers, and the notice names the call rather than a bare pid.
@@ -348,7 +347,7 @@ pub trait ProcessHost: Send + Sync {
     }
 
     /// Run one argv on the machine this host's processes live on, and answer its stdout. The
-    /// door a placed session's process watches go through on every poll (R452): a monitor's
+    /// door a placed session's process watches go through on every poll: a monitor's
     /// condition outlives the call that declared it, so it holds an owned handle to the machine
     /// and asks this, once per poll, for the pids it watches. A non-zero exit is the answer,
     /// not an error - `ps -p` over a pid that is not there exits 1 and still prints the rest;
@@ -423,12 +422,9 @@ pub trait ProcessHost: Send + Sync {
     fn jobs(&self) -> Vec<JobView>;
 
     /// What makes a reused pid not this job: the stamp the SPAWN took at its join (`start:<n>`),
-    /// empty for a job whose process was already gone when it joined. It is the value a restart
-    /// writes into the job's row, so a caller that wants to say *the row names the process the
-    /// spawn started* reads it here rather than re-deriving it from `/proc` - a second read of a
-    /// fact already taken, and a second chance to lose the race with a process that ends at once
-    /// (`kept_jobs` failed under load with `pid <n> never had a stamp` for exactly that; R539).
-    /// `None` for a host that records no stamps and for a handle it does not hold.
+    /// empty for a process already gone when it joined. Read here rather than from `/proc` again,
+    /// which can lose the race with a process that ends at once. `None` for a host that records no
+    /// stamps and for a handle it does not hold.
     fn identity_of(&self, _job: &JobId) -> Option<String> {
         None
     }
@@ -1501,27 +1497,19 @@ fn record_io_at_settle(job: &Job) {
     }
 }
 
-/// End a job's own scope now that its leader has gone — and take everything still in it with it.
+/// End a job's own scope now that its leader has gone, and take everything still in it with it.
 ///
-/// A process a command backgrounded is the COMMAND's, not the session's: this is the job's own
-/// scope directory, nothing else lives in it, and the tree's kill reaches every member (`cgroup.kill`
-/// on Linux, `killpg` of the group the job was spawned in on macOS). Leaving a populated scope alive
-/// instead — which is what this did, on both hosts — left the process unowned: `caffeinate -ims &`
-/// kept a Mac's display awake for ever after the job that ran it had settled `Exited { code: 0 }`
-/// (mac1 #4380), and the only thing that would ever look at that scope again was a session close
-/// the host is allowed to skip. The escape is the one the `bash` tool's own description promises:
-/// a process that means to outlive the job leaves the group (`setsid`), and then no group kill can
-/// reach it and the record says so.
+/// A process a command backgrounded is the COMMAND's: nothing else lives in the job's scope, and
+/// the tree's kill reaches every member (`cgroup.kill`, or `killpg` on macOS). A populated scope
+/// left alive is unowned (`caffeinate -ims &` keeping a display awake forever). A process that
+/// means to outlive the job leaves the group (`setsid`), as the `bash` description promises.
 ///
-/// SIGTERM first, for [`LEFTOVER_GRACE`], so a leftover can flush; then [`ScopeTree::end`], which
-/// is the one kill mechanism and is not refused. A reap that still leaves something (a process in
-/// uninterruptible sleep) pushes the scope back onto `kept` for another look at the next spawn and
-/// at the session's close, and its record names the survivors rather than claiming success.
+/// SIGTERM first, for [`LEFTOVER_GRACE`], then [`ScopeTree::end`]. A reap that still leaves
+/// something pushes the scope back onto `kept` and its record names the survivors.
 ///
-/// A settle that found the scope empty — the ordinary case — records nothing: a row for every clean
-/// job would evict from the reap log the rows that name a real killing ([`RECORD_LIMIT`]). And the
-/// count it records is the one taken BEFORE the SIGTERM, because the tree counts the scope when it
-/// kills and by then the leftovers that stopped politely are already gone.
+/// An empty scope records nothing, so clean jobs do not evict real killings from the reap log
+/// ([`RECORD_LIMIT`]). The count is taken BEFORE the SIGTERM, since polite leftovers are gone
+/// by the kill.
 fn settle_scope(
     tree: &dyn ScopeTree,
     kept: &Mutex<Vec<ScopeId>>,
@@ -1683,10 +1671,8 @@ impl HostProcesses {
 
     pub fn with_tree(root: impl Into<PathBuf>, tree: Box<dyn ScopeTree>) -> HostProcesses {
         let tree: Arc<dyn ScopeTree> = Arc::from(tree);
-        // The kernel holds a cap where it can. Where it cannot — macOS's process groups, a Linux
-        // box with no delegated memory controller — the cap is a promise this host has to keep
-        // itself, and a promise nobody keeps is the silence R448 was written against: a job on
-        // mac1-4 grew for 1h44m with a memory cap in its call and nothing reading it.
+        // The kernel holds a cap where it can. Where it cannot (macOS process groups, no delegated
+        // memory controller), this host keeps it with a poller.
         let held_by_kernel = tree.memory_cap_is_kernel_held();
         let h = HostProcesses {
             deadlines: Deadlines::new(Arc::clone(&tree)),
@@ -2456,7 +2442,7 @@ impl ProcessHost for HostProcesses {
         )
     }
 
-    /// One argv on the machine this host's processes live on (R452): through the session's own
+    /// One argv on the machine this host's processes live on: through the session's own
     /// confinement, the way [`Self::spawn`] puts a command - for a firecode VM that is the
     /// `firecode in` prefix and the guest's shell, for anything else the host's own. The command
     /// travels as ONE string after the wrapper, as spawn's does: the guest runs it under
@@ -2739,11 +2725,11 @@ impl ProcessHost for HostProcesses {
         };
         let mut cmd = std::process::Command::new("/bin/sh");
         // No core dump from this command or anything under it: a run the harness ends for size is
-        // an expected ending, and its dump is what filled the unit table (R191, G5).
+        // an expected ending, and its dumps fill the user manager's unit table.
         super::scope::keep_no_core(&mut cmd);
         // And a deliberate `oom_score_adj` rather than the inherited one, scoped or not: a job at
         // `-1000` cannot be killed at its cap, so the cap becomes an OOM loop and the kernel log is
-        // what pays (R433). Here, before the join and the boundary, because the score is inherited
+        // what pays. Here, before the join and the boundary, because the score is inherited
         // by everything the command forks.
         super::scope::raise_oom_score(&mut cmd);
         cmd.arg("-c")
@@ -3544,7 +3530,7 @@ impl ProcessHost for HostProcesses {
             // Already handed to the daemon that opens this session next. A child session settles
             // its own ending after the daemon's run enders have run - and, when the stop interrupts
             // a turn, before them - so both doors reach the same job: a second hand-over is no
-            // hand-over, and the one thing that must not happen here is a kill (R521).
+            // hand-over, and the one thing that must not happen here is a kill.
             if f.is_detached() {
                 continue;
             }
@@ -3976,11 +3962,10 @@ impl ProcessHost for HostProcesses {
     }
 }
 
-/// The reaper lives at the creation site, which is here: a sweeper cannot tell debris from a
-/// deliberate long-lived resource, and the thing that starts processes is the thing that ends them.
-/// The session scope goes, and every turn scope and job under it; an explicit scope does not. A job
-/// handed to the next restart is spared — and sparing it used to mean ending nothing at all, which
-/// is R480: see the body for what is ended when something has to be left alive.
+/// The reaper lives at the creation site: a sweeper cannot tell debris from a deliberate
+/// long-lived resource. The session scope goes, with every turn scope and job under it; an
+/// explicit scope does not. A job handed to the next restart is spared - see the body for what
+/// is still ended then.
 impl Drop for HostProcesses {
     fn drop(&mut self) {
         // The deadline watchdog goes with its host (see `Deadlines::closed`).
@@ -3994,12 +3979,9 @@ impl Drop for HostProcesses {
         self.capwatch.close();
         let session = self.session.lock().expect("session scope").clone();
         // A job handed to the next restart must still be running when that daemon finds it, and
-        // both trees' kill takes the whole subtree (`cgroup.kill` is recursive; `killpg` is aimed
-        // at every group recorded under the directory). So with one alive, the session's OWN scope
-        // cannot be ended. What must not follow from that is the rest of the session going with it:
-        // a process a finished job had backgrounded used to outlive the session for exactly this
-        // reason (mac1 #4380, a `caffeinate -ims &` that kept the display awake). So: the session
-        // scope when nothing is spared, and otherwise every scope under it that holds no spared job.
+        // both trees' kill takes the whole subtree, so with one alive the session's OWN scope
+        // cannot be ended. The rest must still go: the session scope when nothing is spared, and
+        // otherwise every scope under it that holds no spared job.
         let spared: Vec<PathBuf> = self
             .detached
             .lock()

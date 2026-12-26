@@ -1050,8 +1050,7 @@ pub const STEP_BOUND: Duration = Duration::from_secs(20);
 
 /// How long one ARRANGING step gets: the one-off work a placement does before any call of a
 /// model's - the root, the mirror, the bundle, the checkout. A minute and not [`STEP_BOUND`],
-/// because on 2026-11-07 four placements died at 20 s while their host was building and a retry
-/// minutes later always worked.
+/// because a host busy building can take longer, and a retry minutes later works.
 pub const PLACE_STEP_BOUND: Duration = Duration::from_secs(60);
 
 /// A remote call that has run this long is reported to the session. Short against [`STEP_BOUND`]
@@ -1746,7 +1745,7 @@ pub struct Ssh {
     /// ask the person at this head. `None` on a connection that arranges only.
     askpass: Option<AskpassForward>,
     /// Whether the spawn this connection is arranging for has been stopped: asked before every
-    /// step, so a checkout's send and a VM's boot stop where they are (R519). [`Stop::none`] on
+    /// step, so a checkout's send and a VM's boot stop where they are. [`Stop::none`] on
     /// every connection that is not an opening.
     stop: crate::builtins::task::Stop,
 }
@@ -1919,7 +1918,7 @@ impl Ssh {
 
     /// The reading itself, in one round trip over the link this connection already has. `None` is a
     /// host that did not answer — or one with no `/proc/meminfo` — and the caller must say *unknown*
-    /// rather than fall back to the numbers of the box it is running on (R155). Recorded only when
+    /// rather than fall back to the numbers of the box it is running on. Recorded only when
     /// it fails: a read every half minute is a heartbeat, and a ring of heartbeats evicts the calls a
     /// reader could act on.
     fn read_meminfo(&self) -> Option<Meminfo> {
@@ -1976,7 +1975,7 @@ impl Ssh {
 
     /// The same connection with the spawn's stop dropped: a stop is about ARRANGING a placement, and
     /// once the session is placed every later call - the session's own commands, and its teardown
-    /// most of all - must run whatever the stop says (R519).
+    /// most of all - must run whatever the stop says.
     pub fn without_stop(&self) -> Ssh {
         let mut free = self.clone();
         free.stop = crate::builtins::task::Stop::none();
@@ -2560,7 +2559,7 @@ impl Ssh {
         fed: Option<&[u8]>,
     ) -> Result<Call, BackendError> {
         // A stop ends the arrangement where it stands: the next step (a bundle's send, a checkout,
-        // a boot) is not started, and the caller is told by the step it asked for (R519).
+        // a boot) is not started, and the caller is told by the step it asked for.
         if self.stop.hit() {
             return Err(BackendError::Io(
                 crate::builtins::task::stopped_while_opening(step),
@@ -4396,7 +4395,7 @@ impl SshBackend {
 
     /// [`SshBackend::place`] with a spawn's stop: from the first step, every ssh call asks it, so a
     /// child stopped while its checkout is being sent stops there instead of after the whole
-    /// placement (R519).
+    /// placement.
     pub fn place_until(
         spec: &SshSpec,
         stop: crate::builtins::task::Stop,
@@ -4836,13 +4835,10 @@ impl SshBackend {
                         mirror: &mirror,
                         stable,
                     };
-                    // The session's home, its `/tmp` beside it, and its build directory when this
-                    // host rebinds: a confined command's `/tmp` is `dir/tmp`, the same lifetime as
-                    // `dir`, so a file one call wrote is there in the next. What the settle frees
-                    // inside it is the build's output and nothing else (`sweep_script`). The build
-                    // directory has to exist BEFORE the view is measured: a mount of a path that is
-                    // not there is a silent absence, and cargo would then make it inside the view's
-                    // own tmpfs, where it is gone again.
+                    // The session's home, its `/tmp` beside it (same lifetime, so a file one call
+                    // wrote is there in the next), and its build directory when this host rebinds.
+                    // The build directory must exist BEFORE the view is measured: a mount of a
+                    // missing path is silently absent, and cargo would build into the view's tmpfs.
                     let mut dirs = vec![dir.clone(), format!("{dir}/tmp")];
                     if stable {
                         dirs.push(tree.target());
@@ -4952,16 +4948,11 @@ impl SshBackend {
                 env.push((k, v));
             }
         }
-        // This session's own tmux server on THAT machine, as on this one: a bare `tmux` there
-        // resolves that host's `/tmp/tmux-<uid>/default`, which is the operator's server there -
-        // the same command, the same failure, one box over. The base is the session's own home on
-        // that machine (`<root>/.letibot-home/<id>`, where its `owner.json` is), which the stamp
-        // above has already made and which is in the view at its own path, so a confined command
-        // and an unconfined one name the same directory and its socket path is far inside
-        // `sun_path`. LAST, so neither a perimeter pair nor the build wrapper's own sets it back;
-        // one it replaced is said, not dropped in silence. A guest gets none: `firecode in` runs
-        // the command on another machine again, whose own `/tmp` is nobody's, and a pair naming
-        // THIS box's directory there would be a path that does not exist.
+        // This session's own tmux server on THAT machine too: a bare `tmux` there resolves the
+        // operator's server there. The base is the session's home on that machine, already made and
+        // in the view at its own path, so confined and unconfined commands name the same directory
+        // well inside `sun_path`. LAST, so nothing sets it back; a replaced pair is said. A guest
+        // gets none: `firecode in` runs on another machine, where this path does not exist.
         if !spec.vm {
             let dir = crate::remote::owner_home(&root, &spec.name);
             let theirs = env.len();
@@ -4997,7 +4988,7 @@ impl SshBackend {
         notes.extend(ssh.slow_steps());
         // The arrangement is over, so the spawn's stop stops applying: every call from here is the
         // session's own - its commands, its jobs, and its teardown - and a teardown refused by a stop
-        // would leave the checkout and the build output on that machine for ever (R519).
+        // would leave the checkout and the build output on that machine for ever.
         ssh = ssh.without_stop();
 
         let processes = if spec.exec {
@@ -5183,7 +5174,7 @@ impl SshBackend {
 
     /// The session's end when there is NOTHING to bring home: a child stopped before its first turn
     /// ran made no commits, so the branch is never fetched back and the guest's tree is not
-    /// collected (R519). What still has to go, goes: its processes on that machine are swept, the
+    /// collected. What still has to go, goes: its processes on that machine are swept, the
     /// VM comes down, and the owner home's build output is freed.
     fn abandon(&self) -> String {
         let mut said: Vec<String> = Vec::new();
@@ -5198,8 +5189,7 @@ impl SshBackend {
                     .sh_step_within("stopping this session's cache server", &step, STOP_BOUND);
         }
         // The clone is taken into a LOCAL first: a guard held in a `match` scrutinee lives to the
-        // end of the match, and the arm below takes the same lock (R519 - this deadlocked the test
-        // that first called it, which is `settle`'s shape written as one expression).
+        // end of the match, and the arm below takes the same lock.
         let already = self.swept.lock().unwrap_or_else(|e| e.into_inner()).clone();
         match already {
             Some(had) => said.extend(Some(had).filter(|s| !s.is_empty())),
@@ -6769,7 +6759,7 @@ impl ExecBackend for SshBackend {
 
     /// This host's memory, read over the session's own link and cached for [`MEMINFO_TTL`]. The cap
     /// a command here runs under is decided from these numbers: the daemon's box is not the machine
-    /// the command runs on, and a host that did not answer is `None` rather than its figures (R155).
+    /// the command runs on, and a host that did not answer is `None` rather than its figures.
     fn machine_memory(&self) -> Machine {
         Machine::There {
             host: self.host.clone(),
@@ -7799,7 +7789,7 @@ impl ProcessHost for RemoteProcesses {
         self.launch(req)
     }
 
-    /// One argv on the machine, over the session's own link (R452): the door a placed
+    /// One argv on the machine, over the session's own link: the door a placed
     /// session's process watches go through on every poll, and the same machine the jobs above
     /// run on. A non-zero exit is the answer, not an error - `ps -p` over a pid that is not
     /// there exits 1 and still prints the rest - so only a link that cannot be reached is an

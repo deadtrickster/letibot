@@ -26,7 +26,7 @@ pub trait HarnessFacts: Send + Sync {
     /// width, the scroll position and which folds are open.
     fn screen(&self) -> Option<(usize, usize, Vec<String>)>;
     /// The doors this session can answer on and the model a bare word for each sends, plus what a
-    /// child runs on when nobody names one (R511). `None` for an implementation that has no
+    /// child runs on when nobody names one. `None` for an implementation that has no
     /// configuration of its own - a fixture - and the section is then not drawn at all.
     fn doors(&self) -> Option<(String, Option<String>)> {
         None
@@ -43,7 +43,7 @@ impl HarnessView {
     }
 }
 
-/// A view with nothing behind it, for the fixed head schema (R602): the schema does not read the
+/// A view with nothing behind it, for the fixed head schema: the schema does not read the
 /// facts, so one empty answer is enough to render the build's one text.
 pub struct NoFacts;
 
@@ -128,7 +128,7 @@ impl Tool for HarnessView {
                     );
                 }
                 let mut out = String::from("this session, as the operator's banner shows it:\n");
-                // R511: the doors go FIRST, because they are the one fact a model told "use X
+                // The doors go FIRST, because they are the one fact a model told "use X
                 // subagents" needs and cannot derive - the disclosures below say where THIS session
                 // answers, which is a different question.
                 if let Some((doors, default)) = doors {
@@ -476,7 +476,7 @@ mod tests {
         assert!(s.payload.contains("did not supply them"), "{}", s.payload);
     }
 
-    /// R511: "use darwin subagents" needs two facts a model cannot derive - which doors this box
+    /// "use darwin subagents" needs two facts a model cannot derive - which doors this box
     /// answers on, and what a child runs on when nobody names one. They come FIRST in the status
     /// view, because the disclosures below say where THIS session answers, a different question.
     #[test]

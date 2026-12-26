@@ -43,8 +43,7 @@ pub const DEFAULT_IDLE_TTL_MS: i64 = super::PACKAGE_IDLE_TTL_MS;
 
 /// The names inside an owner's home on a host that a build regenerates: `target`, the operator's
 /// `target-<package>`, the `stable_paths` build directory (which is `target` too), `build`, `tmp`
-/// and `.cache`. Measured 2026-11-25 on xmg: three stopped sessions' homes held 985G, all of it
-/// these names, and nothing removed them.
+/// and `.cache`. Stopped sessions' homes fill with these and nothing else removes them.
 pub const REGENERABLE: [&str; 4] = ["target", "build", "tmp", ".cache"];
 
 /// Is `name` one of [`REGENERABLE`]? `target-<x>` is the operator's per-package spelling of
@@ -255,8 +254,8 @@ pub const ORPHANS_SCRIPT_MAX: usize = 96 * 1024;
 /// it inside [`ORPHAN_FLOOR_S`], and otherwise its build output - or, for a checkout this box could
 /// prove the branch of, the tree. A checkout it could not stays, and the line says why.
 ///
-/// It stops adding candidates at [`ORPHANS_SCRIPT_MAX`] and answers how many it took: 272
-/// directories are three passes rather than one call too long to make. The rest wait, said.
+/// It stops adding candidates at [`ORPHANS_SCRIPT_MAX`] and answers how many it took, so a long
+/// list takes several passes rather than one command line too long. The rest wait, said.
 pub fn orphans_script(root: &Path, orphans: &[Orphan]) -> (String, usize) {
     let mut s = format!(
         "root={root}\n\
@@ -769,15 +768,11 @@ pub fn reap_script(root: &Path, home: &str, owner: &RemoteOwner, now: i64) -> St
 /// One host's own pass. `Err` is a host this box could not ask: the caller marks its holdings
 /// `lost` and removes nothing local for it.
 ///
-/// `known` is what this store already records on that host: a recorded dir is its owner's business,
-/// and the orphan half never touches one. `owners` is the store's owner rows, or `None` on a pass
-/// that is one owner's - a checkout's branch can only be proved home against a row, so a one-owner
-/// pass names none and sweeps nothing of nobody's.
+/// `known` is what this store records on that host; the orphan half never touches it. `owners` is
+/// the store's owner rows, or `None` on a one-owner pass, which sweeps nothing of nobody's.
 ///
-/// `held` names the owners whose session is running on this box right now. Theirs is taken by
-/// nothing on that host, however stale its lease stamp reads: the stamp is refreshed by a run of
-/// jobs, so a session that works and waits between its jobs looks, to this pass, like an abandoned
-/// checkout.
+/// `held` names owners whose session is running on this box now: nothing of theirs is taken,
+/// however stale the lease reads, since a session waiting between jobs looks abandoned.
 pub fn host_pass(
     host: &str,
     root: &Path,

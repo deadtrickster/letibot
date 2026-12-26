@@ -1080,7 +1080,7 @@ impl Tool for SlowSibling {
     }
 }
 
-/// R617: the threshold counts from the PROPOSAL, so a call a sibling held past it opens in the
+/// The threshold counts from the PROPOSAL, so a call a sibling held past it opens in the
 /// background when it finally starts, instead of holding the turn again for another minute.
 #[test]
 fn a_call_held_past_the_threshold_by_a_sibling_opens_in_the_background() {

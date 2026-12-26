@@ -1,15 +1,7 @@
-//! R445: a path the session's own command created is owned for the session's lifetime.
-//!
-//! The four live cases (2026-12-08): `git worktree remove --force /build/main-wt-r443` refused
-//! three times with *nothing in the trail asks for this*, although the worktree was one the session
-//! had just added; a build log the session's own command redirected into `/tmp`, and its `rm -f`
-//! of it afterwards, on the always-ask list; `git -C <its own worktree> branch --show-current`
-//! asked at automode; an inline read-only `/proc` loop refused as unresolved.
-//!
-//! The contract these pin: a path this session's own command created - a worktree it added, a file
-//! it wrote, a directory it made - is owned for the session's lifetime, so writing and removing
-//! inside it is admitted at automode; a path the session did NOT create still asks; and a PURE read
-//! - even a read of the record's own path - is judged by the ladder, not by the record.
+//! A path the session's own command created - a worktree it added, a file it wrote, a directory it
+//! made - is owned for the session's lifetime, so writing and removing inside it is admitted at
+//! automode. A path the session did NOT create still asks, and a PURE read - even of the record's
+//! own path - is judged by the ladder, not by the record.
 
 use super::*;
 

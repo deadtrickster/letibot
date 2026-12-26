@@ -699,8 +699,7 @@ fn a_dead_daemons_job_is_ended_by_a_pass_that_asks_no_daemon() {
 // there by nothing.
 #[cfg(target_os = "linux")]
 /// A top-level package whose VM is up and whose daemon is gone: one pass brings the VM down with
-/// firecode's own ladder and closes the owner. This is R193 seen from the reaper instead of from
-/// `Drop` - the pass never talks to the daemon that booted it.
+/// firecode's own ladder and closes the owner, without talking to the daemon that booted it.
 #[test]
 fn a_vm_outliving_its_daemon_is_brought_down_and_seen_gone() {
     let b = Box_::new("vm");
@@ -767,7 +766,7 @@ fn a_vm_outliving_its_daemon_is_brought_down_and_seen_gone() {
     );
 }
 
-// ---------------------------------------------------------------- R241: whose store, whose daemon
+// ---------------------------------------------------------------- whose store, whose daemon
 
 /// A reaper whose own project file has nothing for the owner still finds the owner's running job
 /// in the file of the daemon that ran it, and leaves the owner live.

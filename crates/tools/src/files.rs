@@ -2,7 +2,7 @@
 //! An `edit` may only replace lines a tool displayed, never their neighbours. One fingerprint per
 //! shown line, not an mtime (a `touch` moves it) and not a whole-file digest.
 //!
-//! The fact belongs to the SESSION and not to the process (R529): a session resumed after a daemon
+//! The fact belongs to the SESSION and not to the process: a session resumed after a daemon
 //! restart, a child restored by `task_resume`, a folded conversation - each still holds what it was
 //! shown, so the ledger is written to a journal in the session's own log directory and read back
 //! when the session opens. A fold needs nothing of its own: it replaces the conversation, and the
@@ -117,7 +117,7 @@ impl Seen {
 
     /// Classify EVERY line of `first..=last`, not just the first uncovered one: shown and
     /// unchanged, shown by a `read` and changed, or shown only by a search hit and changed
-    /// (R493). A refusal is per line: "changed since this session was shown them" is only
+    ///. A refusal is per line: "changed since this session was shown them" is only
     /// ever true of a line that was shown, and "not been shown" only of one no tool showed.
     pub fn classify_span(
         &self,
@@ -300,9 +300,8 @@ impl Seen {
     }
 
     /// The runs of this file the session has READ, as a model reads them: "lines 1-50, 120-140".
-    /// A line whose last display was a search hit is not counted: the refusal names those under
-    /// their own sentence, and a summary counting them would say "has been shown lines 1-3"
-    /// right after "lines 2-3 were last shown by a search hit" (R493, mac1 #4427).
+    /// A line last displayed by a search hit is not counted: the refusal names those under their
+    /// own sentence.
     pub fn describe(&self) -> String {
         let mut runs: Vec<String> = Vec::new();
         let mut run: Option<(usize, usize)> = None;
@@ -353,7 +352,7 @@ pub enum Cover {
     Stale,
 }
 
-/// Where each line of one refused range stands (R493), so a refusal can name each line's
+/// Where each line of one refused range stands, so a refusal can name each line's
 /// own truth instead of the first uncovered line's.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SpanClass {
@@ -387,10 +386,10 @@ impl SpanClass {
 pub struct FileLedger {
     seen: Mutex<BTreeMap<String, Seen>>,
     /// Where a relative path starts, in the backend's own spelling, and what a leading `~` expands
-    /// to. `None` keys every path exactly as it was written (R512).
+    /// to. `None` keys every path exactly as it was written.
     root: Option<String>,
     home: Option<String>,
-    /// Where the ledger is kept BETWEEN processes (R529), and whether anything has moved since it
+    /// Where the ledger is kept BETWEEN processes, and whether anything has moved since it
     /// was last written there. `None` is a ledger that lives as long as its runtime, which is a
     /// fixture's.
     journal: Option<std::path::PathBuf>,
@@ -477,7 +476,7 @@ impl FileLedger {
         Self::default()
     }
 
-    /// A ledger whose keys are resolved paths (R512): a `grep` answers under the workspace-relative
+    /// A ledger whose keys are resolved paths: a `grep` answers under the workspace-relative
     /// spelling and a model that writes absolute paths (kimi among them) edits the same file as
     /// `/…/x`, so without one resolution a hit never licenses the edit it was for. `root` is the
     /// session's `workspace_path()` - the cwd, not the root, on a whole-host seat - and `home` what
@@ -497,7 +496,7 @@ impl FileLedger {
         }
     }
 
-    /// Keep this ledger in `path` across processes (R529): the file is read here, once, and written
+    /// Keep this ledger in `path` across processes: the file is read here, once, and written
     /// by [`FileLedger::flush`] at the end of every call that showed or changed a line. A session
     /// resumed after a restart, a child restored, or a daemon reopened then holds what it was shown
     /// rather than nothing.
@@ -801,7 +800,7 @@ pub fn normalise(path: &str) -> String {
 mod tests {
     use super::*;
 
-    /// The one key every ledger entry is filed under (R512): a relative path is resolved against
+    /// The one key every ledger entry is filed under: a relative path is resolved against
     /// the workspace root, an absolute one keeps its own meaning, a `~` expands to the home the
     /// backend expands it to, and `..`/`.`/empty segments are applied - so the spellings a model
     /// and a tool give one file are one key.
@@ -822,7 +821,7 @@ mod tests {
         );
         assert_ne!(l.key("src/lib.rs"), l.key("src/lib.rs2"));
 
-        // A whole-host seat (R489) hands over the workspace - the cwd - and never the root, so a
+        // A whole-host seat hands over the workspace - the cwd - and never the root, so a
         // relative path starts where the backend starts it.
         let host = FileLedger::under(Some("/w/project".to_string()), None);
         assert_eq!(host.key("a.rs"), host.key("/w/project/a.rs"));
@@ -870,7 +869,7 @@ mod tests {
         }
     }
 
-    /// The fact outlives the process (R529): a ledger written to its journal answers the same
+    /// The fact outlives the process: a ledger written to its journal answers the same
     /// question when another ledger - the one a resumed session opens - reads it back.
     #[test]
     fn a_journal_hands_the_shown_lines_to_the_next_process() {
@@ -1099,8 +1098,7 @@ mod tests {
         assert_eq!(s.describe(), "lines 1-2, 5");
     }
 
-    /// A line long enough down a file that a hit on it reads like the one in the report (R512,
-    /// mac1 #4518: lines 254 and 267 of a probe report).
+    /// A path long enough that a hit far down the file reads like a real probe report's.
     const PROBE: &str = "reports-finals/class-probe-unit04-v3.json";
 
     fn probe_file() -> String {
@@ -1183,7 +1181,7 @@ mod tests {
         }
     }
 
-    /// A whole-host seat (R489): the backend is rooted at `/` and the workspace is the cwd, so an
+    /// A whole-host seat: the backend is rooted at `/` and the workspace is the cwd, so an
     /// absolute path and a relative one are the same file only if the key is resolved against the
     /// cwd - which is where the backend itself starts a relative path.
     #[test]

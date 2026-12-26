@@ -173,7 +173,7 @@ fn a_late_grant_cannot_reach_a_call_the_rules_refuse() {
     );
 }
 
-/// What a timed-out card leaves the model with (R408): the approval timed out, nothing ran, and
+/// What a timed-out card leaves the model with: the approval timed out, nothing ran, and
 /// the call to make again if it is still needed. The one refusal a retry IS the answer to, so the
 /// standing advice to wait and ask for a grant by name is not on it.
 #[test]

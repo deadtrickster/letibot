@@ -30,10 +30,9 @@ fn no_process_host(ctx: &InvokeCtx<'_>) -> Invocation {
     )
 }
 
-/// A `pid` or `process` watch resolves against the machine the session's tools run on (R452):
-/// this box's `/proc` on the local fast path, and the placed machine's through its backend on a
-/// placement. The refusal R447 owed for a host the backend cannot reach - naming the host, and
-/// "Nothing was declared" - is what an `Err` from [`placed`] still turns into, per arm.
+/// A `pid` or `process` watch resolves against the machine the session's tools run on: local
+/// `/proc`, or the placed machine through its backend. An `Err` from [`placed`] becomes this
+/// refusal, naming the host and saying nothing was declared.
 fn unreachable(host: &str, why: String, kind: &str) -> Invocation {
     Invocation::failed(
         format!("monitor could not read the process table of {host}"),
@@ -219,7 +218,7 @@ impl Tool for Monitor {
         let mut job_handle = None;
         // What a plugin condition said its own cap is, when the watch is one.
         let mut plugin_cap: Option<Duration> = None;
-        // R511: every problem the call has, refused together. One refusal per try made a model
+        // Every problem the call has, refused together. One refusal per try made a model
         // pay a turn to learn the ttl was over the cap after it had already fixed its command.
         let mut problems: Vec<(String, String)> = Vec::new();
         // Whether this call armed an `until: true` command watch, which is the only thing
@@ -242,11 +241,8 @@ impl Tool for Monitor {
             Watch::Scope(sid)
         } else if let Some(p) = args.get("path").and_then(|v| v.as_str()) {
             // Checked lexically rather than by stat: a path monitor exists for a path that
-            // does not exist yet, so stat-based containment would refuse exactly that case.
-            // R489: a relative path resolves against the session's WORKING DIRECTORY, not
-            // the backend's root. An unconfined session's root is `/` - what it may reach -
-            // and its workspace is the cwd, where it works; joined onto the root a watch is
-            // over `/rel/file`, which nothing ever writes, so it never fires (mac1 #4421).
+            // does not exist yet. A relative path resolves against the session's WORKING
+            // DIRECTORY, not the backend's root (`/` on an unconfined session).
             let root = ctx
                 .backend
                 .workspace_path()
@@ -284,7 +280,7 @@ impl Tool for Monitor {
             )))
         } else if let Some(pid) = args.get("pid").and_then(|v| v.as_u64()) {
             let pid = u32::try_from(pid).unwrap_or(u32::MAX);
-            // R452: the watch is over a process of the machine the session's tools run on.
+            // The watch is over a process of the machine the session's tools run on.
             // On a placement the pid is resolved through that machine's backend and polled
             // through its process host; the local fast path is unchanged. The daemon's
             // self-and-ancestors check is the local path's: the process that evaluates your
@@ -347,7 +343,7 @@ impl Tool for Monitor {
                     "give a string. Nothing was declared.",
                 );
             }
-            // R452, as the pid arm: on a placement the pattern is matched against the placed
+            // As the pid arm: on a placement the pattern is matched against the placed
             // machine's table, through its backend, and the watch polls that machine. The
             // daemon's protected set is not consulted there - it names processes of the
             // daemon's box, and a remote match against it would be a claim about the wrong
@@ -456,7 +452,7 @@ impl Tool for Monitor {
                     "give a command. Nothing was declared.",
                 );
             }
-            // R511: `until: true` re-runs the line until it exits 0 - the shape a condition that
+            // `until: true` re-runs the line until it exits 0 - the shape a condition that
             // is not true YET needs (`ssh host 'test -f X'`), which the one-shot shape refuses
             // because its exit has already happened. `every_s` is how often, and it means nothing
             // without `until`.
@@ -495,7 +491,7 @@ impl Tool for Monitor {
                 }
             }
             until_arm = until;
-            // R458: the line runs through a shell, the way a `bash` call's line does, so a
+            // The line runs through a shell, the way a `bash` call's line does, so a
             // loop, a pipe or a quote is a line and not an argv whose first word is a
             // program name - `while ssh …; do …; done` was split on whitespace and `while`
             // was exec'd, which is ENOENT. The gate already reads this arg as shell text
@@ -509,7 +505,7 @@ impl Tool for Monitor {
                 true => CommandCondition::until_zero_in(argv, host.command_env(), every),
                 false => CommandCondition::any_in(argv, host.command_env()),
             };
-            // R458: the declaring call probes the child for two seconds. A line that is already
+            // The declaring call probes the child for two seconds. A line that is already
             // dead - could not start, a shell's 126/127, or (one-shot) any non-zero exit - fails
             // HERE, with its exit code and the tail of its stderr, instead of being accepted and
             // dying between turns as a broken watch nobody hears from. At a restart that failing
@@ -595,7 +591,7 @@ impl Tool for Monitor {
             }
         };
 
-        // R511: `until` and `every_s` pace a `command` line and nothing else - a path, a port
+        // `until` and `every_s` pace a `command` line and nothing else - a path, a port
         // or a job watch is already polled. Refused here rather than ignored, so a call that
         // meant to re-run something learns it armed a one-shot.
         if !until_arm {
@@ -682,9 +678,8 @@ impl Tool for Monitor {
                 DEFAULT_TTL
             }
         };
-        // R511: one refusal carrying every problem, not one per try. A call whose command is
-        // already over AND whose ttl is past the cap used to name the command alone, and the
-        // second refusal cost a whole turn to find.
+        // One refusal carrying every problem, not one per try, so no turn is spent finding the
+        // second.
         if !problems.is_empty() {
             return not_declared(problems);
         }
@@ -741,9 +736,8 @@ fn taken(inv: Invocation) -> (String, String) {
     }
 }
 
-/// R511: the refusal that reports EVERY problem the call had, not the first one reached. Three
-/// turns used to buy three refusals — the command, then `until` on a watch that is not one, then
-/// the ttl — and a model that fixes one at a time never learns the others exist.
+/// The refusal that reports EVERY problem the call had, not the first one reached: a model that
+/// fixes one at a time never learns the others exist.
 fn not_declared(problems: Vec<(String, String)>) -> Invocation {
     if let [(why, detail)] = problems.as_slice() {
         // The old shape exactly, because the first line is what a restart's notice quotes.
@@ -761,7 +755,7 @@ fn not_declared(problems: Vec<(String, String)>) -> Invocation {
 }
 
 /// The caller's own line as the `until` loop that waits for it, for a refusal that has just said
-/// a `command` watch runs the line once (R511). A line carrying a `;` or a newline would close
+/// a `command` watch runs the line once. A line carrying a `;` or a newline would close
 /// `until`'s list early, so it is quoted into a shell of its own.
 fn until_loop(cmd: &str) -> String {
     let cmd = cmd.trim();
@@ -1012,10 +1006,9 @@ mod tests {
             "grep",
             "regex",
             "predicate",
-            // `until` is no longer banned: R511 gave `command` watches `until: true` - a
-            // BOOLEAN that re-runs the caller's own line until it exits 0, which matches
-            // nothing. The ban below is on arguments that match, so what it protects is
-            // checked directly: every one of them is a string the tool would have to match.
+            // `until: true` on a `command` watch is a BOOLEAN that re-runs the line until it
+            // exits 0 and matches nothing. The ban is on arguments that match, so each one here
+            // is a string the tool would have to match.
             "shell",
             // `process` is not banned: the in-process finder drops this daemon, its ancestors
             // and its protected pids, and the monitor holds (pid, start time) handles, so no
@@ -1177,18 +1170,18 @@ mod tests {
         );
     }
 
-    /// The VM-placement shape (R447): a process host WITH a monitor mechanism - the pid and
+    /// The VM-placement shape: a process host WITH a monitor mechanism - the pid and
     /// `process` arms are reachable - whose backend answers `host_label` with another machine.
     /// `FirecodeBackend` is exactly this: a local `HostProcesses` and a label saying otherwise.
     struct PlacedProcesses {
         monitors: std::sync::Arc<Monitors>,
-        /// The machine this host's `probe` answers from (R452). `None` is a machine that
-        /// cannot be reached - what the R447 refusal tests hand it.
+        /// The machine this host's `probe` answers from. `None` is a machine that
+        /// cannot be reached.
         machine: Option<std::sync::Arc<crate::testing::PlacedMachine>>,
-        /// What the process host itself calls its workspace (R489). A whole-host session's
+        /// What the process host itself calls its workspace. A whole-host session's
         /// is `/`, which is NOT where the session works - the cwd is, via `workspace_path`.
         workspace: Option<std::path::PathBuf>,
-        /// The owner scope a declared watch gets (R452): a directory that exists, so the
+        /// The owner scope a declared watch gets: a directory that exists, so the
         /// poller's owner check does not end the watch before the test reads it back.
         scope: ScopeId,
     }
@@ -1347,7 +1340,7 @@ mod tests {
         }
     }
 
-    /// R447: the `pid` and `process` arms resolve against THIS daemon's process table, so a
+    /// The `pid` and `process` arms resolve against THIS daemon's process table, so a
     /// placed session's monitor must refuse by the placed host's name - not arm a watcher over
     /// a pid of the daemon's box while the session works elsewhere.
     #[test]
@@ -1409,7 +1402,7 @@ mod tests {
         }
     }
 
-    /// R452: on a placed session the `pid` arm resolves the pid through the machine's table
+    /// On a placed session the `pid` arm resolves the pid through the machine's table
     /// and declares a watch that polls the machine: the payload names the watched pid and the
     /// host, and the watch is live in the monitors for `job_list` to show.
     #[test]
@@ -1472,7 +1465,7 @@ mod tests {
         );
     }
 
-    /// R452: on a placed session the `process` arm matches the machine's table through its
+    /// On a placed session the `process` arm matches the machine's table through its
     /// backend and declares a watch that polls the machine - and a pattern that matches a live
     /// process of THIS box matches nothing there, because the machine's table is what is read.
     #[test]
@@ -1575,7 +1568,7 @@ mod tests {
         );
     }
 
-    /// R452: the placed condition fires when the machine loses the process - a pid answered by
+    /// The placed condition fires when the machine loses the process - a pid answered by
     /// a much younger process is reuse and counts as gone - and when the machine cannot be
     /// reached it keeps watching, because "all gone" on a host that did not answer is a lie.
     #[test]
@@ -1645,10 +1638,9 @@ mod tests {
         );
     }
 
-    /// R458: a fixture that DECLARES - a host whose owner resolves - for the `command`
-    /// arm's end-to-end tests below. R452's `scope` field is that owner: a directory that
-    /// exists, so the poller's owner check does not end the watch before the test reads it
-    /// back.
+    /// A fixture that DECLARES - a host whose owner resolves - for the `command` arm's
+    /// end-to-end tests. `scope` is a directory that exists, so the poller's owner check does not
+    /// end the watch before the test reads it back.
     fn declaring_runtime() -> (crate::runtime::ToolRuntime, std::sync::Arc<Monitors>) {
         struct Admit;
         impl crate::runtime::Gate for Admit {
@@ -1690,7 +1682,7 @@ mod tests {
         .payload
     }
 
-    /// R458: a `command` monitor is a shell line, the way a `bash` call's is. `while true;
+    /// A `command` monitor is a shell line, the way a `bash` call's is. `while true;
     /// do …; done` - the reported shape - runs and keeps running, instead of being split
     /// on whitespace so that `while` is a program name and dies ENOENT between turns.
     #[test]
@@ -1746,7 +1738,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// R458: a command that is already dead fails the DECLARE - with its exit code and
+    /// A command that is already dead fails the DECLARE - with its exit code and
     /// the tail of its stderr - instead of being accepted and dying between turns as a
     /// broken watch nobody hears from. This is also what makes a restart's notice say
     /// "NOT re-armed" for a dead monitor: the re-declare fails the same way.
@@ -1787,7 +1779,7 @@ mod tests {
         }
     }
 
-    /// R489: the unconfined (whole-host) shape - a backend rooted at `/`, the whole host,
+    /// The unconfined (whole-host) shape - a backend rooted at `/`, the whole host,
     /// and a cwd that is the session's workspace. The two differ, and that is the point:
     /// the root answers what a session may REACH, the cwd where it WORKS.
     struct WholeHostBackend {
@@ -1838,11 +1830,9 @@ mod tests {
         }
     }
 
-    /// R489 (mac1 #4421): on an unconfined session the backend is rooted at `/` and the
-    /// session works in its cwd. A relative `path` watch must resolve against the cwd:
-    /// joined onto the root it watches `/rel/file`, which nothing ever writes, so the
-    /// watch never fires. Red without the fix: the declared watch is over the host's
-    /// root and the write to the session's cwd fires nothing.
+    /// On an unconfined session the backend is rooted at `/` and the session works in its cwd.
+    /// A relative `path` watch resolves against the cwd; joined onto the root it would watch a
+    /// file nothing writes.
     #[test]
     fn a_relative_path_watch_resolves_against_the_cwd_not_the_hosts_root() {
         let dir = std::env::temp_dir().join(format!("r489-{}", std::process::id()));

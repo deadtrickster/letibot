@@ -224,16 +224,10 @@ fn a_job_waiting_on_a_live_ssh_child_is_not_dead() {
         root: root.clone(),
         ended: Mutex::new(Vec::new()),
     });
-    // A process whose command line NAMES `ssh`, so the rule is tested rather than a string: `/bin/sh`
-    // carrying argv[0] `ssh` (`CommandExt::arg0`) and sleeping for a minute. NOT a symlink to a
-    // coreutils binary: on a box whose `/bin/sleep` is uutils (a multicall binary), a link named
-    // `ssh` is refused - "Security violation: Requested utility `ssh` does not match executable
-    // name" - and exits 1 at once. MEASURED on lab2x1 (2026-11-30, the diagnostics this test now
-    // prints): `remote now None, members [pid], child Ok(Some(256)), read None`. The rule was never
-    // at fault; the stand-in was dead before the scan. `sh` does not care what it is called, and its
-    // `sleep` child keeps it alive for as long as the test needs. Two commands, not one: a shell
-    // given `-c` and a single simple command execs it (dash and newer bash do), and the process
-    // would then be `sleep`, named `sleep`. The `:` after it makes the shell fork and wait.
+    // A process whose command line NAMES `ssh`: `/bin/sh` with argv[0] `ssh`. Not a symlink to a
+    // multicall binary - uutils refuses a link named `ssh` and exits at once. Two commands, not
+    // one: a shell given `-c` and one simple command execs it, and the process would be `sleep`.
+    // The `:` after it makes the shell fork and wait.
     use std::os::unix::process::CommandExt as _;
     let mut child = std::process::Command::new("/bin/sh")
         .arg("-c")
@@ -1635,9 +1629,8 @@ fn a_bash_env_planted_in_the_parent_never_reaches_the_child() {
     std::fs::remove_dir_all(&root).ok();
 }
 
-/// R547: an unconfined session's command is handed the user-bus pair the way every
-/// standing pair is — and the live proof the arangodb1 report (#4611) asked for: from
-/// inside such a command, `systemd-run --user --scope true` opens its scope and runs.
+/// An unconfined session's command is handed the user-bus pair the way every standing pair is,
+/// and from inside it `systemd-run --user --scope true` opens its scope and runs.
 #[test]
 fn an_unconfined_command_carries_the_user_bus_and_can_open_a_scope() {
     let Some(_) = letibot_tokencore::apparatus::present(
@@ -2311,17 +2304,13 @@ fn a_job_kill_reaches_a_process_a_restarted_daemon_never_saw() {
     let _ = std::fs::remove_dir_all(&parent);
 }
 
-/// The operator's leak (mac1 #4380): a bash job ran `caffeinate -ims &`, the job settled, and the
-/// `caffeinate` lived on under launchd — untracked, in the job's own process group, keeping the
-/// display awake. On the tree macOS runs on, a process a job backgrounded dies with the job.
+/// A bash job ran `caffeinate -ims &` and settled; the backgrounded process must die with the job,
+/// not live on under launchd in the job's process group.
 ///
-/// **This is the Mac's path, measured on Linux.** `ProcessGroups` is what [`super::super::scope::host_tree`]
-/// answers on a macOS host, and it is "compiled for every unix" precisely so that the half with no
-/// kernel controller can be tested on the box that has one (see its own doc). Everything here goes
-/// through the code the Mac runs and nothing through a cgroup: `process_group(0)` at the spawn, the
-/// group ids written into `cgroup.procs` by the join script, `members_of_groups` as the membership,
-/// `ask_to_stop`'s SIGTERM, and `killpg` as the kill. macOS itself cannot be run from this seat —
-/// R480 says so in its report rather than implying it was measured there.
+/// This is the Mac's path run on Linux: `ProcessGroups` is what
+/// [`super::super::scope::host_tree`] answers on macOS, compiled for every unix so it can be
+/// tested here. Spawn group, join, `members_of_groups`, SIGTERM and `killpg` are the Mac's code;
+/// no cgroup is involved. Not a measurement on macOS itself.
 #[cfg(unix)]
 #[test]
 fn a_process_a_job_backgrounded_dies_with_the_job_where_no_cgroup_exists() {
@@ -2385,9 +2374,8 @@ fn a_process_a_job_backgrounded_dies_with_the_job_where_no_cgroup_exists() {
     // left of the job once the leader is gone. The backgrounded child inherited that group and never
     // left it: that is the whole of the leak.
     let gid = view.pid;
-    // RED without R480: the `sleep` lived out its 300 s, untracked, exactly as the operator's
-    // `caffeinate` did — the scope went to `kept_scopes` for a look that only ever RELEASED it, and
-    // nothing on either host kills a group at a job's end.
+    // Nothing on either host kills a group at a job's end unless the settle does, so the `sleep`
+    // would otherwise live out its 300 s untracked.
     let gone = wait_within(LEFTOVER_GRACE * 5, || {
         super::super::procs::members_of_groups(&[gid]).is_empty()
     });
@@ -2427,10 +2415,8 @@ fn a_process_a_job_backgrounded_dies_with_the_job_where_no_cgroup_exists() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The other half of the leak: closing the session reaps every group it owns. It owns more than the
-/// jobs still running, and the guard that spares a job handed to the next restart used to spare it
-/// by ending NOTHING — so with one detached background job alive (the common shape: a build left
-/// running with `wake: later`), a group any other job had left behind outlived the session.
+/// Closing the session reaps every group it owns, even with one detached background job spared
+/// for the next restart: a group any other job left behind must not outlive the session.
 ///
 /// Also on the macOS tree, for the same reason as the test above.
 #[cfg(unix)]
@@ -2475,8 +2461,8 @@ fn a_session_close_reaps_every_group_it_owns_and_spares_only_the_detached_job() 
         "the group this test is about was not alive to begin with"
     );
 
-    // The close. RED without R480: with a job detached, `Drop` ended no scope at all, so this group
-    // outlived the session, untracked and unreapable by anything after it.
+    // The close: with a job detached, `Drop` must still end this group, or it outlives the
+    // session, untracked.
     drop(h);
     assert!(
         wait_within(Duration::from_secs(5), || {
@@ -2680,9 +2666,8 @@ fn the_owner_is_throttled_at_the_cgroup_its_commands_join() {
 }
 
 /// A job keeps no core dump, and neither does anything it starts: a run the harness ends for size
-/// (SIGXFSZ) is an expected ending, and its dump is what filled the operator's desktop and then
-/// the user manager's unit table (R191, G5). The rlimit is inherited, so the shell under the
-/// wrapper - where a test's own program runs - reports it.
+/// (SIGXFSZ) is an expected ending. The rlimit is inherited, so the shell under the wrapper -
+/// where a test's own program runs - reports it.
 #[test]
 fn a_job_and_everything_under_it_keep_no_core_dump() {
     let root = std::env::temp_dir().join(format!("letibot-no-core-{}", std::process::id()));
@@ -2722,7 +2707,7 @@ fn a_job_and_everything_under_it_keep_no_core_dump() {
 /// under it keeps it. The score is INHERITED, so a box whose launcher, tmux server or PID 1 sits at
 /// `-1000` hands `-1000` to every job under it — and a job at `-1000` cannot be killed at its memory
 /// cap: the memcg OOM killer finds no process it is allowed to kill, reclaims to the wall and
-/// retries, and the kernel log it writes on each pass is what filled the root disk (R433).
+/// retries, and the kernel log it writes on each pass is what filled the root disk.
 ///
 /// What this test can honestly compare is its own score beside the job's, since it IS the job's
 /// parent: the work must be strictly more killable than the process that started it. Where a box

@@ -1,5 +1,5 @@
-//! Sessions put out of sight once their work is over (plan 1.6, R276). Archive only hides. One
-//! rule set serves the daemon's sweep (facts newer than the daemon) and the backfill
+//! Sessions put out of sight once their work is over. Archive only hides. One rule set serves
+//! the daemon's sweep (facts newer than the daemon) and the backfill
 //! (`letibot gc --archive-settled`, every fact, listed before it acts).
 
 use std::collections::{HashMap, HashSet};

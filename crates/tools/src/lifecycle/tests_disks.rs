@@ -1242,9 +1242,8 @@ fn an_unreachable_host_is_lost_and_the_next_pass_succeeds() {
     assert_ne!(back.state, HoldingState::Lost);
 }
 
-/// A session's `/tmp` and its spill directory are under its owner root, on disk - never the runtime
-/// directory, which is RAM. On 2026-11-13 a fuzz job's temp dirs there filled a 19 GiB tmpfs and
-/// broke every other session's gate.
+/// A session's `/tmp` and its spill directory are under its owner root, on disk - never the
+/// runtime directory, which is RAM.
 #[test]
 fn a_sessions_tmp_is_not_under_the_runtime_directory() {
     let f = Fixture::new("tmpdir");
@@ -1380,8 +1379,8 @@ fn copy_out_fixture(f: &Fixture, id: &str, run: &str, state: &str) -> (PathBuf, 
     )
 }
 
-/// **The incident of 2026-11-13**: a sweep one second after close retired the run and removed the
-/// copy while firecode was still copying it out. A `pending` copy-out keeps all of it.
+/// A sweep one second after close must not retire the run and remove the copy while firecode is
+/// still copying it out: a `pending` copy-out keeps all of it.
 #[test]
 fn a_pending_copy_out_keeps_the_run_and_the_copy() {
     let f = Fixture::new("copyout-pending");
@@ -1796,11 +1795,8 @@ fn a_settled_owners_remote_build_output_is_freed_and_its_stamp_kept() {
     );
 }
 
-/// **Done when** a removal aimed at a path the host does not have is not written up as a free: the
-/// row that named it stays, the journal says the host has nothing there, and the dir that really
-/// was there still frees. `remove_script` used to answer `GONE <i> 0` for a path it never found,
-/// the caller read that as removed and dropped the row - leaving the real directory, which sits at
-/// another root, with no row and no owner to explain it.
+/// A removal aimed at a path the host does not have is not written up as a free: the row stays,
+/// the journal says the host has nothing there, and the dir that really was there still frees.
 #[test]
 fn a_removal_of_a_path_that_was_never_there_is_not_recorded_as_a_free() {
     let f = Fixture::new("remote-absent");
@@ -2552,7 +2548,7 @@ fn the_plan_names_a_settled_owners_remote_build_output_as_planned() {
 }
 
 /// The gate build caches a box's roots hold are in the plan a person and a bridge agent read: a
-/// gate leaves no owner row, so without this the 223 GB of 2026-11-24 is in nobody's list.
+/// gate leaves no owner row, so without this they are in nobody's list.
 #[test]
 fn the_plan_lists_the_gate_build_caches_with_their_size_and_age() {
     let f = Fixture::new("gatecaches");

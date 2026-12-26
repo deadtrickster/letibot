@@ -145,12 +145,10 @@ unsafe extern "C" {
 }
 
 /// What this process holds in memory, in bytes - `ri_phys_footprint`, the number macOS accounts a
-/// job by and the number its own memory pressure works from.
+/// job by and its memory pressure works from (`top`'s MEM).
 ///
-/// NOT `task`'s `pti_resident_size`: compressed and swapped pages leave the resident set, so a
-/// runaway that has filled the compressor and the swap file reads small there and keeps growing.
-/// The R448 job on mac1-4 grew for 1h44m to the point macOS killed the session; a resident-set
-/// reading of it never reached its cap. `proc_pid_rusage` is one call and is what `top` shows as MEM.
+/// NOT `pti_resident_size`: compressed and swapped pages leave the resident set, so a runaway that
+/// has filled the compressor reads small there and keeps growing.
 ///
 /// `None` when it cannot be read - the process is gone, or it is not ours to ask about.
 pub fn phys_footprint(pid: u32) -> Option<u64> {

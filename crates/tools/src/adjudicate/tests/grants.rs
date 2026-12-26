@@ -323,11 +323,9 @@ fn a_session_grant_over_a_read_does_not_cover_its_write_flag() {
     );
 }
 
-/// The unconfined host, which is where this would otherwise have gone no further. A script INSIDE
-/// the checkout on a host with no boundary used to be refused outright - "a grant cannot stand in
-/// for the file that will exist by the next run" - and that sentence is what the digest answers, so
-/// the session rung comes back for a pinned script. The DURABLE rule does not come back: it
-/// outlives the session and nothing re-reads the bytes when it fires.
+/// The unconfined host: a script INSIDE the checkout gets the session rung back once its bytes are
+/// pinned. The DURABLE rule does not: it outlives the session and nothing re-reads the bytes when
+/// it fires.
 #[test]
 fn a_pinned_script_comes_back_on_an_unconfined_host_and_a_durable_rule_does_not() {
     let mut g = AdjudicatedGate::new(Box::new(AskAdjudicator::new(
@@ -362,8 +360,7 @@ fn a_pinned_script_comes_back_on_an_unconfined_host_and_a_durable_rule_does_not(
         "a durable rule came back for an unconfined script run: {offered:?}"
     );
 
-    // And the shape R416 was filed for has no pin at all - `-m` is not a script file - so it keeps
-    // the refusal it has always had, with the sentence that says why.
+    // `-m` is not a script file, so there is no pin and the refusal stands, with its reason.
     let venv = json!({
         "command": "/build/tmp/venv/bin/python -m pytest /build/tmp/venv/tests/test_cache.py"
     });
@@ -382,11 +379,9 @@ fn a_pinned_script_comes_back_on_an_unconfined_host_and_a_durable_rule_does_not(
     );
 }
 
-/// R436 item 2, end to end. `bash deploy.sh` is not a shape the gate may settle from cache (a
-/// script carries `ExecuteCode`, and `shape_may_stand_in` refuses that), so the session grant is
-/// the only thing that can admit the second call - and the grant is pinned to the file's bytes.
-/// The three cases are the operator's: the same script runs again unasked, an edited one asks, and
-/// another path asks.
+/// `bash deploy.sh` may not be settled from cache (a script carries `ExecuteCode`), so only the
+/// session grant admits the second call, pinned to the file's bytes: the same script runs again
+/// unasked, an edited one asks, another path asks.
 #[test]
 fn a_session_grant_over_a_script_is_pinned_to_its_bytes() {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -465,11 +460,8 @@ fn a_session_grant_over_a_script_is_pinned_to_its_bytes() {
     );
 }
 
-/// R436's tail, end to end. The first half unwrapped the single named stage, but the offer and the
-/// lookup of the session rung both keyed the grant on [`crate::intent::Baseline::programs`], which
-/// still held the wrapper word - so `timeout 900 cargo test -p x` was refused for the session rung
-/// (`runs_its_arguments` rejects `timeout`) and a session asked about the same bounded build every
-/// time. The offer, the grant and the next call all go through the unwrapped keys now.
+/// The offer, the grant and the next call all key on the unwrapped program, so
+/// `timeout 900 cargo test -p x` is granted on `cargo` and not refused for the wrapper word.
 #[test]
 fn a_session_grant_is_offered_over_a_bounded_call_and_covers_its_next_run() {
     // The ticket's own line: a bounded build is offered the session rung, and the rung names the
@@ -494,10 +486,9 @@ fn a_session_grant_is_offered_over_a_bounded_call_and_covers_its_next_run() {
         session.label
     );
 
-    // And the flow the ticket describes: asked about a bounded call, the operator says yes, and the
-    // next identical call comes back unasked. No boundary here, and `cargo fmt` rather than `cargo
-    // test`, because on a host with no boundary a runner offers no standing rung at all - the ask
-    // this test is about is the one a wrapper used to cause on every call of a build.
+    // Asked about a bounded call, the operator says yes, and the next identical call is unasked.
+    // `cargo fmt` rather than `cargo test`: on a host with no boundary a runner offers no standing
+    // rung at all.
     use std::sync::atomic::{AtomicUsize, Ordering};
     let asked = std::sync::Arc::new(AtomicUsize::new(0));
     let a = asked.clone();
@@ -548,11 +539,8 @@ fn a_session_grant_is_offered_over_a_bounded_call_and_covers_its_next_run() {
     );
 }
 
-/// R438's third report (cc@dead #4143), end to end. A child ran its build under a priority AND a cpu
-/// mask - `nice -n 19 taskset -c 24-31 cargo …` - and was asked about it every time: `taskset` was in
-/// no table, so the whole line read as unclassified, and a key that unwrapped only one layer would
-/// still have named the wrapper. The rung names the build, the grant is taken on the build, and the
-/// next run of the same line comes back unasked.
+/// A build under a priority AND a cpu mask (`nice -n 19 taskset -c 24-31 cargo …`): the rung names
+/// the build, the grant is taken on the build, and the next run of the same line is unasked.
 #[test]
 fn a_session_grant_covers_a_build_wrapped_in_a_priority_and_a_cpu_mask() {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -618,13 +606,9 @@ fn a_session_grant_covers_a_build_wrapped_in_a_priority_and_a_cpu_mask() {
     );
 }
 
-/// R436 tail, the operator's live shape: `cd` + env assignments + `timeout` + `sh <in-project
-/// script>` piped to `tail`, refused for the session rung with a note naming `timeout` AND
-/// `exec`. Two causes, one fix path: `timeout` was the wrapper word in the key (the keys fix),
-/// and `exec` is the SCRIPT's own last line - `exec cargo clippy "$@"` - folded in with the body,
-/// so it is a program the call runs like any other and not anything to do with the `-- -D
-/// warnings` arguments, which are cargo's. The pin, now made for a compound line whose other
-/// stages only move or read, is what lets the whole line be granted.
+/// `cd` + env assignments + `timeout` + `sh <in-project script>` piped to `tail`. The key is the
+/// unwrapped program, and the script's own `exec cargo clippy "$@"` is a program it runs like any
+/// other. The pin over a compound line whose other stages only move or read lets it be granted.
 #[test]
 fn a_bounded_script_run_with_a_piped_tail_is_offered_and_covered() {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -698,14 +682,10 @@ fn a_bounded_script_run_with_a_piped_tail_is_offered_and_covered() {
     );
 }
 
-/// R455's live shape (the R453 session, `sh …/gates.sh`, asked again on every rerun): the wrapper
-/// chain is not on the line, it is in a shell FUNCTION inside the script —
-/// `n() { nice -n 19 taskset -c 24-31 "$@"; }` and then `n cargo test …`. The call's program word is
-/// `n`, which no table has ever heard of, so the reading carried `Intent::Unknown` and the gate said
-/// "a program in it is not classified" and withdrew the session rung. The SAME build spelled inline
-/// (`nice -n 19 taskset -c 24-31 cargo test …`) has always been offered it: the body is nothing but
-/// reach-neutral wrappers handing the line to `"$@"`, so the call runs exactly that command, and the
-/// pin over the script's bytes is what makes the whole line grantable.
+/// The wrapper chain lives in a shell FUNCTION inside the script -
+/// `n() { nice -n 19 taskset -c 24-31 "$@"; }` then `n cargo test …`. A body of nothing but
+/// reach-neutral wrappers handing the line to `"$@"` runs exactly that command, so it is offered
+/// the session rung as the inline spelling is, with the pin over the script's bytes.
 #[test]
 fn a_wrapper_function_in_a_script_is_offered_and_covered_by_its_chain() {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -832,12 +812,8 @@ fn a_function_running_more_than_wrappers_is_still_refused_the_session_rung() {
     }
 }
 
-/// R438's fourth report (cc@letibot-d5d): `nproc; ENV=… sh scripts/clippy-gate.sh … | tail -4` lost
-/// the script pin and came back "runs a program its arguments name - `sh`, `exec`", while the same
-/// script run without the leading `nproc` was offered `allow_session`. A stage that prints a kernel
-/// counter is not a second act: the pin is about the script's bytes, and `nproc` adds no reach, no
-/// path and no code. The bystander test is the same one that already lets `cd` place the run and
-/// `tail` rewrite the stream.
+/// A leading `nproc;` keeps the script pin: a stage that prints a kernel counter adds no reach,
+/// path or code. Same bystander test that lets `cd` place the run and `tail` rewrite the stream.
 #[test]
 fn a_script_pin_survives_a_box_fact_beside_the_run() {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -924,12 +900,9 @@ fn a_script_pin_survives_a_box_fact_beside_the_run() {
     );
 }
 
-/// Two names the report listed that this row did NOT take, for the reason `intent::BOX_FACTS` already
-/// gives in its own doc: `date -s` sets the clock and `hostname NAME` sets the host's name.
-/// [`crate::grant::READ_ONLY_HELPER`] is not only the pin's test of a bystander - `Grant::covers`
-/// filters these names out of what a grant has to name - so a `date` in that list would let
-/// `cargo build && date -s 2030-01-01` ride a grant taken over the build. A line with one of them in
-/// it keeps asking, and this is the test that says it is on purpose.
+/// `date` and `hostname` are deliberately not bystanders: `date -s` and `hostname NAME` change the
+/// machine, and [`crate::grant::READ_ONLY_HELPER`] names are filtered out of what a grant must
+/// name, so `cargo build && date -s 2030-01-01` would ride a build grant. Such a line keeps asking.
 #[test]
 fn a_bystander_with_a_mutating_spelling_keeps_the_script_asking() {
     let mut g = AdjudicatedGate::closed()
@@ -954,12 +927,9 @@ fn a_bystander_with_a_mutating_spelling_keeps_the_script_asking() {
     }
 }
 
-/// R438's sixth report (cc@letibot-d5d): `A=… sh scripts/x.sh -p a … | tail && A=… sh scripts/x.sh
-/// -p b … | tail` - the SAME script run twice with different arguments - was refused the session rung
-/// because `pinned_script` asked for EXACTLY one script stage. That demand was never the safety half:
-/// the pin is the file's BYTES and the arguments are deliberately not part of it, so a second run of
-/// the same file is one act repeated, and the answer the operator gives covers the whole line. Two
-/// DIFFERENT scripts stay a second act nobody was asked about - the test after this one.
+/// The SAME script run twice with different arguments is one act repeated: the pin is the file's
+/// bytes and the arguments are deliberately not part of it. Two DIFFERENT scripts stay a second
+/// act nobody was asked about - the test after this one.
 #[test]
 fn the_same_script_run_twice_on_one_line_is_pinned_as_one_run() {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1076,12 +1046,9 @@ fn two_different_scripts_on_one_line_keep_asking() {
     );
 }
 
-/// R438's seventh report (cc@letibot-d5d): `sh scripts/clippy-gate.sh … > /tmp/…/x.log 2>&1; echo
-/// "exit=$?"` lost the pin, although the same line without the status echo was granted. The trailing
-/// `echo` was a stage the bystander test did not know, so the line lost its pin and came back as a
-/// runner. It is not a second act: the gate writes the shell's own numbers out as `0` before it reads
-/// (`intent::parameters`), so what the echo holds is plain text - and this is the documented way to
-/// run a verdict through a pipe at all, since a pipeline's exit is its LAST stage.
+/// A trailing `echo "exit=$?"` keeps the pin. The gate writes the shell's own numbers out as `0`
+/// before it reads (`intent::parameters`), so the echo is plain text - and it is how a verdict
+/// survives a pipe, since a pipeline's exit is its LAST stage.
 #[test]
 fn the_pin_survives_a_status_echo_after_the_run() {
     use std::sync::atomic::{AtomicUsize, Ordering};

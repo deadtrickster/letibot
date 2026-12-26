@@ -140,18 +140,13 @@ pub fn as_a_write(
     Some(FileWrite { path, content })
 }
 
-/// The one line a command that writes a file through a heredoc gets when it is not converted, which is
-/// the far more common case. Conservative on purpose: `cargo build | tee out.log` writes a file and is
-/// not this, since it is a program doing its job rather than file contents written by hand.
+/// The one line a command that writes a file through a heredoc gets when it is not converted.
+/// Conservative on purpose: `cargo build | tee out.log` is a program doing its job, not file
+/// contents written by hand.
 ///
-/// The two halves are the SAME stage's, and that stage's program has to be one that hands its stdin
-/// to the file — `cat > f`, `tee f`. Until R484 the two flags were collected independently over the
-/// whole command, so a redirect anywhere said "a file" about a heredoc anywhere else: `python3 -
-/// <<'PY' … PY > /tmp/out` was told it writes a file's contents through a heredoc when the file
-/// receives the program's *output*, and `python3 - <<'PY' … PY | tee /tmp/out` was told the same.
-/// `cat <<'EOF' | tee f` is not nudged either — the body does reach that file, but reading a pipe is
-/// not this module's to model, and the mistake worth avoiding is the one that fires on a program's
-/// output.
+/// Both halves must be the SAME stage's, and its program must hand stdin to the file (`cat > f`,
+/// `tee f`): `python3 - <<'PY' … PY > /tmp/out` writes the program's OUTPUT. `cat <<'EOF' | tee f`
+/// is not nudged either - reading a pipe is not this module's to model.
 pub fn nudge(command: &str, tools: crate::runtime::WritesWith) -> Option<String> {
     let normalised = shell::normalise(command);
     let body_to_a_file = normalised.stages.iter().any(|stage| {
@@ -626,7 +621,7 @@ mod tests {
         assert!(leading_cd("cd $HOME && ls").is_none());
     }
 
-    /// R484, from the Mac's arangodb session: the two halves of the test were collected over the
+    /// From the Mac's arangodb session: the two halves of the test were collected over the
     /// whole command, so a heredoc anywhere plus a redirect anywhere was "a write through a
     /// heredoc". A program that reads the body from stdin and has its output redirected — or piped
     /// to `tee` — writes its OUTPUT, not the body, and is not told anything.

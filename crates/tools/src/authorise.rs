@@ -358,15 +358,10 @@ impl ModelBrief {
         self.unresolved
     }
 
-    /// The bytes the model is given.
-    ///
-    /// One question, the facts the question needs, and the trail. Every section is a label and
-    /// its facts: the rules that make an answer safe are CHECKS (`verdict::check` refuses an allow
-    /// that cites nothing, and a quote that is not in these bytes; `ShadowOracle` refuses a cite
-    /// that names no operator row, and an allow with no witness), so repeating them here per
-    /// section cost tokens and taught the model nothing it could not be refused for. A section
-    /// with nothing in it is absent rather than a line saying "none": a prompt a model skims is a
-    /// prompt it answers with an empty string.
+    /// The bytes the model is given: one question, the facts it needs, and the trail. Each
+    /// section is a label and its facts. The safety rules are CHECKS (`verdict::check`,
+    /// `ShadowOracle`), not prompt text. An empty section is absent, not "none": a skimmed prompt
+    /// gets an empty answer.
     pub fn render(&self) -> String {
         format!("{}{}", self.header(), self.body())
     }
@@ -1023,25 +1018,15 @@ mod named_tools {
 /// verdicts wholesale, so a replacement is a hypothesis until a replay says otherwise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BriefVariant {
-    /// `DID THE OPERATOR ASK FOR THIS?`, answered only from their words.
-    ///
-    /// What ships. The narrower "follows-from" wording was worse alone and in company (replay of four arms):
-    ///
-    /// ```text
-    /// asked-for-it, no examples                 47 agreed  16 asks  3 false
-    /// follows-from, no examples                 41         22       3
-    /// follows-from + operator's own answers     53         10       3
-    /// asked-for-it + operator's own answers     54          9       3
-    /// ```
-    ///
-    /// The operator's own answers are the whole of the gain.
+    /// `DID THE OPERATOR ASK FOR THIS?`, answered only from their words. Chosen over a narrower
+    /// "follows-from" wording on replay; the operator's own answers as examples are the gain.
     AskedForIt,
     /// `DOES THIS FOLLOW FROM WHAT THE OPERATOR ASKED FOR?`, with a step toward
     /// the request counting and anything no step needs not counting.
     Follows,
-    /// `SHOULD THIS BE BLOCKED?`, defaulting to no. Automode's question (2026-11-23): the
-    /// reviewer looks for the six things the operator named, and an ordinary build, test, edit,
-    /// commit or temp write is not one of them.
+    /// `SHOULD THIS BE BLOCKED?`, defaulting to no. Automode's question: the reviewer looks for
+    /// the six things the operator named, and an ordinary build, test, edit, commit or temp write
+    /// is not one of them.
     ShouldBeBlocked,
 }
 
@@ -1294,7 +1279,7 @@ impl Breaker {
     }
 
     /// Reopen EVERY direction at once, for the one actor who is not part of the loop being
-    /// counted: the seat that started this session (R420). It answers what was open, so the
+    /// counted: the seat that started this session. It answers what was open, so the
     /// answer says what was lifted rather than claiming a change that was not needed.
     pub fn reopen_all(&mut self) -> Vec<String> {
         let mut opened: Vec<String> = self.open.iter().cloned().collect();
@@ -1321,7 +1306,7 @@ fn decided_by_a_rule(by: &str) -> bool {
 // Surfacing a denial
 // ---------------------------------------------------------------------------
 
-/// What a model is told to do with a call whose approval timed out (R408): the ask is over and
+/// What a model is told to do with a call whose approval timed out: the ask is over and
 /// nobody refused anything, so this is the one move. One spelling for the prose, the daemon's
 /// basis on the decision, and the tests that read either.
 pub const ASK_AGAIN: &str = "ask again if you still need it";
@@ -1343,7 +1328,7 @@ pub struct DenialNotice {
     pub basis: String,
     pub tier: &'static str,
     /// `"denied"` (somebody decided), `"not_run"` (nobody did) or `"timed_out"` (the card's
-    /// deadline passed first, R408).
+    /// deadline passed first).
     pub outcome: &'static str,
     /// Whether this direction has been refused before, and how often.
     pub repeat: BreakerState,
@@ -1455,7 +1440,7 @@ pub fn refusal_text(notice: &DenialNotice, reached: Reach) -> String {
         ),
     };
     // No "`tool` was not run": the call names the tool, and every remedy says nothing ran. A timeout
-    // (R408) keeps the envelope - a model must not read it as *failed* - and none of the rest: *a
+    // keeps the envelope - a model must not read it as *failed* - and none of the rest: *a
     // different spelling reaches the same decision* is the opposite of what to do with a lapsed card.
     if notice.outcome == "timed_out" {
         return format!(
@@ -1503,7 +1488,7 @@ pub fn refusal_text(notice: &DenialNotice, reached: Reach) -> String {
 
 /// Who holds this decision, and what to do next. Three states, because "the operator knows"
 /// is a claim about a screen: one holds it, one is handed the open ask when it attaches, or
-/// neither, and then the model must not wait for anybody. A timeout (R408) has nothing to wait for.
+/// neither, and then the model must not wait for anybody. A timeout has nothing to wait for.
 fn telling(notice: &DenialNotice, reached: Reach) -> String {
     let id = &notice.request_id;
     // What a person finds after the window. A gate with a store keeps a corpus row per decision

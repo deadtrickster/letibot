@@ -1,4 +1,4 @@
-//! R493: the shown-lines gate's refusal is per LINE, and a batch refusal is ONE message.
+//! The shown-lines gate's refusal is per LINE, and a batch refusal is ONE message.
 //! A range that mixes lines the session read with lines it never saw must say which lines
 //! were not shown (and only name them), never "changed since shown" for a line it read and
 //! that has not moved; and a batch refused at several steps must list every step's range in
@@ -35,10 +35,8 @@ fn a_range_mixing_shown_and_never_shown_lines_is_refused_only_for_its_never_show
     );
 }
 
-/// The Mac's report (seq 587) in miniature: line 1 was read and unchanged, lines 2-3 were
-/// shown only by a search hit that has since gone stale. The old wording blamed the whole
-/// range ("lines 1-3 changed since this session was shown them"); per line, line 1 is fine
-/// and lines 2-3 were last shown by a hit, which is the sentence R477 asks for.
+/// Line 1 was read and unchanged, lines 2-3 were shown only by a search hit since gone stale.
+/// The reason is per line: line 1 is fine, lines 2-3 were last shown by a hit.
 #[test]
 fn a_mixed_range_with_stale_search_hit_lines_never_says_changed_for_a_line_it_read() {
     let mut h = writable_harness();

@@ -249,7 +249,7 @@ impl Drop for Tree {
     }
 }
 
-/// R423: the session's scratch reached under a link to it is the same directory.
+/// The session's scratch reached under a link to it is the same directory.
 #[test]
 fn an_alias_of_the_owned_scratch_is_the_same_place() {
     let t = tree("alias");
@@ -321,7 +321,7 @@ fn an_unknown_program_is_not_owned() {
     assert!(why.contains("does not know this program"), "{why}");
 }
 
-/// R414: the parts the grammar could not resolve do not widen the call when the command makes them
+/// The parts the grammar could not resolve do not widen the call when the command makes them
 /// itself - a variable its own `read` binds, a name it assigns, the output of its own substitution -
 /// because the stages say what runs and where it lands.
 #[test]
@@ -330,7 +330,7 @@ fn a_value_the_command_makes_for_itself_is_bounded() {
         "while read -r t; do cargo test -p x -- \"$t\"; done < /tmp/tests.txt",
         "while read -r t; do out=$(cargo test -p x -- \"$t\"); echo \"$out\"; done < /tmp/tests.txt",
         "sh scripts/check-test-attrs.sh $(git diff --name-only origin/main)",
-        // R426: the shell's own arithmetic, which is a number computed from this line, and a `cd`
+        // The shell's own arithmetic, which is a number computed from this line, and a `cd`
         // into the session's own worktree, which is neither a destination nor code. What an
         // arithmetic word READS is judged where it lands, by `admits`, and not here.
         "echo $((1 + 1))",
@@ -374,7 +374,7 @@ fn a_value_that_could_aim_anywhere_is_not_bounded() {
     }
 }
 
-/// R414: a line of box facts is the session looking at the host it was given - the paths on it name
+/// A line of box facts is the session looking at the host it was given - the paths on it name
 /// filesystems, not contents. A read of a host file is not a box fact, and a box fact next to one is
 /// not a line of nothing but box facts.
 #[test]

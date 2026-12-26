@@ -1,16 +1,11 @@
-//! R475: one `git stash` list, shared by every worktree of one repository.
+//! One `git stash` list, shared by every worktree of one repository.
 //!
-//! Git files no owner on a stash entry, and `refs/stash` lives in the repository's COMMON git
-//! directory, so two package sessions of one repository take from the same stack: on 2026-12-09
-//! one session's `git stash pop` took and dropped an entry another session had pushed in its own
-//! worktree, and the work survived only because a patch copy of it existed. The rule is a stamp
-//! (`git stash push -m "<session id>: …"`) and a refusal of any op that would take, or clear, an
-//! entry stamped as somebody else's - while `list` and `show` stay free.
+//! Git files no owner on a stash entry and `refs/stash` lives in the COMMON git directory, so two
+//! package sessions take from one stack. The rule is a stamp
+//! (`git stash push -m "<session id>: …"`) and a refusal of any op that would take or clear an
+//! entry stamped as somebody else's; `list` and `show` stay free.
 //!
-//! The whole rule is tested here, one theme: the reading of the reflog, the reading of a
-//! command's words, and the ladder rung that turns those two into a refusal. A fixture repository
-//! is built with git itself in a temp directory, so nothing here touches a real repository's
-//! stash.
+//! The fixture repository is built with git in a temp directory, so no real stash is touched.
 
 use super::*;
 

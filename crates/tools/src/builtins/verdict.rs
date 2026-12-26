@@ -517,7 +517,7 @@ mod tests {
     }
 
     /// The same, opened with a request the test wrote - the case being what the reviewer was ASKED
-    /// about, which for a changed test is the list it must answer (R557).
+    /// about, which for a changed test is the list it must answer.
     fn desk_with(who: &str, req: ReviewRequest) -> (Arc<ReviewDesk>, ToolRuntime) {
         let desk = Arc::new(ReviewDesk::new());
         desk.opened("s-host", "sub-1", "m-1", req);
@@ -619,7 +619,7 @@ mod tests {
         );
     }
 
-    /// The reviewer's answer on a changed test is handed in with the verdict (R557): the word it said,
+    /// The reviewer's answer on a changed test is handed in with the verdict: the word it said,
     /// the test it said it about, and its reason - the queue decides what that means, here.
     #[test]
     fn a_reviewer_answers_for_a_changed_test() {

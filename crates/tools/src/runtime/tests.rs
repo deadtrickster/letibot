@@ -248,9 +248,8 @@ impl crate::adjudicate::Adjudicator for GrantsReadWrite {
     }
 }
 
-/// A runtime over a backend with no view of its own, and a gate over one tree's record.
-/// The backend cannot bind what it grants here - it starts no processes - so these tests
-/// read the ASK, which is the question R162 is about, and not the mount.
+/// A runtime over a backend with no view of its own, and a gate over one tree's record. The
+/// backend starts no processes, so these tests read the ASK, not the mount.
 fn view_runtime(
     access: crate::view::ViewAccess,
 ) -> (
@@ -275,7 +274,7 @@ fn view_runtime(
     )
 }
 
-/// R162: a grant on a directory covers every path under it, and a name that only starts the
+/// A grant on a directory covers every path under it, and a name that only starts the
 /// same way is a different directory. This is the whole path from a tool's finding to the
 /// one card a tree gets for it.
 #[test]
@@ -1040,16 +1039,9 @@ fn the_leticode_seat_carries_ask_user_question() {
         "the leticode seat does not name `ask_user_question`: {:?}",
         seat.tools
     );
-    // It took its own seat rather than trading for one: nothing left the list when it
-    // arrived, which is the property `max_tools` is declared for. The count is pinned so a
-    // tool added without a decision fails here. 38 since `job_extend` (R160): a background job
-    // has no deadline of its own, and the warning before a dead check names the way out.
-    // 39 with `screen`. 40 with `job_resume` (R269): the disk floor freezes a job, and its row
-    // names the way out. 41 with `config`: a setting that is wrong is the model's to see and the
-    // operator's to change, and the card is the only door to one. 42 with `task_model` (R482): the
-    // fourth thing a parent does to a child it started, and the one no other tool reaches - a child
-    // answering on the wrong model is neither a wrong answer nor a run to be stopped. 43 with
-    // `todo_read`: the board's own read, seated beside the write and displacing nothing.
+    // It took its own seat rather than trading for one: nothing left the list when it arrived,
+    // which is what `max_tools` is declared for. The count is pinned so a tool added without a
+    // decision fails here.
     assert_eq!(seat.tools.len(), 43, "{:?}", seat.tools);
     assert!(
         seat.tools.len() <= seat.max_tools,
@@ -1858,9 +1850,8 @@ impl Tool for Panicky {
     }
 }
 
-/// A tool's panic is that call's failure, not the session's. It used to unwind out of the runtime
-/// and end the thread the turn waits on, so the turn waited for a `ToolResult` nobody would send;
-/// the call before it and the call after it have to work on the same runtime, on the same thread.
+/// A tool's panic is that call's failure, not the session's: the thread the turn waits on must
+/// survive it, and the calls before and after it work on the same runtime and thread.
 #[test]
 fn a_panicking_tool_is_that_calls_failure_and_the_next_call_runs() {
     let mut reg = Registry::new();
@@ -1878,7 +1869,7 @@ fn a_panicking_tool_is_that_calls_failure_and_the_next_call_runs() {
         .with_gate(Box::new(AdmitGate)),
     );
 
-    // The turn's tool thread, which is the thread the panic used to kill.
+    // The turn's tool thread, which a panic must not kill.
     let (tx, rx) = std::sync::mpsc::channel();
     let worker = {
         let rt = std::sync::Arc::clone(&rt);

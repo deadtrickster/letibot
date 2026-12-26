@@ -1,4 +1,4 @@
-//! The fixed tool set of the prompt HEAD (R602): every built-in tool this build ships, with the
+//! The fixed tool set of the prompt HEAD: every built-in tool this build ships, with the
 //! invariant schema [`Tool::head_schema`] gives it. A seat's own table narrows what can be CALLED
 //! (the runtime registry), not what the head advertises; a call to a tool the seat does not hold
 //! refuses by name in the runtime. The set and its text are a function of this build alone, so

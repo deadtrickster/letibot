@@ -386,7 +386,7 @@ fn task_result_tells_a_working_child_from_an_idle_one_and_a_wedged_one() {
     );
 }
 
-/// R519: after `job_kill`, both of `task_result`'s doors say STOPPING. A child that has been told
+/// After `job_kill`, both of `task_result`'s doors say STOPPING. A child that has been told
 /// to stop and has not ended yet is not running anything that is the work it was started for, and
 /// the report's caller could do nothing with the word `running` it was given.
 #[test]
@@ -857,7 +857,7 @@ fn a_placement_round_trips_and_a_host_keeps_its_case() {
     );
     assert_eq!(Placement::Host.host(), None);
 }
-/// R519: an acceptance check is the one thing that decides whether a placed child's work is done,
+/// An acceptance check is the one thing that decides whether a placed child's work is done,
 /// so a word that only fills the field is refused and named. `verify: "x"` was accepted, the child
 /// was placed in a VM, and firecode recorded `x` exiting 127 as a failed check nobody had written.
 #[test]
@@ -1059,7 +1059,7 @@ fn the_tool_parses_access_and_where_and_refuses_the_unknown() {
     assert!(!p.contains("started subagent `sub-2`"), "{p}");
 }
 
-/// R509: a spawn whose door could not pay and which the runner moved onto a sibling door says so in
+/// A spawn whose door could not pay and which the runner moved onto a sibling door says so in
 /// ITS OWN answer. The caller read `model: glm` and the child runs on `glm-coding/glm-5.4`; a spawn
 /// answer that named only what was asked for is a caller who goes on believing the wrong thing.
 #[test]
@@ -1138,7 +1138,7 @@ fn a_spawn_moved_off_a_door_that_cannot_pay_says_so_in_its_answer() {
     );
 }
 
-/// R511: the description lists the doors this box answers on, with the model a bare word for each
+/// The description lists the doors this box answers on, with the model a bare word for each
 /// sends, and what a child runs on when nobody names one. A model told "use darwin subagents" spent
 /// three spawns guessing at exactly this, so it goes in the prompt rather than in a refusal.
 #[test]
@@ -2707,7 +2707,7 @@ fn a_remote_placement_needs_a_host_the_operator_declared() {
     assert!(empty.contains("needs a name"), "{empty}");
 }
 
-/// R484, from the Mac's arangodb session: `where: host:NAME` and `model: PROVIDER/MODEL` are the
+/// From the Mac's arangodb session: `where: host:NAME` and `model: PROVIDER/MODEL` are the
 /// same shape — a word, a slash at most — so a provider's name typed into `where` was refused as an
 /// unknown host and said nothing about the file that did know it. The refusal has to name the other
 /// argument, and only for a word that really is a door.
@@ -3802,10 +3802,9 @@ fn task_result_on_a_guessed_name_names_the_children_there_are() {
     assert!(text.contains("sub-a") && text.contains("sub-b"), "{text}");
 }
 
-/// A brief that points a child at a sibling unit's artifacts is THREE refused reads the parent never
-/// hears about: a reviewer child is confined to its unit worktree, and mac1 #4491's parent learned it
-/// only from the child's answer (R508). The spawn's answer says which paths the child cannot reach,
-/// so the parent copies them in or rephrases; nothing is widened.
+/// A brief that points a confined child at a sibling unit's artifacts would be refused reads the
+/// parent never hears about. The spawn's answer names the paths the child cannot reach, so the
+/// parent copies them in or rephrases; nothing is widened.
 #[test]
 fn a_brief_that_names_paths_outside_the_childs_tree_is_said_in_the_answer() {
     use crate::runtime::{Registry, ToolRuntime};

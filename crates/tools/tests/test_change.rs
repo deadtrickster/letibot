@@ -1,4 +1,4 @@
-//! The changed-test detector over scratch repositories (R557): what a branch does to a test that
+//! The changed-test detector over scratch repositories: what a branch does to a test that
 //! already EXISTED — deletes it, renames it, rewrites it — is flagged, and what it only ADDS, or
 //! merely reformats, is not. This is the list the merge reviewer is handed with the diff and the hand
 //! gate refuses a landing over, so it is measured here on real git objects rather than on strings:

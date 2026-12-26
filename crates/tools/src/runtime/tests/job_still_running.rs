@@ -1,12 +1,9 @@
 //! What a model reads when it asks for the output of a job that has NOT ended: how long that job
 //! has been going, and the promise that its end arrives without a wait of the reader's own.
 //!
-//! mac1 #4421 is why both halves sit in the same sentence. The session read a running job's
-//! window some twenty times overnight, and the window said only "still running" — no age, so
-//! fifty seconds could not be told from ten minutes (seq 463: "10 minutes have passed since I
-//! started it at 01:20", fifty seconds after starting it), and no delivery promise, so the next
-//! call was another `sleep` in front of the same file. A table in memory stands in for the host,
-//! so this measures the sentence rather than a box.
+//! Both halves sit in one sentence: without an age fifty seconds cannot be told from ten minutes,
+//! and without the promise the next call is another `sleep` in front of the same file. A table in
+//! memory stands in for the host, so this tests the sentence rather than a box.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -256,9 +253,8 @@ fn a_running_job_with_no_output_says_the_same() {
 }
 
 /// An ENDED job's output read by the model IS its ending reaching the model, and the runtime is
-/// told so: a daemon records that delivery, and a restart does not list the job as one whose result
-/// never reached it (mac1 #4480). A running job's window is not its ending, so reading it reports
-/// nothing.
+/// told so, so a restart does not list it as unreported. A running job's window is not its ending,
+/// so reading it reports nothing.
 #[test]
 fn a_read_of_an_ended_jobs_output_is_reported_and_a_running_ones_is_not() {
     let read: Arc<std::sync::Mutex<Vec<String>>> = Arc::new(std::sync::Mutex::new(Vec::new()));

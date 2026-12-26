@@ -139,7 +139,7 @@ fn a_tree_the_sessions_own_command_created_raises_no_card() {
     );
 }
 
-/// R445: a destination the command's own TEXT names - a build log its redirect writes beside the
+/// A destination the command's own TEXT names - a build log its redirect writes beside the
 /// view - is watched by name, because its parent is a place the listing scan never reads. The
 /// command makes it, the record finds it, and the row says the session created it.
 #[test]

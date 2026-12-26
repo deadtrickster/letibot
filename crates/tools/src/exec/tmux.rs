@@ -1,9 +1,8 @@
 //! A session's own tmux server: the two variables that decide which socket a bare `tmux` reaches.
 //!
-//! On 2026-12-02 a subagent at `allow-all`, on lab2x1, ran `tmux kill-server` and took down the
-//! operator's whole byobu server: a bare `tmux` resolves `/tmp/tmux-<uid>/default`, and that socket
-//! is the operator's. A session has no business on it, at any mode, so every exec door of a session
-//! points `TMUX_TMPDIR` at a directory of its own and drops `TMUX`.
+//! A bare `tmux` resolves `/tmp/tmux-<uid>/default`, the operator's server, and `tmux kill-server`
+//! there takes down their whole session. Every exec door of a session points `TMUX_TMPDIR` at a
+//! directory of its own and drops `TMUX`, at any mode.
 
 use std::path::{Path, PathBuf};
 
@@ -21,9 +20,9 @@ pub fn reserved(name: &str) -> bool {
     name == SOCKET_DIR || name == CLIENT
 }
 
-/// The longest socket path a tmux client can name. `sockaddr_un`'s `sun_path` is 108 bytes and the
-/// terminator is one, and macOS has 104. Measured on 2026-12-02: a base one byte too far answers
-/// `error connecting to <path> (File name too long)` and NOTHING runs, so the budget is checked.
+/// The longest socket path a tmux client can name: `sun_path` is 108 bytes on Linux, 104 on
+/// macOS, minus the terminator. One byte too far and tmux answers `File name too long` and runs
+/// NOTHING, so the budget is checked.
 const SUN_PATH_MAX: usize = 104;
 
 /// The deepest base a [`socket_path`] can be made from. A socket is `<base>/tmux-<uid>/default`,
@@ -50,10 +49,8 @@ pub fn fits(base: &Path) -> bool {
 /// The directory a session's tmux sockets live in, made 0700 if it is not there; the base may not
 /// be the session's own directory, see [`own_server`].
 ///
-/// A base that does not exist is not an error tmux reports: measured on 2026-12-02, a `TMUX_TMPDIR`
-/// pointing nowhere let `tmux new-session` answer 0 and put the session on `/tmp/tmux-<uid>/default`
-/// — the operator's socket, silently. So the directory is made before any command of the session
-/// runs, and `create_dir_all` here is load-bearing, not tidiness.
+/// `create_dir_all` is load-bearing: a `TMUX_TMPDIR` pointing nowhere makes tmux fall back
+/// silently to `/tmp/tmux-<uid>/default`, the operator's socket.
 pub fn own_server(dir: &Path, session_tmp: Option<&Path>) -> Vec<(String, String)> {
     let base = own_server_dir(dir, session_tmp);
     vec![(SOCKET_DIR.to_string(), base.display().to_string())]

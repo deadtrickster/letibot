@@ -1428,13 +1428,10 @@ mod tests {
         );
     }
 
-    /// The config directory is masked with one hole, and the hole is the ssh pair: `known_hosts`
-    /// reads (public host keys — what `ssh` opens before it authenticates) and `keys/` reads (the
-    /// fleet keys the operator put there for sessions to use), so a session reaches a declared host
-    /// without a card. A file the operator granted reads through the same hole, and everything else
-    /// in the directory stays denied — the providers file, the seed, the plain spelling of the
-    /// directory itself. The plain subpath deny is what used to refuse `known_hosts` with `Operation
-    /// not permitted`, so its absence is the assertion.
+    /// The config directory is masked with one hole, the ssh pair: `known_hosts` (public host
+    /// keys) and `keys/` (fleet keys for sessions), so a declared host needs no card. A granted
+    /// file reads through the same hole; the providers file, the seed and the directory itself
+    /// stay denied. A plain subpath deny would refuse `known_hosts`, so its absence is asserted.
     #[test]
     fn the_config_directory_denies_everything_but_the_ssh_pair_and_a_granted_file() {
         let mut l = layout();

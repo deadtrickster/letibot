@@ -543,16 +543,10 @@ fn a_job_named_in_needs_is_stored_as_its_handle() {
     );
 }
 
-/// The one remaining hole between the two doors, and why it is closed this way: a `job` need
-/// spelled inside `todos` used to accept a handle for a job the table says has ENDED, where
-/// `wait_on`'s `job` refuses one - and each plan restatement then re-armed the same ending for a
-/// second note and a second wake.
-///
-/// So the rule is one rule, with the one exception a restatement needs: a NEW edge on an ended job
-/// is refused in `wait_on`'s own words ("already ended"), and an edge the row ALREADY carries is
-/// kept, because a plan is restated whole and an ending the sweep has not cleared yet must not make
-/// a model's plan unwritable. Once the ending is resolved the edge is off the row, so the restate
-/// that re-sends it is a new edge and is refused - the arm that keeps one ending to one wake.
+/// A NEW `job` edge on an ended job is refused in `wait_on`'s own words ("already ended"), from
+/// either door. An edge the row ALREADY carries is kept, because a plan is restated whole and an
+/// ending the sweep has not cleared must not make it unwritable. Once resolved the edge is off the
+/// row, so a re-send is new and refused: one ending, one wake.
 #[test]
 fn a_new_job_need_on_an_ended_job_is_refused_and_a_restated_one_is_kept() {
     let board = Arc::new(TodoBoard::new(vec![waiting_on_a_job(CRITERION, "j7")]));
@@ -689,7 +683,7 @@ fn a_row_waits_on_every_job_it_names_until_all_of_them_end() {
 
 // -- a row of this board, waited on by its own words ------------------
 
-/// The `row` form (R456): a row waits on another row of this board, named the way `needs` names
+/// The `row` form: a row waits on another row of this board, named the way `needs` names
 /// one - by its exact content - and the edge that lands is the same `TodoNeed::Row` a `needs`
 /// entry writes.
 #[test]
@@ -841,7 +835,7 @@ fn a_row_wait_closing_a_cycle_through_a_needs_edge_is_refused() {
     );
 }
 
-// -- a monitor, and a queue row (R518) --------------------------------
+// -- a monitor, and a queue row --------------------------------
 
 /// A monitor is a wait the board already honours - `needs` has taken one since it existed - and the
 /// `wait_on` door had never heard of its name. The row carries the monitor by the name it was armed
@@ -918,7 +912,7 @@ fn a_queue_wait_names_a_merge_queue_row() {
     assert!(said.contains("waits on queue `m-rv-1`"), "{said}");
 }
 
-/// The two new waits travel the way the others do: an entry may carry its own `wait_on` (R498), so
+/// The two new waits travel the way the others do: an entry may carry its own `wait_on`, so
 /// the wait lands on that row in the same write.
 #[test]
 fn a_monitor_and_a_queue_wait_written_inside_their_own_entries_land() {

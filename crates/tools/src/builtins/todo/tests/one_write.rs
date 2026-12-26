@@ -258,7 +258,7 @@ fn a_resolved_edge_closes_its_row_in_the_same_write() {
     assert_eq!(closed, vec!["queue m-9 closed `push once it lands`"]);
 }
 
-/// A large board is not printed back on every call (R443): the reply names the row the call moved
+/// A large board is not printed back on every call: the reply names the row the call moved
 /// and counts the board, and a quote that matches nothing names the nearest rows rather than all
 /// of them. A board of 188 rows cost 30 000 characters per call when every row was repeated.
 #[test]

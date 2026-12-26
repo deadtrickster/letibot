@@ -1468,17 +1468,10 @@ fn turn_seq(turn_id: &str) -> Option<u64> {
 /// into an option would put a placeholder where a noun belongs.
 pub const NO_PROGRAM: &str = "<tool>";
 
-/// What a grant is keyed on: every program the call runs, in the order the line names them, with
-/// the reach-neutral unwrapping [`crate::intent::Baseline::grant_program`] does carried over every
-/// stage - `timeout 900 cargo test` is keyed on `cargo`, because `timeout` is a deadline and not a
-/// thing the operator approved, and a key that still held the wrapper word refused (via
-/// [`crate::grant::Grant::covers`]) the session grant the rung had just offered. R436's tail: this
-/// list is the offer and the lookup side of that same question, so it reads
-/// [`crate::intent::Baseline::grant_keys`] and not `programs`, which keeps the word the operator
-/// saw. One program is its own name, and a compound line is the list, because a grant taken while
-/// `cat`, `ip` and `nmcli` were on the card covered those and not `cat` alone. [`NO_PROGRAM`] with
-/// no command; the empty keys falling back to `programs` is a defence against a call built without
-/// the stage walk, not a shape the reading produces.
+/// What a grant is keyed on: every program the call runs, after the reach-neutral unwrapping of
+/// [`crate::intent::Baseline::grant_keys`] - `timeout 900 cargo test` is keyed on `cargo`, since a
+/// deadline is not what the operator approved. Empty keys fall back to `programs` only for a call
+/// built without the stage walk.
 fn grant_program(baseline: &crate::intent::Baseline) -> String {
     let keys = if baseline.grant_keys.is_empty() {
         &baseline.programs
@@ -1682,7 +1675,7 @@ pub struct AdjudicatedGate {
     own_spill: Option<std::path::PathBuf>,
     /// Which tools this session actually holds, handed in at open: the own-job-poll refusal names the
     /// verbs that read or wait on a job, and a seat narrowed below them is owed the sentence it can
-    /// act on (R513). The default is every verb, so a gate nobody told keeps the words it had.
+    /// act on. The default is every verb, so a gate nobody told keeps the words it had.
     seat: crate::runtime::Seat,
     /// The machine these files are on, when it is not this one: a card that named only
     /// `/run/letibot/work` would ask the operator to decide about a host it never mentioned.
@@ -1918,7 +1911,7 @@ impl AdjudicatedGate {
     /// this session alone, bound read-write into its view and allowed by its file fence - the same
     /// three facts [`Self::with_session_tmpdir`] rests on, for the overflow of the session's own
     /// calls rather than for the scratch its prompt names. The gate asked about a `write` there
-    /// (R474) because nothing had told it the path. From the backend, as that one is: a session
+    /// because nothing had told it the path. From the backend, as that one is: a session
     /// placed on another box has no directory of THIS one's to own.
     pub fn with_session_spilldir(mut self, dir: Option<String>) -> Self {
         self.own_spill = dir
@@ -1928,7 +1921,7 @@ impl AdjudicatedGate {
     }
 
     /// Which tools this session holds, as its registry seated them: every sentence a refusal says
-    /// about the call that would fix it names only these (R513).
+    /// about the call that would fix it names only these.
     pub fn with_seat(mut self, seat: crate::runtime::Seat) -> Self {
         self.seat = seat;
         self
@@ -3624,7 +3617,7 @@ impl Gate for AdjudicatedGate {
         use crate::runtime::ViewGrant;
         use crate::view::{Answer, Claim, ViewAccess};
         self.refresh_grants();
-        // R416, at the door a view opens: a point that admits everything covers a path outside
+        // At the door a view opens: a point that admits everything covers a path outside
         // this session's bind too - the word that opened the box was not scoped to one directory.
         // The claim settles by the mode rather than by a card, and nothing is kept in the ledger
         // for it: the point is the reason, it is revocable only by moving the point, and a row
@@ -3736,7 +3729,7 @@ impl Gate for AdjudicatedGate {
         ask: &crate::exec::memory::MemoryAsk,
     ) -> crate::exec::memory::MemoryGrant {
         use crate::exec::memory::MemoryGrant;
-        // A point that admits everything asks nobody, and this card is an ask (R416): the cap the
+        // A point that admits everything asks nobody, and this card is an ask: the cap the
         // call asked for stands, because the operator's word already covered what this session may
         // take from the box.
         if self.mode.admits_everything() {
@@ -3747,7 +3740,7 @@ impl Gate for AdjudicatedGate {
         // N for the rest of the session. What is free at the moment is NOT part of it - a cap bounds
         // the command and reserves nothing, and the amount worth granting is regularly larger than
         // what happens to be free, so holding the grant against `MemAvailable` made it cover
-        // nothing at all and the same ask came back as a new card (R419). Uncapped is covered only
+        // nothing at all and the same ask came back as a new card. Uncapped is covered only
         // by an uncapped grant, which is the operator's word about the box itself.
         let covered = match (self.memory_session, ask.bytes) {
             (Some(None), _) => Some(None),
@@ -3917,7 +3910,7 @@ impl Gate for AdjudicatedGate {
         ask: &crate::exec::perimeter::PerimeterAsk,
     ) -> crate::exec::perimeter::PerimeterGrant {
         use crate::exec::perimeter::PerimeterGrant;
-        // R416, at the door a spawn opens: a point that admits everything covers a child doing
+        // At the door a spawn opens: a point that admits everything covers a child doing
         // this session's own work - the child inherits the point, the widening lands on that one
         // child, and everything the wider perimeter would let it do the parent's word already
         // admits. A card here is a card in allow-all, which is the bug whatever the class.
@@ -4478,22 +4471,11 @@ impl Gate for AdjudicatedGate {
             return GateDecision::refuse_and_tell(ToolOutcome::Denied { req_id: id }, tell);
         }
 
-        // 2b. ONE SHARED `git stash`, between the sessions a repository's packages put beside
-        //     each other (R475). Every worktree of one repository takes from the SAME
-        //     `refs/stash`, and git files no owner on an entry: on 2026-12-09 one package
-        //     session's `git stash pop` took and DROPPED an entry another session had pushed in
-        //     its own worktree, and the work survived only because a patch copy of it existed.
-        //     So a session working in a package worktree stamps its push with its own id, and an
-        //     op that would take an entry stamped as somebody else's — or take one nobody
-        //     stamped, or clear the list while another session's entry is on it — is refused
-        //     here, naming whose entry it is. `list` and `show` stay free: reading the list
-        //     destroys nothing, and a session that cannot see it cannot find its own entry.
-        //
-        //     A boundary, like the rungs above it: it holds at `allow-all`, because what it
-        //     protects is ANOTHER session's work and no operator answer about this one's
-        //     permissions reaches that. It steps aside where the gate cannot see the filesystem
-        //     the command will run on — a guest, or a session placed on another machine — since
-        //     judging the wrong tree's stash list refuses work this rule has no claim on.
+        // 2b. ONE SHARED `git stash` across a repository's package worktrees: every worktree takes
+        //     from the same `refs/stash` and git records no owner. A session stamps its pushes, and
+        //     taking or clearing another session's (or an unstamped) entry is refused. `list` and
+        //     `show` stay free. Holds at `allow-all`, since it protects ANOTHER session's work;
+        //     steps aside in a guest or on a placed host, where this filesystem is not the one run.
         if call.name == "bash" && !self.surroundings.guest && self.host.is_none() {
             let basis = call
                 .args
@@ -4532,13 +4514,9 @@ impl Gate for AdjudicatedGate {
 
         // 2c. A session waiting on one of its OWN jobs with a clock of its own: a `sleep` in a
         //     command that also names that job's spill file, or a `while`/`until` loop over it.
-        //     Refused, and named with the handle, in every mode: the wait cannot produce anything
-        //     (mac1 #4421 spent a night this way — some twenty-five `sleep 90; tail <spill>` and
-        //     `until test -f <spill>` calls, every one ended at the foreground bound instead of
-        //     answering), and what does the job is one call away. Not a permission question, so
-        //     `allow-all` does not reach past it either, and the oracle is not asked: a model round
-        //     trip per poll is the behaviour this rung exists to stop. It sits BELOW the `never`
-        //     rows, so those are still the first thing said about a call that touches one too.
+        //     Refused with the handle in every mode: the wait produces nothing, each poll dies at
+        //     the foreground bound, and `job_wait` is one call away. Not a permission question, so
+        //     `allow-all` does not pass it and the oracle is not asked. Below the `never` rows.
         if let Some(n) = &baseline.command
             && let Some(job) = own_job_poll(call, n, self.own_spill.as_deref())
         {
@@ -4652,21 +4630,11 @@ impl Gate for AdjudicatedGate {
             }
         }
 
-        // 4a-0. Automode, and the call's own record says every path it writes or destroys was
-        //     created by this session's own command - a tree its `git worktree add` left, a file
-        //     its build redirected into. R445: a path the session created is owned for the
-        //     session's lifetime, so writing and removing inside it is the session working on its
-        //     own work, and [`crate::ownership::admits_created_paths`] is exact to the record:
-        //     every write and destroy target covered AS CREATED (a parent is not its child's
-        //     record, so `rm -rf /tmp` of a file in it still falls through to the ladder), and a
-        //     tree this session did not make is still the host's.
-        //
-        //     Ahead of the owned-tree rung below, because the `rm` a session writes about is ALWAYS
-        //     on the always-ask list, which `ownership::admits` refuses by name: the list exists to
-        //     put the operator's files to the operator, and a delete of the session's own artefact
-        //     is the boundary asking about the session's own work. A `deny` rule written beside the
-        //     creation still wins - it refused above - and so does the operator's No to this very
-        //     call, which the guard below re-checks.
+        // 4a-0. Automode, and every path the call writes or destroys was created by this session's
+        //     own command ([`crate::ownership::admits_created_paths`], exact to the record: a
+        //     parent is not its child's record). Ahead of the owned-tree rung, because `rm` is on
+        //     the always-ask list that `ownership::admits` refuses by name. A `deny` rule and the
+        //     operator's No to this call still win.
         if self.mode.decider == crate::mode::Decider::Model
             && self.refusal_for(&req).is_none()
             && let Some(basis) = crate::ownership::admits_created_paths(&baseline, &self.owned())
@@ -4695,11 +4663,10 @@ impl Gate for AdjudicatedGate {
             return GateDecision::Admit;
         }
 
-        // 4a. The session's OWN resource - a job, a scope or a subagent it started, which the tool
-        //     resolved against what it holds (`Tool::owns_target`). The operator's ruling
-        //     (2026-12-03): a model is free to manage its own resources, so no point puts this to
-        //     a card. Every refusal above still holds, and so does the operator's No to this very
-        //     handle; the breaker is not told, since this is neither a refusal nor an answer.
+        // 4a. The session's OWN resource - a job, scope or subagent it started
+        //     (`Tool::owns_target`). The operator's ruling: a model manages its own resources
+        //     without a card. Refusals above and the operator's No still hold; the breaker is not
+        //     told, since this is neither a refusal nor an answer.
         if self.own_resource
             && !matches!(req.tier, Tier::AlwaysAsk { .. })
             && self.refusal_for(&req).is_none()
@@ -4728,7 +4695,7 @@ impl Gate for AdjudicatedGate {
                 crate::ownership::admits(&req, &self.owned(), std::path::Path::new(&ws))
             && landed.unread.is_none()
         {
-            // R414: a call whose unresolved parts are its own loop variables and its own
+            // A call whose unresolved parts are its own loop variables and its own
             // substitutions is admitted on a different ground, and the row says which: the widening
             // the grammar attaches to such a word is a claim about the word, not about the command.
             let basis = if landed.bound {
@@ -4757,19 +4724,11 @@ impl Gate for AdjudicatedGate {
             return GateDecision::Admit;
         }
 
-        // 4c. Automode, and the delete is of a path the session's own brief named. R430: the guard
-        //     refused `rm -rf /build/target-pkg-localreds` with *nothing in the trail asks for
-        //     this*, although the sentence that opened the session asked for that directory by
-        //     name. The trail an adjudicator is shown is the last few utterances (R399's other
-        //     half: `TRAIL_UTTERANCES` of `TRAIL_SCAN`), so a turn-1 brief has left it long before
-        //     the delete that follows it — and the brief arrives as a peer prompt besides, which
-        //     the oracle's own rule cannot cite as an operator's word. So the brief is matched
-        //     here, by the one thing it can be matched for without anybody interpreting it: the
-        //     path. [`crate::briefed`] is exact to the character — a delete of the brief's path,
-        //     never of its parent, its child or a path it never spelled out absolute — and it
-        //     speaks only for the one always-ask entry it is the exception to, so a call raised by
-        //     any other entry, by a plugin floor's raise, or as `Blocked` is untouched by this
-        //     rung. The operator's No to this very call still holds, as it does above.
+        // 4c. Automode, and the delete is of a path the session's own brief named. The trail an
+        //     adjudicator sees is only the last few utterances, so a turn-1 brief is long gone, and
+        //     it arrives as a peer prompt the oracle cannot cite. So the brief is matched by path,
+        //     exact to the character ([`crate::briefed`]), and only for the always-ask entry it is
+        //     the exception to. The operator's No to this call still holds.
         let briefed = if self.mode.decider == crate::mode::Decider::Model
             && self.refusal_for(&req).is_none()
         {
@@ -4850,7 +4809,7 @@ impl Gate for AdjudicatedGate {
             || self.exec_follows_mode
             // At a point that admits everything exec follows too, whatever substrate was built to
             // follow it: a session moved to `/mode allow-all` mid-run must stop asking as well.
-            // A review-queue seat is NOT an exception (R416): its limits narrow every point that
+            // A review-queue seat is NOT an exception: its limits narrow every point that
             // can still ask, and a point that admits everything has no card left to narrow.
             || self.mode.admits_everything())
             && self.mode.admits_unasked(&req.tier, access)
@@ -5032,12 +4991,9 @@ impl Gate for AdjudicatedGate {
             return GateDecision::Admit;
         }
 
-        // 11. Ask - the one door that mints a card, and it does not open at a point that admits
-        // everything. R416's rule is that a card in allow-all is a bug whatever the class, so it
-        // is held here, at the door, and not only by the arms above: nothing the mode must not
-        // reach falls through (`Blocked` is refused at 1b), and every arm between the point and
-        // here only admits - so what reaches this line at such a point is a step added later, and
-        // it is admitted rather than asked.
+        // 11. Ask - the one door that mints a card. A card at a point that admits everything is a
+        //     bug whatever the class, so it is held here too: whatever reaches this line at such
+        //     a point is admitted rather than asked.
         if self.mode.admits_everything() {
             let d = AdjudicationDecision::selected(
                 &req,
@@ -5418,7 +5374,7 @@ impl Gate for AdjudicatedGate {
             }
             DecisionOutcome::Timeout => {
                 // The card's deadline passed with nobody answering: nothing ran, nobody refused it,
-                // and the call to make again is the one thing a model can do with that (R408).
+                // and the call to make again is the one thing a model can do with that.
                 let why = format!(
                     "the approval timed out: `{}` is a {} tool, and the adjudicator answered \
                      `timeout`: nobody decided in time. {}. The gate fails closed, so nothing was \
@@ -5685,15 +5641,12 @@ pub fn shape_of(b: &crate::intent::Baseline) -> Option<String> {
 }
 
 /// A bash command waiting on one of THIS session's own jobs with a clock of its own, and the job
-/// it waits on. Two shapes, both seen overnight in mac1 #4421: a `sleep` in a command that also
-/// names the job's spill file, and a `while`/`until` loop whose condition or body reads it.
+/// it waits on: a `sleep` beside the job's spill file, or a `while`/`until` loop that reads it.
 ///
-/// The spill file is all a poller has to read, and it carries the handle: the process host writes
-/// `<scratch>/job-<id>.out` there (`HostProcesses::spill_output`, and `exec::detach` its `.raw`
-/// and `.status` siblings) into the same directory the gate was handed at open
-/// ([`AdjudicatedGate::with_session_spilldir`]). So no live job table is needed to name the job —
-/// and a word outside that directory, or a file the host never writes, names no job of this
-/// session's, which is what leaves a plain `sleep 30` alone.
+/// The spill file carries the handle: the host writes `<scratch>/job-<id>.out` (and `exec::detach`
+/// its `.raw` and `.status`) into the directory the gate was handed at open
+/// ([`AdjudicatedGate::with_session_spilldir`]), so no live job table is needed. A plain
+/// `sleep 30` names no job and is left alone.
 fn own_job_poll(
     call: &GateCall<'_>,
     n: &letibot_code::shell::Normalised,
@@ -5742,7 +5695,7 @@ fn spill_job_handle(word: &str, spill: &std::path::Path) -> Option<String> {
 /// The refusal's words: what the call was doing, why it cannot help, and the calls that do — with
 /// the handle in them, since every tool that waits or reads properly takes one. `seat` is what this
 /// session holds, so a seat narrowed below the job verbs is told the sentence it can act on rather
-/// than one naming a tool it has not got (R513).
+/// than one naming a tool it has not got.
 pub(crate) fn own_job_poll_why(command: &str, job: &str, seat: crate::runtime::Seat) -> String {
     // Quoted as the model wrote it, clipped: the shape is what it has to recognise, and a long
     // loop body would push the two calls it should use off the end of the sentence.

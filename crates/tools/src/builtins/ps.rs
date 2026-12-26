@@ -40,12 +40,9 @@ impl Tool for Ps {
     }
 
     fn invoke(&self, ctx: &mut InvokeCtx<'_>, args: &Value) -> Invocation {
-        // This tool answers for the machine the session's tools run on (R452): the local box's
-        // `/proc` is the fast path, and a placement's table is read through the placement's own
-        // backend - the same door `bash` goes through - so a host that cannot be reached refuses
-        // by naming the host rather than answering from here. R447 refused a placed session's
-        // `ps` outright; the report that opened it was a lab1x3 session's `ps` listing lab2x1's
-        // darwins, and the answer is the placed machine's table, or the refusal that names it.
+        // Answers for the machine the session's tools run on: local `/proc`, or the placement's
+        // table through its own backend. An unreachable host refuses by naming it rather than
+        // answering with this box's table.
         let placed = ctx.backend.host_label();
         let limit = args
             .get("limit")
@@ -164,7 +161,7 @@ impl Tool for Ps {
 
 /// " on <host>" for the placed machine, and nothing on the local box: the titles name the
 /// machine the rows are of, because a placed session's table is the placed machine's and not
-/// this daemon's (R452).
+/// this daemon's.
 fn on(placed: &Option<String>) -> String {
     placed
         .as_deref()
@@ -173,7 +170,7 @@ fn on(placed: &Option<String>) -> String {
 }
 
 /// The table the question is answered over: this box's `/proc` on the local fast path, and the
-/// placed machine's through its backend on a placement (R452). `Err` is the refusal that names
+/// placed machine's through its backend on a placement. `Err` is the refusal that names
 /// the host - a table that could not be read is not an empty one.
 #[allow(clippy::result_large_err)] // Invocation is the failed row the caller shows; boxing it reshapes the tool API
 fn table_of(ctx: &InvokeCtx<'_>) -> Result<Vec<ProcInfo>, Invocation> {
@@ -192,8 +189,7 @@ fn read_one(ctx: &InvokeCtx<'_>, pid: u32) -> Result<Option<ProcInfo>, Invocatio
     }
 }
 
-/// The refusal R447 owes for a host the backend cannot reach: it names the host, and says
-/// nothing was read - the placed machine's table is not this box's, and an unreadable one is
+/// A host the backend cannot reach: name it, and say nothing was read - an unreadable table is
 /// not an empty one.
 fn unreachable(host: &str, why: String) -> Invocation {
     Invocation::failed(
@@ -309,7 +305,7 @@ mod tests {
         )
     }
 
-    /// A placed session's `ps` answers for the placed host or not at all (R447): the local
+    /// A placed session's `ps` answers for the placed host or not at all: the local
     /// table must not be the answer, so a live local process whose name the pattern would
     /// match is proof the refusal came before any `/proc` read.
     #[test]
@@ -354,7 +350,7 @@ mod tests {
         );
     }
 
-    /// R452: a placed session's `ps` answers from the placed machine's table. The same marker
+    /// A placed session's `ps` answers from the placed machine's table. The same marker
     /// runs on this box and on the machine, and the answer is the machine's row: the pid column
     /// names the machine's pid and never this box's child.
     #[test]

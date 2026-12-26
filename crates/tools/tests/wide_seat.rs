@@ -340,17 +340,13 @@ fn a_wide_seat_reads_rclones_config_and_a_tight_seat_does_not() {
     );
 }
 
-/// R547: a wide seat hands the command its own user's systemd bus address, and the bus
-/// socket is in the view — the pair `--clearenv` used to take away, on a box where the
-/// project's rule is to run its servers under `systemd-run --user` (arangodb1, #4611).
+/// A wide seat hands the command its own user's systemd bus address, and the bus socket is in the
+/// view, for projects that run their servers under `systemd-run --user`.
 ///
-/// `systemd-run --user --scope` is deliberately NOT tried inside the seat: on systemd 257
-/// and later it dials the manager's private socket, whose auth asks for a pid a fresh PID
-/// namespace cannot show, and refuses with "No data available" — measured on lab2x1
-/// (systemd 259.9, bwrap 0.11.1) by bisecting the namespace flags: the same command works
-/// with `--unshare-user` alone and fails the moment `--unshare-pid` joins. That refusal is
-/// systemd's, not the boundary's; the dbus transport the pair names (`busctl --user`,
-/// `$DBUS_SESSION_BUS_ADDRESS`) works inside the same sandbox, which is what this measures.
+/// `systemd-run --user --scope` is NOT tried inside the seat: systemd 257+ dials the manager's
+/// private socket, whose auth needs a pid a fresh PID namespace cannot show. That refusal is
+/// systemd's, not the boundary's; the dbus transport (`busctl --user`) works, and is what this
+/// checks.
 #[test]
 fn a_wide_seat_sees_the_user_bus_and_reaches_the_socket() {
     let Some(f) = Fixture::new("bus") else {

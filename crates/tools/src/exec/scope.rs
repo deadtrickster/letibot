@@ -330,26 +330,20 @@ pub trait ScopeTree: Send + Sync {
     }
 
     /// Whether a scope of this tree IS a process group, so a run opened in it must LEAD one
-    /// (`process_group(0)`) or the `$$` its wrapper records names a group the run is not in — and
-    /// then nothing about the job's own process tree can be read back, killed, or measured.
+    /// (`process_group(0)`) or the `$$` its wrapper records names a group the run is not in.
     ///
-    /// `false` for a cgroup tree, where membership is written to `cgroup.procs` and has nothing to
-    /// do with the pid. This is the question the spawn asks in place of `cfg!(target_os)`, which
-    /// was the same fact spelled as a platform: it is the TREE that is a process group, and a test
-    /// on a Linux box that has a cgroup of its own still needs the tree, not the OS.
+    /// `false` for a cgroup tree, where membership is `cgroup.procs`. Asked instead of
+    /// `cfg!(target_os)`: it is the TREE that is a process group, and Linux tests use it too.
     fn scope_is_process_group(&self) -> bool {
         false
     }
 
-    /// Whether a cap this tree is given is HELD BY THE KERNEL. `true` is `memory.max` written and
-    /// enforced at the instant a process reaches it, which is the only way a cap can be held: no
-    /// reader is fast enough to beat a runaway.
+    /// Whether a cap this tree is given is HELD BY THE KERNEL (`memory.max`, enforced at the
+    /// instant; no reader beats a runaway).
     ///
-    /// `false` - the default - is a tree that records the number and can say what the scope holds
-    /// but cannot enforce it. Such a cap is still a promise, and a promise someone has to keep: on
-    /// those hosts [`crate::exec::capwatch::CapWatch`] reads [`memory_use`](Self::memory_use) once
-    /// a second and ends the scope itself. A tree that answers `true` is watched by nobody, so the
-    /// one host with a kernel controller behaves exactly as it always has.
+    /// `false`, the default, records the number without enforcing it; on such hosts
+    /// [`crate::exec::capwatch::CapWatch`] reads [`memory_use`](Self::memory_use) once a second
+    /// and ends the scope itself. A `true` tree is watched by nobody.
     fn memory_cap_is_kernel_held(&self) -> bool {
         false
     }
@@ -1412,8 +1406,7 @@ pub fn throttle(dir: &Path, bytes: u64) -> Result<(), String> {
 }
 
 /// Keep no core dump from this child or anything it starts. A command the harness ends for size
-/// (SIGXFSZ, a killed test) is an expected ending, and its dump is what filled the operator's
-/// desktop and the unit table (R191, G5); the rlimit is inherited, so it is the whole tree.
+/// (SIGXFSZ, a killed test) is an expected ending. The rlimit is inherited by the whole tree.
 #[cfg(unix)]
 pub fn keep_no_core(cmd: &mut std::process::Command) {
     use std::os::unix::process::CommandExt;
@@ -1442,30 +1435,17 @@ pub const JOB_OOM_SCORE_ADJ: i32 = 500;
 
 /// Give this child a deliberate `oom_score_adj` before it execs, leaving this process alone.
 ///
-/// The score is INHERITED, which is the bug: it comes from wherever the daemon was started, so a box
-/// whose launcher, tmux server or PID 1 sits at `-1000` hands `-1000` to every shell, every
-/// `letibot-tui`, every `harnessd` and every job under it. A memory-capped job at `-1000` cannot be
-/// killed: the memcg OOM killer looks for the worst process it is ALLOWED to kill, finds none,
-/// reclaims to the wall and retries. Measured on lab2x1 (R433): one 2 GiB job whose `grep` ran at
-/// `-1000` accumulated 380,782,063 `memory.events:oom` against `oom_kill 0` in seven hours, and the
-/// ~347 GB each that wrote to `kern.log` and `syslog` filled the root disk to 0 bytes.
+/// The score is INHERITED from wherever the daemon was started, and a job at `-1000` cannot be
+/// OOM-killed: the memcg killer finds nothing it may kill and reclaims forever, flooding the logs.
+/// 500 is above what a plain process, the daemon and the operator's shell carry, so the job that
+/// outgrew its cap is the one that dies. The daemon keeps its own value.
 ///
-/// 500 is above the `0` a plain process inherits and above what the daemon and the operator's shell
-/// carry on such a box, so the job that needs memory its cap did not give it is the process that
-/// dies — which is what `memory.max` and `memory.oom.group=1` are for. The daemon keeps its own
-/// value: it holds every session, and it is not this row's to make killable.
+/// The write is to `/proc/self` (the CHILD after the fork) and survives `exec` and every fork. It
+/// only ever raises - lowering is `EACCES` unprivileged. A failure leaves the command running
+/// unhardened rather than failing the spawn.
 ///
-/// The write is to `/proc/self`, which after the fork is the CHILD, and the score survives `exec`
-/// and passes to every fork — so this one write covers the join wrapper, its `exec "$@"`, a bwrap
-/// and everything the command forks after it. It is a raise, never a lowering: an unprivileged
-/// process may raise its own score and is refused (`EACCES`) when it lowers one, so a box that
-/// already chose a higher number keeps it. A host with no `/proc`, or a policy that pinned the
-/// score, leaves the command running exactly as it does today rather than failing the spawn: the
-/// score is a hardening, and a command refused over it is a worse failure than one unhardened.
-///
-/// Nothing between the fork and the exec allocates: a NUL-terminated literal for `open(2)` and bytes
-/// from static memory, because a `malloc` in a forked child of a multithreaded process can deadlock
-/// on a lock another thread held at the fork.
+/// Nothing between the fork and the exec allocates: a `malloc` in a forked child of a
+/// multithreaded process can deadlock on a lock another thread held at the fork.
 #[cfg(unix)]
 pub fn raise_oom_score(cmd: &mut std::process::Command) {
     use std::os::unix::process::CommandExt;
@@ -1953,27 +1933,16 @@ pub fn live_members(scope: &ScopeId) -> Vec<u32> {
 }
 
 /// Ask every process in a scope to stop, and wait `grace` for the ones that will do it themselves.
-/// Returns the two lists that describe what happened: the processes the scope held when the ask was
-/// made, EACH NAMED, and the ones STILL there when the grace ran out. The second is often empty,
-/// which is the common answer and the whole reason the ask comes before the kill.
+/// Returns the processes the scope held when the ask was made, EACH NAMED, and the ones STILL there
+/// when the grace ran out (often none - the reason the ask comes before the kill).
 ///
-/// The first list cannot be read back afterwards, which is why it is given back — and it is read
-/// before any signal: [`Reaped::observe`] takes the command line from `/proc` (libproc on macOS)
-/// while the process is still there to be asked, and one that stops on the SIGTERM has no `/proc`
-/// entry by the time [`ScopeTree::end`] runs. A record of what a job left behind that is named after
-/// the kill is a record of pids, which identifies nothing an hour later.
+/// The first list is read before any signal: [`Reaped::observe`] takes the command line while the
+/// process still has a `/proc` entry, since a pid alone identifies nothing an hour later. A zero
+/// `grace` asks without waiting and reports everyone as still there.
 ///
-/// A zero `grace` asks and does not wait, and then reports everyone as still there: nothing was
-/// given the chance to stop, and a caller that passes zero is not in a position to claim otherwise.
-///
-/// That kill cannot be refused, so this is a leftover's only chance to clean up after itself: an
-/// orphaned compiler half-way through a file, a server closing its listening socket, a `caffeinate`
-/// releasing its display assertion. The kill stays the tree's, so this is not a second mechanism —
-/// it is the courtesy before the one mechanism.
-///
-/// Members are signalled by pid rather than by group because that is the one ask both trees can
-/// make; a process forked during the grace is not reached by the ask and is reached by the `end`
-/// that follows, which takes the whole scope.
+/// The kill stays the tree's ([`ScopeTree::end`]); this is the courtesy before it. Members are
+/// signalled by pid, the one ask both trees can make; a process forked during the grace is taken
+/// by the `end` that follows.
 pub fn ask_to_stop(
     tree: &dyn ScopeTree,
     scope: &ScopeId,

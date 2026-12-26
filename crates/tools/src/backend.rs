@@ -201,7 +201,7 @@ pub trait ExecBackend: Send + Sync {
     /// answers `Outside`, which a caller reading it as "no refusal" takes for a yes), and a wide
     /// root's fence refuses the letibot store by name. A harness that hands the model a note to
     /// fetch must ask this first: the notes are read off the daemon's disk, which no session's
-    /// view reaches, so a `read` of one is refused (R508).
+    /// view reaches, so a `read` of one is refused.
     fn reads(&self, path: &std::path::Path) -> bool {
         if let Some(root) = self.root_path() {
             let root = std::path::Path::new(&root);
@@ -372,7 +372,7 @@ pub trait ExecBackend: Send + Sync {
     }
 
     /// The session is over and there is NOTHING to keep: a child stopped before it ran a turn made
-    /// no work, and a copy-back for it spends minutes delivering nothing (R519). Defaults to
+    /// no work, and a copy-back for it spends minutes delivering nothing. Defaults to
     /// [`Self::close`], which is right for every substrate whose closing carries no work.
     fn discard(&self) -> Option<String> {
         self.close()
@@ -1242,7 +1242,7 @@ impl ExecBackend for HostBackend {
         Ok(out)
     }
 
-    /// The walk, with a symlinked directory listed but never descended into (R617). `list` reports
+    /// The walk, with a symlinked directory listed but never descended into. `list` reports
     /// a link to a directory as one, so a link back into an ancestor - or a cycle of two links -
     /// queued its target for ever: one search of a small tree never returned.
     fn list_tree(

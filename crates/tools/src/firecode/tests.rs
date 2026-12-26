@@ -217,7 +217,7 @@ fn down_waits_while_the_copy_out_is_pending() {
 }
 
 /// The bound on the tree copy follows the tree: a fixed clock kills a copy for being big or for a
-/// slow disk, and the dry run has already weighed it, so the number is a function of the work (R537).
+/// slow disk, and the dry run has already weighed it, so the number is a function of the work.
 #[test]
 fn the_copy_bound_follows_the_tree_it_copies() {
     const GIB: u64 = 1024 * 1024 * 1024;
@@ -1484,7 +1484,7 @@ fn a_rescue_reads_out_the_bundle_its_own_guest_staged() {
     );
 }
 
-/// R220: a copy of a WORKTREE must not keep the source's `gitdir` link. A worktree's `.git` is a
+/// A copy of a WORKTREE must not keep the source's `gitdir` link. A worktree's `.git` is a
 /// file naming `<main>/.git/worktrees/<name>`, so a copy that keeps it is a second working tree
 /// attached to the same admin entry: `git add` in the copy writes the source's index and `git
 /// commit` moves the source's branch. The copy gets a repository of its own - a bare clone that
@@ -1568,7 +1568,7 @@ fn a_copied_worktree_gets_a_repository_of_its_own() {
     );
 }
 
-/// R234: a second boot on a box whose one slot is held waits for it instead of failing, and the
+/// A second boot on a box whose one slot is held waits for it instead of failing, and the
 /// backend it gets names the wait; with the slot never freed it is refused naming the load.
 #[test]
 fn a_vm_boot_queues_for_the_boxs_boot_slot() {
@@ -1669,8 +1669,8 @@ fn a_placement_with_no_owner_passes_no_stamp() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// R519. A spawn stopped before its VM was placed does no work at all: the copy is not made and
-/// the boot is not started, so nothing is left to tear down and nothing to collect.
+/// A spawn stopped before its VM was placed does no work at all: the copy is not made and the
+/// boot is not started, so nothing is left to tear down and nothing to collect.
 #[test]
 fn a_stop_before_the_placement_copies_nothing_and_boots_nothing() {
     let _alone = DOWN_ALL.lock().unwrap_or_else(|e| e.into_inner());
@@ -1700,7 +1700,7 @@ fn a_stop_before_the_placement_copies_nothing_and_boots_nothing() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// R519. A stop that lands while the copy is running abandons it where it is: the partial copy is
+/// A stop that lands while the copy is running abandons it where it is: the partial copy is
 /// removed rather than kept as debris, and no boot follows it.
 #[test]
 fn a_stop_during_the_copy_abandons_it_and_leaves_no_partial_copy() {
@@ -1739,9 +1739,8 @@ fn a_stop_during_the_copy_abandons_it_and_leaves_no_partial_copy() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// R519. A stop that lands while `firecode up` is in flight kills the client: the call returns in
-/// seconds rather than when the boot finishes, the VM it may have started is brought down, and the
-/// answer says which ending this was instead of blaming a deadline that never passed.
+/// A stop that lands while `firecode up` is in flight kills the client: the call returns in
+/// seconds, the VM it may have started is brought down, and the answer names this ending.
 #[test]
 fn a_stop_during_the_boot_kills_it_and_brings_the_vm_down() {
     let _alone = DOWN_ALL.lock().unwrap_or_else(|e| e.into_inner());
@@ -1782,7 +1781,7 @@ fn a_stop_during_the_boot_kills_it_and_brings_the_vm_down() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// R519, second half: a child that ran no turn has nothing to collect, so its end asks firecode for
+/// Second half: a child that ran no turn has nothing to collect, so its end asks firecode for
 /// no copy-out at all - `down --discard --no-wait` - instead of copying a 5 GiB tree back to deliver
 /// nothing.
 #[test]

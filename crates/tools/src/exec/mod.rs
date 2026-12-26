@@ -103,7 +103,7 @@ pub enum ExecError {
     NoCredentialMechanism(String),
     /// This host cannot do the one-off operation at all: a read-only probe rides no
     /// process-lifetime machinery, and a host that never wired one answers by name rather
-    /// than pretending to have looked (R452).
+    /// than pretending to have looked.
     Unsupported(String),
 }
 

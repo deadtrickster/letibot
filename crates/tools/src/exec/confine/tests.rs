@@ -178,7 +178,7 @@ fn the_default_disclosure_states_the_tmpfs_home_cost() {
     assert!(d.contains("DENIED"), "{d}");
 }
 
-/// R547, red first: a wide seat hands the command the address of the user's own systemd
+/// Red first: a wide seat hands the command the address of the user's own systemd
 /// manager. The view already reaches `/run/user/<uid>/bus` unmasked; `--clearenv` was the
 /// only thing hiding it, and `systemd-run --user` says "not defined" without the pair.
 #[test]
@@ -1917,9 +1917,8 @@ fn a_helper_setup_failure_is_not_reported_as_the_commands_answer() {
 #[test]
 fn a_views_own_paths_are_made_real_so_a_mask_never_hangs_off_a_link() {
     // bwrap creates a mount's DESTINATION through the spelling it is handed, so one mask hanging
-    // off a link refuses the whole argv with `Can't mkdir parents`. MEASURED (R520): a daemon
-    // whose `$HOME` sat under a scratch root's `/tmp/lbt-<pid>` link never opened its wide seat,
-    // and every one-shot fixture in the suite exited 1 before it ran a word.
+    // off a link refuses the whole argv with `Can't mkdir parents`, e.g. a `$HOME` under a scratch
+    // root's `/tmp/lbt-<pid>` link.
     let dir = std::env::temp_dir().join(format!("letibot-realpaths-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let real = dir.join("real");
@@ -1952,11 +1951,9 @@ fn a_views_own_paths_are_made_real_so_a_mask_never_hangs_off_a_link() {
 
 #[test]
 fn a_name_a_view_keeps_inside_a_covered_dir_is_kept_as_the_program_spells_it() {
-    // The other half of the R520 fix: a `kept` entry and a grant exist so a program can spell them,
-    // and the last component is often a symlink itself - an agent socket linked in from
-    // `/run/user/<uid>/…`, `~/.cargo` -> `/data/cargo`. Canonicalising the WHOLE path moves the bind
-    // to the target, and the covered dir (or the view) no longer has the name: `connect($SSH_AUTH_SOCK)`
-    // answers ENOENT, and a toolchain bound at its real name is absent at the one the tools use (R537).
+    // The last component of a `kept` entry is often a symlink (an agent socket under
+    // `/run/user/<uid>/…`, `~/.cargo` -> `/data/cargo`). Canonicalising the WHOLE path would move
+    // the bind to the target, and the name the tools use would answer ENOENT.
     let dir = std::env::temp_dir().join(format!("letibot-keepname-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let project = dir.join("project");

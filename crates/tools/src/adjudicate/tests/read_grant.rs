@@ -497,16 +497,12 @@ fn a_wide_view_refuses_only_what_no_mask_could_be_made_to_show() {
     );
 }
 
-/// An answer from a head that saw an older card still names `grant_read` on the workspace. The call
-/// runs no further - the rung is not in this card's ladder, so the answer names nothing the request
-/// offered and a non-conforming answer never opens the gate - and no grant is kept, which is the
-/// half that used to matter: at the base this answer bound the workspace read-only.
+/// An answer from a head that saw an older card still names `grant_read` on the workspace. The
+/// rung is not in this card's ladder, so the answer names nothing offered, the gate stays shut,
+/// and no grant is kept.
 ///
-/// The command names the workspace under its REAL path while the session's own workspace is a
-/// symlink to it, which is the shape that makes layer A judge a read-only command at exec (the
-/// region is not lexically inside the checkout) and so raise a card. An answer a head gives and one
-/// a seat gives through `leticode_answer` are the same `Reply::Permission` over the same socket and
-/// are read by this one function, so this is the door both take.
+/// The command names the workspace by its REAL path while the session's workspace is a symlink, so
+/// layer A judges at exec and raises a card. Head and `leticode_answer` replies take this door.
 #[test]
 fn an_answer_naming_a_rung_the_card_did_not_offer_keeps_no_grant() {
     let w = World::new("stale");
