@@ -171,7 +171,7 @@ impl Store {
 
     /// Record the point this session was put at. The write overwrites `consented_at` — that column
     /// describes the point now in force — but never `allow_all_confirmed_at`, so a session moving
-    /// back to automode keeps the record that a person had confirmed its allow-all (R418).
+    /// back to automode keeps the record that a person had confirmed its allow-all.
     pub fn set_session_mode(
         &self,
         session_id: &str,
@@ -231,7 +231,7 @@ impl Store {
 
     /// The instant a person last confirmed `allow-all` for this session, if ever — including while
     /// the session stands at some narrower point. This is the evidence a seat's restore is allowed
-    /// to stand on (R418), so it is read from the row and never from what the requester claims.
+    /// to stand on, so it is read from the row and never from what the requester claims.
     pub fn session_allow_all_confirmed(&self, session_id: &str) -> Result<Option<String>> {
         Ok(self
             .at("session_mode")
@@ -296,7 +296,7 @@ mod tests {
         );
     }
 
-    /// R418. The instant beside the POINT belongs to the point: `set_session_mode` overwrites it, so
+    /// The instant beside the POINT belongs to the point: `set_session_mode` overwrites it, so
     /// the next narrowing drops it along with the point. `allow_all_confirmed_at` is the record that a
     /// PERSON answered, which is what a restore stands on, and a move must not reach it.
     #[test]

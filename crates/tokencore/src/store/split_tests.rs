@@ -801,9 +801,8 @@ fn an_import_files_the_session_where_its_rows_landed() {
 /// A transfer out of a split store carries `session.project`, and a single-file store has never
 /// had that column: it is the split that added it, and `all_schema_sql` (the DDL a single file is
 /// created from) has no part of it. The refusal has to name the FILE it opened and the column it
-/// lacks, because the file is what the operator can change. It said `the destination build is not
-/// the build that wrote the file` on 2026-12-16 for two boxes at ONE commit (mac1 #4664, to
-/// arangodb1), and the operator spent the report looking for a version mismatch that did not exist.
+/// lacks, because the file is what the operator can change - not a version mismatch, since two
+/// boxes at ONE commit can refuse each other this way.
 #[test]
 fn an_import_into_a_single_file_store_names_the_file_and_the_column() {
     let from = temp("single-column-from");

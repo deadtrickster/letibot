@@ -692,12 +692,9 @@ fn opened_file(tx: &rusqlite::Transaction<'_>) -> String {
 /// The refusal when the file coming in names a column this store's table has not got - and the
 /// truth of it. The FILE is the thing an operator can change, so the file is what is named.
 ///
-/// This used to say `the destination build is not the build that wrote the file`, and that is
-/// often false: `session.project` came in with the SPLIT, and the DDL a single `sessions.db` is
-/// created from (`split::all_schema_sql`) has no part of it, so two boxes at ONE commit can refuse
-/// each other over a file's shape. That is what mac1 #4664 reported - 43 transcripts and 22401
-/// items carried to arangodb1 and refused there, with the operator looking for a version mismatch
-/// that did not exist.
+/// Not a build mismatch: `session.project` came in with the SPLIT, and the DDL a single
+/// `sessions.db` is created from (`split::all_schema_sql`) has no part of it, so two boxes at ONE
+/// commit can refuse each other over a file's shape.
 fn column_missing(
     tx: &rusqlite::Transaction<'_>,
     who: Option<&str>,

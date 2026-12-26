@@ -659,7 +659,7 @@ fn every_project_method_runs_on_a_split_set() {
         "a choice clears a mark somebody else left"
     );
     assert_eq!(s.session_point_from("s-nobody").unwrap(), None);
-    // The record a person's confirm leaves (R418): a stamp only lands on a row that exists, and it
+    // The record a person's confirm leaves: a stamp only lands on a row that exists, and it
     // outlives the point, so a session that comes back down to automode still says it was confirmed.
     assert!(
         !s.confirm_session_allow_all("s-nobody", "2026-12-04T00:00:00Z")
