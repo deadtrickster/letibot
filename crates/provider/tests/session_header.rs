@@ -217,9 +217,9 @@ fn a_door_with_its_cache_key_off_still_names_the_session() {
     );
 }
 
-/// A cloud door is told nothing, whatever its body carries. This is the case that used to send the
-/// instance's name in the session header: a metered door's key is `letibot-<pid>-<n>`, minted for
-/// ITS cache, and an operator's session id has no business on a third party's wire.
+/// A cloud door is told nothing, whatever its body carries: a metered door's key is
+/// `letibot-<pid>-<n>`, minted for ITS cache, and an operator's session id has no business on a
+/// third party's wire.
 #[test]
 fn a_cloud_door_is_never_told_the_session() {
     let stub = a_stub();

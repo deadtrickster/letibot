@@ -8,7 +8,7 @@
 //! couple of seconds per address, so that a check before a round costs one local request instead of
 //! a stall.
 //!
-//! The busy count comes from `GET /metrics` (R715), not from the slot list. A server run
+//! The busy count comes from `GET /metrics`, not from the slot list. A server run
 //! `--parallel 1 --parallel-max 2` opens its second seat when a request arrives for it, so `/slots`
 //! and `/props` `total_slots` list ONE until the box is already full: they say what exists now and
 //! never the maximum, and a door capped on them behaves as one seat while its operator asked for
@@ -83,7 +83,7 @@ impl Reading {
     /// The gauges path takes the key as the capacity: the server creates a seat when a request needs
     /// one, so the seats it lists are not the seats it has. `/props` `parallel_max` caps it from
     /// above when the server publishes one, because past that number no seat will ever open. The
-    /// slot-list path is the exception, and keeps R711's rule: a server with no gauges is asked how
+    /// slot-list path is the exception: a server with no gauges is asked how
     /// many seats it has, and the list is what it answered. `None` is the reading that said nothing.
     pub fn capacity_at(self, limit: usize) -> Option<usize> {
         match self {

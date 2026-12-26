@@ -12,9 +12,7 @@
 //!   system role at all: on those, the words go in a user turn ([`MidSystem::AsUser`]).
 //! - A server that renders the conversation with the model's OWN chat template answers a later
 //!   system message with a `500` no retry can lift - Qwen's template raises
-//!   `System message must be at the beginning.` Measured on lab2x1: 355 messages, `[0]` the
-//!   system prompt, the summary turn's instruction appended at the end, and six identical
-//!   refusals in 32 s.
+//!   `System message must be at the beginning.`
 //!
 //! Three sources decide it, in this order: a refusal that named the template rule (the server
 //! proved it, so the flip holds for the rest of the daemon's life); the operator's `mid_system`
@@ -124,12 +122,8 @@ impl MidSystem {
 /// after the cached history": a compaction's summary, a prune, a re-seat, and the `system` message
 /// an HTTP caller sends to this daemon's own head (`harnessd::httphead`).
 ///
-/// Reading the position instead cost both things that rule was written to protect. The note stays
-/// row 1 for the rest of the session, so the harness's instructions left every later request; and
-/// the request's head moved off the prefix it shares with every other turn to text only this
-/// session has. On darwin (R488) the divergence landed at token 25 718 of 248 940 — the end of the
-/// tool preamble — so a fork re-prefilled the whole conversation, and 86 of them cost about 2.4
-/// GPU-hours on the box that answers the operator's own heads.
+/// Reading the position instead would drop the harness's instructions from every later request
+/// and move the request's head off its shared prefix, re-prefilling the conversation at a fork.
 pub fn leads_with_the_prompt(items: &[TranscriptItem]) -> bool {
     matches!(
         items.first(),
@@ -200,7 +194,7 @@ mod tests {
     use super::*;
     use crate::presets::ALL;
 
-    /// The shipped Qwen template, verbatim: the one that raised on lab2x1.
+    /// The shipped Qwen template, verbatim: one that raises on a later system message.
     const QWEN: &str = include_str!("../../dialect-qwen/template/qwen3.8-flash-next.jinja");
 
     #[test]
@@ -223,7 +217,7 @@ mod tests {
         assert!(!MidSystem::protocol_takes_it(Protocol::GenAi));
     }
 
-    /// The template that caused the report, read as it is written: Qwen raises, so a door
+    /// The shipped Qwen template, read as it is written: it raises, so a door
     /// serving it may not be sent a later system message.
     #[test]
     fn the_shipped_qwen_template_is_read_as_refusing_it() {

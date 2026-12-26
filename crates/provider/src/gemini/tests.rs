@@ -125,7 +125,7 @@ fn a_transcript_becomes_contents_with_two_roles_and_a_system_instruction() {
     );
 }
 
-/// R415: a call whose stored argument text is not an object travels as `{"_raw": "<text>"}`, not as
+/// A call whose stored argument text is not an object travels as `{"_raw": "<text>"}`, not as
 /// an empty `args` — the model still sees the call it made, and `args` stays the object the API
 /// validates against.
 #[test]

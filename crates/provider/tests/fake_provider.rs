@@ -698,7 +698,7 @@ fn a_refusal_that_names_its_picture_cap_is_retried_at_that_number_and_kept() {
         assert_eq!(pictures(&seen[1].1), 50, "the number the refusal named");
     }
     // And the session CONTINUES: the next turn starts under the cap, so it is answered by the first
-    // request and never meets the refusal that used to end it.
+    // request and never meets the refusal.
     p.complete(&req, &mut |_| StreamFlow::Continue)
         .expect("the next turn is answered at the door's cap");
     {

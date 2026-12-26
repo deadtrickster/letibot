@@ -1,4 +1,4 @@
-//! R509: a vendor's doors are a FAMILY, and the family's order is how a door that cannot pay is
+//! A vendor's doors are a FAMILY, and the family's order is how a door that cannot pay is
 //! replaced. `glm` is the pay-as-you-go key and `glm-coding` the coding plan, and they bill apart -
 //! so a balance that is empty on one says nothing about the other, and the only way to name the
 //! other without a catalogue lookup per caller is the family the doors' names already spell.

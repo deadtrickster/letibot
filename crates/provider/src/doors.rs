@@ -1,4 +1,4 @@
-//! The doors this box can answer on, as ONE list (R511).
+//! The doors this box can answer on, as ONE list.
 //!
 //! A `task` spawn, a `/models` line and the `harness` view all had to say which doors exist, and
 //! each said it differently: the spawn refused a name it could not resolve with the registry's

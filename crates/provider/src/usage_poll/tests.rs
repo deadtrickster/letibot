@@ -123,7 +123,7 @@ fn zai_windows_are_read_off_percentage() {
 }
 
 /// The coding plan's weekly window as its console reports it: `unit` 6 with `number` 1. Named by its
-/// seven days, which the status bar used to print as `1d` - and which is the one spelling
+/// seven days, not `1d` - which is the one spelling
 /// `usage_warn::Kind::of` reads as weekly, so the 70% notice still fires.
 #[test]
 fn a_zai_week_is_seven_days_and_not_one() {

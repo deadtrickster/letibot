@@ -403,7 +403,7 @@ fn input_items(
                         "type": "function_call",
                         "call_id": call.id,
                         "name": call.name,
-                        // A JSON string here too, so the same R415 rule: never text the
+                        // A JSON string here too, so the same rule: never text the
                         // server would fail to parse.
                         "arguments": crate::messages::wire_arguments_text(&call.arguments),
                     })));
@@ -423,7 +423,7 @@ fn input_items(
                 media,
                 blobs: _,
             } => {
-                // R732: an over-cap body is carried as its bounded form, never at the stored size.
+                // An over-cap body is carried as its bounded form, never at the stored size.
                 let sent = crate::messages::sent_payload(name, payload);
                 let payload: &str = sent.as_ref();
                 let own_author = matches!(

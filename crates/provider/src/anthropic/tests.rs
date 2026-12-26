@@ -502,7 +502,7 @@ fn a_result_answers_its_call_and_a_failure_carries_is_error() {
     assert_eq!(messages[4]["content"][0]["is_error"], true);
 }
 
-/// R415: a call whose stored argument text is not an object still travels as an object, with the
+/// A call whose stored argument text is not an object still travels as an object, with the
 /// text under `_raw`. This door never 500ed for a malformed call — it answered by forgetting it,
 /// which loses the call from the model's own history.
 #[test]

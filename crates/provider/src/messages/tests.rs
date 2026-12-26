@@ -39,10 +39,8 @@ fn picture_ref() -> String {
 /// The summary instruction, a `/models` update and a restart notice all arrive this way: a
 /// `System` item appended after the conversation, because rewriting message 0 costs a re-prefill.
 /// The chat-completions list takes one anywhere a row can sit, so a door that says `native` keeps
-/// it. The item here is NOT last, which is the case that broke: a request that ENDS on a system
-/// message already went as a user turn for every vendor ([`trailing_system_becomes_user`]), and
-/// the 355-message summary request that raised on lab2x1 had rows after the instruction - the
-/// pairing pass appends them - so it went out as a `system` turn in the middle of the list.
+/// it. The item here is NOT last: a request that ENDS on a system message goes as a user turn for
+/// every vendor ([`trailing_system_becomes_user`]), but the pairing pass can append rows after it.
 #[test]
 fn a_system_item_after_the_first_is_a_system_turn_on_a_door_that_takes_one() {
     let items = mid_history_system();
@@ -127,13 +125,9 @@ fn a_leading_system_item_stays_a_system_turn_whatever_the_door_says() {
     }
 }
 
-/// R488. What sits between the tool preamble and the first history message is the request's stable
-/// prefix, and it must be the SAME BYTES on every turn. It was not: a fork writes its note as row 1
-/// of the new transcript, and any leading `System` row was taken for the prompt — so at the fork
-/// the head flipped from the prefix's bytes to that note, the harness's instructions left every
-/// later request, and the head became text only this session has. Measured on darwin: the
-/// divergence landed at token 25 718 of 248 940, the end of the tool preamble, so each of 86 forks
-/// re-prefilled a whole conversation (~2.4 GPU-hours) instead of its note.
+/// What sits between the tool preamble and the first history message is the request's stable
+/// prefix, and it must be the SAME BYTES on every turn. A fork writes its note as row 1 of the new
+/// transcript; taking it for the prompt would re-prefill the whole conversation at every fork.
 #[test]
 fn the_head_is_the_same_bytes_before_and_after_a_fork_note() {
     const SYSTEM: &str = "You are a careful software engineering assistant.";
@@ -1352,7 +1346,7 @@ fn an_empty_tool_result_is_sent_as_no_output() {
     assert_eq!(tool["content"], "(no output)");
 }
 
-/// R415's two forms, which every dialect shares: an object goes out as the stored bytes — these are
+/// The two argument forms every dialect shares: an object goes out as the stored bytes — these are
 /// prompt prefix, and a re-serialised call is a re-prefilled one — and anything else goes out as an
 /// object holding the text, because a server that parses it wants an object rather than a string.
 #[test]

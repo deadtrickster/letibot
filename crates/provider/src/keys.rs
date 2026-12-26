@@ -1010,7 +1010,7 @@ fn parse_file(path: &Path) -> Result<ProvidersFile, String> {
 /// stays private — a caller learns whether it parses and nothing else.
 ///
 /// This is also the one place a `[provider.<name>]` key this build does not read is still refused:
-/// a running daemon says it and ignores it (R716), so a typo has to be caught where a person is
+/// a running daemon says it and ignores it, so a typo has to be caught where a person is
 /// checking the file on purpose.
 pub fn validate_text(text: &str) -> Result<(), String> {
     let parsed = parse_text(text)?;

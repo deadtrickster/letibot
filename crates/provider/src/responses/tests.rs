@@ -158,7 +158,7 @@ fn the_request_is_input_items_and_the_record_is_ours() {
     assert!(body["tools"][0].get("function").is_none(), "{body:#?}");
 }
 
-/// R415: `arguments` is a JSON string on this wire too, so a stored call whose text does not parse
+/// `arguments` is a JSON string on this wire too, so a stored call whose text does not parse
 /// goes out as `{"_raw": "<text>"}` and the request keeps building.
 #[test]
 fn a_malformed_call_carries_its_text_and_the_request_still_builds() {
@@ -569,7 +569,7 @@ fn a_transcript_that_leads_with_a_system_row_keeps_it_in_place() {
     assert_eq!(body["input"][0]["role"], "developer");
 }
 
-/// The same rule where it cost 2.4 GPU-hours (R488): a fork's note leads the new transcript, and it
+/// The same rule where it cost 2.4 GPU-hours: a fork's note leads the new transcript, and it
 /// is an `Update`, not the prompt. `instructions` is a top-level field, so there was never an
 /// ordering reason to leave it out — and leaving it out moved the head of every later request off
 /// the bytes the prefix cache is keyed on, and took the harness's instructions with it.

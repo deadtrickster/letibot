@@ -1,13 +1,10 @@
-//! What a model server says about its own seats (R711), read the way the round check reads it:
+//! What a model server says about its own seats, read the way the round check reads it:
 //! through `seats`, which asks the server at most once per beat, and through `full_at`, which
 //! decides whether a round may go.
 //!
-//! R715 moved the busy count to `GET /metrics` and the capacity to the key. A llama.cpp server run
-//! `--parallel 1 --parallel-max 2` opens its second seat when a request arrives for it, so the slot
-//! list shows ONE seat however full the box is: it says what exists now, never the maximum. The
-//! gauges say what is working and what is queued, and the operator's `max_concurrent` says how many
-//! seats the door has — capped by `/props` `parallel_max` when the server publishes one. `/slots`
-//! is what is read when `/metrics` is absent or unparsable, with the slot list's own cap.
+//! The busy count comes from `GET /metrics` and the capacity from `max_concurrent`, capped by
+//! `/props` `parallel_max`: a `--parallel-max` server opens seats on demand, so its slot list shows
+//! what exists now, never the maximum. `/slots` is read when `/metrics` is absent or unparsable.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
@@ -275,7 +272,7 @@ fn the_slot_list_caps_the_key_when_it_is_all_the_server_answers() {
     assert_eq!(Reading::Unknown.numbers(3), None);
 }
 
-/// The box R711 got wrong: `--parallel 1 --parallel-max 2`, told `max_concurrent = 2`. The slot
+/// A box with `--parallel 1 --parallel-max 2`, told `max_concurrent = 2`. The slot
 /// list shows the one seat that exists, the gauges say one request is working, and the second seat
 /// is opened when the next request arrives — so the door is NOT full and the round goes.
 #[test]

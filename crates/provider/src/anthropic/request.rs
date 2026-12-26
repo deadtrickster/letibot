@@ -75,9 +75,9 @@ pub(super) struct Policy<'a> {
 /// The `system` field: the request's prompt, plus a leading `System` item ONLY when that item is
 /// the prompt itself (`Bootstrap`, a resumed or imported transcript's message 0) — see
 /// [`crate::mid_system::leads_with_the_prompt`]. The cache breakpoint goes on the last block, so
-/// this field is exactly the part of the prefix every request of the conversation shares: joining a
-/// fork's note into it moved the breakpoint's own block at the fork, which is R488. A note is a
-/// turn, and `messages` gives it the shape every other `System` item gets here.
+/// this field is exactly the part of the prefix every request of the conversation shares; a fork's
+/// note joined here would move the breakpoint at the fork. A note is a turn, and `messages` gives
+/// it the shape every other `System` item gets here.
 pub(super) fn system(system: &str, items: &[TranscriptItem], cache: bool) -> Option<Value> {
     let mut blocks: Vec<Value> = Vec::new();
     let (shared, late) = letibot_transcript::split_late_system(system);
@@ -251,8 +251,8 @@ pub(super) fn messages(
                             "id": call.id,
                             "name": call.name,
                             // The API wants an object; the tree keeps the model's raw text
-                            // because a dialect replays it verbatim, and R415 keeps the text of a
-                            // call whose raw text is not one.
+                            // because a dialect replays it verbatim, and `wire_arguments` keeps
+                            // the text of a call whose raw text is not one.
                             "input": crate::messages::wire_arguments(&call.arguments),
                         }),
                         false,
@@ -272,7 +272,7 @@ pub(super) fn messages(
                     own_author.push(call_id.clone());
                 }
                 let failed = is_error(outcome);
-                // R732: an over-cap body is carried as its bounded form, never at the stored size.
+                // An over-cap body is carried as its bounded form, never at the stored size.
                 let sent = crate::messages::sent_payload(name, payload);
                 // An empty text block is refused by some servers of this API (Kimi's): a command
                 // that printed nothing says so instead.

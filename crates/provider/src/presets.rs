@@ -157,10 +157,10 @@ pub enum ThinkingOff {
 pub const DEFAULT_THINKING_OFF_KWARG: &str = "enable_thinking";
 
 /// The body field a budget door spends its effort in: llama.cpp's per-request reasoning cap, applied
-/// after the template is rendered, so it is not part of the prompt (R424).
+/// after the template is rendered, so it is not part of the prompt.
 pub const REASONING_BUDGET_FIELD: &str = "reasoning_budget_tokens";
 
-/// Effort spent as a per-request token budget instead of a word the template reads (R424).
+/// Effort spent as a per-request token budget instead of a word the template reads.
 ///
 /// Some self-hosted doors print the level in their own system block ("Reasoning effort is set to
 /// X"), which makes the level part of the prompt: every `/effort` re-prefills the conversation and
@@ -280,7 +280,7 @@ impl Compat {
 
     /// What one request sends in [`REASONING_BUDGET_FIELD`], or `None` when it sends no field: the
     /// level's budget, and 0 for a turn asked not to think, which on this door is the switch —
-    /// nothing template-visible changes, so the cheap wake stays cheap (R424).
+    /// nothing template-visible changes, so the cheap wake stays cheap.
     pub fn effort_budget_tokens(&self, asked: Option<bool>, level: Option<Effort>) -> Option<u32> {
         let b = self.effort_budget?;
         if asked == Some(false) {
@@ -1146,10 +1146,8 @@ mod tests {
     /// one key on two hosts - give two. This is what a `402` is about, and what a fallback rules
     /// out whole.
     ///
-    /// The one over-grouping the rule makes is known: `glm` and `glm-coding-cn` share bigmodel.cn
-    /// and the one key, so a `402` on the pay-as-you-go door rules the coding-plan door out too
-    /// until a call on either succeeds. A `wallet` field on the preset is the fix if that ever
-    /// costs a session a working fallback; until then one skip with a sentence is the cheaper lie.
+    /// Known over-grouping: `glm` and `glm-coding-cn` share host and key, so a `402` on one rules
+    /// the other out until a call on either succeeds.
     #[test]
     fn an_account_is_the_host_and_the_key_not_the_door() {
         assert_eq!(DEEPSEEK.account(), DEEPSEEK_ANTHROPIC.account());
