@@ -1,11 +1,8 @@
 //! WHO stopped a session travels with the act, from the door that took it.
 //!
-//! It used to be read back out of the request id: the prefix before the first `-` was taken as the
-//! head's KIND, and `tui`/`remote`/`acp`/`editor` meant a person. `Client::next_id` mints
-//! `"{head_id}-{n}"` and the hub mints the head id as `h<n>`, so every id a real head sends is
-//! `h1-7` - which named no door at all, and every person's interrupt read as "a door that did not
-//! say who". These tests drive a REAL `HeadClient`, so the ids are the ones production produces, and
-//! they assert the cause the daemon's queue actually holds.
+//! A real head's request id is `h1-7` and names no door, so the cause cannot be read off it. These
+//! tests drive a REAL `HeadClient`, so the ids are the ones production produces, and they assert
+//! the cause the daemon's queue actually holds.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -85,8 +82,8 @@ fn a_programs_esc_reaches_the_queue_as_nobodys_act() {
     }
 }
 
-/// A BRIDGE's head is the operator's on the socket and not a person (R535's rule, the same one its
-/// `!` lines and its mode consent read): its Esc-Esc is nobody's act, which is final - so a child it
+/// A BRIDGE's head is the operator's on the socket and not a person, the same rule its `!` lines
+/// and its mode consent read: its Esc-Esc is nobody's act, which is final - so a child it
 /// stops is not resumed - and does not name a hand that was not at a keyboard.
 #[test]
 fn a_bridges_esc_reaches_the_queue_as_nobodys_act() {

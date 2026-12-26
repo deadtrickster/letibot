@@ -186,11 +186,9 @@ pub enum CommandKind {
     /// `consented: false`: that command means *set it*, and this one only asks.
     ModeConfirm {
         name: String,
-        /// Who is asking, in the seat's own spelling, empty for a head that is not a seat. Carried
-        /// from the frame: R418 lets the seat that STARTED the session put back an `allow-all` the
-        /// operator confirmed on it, and the daemon can only weigh that claim if the ask says who
-        /// made it. Not trusted on its word - `Harness::restored_allow_all` checks it against the
-        /// session's row.
+        /// Who is asking, in the seat's own spelling, empty for a head that is not a seat. The seat
+        /// that started the session may restore a confirmed `allow-all`; not trusted on its word -
+        /// `Harness::restored_allow_all` checks it against the session's row.
         seat: String,
     },
     /// A person's answer to that ask, from the head the card was sent to: accepted only while
@@ -755,7 +753,7 @@ impl std::ops::Index<usize> for CommandQueue {
 ///
 /// `visible` is `None` for a head that never says - a build older than protocol 95's
 /// `ClientFrame::HeadVisibility`, or a terminal that does not report focus - and such a head is
-/// read as looked at while it is attached, which is the rule every build up to that bump ran by.
+/// read as looked at while it is attached.
 /// `seen_ms` is the last moment anything said a person WAS looking at it: a report that says so, or
 /// a prompt typed there. A report that says they are not looking does not move it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1708,13 +1706,9 @@ impl Hub {
     /// Re-derive the value and publish it if it moved: the daemon's own state is what the source
     /// reads, so this is how a change nothing announced still reaches a head.
     ///
-    /// ONE refresh at a time, and the READ inside the guard. The facts are read, then the value is
-    /// published; a reader that saw the queue non-empty can be overtaken by the thread that took
-    /// the command and published `Quiet`, and without the guard its stale `Busy(Delivery)` lands
-    /// last - a session shown as owing a turn nobody owes, for good. `court_activity`'s
-    /// `a_command_that_starts_no_turn_leaves_the_session_quiet` is that race one run in thirty
-    /// (R537). Serialised, the last publish is always derived from the newest state: every change
-    /// is followed by a refresh that reads after it.
+    /// ONE refresh at a time, and the READ inside the guard: otherwise a reader that saw the queue
+    /// non-empty can publish a stale `Busy(Delivery)` after the thread that published `Quiet`.
+    /// Serialised, the last publish is always derived from the newest state.
     pub fn refresh_activity(&self) -> bool {
         let _one_at_a_time = self
             .activity_refresh
@@ -1828,8 +1822,7 @@ impl Hub {
     /// [`Hub::deciding_heads_except`], narrowed to the head KINDS `is` accepts. A card belongs to
     /// whoever may answer it, and for a mode confirmation that is a person: the bridge holds a
     /// `remote` head per session, so "every head that can decide" includes the very program that
-    /// asked - and a second connection of it, which nobody is watching, is not a person either
-    /// (R526: the card went to `letibot-mcp`'s own head and waited out the asker's patience).
+    /// asked - and a second connection of it, which nobody is watching, is not a person either.
     pub fn deciding_heads_except_where(
         &self,
         except: &str,
@@ -2473,7 +2466,7 @@ impl Hub {
                 let Some(open) = g.view.open_decisions().iter().find(|d| &d.req_id == req_id)
                 else {
                     // Not open: settled, or never asked here. When the waiter let its deadline pass
-                    // it says so, in the words a late answerer needs (R408). Asked with the lock
+                    // it says so, in the words a late answerer needs. Asked with the lock
                     // released: the sink takes its own.
                     let waiter = g.relays.get(req_id).cloned().or_else(|| g.answers.clone());
                     drop(g);
@@ -2824,7 +2817,7 @@ impl Hub {
                     }
                 } else {
                     // Nobody was waiting, so the answer settled nothing: refused to the head, in
-                    // the waiter's own words when a deadline closed the ask first (R408) - never
+                    // the waiter's own words when a deadline closed the ask first - never
                     // accepted-and-dropped, and never announced as made.
                     let reason = w.sink.expired(&w.req_id).unwrap_or_else(|| {
                         format!(
@@ -3314,7 +3307,7 @@ impl Hub {
         self.take_queued_prompts_matching(|k| matches!(k, CommandKind::Prompt { .. }))
     }
 
-    /// R442: the queued prompts on the `steer` lane, in order, leaving the `queue` lane and every
+    /// The queued prompts on the `steer` lane, in order, leaving the `queue` lane and every
     /// other kind where they are. These are the operator's own words typed while nothing could hear
     /// them - a re-ingest's carry, a turn still being got ready - and they belong ON TOP of the
     /// conversation being prefilled rather than behind it, opening a turn (and a second prefill)
@@ -3879,7 +3872,7 @@ mod mode_steering_tests {
         assert_eq!(text_of(&next), "join the turn");
     }
 
-    /// R405: an ask the asker takes back while it is still queued behind a turn is taken off
+    /// An ask the asker takes back while it is still queued behind a turn is taken off
     /// here, so it never reaches a card - and the take-back is not queued in its place.
     #[test]
     fn a_taken_back_ask_still_in_the_queue_never_reaches_a_card() {

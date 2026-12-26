@@ -859,7 +859,7 @@ fn old_head_hello_snapshot_decodes_with_peer_speaker() {
 }
 
 /// A peek at a session the daemon does not hold answers with its STORED rows when rows were
-/// asked for, and opens no hub on the way: the read-only half of the contract R584 needs.
+/// asked for, and opens no hub on the way.
 #[test]
 fn a_peek_reads_a_stored_sessions_rows_without_opening_it() {
     struct Disk;

@@ -1297,7 +1297,7 @@ fn a_taken_wake_is_not_left_published_as_delivery() {
 /// its `Busy(Delivery)` after the thread that took the command published `Quiet`. `court_activity`'s
 /// `a_command_that_starts_no_turn_leaves_the_session_quiet` is this race lost one run in thirty -
 /// the last ActivityChanged of the run was `Busy { waiting_on: [Delivery] }` over an empty queue,
-/// and the hub said the session owed a turn nobody owed (R537).
+/// and the hub said the session owed a turn nobody owed.
 #[test]
 fn a_stale_activity_read_cannot_land_after_the_newer_one() {
     let hub = Hub::new("s-activity-race");
@@ -1518,7 +1518,7 @@ fn a_flooding_pane_never_evicts_a_settings_frame() {
     assert_eq!(facts, vec![&settings("deepseek/deepseek-flash")]);
 }
 
-/// A waiter that let a card's deadline pass (R408): it takes no answer any more, and it says why.
+/// A waiter that let a card's deadline pass: it takes no answer any more, and it says why.
 struct Expired;
 
 impl AnswerSink for Expired {
@@ -1624,9 +1624,7 @@ fn a_queued_interrupt_comes_back_with_the_cause_the_door_stated() {
         "the cause travels with the interrupt, and it is what the stopped session's subtree is \
          stopped with"
     );
-    // R541's finding, kept as a consequence rather than as a head: a stop the daemon submitted
-    // (`DAEMON_SUBMITTER`, the door's own mark and not a connection) used to come back with that
-    // sentinel where a head id was expected. There is no head in the take any more - the cause is
-    // the door's own word - so the sentinel cannot be mistaken for one.
+    // A stop the daemon submitted carries its cause, not a head id, so `DAEMON_SUBMITTER` cannot
+    // be mistaken for a head.
     assert!(hub.take_queued_interrupt().is_none(), "a take is a take");
 }

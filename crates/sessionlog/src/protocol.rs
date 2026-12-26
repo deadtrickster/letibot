@@ -34,7 +34,7 @@ pub const BLOB_MEDIA_SINCE: u32 = 97;
 
 /// The first version whose daemons read [`ClientFrame::HeadVisibility`]: a head's own word about
 /// whether a person is LOOKING at it, which is what decides the queue a session's model requests
-/// join (R723). Additive: a head older than it sends nothing, and the daemon falls back to what it
+/// join. Additive: a head older than it sends nothing, and the daemon falls back to what it
 /// believed before - a terminal's head counts as looked at while it is attached, which is the rule
 /// every build up to this one ran by. Nothing is translated for an older head: it never sends the
 /// frame, and the daemon sends nothing back.
@@ -43,7 +43,7 @@ pub const HEAD_VISIBILITY_SINCE: u32 = 95;
 /// The first version whose snapshots carry [`Snapshot::open_secrets`]: the value asks (a `sudo`
 /// password, an `ssh` passphrase, a `letibot-secret` by name) open right now, so a head that
 /// attaches after one was raised can dock its card. Additive and `serde(default)`: an older head
-/// ignores the field and draws no card, which is what it drew before R706.
+/// ignores the field and draws no card.
 pub const OPEN_SECRETS_SINCE: u32 = 92;
 
 /// The first version whose daemons read [`ClientFrame::ReseatSession`]'s `at_compaction`: a head
@@ -71,7 +71,7 @@ pub const QUEUE_READ_SINCE: u32 = 93;
 
 /// The first version whose daemons read [`ClientFrame::ModeConfirm`]'s `seat`: who is asking. A
 /// daemon below it parses the frame and drops the field in silence, which costs the asker nothing
-/// but its restore - the R405 head confirm still runs - so a head sends it to either and needs no
+/// but its restore - the head confirm still runs - so a head sends it to either and needs no
 /// negotiation of its own.
 pub const MODE_CONFIRM_SEAT_SINCE: u32 = 88;
 
@@ -102,12 +102,9 @@ pub const QUEUE_PROMPT_SINCE: u32 = 79;
 /// daemon that echoed [`FEATURE_USAGE_POLL`].
 pub const USAGE_POLL_SINCE: u32 = 80;
 
-/// The first version whose daemons admit the `chat` head kind in `peer::Role::of`. R714 put the
-/// word on the wire with no bump, so a daemon that predates it reads `chat` as just another
-/// unknown kind - `Role::Peer` - and `resolve_from` hands a peer connection the head's own
-/// identity: the person's words are filed under that handle and signed with it in front of the
-/// model, which answers a peer's line with silence. A head that types as a person sends nothing
-/// to a daemon below this, and says why instead.
+/// The first version whose daemons admit the `chat` head kind in `peer::Role::of`. An older
+/// daemon reads `chat` as `Role::Peer` and signs the person's words as a peer's, so a head that
+/// types as a person sends nothing to a daemon below this, and says why instead.
 pub const CHAT_HEAD_SINCE: u32 = 94;
 
 /// The first version whose daemons read [`ClientFrame::Search`] and answer
@@ -1059,7 +1056,7 @@ pub enum ClientFrame {
         expected_seq: u64,
         name: String,
         /// Who is asking, in the seat's own spelling (`<host>/cc-<conversation>`) - empty for a head
-        /// that is not a seat. R418: the seat that STARTED this session may put back an `allow-all`
+        /// that is not a seat. The seat that STARTED this session may put back an `allow-all`
         /// the operator confirmed on it before, and this is the only way the daemon learns whose ask
         /// it is, because every bridge head attaches under one identity. A claim, not proof: the
         /// daemon checks it against the session's own row and the confirm it has on record, so a
@@ -1904,7 +1901,7 @@ pub const NOTE_STOPPING: &str = "stopping";
 /// staying, which is its own word rather than a `Stop`.
 pub const NOTE_SESSION_CLOSED: &str = "session closed";
 pub const REJECT_UNKNOWN_DECISION: &str = "no such open decision";
-/// An answer arrived after the decision's deadline had closed it (R408): it settled nothing and
+/// An answer arrived after the decision's deadline had closed it: it settled nothing and
 /// nothing ran. It begins [`REJECT_UNKNOWN_DECISION`] because the decision IS no longer open, and a
 /// head that reads that as *do not put the card back* must read this so too; the rest says when.
 pub const REJECT_EXPIRED_DECISION: &str = "no such open decision: expired";

@@ -7,11 +7,8 @@
 //!
 //! # Why it is not read off the request id
 //!
-//! It used to be. A head's client-request id was assumed to be `"<head kind>-<n>"`, so the prefix
-//! named the door and a `tui`/`remote` prefix meant a person. It is not: [`crate::client::Client`]
-//! mints `"{head_id}-{n}"` and the hub mints the head id as `h<n>`, so every id a real head sends is
-//! `h1-7`. Every person's interrupt therefore read as a door that said nobody - and a slot's memory
-//! of a stop, and a child's kind, were the other two guesses the same defect was made of.
+//! [`crate::client::Client`] mints `"{head_id}-{n}"` and the hub mints the head id as `h<n>`, so
+//! every id a real head sends is `h1-7` and names no door.
 //!
 //! The door is the only place that knows: this connection's [`Role`] was decided at ATTACH and never
 //! read off a frame, and the daemon's own doors know which of them is acting.
@@ -57,9 +54,8 @@ pub enum StopCause {
 impl StopCause {
     /// The cause an interrupt or a close arriving over a head carries: the socket's [`Role`] says
     /// whether this connection is the operator's at all, and WHOSE keyboard is at it is the head's
-    /// kind - see [`a_persons_head`]. The one place a connection becomes an actor (R535's rule,
-    /// which the daemon's `!` lines and its mode consent already read: a bridge's head is a seat,
-    /// not a person).
+    /// kind - see [`a_persons_head`]. The one place a connection becomes an actor: a bridge's head
+    /// is a seat, not a person.
     pub fn at_a_head(role: Role, kind: &str) -> StopCause {
         if role.is_operator() && a_persons_head(kind) {
             StopCause::Person
@@ -70,7 +66,7 @@ impl StopCause {
 }
 
 /// Whether a head of this KIND is a person at a keyboard: the terminal's head and their editor's
-/// agent, and nothing else. THE one list (R486/R535) - a seat's program types as the operator on
+/// agent, and nothing else. THE one list - a seat's program types as the operator on
 /// the socket, so its `!` line, its mode consent and a stop it sends are nobody's act rather than a
 /// person's. Spelled in this crate so the door that decides a `StopCause` and the daemon that
 /// decides `Voice::a_person_typed` cannot drift apart.
@@ -84,7 +80,7 @@ mod tests {
 
     /// A head's stop is a person's only from a person's own head, on the operator's own socket: the
     /// terminal and the editors' agent are a keyboard, a bridge (`remote`), an editor's head and a
-    /// program are not - R535's rule, and the reason an unsaid stop is FINAL rather than a guess.
+    /// program are not - the reason an unsaid stop is FINAL rather than a guess.
     #[test]
     fn only_a_persons_own_head_on_the_operators_socket_makes_a_stop_a_persons() {
         for kind in ["tui", "acp", " tui "] {

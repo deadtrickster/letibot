@@ -355,7 +355,7 @@ impl AnswerSink for Settling {
         if !self.inner.answer(req_id, identity, reply) {
             return false;
         }
-        // R439: the card comes off the head the answer ARRIVED on, whatever the asker's own close
+        // The card comes off the head the answer ARRIVED on, whatever the asker's own close
         // did. The asker's sink carries the hub it was POSTED on, and a main session reopened in
         // between is answered on a different one: the asker's `DecisionAnswered` then lands on the
         // old hub while the card still sits in this one's view, and the relay's pass can no longer

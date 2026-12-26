@@ -1078,7 +1078,7 @@ pub fn serve_conn_on(
     // from here can carry. A request id cannot say this (`Client::next_id` mints `h1-7`, so the
     // head's own id names no door), the frame's `from` is a claim and not a fact, and the SOCKET's
     // role alone is not enough either: a bridge's head is the operator's on the socket and still
-    // not a person (R535's rule, [`crate::stop::a_persons_head`]).
+    // not a person ([`crate::stop::a_persons_head`]).
     let by_this_head = crate::stop::StopCause::at_a_head(role, &kind);
 
     // Below the oldest head `compat` translates for, the Hello itself would fail the head's
@@ -1502,7 +1502,7 @@ pub fn serve_conn_on(
             Ok(ClientFrame::HeadVisibility { visible }) => {
                 // A head's own word about whether a person can see it. Nothing is written, nothing
                 // is fanned and nothing is answered: it decides which of the operator's server
-                // queues this session's next model request joins (R723), and a report a terminal
+                // queues this session's next model request joins, and a report a terminal
                 // sends because a window changed does not deserve a round trip.
                 seat.hub.set_head_visible(&seat.head_id, visible);
             }
@@ -2392,7 +2392,7 @@ pub fn serve_conn_on(
                 delivery,
             }) => {
                 // A prompt is somebody at that window: it is the other half of the sign a head
-                // gives that a person is looking (R723), and it refreshes the grace even for a
+                // gives that a person is looking, and it refreshes the grace even for a
                 // terminal that said it lost focus a moment ago. An ack is NOT this - a head keeps
                 // up with the stream whether or not anyone is reading it.
                 seat.hub.note_head_spoke(&seat.head_id);
@@ -2675,7 +2675,7 @@ pub fn serve_conn_on(
                 expected_seq,
                 name,
                 // Named apart: `seat` is the connection's own struct everywhere in this arm, and the
-                // frame's field is a string saying WHO is asking (R418).
+                // frame's field is a string saying WHO is asking.
                 seat: from_seat,
             }) => {
                 let f = seat.hub.submit(

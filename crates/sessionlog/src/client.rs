@@ -660,7 +660,7 @@ impl HeadClient {
     /// a head that is a program cannot consent on a person's behalf.
     ///
     /// `seat` is who is asking, in the seat's own spelling, or empty for a head that is not a seat.
-    /// R418: a daemon at [`crate::protocol::MODE_CONFIRM_SEAT_SINCE`] or past may put an `allow-all`
+    /// A daemon at [`crate::protocol::MODE_CONFIRM_SEAT_SINCE`] or past may put an `allow-all`
     /// back on a session this seat had it confirmed on, with no card; an older daemon drops the field
     /// and asks a person, which is what it always did.
     pub fn mode_confirm(
@@ -1213,13 +1213,11 @@ impl HeadClient {
 
     /// This head's own word about whether a person can SEE the conversation right now: terminal
     /// focus for a TUI, `document.visibilitychange` for a chat page. Nothing is answered - it
-    /// decides which of the operator's server queues this session's model requests join (R723).
+    /// decides which of the operator's server queues this session's model requests join.
     ///
     /// Sent only to a daemon at
-    /// [`HEAD_VISIBILITY_SINCE`](crate::protocol::HEAD_VISIBILITY_SINCE) or past. Below it the
-    /// frame would end the connection, and a focus change is far too ordinary a thing to lose a
-    /// head over; such a daemon keeps the rule it has always run by, that a head attached is a
-    /// head looked at. A caller does not check the version - one place remembers it.
+    /// [`HEAD_VISIBILITY_SINCE`](crate::protocol::HEAD_VISIBILITY_SINCE) or past: below it the
+    /// frame would end the connection. A caller does not check the version - one place keeps it.
     pub fn head_visible(&mut self, visible: bool) -> Result<(), ClientError> {
         if self.peer_version < crate::protocol::HEAD_VISIBILITY_SINCE {
             return Ok(());
