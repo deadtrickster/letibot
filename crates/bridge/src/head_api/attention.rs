@@ -58,13 +58,15 @@ pub(super) fn attention_route(stream: &mut TcpStream, server: &Server) {
         .collect();
 
     let cards = session_cards(server, &rows, &mut errors);
+    // Keyed by seat and question: the relay names the row by its shortened title
+    // (`seat_asks::card`), so the row's full words never match the card.
     let carded: HashSet<(String, String)> = cards
         .iter()
         .filter_map(|c| {
             let card = &c["card"];
             Some((
                 card["seat_id"].as_str()?.to_string(),
-                card["board_row"].as_str()?.to_string(),
+                card["body"].as_str()?.trim().to_string(),
             ))
         })
         .collect();
@@ -311,7 +313,7 @@ fn board_items(
         }) {
             for need in &row.needs {
                 if let TodoNeed::Operator { question, options } = need {
-                    if carded.contains(&(seat.clone(), row.content.clone())) {
+                    if carded.contains(&(seat.clone(), question.trim().to_string())) {
                         continue;
                     }
                     let mut v = item(
