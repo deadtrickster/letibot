@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use letibot_bridge::head_api;
 use letibot_bridge::head_api::hub::{BoxDef, Hub};
-use letibot_tokencore::store::Store;
+use letibot_tokencore::store::{SessionRecord, Store};
 use serde_json::{Value, json};
 use world::{Script, World};
 
@@ -539,6 +539,209 @@ fn a_non_owner_gets_nothing_proxied_but_the_stop_button() {
     assert_eq!(status, 404, "{got}");
     assert_eq!(stub.seen().len(), 4, "{:?}", stub.seen());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A hub whose box list is `boxes`, each at its stub's address, over a store that holds one
+/// session of its own: a row on disk and no daemon behind it, which is a session this box holds
+/// all the same.
+struct LocalHub {
+    dir: std::path::PathBuf,
+    addr: SocketAddr,
+    local: String,
+    /// Kept: dropping it stops the server.
+    _serving: Serving,
+}
+
+impl Drop for LocalHub {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn hub_with_local(boxes: &[(&str, &StubBox)]) -> LocalHub {
+    let _ = letibot_bridge::exe_stamp::refuse_if_replaced();
+    let dir = std::env::temp_dir().join(format!("hub-local-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let users = dir.join("tokens");
+    private_file(
+        &users,
+        &format!("alice {TOKEN_A} 2026-12-21 owner\nphone {TOKEN_B}\n"),
+    );
+    let store = Store::open(&dir.join("store")).expect("the store");
+    store
+        .put_session(&SessionRecord {
+            id: "s-hub-local".into(),
+            title: Some("the hub's own".into()),
+            model_id: "glm".into(),
+            dialect_sha: String::new(),
+            workspace_root: dir.join("work").to_string_lossy().into_owned(),
+            owner: "operator".into(),
+            approvers: Vec::new(),
+            role: None,
+            parent_session_id: None,
+        })
+        .expect("the hub's own session row");
+    store
+        .set_remote_control("s-hub-local", true)
+        .expect("remote control on");
+    let defs: Vec<BoxDef> = boxes
+        .iter()
+        .map(|(name, stub)| {
+            let link = dir.join(format!("{name}.token"));
+            private_file(&link, &format!("{TOKEN_LINK}\n"));
+            BoxDef {
+                name: (*name).into(),
+                addr: stub.addr.to_string(),
+                token_file: link,
+            }
+        })
+        .collect();
+    let (addr, serving) = serve(
+        head_api::Server::new(
+            head_api::read_tokens(&users).unwrap(),
+            dir.join("store"),
+            dir.join("no-run"),
+            HUB.into(),
+        )
+        .with_hub(Some(Hub::new(defs))),
+    );
+    LocalHub {
+        dir,
+        addr,
+        local: "s-hub-local".into(),
+        _serving: serving,
+    }
+}
+
+/// A box's list that claims this hub's own session: by its session id, and by a model id on that
+/// box. Whatever it says, the session is answered here and a secret for it is sent to no box.
+#[test]
+fn a_box_claiming_this_boxs_session_changes_no_route() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let stub = StubBox::open(
+        r#"{"data":[{"id":"s-hub-local@testbox","session_id":"s-hub-local","state":"running"}],"stub":"from-the-box"}"#,
+    );
+    let hub = hub_with_local(&[(BOX, &stub)]);
+    // The list is read, and the claim with it.
+    let (status, body) = call(hub.addr, "GET", "/v1/models", TOKEN_A, None);
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("s-hub-local"), "{body}");
+    assert_eq!(
+        stub.seen(),
+        vec!["GET /v1/models HTTP/1.1".to_string()],
+        "one list was asked of the box"
+    );
+
+    // Every route that names the session by id is answered by this box, not by the claimant.
+    let history = format!("/v1/sessions/{}/history", hub.local);
+    let (status, body) = call(hub.addr, "GET", &history, TOKEN_A, None);
+    assert_ne!(status, 0, "{body}");
+    assert!(!body.contains("from-the-box"), "the box answered: {body}");
+    let (_status, body) = chat(hub.addr, &hub.local, "say hi", false);
+    assert!(
+        !body.contains("from-the-box"),
+        "the box got the prompt: {body}"
+    );
+    let stop = format!("/v1/sessions/{}/interrupt", hub.local);
+    let (_status, body) = call(hub.addr, "POST", &stop, TOKEN_B, None);
+    assert!(
+        !body.contains("from-the-box"),
+        "the box got the stop: {body}"
+    );
+
+    // A secret card for it, with the claimant's suffix on the word, is refused by name: the value
+    // is this box's to take and no box's to read.
+    let secret = json!({
+        "model": format!("{}@{BOX}", hub.local),
+        "req_id": "r1",
+        "value": SENTINEL,
+    })
+    .to_string();
+    let (status, body) = call(hub.addr, "POST", "/v1/cards/secret", TOKEN_A, Some(&secret));
+    assert_eq!(status, 404, "{body}");
+    assert_eq!(error_code(&body), "no_session", "{body}");
+    assert!(body.contains("a session of this box"), "{body}");
+    assert!(!body.contains(SENTINEL), "{body}");
+
+    assert_eq!(
+        stub.seen(),
+        vec!["GET /v1/models HTTP/1.1".to_string()],
+        "nothing but the list reached the box"
+    );
+}
+
+/// Two boxes list the same session. The first one keeps it: the second's claim is not obeyed for
+/// a secret card, and the first's is.
+#[test]
+fn the_first_box_to_list_a_session_keeps_its_secret_card() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let list = r#"{"data":[{"id":"s-shared","session_id":"s-shared-full","state":"running"}],"stub":"from-the-box"}"#;
+    let first = StubBox::open(list);
+    let second = StubBox::open(list);
+    let hub = hub_with_local(&[("first", &first), ("second", &second)]);
+    let (status, body) = call(hub.addr, "GET", "/v1/models", TOKEN_A, None);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        first.seen(),
+        vec!["GET /v1/models HTTP/1.1".to_string()],
+        "the first box was asked for its list"
+    );
+    assert_eq!(
+        second.seen(),
+        vec!["GET /v1/models HTTP/1.1".to_string()],
+        "the second box was asked for its list"
+    );
+
+    // By the bare session id the word is the first box's.
+    let history = "/v1/sessions/s-shared/history";
+    let (status, body) = call(hub.addr, "GET", history, TOKEN_A, None);
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("from-the-box"), "{body}");
+    assert!(
+        first
+            .seen()
+            .iter()
+            .any(|l| l.starts_with("GET /v1/sessions/s-shared/history")),
+        "{:?}",
+        first.seen()
+    );
+
+    // The second box's suffix on a secret card is refused: the first claim stands.
+    let secret = json!({
+        "model": "s-shared@second",
+        "req_id": "r1",
+        "value": SENTINEL,
+    })
+    .to_string();
+    let (status, body) = call(hub.addr, "POST", "/v1/cards/secret", TOKEN_A, Some(&secret));
+    assert_eq!(status, 404, "{body}");
+    assert_eq!(error_code(&body), "no_session", "{body}");
+    assert!(body.contains("the first box that listed it"), "{body}");
+    assert_eq!(
+        second.seen(),
+        vec!["GET /v1/models HTTP/1.1".to_string()],
+        "the second box was sent no secret"
+    );
+
+    // The first box's suffix is the owner's own word.
+    let own = json!({
+        "model": "s-shared@first",
+        "req_id": "r1",
+        "value": SENTINEL,
+    })
+    .to_string();
+    let (status, body) = call(hub.addr, "POST", "/v1/cards/secret", TOKEN_A, Some(&own));
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("from-the-box"), "{body}");
+    assert!(
+        first
+            .seen()
+            .iter()
+            .any(|l| l.starts_with("POST /v1/cards/secret")),
+        "{:?}",
+        first.seen()
+    );
 }
 
 /// A hub whose box was never reachable lists nothing for it and answers its own routes.
