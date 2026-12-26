@@ -129,10 +129,10 @@ fn plain(screen: &[String]) -> Vec<String> {
     screen.iter().map(|r| seen(r)).collect()
 }
 
-/// Is this row a run's line? The hint bar names `background updates` too, so the session label
-/// is what tells the line from the bar.
+/// Is this row a run's line? The hint bar names `background updates` too, so the fold's mark is
+/// what tells the line from the bar: a narrow line has no session label.
 fn is_line(row: &str) -> bool {
-    row.contains("session · ") && row.contains("background updates")
+    row.contains("background updates") && (row.contains('▸') || row.contains('▾'))
 }
 
 /// The run's line on the screen holding `needle`: its row and its text.
@@ -197,9 +197,11 @@ fn a_mixed_run_is_one_line_with_letichats_counts() {
         let rows = plain(&screen);
         let (_, line) = the_line(&screen, "8 background updates");
         assert!(
-            line.contains("session · 8 background updates · 1 restart · 4 room · 3 monitor ▸"),
+            line.contains("8 background updates · 1 restart · 4 room · 3 monitor ▸"),
             "w={w}: {line}"
         );
+        // Below 90 columns the line drops its lead, as every session row does.
+        assert_eq!(line.contains("session · "), w >= 90, "w={w}: {line}");
         // The eight notices are behind it: not one of their own words is on the screen.
         for hidden in SHOWN {
             assert!(

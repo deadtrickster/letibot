@@ -292,11 +292,12 @@ pub(crate) fn line(run: &Run, open: bool, ts: u64, cfg: &RenderConfig) -> String
         width += clause;
         clauses.push((n, word));
     }
-    let mut spans = vec![
-        Span::raw("  "),
-        Span::role("session · ".to_string(), Role::Faint),
-        Span::role(trim_to(&total, keep), Role::Faint),
-    ];
+    // Narrow, the lead goes as on every session row: `cols` already counts without it.
+    let mut spans = vec![Span::raw("  ")];
+    if !crate::ui::transcript::blocks::bare(cfg) {
+        spans.push(Span::role("session · ".to_string(), Role::Faint));
+    }
+    spans.push(Span::role(trim_to(&total, keep), Role::Faint));
     for (n, word) in &clauses {
         spans.push(Span::role(format!(" · {n} "), Role::Faint));
         spans.push(Span::role(word.to_string(), Role::Info));
@@ -600,7 +601,8 @@ mod tests {
         let plain = letibot_ui::text::without_control_lines(&open);
         assert!(plain.ends_with("3 monitor ▾"), "{plain}");
         assert!(crate::ui::render::visible_width(&plain) <= 80, "{plain}");
-        // Narrower than the clauses: the total stays, the mark stays, the clauses go.
+        // Narrower than the clauses: the lead goes, the total and the mark stay, and the clauses
+        // that do not fit go.
         let narrow = line(
             &run,
             false,
@@ -612,7 +614,15 @@ mod tests {
             },
         );
         let plain = letibot_ui::text::without_control_lines(&narrow);
-        assert!(plain.contains("5 background updates ▸"), "{plain}");
+        assert!(
+            plain.contains("5 background updates · 1 restart ▸"),
+            "{plain}"
+        );
         assert!(!plain.contains("monitor"), "{plain}");
+        assert!(
+            !plain.contains("session ·"),
+            "a narrow row drops its lead: {plain}"
+        );
+        assert!(crate::ui::render::visible_width(&plain) <= 40, "{plain}");
     }
 }

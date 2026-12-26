@@ -31,7 +31,7 @@ pub(crate) fn session_block(text: &str, ts: u64, cfg: &RenderConfig) -> Vec<Stri
 /// Narrower than this, a session row drops its `session · ` lead: the columns go to what it says.
 const BARE_BELOW: usize = 90;
 
-fn bare(cfg: &RenderConfig) -> bool {
+pub(crate) fn bare(cfg: &RenderConfig) -> bool {
     cfg.width < BARE_BELOW
 }
 
