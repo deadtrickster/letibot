@@ -2339,3 +2339,32 @@ fn a_gate_step_runs_at_nice_19_bounded_jobs_threads_and_io() {
     }
     let _ = std::fs::remove_dir_all(&wt);
 }
+
+/// Another process counts the same run numbers: a scratch name another run holds is skipped and left
+/// as it is, so two daemons or two test binaries on one box never clear each other's step files.
+#[test]
+fn a_run_name_another_process_holds_is_skipped_not_cleared() {
+    let root = letibot_testenv::TempDir::new("letibot-gate-held");
+    let tree = Path::new("/w/letibot-held-tree");
+    // The next number this process will hand out, held by "another process" before the run asks.
+    let probe = gate_tmp_dir_in(&root, tree);
+    let (stem, n) = probe
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.rsplit_once('-'))
+        .map(|(stem, n)| (stem.to_string(), n.parse::<u64>().expect("a run number")))
+        .expect("<tree>-<run>");
+    let held = root.join(format!("{stem}-{}", n + 1));
+    std::fs::create_dir_all(&held).unwrap();
+    std::fs::write(held.join("changed.txt"), "theirs\n").unwrap();
+
+    let made = GateScratch::for_run_in(&root, tree).expect("a scratch of its own");
+    assert_ne!(made.path(), held.as_path(), "the held name is skipped");
+    assert_eq!(
+        std::fs::read_to_string(held.join("changed.txt"))
+            .ok()
+            .as_deref(),
+        Some("theirs\n"),
+        "and what the other run wrote there is untouched"
+    );
+}
