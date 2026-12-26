@@ -106,6 +106,9 @@ pub const GATE_TMP_ROOT: &str = "/var/tmp/letibot-gate";
 /// 46 bytes a root may spend.
 const GATE_TMP_NAME_CHARS: usize = 16;
 
+/// How many run names a scratch may find held before the run gives up on making one.
+const GATE_TMP_TRIES: usize = 1000;
+
 /// The variable that bounds a step's build: how many jobs the gate's cap pays for, rather than
 /// letting cargo guess from the core count. See [`build_jobs`].
 pub const GATE_BUILD_JOBS: &str = "CARGO_BUILD_JOBS";
@@ -2783,8 +2786,9 @@ pub fn gate_tmp_dir_in(root: &Path, worktree: &Path) -> PathBuf {
 struct GateScratch(PathBuf);
 
 impl GateScratch {
-    /// Make this run's scratch. Anything already at the name is cleared first: the name is per run
-    /// so what is there is a run that was killed before it could remove its own.
+    /// Make this run's scratch, at a name nothing holds. The run number is this process's, so
+    /// another daemon or test binary on the box counts the same numbers: a name that exists is
+    /// skipped, never cleared, since the run holding it may be alive.
     fn for_run(worktree: &Path) -> Result<GateScratch, String> {
         GateScratch::for_run_in(Path::new(GATE_TMP_ROOT), worktree)
     }
@@ -2792,17 +2796,26 @@ impl GateScratch {
     /// The same under a root the caller chose. See [`gate_tmp_dir_in`].
     fn for_run_in(root: &Path, worktree: &Path) -> Result<GateScratch, String> {
         use std::os::unix::fs::DirBuilderExt;
-        let dir = gate_tmp_dir_in(root, worktree);
-        let _ = std::fs::remove_dir_all(&dir);
         // `0700`: a step's scratch holds what the step wrote - on this tree that includes a copy of the
         // operator's store - and `/var/tmp` is world-writable. The mode is set on [`GATE_TMP_ROOT`]
         // as well, when this makes it.
         std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
-            .create(&dir)
-            .map_err(|e| format!("{}: {e}", dir.display()))?;
-        Ok(GateScratch(dir))
+            .create(root)
+            .map_err(|e| format!("{}: {e}", root.display()))?;
+        for _ in 0..GATE_TMP_TRIES {
+            let dir = gate_tmp_dir_in(root, worktree);
+            match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+                Ok(()) => return Ok(GateScratch(dir)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(format!("{}: {e}", dir.display())),
+            }
+        }
+        Err(format!(
+            "{}: {GATE_TMP_TRIES} run names in a row are held by other runs",
+            root.display()
+        ))
     }
 
     fn path(&self) -> &Path {
@@ -2812,8 +2825,8 @@ impl GateScratch {
 
 impl Drop for GateScratch {
     /// Best effort, and said when it is not enough - the voice the rest of the queue uses for what it
-    /// could not do. A scratch left behind is disk on the box, and the next run of that tree clears
-    /// its own name before it starts.
+    /// could not do. A scratch left behind is disk on the box, and its name is skipped by every
+    /// later run.
     fn drop(&mut self) {
         // Tests leave read-only directories behind (a Go module cache), which `remove_dir_all`
         // cannot empty until they are writable again.
