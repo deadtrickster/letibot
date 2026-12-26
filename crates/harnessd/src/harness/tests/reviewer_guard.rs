@@ -195,6 +195,8 @@ fn an_attended_sessions_card_for_a_guard_that_does_not_answer_is_unchanged() {
 /// attached to the daemon.
 #[test]
 fn a_reviewer_whose_guard_does_not_answer_is_refused_and_nobody_is_asked() {
+    // The reviewer's boundary binds paths under `$HOME` and `$XDG_CACHE_HOME`.
+    let _env = letibot_testenv::EnvGuard::lock();
     let dir = Scratch::new("reviewer-guard-reviewer");
     let guard = a_dead_guard();
     let parts = Parts::load(&Config::for_this_box(&dir.0)).expect("the tokeniser loads");
