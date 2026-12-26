@@ -166,7 +166,7 @@ mod tests {
         d
     }
 
-    /// R396: a folder that is not a checkout is the repository it holds - the child named like it,
+    /// A folder that is not a checkout is the repository it holds - the child named like it,
     /// else its only one, with two worktrees of a repository counting as that one.
     #[test]
     fn a_parent_is_the_repository_it_holds() {
@@ -270,9 +270,8 @@ mod tests {
         assert!(adopts_children_in(&other, Some(&home), &none));
     }
 
-    /// **A home holding ONE checkout is still no project.** The single-child arm would otherwise take
-    /// it (MEASURED: a fixture's "home" held a repository and a worktree of it, R396 folded the
-    /// worktree into the repository, and the home session was identified with it).
+    /// A home holding ONE checkout is still no project. The single-child arm would otherwise take
+    /// it: a home with a repository and its worktree folds to that repository.
     #[test]
     fn a_home_holding_one_checkout_adopts_no_repository() {
         let home = tmp("home-one");
