@@ -617,16 +617,19 @@ fn an_absent_members_inbox_is_bounded_and_the_ring_still_has_the_rest() {
     let here = seat(&server, "s-here", A, Seat::Session);
     let bound = letibot_room::server::MAX_PENDING;
     let sent = bound + 10;
+    let mut last = 0;
     for i in 0..sent {
-        said(here.say(&format!("m{i}"), "", &format!("@s-away line {i}")));
+        last = said(here.say(&format!("m{i}"), "", &format!("@s-away line {i}"))).seq;
     }
     let back = seat(&server, "s-away", A, Seat::Session);
+    // Read until the newest line arrives: the pushes come in the order they were said, so once the
+    // last one is here every push there will be is here, however slow the box is.
     let mut pushed = Vec::new();
-    while pushed.len() < sent {
-        match back.heard.recv_timeout(Duration::from_millis(200)) {
+    while pushed.last() != Some(&last) {
+        match back.heard.recv_timeout(PATIENCE) {
             Ok((m, _)) if m.kind != Seat::System => pushed.push(m.seq),
             Ok(_) => {}
-            Err(_) => break,
+            Err(_) => panic!("the newest line was never pushed: {pushed:?}"),
         }
     }
     assert_eq!(pushed.len(), bound, "the newest {bound} are pushed");
