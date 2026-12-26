@@ -4309,6 +4309,7 @@ mod migrated_schema {
     /// The module whose text holds a batch an arm calls by name.
     fn module(name: &str) -> Option<&'static str> {
         Some(match name {
+            "chunks" => include_str!("chunks.rs"),
             "citations" => include_str!("citations.rs"),
             "disclosures" => include_str!("disclosures.rs"),
             "grants" => include_str!("grants.rs"),

@@ -857,7 +857,7 @@ impl Rows {
 }
 
 /// Project tables that are caches over the transcripts, absent from a store older than them.
-const DERIVED: &[&str] = &["recall_unit"];
+const DERIVED: &[&str] = &["recall_unit", "fold_chunk"];
 
 /// Which rows of a project table are one key's, or `None` for a table the assignment gained and
 /// this pass does not know - a refusal by name, never a copy of nothing.
@@ -879,6 +879,7 @@ fn rows_of(table: &str) -> Option<Rows> {
         // its own still has a parent that did
         "subagent_run" => Rows::Session("parent_id"),
         "recall_unit" => Rows::Session("session"),
+        "fold_chunk" => Rows::Session("session_id"),
         _ => return None,
     })
 }

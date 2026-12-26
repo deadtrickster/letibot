@@ -12,6 +12,7 @@ use crate::ledger::{TokenLedger, hash_tokens};
 const SOURCES: &[(&str, &str)] = &[
     ("store.rs", include_str!("../store.rs")),
     ("changed.rs", include_str!("changed.rs")),
+    ("chunks.rs", include_str!("chunks.rs")),
     ("citations.rs", include_str!("citations.rs")),
     ("disclosures.rs", include_str!("disclosures.rs")),
     ("floor.rs", include_str!("floor.rs")),
@@ -273,6 +274,8 @@ const EXERCISED: &[&str] = &[
     "put_recall_units",
     "recall_units",
     "recall_pending",
+    "put_fold_chunk",
+    "fold_chunks",
     "put_recall_vectors",
     "recall_vectors",
     "put_grant",
@@ -732,6 +735,16 @@ fn every_project_method_runs_on_a_split_set() {
     s.put_recall_vectors("m", &[("u1".into(), vec![1.0])], 2)
         .unwrap();
     assert_eq!(s.recall_vectors("m").unwrap().len(), 1);
+
+    s.put_fold_chunk(&FoldChunk {
+        transcript_id: "s1".into(),
+        session_id: "s1".into(),
+        item_to: 4,
+        state: "written".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(s.fold_chunks("s1").unwrap().len(), 1);
 
     // The grants a restart re-applies, and the breaker beside them: both are the project file's.
     s.put_grant(&NewGrant {
