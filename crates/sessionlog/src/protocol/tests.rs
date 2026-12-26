@@ -916,7 +916,7 @@ fn a_jobs_frame_carries_the_name_and_a_row_without_one_still_reads() {
             id: "j65".into(),
             command: "cargo build --release".into(),
             slug: "release-build".into(),
-            // R490: whose job this is, when it is not the reader's own — the child's name, and the
+            // Whose job this is, when it is not the reader's own — the child's name, and the
             // handle is the CHILD's, so the tag is what keeps the row from inviting a `job_kill`.
             child: "worker · j3f9".into(),
             how: "asked".into(),
@@ -1171,7 +1171,7 @@ fn an_old_heads_todos_frame_drops_the_seats_it_does_not_know() {
     assert_eq!(f, serde_json::from_str::<ServerFrame>(&json).unwrap());
 }
 
-/// The expired refusal (R408) is a kind of *no such open decision*: a head that reads the one
+/// The expired refusal is a kind of *no such open decision*: a head that reads the one
 /// constant to mean *do not put the card back* must read the other so too, so it is spelled as
 /// the constant's prefix and this holds the two together.
 #[test]

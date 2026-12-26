@@ -359,7 +359,7 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // half - an answer from a head that was not asked.
     ("mode_confirm_refused", Class::Routine, Action::Nothing),
     // An `allow-all` put back on a session whose earlier confirm is already on record: the record
-    // working exactly as it should, with nothing left for anyone to do. R418.
+    // working exactly as it should, with nothing left for anyone to do.
     ("mode_restored", Class::Routine, Action::Nothing),
     // A take-back of a confirmation already settled, or not the asker's own: the answer came
     // first, or the id was wrong. Nothing moved.
@@ -439,7 +439,7 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // went back to the model its person chose. Said because a move nobody says ends reads as a
     // permanent change of model - which is how a topped-up key left a session on its fallback door.
     ("fallback_home", Class::Routine, Action::Nothing),
-    // `max_concurrent` on this door and the server says every seat is working (R711): the round
+    // `max_concurrent` on this door and the server says every seat is working: the round
     // waits for one, said once per wait with the numbers. The wait IS the handling.
     ("model_seat_wait", Class::Routine, Action::Nothing),
     // The door has a seat limit and the server answered no `/slots`, so nothing is known about its
@@ -484,7 +484,7 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // door stopped sending. Routine for the same reason as the row above - the request is open.
     ("model_stream_stalled", Class::Routine, Action::Nothing),
     // The same silence, at the moment it cost the round: the prompt is being sent AGAIN, with a
-    // longer first-byte deadline than the attempt that just expired (R451). Said once per retry,
+    // longer first-byte deadline than the attempt that just expired. Said once per retry,
     // and bounded - an unbounded version of this sentence is exactly the bug it reports.
     ("first_byte_retry", Class::Routine, Action::Nothing),
     // The daemon could not fetch models.dev. Nothing the reader did, and nothing they can do:
@@ -503,7 +503,7 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Action::Do("fix the file; the list follows at the next /models"),
     ),
     // A `[provider.<name>]` key this build has never heard of: the file a NEWER build wrote, read by
-    // an older daemon (R716). Nothing was refused - the door loads and every key this build reads is
+    // an older daemon. Nothing was refused - the door loads and every key this build reads is
     // used, only this one is not - so it is routine beside the red one above, said by the same
     // follow, once per edit.
     (
@@ -513,9 +513,8 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     ),
     // `providers.toml` moved the door this session is on - its address, its protocol or its key -
     // and the client was built again from the file, so the NEXT request goes to the new door.
-    // News, not a fault: this is the file being followed instead of frozen at daemon start, the
-    // same act R712 took on the `window` line. The re-prefill is in the sentence because the
-    // operator is reading it exactly when they wonder why the next answer was slow.
+    // News, not a fault: the file is followed instead of frozen at daemon start. The re-prefill is
+    // named because the operator reads it exactly when the next answer is slow.
     ("provider_door_moved", Class::Routine, Action::Nothing),
     // A `leticode.toml` level that will not parse: the read keeps the last clean copy, or the
     // built-in defaults when there is none, so the session runs on settings the file no longer
@@ -842,10 +841,8 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // The operator chose to wait for the next compaction rather than re-seat now: live state on
     // the status row, taken down by the fold that moves the prompt.
     ("reseat_at_compaction", Class::Routine, Action::Nothing),
-    // R485. The same finding for a child nothing is running, under its own word because the two ask
-    // different things of a person: nothing here raises the reseat card, since `/reseat` on a child
-    // that has stopped would rebuild the prompt and run no turn. The prompt still moves when the
-    // session does run again - `task_resume`, or a prompt a person sends.
+    // The same finding for a child nothing is running. No reseat card: `/reseat` on a stopped child
+    // would rebuild the prompt and run no turn; the prompt moves when the session runs again.
     ("prefix_stale_idle", Class::Routine, Action::Nothing),
     // A wall the prompt goes on past - compacted, room for the next turn, continuations
     // left: one routine line, not a red failure. The wall that
@@ -854,17 +851,15 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // A verbatim reseat that went ahead under the window but short of a turn's room - as
     // close to the window as the session already was; compaction makes the room, as before.
     ("reseat_tight", Class::Routine, Action::Nothing),
-    // R485. A reseat of a child nothing is running: the carry landed and NO turn was run for it,
-    // because the conversation would only have taken its own `[parent]` brief again. Said because a
-    // reseat that answers nothing looks like one the daemon dropped.
+    // A reseat of a child nothing is running: the carry landed and no turn ran, since it would only
+    // take its own `[parent]` brief again. Said because a silent reseat looks dropped.
     ("reseat_idle", Class::Routine, Action::Nothing),
     // And the end of it: the session has been moved onto the prompt this daemon seats, so
     // the notice above has stopped being true. A head takes this as the signal to take its
     // reseat card down.
     ("prefix_current", Class::Routine, Action::Nothing),
-    // R412. The re-seat a restart would have run was held back because the server still held the
-    // conversation's prompt: the operator said keep it. Nothing is broken - the session runs on a
-    // prompt one build behind, deliberately, and `/reseat` moves it.
+    // The re-seat a restart would have run was held back because the server still held the
+    // conversation's prompt and the operator said keep it. `/reseat` moves it.
     ("reseat_cache_kept", Class::Routine, Action::Nothing),
     // The other half of the same question: they said re-seat anyway, and the next turn does it. Said
     // so the spend is on the record as their choice and not the daemon's.
@@ -872,10 +867,8 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // And the third: warm, and nobody could be asked - no head, no answer, or words that chose
     // neither. The prompt is kept (no yes is no) and the question is not put twice.
     ("reseat_cache_unasked", Class::Routine, Action::Nothing),
-    // R442. A re-seat that refused AFTER it had taken the prompts sent during it put them back on
-    // the queue. Routine: nothing is lost, the words are still the operator's to send, and a turn is
-    // coming for them. Said because a prompt that left the composer and is not in the transcript yet
-    // looks like a prompt the daemon dropped.
+    // A re-seat that refused after taking the prompts sent during it put them back on the queue.
+    // Said because a prompt that left the composer but is not in the transcript looks dropped.
     ("reseat_prompts_kept", Class::Routine, Action::Nothing),
     // The same prompts with nowhere to go back to: this session's log is closed, so the words are
     // gone and no typing recovers them. Red, because it is the one case in this register where the
@@ -903,7 +896,7 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // says `paused` is the state.
     ("nags_paused", Class::Routine, Action::Nothing),
     ("nags_resumed", Class::Routine, Action::Nothing),
-    // R742: the plan-check ran and had nothing for the MODEL to do - the plan is parked on a
+    // The plan-check ran and had nothing for the MODEL to do - the plan is parked on a
     // person's answer, or every row waits on a wait that reports its own ending. The line is the
     // record of the check; no turn was spent reading it, which is what this row exists to say.
     ("todo_check_quiet", Class::Routine, Action::Nothing),
@@ -977,7 +970,7 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Class::Failure,
         Action::Do("check the provider, or `/models` to another"),
     ),
-    // R542: the door was not there at all - a refused connection, a name that does not resolve, an
+    // The door was not there at all - a refused connection, a name that does not resolve, an
     // address no route reaches. Said on the attempt that found it, because this is the one failure
     // a reader can fix in a second and every wait in the tree is a wait for somebody else to start
     // a server. A failure and not a routine wait: the round cannot answer whatever the deadline.
@@ -1087,12 +1080,12 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // A reply the door cut at its cap, and the turn is asking it for the rest of ITSELF now. Handled,
     // and said so the person watching knows the answer is still coming rather than stopped: the bug
     // this line exists against is a continuation nobody could tell from a hang, and a turn that ended
-    // mid-sentence with no word that anything was missing (R431).
+    // mid-sentence with no word that anything was missing.
     ("length_cut_continued", Class::Routine, Action::Nothing),
     // A reply the door cut at its cap, asked for the rest of, and the rest never came. What was
     // written is kept, so the answer is INCOMPLETE rather than absent - and this line is the part
     // that must never be silent: the turn that stopped mid-sentence at the door's 2000-token
-    // default (R431) ended with no word that anything was missing.
+    // default ended with no word that anything was missing.
     (
         "length_cut_unfinished",
         Class::Failure,
@@ -1301,7 +1294,7 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Action::Do("`/models` again after a restart"),
     ),
     // A server's chat template matched no dialect this tree drives, so the switch took the family
-    // of the vocabulary this session tokenizes for (R425). It is red rather than routine because a
+    // of the vocabulary this session tokenizes for. It is red rather than routine because a
     // guess that works is still a guess: the template needs fixing or the dialect pinned.
     (
         "dialect_family_fallback",
@@ -1353,7 +1346,7 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Action::Do("ask again: the decision is unmade"),
     ),
     ("title_not_stored", Class::Failure, Action::Nothing),
-    // R504: a child's own row refused the door it is running on, so a restart brings it back on
+    // A child's own row refused the door it is running on, so a restart brings it back on
     // whatever its parent is then running. The child is running and on the right door NOW - which
     // is why it asks nothing - and the loss is one restore's fidelity, `title_not_stored`'s shape.
     ("child_door_unrecorded", Class::Failure, Action::Nothing),
@@ -1473,9 +1466,8 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Action::Do("ask the operator to allow it"),
     ),
     // A mac whose coordinator is not granted Local Network, or any box whose route to 224.0.0.0/4
-    // is gone: the box still runs, and every seat on another box is unreachable from it. Measured
-    // with 2 848 failed sends over an hour and a half and no link at all, which is why the move is
-    // spelt out rather than left to the reader.
+    // is gone: the box still runs, and every seat on another box is unreachable from it. The move
+    // is spelt out because nothing else on the box says so.
     (
         "beacon_cut",
         Class::Failure,
@@ -2321,58 +2313,10 @@ mod the_register_census {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
         assert_eq!(TABLE.len(), 307, "the table's size");
-        // 150: housekeeping, a command's own answer, and a hiccup already being handled. The newest
-        // is `fold_pass_refused` (the door answering a rolling fold's pass refused it for length, and
-        // that pass is planned again under the door's own count, the passes before it kept); before
-        // it `length_cut_continued` (a reply the door cut at its cap, and the turn is asking for the
-        // rest of it) and `fallback_home` (the account a `[fallback]` move left answered again, so the
-        // move ended); before them `provider_door_moved` (the door this session is on moved in `providers.toml` and the
-        // client was built from the file, so the next request goes to the new address); before it
-        // the claude engine's `claude_limit` and `claude_reaped`; before them `self_door_waiting`,
-        // `self_door_back`, `provider_answered` and `provider_back` (a self-hosted door that is
-        // down, the lift when it answers, the lift of any provider trouble that answered, and the
-        // offer to `/retry` after the window ran out); before them `daemon_updated` (the daemon
-        // re-executed onto a new build) and R738's
-        // `operator_ask_expired` (an unanswered ask stopped holding a settled session); before them
-        // R742's `todo_check_quiet` (a plan-check that named no act: parked on a person's answer,
-        // or every row on a wait that reports its own ending - the line is the record, and no turn
-        // was spent on it); before them R716's `provider_keys_ignored` (a `[provider.<name>]` key this build has never heard
-        // of: the file is read and the key is not, which is what keeps a daemon older than the key
-        // working); before them R711's `model_seat_wait`, `model_seat_unknown` and
-        // `model_seat_overrun` (a round that
-        // waits for one of a server's seats, the server that says nothing about them, and the wait
-        // that spent its bound and sent anyway); before them R702's `model_stream_stalled` (a door
-        // that stopped sending mid-stream, the request still open); before it R590's
-        // `reseat_at_compaction` (the choice to wait for the fold);
-        // before it R567's `model_warm` (a switch's background warm-up filled the new door's cache); before it R561's `limit_cleared` and `limit_park_held`; before them R560's `fold_refused_smaller` (the door answering the FOLD refused its prompt for
-        // length, and the fold is planned again under the window that door named); the newest
-        // before it is R553's `empty_reply_reasked` (a door answered with nothing and no call, and
-        // the round is going out again behind a nudge); before it R528's `model_refused_reasoning`
-        // (a history built on another door, re-rendered into the shape this one takes); before it
-        // R485's `prefix_stale_idle` (the stale prompt of a child nothing is running, which raises
-        // no card) and `reseat_idle` (that child's reseat carried and ran no turn), and before them
-        // R451's `first_byte_retry` (the door never answered and the prompt is going out again with
-        // a longer deadline),
-        // `reseat_prompts_kept` (R442: the prompt came back), `endpoint_wait`, `mode_restored` and
-        // `breaker_reopened`.
+        // 150: housekeeping, a command's own answer, and a hiccup already being handled.
         assert_eq!(count(Class::Routine), 150, "the limits are routine");
         assert_eq!(count(Class::Refused), 18, "the eighteen in READER_INPUT");
         // 139, and 150 + 18 + 139 is the 307 above: every row sits in exactly one register.
-        // The newest failure is `model_call_markup` - a model wrote its tool call as DSML text that
-        // this daemon could not read, so the call did not run; before it `provider_gone_from_file` - the `[provider.<name>]` entry this
-        // session is on left the file, so it answers on an endpoint nothing describes anymore;
-        // before it `claude_child_unstored`; before it `self_door_down` - a self-hosted door that
-        // stayed down for the whole restart window, so the turn ended and the session keeps
-        // watching; before it R708's `config_fallback` - a `leticode.toml` that will not parse,
-        // with the last clean copy standing in, so the settings in force are not the file's; before
-        // it R560's `fold_refused_no_room` - a door whose whole window cannot
-        // hold a fold at all, so nothing was compacted and another attempt is not the way out; a
-        // wider model is; before it R542's `endpoint_refused` - a refused connection, a name that
-        // does not resolve or an address no route reaches, which no deadline can wait out; before
-        // it R504's `child_door_unrecorded` - a child's own row refused the door it runs on, so a
-        // restart comes back on its parent's; before that R442's `reseat_prompts_nowhere` - a
-        // prompt typed during a re-seat that failed, on a session whose log is closed, with
-        // nowhere to go back to.
         assert_eq!(count(Class::Failure), 139);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);

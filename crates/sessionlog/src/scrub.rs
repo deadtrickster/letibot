@@ -238,7 +238,7 @@ impl StoredProjection {
             // A password prompt is answered on the connection that raised it, within its deadline:
             // replayed, it would draw a masked field for a program that has long since given up.
             // What is true NOW is the snapshot's `open_secrets`, which the hub fills from what it
-            // is holding (R706). Not counted: the report's fields are on the wire.
+            // is holding. Not counted: the report's fields are on the wire.
             SessionEvent::SecretRequested { .. } => None,
             // A job-output window is what the job had written when the head asked; replayed it
             // shows a state that has moved, so the pane that wants it asks again.

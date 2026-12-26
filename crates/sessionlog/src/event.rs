@@ -506,7 +506,7 @@ pub struct QueueRunningGate {
     #[serde(default)]
     pub host: String,
     /// When the RUN started, Unix ms - `started_ms` is only the step's own clock. The age of a gate
-    /// is what tells a slow suite from a forgotten one: the incident's said `6866m32s so far`.
+    /// is what tells a slow suite from a forgotten one.
     #[serde(default)]
     pub run_ms: u64,
     /// The published row's daemon is gone: this is not a gate running, it is where it died.
@@ -798,7 +798,7 @@ pub fn display_target(arguments: &str) -> String {
         let raw = arguments.trim();
         if looks_like_json(raw) {
             // Truncated or malformed JSON still carries escaped text; salvage what reads out
-            // of it the way the plugin pane does (R580).
+            // of it the way the plugin pane does.
             if let Some(value) = salvaged(raw) {
                 return truncate_target(&quote_string(&value));
             }
@@ -1930,11 +1930,8 @@ pub enum SessionEvent {
     /// It is over the moment anything proves the door answered - a delta, a prefill frame, or the
     /// round's end - and the head takes it down on that, so this event has no ending of its own and
     /// needs no turn id: the daemon publishes one only from inside a round it is sending, and the
-    /// head draws it on the turn it is watching.
-    ///
-    /// Before it the row said `Responding` from the instant a prompt was sent, which over a
-    /// 700k-token prompt to a door that had never seen it was minutes of `Responding · 4m37s` with
-    /// nothing to tell a prefill from a hang (mac1 #4531).
+    /// head draws it on the turn it is watching. Without it a long cold prefill reads as minutes of
+    /// `Responding` with nothing to tell it from a hang.
     FirstByte {
         /// The model this attempt goes to, in `/models`' spelling.
         model: String,
@@ -1962,8 +1959,8 @@ pub enum SessionEvent {
     /// It is [`FirstByte`]'s enrichment, not a second wait row: the clock on the row is that
     /// event's, and this says WHY the wait is one. A self-hosted door with too few slots answers a
     /// second request by holding it, and nothing on the wire said so - a screen reading
-    /// `waiting for sushi/qwen · 45s` could not tell a queue from a hang, which is the hole R514
-    /// closed for a cold prefill, one stage earlier. The daemon's prefill watch publishes it from
+    /// `waiting for sushi/qwen · 45s` could not tell a queue from a hang. The daemon's prefill
+    /// watch publishes it from
     /// the endpoint it reads the prefill bar from, and a `queued` of `0` takes the clause down.
     ///
     /// Ephemeral, like the wait it enriches: a queue count from a minute ago is a lie about now.
@@ -2554,7 +2551,7 @@ mod tests {
         assert_eq!(display_target("{}"), "");
     }
 
-    /// R618: the `hosts` call's row names the action and its target, instead of the bare `true`
+    /// The `hosts` call's row names the action and its target, instead of the bare `true`
     /// its `probe` flag printed and the `[…]` its `names` array left.
     #[test]
     fn a_hosts_call_reads_as_its_action_and_its_target() {

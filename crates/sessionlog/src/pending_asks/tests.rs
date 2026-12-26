@@ -153,7 +153,7 @@ fn an_ask_answered_elsewhere_is_retracted_from_every_head() {
         vec![("ask-2".to_string(), "operator".to_string())]
     );
     assert!(set.ids().is_empty());
-    // R439: the answer takes the card off the session's screens by itself - the asker's close is
+    // The answer takes the card off the session's screens by itself - the asker's close is
     // no longer what brings it down, so a sink that says nothing still leaves no card behind.
     assert!(
         open_ids(&main).is_empty(),
@@ -163,7 +163,7 @@ fn an_ask_answered_elsewhere_is_retracted_from_every_head() {
     assert!(!set.withdraw("ask-2", "again"), "nothing left to retract");
 }
 
-/// R439: an ask answered from one head of the main session comes off EVERY head of it, even when
+/// An ask answered from one head of the main session comes off EVERY head of it, even when
 /// the asker's own sink says nothing that clears the view - the settle withdraws the card itself.
 #[test]
 fn an_answer_on_one_head_takes_the_card_off_every_head_of_the_main_session() {
