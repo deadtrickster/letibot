@@ -76,7 +76,7 @@ fn start_hub(world: &World, box_addr: SocketAddr) -> (SocketAddr, Serving) {
     let users = dir.join("tokens");
     private_file(
         &users,
-        &format!("alice {TOKEN_A} 2026-12-21 owner\nphone {TOKEN_B}\n"),
+        &format!("alice {TOKEN_A} 2026-12-21 owner\nphone {TOKEN_B} sessions=*\n"),
     );
     let link = dir.join("testbox.token");
     private_file(&link, &format!("{TOKEN_LINK}\n"));
@@ -459,7 +459,7 @@ fn a_non_owner_gets_nothing_proxied_but_the_stop_button() {
     let users = dir.join("tokens");
     private_file(
         &users,
-        &format!("alice {TOKEN_A} 2026-12-21 owner\nphone {TOKEN_B}\n"),
+        &format!("alice {TOKEN_A} 2026-12-21 owner\nphone {TOKEN_B} sessions=s-1@{BOX}\n"),
     );
     let link = dir.join("testbox.token");
     private_file(&link, &format!("{TOKEN_LINK}\n"));
@@ -515,6 +515,10 @@ fn a_non_owner_gets_nothing_proxied_but_the_stop_button() {
     let (status, got) = call(addr, "POST", &stop, TOKEN_B, None);
     assert_eq!(status, 200, "{got}");
     assert!(got.contains("from-the-box"), "{got}");
+    // A session the line does not share is not proxied: the link token would reach it.
+    let unshared = format!("/v1/sessions/s-9@{BOX}/interrupt");
+    let (status, got) = call(addr, "POST", &unshared, TOKEN_B, None);
+    assert_eq!(status, 404, "{got}");
 
     assert_eq!(
         stub.seen(),

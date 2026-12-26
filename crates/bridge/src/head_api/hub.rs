@@ -213,7 +213,7 @@ fn str_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 /// `GET /v1/models`: this box's rows and every box's, each with an additive `box`.
-pub fn models_route(stream: &mut TcpStream, server: &Server, hub: &Hub) {
+pub fn models_route(stream: &mut TcpStream, server: &Server, hub: &Hub, label: &str, owner: bool) {
     let local = match super::box_models_json(server) {
         Ok(v) => v,
         Err(why) => return super::openai_error(stream, 500, &why),
@@ -240,12 +240,9 @@ pub fn models_route(stream: &mut TcpStream, server: &Server, hub: &Hub) {
         }
     }
     data.sort_by_key(|r| std::cmp::Reverse(r["created"].as_i64().unwrap_or(0)));
-    super::reply::json(
-        stream,
-        200,
-        None,
-        &json!({ "object": "list", "data": data }),
-    );
+    let mut body = json!({ "object": "list", "data": data });
+    super::keep_reachable(server, label, owner, &mut body);
+    super::reply::json(stream, 200, None, &body);
 }
 
 /// `GET /v1/sessions`: the panel of every box, newest activity first, each row with a `box`.
@@ -347,11 +344,12 @@ pub fn route(
     hub: &Hub,
     req: &crate::browser::http::Request,
     path: &str,
+    label: &str,
     owner: bool,
 ) -> bool {
     match (req.method.as_str(), path) {
         ("GET", super::PATH_MODELS) => {
-            models_route(stream, server, hub);
+            models_route(stream, server, hub, label, owner);
             return true;
         }
         ("GET", super::PATH_SESSIONS) => {
@@ -372,6 +370,11 @@ pub fn route(
     // says who asked yet (slice 2). So only an owner gets anything proxied. The Stop button is the
     // one route the box itself answers to any token that may chat.
     if super::interrupt_target(path).is_none() && !require_owner(stream, owner) {
+        return true;
+    }
+    // The link token reaches every session on that box, so the share is checked here.
+    if !server.reaches(label, owner, &[&word]) {
+        super::openai_error(stream, 404, &super::no_session_said(&word));
         return true;
     }
     match hub.def(&boxname) {

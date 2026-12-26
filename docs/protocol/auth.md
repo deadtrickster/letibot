@@ -20,6 +20,8 @@ phone 3a91… 2026-12-01 owner
 * The grammar is `[label token]`, `[label token owner]`, `[label token YYYY-MM-DD]` or
   `[label token YYYY-MM-DD owner]`, in that order; `label:token` as one field is the other spelling
   of the separator; blank lines and `#` comments are skipped (`parse_tokens` `head_api.rs:626-653`).
+  Two keyed fields may trail the line, in either order: `scope=a,b` and `sessions=a,b`. The second
+  names the sessions (by session id or model name, or `*` for all) a line without `owner` reaches.
 * A malformed line is refused **with its line number** and a token is never printed
   (`head_api.rs:647-653`, `docs/remote-control.md:44-46`).
 * A token that appears twice is refused: one token has one label and one source
@@ -59,22 +61,24 @@ IS. `authorize_with_owner` answers the label and whether the line carries `owner
 | gate | routes |
 |---|---|
 | owner only | `GET /v1/sessions`, `POST /v1/sessions`, `GET /v1/hosts`, `GET /v1/folders`, `POST /v1/sessions/{id}/wake`, **every** path under `/v1/sessions/` except `interrupt`, and **every** path under `/v1/rooms` (`head_api.rs:2989-3008`) |
-| any valid token | `GET /v1/models`, `POST /v1/chat/completions`, `GET /v1/cards`, `POST /v1/cards/answer`, `POST /v1/cards/secret`, `POST /v1/sessions/{model}/interrupt` (`head_api.rs:2981-2988`, and the fact that the gate at `:2989` lists only the paths above) |
+| any valid token, on a session its line reaches | `GET /v1/models` (filtered), `POST /v1/chat/completions`, `GET /v1/cards`, `POST /v1/cards/answer`, `POST /v1/cards/secret`, `POST /v1/sessions/{model}/interrupt` |
+
+A line without `owner` reaches only the sessions its `sessions=` field names. Any other session is
+not listed, and a route naming it answers `404` as for a session that does not exist. On
+`POST /v1/cards/answer` such a line may only answer once or refuse: `allow_session`,
+`allow_always` and a typed `pattern` are `403 not_owner`. head-api's answering head declares the
+`owner_token_v1` feature for an owner's token. The daemon drops a typed always-allow rule wider than
+the call when a chat head without that feature sends it, so an answer that bypasses head-api cannot
+widen one either. An owner's or a TUI's typed rule is kept as typed. Card notifications go to the owner lines, plus the account that drove the
+session while its line still reaches it.
 
 Refusal is `403 {"error":{"code":"not_owner","message":"this token is not marked owner: only an
 owner line may list, start or wake sessions"}}` (`require_owner` `head_api.rs:3158-3170`,
 `fixtures/sessions-403-not-owner.json`, `fixtures/history-403-not-owner.json`).
 
-Two consequences worth stating plainly, because they are the reason for the scope proposal:
-
-1. A token **without** the owner bit can still chat with any exposed session and can **answer its
-   permission cards**. Answering a permission card is the highest-privilege act in the system: it is
-   the difference between a write happening and not happening.
-2. A token without the owner bit can also answer a **value ask** (`POST /v1/cards/secret` is not on
-   the owner list), which is a password prompt for `sudo`. The owner bit does not touch it.
-
-Neither is a bug in the sense of a code path doing the wrong thing: the bit was never meant to be an
-authorisation model. It is one, and it is too coarse.
+What stays coarse, and is the reason for the scope proposal: on a session it reaches, a token
+without the owner bit can still answer a permission card once and answer a **value ask**
+(`POST /v1/cards/secret`), which is a password prompt for `sudo`.
 
 ## The pairing flow
 

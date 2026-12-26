@@ -101,6 +101,20 @@ fn start_server_full(
     )
 }
 
+/// The two test tokens, the phone's line sharing this world's session.
+fn start_server_shared(world: &World) -> SocketAddr {
+    start_server_tokens(
+        world,
+        None,
+        None,
+        None,
+        &format!(
+            "alice {TOKEN_A} 2026-12-21 owner\nphone {TOKEN_B} sessions={}\n",
+            world.session
+        ),
+    )
+}
+
 /// The same server with the token file written as `text` rather than the two test tokens. A
 /// paired token is stored under a label that ALREADY carries the `librechat:` prefix, and only
 /// this door lets a test hold one.
@@ -1305,7 +1319,13 @@ fn a_chat_on_a_stopped_session_is_refused_to_a_token_that_is_not_the_owner() {
     expose(&world);
     const SLEEPING: &str = "s-head-chat-sleeping-2";
     stored_and_exposed(&world, SLEEPING, "sleeping two");
-    let addr = start_server(&world);
+    let addr = start_server_tokens(
+        &world,
+        None,
+        None,
+        None,
+        &format!("alice {TOKEN_A} 2026-12-21 owner\nphone {TOKEN_B} sessions={SLEEPING}\n"),
+    );
     let body = json!({
         "model": SLEEPING,
         "stream": false,
@@ -1733,7 +1753,7 @@ fn models_lists_only_the_sessions_with_remote_control_on() {
     assert_eq!(v["data"].as_array().unwrap().len(), 0, "{body}");
 
     expose(&world);
-    let (status, body) = call(addr, "GET", "/v1/models", Some(TOKEN_B), None);
+    let (status, body) = call(addr, "GET", "/v1/models", Some(TOKEN_A), None);
     assert_eq!(status, 200, "{body}");
     let v: Value = serde_json::from_str(&body).unwrap();
     let data = v["data"].as_array().unwrap();
@@ -2776,7 +2796,7 @@ fn the_interrupt_route_stops_the_turn_a_completion_is_following() {
     }];
     let world = World::start("interrupt", script);
     expose(&world);
-    let addr = start_server(&world);
+    let addr = start_server_shared(&world);
     let model = model_id(&world);
     let body = json!({
         "model": model,
@@ -2863,7 +2883,7 @@ fn the_interrupt_route_answers_idle_and_404() {
     let _env = lock_env();
     let world = World::start("idle", vec![Script::Text("ok".into())]);
     expose(&world);
-    let addr = start_server(&world);
+    let addr = start_server_shared(&world);
     let model = model_id(&world);
     let (status, body) = interrupt(addr, TOKEN_B, &world.session);
     assert_eq!(status, 200, "{body}");
@@ -2892,6 +2912,69 @@ fn the_interrupt_route_answers_idle_and_404() {
         None,
     );
     assert_eq!(status, 405, "{body}");
+}
+
+/// A token without the owner bit reaches only the sessions its line shares: the rest are not
+/// listed, and every route that names one answers as for a session that does not exist.
+#[test]
+fn a_line_without_owner_reaches_only_its_shared_sessions() {
+    let _env = lock_env();
+    let world = World::start("scoped", vec![Script::Text("ok".into())]);
+    expose(&world);
+    let model = model_id(&world);
+    let listed = |addr: SocketAddr| {
+        let (status, body) = call(addr, "GET", "/v1/models", Some(TOKEN_B), None);
+        assert_eq!(status, 200, "{body}");
+        let v: Value = serde_json::from_str(&body).unwrap();
+        v["data"].as_array().unwrap().len()
+    };
+
+    let addr = start_server(&world);
+    assert_eq!(listed(addr), 0, "an unshared session is not listed");
+    let chat_body = json!({
+        "model": model,
+        "stream": false,
+        "messages": [{"role": "user", "content": "hello"}],
+    })
+    .to_string();
+    let (status, body) = call(addr, "POST", PATH_CHAT, Some(TOKEN_B), Some(&chat_body));
+    assert_eq!(status, 404, "chat: {body}");
+    let (status, body) = call(
+        addr,
+        "GET",
+        &format!("{PATH_CARDS}?model={model}"),
+        Some(TOKEN_B),
+        None,
+    );
+    assert_eq!(status, 404, "cards: {body}");
+    let (status, body) = answer_card_as(addr, TOKEN_B, &model, "adj-1", json!({"choice": 1}));
+    assert_eq!(status, 404, "answer: {body}");
+    let (status, body) = call(
+        addr,
+        "POST",
+        "/v1/cards/secret",
+        Some(TOKEN_B),
+        Some(&json!({"model": model, "req_id": "adj-1", "refuse": true}).to_string()),
+    );
+    assert_eq!(status, 404, "secret: {body}");
+    let (status, body) = interrupt(addr, TOKEN_B, &model);
+    assert_eq!(status, 404, "interrupt: {body}");
+    // The owner still reaches it.
+    let (status, body) = interrupt(addr, TOKEN_A, &model);
+    assert_eq!(status, 200, "{body}");
+
+    let addr = start_server_shared(&world);
+    assert_eq!(listed(addr), 1, "a shared session is listed");
+    let (status, body) = call(
+        addr,
+        "GET",
+        &format!("{PATH_CARDS}?model={model}"),
+        Some(TOKEN_B),
+        None,
+    );
+    assert_eq!(status, 200, "cards: {body}");
+    let (status, body) = interrupt(addr, TOKEN_B, &model);
+    assert_eq!(status, 200, "interrupt: {body}");
 }
 
 #[test]
@@ -3041,7 +3124,7 @@ fn allow_always_is_listed_and_answered_with_a_rule() {
     ];
     let world = World::start("always", script);
     expose(&world);
-    let addr = start_server(&world);
+    let addr = start_server_shared(&world);
     let model = model_id(&world);
 
     let (status, first) = chat(addr, &model, "write the file");
@@ -3566,7 +3649,7 @@ fn a_card_raised_with_no_completion_attached_is_notified_once() {
     expose(&world);
     let stub = NotifyStub::start();
     let secret = "notify-secret-one";
-    start_server_notifying(&world, &stub, &format!("alice {TOKEN_A}\n"), secret);
+    start_server_notifying(&world, &stub, &format!("alice {TOKEN_A} owner\n"), secret);
     wait_until("the watch head attaches", || watch_attached(&world));
 
     // The turn is driven by a TUI head: no completion request is attached to the session.
@@ -3672,7 +3755,7 @@ fn a_card_delivered_by_a_completion_request_is_not_notified() {
     let addr = start_server_notifying(
         &world,
         &stub,
-        &format!("alice {TOKEN_A}\n"),
+        &format!("alice {TOKEN_A} owner\n"),
         "notify-secret-two",
     );
     wait_until("the watch head attaches", || watch_attached(&world));
@@ -3705,7 +3788,7 @@ fn a_card_answered_at_a_tui_head_sends_a_resolved_notice() {
     start_server_notifying(
         &world,
         &stub,
-        &format!("alice {TOKEN_A}\n"),
+        &format!("alice {TOKEN_A} owner\n"),
         "notify-secret-three",
     );
     wait_until("the watch head attaches", || watch_attached(&world));
@@ -3795,7 +3878,7 @@ fn a_notified_card_is_answered_by_the_cards_api_without_a_resolved_notice() {
     let addr = start_server_notifying(
         &world,
         &stub,
-        &format!("alice {TOKEN_A}\n"),
+        &format!("alice {TOKEN_A} owner\n"),
         "notify-secret-five",
     );
     wait_until("the watch head attaches", || watch_attached(&world));
@@ -3879,7 +3962,7 @@ fn the_last_librechat_account_gets_the_card_when_two_tokens_exist() {
     let addr = start_server_notifying(
         &world,
         &stub,
-        &format!("alice {TOKEN_A}\nphone {TOKEN_B}\n"),
+        &format!("alice {TOKEN_A} owner\nphone {TOKEN_B}\n"),
         "notify-secret-four",
     );
     wait_until("the watch head attaches", || watch_attached(&world));
@@ -4942,7 +5025,7 @@ fn a_board_question_is_pushed_as_a_board_card() {
     start_server_notifying_with(
         &world,
         &stub,
-        &format!("alice {TOKEN_A}\n"),
+        &format!("alice {TOKEN_A} owner\n"),
         "notify-secret-six",
         Some(roster),
     );
@@ -5616,7 +5699,7 @@ fn a_secret_ask_is_a_value_card_in_the_dock_and_in_the_push() {
     let addr = start_server_notifying(
         &world,
         &stub,
-        &format!("alice {TOKEN_A}\n"),
+        &format!("alice {TOKEN_A} owner\n"),
         "notify-secret-sudo",
     );
     wait_until("the watch head attaches", || watch_attached(&world));
@@ -5766,7 +5849,7 @@ fn a_secret_sent_through_the_card_route_is_written_down_nowhere() {
     let addr = start_server_notifying(
         &world,
         &stub,
-        &format!("alice {TOKEN_A}\n"),
+        &format!("alice {TOKEN_A} owner\n"),
         "notify-secret-leak",
     );
     wait_until("the watch head attaches", || watch_attached(&world));
