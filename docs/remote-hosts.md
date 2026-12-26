@@ -260,9 +260,8 @@ shadow the host's tree nor be shadowed by it, and a grant cannot land inside one
 tree already puts the two other fixed names a session sees (`/run/letibot/agent.sock`,
 `/run/letibot/home`).
 
-Measured on xmg (2026-11-25, sccache 0.19, one crate whose only dependency is `serde_json`, the box's
-`sccache` program as `RUSTC_WRAPPER`, one cache directory, one server inside each session's view on a
-port of its own):
+One crate whose only dependency is `serde_json`, the box's `sccache` as `RUSTC_WRAPPER`, one cache
+directory, one server inside each session's view on a port of its own:
 
 | setup | the second session's compile |
 |---|---|
@@ -297,8 +296,7 @@ What the fixed names do and do not change:
   idle timeout ends one whose session died without closing.
 * **Two servers over one cache directory is safe.** An entry is written to a temporary file in the
   cache root and renamed into place, so a reader sees the old entry or the new one and never part of
-  either, and each server keeps its own LRU index in memory. Measured: two servers writing at once,
-  seven misses each, no cache write error, both builds green. The costs are a lost entry - a server's
+  either, and each server keeps its own LRU index in memory. The costs are a lost entry - a server's
   start-up scan deletes another's in-flight `.sccachetmp*` file, and sccache counts a failed write
   rather than failing the compile - and a directory that can grow past `SCCACHE_CACHE_SIZE` by what
   the other server wrote, because the two keep separate size accounts.
@@ -481,7 +479,7 @@ and this side does not duplicate it; `rustc_wrapper` only answers *is the wrappe
 A wrapper alone does not make a session's build hit: sccache hashes the compiler's whole invocation, and a
 crate's **source file** is one of the things in it. With `CARGO_HOME` unset, every session gets its own
 `$HOME/.cargo/registry/src/<registry>/<crate>-<version>/`, so the same dependency is a different input in
-each of them. Measured on xmg, one small crate on `serde_json`'s five registry crates: two builds at two
+each of them. For one small crate on `serde_json`'s five registry crates, two builds at two
 different paths, one shared `CARGO_HOME` and one target-directory spelling, hit the cache for **all five
 dependencies** (5 hits, 0 dependency misses); with a cargo home each they hit **nothing** (0 hits, 10
 misses).
@@ -539,8 +537,7 @@ repository and is never removed.
 
 **What a build regenerates goes, and nothing else does.** `target`, `target-<pkg>` (the operator's own
 `CARGO_TARGET_DIR=$HOME/target-<pkg>`), `build`, `tmp` and `.cache` inside the home are
-`lifecycle::remote::REGENERABLE`: the whole 985G three stopped sessions held on xmg on 2026-11-25 was those
-names and nothing else. `owner.json` stays, so whatever is left in a home is still attributable to an owner,
+`lifecycle::remote::REGENERABLE`. `owner.json` stays, so whatever is left in a home is still attributable to an owner,
 and a name a pass does not recognise is never touched.
 
 It goes at two moments, and the second is the one that catches a settle that never arrived:
@@ -571,8 +568,7 @@ not home**, and uncommitted work is never traded for bytes. That is why the chec
 
 **What no home and no row explains is found by listing the root, not by reading a stamp.** `owner.json` is what
 names an owner home, so a checkout whose home was removed by hand (or by a build that removed whole homes), and a
-checkout made before the owner scheme, were named by nothing at all: on xmg 2026-11-25, 22 of them held about
-650G - `sessions-list-tidy-2/08150654/target` alone was 276G - and about 250 `fanout-call_*` dirs sat beside them.
+checkout made before the owner scheme, are named by nothing at all, and neither are the `fanout-call_*` dirs beside them.
 The host's own pass therefore lists every directory at the root too - `<root>/<repo>/<short>` (a `.git` in it) and
 `<root>/fanout-<call>` - and never a mirror (`*.git`), the merge gate's own `<root>/gate/`, an `askpass` helper or
 a hidden directory.
@@ -590,7 +586,7 @@ The whole set is one ssh call, and a call is one command line: Linux caps a sing
 script stops inside 96 KiB and the rest of the directories wait for the next pass (the pass says how many).
 
 **What the operator sees.** The plan (`letibot gc`) lists a settled owner's remote holdings with the size the
-last pass measured and a verdict naming the machine, so the 985G is in somebody's list before anything is
+last pass measured and a verdict naming the machine, so the bytes are in somebody's list before anything is
 removed; a live owner's rows are kept whatever their size. `letibot gc --now` prints one line per freed
 path (`s-… target on xmg remove — a build regenerates it, and nothing in it is work (549G)`), and the
 pass's summary counts it in `freed`. The journal keeps every one of them, with the bytes.
@@ -926,7 +922,7 @@ a box the copy would touch, refuses with the session still running.
 
 **Which build runs the session** is asked of the host before a byte moves, in one round trip: the commit of the
 build a previous move left in the migration root, and the answer of `$HOME/.local/bin/harnessd --version`, which
-names a version and the commit it was built from (R546). Version *and* commit matching is this build: nothing is
+names a version and the commit it was built from. Version *and* commit matching is this build: nothing is
 bundled, nothing is compiled, and the session runs on the fleet deploy the box already has — the difference
 between a move that takes seconds and a cold `cargo build --release` on a machine that was ready. Anything else
 builds this tree there, and the reason is printed rather than left to be inferred: another commit, another
@@ -936,8 +932,7 @@ binary is deliberately not written to the root's `build-commit` marker: that fil
 a fleet upgrade must not be trusted through a marker written before it. **`--src` is asked for only at this
 step** - it is the tree a host is *compiled* from, so a host that already runs this build never needs one, and a
 box with the installed binary and no checkout is not refused for a flag whose answer would not be used. With no
-`--src`, no `$LETIBOT_SRC` and no tree above this binary, the commit is read from this binary's own build stamp
-(R546) for the comparison, and the refusal to build names `--src` as the missing thing.
+`--src`, no `$LETIBOT_SRC` and no tree above this binary, the commit is read from this binary's own build stamp for the comparison, and the refusal to build names `--src` as the missing thing.
 
 Exactly one copy is live, and the marker says which: a move marks the source `session.lives_on` rather than
 deleting it, so `--sessions` says *lives on lab2x1 since …*. The local store is the index of record, which is

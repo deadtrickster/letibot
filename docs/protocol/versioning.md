@@ -124,9 +124,7 @@ client has:
    "auth":{"bearer":"opaque","authorization_servers":["http://lab1x2:3080"]}}
   ```
 
-  Three things differ from the JSON this section proposed, and each is the code being right rather
-  than the document being wrong: `oldest_client` is a field of its own (the floor below), the
-  `letibot-tool` fence is **1** because the bump to 2 was reverted in `8ebcbd2bf`, and
+  `oldest_client` is a field of its own (the floor below), the `letibot-tool` fence is **1**, and
   `scopes_supported` is empty because no scope is enforced yet - step 2 writes them.
   `routes` is a set of stable names, not paths, so a path can move under a client that knows the
   name (`head_api.rs:3219-3224`). This is the L3 equivalent of `ServerFrame::Features`
@@ -169,15 +167,12 @@ cannot keep every key: both below.
    removal date.
 4. **A deprecation rule for fences.** A fence's `version` moves only when a key changes meaning.
    When a fence gains a version, the server emits **both** blocks for one release (the old one and
-   the new one, adjacent, each with its own `version`), which is exactly how the `letibot-tool` v1 to
-   v2 move was made safe: v2 kept every v1 key (`docs/remote-control.md:459-461`), so no client
-   needed a dual emission in the first place. The bump was then reverted in `8ebcbd2bf` and the fence
-   is still 1, which is what `/v1/info` answers. The rule is stated for the case where a future change
-   cannot keep every key.
+   the new one, adjacent, each with its own `version`). A bump that keeps every old key needs no dual
+   emission. The `letibot-tool` fence is 1, which is what `/v1/info` answers.
 5. **A floor, and a number to say it.** Shipped: `HEAD_API_OLDEST_CLIENT` (`head_api.rs:255`),
    answered by `GET /v1/info`, printed at startup, and asserted in a test
    (`head_api.rs:9783`). L1 and L2 both already publish a floor (`compat.rs:176`,
-   `docs/room.md:972-978`); L3 no longer lags them. Q16.
+   `docs/room.md`); L3 publishes one too. Q16.
 6. **Never reuse a version number.** L1's history shows the cost: `Prompt.delivery` arrived under 76
    without a bump and `Speaker::Peer` under 74 without one, and the consequence is written into the
    constants to this day ("a 74 daemon may still store a peer's line as the operator's",

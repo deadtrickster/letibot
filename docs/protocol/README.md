@@ -3,7 +3,7 @@
 The contract between a letibot box and anything that drives it from outside the terminal:
 LibreChat, Claude Code, a phone app, another agent.
 
-This directory describes what **IS**, with `file:line` cites into this checkout (tip `e5847bfda`),
+This directory describes what **IS**, with `file:line` cites into this checkout,
 and what is **PROPOSED**, marked as such. Nothing here is a promise a server makes until the code
 says so.
 
@@ -20,7 +20,7 @@ negotiation and its own skew rules. None of them is the other.
 | L4 | MCP bridge | JSON-RPC 2.0 over stdio | MCP's own; `letibot-mcp` implements `initialize`, `tools/list`, `tools/call` (`docs/claude-code-bridge.md:85-90`) | Claude Code |
 
 Inside L3 there is a fifth versioning axis: every structured block a stream carries has its own
-`version` field. All six are at 1 today, `letibot-tool` included: its bump to 2 was reverted, so a
+`version` field. All six are at 1, `letibot-tool` included, so a
 deployed chat keeps parsing it (`head_api.rs:7964`, `versioning.md` PROPOSED 4). See
 `streams-and-fences.md`.
 

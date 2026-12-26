@@ -37,31 +37,23 @@ letibot
 [docs/install.md](docs/install.md) has what the archive carries, the host library it expects,
 the source build (Rust 1.98) and how to opt in to local models.
 
-**The install is cloud-only by default**: the daemon serves DeepSeek, GLM, Grok or any
-OpenAI-compatible endpoint, and links no llama.cpp, so it needs no C++ runtime, no OpenMP and no
-llama.cpp checkout. A box that serves a LOCAL model is one variable more -
-`LETIBOT_LOCAL=1 sh install.sh`, or a source build with `LETIBOT_LLAMA_DIR` and `LETIBOT_LLAMA_LIB`
-and `--features local` - and `install.sh --plan` says which this machine would get.
+The default install is cloud-only: DeepSeek, GLM, Grok or any OpenAI-compatible endpoint, with no
+llama.cpp linked. `LETIBOT_LOCAL=1 sh install.sh` adds local models; `install.sh --plan` says which
+build this machine gets. Nothing answers a turn until a model is reachable: the first message opens
+the `/models` chooser, and a cloud key is saved mode 0600, never in the session log.
 
-The archive is a harness and a head. It carries no model, and nothing answers a turn until one is
-reachable: the first message opens the `/models` chooser, and a cloud key is asked for once, saved
-mode 0600, and never enters the session log.
-
-With Claude Code in front of it, one more line installs the plugin that carries the bridge - the
-MCP tools, the channel, the room waiter and the skills ([claude-plugin/](claude-plugin/README.md)):
+From Claude Code, the `leticode` plugin carries the bridge - MCP tools, channel, room waiter and
+skills ([claude-plugin/](claude-plugin/README.md)):
 
 ```text
 /plugin install leticode --marketplace deadtrickster/letibot
 ```
 
-Custom channels are not on Claude Code's allowlist, so a session that should receive the bridge's
-channel events still starts with `claude --dangerously-load-development-channels
-plugin:leticode@leticode`. Without the flag the tools and the room waiter work and the channel does
-not.
+Channel events need `claude --dangerously-load-development-channels plugin:leticode@leticode`, since
+custom channels are not on Claude Code's allowlist. Without the flag the tools and the waiter work.
 
-A third head speaks somebody else's protocol. `letibot-acp` is an Agent Client Protocol agent on
-stdio, so Zed and Neovim hold a letibot session in their own editor ([docs/acp.md](docs/acp.md));
-the session is the daemon's, so a turn outlives the client and `letibot` can watch the same one.
+`letibot-acp` is an Agent Client Protocol agent on stdio, so Zed and Neovim hold a letibot session
+([docs/acp.md](docs/acp.md)). The session is the daemon's, so a turn outlives the editor.
 
 ## Supported, and not
 
@@ -83,7 +75,7 @@ is how to put a session in a VM instead.
 - [docs/socket.md](docs/socket.md) - the daemon socket, and what a tool call may and may not do through it.
 - [docs/gate.md](docs/gate.md) - the merge gate: what a branch is judged by, here and on the fleet, and how to run it.
 - [docs/compaction.md](docs/compaction.md) and [docs/closed-loop.md](docs/closed-loop.md) - context compaction, and the harness as a feedback loop.
-- [docs/skills.md](docs/skills.md) - what a session can be handed, and how a skill offers itself; [docs/embeddings.md](docs/embeddings.md) - the second similarity tier, and which callers use it.
+- [docs/skills.md](docs/skills.md) - what a session can be handed, and how a skill offers itself.
 - [docs/providers.md](docs/providers.md) - keys, prices, and where a session goes when its model is out.
 - [docs/github-reviewer.md](docs/github-reviewer.md) - the reviewer seat on a GitHub scope: what it watches, and what it will not send.
 - [docs/room.md](docs/room.md) - coordination between sessions; [docs/plugins-plan.md](docs/plugins-plan.md) - panes and hooks.

@@ -184,7 +184,7 @@ of the `~/.config/letibot/projects.toml` row whose folder holds its workspace, e
 own label as an auto-project, else `null` when the row names no folder. A client that does not
 read the key lists the model exactly as it always did.
 
-`state` (R731) is `running` when a daemon is answering for the session and `stopped` when the
+`state` is `running` when a daemon is answering for the session and `stopped` when the
 session is on disk only. The key is additive: a client that does not read it lists the model
 exactly as it always did. It is what lets a conversation outlive a reboot - a client that checks
 the model id a chat stored against this list would otherwise refuse the whole conversation, where
@@ -375,8 +375,8 @@ keeps the sentence something a client can replay. A token that is not the owner'
 not finished the resume is `503 session_waking` - send it again in a moment, nothing was sent - and
 one whose daemon cannot come up at all is `502 wake_failed` with the reason.
 The bound a wake waits on is 180 s, the resume's own rather than a head's patience: a long
-conversation is a minute of replay, and the 30 s this used to allow answered "the session did not
-wake" for a session that was still coming up. Waking also restarts the session's own TTL clock,
+conversation is a minute of replay, and a shorter bound answers "the session did not wake" for a
+session that is still coming up. Waking also restarts the session's own TTL clock,
 which is what a deliberate reopen means: a session brought back is not closed a minute later by a
 bound that kept running while its daemon was down.
 
@@ -559,8 +559,7 @@ in - or why it did not. The list says beforehand which rows would be refused: `h
 
 ### `GET /v1/sessions/{model}/verbs` and `POST /v1/sessions/{model}/verb`
 
-A verb is explicit, never parsed out of a chat message: a completion's text is always a prompt
-(R683), so `/compact` typed into LibreChat reaches the model as words. These two owner-only routes
+A verb is explicit, never parsed out of a chat message: a completion's text is always a prompt, so `/compact` typed into LibreChat reaches the model as words. These two owner-only routes
 are the separate door. `GET …/verbs` lists the verbs a chat may run, each as
 `{"verb":"effort","args":"[off|low|medium|high|max]","about":"one line"}`; `POST …/verb`
 with `{"line":"/effort low"}` runs one and answers
@@ -604,8 +603,7 @@ notice's own identity: it is the same on every poll while the event stands, so a
 dismissed the notice remembers that `id` and hides the notice until a different `id` arrives - a
 new line, or a recovery offer - and forgets it when `notice` answers `null`. The server keeps no
 dismissal state of its own: a dismissal is the client's, keyed on `id`. A session with
-`/remote-control` off is `404`, as every other route. `priority` is the session's `/priority` word
-(R723): `set` is what the
+`/remote-control` off is `404`, as every other route. `priority` is the session's `/priority` word: `set` is what the
 operator set - `interactive`, `background`, or `auto` when they set nothing - and `effective` is the
 word its next model request carries, `interactive` or `batch`, which this route can only state when
 the setting is explicit (the `background` setting is what the wire calls `batch`). Under `auto` it is
@@ -871,7 +869,7 @@ and an `inline` `Content-Disposition` carrying its name. A PNG comes back as a P
 
 ### `GET /v1/sessions/{model}/models`, `POST …/model` and `POST …/mode`
 
-What answers the conversation, and what it may do unasked (R697). Both are owner-only, like the
+What answers the conversation, and what it may do unasked. Both are owner-only, like the
 verb routes, and `{model}` is addressed the same way.
 
 `GET …/models` is the TUI's model picker, read off the daemon's own `Settings` rows:
@@ -892,15 +890,14 @@ stands at `"on_compaction"` until a fold comes. A door this box cannot take is `
 with the daemon's own sentence; a `when` that names no moment is `400 bad_when`; and a door whose
 window cannot hold the conversation is `409 window_too_small`, carrying both counts -
 `{"error":{"code":"window_too_small","resident":526000,"window":262144,"message":"…"}}` - because the
-fix is a fold, not a retry (R705).
+fix is a fold, not a retry.
 
 `POST …/mode` with `{"mode":"default"}` moves a permission point, in the words the daemon's parser
 takes - `default`, `read-only`, `writes-allowed`, `automode`, `allow-all` - and answers
 `200 {"mode":"always-ask"}` with the point as the daemon's `mode` row spells it, so `writes-allowed`
 answers `writes allowed`. A word that names no point is `400 unknown_mode`, and nothing is sent.
 
-`allow-all` is the one point this server will not grant on a program's word: it asks instead
-(R486/R535), and the daemon puts that card in front of a terminal's head only - never the
+`allow-all` is the one point this server will not grant on a program's word: it asks instead, and the daemon puts that card in front of a terminal's head only - never the
 program's. With a person's head attached the route answers `202 {"pending_card":"h5:h3-1"}` and
 nothing moves until somebody answers; with none it is `409 refused` in the daemon's words, naming
 the command that opens a head. The dock lists the open ask as this session's own card -
@@ -911,8 +908,7 @@ a `remote` head cannot give a person's consent. The card leaves the dock when th
 ### `POST /v1/sessions/{model}/visibility`
 
 Owner-only, addressed the same way. Whether a person is looking at this conversation **right now**,
-which is what decides which of the box's two llama-server queues its next model request claims
-(R723): `{"visible":true}` while the page is open and in front of somebody, `{"visible":false}` when
+which is what decides which of the box's two llama-server queues its next model request claims: `{"visible":true}` while the page is open and in front of somebody, `{"visible":false}` when
 it is hidden, minimised, or a tab behind another. The answer is `200 {"visible":<the word said>}`;
 a body with no boolean `visible` is `400 no_visible` and nothing is sent, and a daemon too old to
 take the frame is `502 daemon_too_old`.
@@ -940,7 +936,7 @@ that session answers it through the same frame a TUI head sends:
 
 - a number (`1`, `2`, ...) or an exact label chooses an option; for a permission that sends
   `Answer`, for a question `AnswerQuestion`;
-- any other text on a **question** is the head's `Reply…` row (R616): the words go back as the
+- any other text on a **question** is the head's `Reply…` row: the words go back as the
   person's own answer, with no option index.
 
 A permission card lists its `allow_always` rung as a normal choice, carrying `"kind": "allow_always"`

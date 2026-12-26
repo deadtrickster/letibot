@@ -97,9 +97,9 @@ one head connection per session it started or attached to, so asks reach it.
 | `leticode_status` | `{session}` - `state`, `model`, `last_trouble`, `placement`, `turn`, `todos`, `last_message`, `report?`, `cost_usd`, `tokens`, `spent`, `pending_asks`, `activity`, `waiting_on`, `last_rejection` |
 | `leticode_events` | `{session, since, limit}` - the progress since the cursor: calls, jobs, failures, asks, turns, **subagents**, and a `provider` entry when the provider itself was stuck |
 | `leticode_transcript` | `{session, since, limit, reasoning}` - the CONVERSATION, row by row, up to the stated `cap` (B8) |
-| `leticode_mode` | `{session, mode}` - a point that needs nobody applies at once; `allow-all` with no boundary asks the operator (B8), and this seat's own confirmed `allow-all` comes back with `answer: restored` (R418) |
+| `leticode_mode` | `{session, mode}` - a point that needs nobody applies at once; `allow-all` with no boundary asks the operator (B8), and this seat's own confirmed `allow-all` comes back with `answer: restored` |
 | `leticode_model` | `{session, model}` - moves a RUNNING session to another model; the daemon's `/models` verb, so a switch that arrives mid-turn takes when the turn ends |
-| `leticode_breaker` | `{session}` - lifts that session's consecutive-refusal circuit breaker so its calls are asked again (R420). Only the seat that STARTED the session may: another seat is refused by name, and the refusal says which seat may. A subagent's breaker is the seat that started its parent's. The person at a head lifts it with `/gate reopen`, naming no seat |
+| `leticode_breaker` | `{session}` - lifts that session's consecutive-refusal circuit breaker so its calls are asked again. Only the seat that STARTED the session may: another seat is refused by name, and the refusal says which seat may. A subagent's breaker is the seat that started its parent's. The person at a head lifts it with `/gate reopen`, naming no seat |
 | `leticode_asks` | `{session}` - the pending asks: id, the call, the options offered |
 | `leticode_answer` | `{session, ask, option, note}` - sent as the protocol's `Answer`, so it lands in the decision corpus; `answered: true` once the daemon has taken it, and `expired: true` - with when it expired and what the model was told - for an ask past its deadline, which settles nothing |
 | `leticode_diff` | `{session, full}` - the branch against its merge base: `git log --oneline`, `git diff --stat`, and the diff when `full` |
@@ -126,10 +126,10 @@ draws it at its project's top level until that conversation is imported as a ses
 
 A tool's description is ONE sentence saying what it does (`"Dry-run the script to check for parse
 errors"`, not the rules for when to run it), because every client carries all 39 of them in every
-context. Measured: 3167 bytes for the set, against 15079 when the rules rode in the descriptions,
-and no description over 200 bytes (`mcp::tests::every_description_is_one_line_and_the_whole_set_is_small`).
+context. No description is over 200 bytes
+(`mcp::tests::every_description_is_one_line_and_the_whole_set_is_small`).
 
-What a description used to explain is the server's `instructions`: `crates/bridge/src/guide.md`,
+The rules live in the server's `instructions`: `crates/bridge/src/guide.md`,
 embedded and handed once at `initialize`. It is the page a seat reads before it posts anything -
 addressing by id and nick as display, the kinds, the asks, the cursor, the channel and the
 waiters, a leticode session's etiquette, the seat's board, the queue, the disk verbs - and it is
@@ -147,8 +147,8 @@ asks.
 Claude Code reads one JSON-RPC message per stdout line and enforces a 16 MB cap on a line: past
 it, it logs `wrote >16MB to stdout without a JSON-RPC message boundary ... Disconnecting to prevent
 unbounded memory growth`, closes the transport, and every pending call in that connection fails with
-`Connection closed` (R397: a `gc_plan` on a box with 516 sessions took the seat's board, packages
-pane, rooms and channel with it, twice, and came back only on a reconnect). So the bound is ONE rule
+`Connection closed` - the seat loses its board, packages pane, rooms and channel until a reconnect.
+So the bound is ONE rule
 in the writer - `mcp::write_message`, which every answer AND every pushed notification passes
 through - and not a promise each tool keeps: `mcp::MAX_LINE` is 1 MiB, a sixteenth of the client's
 cap, because the cost of being wrong is a seat's whole board and a megabyte is already more prose
@@ -175,7 +175,7 @@ The bridge declares the `claude/channel` experimental capability and pushes each
 2h]` is the same wake as a background command (exit 0 with the message, 20 coordinator unreachable, 30
 timeout, 40 that the channel already delivers `to_me` so no waiter was needed). Both move the seat's
 inbox cursor past what they delivered - the delivery is the reading, and the waiter's mark in the
-folder is a backstop beside the cursor, not a substitute for it (R551). Both are in
+folder is a backstop beside the cursor, not a substitute for it. Both are in
 `docs/room.md` § *Claude Code*.
 
 ### `letibot-mcp wait`: the wake-up
@@ -209,12 +209,12 @@ reason, and `leticode_status` says `failed` rather than `idle`.
 
 A held session's events arrive as `notifications/claude/channel` with `meta.source: leticode` and
 `meta.event` naming the fact. Four are a turn's: `turn_ended`, `ask`, `failed`, `trouble`. Two are
-not, and were the ones an orchestrator had no news of at all: **`idle_with_work`** - the session is
+not: **`idle_with_work`** - the session is
 between turns with `meta.jobs` running or `meta.rows` todo rows pending, said once per change to
 that work and not once per poll - and **`job_ended`** - `meta.job` and `meta.state` as the daemon
 settled it, pushed only for a job the session is PARKED on (the daemon's `waiting_on`, no turn
 running), because a session that is working reads its own job results and one `job_ended` per job
-of every held package was R172's noise. A session the bridge itself stopped with `leticode_stop`
+of every held package would be noise. A session the bridge itself stopped with `leticode_stop`
 pushed no `failed`: the `Bye` behind that close is the bridge's own act, not a failure of the
 session's.
 
@@ -226,7 +226,7 @@ restarted on the same folder.
 
 ### Claude Code as the approver, and the report as data
 
-With the bridge attached the session no longer needs allow-all: `writes-allowed` (approve a class
+With the bridge attached the session does not need allow-all: `writes-allowed` (approve a class
 once) puts the routine through and sends what the gate asks about - a push, network, a write outside
 the worktree, the always-ask list - to the attached head, which Claude reads with `leticode_asks` and
 answers with `leticode_answer`. The brief's closing report is asked for in a fixed markdown shape and
@@ -241,7 +241,7 @@ It is not about leticode packages' asks: those already reach Claude Code as chan
 *Claude Code as the approver*, above), and `leticode_answer` still settles them.
 
 **What Claude Code documents** (`code.claude.com/docs/en/channels-reference.md`, *Relay permission
-prompts*, read 2026-11-09):
+prompts*):
 
 - **Opting in** is `capabilities.experimental["claude/channel/permission"] = {}`, declared beside
   `claude/channel: {}`; omit the key, or set it to `false`, to opt out.
@@ -393,7 +393,7 @@ exactly what must not confirm. So the ask and the set are two frames, added in `
 
 | frame | direction | meaning |
 |---|---|---|
-| `ClientFrame::ModeConfirm { name, seat }` | head → daemon | *put the confirmation for this point in front of a person* - it consents to nothing; `seat` says WHO is asking, added in protocol 88 and read for one thing (R418, below) |
+| `ClientFrame::ModeConfirm { name, seat }` | head → daemon | *put the confirmation for this point in front of a person* - it consents to nothing; `seat` says WHO is asking (protocol 88 and later), read for one thing (the restore, below) |
 | `ServerFrame::ModeConfirm { req_id, name, asked_by }` | daemon → the OTHER heads | the card, on every head that declared `can_decide` except the one that asked |
 | `ClientFrame::ModeConsent { req_id, yes }` | head → daemon | a person's answer, which settles the request it names |
 | `ServerFrame::ModeSettled { req_id, client_request_id, name, applied, answer, said }` | daemon → every head | how it ended, and every other head's card coming down |
@@ -413,15 +413,14 @@ same `Harness::set_mode_consented` the operator's `/mode` reaches, while `no` ap
 says so on the settle frame. The card is the same card `/mode allow-all` raises (`App::mode_confirm`),
 answered by `Action::ModeConsent` carrying the request's id.
 
-**A fourth end is the restore (R418).** The seat that STARTED a session may put back an `allow-all`
+**A fourth end is the restore.** The seat that STARTED a session may put back an `allow-all`
 the operator confirmed on it before, with no card: `Harness::ask_mode_confirm` checks the ask's
 `seat` against the session's own row, and looks for a confirm recorded for THIS session - the durable
-`session_mode.allow_all_confirmed_at`, or the answer still standing beside the session's row for one
-given before that column existed. On both facts it applies the point and settles
+`session_mode.allow_all_confirmed_at`, or the answer still standing beside the session's row. On both facts it applies the point and settles
 `answer: restored, applied: true`, `said` naming the instant the word was given and the warn line
 `mode_restored` saying the same. It is a key into the daemon's rows, not a credential: a bridge that
 names a seat it is not, a session nobody ever confirmed, and a confirm recorded on one of the seat's
-OTHER sessions all end at the card above, and a FIRST `allow-all` still goes through a person (R405).
+OTHER sessions all end at the card above, and a FIRST `allow-all` still goes through a person.
 What it ends is the loop where a session's point is lost to a reopen or a narrowing and every run
 afterwards asks a person the same question again.
 

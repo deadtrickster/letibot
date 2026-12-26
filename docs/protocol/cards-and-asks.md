@@ -15,9 +15,9 @@ peer's are the TUI's alone (`head_api.rs:53-55`).
 |---|---|---|---|
 | `permission` | `session` | `adj-` | the session wants to do something the point does not allow unasked |
 | `question` | `session` | `q-` | the session asked a question with options |
-| `sudo`, `secret` | `session` | `secret-` | a value ask: `sudo`'s password, an `ssh` passphrase, a key `letibot-secret` was asked for by name (R706) |
-| `question` (relayed) | `board` | `relay-ask:` / `seat-ask:` | a board question posed onto this session; the row also carries `seat` (the asking seat's printed handle `name@box`), `seat_id` (the raw id its board is keyed by) and `board_row` (R693, R694) |
-| `mode` | `session` | `<head>:<request>` | a mode confirmation this server posed (R697). Listed from this server's own record; the daemon never poses one in front of a `remote` head |
+| `sudo`, `secret` | `session` | `secret-` | a value ask: `sudo`'s password, an `ssh` passphrase, a key `letibot-secret` was asked for by name |
+| `question` (relayed) | `board` | `relay-ask:` / `seat-ask:` | a board question posed onto this session; the row also carries `seat` (the asking seat's printed handle `name@box`), `seat_id` (the raw id its board is keyed by) and `board_row` |
+| `mode` | `session` | `<head>:<request>` | a mode confirmation this server posed. Listed from this server's own record; the daemon never poses one in front of a `remote` head |
 
 `kind: "text"` (a plain value, shown unmasked) is a dock kind head-api has no ask for, so `masked` is
 never said to be `false` (`fixtures/head_api/README.md`, `head_api.rs:26-31`, `value_kind` `:1410-1419`).
@@ -95,7 +95,7 @@ that matches `stale` still works. The other `409` on this route, the daemon's re
 consent, carries no `code`, and that card stands.
 
 A question answered with `text` is the head's `Reply…` row: the words go back as the person's own
-answer, with no option index (R616, `docs/remote-control.md:646-648`).
+answer, with no option index (`docs/remote-control.md`).
 
 ## Answering a value ask
 
@@ -159,7 +159,7 @@ delta (`head_api.rs:46-47`).
 
 ## Mode consent
 
-IS (R697). `POST /v1/sessions/{model}/mode {"mode":"allow-all"}` cannot be granted on a program's
+IS. `POST /v1/sessions/{model}/mode {"mode":"allow-all"}` cannot be granted on a program's
 word: the answer is `202 {"pending_card": "<req_id>"}` and the daemon puts the card in front of a
 terminal's head only (`head_api.rs:96-100`, `fixtures/mode-202-consent.json`). The dock lists that
 ask as a `"kind": "mode"` card of this session's, from this server's own record
