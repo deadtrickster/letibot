@@ -61,6 +61,8 @@ pub mod kind {
     /// one was still being retried, which is not this host's failure to answer - n1 = the failed
     /// attempts, `dur_ms` = how long it was out. The line that counts a retry is withdrawn from the
     /// screen, so this is where the count lives.
+    /// A delta-turn door's request: hit, resend_full, or full and why.
+    pub const DELTA_TURN: &str = "delta.turn";
     pub const RETRY: &str = "model.retry";
     /// A turn stopped at the context wall. n = resident / window / rounds.
     pub const WALL: &str = "wall";

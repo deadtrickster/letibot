@@ -1646,6 +1646,7 @@ impl Harness {
             Some(self.cfg.session_id.as_str()),
             Some("agent"),
             self.waiting(),
+            crate::harness::open::delta_turns(&self.cfg),
         ) {
             Ok(p) => p,
             Err(why) => return refuse(why),

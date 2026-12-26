@@ -434,3 +434,29 @@ fn the_local_fold_prompt_starts_with_the_turns_tokens() {
         turn_prompt.len()
     );
 }
+
+/// A fold replaces the prefix the server holds, so the delta-turn chain is dropped and the next
+/// turn on the door goes full.
+#[test]
+fn a_fold_forgets_the_delta_chain() {
+    let dir = Scratch::new("fold-delta-chain");
+    let mut cfg = a_config(dir.path(), "fold-delta-chain");
+    cfg.providers_file = Some(a_self_hosted_door(dir.path()));
+    cfg.provider = Some(crate::config::ProviderConfig {
+        name: "fleet".into(),
+        model: Some("fleet-180b".into()),
+        api_key: None,
+        thinking: false,
+    });
+    cfg.context_window = Some(262_144);
+    let chain = crate::harness::open::delta_chain_path(&cfg);
+    let parts = Parts::load(&cfg).expect("the byte vocabulary loads");
+    let hub = Hub::new(&cfg.session_id);
+    let mut h = Harness::open(&parts, cfg, hub).expect("the session opens");
+    h.provider = Some(Box::new(Recorded::default()));
+    h.submit_operator("first").expect("the turn answers");
+    std::fs::create_dir_all(chain.parent().unwrap()).unwrap();
+    std::fs::write(&chain, "{\"response_id\":\"chatcmpl-1\"}").unwrap();
+    h.compact().expect("the fold lands");
+    assert!(!chain.exists(), "the fold left the chain at {chain:?}");
+}

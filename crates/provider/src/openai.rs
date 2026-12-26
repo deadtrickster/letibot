@@ -485,6 +485,12 @@ impl OpenAiProvider {
 
     /// The `/props` answer itself, for whoever asks first.
     fn ask_props(props: &str) -> Option<String> {
+        let v = Self::ask_props_json(props)?;
+        v.get("chat_template")?.as_str().map(str::to_string)
+    }
+
+    /// `/props` as JSON, `None` when the door does not answer one.
+    fn ask_props_json(props: &str) -> Option<Value> {
         let resp = crate::agent::build(
             ureq::Agent::config_builder()
                 .http_status_as_error(false)
@@ -502,7 +508,7 @@ impl OpenAiProvider {
         }
         let text = resp.into_body().read_to_string().ok()?;
         let v: Value = serde_json::from_str(&text).ok()?;
-        v.get("chat_template")?.as_str().map(str::to_string)
+        Some(v)
     }
 
     /// What this door's model writes its tool calls in as TEXT: DeepSeek's DSML, or nothing.
@@ -1187,23 +1193,12 @@ impl MessagesBackend for OpenAiProvider {
 }
 
 impl OpenAiProvider {
-    /// One attempt at the wire: build the body for `eyes`, post it, stream the answer. Split out
-    /// because the refusal path takes the round again, and a non-2xx status returns before a byte
-    /// of the body is read as a stream, which is what makes the retry safe.
-    fn round(
+    /// Post `payload` and wait for the answer's head, asking again on an interrupted send.
+    fn post(
         &self,
-        req: &TurnRequest<'_>,
         on_delta: &mut dyn FnMut(&Delta) -> StreamFlow,
-        senses: crate::messages::Senses<'_>,
-        withheld: crate::messages::Withheld<'_>,
-        budget: crate::budget::Budget,
-        thoughts: Thoughts,
-    ) -> Result<Completion, BackendError> {
-        let body = self.body_for(req, senses, withheld, budget, thoughts)?;
-        // Serialised once and kept, so a refusal can say how large the request was
-        // without paying for a second pass over a body that may be megabytes.
-        let payload = body.to_string();
-        let started = Instant::now();
+        payload: &str,
+    ) -> Result<ureq::http::Response<ureq::Body>, BackendError> {
         // A signal is not the provider failing: the answer bound makes this wait a timed read,
         // and a timed read ends with `EINTR` when the daemon's own Ctrl-C arrives. Nothing of the
         // answer has been read, so ask again rather than report a signal as an unreachable model.
@@ -1234,8 +1229,8 @@ impl OpenAiProvider {
         // with, and the request says so itself: the server can be reading a prompt it has taken.
         let agent_head = self.first_byte.min(self.answer);
         let head = self.head_deadline(payload.len());
-        let sent = payload.clone();
-        let resp = off_thread(on_delta, move || {
+        let sent = payload.to_string();
+        off_thread(on_delta, move || {
             let mut retried = 0u32;
             loop {
                 let mut posted = agent
@@ -1280,7 +1275,196 @@ impl OpenAiProvider {
                     }
                 }
             }
-        })??;
+        })?
+    }
+
+    /// A non-2xx answer as the refusal the caller reads, recorded whole first.
+    fn refused(
+        &self,
+        status: u16,
+        headers: Vec<(String, String)>,
+        text: String,
+        body: &Value,
+        request_bytes: usize,
+        budget: crate::budget::Budget,
+    ) -> BackendError {
+        let retry_after = headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("retry-after"))
+            .and_then(|(_, v)| v.trim().parse::<u64>().ok());
+        let parsed: Option<Value> = serde_json::from_str(&text).ok();
+        let message = parsed
+            .as_ref()
+            .and_then(|v| {
+                v.get("error")
+                    .and_then(|e| e.get("message").or(Some(e)))
+                    .map(|m| {
+                        m.as_str()
+                            .map(String::from)
+                            .unwrap_or_else(|| m.to_string())
+                    })
+            })
+            .unwrap_or_else(|| text.clone());
+        // The provider's own CODE, kept beside its message: taking only the message throws away
+        // the one machine-readable word in the refusal, so a 429 whose code names an unpaid
+        // account reaches the retry policy as prose that matches nothing in its money list.
+        let message = match parsed
+            .as_ref()
+            .and_then(|v| v.get("error").and_then(|e| code_text(e.get("code")?)))
+        {
+            Some(code) if !message.contains(&code) => format!("{message} ({code})"),
+            _ => message,
+        };
+        // What a 403 from the coding plan most often is, said where the operator reads the
+        // refusal: the body may name nothing at all.
+        let message = match crate::kimi::explain_a_403(&self.preset.compat, status) {
+            Some(note) => format!("{message} — {note}"),
+            None => message,
+        };
+        // The refusal as the wire gave it, kept before the projection above loses it: a
+        // provider's code names no field, so the body is the only thing that says which
+        // parameter was objected to. What was SENT goes as its shape, never as its content.
+        let what_was_sent = shape(body, request_bytes);
+        let (kept, body_bytes) = crate::refusals::body_of(text);
+        crate::refusals::record(
+            self.refusals.as_ref(),
+            &crate::refusals::Refusal {
+                provider: self.preset.name.to_string(),
+                model: self.model.clone(),
+                status,
+                headers,
+                body: kept,
+                body_bytes,
+                request_bytes,
+                shape: Some(what_was_sent),
+                budget,
+            },
+        );
+        // A 500 whose body is the server's own template refusing the conversation's shape is a
+        // fact about THIS DOOR, not about this request: nothing in it will change by being sent
+        // again. The door is flipped to `as_user` for the rest of the daemon's life - the next
+        // request on it puts a system message after the first into a user turn - and the
+        // operator is told ONCE, in the server's own words. `flip` answers whether this call is
+        // what learned it, which is what makes it once.
+        if (500..600).contains(&status)
+            && letibot_http::retry::Policy::names_a_template_exception(&message)
+            && crate::mid_system::flip(self.preset.name)
+            && let Some(note) = &self.notes
+        {
+            note(
+                Heard::MidSystem,
+                format!(
+                    "{} refused a system message after the start of the conversation ({status}: \
+                     {message}). Until this daemon restarts, a later system message on this \
+                     door goes as a user turn instead - the shape its own chat template takes \
+                     - and the request is not sent again as it was: the same conversation \
+                     renders the same way every time. Set mid_system in [provider.{}] to say \
+                     this in the file rather than wait for a refusal.",
+                    self.preset.name, self.preset.name
+                ),
+            );
+        }
+        BackendError::Refused {
+            status,
+            body: message,
+            retry_after,
+        }
+    }
+
+    /// One attempt at the wire: build the body for `eyes`, post it, stream the answer. Split out
+    /// because the refusal path takes the round again, and a non-2xx status returns before a byte
+    /// of the body is read as a stream, which is what makes the retry safe.
+    fn round(
+        &self,
+        req: &TurnRequest<'_>,
+        on_delta: &mut dyn FnMut(&Delta) -> StreamFlow,
+        senses: crate::messages::Senses<'_>,
+        withheld: crate::messages::Withheld<'_>,
+        budget: crate::budget::Budget,
+        thoughts: Thoughts,
+    ) -> Result<Completion, BackendError> {
+        let body = self.body_for(req, senses, withheld, budget, thoughts)?;
+        // Serialised once and kept, so a refusal can say how large the request was
+        // without paying for a second pass over a body that may be megabytes.
+        let payload = body.to_string();
+        let started = Instant::now();
+        use crate::delta_turns::{self as dt, Outcome, Plan};
+        let delta = self.delta.as_ref().filter(|_| self.self_hosted);
+        let door = (self.preset.name, self.model.as_str(), self.url.as_str());
+        let full_split = delta.and_then(|_| dt::Split::of(&body, &payload));
+        let link = delta.and_then(|d| d.chain.load());
+        let props = origin_of(&self.url).map(|o| format!("{o}/props"));
+        let (mut outcome, mut sent_body, mut sent_payload) = match delta.map(|_| {
+            dt::plan(&body, full_split.as_ref(), link.as_ref(), door, || {
+                props
+                    .as_deref()
+                    .is_some_and(|p| dt::enabled(p, || Self::ask_props_json(p)))
+            })
+        }) {
+            Some(Plan::Delta {
+                body: b,
+                payload: p,
+            }) => (Some(Outcome::Hit), Some(b), p),
+            Some(Plan::Full(why)) => (Some(Outcome::Full(why)), None, payload.clone()),
+            None => (None, None, payload.clone()),
+        };
+        let mut wasted = 0usize;
+        let mut miss_reason: Option<String> = None;
+        let mut resp = self.post(on_delta, &sent_payload)?;
+        // A delta has one retry, the full body, and is never sent again as a delta.
+        if outcome == Some(Outcome::Hit) {
+            let status = resp.status().as_u16();
+            let honoured = dt::honoured(
+                resp.headers()
+                    .get(dt::HIT_HEADER)
+                    .and_then(|v| v.to_str().ok()),
+            );
+            let again = if status == dt::MISS_STATUS {
+                let headers = crate::refusals::headers_of(resp.headers());
+                let text = resp
+                    .body_mut()
+                    .read_to_string()
+                    .unwrap_or_else(|e| format!("(unreadable body: {e})"));
+                miss_reason = dt::miss_reason(&text);
+                if !dt::is_resend_full(status, &text) {
+                    let sent = sent_body.as_ref().unwrap_or(&body);
+                    return Err(self.refused(
+                        status,
+                        headers,
+                        text,
+                        sent,
+                        sent_payload.len(),
+                        budget,
+                    ));
+                }
+                if let Some(p) = &props {
+                    dt::reprobe(p);
+                }
+                Some(Outcome::ResendFull)
+            } else if (200..300).contains(&status) && !honoured {
+                // An older server ignores `previous_response_id` and answers the tail as the
+                // whole conversation, so the stream is dropped unread.
+                if let Some(p) = &props {
+                    dt::distrust(p);
+                }
+                Some(Outcome::NotHonoured)
+            } else {
+                None
+            };
+            if let Some(again) = again {
+                drop(resp);
+                wasted = sent_payload.len();
+                outcome = Some(again);
+                sent_body = None;
+                sent_payload = payload.clone();
+                resp = self.post(on_delta, &sent_payload)?;
+            }
+        }
+        let hit_header = resp
+            .headers()
+            .get(dt::HIT_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
         let status = resp.status().as_u16();
         // Every header the answer carried, read before the body consumes the response: the
         // provider's own `Retry-After` is one of them, and a refusal's record keeps them all.
@@ -1296,83 +1480,8 @@ impl OpenAiProvider {
                 .into_body()
                 .read_to_string()
                 .unwrap_or_else(|e| format!("(unreadable body: {e})"));
-            let parsed: Option<Value> = serde_json::from_str(&text).ok();
-            let message = parsed
-                .as_ref()
-                .and_then(|v| {
-                    v.get("error")
-                        .and_then(|e| e.get("message").or(Some(e)))
-                        .map(|m| {
-                            m.as_str()
-                                .map(String::from)
-                                .unwrap_or_else(|| m.to_string())
-                        })
-                })
-                .unwrap_or_else(|| text.clone());
-            // The provider's own CODE, kept beside its message: taking only the message throws away
-            // the one machine-readable word in the refusal, so a 429 whose code names an unpaid
-            // account reaches the retry policy as prose that matches nothing in its money list.
-            let message = match parsed
-                .as_ref()
-                .and_then(|v| v.get("error").and_then(|e| code_text(e.get("code")?)))
-            {
-                Some(code) if !message.contains(&code) => format!("{message} ({code})"),
-                _ => message,
-            };
-            // What a 403 from the coding plan most often is, said where the operator reads the
-            // refusal: the body may name nothing at all.
-            let message = match crate::kimi::explain_a_403(&self.preset.compat, status) {
-                Some(note) => format!("{message} — {note}"),
-                None => message,
-            };
-            // The refusal as the wire gave it, kept before the projection above loses it: a
-            // provider's code names no field, so the body is the only thing that says which
-            // parameter was objected to. What was SENT goes as its shape, never as its content.
-            let what_was_sent = shape(&body, payload.len());
-            let (kept, body_bytes) = crate::refusals::body_of(text);
-            crate::refusals::record(
-                self.refusals.as_ref(),
-                &crate::refusals::Refusal {
-                    provider: self.preset.name.to_string(),
-                    model: self.model.clone(),
-                    status,
-                    headers,
-                    body: kept,
-                    body_bytes,
-                    request_bytes: payload.len(),
-                    shape: Some(what_was_sent),
-                    budget,
-                },
-            );
-            // A 500 whose body is the server's own template refusing the conversation's shape is a
-            // fact about THIS DOOR, not about this request: nothing in it will change by being sent
-            // again. The door is flipped to `as_user` for the rest of the daemon's life - the next
-            // request on it puts a system message after the first into a user turn - and the
-            // operator is told ONCE, in the server's own words. `flip` answers whether this call is
-            // what learned it, which is what makes it once.
-            if (500..600).contains(&status)
-                && letibot_http::retry::Policy::names_a_template_exception(&message)
-                && crate::mid_system::flip(self.preset.name)
-                && let Some(note) = &self.notes
-            {
-                note(
-                    Heard::MidSystem,
-                    format!(
-                        "{} refused a system message after the start of the conversation ({status}: \
-                         {message}). Until this daemon restarts, a later system message on this \
-                         door goes as a user turn instead - the shape its own chat template takes \
-                         - and the request is not sent again as it was: the same conversation \
-                         renders the same way every time. Set mid_system in [provider.{}] to say \
-                         this in the file rather than wait for a refusal.",
-                        self.preset.name, self.preset.name
-                    ),
-                );
-            }
-            return Err(BackendError::Refused {
-                status,
-                body: message,
-                retry_after,
-            });
+            let sent = sent_body.as_ref().unwrap_or(&body);
+            return Err(self.refused(status, headers, text, sent, sent_payload.len(), budget));
         }
         // An OPEN stream's own silence bound, not the first byte's: the wait for a first byte on a
         // door we host is minutes, and a stream that stopped mid-answer is dead in a minute.
@@ -1387,6 +1496,9 @@ impl OpenAiProvider {
         // Whether the provider said the stream was over. A socket that closes cleanly after half an
         // answer looks exactly like a finished one, so the absence of this has to be a failure.
         let mut ended = false;
+        // The response's `id` and its `delta_state`, which the next delta turn continues from.
+        let mut response_id: Option<String> = None;
+        let mut reported: Option<dt::Reported> = None;
         loop {
             let line = match lines.recv_timeout(BEAT) {
                 Ok(Some(line)) => line,
@@ -1412,6 +1524,18 @@ impl OpenAiProvider {
             }
             let chunk: Value = serde_json::from_str(data)
                 .map_err(|e| BackendError::Malformed(format!("{e} in chunk {data}")))?;
+            if delta.is_some() {
+                if let Some(id) = chunk
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .filter(|i| !i.is_empty())
+                {
+                    response_id = Some(id.to_string());
+                }
+                if let Some(r) = dt::Reported::of(&chunk) {
+                    reported = Some(r);
+                }
+            }
             // The headers carried a 200 before this byte, so an `{"error":…}` chunk is the only
             // place a mid-stream refusal can arrive; dropped, it left a half answer standing.
             if let Some(refusal) = in_band_refusal(&chunk, status, retry_after) {
@@ -1466,6 +1590,46 @@ impl OpenAiProvider {
             eprintln!("  {said}");
             if let Some(notes) = &self.notes {
                 notes(Heard::CallMarkup, said.clone());
+            }
+        }
+        if let (Some(d), Some(outcome)) = (delta, outcome) {
+            let sent_split = sent_body
+                .as_ref()
+                .and_then(|b| dt::Split::of(b, &sent_payload));
+            let kept = match (
+                sent_split.as_ref().or(full_split.as_ref()),
+                full_split.as_ref(),
+            ) {
+                (Some(sent), Some(full)) => {
+                    dt::link_after(sent, full, door, response_id, reported.as_ref())
+                }
+                _ => None,
+            };
+            match &kept {
+                Some(l) => d.chain.save(l),
+                None => d.chain.forget(),
+            }
+            let turn = dt::Turn {
+                door: self.preset.name.to_string(),
+                model: self.model.clone(),
+                outcome,
+                sent_bytes: sent_payload.len(),
+                full_bytes: payload.len(),
+                wasted_bytes: wasted,
+                messages: full_split.as_ref().map_or(0, |f| f.len()),
+                reported,
+                hit_header,
+                miss_reason,
+            };
+            if outcome.paid_full_prefill() {
+                let said = dt::said(&turn, link.as_ref());
+                eprintln!("  {said}");
+                if let Some(notes) = &self.notes {
+                    notes(Heard::FullReprefill, said);
+                }
+            }
+            if let Some(sink) = &d.sink {
+                sink(&turn);
             }
         }
         let wall_ms = started.elapsed().as_millis() as u64;
