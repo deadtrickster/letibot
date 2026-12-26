@@ -5040,6 +5040,7 @@ impl Harness {
             outage: None,
             doors_sent: Default::default(),
             warm: None,
+            rolling: Default::default(),
             provider,
             waiting,
             first_byte_ending: None,

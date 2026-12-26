@@ -2388,6 +2388,10 @@ impl Harness {
         let reseat = self.reseat_target()?;
 
         let prefix_tokens = self.session.prompt_prefix_len() as u64;
+        // Stored chunk records first: a base composed from them needs no summary turn.
+        if let Some(report) = self.compose_from_chunks(reseat.clone(), prefix_tokens)? {
+            return Ok(report);
+        }
         let rows = self.plan_rows();
 
         // Ledger units, and the window of the model that RUNS the fold. After a switch the standing
@@ -3636,11 +3640,11 @@ impl Harness {
         onto_id: Option<&str>,
         tail: ForkTail<'_>,
     ) -> Result<ForkReport, HarnessError> {
-        self.fork_onto(outcome, onto, onto_id, tail, None)
+        self.fork_onto(outcome, onto, onto_id, tail, Vec::new())
     }
 
-    /// The fork, with the new transcript's first item handed in, or `None` for the note a compaction writes about
-    /// itself. One body for every fork, because everything around the first item is the same act: the old transcript
+    /// The fork, with the items the new transcript opens with handed in, or none for the note a compaction writes
+    /// about itself. A rolling swap hands in its frozen segments and the facts item. One body for every fork, because everything around the first item is the same act: the old transcript
     /// kept, the store row linking them, the fingerprint, the swap. `/clear` is the one caller with its own item.
     pub(crate) fn fork_onto(
         &mut self,
@@ -3648,12 +3652,12 @@ impl Harness {
         onto: Option<&StablePrefix>,
         onto_id: Option<&str>,
         tail: ForkTail<'_>,
-        lead: Option<TranscriptItem>,
+        lead: Vec<TranscriptItem>,
     ) -> Result<ForkReport, HarnessError> {
         let tail_items: &[TranscriptItem] = tail.items;
         // A summary that came back empty stands in for nothing: forking on it would drop every row
         // before the tail and say nothing was summarised.
-        if lead.is_none()
+        if lead.is_empty()
             && let Some(dropped) = letibot_turn::dropped_for_nothing(
                 &outcome.summary,
                 tail_items.len(),
@@ -3677,7 +3681,7 @@ impl Harness {
         // Whether this fork carries the conversation verbatim - a re-ingest (`/reseat`):
         // no summary, no first item of its own, every row of the history in the tail. Then the
         // provider's last measurement still describes the conversation, and is kept (below).
-        let verbatim = lead.is_none()
+        let verbatim = lead.is_empty()
             && outcome.summary.is_empty()
             && tail_split.is_none()
             && tail_items.len() == self.session.items.len();
@@ -3771,8 +3775,8 @@ impl Harness {
         };
         // Exact identifiers under the record and above the map: the model copies them by hand
         // and can get one wrong; the harness reads them off the tool results.
-        let facts = match (&lead, outcome.summary.is_empty()) {
-            (None, false) => match self.harness_facts() {
+        let facts = match (lead.is_empty(), outcome.summary.is_empty()) {
+            (true, false) => match self.harness_facts() {
                 f if f.is_empty() => String::new(),
                 f => format!("\n\n{f}"),
             },
@@ -3780,10 +3784,10 @@ impl Harness {
         };
         // Said before the match below takes `lead`: a prune is the one fork that carries every
         // row AND opens with its own item, which is what picks its progress labels further down.
-        let pruned = lead.is_some() && tail_items.len() == self.session.items.len();
-        let note: TranscriptItem = match lead {
-            Some(item) => item,
-            None => TranscriptItem::System {
+        let pruned = !lead.is_empty() && tail_items.len() == self.session.items.len();
+        let leads: Vec<TranscriptItem> = match lead.is_empty() {
+            false => lead,
+            true => vec![TranscriptItem::System {
                 text: if outcome.summary.is_empty() {
                     // One line, no transcript id: the `[reseat]` notice is the one that says what
                     // changed, and a carried conversation keeps every earlier re-seat's note, so
@@ -3799,18 +3803,19 @@ impl Harness {
                     )
                 },
                 origin: SystemOrigin::Update,
-            },
+            }],
         };
         // The recent past is carried verbatim, not described: compaction that kept none of it would leave a session
         // unable to see the turn it was in the middle of. The newest items under their own budget, appended
         // after the summary, mapped to the wire's role and text as appended so the report and the bytes cannot differ.
-        let mut body: Vec<TranscriptItem> = Vec::with_capacity(1 + tail_items.len());
-        body.push(note);
+        let led = leads.len();
+        let mut body: Vec<TranscriptItem> = Vec::with_capacity(led + tail_items.len());
+        body.extend(leads);
         body.extend_from_slice(tail_items);
         // The tail is a WRITE into the new transcript, so every tool result in it is bounded
         // by the cap its tool renders under before a row is rendered or stored.
         let body = self.bounded_items(&body).unwrap_or(body);
-        let tail_turns = wire_turns(&body[1..]);
+        let tail_turns = wire_turns(&body[led..]);
 
         // A carry the head can watch: rendering and writing the new transcript is the long half of a fork, and the
         // worker is inside this command until it ends. Said from the first moment, then once per committed chunk and

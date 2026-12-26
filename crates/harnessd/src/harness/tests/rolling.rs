@@ -1,0 +1,406 @@
+//! Rolling compaction L1: chunk records written in pauses, and a wall that composes its base from
+//! them with no summary turn. No GGUF: the byte vocabulary and a fake door.
+
+use super::*;
+
+use std::sync::atomic::AtomicUsize;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(tag: &str) -> Self {
+        let p = letibot_sessionlog::testing::scratch_root().join(format!(
+            "{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&p).unwrap();
+        Scratch(p)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// What the fake door was asked.
+#[derive(Default)]
+struct Asked {
+    chunk_requests: AtomicUsize,
+    summary_turns: AtomicUsize,
+    live_rounds: AtomicUsize,
+    /// The chunk requests' items and tails, for the alignment check.
+    chunk_bodies: Mutex<Vec<(usize, usize)>>,
+}
+
+/// A door that answers a chunk instruction with a record naming every identifier the conversation
+/// holds, today's summary turn with a short record, and a live round with `done`. `slow` makes a
+/// chunk request wait until it is told to stop.
+struct Door {
+    asked: Arc<Asked>,
+    slow: bool,
+}
+
+fn completion(text: &str, prompt_tokens: u64) -> letibot_backend::Completion {
+    letibot_backend::Completion {
+        text: text.into(),
+        reasoning: String::new(),
+        tool_calls: Vec::new(),
+        finish: letibot_backend::Finish::Stop,
+        cost: letibot_backend::TurnCost {
+            meter: letibot_backend::Meter::Metered,
+            prompt_tokens,
+            cached_tokens: prompt_tokens * 9 / 10,
+            generated_tokens: 20,
+            wall_ms: 1,
+            micros_usd: None,
+        },
+        raw_usage: None,
+        thoughts: Vec::new(),
+    }
+}
+
+impl letibot_backend::MessagesBackend for Door {
+    fn caps(&self) -> letibot_backend::BackendCaps {
+        letibot_backend::BackendCaps::METERED_API
+    }
+    fn name(&self) -> &str {
+        "glm"
+    }
+    fn model(&self) -> &str {
+        "glm-5.3"
+    }
+    fn authority(&self) -> String {
+        "a fake provider".into()
+    }
+    fn complete(
+        &self,
+        req: &letibot_backend::TurnRequest<'_>,
+        on_delta: &mut dyn FnMut(&letibot_backend::Delta) -> letibot_backend::StreamFlow,
+    ) -> Result<letibot_backend::Completion, letibot_backend::BackendError> {
+        // About four bytes a token, so the session's measured ratio is a real one.
+        let prompt_tokens = (req.system.len()
+            + req.tools_json.iter().map(String::len).sum::<usize>()
+            + req
+                .items
+                .iter()
+                .chain(req.tail.iter())
+                .map(|i| letibot_sessionlog::view::body_of(i).len())
+                .sum::<usize>()) as u64
+            / 4;
+        let chunk = req
+            .tail
+            .iter()
+            .any(|i| letibot_sessionlog::view::body_of(i).contains("Write a record of part"));
+        if chunk {
+            self.asked.chunk_requests.fetch_add(1, Ordering::SeqCst);
+            self.asked
+                .chunk_bodies
+                .lock()
+                .unwrap()
+                .push((req.items.len(), req.tail.len()));
+            if self.slow {
+                for _ in 0..1000 {
+                    if on_delta(&letibot_backend::Delta::Idle) == letibot_backend::StreamFlow::Stop
+                    {
+                        return Err(letibot_backend::BackendError::Aborted);
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            let mut ids: Vec<String> = Vec::new();
+            for item in req.items {
+                for id in
+                    letibot_turn::fidelity::identifiers(&letibot_sessionlog::view::body_of(item))
+                {
+                    if !ids.contains(&id) {
+                        ids.push(id);
+                    }
+                }
+            }
+            let record = format!(
+                "## Decisions\n- keep going\n## Established\n{}\n## Unresolved\n## Failed\n## Files\n",
+                ids.iter()
+                    .map(|i| format!("- {i}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            );
+            return Ok(completion(&record, prompt_tokens));
+        }
+        let summary = req
+            .items
+            .iter()
+            .any(|i| letibot_sessionlog::view::body_of(i).contains("Do not call tools"));
+        if summary {
+            self.asked.summary_turns.fetch_add(1, Ordering::SeqCst);
+            return Ok(completion(
+                "## Objective\n- a record of the work so far\n",
+                prompt_tokens,
+            ));
+        }
+        self.asked.live_rounds.fetch_add(1, Ordering::SeqCst);
+        on_delta(&letibot_backend::Delta::Text("x".into()));
+        Ok(completion("done", prompt_tokens))
+    }
+}
+
+fn session(dir: &Scratch, id: &str, slow: bool) -> (Harness, Arc<Asked>) {
+    let mut cfg = Config::for_this_box(&dir.0);
+    cfg.dialect = crate::Dialect::Qwen;
+    cfg.store = Some(dir.0.join("sessions.db"));
+    cfg.logs_root = Some(dir.0.join("logs"));
+    cfg.session_id = id.into();
+    cfg.vocab_gguf = None;
+    cfg.http_retries = 0;
+    cfg.context_window = Some(200_000);
+    cfg.auto_compact = false;
+    at_always_ask(&mut cfg);
+    let parts = Parts::load(&cfg).expect("the byte vocabulary loads");
+    *parts.mode_store.write().unwrap() = crate::modes::ModeStore::default();
+    let hub = Hub::new(id);
+    let registry = letibot_sessionlog::registry::Registry::of(hub.clone());
+    let mut h = Harness::open_with_registry(&parts, cfg, hub, None, None, registry)
+        .expect("the session opens");
+    let asked = Arc::new(Asked::default());
+    h.provider = Some(Box::new(Door {
+        asked: asked.clone(),
+        slow: false,
+    }));
+    h.rolling_set_door(Arc::new(Door {
+        asked: asked.clone(),
+        slow,
+    }));
+    (h, asked)
+}
+
+/// `n` operator turns of about 8 KB each, every one naming its own file.
+fn talk(h: &mut Harness, from: usize, n: usize) {
+    for i in from..from + n {
+        let text = format!(
+            "step {i}: look at /src/part_{i}.rs and keep the operator rule {i}. {}",
+            "the quick brown fox jumps over the lazy dog. ".repeat(180)
+        );
+        h.submit_as_a_normal_session(Speaker::Operator, &text)
+            .expect("the turn runs");
+    }
+}
+
+/// The red-first case: with chunk records stored, the wall's fold is composed from them and runs
+/// no summary turn; the base opens on the frozen segments and the facts item, then the tail.
+#[test]
+fn a_wall_with_stored_chunks_folds_with_no_summary_turn() {
+    let dir = Scratch::new("rc-l1-wall");
+    let (mut h, asked) = session(&dir, "s-rc-wall", false);
+    h.rolling_force(true);
+    talk(&mut h, 0, 24);
+    let caught = h.rolling_catch_up();
+    assert!(caught.written >= 2, "chunks were written: {caught:?}");
+    assert_eq!(caught.refused, 0, "{caught:?}");
+    assert!(asked.chunk_requests.load(Ordering::SeqCst) >= 2);
+
+    let before = h.items().len();
+    let ((), got) = letibot_metrics::capture(|| {
+        h.compact().expect("the wall folds");
+    });
+    assert_eq!(
+        asked.summary_turns.load(Ordering::SeqCst),
+        0,
+        "no summary turn ran at the wall"
+    );
+    let items = h.items();
+    assert!(items.len() < before, "{} -> {}", before, items.len());
+    let head = letibot_turn::chunks::head(items);
+    assert_eq!(
+        head.segments, caught.written,
+        "one frozen segment per chunk"
+    );
+    assert!(
+        matches!(&items[head.raw_from], TranscriptItem::User { .. }),
+        "the raw tail opens on an exchange: {:?}",
+        &items[head.raw_from]
+    );
+    assert!(matches!(
+        &items[0],
+        TranscriptItem::System { text, .. } if text.starts_with("Summary of an earlier part of this conversation (part 1).")
+    ));
+    let swaps: Vec<_> = got
+        .iter()
+        .filter(|e| e.kind == letibot_metrics::kind::SWAP)
+        .collect();
+    assert_eq!(swaps.len(), 1, "{swaps:#?}");
+    assert_eq!(swaps[0].outcome.as_deref(), Some("cold"));
+}
+
+/// The default: with the switch off, chunk records are ignored and the wall runs today's fold.
+#[test]
+fn with_the_switch_off_the_wall_folds_as_today() {
+    let dir = Scratch::new("rc-l1-off");
+    let (mut h, asked) = session(&dir, "s-rc-off", false);
+    h.rolling_force(true);
+    talk(&mut h, 0, 24);
+    assert!(h.rolling_catch_up().written >= 2);
+    h.rolling_force(false);
+    h.compact().expect("the wall folds");
+    assert_eq!(asked.summary_turns.load(Ordering::SeqCst), 1);
+    assert!(
+        !letibot_turn::chunks::is_segment(&h.items()[0])
+            || {
+                // Today's record is itself a fold record, which a later rolling swap carries frozen.
+                matches!(&h.items()[0], TranscriptItem::System { text, .. } if text.starts_with("Earlier conversation is replaced"))
+            }
+    );
+}
+
+/// A second swap keeps the first swap's segments byte for byte and appends after them: the door
+/// re-prefills from the first new segment on.
+#[test]
+fn a_second_swap_appends_after_the_first_swaps_segments() {
+    let dir = Scratch::new("rc-l1-twice");
+    let (mut h, _asked) = session(&dir, "s-rc-twice", false);
+    h.rolling_force(true);
+    talk(&mut h, 0, 24);
+    assert!(h.rolling_catch_up().written >= 2);
+    h.compact().expect("the first swap");
+    let first = letibot_turn::chunks::head(h.items());
+    let frozen: Vec<TranscriptItem> = h.items()[..first.segments].to_vec();
+
+    talk(&mut h, 24, 24);
+    let caught = h.rolling_catch_up();
+    assert!(caught.written >= 2, "{caught:?}");
+    h.compact().expect("the second swap");
+    let items = h.items();
+    let second = letibot_turn::chunks::head(items);
+    assert!(second.segments > first.segments);
+    assert_eq!(
+        &items[..first.segments],
+        &frozen[..],
+        "the earlier segments are byte-identical"
+    );
+    let numbers: Vec<String> = items[..second.segments]
+        .iter()
+        .map(|i| match i {
+            TranscriptItem::System { text, .. } => text[..70.min(text.len())].to_string(),
+            _ => String::new(),
+        })
+        .collect();
+    for (n, lead) in numbers.iter().enumerate() {
+        assert!(
+            lead.contains(&format!("(part {})", n + 1)),
+            "parts are numbered in order: {numbers:#?}"
+        );
+    }
+}
+
+/// The chunk request is the session's own prompt with the instruction in the tail, so the door's
+/// cache holds every byte up to it; and on a door we host it says it is background work.
+#[test]
+fn the_chunk_request_shares_the_live_prompt_byte_for_byte() {
+    let dir = Scratch::new("rc-l1-align");
+    let (mut h, _asked) = session(&dir, "s-rc-align", false);
+    h.rolling_force(true);
+    talk(&mut h, 0, 24);
+    let job = h.rolling_next_job(false).expect("a chunk is eligible");
+    assert_eq!(
+        job.items,
+        h.items(),
+        "the conversation is sent as it stands"
+    );
+    assert_eq!(job.system, h.provider_system());
+    let door = hosted_door();
+    let tail = crate::harness::rolling::request_tail(&job);
+    let live = letibot_backend::TurnRequest {
+        system: &job.system,
+        tools_json: &job.tools_json,
+        items: &job.items,
+        tail: &[],
+        max_output_tokens: None,
+        thinking: None,
+        json: false,
+    };
+    let piece = letibot_backend::TurnRequest {
+        tail: &tail,
+        max_output_tokens: Some(job.cap),
+        thinking: job.thinking,
+        ..live
+    };
+    let a = door.body(&live).expect("the live body builds");
+    let b = door.body(&piece).expect("the piece's body builds");
+    let (ma, mb) = (
+        a["messages"].as_array().unwrap(),
+        b["messages"].as_array().unwrap(),
+    );
+    assert_eq!(mb.len(), ma.len() + 1, "one message more: the instruction");
+    assert_eq!(
+        &mb[..ma.len()],
+        &ma[..],
+        "every live message is byte-identical"
+    );
+    assert_eq!(b["priority"], "background", "Mia reads the body field");
+}
+
+fn hosted_door() -> letibot_provider::OpenAiProvider {
+    let name = format!("rc-l1-stub-{}", std::process::id());
+    let file = std::env::temp_dir()
+        .join(format!("letibot-{name}"))
+        .join("providers.toml");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        &file,
+        format!(
+            "[provider.{name}]\nprotocol = \"chat-completions\"\n\
+             url = \"http://127.0.0.1:1/v1/chat/completions\"\nmodel = \"m\"\n\
+             window = 262144\nhosting = \"self\"\n"
+        ),
+    )
+    .unwrap();
+    let preset = letibot_provider::registry::lookup(&name, Some(&file)).expect("the entry reads");
+    let creds = letibot_provider::Credentials {
+        key: String::new(),
+        from: "test".into(),
+        prices: Default::default(),
+        url: Some("http://127.0.0.1:1/v1/chat/completions".into()),
+    };
+    letibot_provider::OpenAiProvider::new(preset, Some("m"), creds).with_self_hosted(true)
+}
+
+/// A piece runs only in a pause, and a turn that starts stops it: nothing is stored, and the stop
+/// is counted against the chunk.
+#[test]
+fn a_turn_stops_a_piece_in_flight() {
+    let dir = Scratch::new("rc-l1-stop");
+    let (mut h, asked) = session(&dir, "s-rc-stop", true);
+    h.rolling_force(true);
+    talk(&mut h, 0, 24);
+    // Past the soft line: half of a window this size is behind the session.
+    h.cfg.context_window = Some(120_000);
+    h.rolling_idle_for(Duration::from_secs(5));
+    assert!(!h.rolling_due(), "five seconds is not a pause");
+    h.rolling_idle_for(Duration::from_secs(30));
+    assert!(h.rolling_due(), "a pause starts a piece");
+    assert!(h.rolling_running());
+    let from = h
+        .rolling_next_job(false)
+        .expect("the chunk is still unwritten")
+        .chunk
+        .from;
+    let waited = std::time::Instant::now();
+    while asked.chunk_requests.load(Ordering::SeqCst) == 0 && waited.elapsed().as_secs() < 5 {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    talk(&mut h, 24, 1);
+    assert!(!h.rolling_running(), "the turn stopped the piece");
+    assert_eq!(h.rolling_preempted(from), 1);
+    let stored = h
+        .store()
+        .expect("a store")
+        .fold_chunks(h.transcript_id())
+        .expect("the rows read");
+    assert!(stored.is_empty(), "a stopped piece stores nothing");
+}

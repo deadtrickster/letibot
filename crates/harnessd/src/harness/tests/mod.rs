@@ -267,6 +267,8 @@ mod seat_waits;
 // A server-rendered chat template keeps the late tier after the tools.
 mod server_template_preamble;
 mod shadow_during;
+// Rolling compaction L1: chunk records in pauses, a wall composed from them.
+mod rolling;
 mod shadow_turn_end;
 // The shown-lines gate across a fold and a reopen.
 mod shown_lines;

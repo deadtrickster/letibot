@@ -88,7 +88,7 @@ impl Harness {
                 split: None,
                 because: "",
             },
-            Some(lead),
+            vec![lead],
         );
         self.compacting = false;
         let fork = fork?;

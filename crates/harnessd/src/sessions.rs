@@ -681,6 +681,10 @@ fn court_main(
                 let pass = Instant::now();
                 let kept = s.keep_warms_due();
                 crate::instruments::worker_pass("cache", pass, kept);
+                // And rolling compaction's chunk summaries, in this session's pauses.
+                let pass = Instant::now();
+                let rolled = s.rolling_due();
+                crate::instruments::worker_pass("rolling", pass, rolled);
                 // And what the pen holds, said to the heads: it rings nothing.
                 let pass = Instant::now();
                 let said = s.say_held_rooms();
@@ -4563,6 +4567,19 @@ impl<'a> Sessions<'a> {
                 .is_some_and(|h| h.nag_next().is_some_and(|w| w >= KEEP_WARM_MIN_GAP))
         });
         sent
+    }
+
+    /// Rolling compaction's pass: each open session takes in a finished chunk summary and starts
+    /// the next one when it is in a pause (`Harness::rolling_due`). Answers how many started.
+    pub fn rolling_due(&mut self) -> usize {
+        if !crate::harness::rolling::enabled() {
+            return 0;
+        }
+        let mut started = self.ask_courts(|s| s.rolling_due());
+        for h in self.open.values_mut() {
+            started += h.rolling_due() as usize;
+        }
+        started
     }
 
     /// Say what every open session holds in its room pen, so a head's `N held` is true: a room
