@@ -97,7 +97,10 @@ completion, `/v1/cards` and both card answers by `model`, everything under `/v1/
 by path. The box is the `@box` suffix of the model id, else the box whose list held that id. A box
 that does not answer keeps its last list with `state: "stopped"` and `reachable: false`, and a
 request to it is `503 box_unreachable`, never retried. The link token is the box's own pairing
-(`/login chat` there) and needs the `owner` marker for the session routes.
+(`/login chat` there) and needs the `owner` marker for the session routes. Only an owner token makes
+the hub ask the other boxes: a non-owner's `GET /v1/models` lists this box only, and of its session
+requests only the Stop button (`POST /v1/sessions/{model}/interrupt`) is proxied, to a box named by
+the `@box` suffix or already in the hub's index.
 
 ### Waiting cards reach LibreChat
 
