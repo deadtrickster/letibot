@@ -284,10 +284,11 @@ fn an_ordinary_line_still_wakes_the_room_it_is_said_in() {
             &json!({"room": "project", "text": "the build is green"}),
         )
         .expect("a say");
-    let deadline = std::time::Instant::now() + crate::testing::PATIENCE;
-    while std::time::Instant::now() < deadline && wake::waiting(me_id) == 0 {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    // The line is noted and then the bell is rung, from the reader's thread: wait for both, or the
+    // read of the bell can land between the two.
+    crate::testing::wait_until(crate::testing::PATIENCE, || {
+        wake::waiting(me_id) > 0 && rung.lock().unwrap().iter().any(|s| s == me_id)
+    });
     let taken = wake::take_wake(me_id);
     let line = taken
         .text()
