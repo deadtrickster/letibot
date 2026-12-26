@@ -1,2 +1,2 @@
 HTTP/1.1 200
-{"seat":"lab2x1/cc-2e4a9c1b-8f3d-4a11-9b2c-0123456789ab","rows":[{"content":"review the routes","status":"in_progress","by":"model","when":null,"needs":[]}],"updated_ms":<updated_ms>}
+{"seat":"lab2x1/cc-2e4a9c1b-8f3d-4a11-9b2c-0123456789ab","rows":[{"content":"review the routes","status":"in_progress","by":"model","when":null,"needs":[],"changed_ms":<changed_ms>}],"updated_ms":<updated_ms>,"stale":false}

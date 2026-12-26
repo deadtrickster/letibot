@@ -9641,9 +9641,9 @@ fn a_blocker_is_listed_until_the_operator_answers_in_its_thread() {
 }
 
 /// A seat's board question is listed once, as the card it was relayed as and not again as a board
-/// row; a row waiting on something outside the box is listed as `external`.
+/// row; a row waiting on something outside the box is not listed: the operator cannot act on it.
 #[test]
-fn the_attention_list_has_each_card_once_and_the_external_waits() {
+fn the_attention_list_has_each_card_once_and_no_external_wait() {
     let _env = lock_env();
     let waiting = TodoItem {
         content: "Land the deploy".into(),
@@ -9680,20 +9680,192 @@ fn the_attention_list_has_each_card_once_and_the_external_waits() {
         !items.iter().any(|i| i["kind"] == "board"),
         "the relayed question is not listed twice: {body}"
     );
-    let external = items
-        .iter()
-        .find(|i| i["kind"] == "external")
-        .unwrap_or_else(|| panic!("the external wait is listed: {body}"));
-    assert_eq!(external["title"], "Land the deploy", "{body}");
-    assert_eq!(external["body"], "the forge review", "{body}");
-    assert_eq!(external["since_ms"], 1_000, "{body}");
-    assert_eq!(external["seat_id"], SEAT, "{body}");
+    assert!(
+        !items.iter().any(|i| i["kind"] == "external"),
+        "an external wait reads on its board: {body}"
+    );
+    assert!(!body.contains("Land the deploy"), "{body}");
     // Oldest first.
     let since: Vec<u64> = items
         .iter()
         .map(|i| i["since_ms"].as_u64().unwrap())
         .collect();
     assert!(since.windows(2).all(|w| w[0] <= w[1]), "{body}");
+}
+
+/// Backdate a seat board's last write, the way a seat gone for days left it.
+fn age_seat_board(world: &World, seat: &str, days: u64) {
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+        - (days * 24 * 3600 * 1000) as i64;
+    Store::open(&world.store_path)
+        .expect("the store")
+        .connection()
+        .execute_batch(&format!(
+            "UPDATE seat_todo SET updated_ms = {at} WHERE seat = '{seat}'"
+        ))
+        .expect("backdated");
+}
+
+/// A seat that is not connected and whose board was last written over 3 days ago is left out of
+/// the attention list; a fresh board, or an old board of a connected seat, is kept. The seat
+/// listing keeps the connected seat with `stale: false`.
+#[test]
+fn the_attention_list_skips_a_stale_seats_board() {
+    let _env = lock_env();
+    const GONE: &str = "lab2x1/cc-0000dead-0000-4000-8000-000000000001";
+    const FRESH: &str = "lab2x1/cc-0000f4e5-0000-4000-8000-000000000002";
+    let world = World::start("atstale", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("atstale");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let _client = seated(
+        &room.socket(),
+        "cc",
+        letibot_room::Seat::External,
+        SEAT,
+        "cc-seat",
+    );
+    let store = Store::open(&world.store_path).expect("the store");
+    for seat in [GONE, FRESH, SEAT] {
+        store
+            .put_seat_todos(seat, &[asking_row()])
+            .expect("a board");
+    }
+    age_seat_board(&world, GONE, 37);
+    age_seat_board(&world, SEAT, 37);
+
+    let (status, body) = call(addr, "GET", "/v1/attention", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let seats: Vec<&str> = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["kind"] == "board")
+        .filter_map(|i| i["seat_id"].as_str())
+        .collect();
+    assert!(
+        !seats.contains(&GONE),
+        "the stale board is left out: {body}"
+    );
+    assert!(seats.contains(&FRESH), "a fresh board is kept: {body}");
+    assert!(seats.contains(&SEAT), "a connected seat is kept: {body}");
+
+    let (status, body) = call(addr, "GET", "/v1/seats", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let cc = v["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == SEAT)
+        .unwrap_or_else(|| panic!("the seat: {body}"));
+    assert_eq!(cc["stale"], false, "connected is never stale: {body}");
+    let (status, body) = call(
+        addr,
+        "GET",
+        &format!("/v1/seats/{SEAT}/todos"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["stale"], false, "{body}");
+}
+
+/// Each board row carries when it last changed, and a `job` or `pid` wait carries its process's
+/// live state: a recorded job's end and exit code, a live pid, a gone pid, an unknown handle.
+#[test]
+fn a_seats_board_rows_carry_their_change_time_and_wait_states() {
+    let _env = lock_env();
+    let world = World::start("seatwait", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("seatwait");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let _client = seated(
+        &room.socket(),
+        "cc",
+        letibot_room::Seat::External,
+        SEAT,
+        "cc-seat",
+    );
+    let store = Store::open(&world.store_path).expect("the store");
+    let mut waits = board_row("wait on the gate", TodoStatus::Pending, TodoBy::Model);
+    waits.needs = vec![
+        TodoNeed::Job {
+            handle: "j1".into(),
+        },
+        TodoNeed::Job {
+            handle: "j-none".into(),
+        },
+        TodoNeed::Pid {
+            pid: std::process::id(),
+            start: 0,
+        },
+        TodoNeed::Pid {
+            pid: 0x7fff_fff0,
+            start: 1,
+        },
+    ];
+    store
+        .put_seat_job(
+            SEAT,
+            &letibot_tokencore::store::SeatJob {
+                handle: "j1".into(),
+                command: "false".into(),
+                cwd: "/".into(),
+                name: String::new(),
+                pid: 0x7fff_fff1,
+                start: 1,
+                log: String::new(),
+                state: "exited 3".into(),
+                started_ms: 1,
+                ended_ms: 2,
+                elapsed_ms: 1,
+                produced: 0,
+            },
+        )
+        .expect("the job");
+    let before = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    store.put_seat_todos(SEAT, &[waits]).expect("the board");
+
+    let (status, body) = call(
+        addr,
+        "GET",
+        &format!("/v1/seats/{SEAT}/todos"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let row = &v["rows"][0];
+    assert!(
+        row["changed_ms"].as_u64().unwrap_or(0) >= before,
+        "the row's own time: {body}"
+    );
+    let needs = row["needs"].as_array().expect("needs");
+    assert_eq!(needs[0]["state"], "ended", "{body}");
+    assert_eq!(needs[0]["exit_code"], 3, "{body}");
+    assert_eq!(needs[0]["detail"], "exited 3", "{body}");
+    assert_eq!(needs[1]["state"], "unknown", "{body}");
+    assert_eq!(needs[2]["state"], "running", "this test's own pid: {body}");
+    assert_eq!(needs[3]["state"], "ended", "{body}");
+    assert!(needs[3].get("exit_code").is_none(), "{body}");
+
+    let (status, body) = call(addr, "GET", "/v1/seats", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let cc = v["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == SEAT)
+        .unwrap_or_else(|| panic!("the seat: {body}"));
+    assert!(cc["open_rows"][0]["changed_ms"].is_u64(), "{body}");
 }
 
 // ---------------------------------------------------------------------------

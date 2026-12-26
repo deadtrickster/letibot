@@ -20,8 +20,11 @@ use letibot_sessionlog::client::Inbound;
 use letibot_sessionlog::event::{TodoEntry, TodoNeed as WireNeed};
 use letibot_sessionlog::protocol::ServerFrame;
 use letibot_sessionlog::question::QuestionAnswer;
-use letibot_tokencore::store::{Archived, StoredSession, TodoBy, TodoItem, TodoNeed, TodoStatus};
+use letibot_tokencore::store::{
+    Archived, RowChanged, StoredSession, TodoBy, TodoItem, TodoNeed, TodoStatus,
+};
 use letibot_tools::builtins::todo::TodoBoard;
+use letibot_tools::exec::procs;
 use serde_json::{Value, json};
 
 use super::{Server, api_error, json_body, query_flag, query_number, reply, room_error, rooms};
@@ -34,6 +37,10 @@ type Refusal = (u16, String, String);
 /// in the store, so one poll covers both.
 pub const BOARD_POLL: Duration = Duration::from_secs(1);
 
+/// A seat that is not connected and whose board has not been written for this long is stale: the
+/// listings mark it and the attention list leaves it out.
+pub const STALE_AFTER: Duration = Duration::from_secs(3 * 24 * 3600);
+
 /// One seat's board as the store holds it.
 pub(super) struct Boards {
     /// Claude Code seats' boards, keyed by the id the bridge wrote under.
@@ -44,6 +51,9 @@ pub(super) struct Boards {
     pub(super) rows: HashMap<String, StoredSession>,
     /// When each seat's board was last written, by handle.
     seat_updated: HashMap<String, u64>,
+    /// When each row last changed, by seat handle and by session id.
+    seat_changed: HashMap<String, RowChanged>,
+    session_changed: HashMap<String, RowChanged>,
 }
 
 pub(super) fn boards(server: &Server) -> Boards {
@@ -52,6 +62,8 @@ pub(super) fn boards(server: &Server) -> Boards {
         sessions: HashMap::new(),
         rows: HashMap::new(),
         seat_updated: HashMap::new(),
+        seat_changed: HashMap::new(),
+        session_changed: HashMap::new(),
     };
     if !crate::store::exists(&server.store) {
         return out;
@@ -66,12 +78,20 @@ pub(super) fn boards(server: &Server) -> Boards {
     {
         out.seat_updated = rows.into_iter().collect();
     }
+    if let Ok(store) = crate::store::open_read(&server.store, "seat_todo", None)
+        && let Ok(rows) = store.seat_boards_changed()
+    {
+        out.seat_changed = rows.into_iter().collect();
+    }
     if let Ok(store) = crate::store::open_read(&server.store, "session", None)
         && let Ok(rows) = store.list_sessions_archived(Archived::No)
     {
         for s in rows {
             if let Ok(todos) = store.todos(&s.id) {
                 out.sessions.insert(s.id.clone(), todos);
+            }
+            if let Ok(changed) = store.todos_changed(&s.id) {
+                out.session_changed.insert(s.id.clone(), changed);
             }
             out.rows.insert(s.id.clone(), s);
         }
@@ -177,6 +197,53 @@ fn board_rows<'a>(
     Some(rows.map(Vec::as_slice).unwrap_or(&[]))
 }
 
+/// The per-row change times of the board [`board_rows`] reads, when the store has them.
+fn board_changed<'a>(kind: &str, row: &Value, boards: &'a Boards) -> Option<&'a RowChanged> {
+    if kind == "cc-seat" {
+        let raw = row["id"].as_str().unwrap_or("");
+        boards
+            .seat_changed
+            .get(&canonical_id(row))
+            .or_else(|| boards.seat_changed.get(raw))
+    } else {
+        boards.session_changed.get(&session_of(row))
+    }
+}
+
+/// The key a Claude Code seat's board is stored under: its id, else the principal it wrote by.
+fn seat_board_key(row: &Value, boards: &Boards) -> String {
+    let id = canonical_id(row);
+    let raw = row["id"].as_str().unwrap_or("");
+    if !boards.seats.contains_key(&id) && boards.seats.contains_key(raw) {
+        raw.to_string()
+    } else {
+        id
+    }
+}
+
+/// Whether a seat is stale: not connected, and its board last written more than [`STALE_AFTER`]
+/// ago. A seat with no board write is not: an unknown is not an age.
+pub(super) fn is_stale(connected: bool, board_updated: Option<u64>, now: u64) -> bool {
+    !connected
+        && board_updated.is_some_and(|at| now.saturating_sub(at) > STALE_AFTER.as_millis() as u64)
+}
+
+/// Every key a connected seat answers to - its id and its principal - or `None` when the roster
+/// cannot be read, which is no evidence that anyone is gone.
+pub(super) fn connected_seats(server: &Server) -> Option<HashSet<String>> {
+    let who = server.rooms.who_rows(true).ok()?;
+    let mut out = HashSet::new();
+    for row in who["rows"].as_array().into_iter().flatten() {
+        if row["connected"].as_bool().unwrap_or(false) {
+            out.insert(canonical_id(row));
+            if let Some(raw) = row["id"].as_str() {
+                out.insert(raw.to_string());
+            }
+        }
+    }
+    Some(out)
+}
+
 /// When a Claude Code seat's board was last written; `None` for a session or a board elsewhere.
 fn board_updated(kind: &str, row: &Value, boards: &Boards, local: bool) -> Option<u64> {
     if !local || kind != "cc-seat" {
@@ -195,21 +262,161 @@ pub(super) fn is_open(row: &TodoItem) -> bool {
     !matches!(row.status, TodoStatus::Completed | TodoStatus::Cancelled)
 }
 
-pub(super) fn rows_json(rows: &[TodoItem]) -> Value {
+/// One row as the routes spell it: the stored row, plus `changed_ms` when its time is known.
+fn row_json(row: &TodoItem, changed: Option<&RowChanged>) -> Value {
+    let mut v = serde_json::to_value(row).unwrap_or(Value::Null);
+    if let Some(at) = changed.and_then(|c| c.get(&row.content))
+        && let Some(obj) = v.as_object_mut()
+    {
+        obj.insert("changed_ms".into(), json!(at));
+    }
+    v
+}
+
+pub(super) fn rows_json(rows: &[TodoItem], changed: Option<&RowChanged>) -> Value {
+    Value::Array(rows.iter().map(|r| row_json(r, changed)).collect())
+}
+
+fn open_rows_json(rows: &[TodoItem], changed: Option<&RowChanged>) -> Value {
     Value::Array(
         rows.iter()
-            .map(|r| serde_json::to_value(r).unwrap_or(Value::Null))
+            .filter(|r| is_open(r))
+            .map(|r| row_json(r, changed))
             .collect(),
     )
 }
 
-fn open_rows_json(rows: &[TodoItem]) -> Value {
-    Value::Array(
-        rows.iter()
-            .filter(|r| is_open(r))
-            .map(|r| serde_json::to_value(r).unwrap_or(Value::Null))
-            .collect(),
-    )
+/// What a `job` or `pid` wait's process is doing now, as the store and the process table say.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct WaitState {
+    /// `running`, `ended`, or `unknown` for a handle this board's store has no record of.
+    pub state: &'static str,
+    /// The exit code, when the process exited and it was recorded.
+    pub exit_code: Option<i32>,
+    /// The store's own word for how it ended (`exited 1`, `killed by a signal`).
+    pub detail: Option<String>,
+}
+
+/// One job's state from its stored word, `alive` saying whether its process is still up when the
+/// store says `running` (`None` when there is no process to look at).
+fn job_wait_state(word: &str, alive: Option<bool>) -> WaitState {
+    if word == "running" {
+        return match alive {
+            Some(false) => WaitState {
+                state: "ended",
+                exit_code: None,
+                detail: Some("gone (no exit was recorded)".into()),
+            },
+            _ => WaitState {
+                state: "running",
+                exit_code: None,
+                detail: None,
+            },
+        };
+    }
+    WaitState {
+        state: "ended",
+        exit_code: word
+            .strip_prefix("exited ")
+            .and_then(|c| c.trim().parse().ok()),
+        detail: Some(word.to_string()),
+    }
+}
+
+/// One recorded job: its handle, its stored word, and its pid and start when known.
+type JobRow = (String, String, Option<(u32, u64)>);
+
+/// The job and process records a board's waits are read against: a seat's own jobs, with pid and
+/// start, or a session's, by handle.
+#[derive(Default)]
+pub(super) struct JobFacts {
+    jobs: Vec<JobRow>,
+}
+
+impl JobFacts {
+    fn read(server: &Server, kind: &str, key: &str) -> Self {
+        let mut out = JobFacts::default();
+        let table = if kind == "cc-seat" { "seat_job" } else { "job" };
+        let Ok(store) = crate::store::open_read(&server.store, table, None) else {
+            return out;
+        };
+        if kind == "cc-seat" {
+            for j in store.seat_jobs(key).unwrap_or_default() {
+                out.jobs.push((j.handle, j.state, Some((j.pid, j.start))));
+            }
+        } else {
+            for j in store.jobs(key).unwrap_or_default() {
+                out.jobs.push((j.handle, j.state, None));
+            }
+        }
+        out
+    }
+
+    fn job(&self, handle: &str, alive: impl Fn(u32, u64) -> bool) -> WaitState {
+        match self.jobs.iter().find(|(h, _, _)| h == handle) {
+            Some((_, word, proc_)) => {
+                job_wait_state(word, proc_.map(|(pid, start)| alive(pid, start)))
+            }
+            None => WaitState {
+                state: "unknown",
+                exit_code: None,
+                detail: None,
+            },
+        }
+    }
+
+    fn pid(&self, pid: u32, start: u64, alive: impl Fn(u32, u64) -> bool) -> WaitState {
+        if alive(pid, start) {
+            return WaitState {
+                state: "running",
+                exit_code: None,
+                detail: None,
+            };
+        }
+        let recorded = self
+            .jobs
+            .iter()
+            .find(|(_, _, p)| p.is_some_and(|(p, s)| p == pid && (start == 0 || s == start)));
+        match recorded {
+            Some((_, word, _)) if word != "running" => job_wait_state(word, Some(false)),
+            _ => WaitState {
+                state: "ended",
+                exit_code: None,
+                detail: None,
+            },
+        }
+    }
+}
+
+/// Add each `job` and `pid` wait's live state to rows already spelled by [`rows_json`].
+pub(super) fn add_wait_states(
+    rows: &mut Value,
+    stored: &[TodoItem],
+    facts: &JobFacts,
+    alive: impl Fn(u32, u64) -> bool + Copy,
+) {
+    let Some(rows) = rows.as_array_mut() else {
+        return;
+    };
+    for (v, row) in rows.iter_mut().zip(stored) {
+        let Some(needs) = v.get_mut("needs").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        for (nv, need) in needs.iter_mut().zip(&row.needs) {
+            let state = match need {
+                TodoNeed::Job { handle } => facts.job(handle, alive),
+                TodoNeed::Pid { pid, start } => facts.pid(*pid, *start, alive),
+                _ => continue,
+            };
+            nv["state"] = json!(state.state);
+            if let Some(code) = state.exit_code {
+                nv["exit_code"] = json!(code);
+            }
+            if let Some(detail) = state.detail {
+                nv["detail"] = json!(detail);
+            }
+        }
+    }
 }
 
 /// The last thing the coordinator's facts say happened on a seat, or `None`.
@@ -246,6 +453,9 @@ fn seat_row(row: &Value, server: &Server, boards: &Boards, host: &str) -> Option
         format!("{name} · {doing}")
     };
     let open = board_rows(kind, row, boards, local);
+    let changed = board_changed(kind, row, boards);
+    let live = row["connected"].as_bool().unwrap_or(false);
+    let updated = board_updated(kind, row, boards, local);
     let last = if kind == "session" {
         boards
             .rows
@@ -262,12 +472,13 @@ fn seat_row(row: &Value, server: &Server, boards: &Boards, host: &str) -> Option
         "name": name,
         "kind": kind,
         "box": box_,
-        "live": row["connected"].as_bool().unwrap_or(false),
+        "live": live,
         "who": who_line,
-        "open_rows": open.map(open_rows_json).unwrap_or(Value::Null),
+        "open_rows": open.map(|r| open_rows_json(r, changed)).unwrap_or(Value::Null),
         "last_activity_ms": last,
+        "stale": is_stale(live, updated, super::now_ms()),
     });
-    if let Some(at) = board_updated(kind, row, boards, local) {
+    if let Some(at) = updated {
         out["updated_ms"] = json!(at);
     }
     super::capability::add_to(&mut out, &row["seat"]);
@@ -316,7 +527,7 @@ fn subagent_row(
         "box": host,
         "live": live.contains(&session.id),
         "who": who_line,
-        "open_rows": open_rows_json(open),
+        "open_rows": open_rows_json(open, boards.session_changed.get(&session.id)),
         "last_activity_ms": (session.last_activity_ms > 0).then_some(session.last_activity_ms as u64),
         "subagent": true,
     })
@@ -456,14 +667,25 @@ pub fn todos_route(stream: &mut TcpStream, server: &Server, id: &str, path_and_q
     } else {
         rows.into_iter().filter(is_open).collect()
     };
+    let mut rows_out = rows_json(&rows, board_changed(kind, &row, &boards));
+    let key = if kind == "cc-seat" {
+        seat_board_key(&row, &boards)
+    } else {
+        session_of(&row)
+    };
+    let facts = JobFacts::read(server, kind, &key);
+    add_wait_states(&mut rows_out, &rows, &facts, procs::alive_edge);
+    let updated = board_updated(kind, &row, &boards, true);
+    let live = row["connected"].as_bool().unwrap_or(false);
     reply::json(
         stream,
         200,
         None,
         &json!({
             "seat": canonical_id(&row),
-            "rows": rows_json(&rows),
-            "updated_ms": board_updated(kind, &row, &boards, true),
+            "rows": rows_out,
+            "updated_ms": updated,
+            "stale": is_stale(live, updated, super::now_ms()),
         }),
     );
 }
@@ -1453,13 +1675,24 @@ pub fn messages_post_route(stream: &mut TcpStream, server: &Server, id: &str, bo
     }
 }
 
+/// Each board's rows and their change times, by the seat id a client addresses.
+type BoardSnapshot = BTreeMap<String, (Vec<TodoItem>, Option<RowChanged>)>;
+
 /// Every board in this store, keyed by the seat id a client addresses: a bridge's board by the id
 /// it wrote under, a session's by the seat id minted for it.
-fn board_snapshot(server: &Server, host: &str) -> BTreeMap<String, Vec<TodoItem>> {
-    let boards = boards(server);
-    let mut out = boards.seats;
-    for (session, rows) in boards.sessions {
-        out.insert(SeatId::of_session(host, &session).to_string(), rows);
+fn board_snapshot(server: &Server, host: &str) -> BoardSnapshot {
+    let mut boards = boards(server);
+    let mut out = BTreeMap::new();
+    for (seat, rows) in std::mem::take(&mut boards.seats) {
+        let changed = boards.seat_changed.remove(&seat);
+        out.insert(seat, (rows, changed));
+    }
+    for (session, rows) in std::mem::take(&mut boards.sessions) {
+        let changed = boards.session_changed.remove(&session);
+        out.insert(
+            SeatId::of_session(host, &session).to_string(),
+            (rows, changed),
+        );
     }
     out
 }
@@ -1486,11 +1719,13 @@ pub fn events_route(stream: &mut TcpStream, server: &Server) {
             Err(RecvTimeoutError::Timeout) => {
                 if Instant::now() >= next_poll {
                     let now = board_snapshot(server, &host);
-                    for (seat, rows) in &now {
-                        if known.get(seat) == Some(rows) {
+                    for (seat, board) in &now {
+                        if known.get(seat) == Some(board) {
                             continue;
                         }
-                        let event = json!({ "seat": seat, "rows": open_rows_json(rows) });
+                        let (rows, changed) = board;
+                        let event =
+                            json!({ "seat": seat, "rows": open_rows_json(rows, changed.as_ref()) });
                         if crate::browser::http::event(stream, "board", &event).is_err() {
                             open = false;
                             break;
@@ -1518,5 +1753,82 @@ struct SeatStream<'a> {
 impl Drop for SeatStream<'_> {
     fn drop(&mut self) {
         self.server.rooms.unsubscribe_seats(self.id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DAY: u64 = 24 * 3600 * 1000;
+
+    #[test]
+    fn a_seat_is_stale_only_offline_and_unwritten_for_three_days() {
+        let now = 100 * DAY;
+        assert!(is_stale(false, Some(now - 4 * DAY), now));
+        assert!(!is_stale(true, Some(now - 40 * DAY), now), "connected");
+        assert!(!is_stale(false, Some(now - 2 * DAY), now), "fresh");
+        assert!(!is_stale(false, None, now), "an unknown is not an age");
+    }
+
+    #[test]
+    fn a_jobs_stored_word_reads_as_running_or_ended_with_its_code() {
+        assert_eq!(job_wait_state("running", None).state, "running");
+        assert_eq!(job_wait_state("running", Some(true)).state, "running");
+        let gone = job_wait_state("running", Some(false));
+        assert_eq!((gone.state, gone.exit_code), ("ended", None));
+        let failed = job_wait_state("exited 2", None);
+        assert_eq!((failed.state, failed.exit_code), ("ended", Some(2)));
+        let killed = job_wait_state("killed by a signal", None);
+        assert_eq!((killed.state, killed.exit_code), ("ended", None));
+        assert_eq!(killed.detail.as_deref(), Some("killed by a signal"));
+    }
+
+    /// A pid that is gone reads the exit its seat job recorded; a running job whose process is
+    /// gone is ended; only `job` and `pid` waits are touched.
+    #[test]
+    fn job_and_pid_waits_carry_their_state() {
+        let facts = JobFacts {
+            jobs: vec![
+                ("j1".into(), "running".into(), Some((10, 1))),
+                ("j2".into(), "exited 0".into(), Some((20, 2))),
+                ("j3".into(), "running".into(), None),
+            ],
+        };
+        let alive = |pid: u32, _start: u64| pid == 10;
+        let row = TodoItem {
+            content: "r".into(),
+            status: TodoStatus::Pending,
+            by: TodoBy::Model,
+            when: None,
+            needs: vec![
+                TodoNeed::Job {
+                    handle: "j1".into(),
+                },
+                TodoNeed::Pid { pid: 20, start: 2 },
+                TodoNeed::Job {
+                    handle: "j3".into(),
+                },
+                TodoNeed::Child { id: "s-x".into() },
+            ],
+        };
+        let rows = [row];
+        let mut v = rows_json(&rows, None);
+        add_wait_states(&mut v, &rows, &facts, alive);
+        let needs = &v[0]["needs"];
+        assert_eq!(needs[0]["state"], "running");
+        assert_eq!(needs[1]["state"], "ended");
+        assert_eq!(needs[1]["exit_code"], 0);
+        assert_eq!(
+            needs[2]["state"], "running",
+            "a session job the store says runs"
+        );
+        assert!(
+            needs[3].get("state").is_none(),
+            "a child wait is left alone"
+        );
+        assert!(v[0].get("changed_ms").is_none(), "no time, no key");
+        let changed: RowChanged = [("r".to_string(), 5)].into();
+        assert_eq!(rows_json(&rows, Some(&changed))[0]["changed_ms"], 5);
     }
 }
