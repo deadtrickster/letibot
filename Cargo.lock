@@ -1982,6 +1982,7 @@ name = "letibot-room"
 version = "0.7.2"
 dependencies = [
  "letibot-metrics",
+ "letibot-testenv",
  "letibot-transcript",
  "libc",
  "regex",

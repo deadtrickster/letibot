@@ -7,7 +7,6 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
@@ -216,19 +215,12 @@ fn cadence() -> Cadence {
     }
 }
 
-fn scratch(tag: &str) -> PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let p = std::env::temp_dir().join(format!(
-        "letibot-room-peer-marks-{tag}-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::SeqCst)
-    ));
-    std::fs::create_dir_all(&p).expect("a scratch directory");
-    p
+fn scratch(tag: &str) -> letibot_testenv::TempDir {
+    letibot_testenv::TempDir::new(&format!("letibot-room-peer-marks-{tag}"))
 }
 
 struct Machine {
-    dir: PathBuf,
+    _dir: letibot_testenv::TempDir,
     server: Server,
     peer: Peer,
     wire: Wire,
@@ -238,7 +230,6 @@ impl Drop for Machine {
     fn drop(&mut self) {
         self.server.stop();
         self.peer.stop();
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -257,7 +248,7 @@ fn open(tag: &str, host: &str, lan: &Arc<Lan>, wire: Wire) -> Machine {
     .expect("a peer");
     server.with_peer(peer.clone(), events);
     Machine {
-        dir,
+        _dir: dir,
         server,
         peer,
         wire,

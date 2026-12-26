@@ -40,3 +40,5 @@ regex = "1"
 
 [dev-dependencies]
 serde_json.workspace = true
+# A test's temp directory goes with it, on a panic too.
+letibot-testenv.workspace = true
