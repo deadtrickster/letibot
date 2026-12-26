@@ -146,15 +146,32 @@ pub fn next_exchanges(items: &[TranscriptItem], at: usize, n: usize) -> &[Transc
     rest
 }
 
-/// The next chunk starting at `from`: it closes at the first call seam where it holds `size`.
-/// `None` while the items after `from` have not reached that size at a seam.
-pub fn next_chunk(items: &[TranscriptItem], sizes: &[u64], from: usize, size: u64) -> Option<Chunk> {
+/// The next chunk starting at `from`. It closes once it holds `size`, at the first exchange start
+/// within twice that, else at the first call seam that does not leave a prompt without its answer.
+/// `None` while the items after `from` have not reached such a point.
+pub fn next_chunk(
+    items: &[TranscriptItem],
+    sizes: &[u64],
+    from: usize,
+    size: u64,
+) -> Option<Chunk> {
+    let end = items.len().min(sizes.len());
     let mut tokens = 0u64;
-    for to in from + 1..=items.len().min(sizes.len()) {
+    let mut fallback: Option<Chunk> = None;
+    for to in from + 1..end {
         tokens += sizes[to - 1];
-        let seam = to == items.len() || whole_calls_from(items, to) == to;
-        if tokens >= size && seam {
+        if tokens < size {
+            continue;
+        }
+        if starts_exchange(&items[to]) {
             return Some(Chunk { from, to, tokens });
+        }
+        let seam = whole_calls_from(items, to) == to && !starts_exchange(&items[to - 1]);
+        if seam && fallback.is_none() {
+            fallback = Some(Chunk { from, to, tokens });
+        }
+        if tokens >= size.saturating_mul(2) && fallback.is_some() {
+            return fallback;
         }
     }
     None
@@ -226,7 +243,10 @@ fn subject(name: &str, arguments: &str) -> String {
             return format!("{name} {v}");
         }
     }
-    format!("{name} {}", arguments.split_whitespace().collect::<Vec<_>>().join(" "))
+    format!(
+        "{name} {}",
+        arguments.split_whitespace().collect::<Vec<_>>().join(" ")
+    )
 }
 
 /// A call's signature: its tool and what it was about, short enough to make the call again.
@@ -579,10 +599,8 @@ pub fn judge(items: &[TranscriptItem], chunk: &Chunk, held: &str, record: &str) 
                 confirmed.push_str(&flat(payload));
                 confirmed.push('\n');
                 if let Some((_, cmd)) = calls.iter().find(|(id, _)| id == call_id) {
-                    let failed = matches!(
-                        outcome,
-                        ToolOutcome::Failed { .. } | ToolOutcome::Timeout
-                    );
+                    let failed =
+                        matches!(outcome, ToolOutcome::Failed { .. } | ToolOutcome::Timeout);
                     last.retain(|(c, _)| c != cmd);
                     last.push((cmd.clone(), failed));
                 }
