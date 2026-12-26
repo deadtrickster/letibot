@@ -2372,6 +2372,33 @@ impl Chat {
         ids
     }
 
+    /// Every kept message that carries blob `id`: the rings first, then the log, whose lines are
+    /// parsed only when they name the id. `stop` ends the walk at the first message it accepts.
+    pub fn find_naming_blob(&self, id: &str, stop: impl Fn(&Message) -> bool) -> bool {
+        let names = |m: &Message| m.attachments.iter().any(|a| a.id == id);
+        if self.rings.values().flatten().any(|m| names(m) && stop(m)) {
+            return true;
+        }
+        let Some(store) = self.store.as_ref() else {
+            return false;
+        };
+        for seg in segments(&store.path) {
+            let Ok(bytes) = std::fs::read(&seg) else {
+                continue;
+            };
+            let text = String::from_utf8_lossy(&bytes);
+            for line in text.lines().filter(|l| l.contains(id)) {
+                if let Ok(Record::Msg { message, .. }) = serde_json::from_str::<Record>(line)
+                    && names(&message)
+                    && stop(&message)
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     /// The newest `seq` in the whole log.
     pub fn head(&self) -> u64 {
         self.next

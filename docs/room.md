@@ -818,7 +818,7 @@ A picture or a file crosses the wire in parts, because a frame is one line of JS
 | request | answer | notes |
 |---|---|---|
 | `put_blob {upload, name, mime, part, last, data}` | `blob {attachment}` | `data` is base64, at most 512 KiB. `part` is the 0-based index: parts append in order and a gap is refused (`bad_part`). `last` finishes the upload, hashes what the parts made and answers the attachment; a part before it answers `blob` with no attachment |
-| `get_blob {id, offset?}` | `blob_part {attachment, offset, data, last}` | at most 512 KiB per part, base64. `last` says no part follows |
+| `get_blob {id, offset?}` | `blob_part {attachment, offset, data, last}` | at most 512 KiB per part, base64. `last` says no part follows. Answered to the uploader, the operator, or a seat that can see a line carrying the blob; anyone else gets `unknown_blob`, as does a `say` or `dm` that attaches it |
 
 The store keeps `image/png`, `image/jpeg`, `image/gif`, `image/webp` and `text/plain`; anything else is
 `bad_mime`. One blob is at most 8 MiB (`blob_too_large`), and `id` is the sha256 hex of the bytes: the
