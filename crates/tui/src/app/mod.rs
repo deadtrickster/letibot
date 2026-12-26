@@ -142,6 +142,19 @@ pub struct App {
     /// The open run's own tool-row fold, thrown by `/t` and a click on the run while it is up. The
     /// transcript-wide [`App::tools`] stays untouched; closing the run puts this back.
     pub(crate) run_tools: Fold,
+    /// The background runs of the transcript as this frame finds them (`app::background`): the
+    /// stretches of harness notices between two turns, built once a frame for the walks, the click
+    /// tables and the cache's check.
+    pub(crate) background: crate::ui::transcript::background::BackgroundIndex,
+    /// The runs the reader opened in place, by the id of each run's first row. A click on a run's
+    /// line or `alt-u` writes it; the fold is display only, so nothing else holds it.
+    pub(crate) background_open: std::collections::HashSet<String>,
+    /// The runs the history cache was drawn with, so a frame can see that a run it already walked
+    /// changed shape and rewind to its first row. See [`App::rewind_background`].
+    pub(crate) background_drawn: Vec<crate::ui::transcript::background::Drawn>,
+    /// Which screen rows of the last frame are a run's line, as `(row, the run's first row id)`.
+    /// A click opens or folds that run. Rebuilt with [`App::notice_rows`].
+    pub(crate) background_rows: Vec<(usize, String)>,
     /// What this head holds of each ended job's output, by handle: the second line of a
     /// completion notice and the tail its popup shows. Filled by a `ReadJobOutput` the window
     /// sends for a notice on the screen, once per job (see `App::ask_notice_tails`).
@@ -1674,6 +1687,10 @@ impl App {
             marker_rows: Vec::new(),
             lift: None,
             run_tools: Fold::Folded,
+            background: Default::default(),
+            background_open: Default::default(),
+            background_drawn: Vec::new(),
+            background_rows: Vec::new(),
             job_tails: Default::default(),
             term_fact: PaneFact::Unasked,
             term_ask: None,
@@ -2323,6 +2340,7 @@ pub(crate) mod archive;
 mod asks;
 mod attachments;
 mod attention;
+mod background;
 pub(crate) mod cards_plugin;
 pub(crate) mod chat_adapter;
 pub(crate) mod chat_input;

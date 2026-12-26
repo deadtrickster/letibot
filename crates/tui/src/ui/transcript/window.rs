@@ -19,6 +19,7 @@ impl App {
         self.picture_rows.clear();
         self.payload_rows.clear();
         self.marker_rows.clear();
+        self.background_rows.clear();
         self.picture_refs.clear();
         self.mermaid_rows.clear();
         self.mermaid_refs.clear();
@@ -124,6 +125,17 @@ impl App {
         // A conversation too big to walk is rendered from its end and the held row rendered down to it: the
         // frame's half of [`App::render_held`], which is where the bootstrap lives now so a scroll key between
         // frames can run the same two steps.
+
+        // The background runs first (`app::background`): the walks and the click tables read this
+        // index, and the cache is rewound to the first run it holds in another shape than this frame
+        // draws - before the tail is rendered, since the backward walk draws the same runs.
+        self.background = crate::ui::transcript::background::BackgroundIndex::of(
+            &self.items,
+            self.visibility,
+            &self.bound_prompts,
+        );
+        let drawn = self.background_drawn();
+        self.rewind_background(&drawn);
         self.render_held(room);
         // The one row `ctrl-v` can act on, read once here rather than per row inside
         // the walk below - and before the walk's own borrow of `self`, which is why it is
@@ -802,6 +814,9 @@ impl App {
             .collect();
         // And the clauses of the run markers, for a click to open that kind (`runclick`).
         self.marker_rows = self.marker_rows_in(start, end);
+        // And which are a background run's line, for a click to open or fold that run
+        // (`app::background`).
+        self.background_rows = self.background_rows_in(start, end);
         // And which of them are a picture's thumbnail rows, for a click - or Enter - to open
         // the picture larger (`app::pictures`). Read off the same window and the same spans, so the
         // row a click lands on is the row the frame drew the picture in.
@@ -872,6 +887,7 @@ impl App {
             self.card_rows.retain(|(r, _)| *r != 0);
             self.call_rows.retain(|(r, _)| *r != 0);
             self.marker_rows.retain(|m| m.y != 0);
+            self.background_rows.retain(|(r, _)| *r != 0);
             self.picture_rows.retain(|(r, _)| *r != 0);
             self.document_rows.retain(|(r, _)| *r != 0);
             self.mermaid_rows.retain(|(r, _)| *r != 0);
@@ -934,6 +950,9 @@ impl App {
             }
             for m in self.marker_rows.iter_mut() {
                 m.y += pad;
+            }
+            for (r, _) in self.background_rows.iter_mut() {
+                *r += pad;
             }
             out.splice(0..0, std::iter::repeat_n(String::new(), pad));
         }
@@ -1103,6 +1122,8 @@ impl App {
             visibility,
             lift,
             run_tools,
+            background,
+            background_open,
             dismissed,
             quiet,
             read_marks,
@@ -1118,6 +1139,10 @@ impl App {
         // The runs and the ids, once per frame: the questions below are per row, and
         // re-deriving them from `items` per row makes a long hidden run quadratic.
         let runs = RunIndex::of(items, *visibility, bound_prompts, think, boundary);
+        // The background runs, read off the index the frame built (`app::background`), and whether
+        // this rung folds them at all: `loud` draws every notice row as it is.
+        let bg: &crate::ui::transcript::background::BackgroundIndex = background;
+        let bg_folded = !(*visibility).shows(crate::app::Show::System);
         // The run `ctrl-v` opens, computed once per frame: the seam names the chord only on the run it acts on,
         // and asking per row would be a scan of the transcript for every row drawn.
         let newest_run = newest_unseen_run(&runs, live);
@@ -1325,52 +1350,72 @@ impl App {
                 } else {
                     (RowClass::Other, Vec::new())
                 };
-                let (class, rows) = match unseen {
-                    // A compaction note stands for this run (`fold_summary_row`): no line of its own, closed or
-                    // open - the note is the toggle - and the foot owes it nothing.
-                    Some((start, end))
-                        if start == *hist_upto
-                            && fold_summary_row(
+                // A background run (`ui::transcript::background`): its first row draws the line, and
+                // while the run is folded the rows under it - a hidden tool stretch's marker among
+                // them - draw nothing; open, the line stays as the rows' header.
+                let bg_run = bg_folded.then(|| bg.at(*hist_upto)).flatten();
+                let bg_open =
+                    bg_run.is_some_and(|run| background_open.contains(&items[run.start].item_id));
+                let (class, rows) = match bg_run {
+                    Some(run) if run.start == *hist_upto => {
+                        let mut rows = vec![crate::ui::transcript::background::line(
+                            run,
+                            bg_open,
+                            items[run.start].ts,
+                            &row_cfg,
+                        )];
+                        if bg_open {
+                            rows.extend(body);
+                        }
+                        (RowClass::Other, rows)
+                    }
+                    Some(_) if !bg_open => (RowClass::Other, Vec::new()),
+                    _ => match unseen {
+                        // A compaction note stands for this run (`fold_summary_row`): no line of its own, closed or
+                        // open - the note is the toggle - and the foot owes it nothing.
+                        Some((start, end))
+                            if start == *hist_upto
+                                && fold_summary_row(
+                                    items,
+                                    notes,
+                                    *visibility,
+                                    |n| !crate::app::note_retired(dismissed, quiet, read_marks, n),
+                                    start,
+                                    end,
+                                )
+                                .is_some() =>
+                        {
+                            self.foot_run = None;
+                            (body_class, body)
+                        }
+                        Some((start, end)) if start == *hist_upto => {
+                            // See the backward walk's note: the run holding the turn's
+                            // NEWEST row, which is the one the in-flight work continues.
+                            let live_here = newest_run == Some(start)
+                                && !self.drawn_after_rows
+                                && run_carries_live(items, turn_rows, start, end, boundary);
+                            let marker = hidden_run_marker(
                                 items,
-                                notes,
-                                *visibility,
-                                |n| !crate::app::note_retired(dismissed, quiet, read_marks, n),
                                 start,
                                 end,
-                            )
-                            .is_some() =>
-                    {
-                        self.foot_run = None;
-                        (body_class, body)
-                    }
-                    Some((start, end)) if start == *hist_upto => {
-                        // See the backward walk's note: the run holding the turn's
-                        // NEWEST row, which is the one the in-flight work continues.
-                        let live_here = newest_run == Some(start)
-                            && !self.drawn_after_rows
-                            && run_carries_live(items, turn_rows, start, end, boundary);
-                        let marker = hidden_run_marker(
-                            items,
-                            start,
-                            end,
-                            *visibility,
-                            cfg,
-                            newest_run == Some(start),
-                            MarkerFacts::of(live, newest_run),
-                            live_here,
-                            think,
-                        );
-                        // The marker is a row of its own with one blank line on each side, whatever
-                        // precedes or follows it. NEVER at the foot, where the frame keeps a row of its
-                        // own for the counts.
-                        let painted = marker.painted(cfg);
-                        // Is this run the conversation's FOOT - nothing drawn under it, at the rung that
-                        // hides the working? Then its marker's row is the air the reply ends with, which
-                        // the frame keeps whether or not the marker is drawn (`App::marker_row`), and no
-                        // line is written here: a line is a line the frame did not have, and it moved every
-                        // row above it - the operator's `[ ]` block lifted by a tool call. The row is the
-                        // frame's for a run of hidden ROWS too, with no reply streaming.
-                        let at_the_foot = self.marker_row
+                                *visibility,
+                                cfg,
+                                newest_run == Some(start),
+                                MarkerFacts::of(live, newest_run),
+                                live_here,
+                                think,
+                            );
+                            // The marker is a row of its own with one blank line on each side, whatever
+                            // precedes or follows it. NEVER at the foot, where the frame keeps a row of its
+                            // own for the counts.
+                            let painted = marker.painted(cfg);
+                            // Is this run the conversation's FOOT - nothing drawn under it, at the rung that
+                            // hides the working? Then its marker's row is the air the reply ends with, which
+                            // the frame keeps whether or not the marker is drawn (`App::marker_row`), and no
+                            // line is written here: a line is a line the frame did not have, and it moved every
+                            // row above it - the operator's `[ ]` block lifted by a tool call. The row is the
+                            // frame's for a run of hidden ROWS too, with no reply streaming.
+                            let at_the_foot = self.marker_row
                             // A reply or prompt drawn after the rows came AFTER this run, so it is drawn above it.
                             && !self.drawn_after_rows
                             // An OPEN run's marker is the header of the rows it lifted, and it is drawn
@@ -1379,28 +1424,29 @@ impl App {
                             && end == items.len()
                             && hist_ceiling.is_none()
                             && self.items_below == 0;
-                        if at_the_foot {
-                            self.foot_run = Some(start);
+                            if at_the_foot {
+                                self.foot_run = Some(start);
+                            }
+                            // A row announced with no body yet counts nothing, and `[]` says nothing.
+                            let says_nothing = marker.counts.clauses().is_empty();
+                            if at_the_foot {
+                                (body_class, body)
+                            } else if says_nothing && !open_run {
+                                self.foot_run = None;
+                                (body_class, body)
+                            } else {
+                                // A line of its own: it is not the foot's, so the foot stops owing it.
+                                self.foot_run = None;
+                                let mut rows = vec![painted];
+                                rows.extend(body);
+                                (RowClass::Marker, rows)
+                            }
                         }
-                        // A row announced with no body yet counts nothing, and `[]` says nothing.
-                        let says_nothing = marker.counts.clauses().is_empty();
-                        if at_the_foot {
-                            (body_class, body)
-                        } else if says_nothing && !open_run {
-                            self.foot_run = None;
-                            (body_class, body)
-                        } else {
-                            // A line of its own: it is not the foot's, so the foot stops owing it.
-                            self.foot_run = None;
-                            let mut rows = vec![painted];
-                            rows.extend(body);
-                            (RowClass::Marker, rows)
-                        }
-                    }
-                    // A row of an open run - its header was drawn at the run's first row - and
-                    // a row of a closed one, which draws nothing.
-                    Some(_) => (body_class, body),
-                    None => (body_class, body),
+                        // A row of an open run - its header was drawn at the run's first row - and
+                        // a row of a closed one, which draws nothing.
+                        Some(_) => (body_class, body),
+                        None => (body_class, body),
+                    },
                 };
                 let before = hist_lines.len();
                 // A row that rendered nothing gets no separator either: a tool-calling round's assistant row has

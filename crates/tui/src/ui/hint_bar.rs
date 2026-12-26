@@ -40,6 +40,8 @@ pub(crate) const CONVERSATION: &[Chord] = &[
     Chord::Verb("/t", "all tool rows"),
     // A notice line's details from the keyboard: the click's other half.
     Chord::Own(Key::AltN),
+    // And the run of notices behind their one line: opened or folded again.
+    Chord::Own(Key::AltU),
     Chord::Surface(Surface::Jobs, "jobs"),
     Chord::Own(Key::CtrlP),
     Chord::Verb("/help", ""),

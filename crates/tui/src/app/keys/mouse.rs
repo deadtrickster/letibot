@@ -145,6 +145,13 @@ impl App {
         if self.card_focus && !self.open.is_empty() && target != Target::Decision {
             self.unfocus_card();
         }
+        // A background run's line opens or folds that run in place (`app::background`). Read
+        // before every other table, since the line is also the first row of the notices it stands
+        // for and those tables would read it as one of them.
+        if let Some(run) = self.background_at(y) {
+            self.toggle_background(&run);
+            return ControlFlow::Break(None);
+        }
         // A run marker's clause opens its run, that kind only (`app::runclick`).
         if target == Target::Conversation
             && let Some(m) = self.marker_at(x, y).cloned()

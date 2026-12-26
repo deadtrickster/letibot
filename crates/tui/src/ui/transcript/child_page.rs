@@ -44,6 +44,7 @@ impl App {
         self.picture_rows.clear();
         self.payload_rows.clear();
         self.marker_rows.clear();
+        self.background_rows.clear();
         self.picture_refs.clear();
         self.view_top = 0;
         self.view_room = room;
