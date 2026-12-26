@@ -1,6 +1,10 @@
 //! The waits a test in this crate uses instead of a sleep: a fixture is asked whether it has
 //! happened yet, so the wait ends when it does rather than after a guess about how long it takes.
 
+/// The loopback HTTP door helpers the integration tests share.
+#[path = "../tests/common/mod.rs"]
+pub mod http;
+
 /// How long a test waits for a thing to happen before it calls it never-happened. Generous on
 /// purpose: nothing here asserts how FAST anything is, and a loaded box is slow.
 pub const PATIENCE: std::time::Duration = std::time::Duration::from_secs(60);

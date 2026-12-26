@@ -139,23 +139,16 @@ mod tests {
 
     /// One server answering a status per route, on a thread: `(url, join)`.
     fn answering(routes: &'static [(&'static str, u16)]) -> (String, std::thread::JoinHandle<()>) {
-        use std::io::{Read, Write};
+        use std::io::Write;
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         let h = std::thread::spawn(move || {
             for s in l.incoming().take(routes.len()) {
                 let Ok(mut s) = s else { continue };
-                let mut buf = [0u8; 1024];
-                let n = s.read(&mut buf).unwrap_or(0);
-                let req = String::from_utf8_lossy(&buf[..n]).to_string();
-                let path = req
-                    .lines()
-                    .next()
-                    .unwrap_or("")
-                    .split_whitespace()
-                    .nth(1)
-                    .unwrap_or("")
-                    .to_string();
+                let Ok(req) = crate::testing::http::read_request(&mut s) else {
+                    continue;
+                };
+                let path = req.path().to_string();
                 let code = routes
                     .iter()
                     .find(|(p, _)| *p == path)
@@ -167,7 +160,7 @@ mod tests {
                     )
                     .as_bytes(),
                 );
-                let _ = s.flush();
+                crate::testing::http::finish(s);
             }
         });
         (format!("http://127.0.0.1:{port}/v1/chat/completions"), h)

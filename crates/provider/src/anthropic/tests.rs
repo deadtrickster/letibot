@@ -13,6 +13,7 @@ use letibot_transcript::{
 use serde_json::{Value, json};
 
 use super::*;
+use crate::testing::http;
 
 // -- fixtures ----------------------------------------------------------------------------------
 
@@ -1257,10 +1258,12 @@ fn quiet_post(url_from: TcpListener, hold: std::time::Duration) {
     std::thread::spawn(move || {
         for conn in url_from.incoming() {
             let Ok(mut conn) = conn else { continue };
-            let mut buf = [0u8; 4096];
-            let _ = conn.read(&mut buf);
+            if http::read_request(&mut conn).is_err() {
+                continue;
+            }
             std::thread::sleep(hold);
             let _ = conn.write_all(b"HTTP/1.1 200 X\r\nContent-Length: 0\r\n\r\n");
+            http::finish(conn);
         }
     });
 }
@@ -1332,8 +1335,9 @@ fn an_interrupt_during_a_silent_mid_answer_is_heard_at_the_beat_too() {
     std::thread::spawn(move || {
         for conn in listener.incoming() {
             let Ok(mut conn) = conn else { continue };
-            let mut buf = [0u8; 4096];
-            let _ = conn.read(&mut buf);
+            if http::read_request(&mut conn).is_err() {
+                continue;
+            }
             // The whole length is promised, so the reader waits for the rest instead of seeing an EOF.
             let _ = write!(
                 conn,
@@ -1342,6 +1346,7 @@ fn an_interrupt_during_a_silent_mid_answer_is_heard_at_the_beat_too() {
             let _ = conn.flush();
             std::thread::sleep(std::time::Duration::from_secs(5));
             let _ = conn.write_all(rest.as_bytes());
+            http::finish(conn);
         }
     });
     let p = provider_at(&url);
