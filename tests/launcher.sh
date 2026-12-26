@@ -2445,6 +2445,13 @@ if [ "${1:-}" = "-n" ]; then printf '%s\n' "MacBook-Pro"; exit 0; fi
 exec /usr/bin/uname "$@"
 STUB
   chmod +x "$T/unamebin/uname"
+  # On macOS the launcher asks scutil for LocalHostName before uname, so stub it too.
+  cat > "$T/unamebin/scutil" << 'STUB'
+#!/usr/bin/env bash
+if [ "${1:-}" = "--get" ] && [ "${2:-}" = "LocalHostName" ]; then printf '%s\n' "MacBook-Pro"; exit 0; fi
+exit 1
+STUB
+  chmod +x "$T/unamebin/scutil"
   out="$(ROOM_SOCK_OVERRIDE='' RUN_PATH_EXTRA="$T/unamebin:" RUN_WS="$T/roomws" \
     run "$DEFAULT_ONLY" --room --stop 2>&1)"
   # `--room --stop` with no `LETIBOT_ROOM_SOCKET` is the derivation and nothing else: it names the
