@@ -3,6 +3,7 @@
 //! [`renderer::PromptRenderer`]; stream ids follow the rules in [`stream`].
 
 pub mod capture;
+pub mod chunks;
 pub mod compaction;
 pub mod completion;
 pub mod engine;
