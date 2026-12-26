@@ -632,7 +632,7 @@ impl OpenAiProvider {
             body["response_format"] = json!({"type": "json_object"});
         }
         // On a budget door the level is a number the server applies after rendering, so the prompt
-        // is the same at every level and `/effort` costs no re-prefill (R424). No level word goes
+        // is the same at every level and `/effort` costs no re-prefill. No level word goes
         // out unless the door pins one, and a pinned one never changes.
         if let Some(b) = self.preset.compat.effort_budget {
             if let (Some(l), Some(field)) = (b.pinned, self.preset.effort.and_then(|e| e.field)) {
@@ -858,20 +858,12 @@ impl MessagesBackend for OpenAiProvider {
     }
 
     /// The body [`Self::complete`] would post, from [`Self::body_for`] — the same builder, with the
-    /// arguments a first attempt uses. This is what R412's cache probe is asked with, and the whole
-    /// point is that it is not a reconstruction: `messages`, `tools`, the reasoning-effort kwargs
-    /// and the router's `prompt_cache_key` all decide which replica answers and how much of the
-    /// prompt it still holds, so a body that drifted would report a cache nobody is going to hit.
+    /// arguments a first attempt uses. The cache probe is asked with it, not a reconstruction:
+    /// every field decides which replica answers and how much prompt it holds.
     ///
-    /// **One difference, and it is the server's own rule.** `POST /v1/cache/probe` refuses a prompt
-    /// that carries media with a 400 (a picture's token count depends on its own preprocessing, so a
-    /// count would be a guess — `docs/HARNESS-HINTS.md` in the llama.cpp fork). A conversation with
-    /// one picture in it therefore had no answer at all: the probe 400'd and the session read
-    /// `Unknown` on every restart (R470 — mac1, where the request and the probe were the same body
-    /// but only the request was served). The probe is asked with that body with each picture NAMED
-    /// in place, the way a door that cannot see pictures is told, so the bytes are the round's own up
-    /// to its first picture — which is the deepest prefix a restore could reuse anyway, since the
-    /// real prompt diverges there too.
+    /// One difference: `POST /v1/cache/probe` refuses a prompt carrying media, so each picture is
+    /// NAMED in place. The bytes match up to the first picture, the deepest prefix a restore could
+    /// reuse anyway.
     fn probe_body(&self, req: &TurnRequest<'_>) -> Option<String> {
         let withheld = crate::messages::withholds(
             req.items.iter().chain(req.tail.iter()),
@@ -2811,7 +2803,7 @@ mod tests {
             "without tools the field is not sent: {a2:#?}"
         );
 
-        // R528: a door that requires the field while it thinks does not want the thought dropped
+        // A door that requires the field while it thinks does not want the thought dropped
         // either - and on a round that thinks the tools are not what decides. The history this
         // request carries has the reasoning, so it goes back even though nothing is being called.
         let thinking = p
@@ -2837,7 +2829,7 @@ mod tests {
         );
     }
 
-    /// R415: glm wrote one call's arguments as `{"memory": 8G}` and the transcript kept that text,
+    /// Glm wrote one call's arguments as `{"memory": 8G}` and the transcript kept that text,
     /// and llama-server parses every past `tool_calls[].function.arguments` — so the whole request
     /// answers 500 and the session is dead on that door. One malformed call must cost its own
     /// arguments, not the request; a well-formed one must not move a byte.
@@ -2909,7 +2901,7 @@ mod tests {
                     assert_eq!(obj.get("_raw").and_then(Value::as_str), Some(bad), "{args}");
                 } else {
                     // Byte-identical to the stored text: a re-serialised call is a re-prefilled
-                    // prefix, which is the other half of why this fix must not be a rewrite.
+                    // prefix.
                     assert_eq!(args, good);
                 }
             }
@@ -3031,7 +3023,7 @@ mod tests {
         );
     }
 
-    /// R412/R470: the cache probe is asked with the request the NEXT round would post, built by the
+    /// The cache probe is asked with the request the NEXT round would post, built by the
     /// same builder `complete` posts from — not a reconstruction of it. Which replica a router sends
     /// a request to, and how much of its prompt that replica still holds, is decided by `messages`,
     /// `tools` and the template kwargs; a body assembled separately would report the cache of a
@@ -3146,7 +3138,7 @@ mod tests {
         assert!(MessagesBackend::probe_body(&ResponsesLike, &req).is_none());
     }
 
-    /// R470: a conversation that carries a picture has ONE body the round may post and another the
+    /// A conversation that carries a picture has ONE body the round may post and another the
     /// probe must post. The probe's endpoint refuses a prompt with media in it (400, by its own
     /// documented rule), so the picture goes as the sentence a door that cannot see gets — and every
     /// other part of the body stays the round's own, because the answer is about those bytes.
@@ -3559,10 +3551,8 @@ mod tests {
         assert!(note.unwrap().contains("off, low, medium, high, max"));
     }
 
-    /// R446. A session with no name sent `prompt_cache_key: ""`, a router filters an empty key out,
-    /// and an unkeyed request is placed by round-robin - so a 130k-token turn landed on the replica
-    /// that did not hold its prefix and re-prefilled from token zero, every turn. An unnamed session
-    /// asks for no key at all now, and a named one is keyed on the body and the header alike.
+    /// A router filters an empty `prompt_cache_key` out and places the request round-robin, off
+    /// its prefix. An unnamed session asks for no key; a named one is keyed on body and header.
     #[test]
     fn a_nameless_session_asks_unkeyed_and_a_named_one_asks_keyed() {
         let creds = Credentials {

@@ -1,10 +1,9 @@
-//! R511: what a door name MEANS when this box has two doors that answer to one word, and when the
+//! What a door name MEANS when this box has two doors that answer to one word, and when the
 //! model half of a name is not one the door serves.
 //!
-//! The Mac's `providers.toml` gave `darwin-local` and `darwin-lab2x1` the same alias `darwin`, and
-//! `darwin/darwin` resolved to the first in file order - a server nobody chose - while the model
-//! half was passed through unchecked and came back `404 Unknown model id`. Both halves are answered
-//! before anything is sent.
+//! Two doors with the same alias must not resolve to the first in file order, and a model half
+//! the door does not serve must not reach it as a `404`. Both halves are answered before anything
+//! is sent.
 
 use letibot_provider::catalogue::Catalogue;
 use letibot_provider::name;

@@ -843,8 +843,8 @@ fn one_part(p: &Value) -> String {
 /// when that item is the prompt (`Bootstrap`) rather than a note the harness wrote at the head of a
 /// new transcript — see [`crate::mid_system::leads_with_the_prompt`]. Gemini has one instruction
 /// field and no system ROLE, so a system item that is not the prompt becomes a user turn instead,
-/// here or mid-history — see [`contents`]. Joining a note in here moved the head of every request
-/// after a fork onto text only that session has, which is the cost R488 is about.
+/// here or mid-history — see [`contents`]. A note joined here would move the head of every request
+/// after a fork onto text only that session has, losing the shared prefix cache.
 fn system_instruction(req: &TurnRequest<'_>) -> Option<Value> {
     let mut said = String::new();
     let (shared, _) = letibot_transcript::split_late_system(req.system);
@@ -995,7 +995,7 @@ fn contents(
                 origin,
                 ..
             } => {
-                // R732: an over-cap body is carried as its bounded form, never at the stored size.
+                // An over-cap body is carried as its bounded form, never at the stored size.
                 let sent = messages::sent_payload(name, payload);
                 let payload: &str = sent.as_ref();
                 if !out.answers(call_id) {

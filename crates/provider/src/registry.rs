@@ -40,7 +40,7 @@ use crate::presets::{
 };
 
 /// Every key a `[provider.<name>]` entry may set. A key a NEWER build added is by definition not
-/// here, and an older daemon reading it ignores it rather than refusing the file (R716); only an
+/// here, and an older daemon reading it ignores it rather than refusing the file; only an
 /// explicit check refuses one, so a typo is still caught where a person is looking.
 const KEYS: &[&str] = &[
     "protocol",
@@ -100,9 +100,8 @@ const PROTOCOLS: &[(&str, Protocol)] = &[
 ];
 
 /// Who is reading `providers.toml`. A fleet runs several builds at once and a daemon runs for days,
-/// so a file a NEWER build wrote has to stay readable by an older one (R711 added
-/// `max_concurrent` and an older daemon then refused the whole file at its next model switch).
-/// What this build has never heard of is therefore not a refusal for a running daemon; the
+/// so a file a NEWER build wrote has to stay readable by an older one. What this build has never
+/// heard of is therefore not a refusal for a running daemon; the
 /// refusal stays where a person checks the file on purpose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reading {
@@ -114,8 +113,8 @@ pub enum Reading {
     Check,
 }
 
-/// What an explicit check says about a key this build does not read: the sentence the runtime
-/// refusal said before R716, so a typo is named the same way where it is still refused.
+/// What an explicit check says about a key this build does not read, so a typo is named where it
+/// is still refused.
 fn unread_key() -> String {
     format!("not a key this reads; it takes {}", KEYS.join(", "))
 }
@@ -191,7 +190,7 @@ pub struct Registry {
     path: Option<std::path::PathBuf>,
     /// The keys a known `[provider.<name>]` set that this build does not read, one sentence each:
     /// the file, the door, the key. Ignored rather than refused - `check` is the door that refuses
-    /// them (R716).
+    /// them.
     warnings: Vec<String>,
     /// Of those, the ones this read said on the daemon's log. Once per process, because the file is
     /// read again for every model switch and the same line each time says nothing new.
@@ -340,7 +339,7 @@ impl Registry {
     }
 
     /// The keys a known `[provider.<name>]` set that this build does not read, one sentence each.
-    /// They are ignored, not refused: `check` is the door that refuses them (R716).
+    /// They are ignored, not refused: `check` is the door that refuses them.
     pub fn warnings(&self) -> &[String] {
         &self.warnings
     }
@@ -353,10 +352,9 @@ impl Registry {
 
     /// Every entry this word names, by its own name or by one of its aliases.
     ///
-    /// More than one is a REAL answer and not a list to pick from (R511): the Mac's file gave
-    /// `darwin-local` and `darwin-lab2x1` the same alias `darwin`, and the first in file order won
-    /// silently - so `darwin/darwin` was sent to a server nobody chose. Every reader of a word goes
-    /// through this, so no one of them can be the one that guesses.
+    /// More than one is a REAL answer and not a list to pick from: taking the first in file order
+    /// would send a shared alias to a server nobody chose. Every reader of a word goes through
+    /// this, so no one of them can be the one that guesses.
     fn answering(&self, want: &str) -> Vec<&Entry> {
         self.entries
             .iter()
@@ -620,7 +618,7 @@ pub fn all(file: Option<&Path>) -> Vec<&'static Preset> {
 /// will not parse, every refused entry for one that does. A reader keeping its last good answer asks
 /// this first - [`Registry::read`] folds a file that will not parse into the built-ins, unsaid.
 /// A key this build has never heard of is not one of its answers: the daemon reads the file and
-/// ignores the key (R716); [`check`] is the door that refuses it.
+/// ignores the key; [`check`] is the door that refuses it.
 pub fn refused(file: Option<&Path>) -> Option<String> {
     refused_and_ignored(file).0
 }
@@ -644,7 +642,7 @@ pub fn refused_and_ignored(file: Option<&Path>) -> (Option<String>, Vec<String>)
 
 /// `file` judged as an explicit check: every fault [`refused`] gives, plus a key this build does not
 /// read named by the entry that sets it. This is what a person gets when they check a config on
-/// purpose, and it is where a typo is still caught now that a running daemon only says it (R716).
+/// purpose, and it is where a typo is still caught now that a running daemon only says it.
 pub fn check(file: Option<&Path>) -> Option<String> {
     check_with(file, &|v| std::env::var(v).ok())
 }
@@ -828,7 +826,7 @@ fn stated_keep_warm(kv: &BTreeMap<String, String>) -> Option<bool> {
 /// One `[provider.<name>]` entry over `base` (a built-in or env door), or a door of its own.
 ///
 /// A key this build does not read is refused by name under `Reading::Check` and pushed to
-/// `warnings` under `Reading::Runtime` (R716): the file a newer build writes must stay readable by
+/// `warnings` under `Reading::Runtime`: the file a newer build writes must stay readable by
 /// an older daemon. A key this build DOES read with a value it cannot read is refused either way -
 /// half-honouring an instruction the door cannot carry is worse than saying so.
 fn build(
@@ -997,7 +995,7 @@ fn build(
             }
         }
     }
-    // R742: these override a transcribed page, so a value out of range is refused by name rather
+    // These override a transcribed page, so a value out of range is refused by name rather
     // than quietly moving a keep-warm. A week is longer than any span a door publishes; past that
     // the key is a mistake, and a mistake here spends real requests on a schedule nobody meant.
     if let Some(n) = kv.get("cache_ttl_s") {
@@ -1110,7 +1108,7 @@ fn quirks(
         levels.dedup();
         s.effort = Some((field.unwrap_or(old_field), levels));
     }
-    // R424: on a door whose template prints the level in its own system block, the level is spent
+    // On a door whose template prints the level in its own system block, the level is spent
     // as a per-request token budget instead of a word the template reads, so `/effort` never
     // re-prefills. Naming a budget or a pinned level means a budget door whether or not `effort`
     // said so; `effort = "level"` saying otherwise is a contradiction, refused not half-honoured.
@@ -1247,7 +1245,7 @@ fn quirks(
         // template: the switch it reads is the template's kwarg, and `enable_thinking` is the one a
         // Qwen-family template acts on. A door that says `thinking_off = "none"`, or is metered,
         // keeps saying nothing - and so does a budget door, whose word for not thinking is a budget
-        // of 0: installing the kwarg there is what made the switch cost a re-prefill (R424).
+        // of 0: installing the kwarg there is what made the switch cost a re-prefill.
         None if hosting_self(kv)
             && s.thinking_field.is_none()
             && s.compat.effort_budget.is_none()

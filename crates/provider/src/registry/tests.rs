@@ -76,7 +76,7 @@ fn refused_names_why_a_file_cannot_be_read_or_nothing() {
     assert!(why.contains("[provider.myproxy] protocol"), "{why}");
 }
 
-/// R716: a fleet runs several builds at once, so the file a NEWER build writes must stay readable
+/// A fleet runs several builds at once, so the file a NEWER build writes must stay readable
 /// by an older daemon. A key this build has never heard of, in a known `[provider.<name>]`, is
 /// said and ignored; the door and every key it does read are used.
 #[test]
@@ -213,7 +213,7 @@ fn an_unknown_section_is_no_door_and_a_new_door_still_names_its_wire() {
 }
 
 /// A new door takes the four facts a request needs. A key this build does not read is no longer
-/// one of the things that refuses it (R716) - see
+/// one of the things that refuses it - see
 /// `an_unknown_key_in_a_known_section_is_ignored_and_said_once`.
 #[test]
 fn a_new_door_is_built_from_its_entry_and_its_listed_keys() {
@@ -239,7 +239,7 @@ fn a_new_door_is_built_from_its_entry_and_its_listed_keys() {
         p.window(None, &crate::catalogue::Catalogue::default()),
         Some(262144)
     );
-    // The entry that used to be refused for `modle` is refused for what it never said: no `model`.
+    // An entry with the typo `modle` is refused for what it never said: no `model`.
     let why = r.find("typo").unwrap_err();
     assert!(why.contains("[provider.typo] model"), "{why}");
     assert!(r.warnings().iter().any(|w| w.contains("modle")), "{r:?}");
@@ -388,7 +388,7 @@ fn the_provider_table_is_listed() {
     );
 }
 
-/// R742: the cache keys say what the page did not, and a number out of range is refused by name
+/// The cache keys say what the page did not, and a number out of range is refused by name
 /// rather than moving a keep-warm quietly. An entry that says nothing leaves the transcribed record
 /// in force, and `keep_warm = false` is the door's own word that it is never worth a request.
 #[test]
@@ -466,7 +466,7 @@ fn compat_keys_change_a_door_and_bad_values_are_refused() {
 }
 
 /// A door whose template prints the effort level in its own system block spends effort as a
-/// per-request budget instead (R424): the keys say so, the defaults are this build's table, no
+/// per-request budget instead: the keys say so, the defaults are this build's table, no
 /// template switch is installed, and a value that makes no sense is refused naming the key.
 #[test]
 fn effort_can_be_declared_as_a_budget_and_bad_budgets_are_refused() {
@@ -625,7 +625,7 @@ protocol = \"chat-completions\"\nurl = \"http://127.0.0.1:9/v1\"\n\
     assert_eq!(r.mid_system("deepseek"), None);
 }
 
-/// `max_concurrent` is the seat count this box may run on a door (R711): stated, aliased, refused
+/// `max_concurrent` is the seat count this box may run on a door: stated, aliased, refused
 /// by name for a value that is not a seat count, and absent for a door the file says nothing about
 /// — which is today's behaviour, a round going whenever it is ready.
 #[test]

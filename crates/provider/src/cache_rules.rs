@@ -237,7 +237,7 @@ impl CacheRule {
 }
 
 /// What this box applies to `name`: the vendored record, with the numbers the operator wrote in
-/// `file`'s `[provider.<name>]` taking precedence over it (R742). `None` is a door with neither a
+/// `file`'s `[provider.<name>]` taking precedence over it. `None` is a door with neither a
 /// record nor an override, which is not a cache that never expires: it is a door this box will not
 /// send a keep-warm to.
 ///

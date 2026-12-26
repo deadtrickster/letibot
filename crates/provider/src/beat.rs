@@ -10,7 +10,7 @@
 //! **What a `Stop` does NOT do is cancel the request.** The thread is left to finish and the
 //! connection closes when the door next answers: ureq owns the socket and hands out no way to shut
 //! it down, so an abandoned exchange cannot be recalled from here. Two consequences are worth
-//! knowing before reading an `Aborted` as a cancelled call (R537):
+//! knowing before reading an `Aborted` as a cancelled call:
 //!
 //! - a request already queued at a single-slot door is SERVED and thrown away, so the next one
 //!   queues behind it - a wasted prefill, never a lock;

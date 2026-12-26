@@ -164,10 +164,8 @@ pub struct Catalogue {
 /// The catalogue a client plans against: the process's current one, re-read when the file behind
 /// it changes, or one a test pinned.
 ///
-/// A client used to keep the `Arc` its constructor loaded, so a cache refreshed mid-session
-/// reached nothing until the session was rebuilt: windows, prices and the image question stayed
-/// the ones from the minute the provider was built. `Current` asks [`Catalogue::load`] at each
-/// request instead, which is a `stat` and a map lookup - the parse itself is cached by file.
+/// `Current` asks [`Catalogue::load`] at each request, so a cache refreshed mid-session reaches a
+/// running client. That is a `stat` and a map lookup - the parse itself is cached by file.
 #[derive(Debug, Clone, Default)]
 pub enum Shelf {
     /// Whatever [`Catalogue::load`] answers now.

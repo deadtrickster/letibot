@@ -333,7 +333,7 @@ fn a_kimi_door_from_config_alone_names_itself_explains_a_403_and_keeps_k3_1_thin
     assert!(!body.contains("User-Agent"), "{body}");
 }
 
-/// A door whose template prints the effort level in its own system block (R424): the level is a
+/// A door whose template prints the effort level in its own system block: the level is a
 /// per-request budget the server applies after rendering, so the prompt-relevant body is identical
 /// at every level, no level word and no template kwarg go out, and thinking off is a budget of 0.
 #[test]
@@ -394,7 +394,7 @@ fn effort_on_a_budget_door_is_a_number_and_leaves_the_prompt_alone() {
         }
     }
     // A turn asked not to think spends 0 at any level, and nothing template-visible changes: the
-    // cheap wake of 9936c03cb stays allowed here, and a fold keeps the conversation's prefix.
+    // cheap wake stays allowed here, and a fold keeps the conversation's prefix.
     let off = body(Some("high"), Some(false));
     assert_eq!(off["reasoning_budget_tokens"], 0, "{off}");
     assert!(off.get("chat_template_kwargs").is_none(), "{off}");

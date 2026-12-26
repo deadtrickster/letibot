@@ -338,7 +338,7 @@ impl MessagesBackend for Scoped {
 mod tests {
     use super::*;
 
-    /// The bound is the fix for a list that grew with every refusal: the oldest mark goes, and the
+    /// The bound keeps the list from growing with every refusal: the oldest mark goes, and the
     /// newest still answers, which is the one a live request is about to meet again.
     #[test]
     fn a_session_keeps_no_more_than_the_bound_and_the_oldest_goes_first() {

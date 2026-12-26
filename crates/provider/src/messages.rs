@@ -5,7 +5,7 @@
 use letibot_transcript::{TranscriptItem, UserPart};
 use serde_json::{Value, json};
 
-/// R732: what a request carries for a tool result's payload. A body inside its tool's stored cap is
+/// What a request carries for a tool result's payload. A body inside its tool's stored cap is
 /// sent exactly as it is; one over it is sent as the bounded form - a head and a tail around a seam
 /// naming where the whole of it is - so an old store's giant row is never the prompt the model gets
 /// cut from. One rule for every protocol, because the cap belongs to the row and not to the door.
@@ -632,7 +632,7 @@ fn budget_drop<'a>(kept: &[bool], said: Option<&'a str>, at: &mut usize) -> Opti
 
 /// The key a tool call's arguments travel under when the stored text is not a JSON object.
 /// llama-server parses every past `tool_calls[].function.arguments` and answers 500 for the whole
-/// request when one does not (R415), and its template wants an object rather than a bare string;
+/// request when one does not, and its template wants an object rather than a bare string;
 /// `_raw` is what the server side keys the same case by, so both sides say one thing.
 pub(crate) const RAW_ARGS_KEY: &str = "_raw";
 
@@ -650,8 +650,8 @@ pub(crate) fn wire_arguments(arguments: &str) -> Value {
 }
 
 /// The chat wire's `arguments`, which is a STRING holding JSON. Text that already parses as an
-/// object goes out as the stored bytes, so a well-formed call is byte-identical to before R415 and
-/// the prefix cache keeps its hit; anything else goes out as [`wire_arguments`] serialised.
+/// object goes out as the stored bytes, so a well-formed call is byte-identical and the prefix
+/// cache keeps its hit; anything else goes out as [`wire_arguments`] serialised.
 pub(crate) fn wire_arguments_text(arguments: &str) -> String {
     match serde_json::from_str::<Value>(arguments) {
         Ok(Value::Object(_)) => arguments.to_string(),
@@ -911,7 +911,7 @@ pub fn convert_with_tail(
                                 json!({
                                     "id": c.id,
                                     "type": "function",
-                                    // R415: never the raw text, which a server that parses every
+                                    // Never the raw text, which a server that parses every
                                     // past call refuses the whole request for.
                                     "function": {
                                         "name": c.name,
@@ -946,7 +946,7 @@ pub fn convert_with_tail(
                 }
                 // The payload already names its outcome in its own envelope, so no prefix here.
                 // Some servers (Kimi's) refuse an empty string, so empty output says so instead.
-                // R732: an over-cap body is carried as its bounded form, never at the stored size.
+                // An over-cap body is carried as its bounded form, never at the stored size.
                 let sent = sent_payload(name, payload);
                 let content = match sent.trim().is_empty() {
                     true => "(no output)".to_string(),
@@ -1241,7 +1241,7 @@ mod pairing_tests {
         }
     }
 
-    /// R732: a stored row over its tool's cap is carried as its bounded form, never at its stored
+    /// A stored row over its tool's cap is carried as its bounded form, never at its stored
     /// size, and a body inside the cap is sent exactly as the tool wrote it.
     #[test]
     fn an_over_cap_tool_result_is_sent_as_its_bounded_form() {

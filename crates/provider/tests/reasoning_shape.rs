@@ -177,7 +177,7 @@ fn request<'a>(tools: &'a [String], items: &'a [TranscriptItem]) -> TurnRequest<
     }
 }
 
-/// The reported failure: a history another door built is replayed to DeepSeek, which refuses the
+/// A history another door built is replayed to DeepSeek, which refuses the
 /// assistant turn whose thought was never recorded. The door's shape is the door's to declare, so
 /// the request carries the field and the round is answered the first time.
 #[test]
