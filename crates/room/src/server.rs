@@ -6343,6 +6343,27 @@ impl Server {
         out
     }
 
+    /// Did `line` cross between this box and `from`? A copy here must have come from `from`; a line
+    /// numbered here must have been addressed to, or mention, one of its seats, or be an
+    /// announcement.
+    fn mark_may_come_from(&self, line: &chat::Message, from: &str) -> bool {
+        let request = self
+            .inner
+            .chat
+            .lock()
+            .expect("the chat lock")
+            .request_of(&line.room, line.seq);
+        if let Some((origin, _, _)) = request.as_deref().and_then(crossed_of) {
+            return origin == from || origin.is_empty();
+        }
+        if line.to.is_none() && line.say_kind() == crate::SayKind::Announce {
+            return true;
+        }
+        let of_from = |s: &str| crate::SeatId::parse(s).is_some_and(|id| id.host() == from);
+        line.to.as_deref().is_some_and(of_from)
+            || chat::mentions(&line.text).iter().any(|m| of_from(m))
+    }
+
     /// Send one mark change over the links `line` crossed, keeping it for a box that is away.
     /// `skip` is the box it came from.
     fn ship_mark(&self, line: &chat::Message, row: crate::peer::MarkRow, skip: Option<&str>) {
@@ -6482,6 +6503,19 @@ impl Server {
                 mark.seq, mark.author, mark.room
             );
             return;
+        };
+        if !self.mark_may_come_from(&line, from) {
+            eprintln!(
+                "room: {from} marked #{} of {} in [{}], a line that never crossed to it; the mark \
+                 is dropped",
+                mark.seq, mark.author, mark.room
+            );
+            return;
+        }
+        let relayed = mark.origin != me;
+        let mark = crate::peer::MarkRow {
+            by: far_mark_by(&mark.by, from, &me, relayed),
+            ..mark
         };
         let (before, marked) = {
             let mut chat = self.inner.chat.lock().expect("the chat lock");
@@ -9064,6 +9098,17 @@ fn crossed_request(from: &str, author: &str, seq: u64) -> String {
     match crate::SeatId::parse(author) {
         Some(_) => format!("peer:{author}:{seq}"),
         None => format!("peer-origin:{from}/{author}:{seq}"),
+    }
+}
+
+/// The name a mark from box `from` is credited to here: a handle of that box. A mark `from`
+/// passes on (`relayed`) may name a third box, never this one.
+fn far_mark_by(by: &str, from: &str, me: &str, relayed: bool) -> String {
+    match by.rsplit_once('@') {
+        Some((_, host)) if host == from => by.to_string(),
+        Some((_, host)) if relayed && !host.is_empty() && host != me => by.to_string(),
+        Some((name, _)) => format!("{name}@{from}"),
+        None => format!("{by}@{from}"),
     }
 }
 

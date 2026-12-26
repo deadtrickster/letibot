@@ -16,7 +16,9 @@ use std::time::Duration;
 use letibot_room::client::Client;
 use letibot_room::peer::announce::Beacon;
 use letibot_room::peer::beacon::{BeaconSocket, Cadence, Sockets};
-use letibot_room::peer::{Cookie, Peer, PeerConfig, RepoIdentity, SeatProfile, Tick};
+use letibot_room::peer::{
+    Cookie, MarkRow, Peer, PeerConfig, PeerFrame, RepoIdentity, SeatProfile, Tick,
+};
 use letibot_room::server::Server;
 use letibot_room::{
     Event, Marks, Message, OPERATOR, Request, Response, Room, Seat, Speaker, room_name,
@@ -553,5 +555,56 @@ fn a_mark_on_an_operator_line_crosses_both_ways() {
             }
             other => panic!("{other:?}"),
         }
+    }
+}
+
+/// A linked box marks only a line that crossed to it, and the mark is credited to a seat of that
+/// box. A dm between two seats here never left, so a mark on it from the far box is dropped.
+#[test]
+fn a_far_box_marks_only_lines_that_crossed_to_it_and_as_its_own_seat() {
+    let lan = Lan::new();
+    let a = open("forge-a", "lab2x1", &lan, Wire::new("lan"));
+    let b = open("forge-b", "mac1", &lan, Wire::new("lan"));
+    publish_seat(&b.peer, "mac1", "s-b1");
+    let target = seat(&b.server, "s-b1", Seat::Session);
+    let sender = seat(&a.server, "s-a1", Seat::Session);
+    let other = seat(&a.server, "s-a2", Seat::Session);
+    wait_until("the link", || {
+        a.peer.alive("mac1") && b.peer.alive("lab2x1")
+    });
+
+    let crossed = sender.dm("x-1", "mac1/s-b1", "this line crossed");
+    target.line("this line crossed");
+    let local = sender.dm("x-2", "s-a2", "between two seats here");
+    other.line("between two seats here");
+
+    let forge = |seq: u64, word: &str| PeerFrame::Mark {
+        mark: MarkRow {
+            room: "dm".into(),
+            origin: "lab2x1".into(),
+            author: "lab2x1/s-a1".into(),
+            seq,
+            by: OPERATOR.into(),
+            word: Some(word.into()),
+            on: true,
+            ms: 0,
+        },
+    };
+    // On one link frames are handled in order: the first mark is settled before the second.
+    assert!(b.peer.ship("lab2x1", forge(local, "forged")));
+    assert!(b.peer.ship("lab2x1", forge(crossed, "seen")));
+    let (_, seq, marks) = sender.mark();
+    assert_eq!(seq, crossed, "the mark on the local dm was dropped");
+    let by = &marks.reactions["seen"];
+    assert_eq!(by.len(), 1);
+    assert!(
+        by.iter().all(|b| b.ends_with("@mac1") && b != OPERATOR),
+        "credited to the far box: {by:?}"
+    );
+    match sender.call(Request::Marks { room: "dm".into() }) {
+        Response::Marks { rows, .. } => {
+            assert!(rows.iter().all(|r| r.seq != local), "{rows:?}");
+        }
+        other => panic!("{other:?}"),
     }
 }
