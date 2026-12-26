@@ -390,13 +390,6 @@ mod tests {
     use letibot_room::client::Client;
     use letibot_room::{Request, Response, Speaker};
 
-    /// One test at a time for anything that sets `LETIBOT_ROOM_SOCKET` - it is process-wide and
-    /// the harness runs a module's tests in parallel, so two tests would read each other's answer.
-    fn env_lock() -> std::sync::MutexGuard<'static, ()> {
-        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        LOCK.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
     #[test]
     fn the_default_model_is_deepseek_and_it_is_spelled_provider_slash_model() {
         assert_eq!(DEEPSEEK, "deepseek/deepseek-flash");
@@ -408,18 +401,18 @@ mod tests {
 
     #[test]
     fn a_coordinator_with_no_store_and_no_project_is_configured_by_name() {
-        let _env = env_lock();
+        // `LETIBOT_ROOM_SOCKET` is process-wide: set under the binary's one environment lock, so
+        // no other test's boundary reads this test's socket as one of the box's room files.
+        let mut env = letibot_testenv::EnvGuard::lock();
         let mut cfg = Config::for_this_box(std::path::PathBuf::from("/tmp"));
         // A socket somewhere this test owns, so nothing touches the box's data directory.
         let dir = std::env::temp_dir().join(format!("letibot-room-cfg-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let socket = dir.join("room.sock");
-        // SAFETY: single-threaded within this test's own process region, and the variable is read
-        // once by `socket_path` before the test's first assertion.
-        unsafe { std::env::set_var(super::super::SOCKET_ENV, &socket) };
+        env.set(super::super::SOCKET_ENV, &socket);
 
         let outcome = configure(&mut cfg);
-        unsafe { std::env::remove_var(super::super::SOCKET_ENV) };
+        env.remove(super::super::SOCKET_ENV);
         // The model check is the box's own - this test asserts the SHAPE, not whether a key exists.
         if let Err(why) = outcome {
             assert!(
@@ -506,11 +499,11 @@ mod tests {
     /// arbiter, and a real client ruling through it. No daemon, no store, no model.
     #[test]
     fn a_coordinator_serves_a_question_to_its_arbiter_and_takes_the_ruling() {
-        let _env = env_lock();
+        let mut env = letibot_testenv::EnvGuard::lock();
         let dir = std::env::temp_dir().join(format!("letibot-room-coord-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let socket = dir.join("room.sock");
-        unsafe { std::env::set_var(super::super::SOCKET_ENV, &socket) };
+        env.set(super::super::SOCKET_ENV, &socket);
         let arbiter = super::super::session_id();
         let rung = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let bell = {
@@ -573,7 +566,7 @@ mod tests {
         // not a takeover of a dead one.
         let lease = CoordinatorLease::new(super::super::lease_path().unwrap());
         assert_eq!(lease.read(), None);
-        unsafe { std::env::remove_var(super::super::SOCKET_ENV) };
+        env.remove(super::super::SOCKET_ENV);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
