@@ -404,6 +404,13 @@ stop() {
   done
   lstop tunnel 5
   lstop lora-sync 5
+  if [ "${KEEP_VLLM:-0}" = 1 ]; then
+    # The paired eval reads the last checkpoint off this server; a second stop hands the GPUs back.
+    log "vLLM kept on GPU0+1 for the eval (pid $(cat "$LRUN/pids/vllm.pid" 2> /dev/null)); no handback yet"
+    journal eval-hold
+    rm -f "$LRUN/pids/watch.pid"
+    return 0
+  fi
   lstop vllm 90
   local hand=ok msg
   if [ "$DRY" != 1 ]; then
