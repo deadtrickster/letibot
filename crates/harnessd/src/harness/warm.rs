@@ -334,6 +334,10 @@ impl Harness {
             ),
         );
         let started = Instant::now();
+        let sent_before = self.sent_len();
+        // A fold between two turns is a wall the session is waiting out; the next turn's first token
+        // answers it, or that turn's end closes it unanswered.
+        self.hit_the_wall("cold-wake", 0, now.tokens, w, unit.clone());
         let out = self.compact_with(crate::wall::Fold::Ordinary);
         let ok = out.is_ok();
         match out {
@@ -350,7 +354,12 @@ impl Harness {
                 );
             }
         }
-        self.meter_compaction("cold-wake", ok, started, (now.tokens, ledger_before));
+        self.meter_compaction(
+            "cold-wake",
+            ok,
+            started,
+            (now.tokens, ledger_before, sent_before),
+        );
         ok
     }
 

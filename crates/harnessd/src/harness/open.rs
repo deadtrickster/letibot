@@ -5009,6 +5009,7 @@ impl Harness {
             reseat_at_compaction,
             unsealed_fork: None,
             meter: Default::default(),
+            wall_hit: None,
             intent,
             injected,
             // A subagent's per-directory `AGENTS.md`, never a root's. What the role already put in the

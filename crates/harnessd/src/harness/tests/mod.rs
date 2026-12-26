@@ -290,6 +290,7 @@ mod usage_notice;
 mod waiting;
 mod warm_after_switch;
 mod watch_waits;
+mod window_full;
 // The worker's half of the door census: a parked child's later turn is run here, not on a thread.
 mod worker_door;
 mod workspace;
