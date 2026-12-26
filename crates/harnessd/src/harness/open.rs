@@ -4894,6 +4894,12 @@ impl Harness {
         // `follow_the_client`, since a client says nothing about its key or its protocol. `None`
         // when the file cannot be read as this door at all - then the follow re-seeds before it
         // acts on anything but the address, which it reads off the client itself.
+        // The files the deadlines came from, as the daemon read them; a caller that set
+        // `leticode` itself is taken to have read the files as they are now.
+        let leticode_seen = cfg
+            .leticode_read
+            .clone()
+            .unwrap_or_else(|| cfg.leticode_files());
         let door_built = Mutex::new(
             cfg.provider
                 .as_ref()
@@ -5072,6 +5078,7 @@ impl Harness {
             providers_seen,
             door_seen,
             door_built,
+            leticode_seen,
             switch_ask,
             head_answers: Arc::new(std::sync::RwLock::new(head_slash::HeadAnswers::default())),
             immediate_modes: Arc::new(Mutex::new(Vec::new())),

@@ -2628,6 +2628,7 @@ impl Harness {
         // `context_window` holds and posts to whatever client `provider` holds. One `stat` when the
         // file has not moved; the next round is the file's.
         self.follow_door();
+        self.follow_leticode();
         // The wall can arrive MID-TURN, and the turn boundary is too late: a tool result between rounds can put
         // the conversation past `n_ctx` and lose the next round whole. Round 0 is checked against the window.
         let now = (!self.compacting).then(|| self.measure_resident());
@@ -4090,6 +4091,8 @@ impl Harness {
         self.connect_ending = None;
         let outcome = loop {
             self.sync_immediate_modes();
+            // An edited deadline is the next attempt's, not only the next round's.
+            self.follow_leticode();
             // The operator's own line, answered before the attempt rather than after
             // it - the window they type in. What comes back says when the switch
             // takes; nothing about this attempt moves.
@@ -4667,7 +4670,7 @@ impl Harness {
                 // and then the turn's ending - which names the setting that would have let it be.
                 self.first_byte_ending = Some(first_byte_ending(
                     &self.model_name(),
-                    self.cfg.provider.as_ref().map(|p| p.name.as_str()),
+                    self.cfg.first_byte_said(self.cfg.provider.as_ref()),
                     d.first_byte,
                     self.provider
                         .as_ref()
@@ -7162,7 +7165,7 @@ fn restart_ending(
 /// would read as "1 call, no waiting" over a turn that made three of them.
 fn first_byte_ending(
     model: &str,
-    preset: Option<&str>,
+    (from, raise): (String, String),
     configured: std::time::Duration,
     last: std::time::Duration,
     attempts: u32,
@@ -7180,16 +7183,12 @@ fn first_byte_ending(
             span(last)
         )
     };
-    let setting = match preset {
-        Some(p) => format!("`first_byte_seconds` for `{p}` in leticode.toml"),
-        None => "`first_byte_seconds` in leticode.toml".to_string(),
-    };
     format!(
         "{model} sent no first byte at all — {widened} — and the turn ends here rather than send \
-         the same prompt again. Each attempt fell inside a deadline this door cannot answer inside, \
-         and each one closed the connection while the server was still working through the prompt, \
-         so the server started that prompt over from nothing. Raise {setting} (it is \
-         {} now), or send a shorter prompt.",
+         the same prompt again. Each attempt closed the connection while the server was still \
+         working through the prompt, so the server started that prompt over from nothing. The \
+         first-byte deadline in force is {}, from {from}. Raise {raise} (the next round \
+         follows the file), or send a shorter prompt.",
         span(configured)
     )
 }

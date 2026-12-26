@@ -660,6 +660,10 @@ pub struct Harness {
     /// the file; a `/models` switch moves the door NAME with it, which is how a record left behind
     /// by one is re-seeded rather than acted on.
     door_built: Mutex<Option<DoorFacts>>,
+    /// The `leticode.toml` files this session's deadlines and picture caps were last read from: the
+    /// gate of [`Harness::follow_leticode`]. Seeded from the daemon's own read, so a session opened
+    /// after an edit still follows it.
+    leticode_seen: crate::config::LeticodeRead,
     /// The one "when to switch?" a turn in flight may have open, and the cell its answer and the
     /// pending line's shortcuts reach the running turn through - see `harness::switch_ask`.
     switch_ask: Arc<SwitchAsk>,
@@ -2485,7 +2489,31 @@ impl Harness {
                  copy of its prefix, so that one re-prefills"
             )
         };
-        let rebuilt = build_provider(
+        if let Err(why) = self.rebuild_client(pc) {
+            // The door as the file describes it cannot be built. Say so once and stay on the
+            // door that answers: a session is not taken down by an entry mid-edit.
+            self.hub.warn(
+                "providers_file_refused",
+                format!("{why} — this session keeps the door it was on ({from})"),
+            );
+            // The record no longer describes the client, and the new one is not known either:
+            // the next read of a moved file starts from nothing rather than from a lie.
+            *self.door_built.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            return;
+        }
+        // After everything that can fail: the client, then the record of what it was built from,
+        // then the word to the operator.
+        *self.door_built.lock().unwrap_or_else(|e| e.into_inner()) = Some(facts);
+        self.hub.warn(
+            "provider_door_moved",
+            format!("providers.toml moved `{}`: {what} — {cost}", pc.name),
+        );
+    }
+
+    /// Build the client for `pc` again from the files as they stand, and put it in place. `Err`
+    /// leaves the running client alone.
+    fn rebuild_client(&mut self, pc: &crate::config::ProviderConfig) -> Result<(), String> {
+        let p = build_provider(
             pc,
             self.cfg.providers_file.as_deref(),
             provider_notes(&self.hub),
@@ -2493,29 +2521,11 @@ impl Harness {
             self.cfg.effort.as_deref(),
             Some(crate::harness::open::provider_refusals(&self.cfg)),
             self.cfg.image_budget_for(Some(pc)),
-            // The same conversation on the new door: a self-hosted door keys its cache on this
-            // session's id, which an address move does not change.
+            // The same conversation: a self-hosted door keys its cache on this session's id.
             Some(self.cfg.session_id.as_str()),
             Some("agent"),
             self.waiting(),
-        );
-        let p = match rebuilt {
-            Ok(p) => p,
-            Err(why) => {
-                // The door as the file describes it cannot be built. Say so once and stay on the
-                // door that answers: a session is not taken down by an entry mid-edit.
-                self.hub.warn(
-                    "providers_file_refused",
-                    format!("{why} — this session keeps the door it was on ({from})"),
-                );
-                // The record no longer describes the client, and the new one is not known either:
-                // the next read of a moved file starts from nothing rather than from a lie.
-                *self.door_built.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                return;
-            }
-        };
-        // After everything that can fail: the client, then the record of what it was built from,
-        // then the word to the operator.
+        )?;
         self.provider = Some(scoped_provider(
             p,
             self.picture_marks.clone(),
@@ -2524,10 +2534,93 @@ impl Harness {
                 self.cfg.session_id.clone(),
             )),
         ));
-        *self.door_built.lock().unwrap_or_else(|e| e.into_inner()) = Some(facts);
+        Ok(())
+    }
+
+    /// Follow `leticode.toml`'s deadlines and picture caps between rounds, as `follow_door`
+    /// follows `providers.toml`. The client holds both, so it is built again when they move.
+    /// One `stat` per level when nothing moved. A level that will not parse keeps what the
+    /// session had and is said once per edit.
+    pub(crate) fn follow_leticode(&mut self) {
+        let now = self.cfg.leticode_files();
+        if now == self.leticode_seen {
+            return;
+        }
+        self.leticode_seen = now;
+        let load = |path: &std::path::Path, level| {
+            crate::leticode_config::LeticodeConfig::load_as(path, level)
+        };
+        let user = load(
+            &crate::leticode_config::user_path(),
+            crate::leticode_config::Level::User,
+        );
+        let project = if self.cfg.read_project_config {
+            crate::leticode_config::LeticodeConfig::discover(&self.cfg.workspace)
+                .filter(|p| *p != crate::leticode_config::user_path())
+                .map(|p| load(&p, crate::leticode_config::Level::Project))
+                .unwrap_or_else(|| Ok(Default::default()))
+        } else {
+            Ok(Default::default())
+        };
+        let merged = match (user, project) {
+            (Ok(u), Ok(p)) => u.overridden_by(&p),
+            (Err(why), _) | (_, Err(why)) => {
+                self.hub.warn(
+                    "config_fallback",
+                    format!("{why} - this session keeps the deadlines and picture caps it had"),
+                );
+                return;
+            }
+        };
+        let pc = self.cfg.provider.clone();
+        let was = (
+            self.cfg.deadlines_for(pc.as_ref()),
+            self.cfg.image_budget_for(pc.as_ref()),
+        );
+        self.cfg.leticode.provider.api = merged.provider.api;
+        self.cfg.leticode.provider.overrides = merged.provider.overrides;
+        let (d, b) = (
+            self.cfg.deadlines_for(pc.as_ref()),
+            self.cfg.image_budget_for(pc.as_ref()),
+        );
+        if (d, b) == was {
+            return;
+        }
+        let Some(pc) = pc else {
+            return;
+        };
+        let span = crate::restart::span;
+        let mut moved = Vec::new();
+        for (what, a, z) in [
+            ("first byte", was.0.first_byte, d.first_byte),
+            ("answer", was.0.answer, d.answer),
+            ("stream silence", was.0.stream_silence, d.stream_silence),
+            ("slow notice", was.0.slow_notice, d.slow_notice),
+        ] {
+            if a != z {
+                moved.push(format!("{what} {} -> {}", span(a), span(z)));
+            }
+        }
+        if b != was.1 {
+            moved.push("picture cap".to_string());
+        }
+        // A session with no client builds it from `cfg` when it gets one.
+        if self.provider.is_some()
+            && let Err(why) = self.rebuild_client(&pc)
+        {
+            self.hub.warn(
+                "providers_file_refused",
+                format!("{why} - this session keeps the client it had"),
+            );
+            return;
+        }
         self.hub.warn(
-            "provider_door_moved",
-            format!("providers.toml moved `{}`: {what} — {cost}", pc.name),
+            "provider_deadlines_moved",
+            format!(
+                "leticode.toml moved `{}`: {} - the next request is given them",
+                pc.name,
+                moved.join(", ")
+            ),
         );
     }
 

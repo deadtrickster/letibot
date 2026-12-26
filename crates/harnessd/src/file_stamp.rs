@@ -8,14 +8,14 @@ use std::time::SystemTime;
 
 /// A file's mtime and size: enough to tell an edit from no edit, and one `stat` to read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Stamp {
+pub struct Stamp {
     at: Option<SystemTime>,
     len: u64,
 }
 
 impl Stamp {
     /// A missing file is no mtime and no bytes: still a state a later file differs from.
-    pub(crate) fn of(file: &Path) -> Stamp {
+    pub fn of(file: &Path) -> Stamp {
         std::fs::metadata(file).map_or(Stamp { at: None, len: 0 }, |m| Stamp {
             at: m.modified().ok(),
             len: m.len(),

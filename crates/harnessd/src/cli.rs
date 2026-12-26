@@ -1836,6 +1836,7 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
     // at each read is what makes a project that sets one key keep the user's others.
     cfg.leticode = user_level.overridden_by(&project_level);
     cfg.leticode_user = user_level.clone();
+    cfg.leticode_read = Some(cfg.leticode_files());
     // And the box's one embedder, here and not in `Config::for_the_daemon`: `[embeddings]` is read
     // off these two files, so it waits for them. One model, loaded once, shared by every caller.
     cfg.read_embeddings();

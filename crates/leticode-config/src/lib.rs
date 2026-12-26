@@ -698,6 +698,85 @@ pub struct Deadlines {
     pub prefill_poll: std::time::Duration,
 }
 
+/// Which table a resolved deadline key came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyFrom {
+    /// `[provider."NAME/MODEL"]`.
+    Model(String),
+    /// `[provider.NAME]`.
+    Preset(String),
+    /// `[provider]`.
+    Provider,
+    /// No table: the built-in number.
+    BuiltIn,
+}
+
+impl KeyFrom {
+    fn rank(&self) -> u8 {
+        match self {
+            KeyFrom::Model(_) => 3,
+            KeyFrom::Preset(_) => 2,
+            KeyFrom::Provider => 1,
+            KeyFrom::BuiltIn => 0,
+        }
+    }
+
+    /// `key = n` as the file would read, or the built-in when no table set it.
+    pub fn said(&self, key: &str, n: u64) -> String {
+        match self {
+            KeyFrom::Model(at) => format!("`[provider.\"{at}\"] {key} = {n}`"),
+            KeyFrom::Preset(name) => format!("`[provider.{name}] {key} = {n}`"),
+            KeyFrom::Provider => format!("`[provider] {key} = {n}`"),
+            KeyFrom::BuiltIn => format!("the built-in `{key}` of {n}"),
+        }
+    }
+}
+
+/// The first-byte deadline in force and where it came from - see
+/// [`LeticodeConfig::first_byte_from`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FirstByteFrom {
+    /// The seconds in force.
+    pub seconds: u64,
+    /// `first_byte_seconds` as resolved, before the answer budget is applied.
+    pub set: (u64, KeyFrom),
+    /// `answer_seconds` in force, and the table that set it. Raised to `seconds` when a more
+    /// specific `first_byte_seconds` asked for longer.
+    pub answer: (u64, KeyFrom),
+    /// Whether an `answer_seconds` at least as specific held the first byte below `set`.
+    pub held: bool,
+    /// The preset asked about.
+    pub door: String,
+}
+
+impl FirstByteFrom {
+    /// The source in words, for a sentence that names what to edit.
+    pub fn said(&self) -> String {
+        let set = self.set.1.said("first_byte_seconds", self.set.0);
+        if self.held {
+            format!(
+                "{set}, held to {} since the first byte is part of the answer",
+                self.answer.1.said("answer_seconds", self.answer.0)
+            )
+        } else {
+            set
+        }
+    }
+
+    /// The key that would let the first byte wait longer.
+    pub fn to_raise(&self) -> String {
+        let (key, from) = if self.held {
+            ("answer_seconds", &self.answer.1)
+        } else {
+            ("first_byte_seconds", &self.set.1)
+        };
+        match from {
+            KeyFrom::Model(at) => format!("`{key}` in `[provider.\"{at}\"]`"),
+            _ => format!("`{key}` in `[provider.{}]`", self.door),
+        }
+    }
+}
+
 /// The picture caps one `[provider]` table sets: `max_images` and `max_image_bytes`, each absent
 /// until some level says it. No level saying anything is no cap at all, which is every door's
 /// default: no vendor documents a limit, so a number here is the operator's own.
@@ -780,7 +859,8 @@ pub const DEFAULT_ANSWER_SECS: u64 = 600;
 /// The deadline keys resolve per key: the `provider/model` table, then the preset's table,
 /// then the keys here, then the built-in 15 / 60 / 60 / 600 - see [`LeticodeConfig::deadlines`]. A
 /// level's key wins over the same key at the other level. `0` and a `first_byte_seconds` above
-/// `answer_seconds` in one table are refused by file and line. `stream_silence_seconds` bounds an
+/// `answer_seconds` in one table are refused by file and line. Across tables the more specific
+/// key wins - see [`LeticodeConfig::first_byte_from`]. `stream_silence_seconds` bounds an
 /// OPEN stream and is not the first byte's number: a door we host is given longer for its first
 /// byte by the prompt's size, not by this key.
 ///
@@ -4997,20 +5077,16 @@ impl LeticodeConfig {
     /// `[provider."name/model"]` table, then `[provider.name]`, then `[provider]`, then the
     /// built-in numbers. A first byte above the answer budget (two levels disagreeing) is cut to it.
     pub fn deadlines(&self, name: &str, model: Option<&str>) -> Deadlines {
-        let p = &self.provider;
-        let pick = |f: fn(&DeadlineKeys) -> Option<u64>, default: u64| {
-            model
-                .and_then(|m| p.overrides.get(&format!("{name}/{m}")))
-                .and_then(|t| f(&t.deadlines))
-                .or_else(|| p.overrides.get(name).and_then(|t| f(&t.deadlines)))
-                .or_else(|| f(&p.api.deadlines))
-                .unwrap_or(default)
-        };
         let secs = std::time::Duration::from_secs;
-        let answer = secs(pick(|k| k.answer_seconds, DEFAULT_ANSWER_SECS));
+        let pick = |f: fn(&DeadlineKeys) -> Option<u64>, default: u64| {
+            self.deadline_key(name, model, f)
+                .map_or(default, |(n, _)| n)
+        };
+        let fb = self.first_byte_from(name, model);
+        let answer = secs(fb.answer.0);
         Deadlines {
             slow_notice: secs(pick(|k| k.slow_notice_seconds, DEFAULT_SLOW_NOTICE_SECS)),
-            first_byte: secs(pick(|k| k.first_byte_seconds, DEFAULT_FIRST_BYTE_SECS)).min(answer),
+            first_byte: secs(fb.seconds),
             stream_silence: secs(pick(
                 |k| k.stream_silence_seconds,
                 DEFAULT_STREAM_SILENCE_SECS,
@@ -5018,6 +5094,66 @@ impl LeticodeConfig {
             .min(answer),
             answer,
             prefill_poll: secs(pick(|k| k.prefill_poll_seconds, DEFAULT_PREFILL_POLL_SECS)),
+        }
+    }
+
+    /// One deadline key as the most specific table that sets it: the model's, the preset's, then
+    /// `[provider]`. `None` is the built-in.
+    fn deadline_key(
+        &self,
+        name: &str,
+        model: Option<&str>,
+        f: fn(&DeadlineKeys) -> Option<u64>,
+    ) -> Option<(u64, KeyFrom)> {
+        let p = &self.provider;
+        if let Some(m) = model {
+            let at = format!("{name}/{m}");
+            if let Some(n) = p.overrides.get(&at).and_then(|t| f(&t.deadlines)) {
+                return Some((n, KeyFrom::Model(at)));
+            }
+        }
+        if let Some(n) = p.overrides.get(name).and_then(|t| f(&t.deadlines)) {
+            return Some((n, KeyFrom::Preset(name.to_string())));
+        }
+        f(&p.api.deadlines).map(|n| (n, KeyFrom::Provider))
+    }
+
+    /// The first-byte deadline for `name` and `model`, with the tables it came from.
+    ///
+    /// The first byte is part of the answer, so the two are reconciled by specificity: a
+    /// `first_byte_seconds` set for this door raises an `answer_seconds` that only a wider table
+    /// or the built-in set, and an `answer_seconds` at least as specific holds the first byte down.
+    pub fn first_byte_from(&self, name: &str, model: Option<&str>) -> FirstByteFrom {
+        let set = self
+            .deadline_key(name, model, |k| k.first_byte_seconds)
+            .unwrap_or((DEFAULT_FIRST_BYTE_SECS, KeyFrom::BuiltIn));
+        let answer = self
+            .deadline_key(name, model, |k| k.answer_seconds)
+            .unwrap_or((DEFAULT_ANSWER_SECS, KeyFrom::BuiltIn));
+        if set.0 <= answer.0 {
+            return FirstByteFrom {
+                seconds: set.0,
+                answer,
+                set,
+                held: false,
+                door: name.to_string(),
+            };
+        }
+        if set.1.rank() > answer.1.rank() {
+            return FirstByteFrom {
+                seconds: set.0,
+                answer: (set.0, answer.1),
+                set,
+                held: false,
+                door: name.to_string(),
+            };
+        }
+        FirstByteFrom {
+            seconds: answer.0,
+            answer,
+            set,
+            held: true,
+            door: name.to_string(),
         }
     }
 

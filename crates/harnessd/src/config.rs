@@ -594,6 +594,9 @@ pub struct Config {
     /// `--no-project-config`. Carried because one key is read per SESSION, `[memory]`, whose
     /// project is the session's own workspace ([`crate::leticode_config::memory_policy`]).
     pub read_project_config: bool,
+    /// The `leticode.toml` files [`Config::leticode`] was read from, stamped when they were read:
+    /// what a session's follow compares against. `None` when a caller set `leticode` itself.
+    pub leticode_read: Option<LeticodeRead>,
     /// Whether `[seat] default` may place a child nobody placed in a VM. Off in a fixture, so a
     /// test on a box with a working firecode keeps its children here; the daemon turns it on.
     pub seat_default_applies: bool,
@@ -1916,6 +1919,26 @@ impl Config {
         d
     }
 
+    /// Where `pc`'s first-byte deadline came from, and the key that would raise it: the words a
+    /// first-byte ending names. `provider_timeout` caps both deadlines, so it is named when it does.
+    pub fn first_byte_said(&self, pc: Option<&ProviderConfig>) -> (String, String) {
+        let from = self.leticode.first_byte_from(
+            pc.map_or("", |p| p.name.as_str()),
+            pc.and_then(|p| p.model.as_deref()),
+        );
+        match self.provider_timeout {
+            Some(t) if t.as_secs() < from.seconds => (
+                format!(
+                    "{}, held to this daemon's provider timeout of {}",
+                    from.said(),
+                    crate::restart::span(t)
+                ),
+                "this daemon's provider timeout".to_string(),
+            ),
+            _ => (from.said(), format!("{} in leticode.toml", from.to_raise())),
+        }
+    }
+
     /// How many pictures one request to `pc` may carry: `[provider] max_images`, per preset or
     /// model. No key anywhere is NO cap, which is every door's default - the local route included.
     pub fn image_budget_for(
@@ -2285,7 +2308,26 @@ fn parse_permission() -> letibot_tools::permission::Ruleset {
     rules
 }
 
+/// The `leticode.toml` levels a session reads, each with its stamp: the user file, then the
+/// project file when one is found and read.
+pub type LeticodeRead = Vec<(PathBuf, crate::file_stamp::Stamp)>;
+
 impl Config {
+    /// The `leticode.toml` files as they stand now, in [`LeticodeRead`]'s order.
+    pub(crate) fn leticode_files(&self) -> LeticodeRead {
+        let mut out = Vec::with_capacity(2);
+        let user = crate::leticode_config::user_path();
+        out.push((user.clone(), crate::file_stamp::Stamp::of(&user)));
+        if self.read_project_config
+            && let Some(p) = crate::leticode_config::LeticodeConfig::discover(&self.workspace)
+            && p != user
+        {
+            let stamp = crate::file_stamp::Stamp::of(&p);
+            out.push((p, stamp));
+        }
+        out
+    }
+
     /// `providers.toml` as this session reads it: the file the flags named, or the box's own. The
     /// registry's readers take the same `Option` and default the same way; a follower needs one path.
     pub fn providers_file_path(&self) -> std::path::PathBuf {
@@ -2399,6 +2441,7 @@ impl Config {
             // `providers.toml`. Same byte-identical case at the other level.
             leticode_user: crate::leticode_config::LeticodeConfig::default(),
             read_project_config: true,
+            leticode_read: None,
             seat_default_applies: false,
             // An empty box: no instruction file, no box-wide notes, no box skills. A fixture
             // that read this laptop's home would assert about the laptop. The daemon fills these

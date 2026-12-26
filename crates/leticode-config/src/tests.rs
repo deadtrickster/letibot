@@ -1852,6 +1852,68 @@ fn provider_deadlines_resolve_by_model_then_preset_then_table_then_builtin() {
     );
 }
 
+/// A door's own `first_byte_seconds` above a wider `answer_seconds` (or the built-in 600) raises
+/// the answer budget instead of being cut to it, and an equally specific answer budget holds it.
+/// The sentence names the table in force and the key to raise.
+#[test]
+fn a_doors_own_first_byte_beats_a_wider_answer_budget() {
+    let dir = project_dir("first-byte-from");
+    let file = write_file(
+        &dir,
+        "[provider.darwin]\nfirst_byte_seconds = 1800\n\
+         [provider]\nanswer_seconds = 900\nfirst_byte_seconds = 300\n\
+         [provider.glm]\nanswer_seconds = 120\n\
+         [provider.\"glm/glm-5.4\"]\nfirst_byte_seconds = 200\n",
+    );
+    let c = LeticodeConfig::load_as(&file, Level::User).unwrap();
+
+    let d = c.deadlines("darwin", Some("darwin-180b"));
+    assert_eq!((d.first_byte.as_secs(), d.answer.as_secs()), (1800, 1800));
+    let from = c.first_byte_from("darwin", Some("darwin-180b"));
+    assert!(!from.held);
+    assert_eq!(from.said(), "`[provider.darwin] first_byte_seconds = 1800`");
+    assert_eq!(
+        from.to_raise(),
+        "`first_byte_seconds` in `[provider.darwin]`"
+    );
+
+    // `[provider]`'s first byte under the preset's tighter answer: held.
+    let d = c.deadlines("glm", None);
+    assert_eq!((d.first_byte.as_secs(), d.answer.as_secs()), (120, 120));
+    let from = c.first_byte_from("glm", None);
+    assert!(from.held);
+    assert_eq!(
+        from.said(),
+        "`[provider] first_byte_seconds = 300`, held to `[provider.glm] answer_seconds = 120` \
+         since the first byte is part of the answer"
+    );
+    assert_eq!(from.to_raise(), "`answer_seconds` in `[provider.glm]`");
+
+    // The model's own key beats the preset's answer budget.
+    let d = c.deadlines("glm", Some("glm-5.4"));
+    assert_eq!((d.first_byte.as_secs(), d.answer.as_secs()), (200, 200));
+
+    // Nothing set: the built-ins, named as such.
+    let none = LeticodeConfig::default().first_byte_from("kimi", None);
+    assert_eq!(none.seconds, 60);
+    assert_eq!(none.said(), "the built-in `first_byte_seconds` of 60");
+    assert_eq!(none.to_raise(), "`first_byte_seconds` in `[provider.kimi]`");
+
+    // The incident's shape: the door's key alone, the answer budget left at the built-in 600.
+    let only = write_file(
+        &sub(&dir, "only"),
+        "[provider.darwin]\nfirst_byte_seconds = 1800\n",
+    );
+    let d = LeticodeConfig::load_as(&only, Level::User)
+        .unwrap()
+        .deadlines("darwin", None);
+    assert_eq!(
+        (d.first_byte.as_secs(), d.answer.as_secs()),
+        (1800, 1800),
+        "the built-in answer budget does not cut an explicit first byte to 10m"
+    );
+}
+
 /// The picture caps parse and resolve model over preset over table, per key; nothing anywhere is
 /// NO cap, which is what every door starts with; and a cap of zero or a share of free memory is
 /// refused by file and line rather than read as `none`.
