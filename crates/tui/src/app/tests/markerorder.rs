@@ -287,7 +287,7 @@ fn the_live_marker_clicks_before_the_turn_is_sealed() {
     assert_eq!(a.lift, None);
 }
 
-// ── R574: a new prompt's thinking stays below that prompt ──
+// ── a new prompt's thinking stays below that prompt ──
 
 fn row(a: &mut App, seq: u64, id: &str, kind: &str, item: TranscriptItem) {
     a.apply(ServerFrame::Event(env(seq, testing::appended(id, kind))));

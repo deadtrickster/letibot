@@ -316,7 +316,7 @@ mod tests {
         }
     }
 
-    /// R718: the two rows a chat prompt can become are drawn a world apart - the operator's own
+    /// The two rows a chat prompt can become are drawn a world apart - the operator's own
     /// bar, or a stranger's handle with a `▸` on it. Which one it takes is all a reader sees.
     #[test]
     fn the_operators_row_bears_no_handle_and_a_peers_row_bears_its_own() {

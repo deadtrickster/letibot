@@ -192,13 +192,9 @@ fn every_round_moves_the_headers_context_against_the_window_and_the_mark_colours
     );
 }
 
-/// The sweep's US-113, both halves. The git field and the tail ran together - `(master!1?1)1/156`,
-/// tui-02 - because the pass that widens `ctx` took its extra columns out of the row's padding,
-/// which at a full row was the one gap rano puts between the halves. And at 80 columns a long
-/// workspace took the model and the context off the row entirely (tui-23): rano drops the tail's
-/// facts against the WHOLE path and shortens the path only once the tail is gone. rano is told the
-/// ctx width before it fits now, and the head gives the path's columns back until the model is on
-/// the row.
+/// The git field and the tail stay apart (`(master!1?1)1/156` must not happen when `ctx` widens),
+/// and at 80 columns a long workspace gives its columns back until the model is on the row: rano is
+/// told the ctx width before it fits.
 #[test]
 fn the_git_field_keeps_its_gap_from_the_tail_and_a_long_path_gives_up_columns_for_the_model() {
     use crate::gitfield::GitRole as R;

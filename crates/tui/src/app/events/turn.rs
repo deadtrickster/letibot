@@ -44,11 +44,9 @@ impl App {
                 if activity != self.activity {
                     self.activity_since_ms = (ts > 0).then_some(ts);
                 }
-                // A monitor declared, retired or fired says so HERE first: the monitor table
-                // itself rides the `Jobs` answer, and a head that never asks keeps drawing the
-                // one it attached with - the row said `waiting on: monitor …` while the box-top
-                // said nothing (mac1 #4423). Ask the way a job event does; the answer restates
-                // every monitor, so the list re-derives from it.
+                // The monitor table rides the `Jobs` answer, and a head that never asks keeps
+                // drawing the one it attached with. Ask the way a job event does; the answer
+                // restates every monitor.
                 if monitor_table_moved(&self.activity, &activity) {
                     self.queued.push(Action::ListJobs);
                 }
@@ -221,7 +219,7 @@ impl App {
                     }
                 }
                 // A prefill frame IS the door speaking: the wait for a first byte is over, and the
-                // row is the prefill's from here (R514). The bar it starts comes down on the
+                // row is the prefill's from here. The bar it starts comes down on the
                 // round's first streamed byte instead - see [`App::first_byte_of_round`].
                 self.end_the_wait_row();
                 // Shown on the status line, not in the transcript - which is what a

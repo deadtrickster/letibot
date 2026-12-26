@@ -143,15 +143,10 @@ impl Take {
     }
 }
 
-/// The door one of the daemon's own spellings names, for a header segment that named none of its
-/// own. `provider/model` is that provider's door, and it is the only spelling with no space in it;
-/// the daemon's own server is spelled with the alias it answers to (`local (qwen3.8-flash-next)`) or
-/// as the declared fleet entry it was reached by (`dense78 (qwe at http://…)`), and every one of
-/// those posts to `local`'s address - the door whose price does not move.
-///
-/// A one-word spelling (`wiring.model` for a local session, or a preset that names no default model)
-/// names no door, so this answers `None` rather than guessing `local`: a guess is what drew `flat`
-/// beside a metered session's alias in the first place.
+/// The door one of the daemon's own spellings names, for a header segment that named none. Only
+/// `provider/model` has no space; the daemon's own server is spelled `local (alias)` or as its
+/// fleet entry, and both post to `local`'s fixed-price door. A one-word spelling answers `None`:
+/// guessing `local` would draw `flat` beside a metered session.
 fn door_named_by(spelling: &str) -> Option<&str> {
     let spelling = spelling.trim();
     if let Some((door, _)) = spelling.split_once('/')
@@ -296,21 +291,11 @@ impl App {
 
     /// The door the header's model segment is a fact about, and so whose price window belongs on it.
     ///
-    /// A segment spelled `provider/model` names its own door. A BARE one does not: a metered session's
-    /// live `TurnStarted` carries `cfg.model`, the local BINDING alias whose vocabulary renders the
-    /// prompt (`harness/open.rs`), never the door - so `deepseek-flash` on a DeepSeek session is not
-    /// `local`, and `deepseek-flash · flat` inside DeepSeek's peak window is a false statement rather
-    /// than a missing one. The spellings that DO name a door are the daemon's own, read in the order
-    /// the daemon keeps them fresh: the `model` settings row (`deepseek/deepseek-flash`, or
-    /// `local (alias)` for its own server), then the wiring the head was attached with.
-    ///
-    /// A one-word spelling names a door only when it is a name the daemon PUBLISHED as one: a preset
-    /// whose default model does not resolve reports the provider's own name (`prompt_model_name`'s
-    /// empty-model arm), and `models.doors` is the row that lists those names - so the word is
-    /// MATCHED, never guessed, and a bare alias that is no door's name still names nothing.
-    ///
-    /// `None` when nothing names one. The header then says nothing about a price: an unnameable door
-    /// is a missing fact, and `flat` would be a claim about a door nobody identified.
+    /// `provider/model` names its own door. A BARE alias does not (it is the local binding that
+    /// renders the prompt), so the door is read from the daemon's own spellings: the `model`
+    /// settings row, then the wiring the head attached with. A one-word spelling counts only when
+    /// `models.doors` PUBLISHED it. `None` when nothing names one: the header then says nothing
+    /// about a price.
     pub(crate) fn header_door(&self, model: &str) -> Option<String> {
         if let Some((door, _)) = model.split_once('/') {
             return Some(door.to_string());

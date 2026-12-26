@@ -35,7 +35,7 @@ pub(crate) const QUEUED_MARK: &str = "[ ]";
 pub(crate) const QUEUED_WORDS: &str = "queued, not started";
 
 /// What a STOPPING child's detail line says, under a row rano can only draw as `waiting`: the state
-/// word rano's table has no mark for, spelled where a person reads it (R519).
+/// word rano's table has no mark for, spelled where a person reads it.
 pub(crate) const STOPPING_WORDS: &str =
     "stopping — `job_kill` reached it; nothing it is doing now is the work";
 
@@ -96,7 +96,7 @@ impl App {
 
     /// A running child's mark is green: running is progress, and yellow is spent on the live states that
     /// are not - a child parked on the cap ([`App::with_queued_marks`]) and a child winding down after
-    /// `job_kill` (R519) - as the count on the composer's top edge spends it ([`App::box_top`]).
+    /// `job_kill` - as the count on the composer's top edge spends it ([`App::box_top`]).
     fn with_progress_marks(&self, mut content: PaneLines, stops: &[SubStop]) -> PaneLines {
         let role = crate::ui::severity::role(Some(letibot_sessionlog::pane::Role::Success));
         let pending = crate::ui::severity::role(Some(letibot_sessionlog::pane::Role::Pending));
@@ -181,14 +181,11 @@ impl App {
                 .subagents
                 .iter()
                 .map(|s| SubagentRow {
-                    // A held child is drawn by rano as `running` with no turn generating - its
-                    // `waiting` - because a state word rano does not know is drawn as unknown and
-                    // grouped with the finished. What it is held FOR is the line under the row. A
-                    // child waiting for a `[subagents]` place is the same case one step earlier: the
-                    // cap has parked it, it has not started, and this head draws its own mark
-                    // ([`QUEUED_MARK`]) plus the daemon's sentence under the row. A child `job_kill`
-                    // reached is the third: it is winding down, its mark is the pending one, and
-                    // [`STOPPING_WORDS`] under the row is where the word `stopping` is said (R519).
+                    // A held child is drawn by rano as `running` with no turn generating, since
+                    // rano groups an unknown state word with the finished; what it is held FOR is
+                    // the line under the row. A child parked by the `[subagents]` cap gets
+                    // [`QUEUED_MARK`], and one `job_kill` reached gets the pending mark with
+                    // [`STOPPING_WORDS`] under the row.
                     state: if s.held_for().is_some() || s.is_queued() || s.is_stopping() {
                         "running".to_string()
                     } else {
@@ -237,7 +234,7 @@ impl App {
             let answered = round_results(items, i);
             let re = question_before(items, i);
             // The same rule as the transcript's own walk: a child's card that refused its call's
-            // argument lists the rows the call carried (R457).
+            // argument lists the rows the call carried.
             let asked = crate::ui::transcript::tool_result::rows_asked(items, i);
             let ctx = ItemCtx {
                 // A child's rows are drawn with the head's own readers: this head does not hold the

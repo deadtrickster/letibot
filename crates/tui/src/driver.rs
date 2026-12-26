@@ -1201,13 +1201,9 @@ fn restart_launcher(
     cmd
 }
 
-/// The shell launcher this head's `/restart` runs, or why there is none.
-///
-/// The launcher is the bash script (`scripts/letibot`), never the Rust multi-role binary: a head
-/// built into a checkout sits beside `target/release/letibot`, and that binary answers `--restart`
-/// with `no such role: --restart`. The candidate beside the path this head was INVOKED as wins
-/// over the one beside its canonical exe, because an install's `bin/letibot-tui` is a symlink into
-/// that build directory while `bin/letibot` beside the symlink is the script.
+/// The shell launcher this head's `/restart` runs, or why there is none. Always the bash script
+/// (`scripts/letibot`): the Rust `letibot` binary refuses `--restart`. The candidate beside the
+/// INVOKED path wins over the canonical exe's, because an install's `bin/letibot-tui` is a symlink.
 fn find_launcher() -> Result<std::path::PathBuf, String> {
     let invoked = std::env::args_os().next().map(std::path::PathBuf::from);
     let from_env = std::env::var_os("LETIBOT_LAUNCHER")

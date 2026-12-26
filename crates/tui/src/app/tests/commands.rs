@@ -655,7 +655,7 @@ fn the_queue_verbs_a_person_types_go_to_the_daemon() {
 
 /// `/remote-control [on|off|status]` is the daemon's verb: the head keeps no list of the daemon's
 /// verbs, so every form travels as typed and the daemon answers it, and the list the daemon
-/// publishes is what Tab offers. R654: the operator met a refusal from a head.
+/// publishes is what Tab offers.
 #[test]
 fn remote_control_travels_to_the_daemon_and_is_offered() {
     let mut a = app();

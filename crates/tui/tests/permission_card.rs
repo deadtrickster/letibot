@@ -307,8 +307,8 @@ fn a_digit_a_typed_reason_and_an_always_allow_answer_a_real_ask() {
         let drawn = head.wait_for("the second card", "Allow this one");
         // Mark the plain refusal, then go to the card's reply box: the words typed there are its
         // reason, and the card says where they go before Enter spends them. `tab` is the way to
-        // the box from any rung, with the mark left on it (R688: a line typed in the composer is
-        // a prompt, never the rung's material).
+        // the box from any rung, with the mark left on it. A line typed in the composer is a
+        // prompt, never the rung's material.
         let deny = rung(&drawn, |l| l == "Deny");
         head.press(&deny.to_string());
         head.press("\t");

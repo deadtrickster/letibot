@@ -1,16 +1,5 @@
 //! A retried model call is ONE row: it moves in place as the ladder tries, and it settles to how
-//! the call ended.
-//!
-//! The measurement is the frame at eighty columns, which is what a terminal actually is. Before this
-//! row existed, three failed attempts were three of these and the count was not on the glass at all:
-//!
-//! ```text
-//!   session · model_endpoint_retry · the model endpoint… · click for details
-//!   session · model_endpoint_retry · the model endpoint… · click for details
-//!   session · model_endpoint_retry · the model endpoint… · click for details
-//! ```
-//!
-//! And after, one row that moves and then settles:
+//! the call ended. Read off the frame at eighty columns:
 //!
 //! ```text
 //!   session · retrying: 2 attempts, 503 server … · click for details

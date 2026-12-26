@@ -1,9 +1,6 @@
-//! The queue pane's layer against the feed a busy repository really hands it. The operator's pane
-//! stopped drawing and said it had *run out of fuel/time (5 ms of its 50000000 fuel budget)*. His
-//! queue, read-only from the store on 2026-11-30, is the fixture: 269 finished reviews and 159
-//! finished landings under six live ones. The layer spent its whole budget parsing a feed that was a
-//! megabyte - almost all of it finished rows it was not going to draw - and the pane printed the
-//! budget in place of what the engine said.
+//! The queue pane's layer against the feed a busy repository really hands it: a real queue with
+//! hundreds of finished rows under a few live ones. The feed must fit the layer's fuel budget, or
+//! the pane prints the budget in place of the queue.
 
 use super::*;
 use crate::app::queue_pane::HOOK;
@@ -76,7 +73,7 @@ fn done_merge(i: usize, state: &str, steps: usize, step: usize) -> QueueMerge {
     m
 }
 
-/// The operator's queue on 2026-11-30, by count and by the size of its long fields: 6 reviews
+/// A real queue, by count and by the size of its long fields: 6 reviews
 /// still waiting, 269 finished (191 withdrawn, 75 approved, 3 rejected), 159 finished landings (84
 /// moved, 38 withdrawn, 37 landed with a seven-step gate), 30 targets, the last 60 moves.
 fn the_operators_queue() -> QueueSnapshot {
@@ -172,12 +169,9 @@ fn burned(a: &App) -> u64 {
         .expect("the queue layer answered something")
 }
 
-/// His line, and what the pane must do instead: draw. The history is folded, as it is when the pane
-/// opens, so none of the 428 finished rows is on the frame - and before 2026-11-30 the feed carried
-/// about 970 KB of them (MEASURED: 1 046 122 bytes, the whole budget spent, `trapped: error while
-/// executing at wasm backtrace:` in fourteen frames of the JSON parser), which is why the pane said
-/// it had run out in five milliseconds. It had. His thirty targets are thirty lines of chrome before
-/// the first row, so the pane is read at a height that leaves room for both.
+/// The pane draws. The history is folded, as it is when the pane opens, so none of the 428 finished
+/// rows is on the frame. Thirty targets are thirty lines of chrome before the first row, so the
+/// pane is read at a height that leaves room for both.
 #[test]
 fn the_operators_queue_draws_inside_its_fuel_ceiling() {
     let mut a = a_head_with(the_operators_queue());
@@ -210,8 +204,7 @@ fn the_operators_queue_draws_inside_its_fuel_ceiling() {
 }
 
 /// The history unfolded is the feed at its largest: every finished row the budget carries is drawn,
-/// each with its detail - about 117 000 fuel a row, on top of about 149 a byte of feed parsed (both
-/// MEASURED on this queue). Still inside the ceiling, and honest about how many it was given. The
+/// each with its detail. Still inside the fuel ceiling, and honest about how many it was given. The
 /// fold row comes after the rows it counts, so the pane is read tall enough to reach it.
 #[test]
 fn the_unfolded_history_of_the_operators_queue_draws_inside_the_same_ceiling() {

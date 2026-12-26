@@ -271,14 +271,10 @@ pub(crate) fn width_px(cols: usize) -> u32 {
     (crate::ui::transcript::mermaid::card_width(cols) * CELL_PX).clamp(240, 1600)
 }
 
-/// The same diagram drawn left to right, when a top-down flowchart came back too tall to read.
-/// A diagram wider than twice its height fits the card; one taller than twice its width (the
-/// operator's 960×2658) is a sliver at the card's width whatever the PNG's resolution, and turning
-/// the flow sideways is the one change that makes the whole of it fit one card.
-///
-/// `None` whenever the swap is not safe: another diagram type, a direction that is already
-/// horizontal, a source whose first diagram line is not the direction header itself (a config
-/// block or a comment in front of it is skipped, the line is rewritten in place).
+/// The same diagram drawn left to right, when a top-down flowchart came back too tall to read: one
+/// taller than twice its width is a sliver at the card's width whatever its resolution. `None`
+/// whenever the swap is not safe: another diagram type, a direction already horizontal, or no
+/// direction header to rewrite in place (a config block or comment in front of it is skipped).
 pub(crate) fn swap_tall_source(source: &str) -> Option<String> {
     let raw: Vec<&str> = source.split_inclusive('\n').collect();
     fn content(line: &str) -> &str {
@@ -1208,7 +1204,7 @@ impl App {
 
     /// A click on a diagram card, or Enter over the newest one: the picture whole, in the viewer
     /// that scrolls a diagram taller than the pane - or, while no picture has landed, the raw
-    /// source in the popup it used to open. A tool row's draw.io file has no fence: only its
+    /// source in a popup. A tool row's draw.io file has no fence: only its
     /// picture opens.
     pub(crate) fn open_mermaid(&mut self, item_id: &str, index: usize) {
         let Some(item) = self.items.iter().find(|i| i.item_id == item_id) else {

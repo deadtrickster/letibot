@@ -273,7 +273,7 @@ impl App {
 
     /// Move the card on top of the open list to [`App::away`] with the words typed IN it and the
     /// mark, and empty its reply box of them. The composer's line is the operator's and is not this
-    /// card's to carry away (R688).
+    /// card's to carry away.
     pub(crate) fn stash_front_card(&mut self) {
         if self.open.is_empty() {
             return;
@@ -511,7 +511,7 @@ impl App {
                 self.say("a decision is waiting behind this card — enter or esc it, then answer");
             }
             // The line in the composer is the operator's, always: a card answers from its own rows
-            // and its own box, never from it (R688). A card with rows that comes up over an empty
+            // and its own box, never from it. A card with rows that comes up over an empty
             // composer has the keys from the start - Enter answers its marked row - and one that
             // comes up over a line, or has no rows, waits for ↑, `tab` or a click.
             if !front.is_empty() {
@@ -570,7 +570,7 @@ impl App {
     }
 
     /// Take the composer's words aside into [`App::held_line`] and empty it. The `allow-all` card's
-    /// (`app::events::frames`): a decision never holds the line, since it never reads it (R688).
+    /// (`app::events::frames`): a decision never holds the line, since it never reads it.
     pub(crate) fn hold_line(&mut self) {
         if self.editor.text().is_empty() {
             return;
@@ -702,11 +702,9 @@ impl App {
     /// /todo postpone paste the token     the same, naming a row the MODEL wrote
     /// ```
     ///
-    /// A number counts the person's rows only. A non-numeric argument names any row by its words, since the pane numbers one half and
-    /// `todo_write` refuses to postpone. A parent's row is refused, as a parent owns its children's states. Neither verb removes a row:
-    /// `done` and `rm` keep the words and place, and `/todo resume N` lifts either. The model may move a status, not remove a row.
-    /// The person's own rows are drawn from the moment they are sent, as `pending_prompts` does for their words: the command reaches the
-    /// worker behind the running turn, so until `TodosUpdated` arrives the pane would show nothing. The daemon's answer replaces it.
+    /// A number counts the person's rows only; words name any row. A parent's row is refused. The
+    /// rows are drawn at once, since the command waits behind the running turn; `TodosUpdated`
+    /// replaces them.
     pub(crate) fn echo_operator_todos(&mut self, mine: Vec<letibot_sessionlog::event::TodoEntry>) {
         self.todos
             .retain(|t| t.by != letibot_sessionlog::event::TodoBy::Operator);

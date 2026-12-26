@@ -1,12 +1,9 @@
 //! The session list at the scale a daemon actually reaches: five hundred live sessions, a store with
 //! a long history of put-away ones, and one guest whose budget one ask may burn.
 //!
-//! MEASURED, debug (`cargo test`) on the operator's Mac: the list's guest costs ~154 fuel a BYTE of
-//! the feed. 250 rows (the live cap) is 119 658 bytes and 18.4M of the 50M one call may burn - 37%,
-//! answered in 10.3 ms cold in a fresh process and 8.8 ms warm. A store with a long history used to
-//! hand it MORE than that: this Mac holds 462 live sessions and 1708 archived ones, and 1958 rows /
-//! 808 692 bytes burned `fuel 50000000` in 30.7 ms and trapped - no answer, no list, an empty pane.
-//! `ARCHIVED_FEED_ROWS` is what closes that, and `a_store_with_a_long_history...` is the test.
+//! The guest pays fuel per BYTE of the feed, so an uncapped archived group spends the whole budget
+//! and the pane draws nothing. `ARCHIVED_FEED_ROWS` caps it; `a_store_with_a_long_history...` pins
+//! it.
 
 use super::*;
 use crate::app::sessions_pane::{self, ARCHIVED_FEED_ROWS};
@@ -81,16 +78,9 @@ fn five_hundred_sessions_are_one_ask_inside_the_fuel_budget() {
     );
 }
 
-/// A store with a long history, which is the box this row came from: MEASURED
-/// `sqlite3 ~/.local/share/letibot/shared.db` on this Mac - **462 live sessions and 1708 archived**
-/// ones. The archived group is the half of the feed that grows without end, and it used to ride it
-/// uncapped: one ask was handed 1958 rows / 808 692 bytes, burned `fuel 50000000` in 30.7 ms and
-/// trapped, so the guest answered nothing and the pane had no list on exactly the boxes with a
-/// history. That is the empty sessions pane - not a parse failure and not a wait.
-///
-/// What the fix has to hold, in one test: the feed is cut to what ONE ask can pay for, the group a
-/// person put away is still drawn, what the cap left out is counted and said, and the guest answers
-/// inside its budget.
+/// A store with a long history: 462 live sessions and 1708 archived. The feed is cut to what ONE
+/// ask can pay for, the group a person put away is still drawn, what the cap left out is counted
+/// and said, and the guest answers inside its budget.
 #[test]
 fn a_store_with_a_long_history_draws_and_says_what_the_cap_left_out() {
     let mut a = a_head_with(462, 1);

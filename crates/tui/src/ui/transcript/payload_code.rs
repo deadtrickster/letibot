@@ -21,8 +21,8 @@ const PROBE_LINES: usize = 40;
 const ENOUGH: usize = 2;
 
 /// Points a language needs when no line of the sample STARTS like it: a `sed -n` slice begins
-/// mid-function, so `fn ` and `use ` are behind the cut. Measured on 6 622 real 21-line windows of
-/// this tree's Rust — floor 2 admits 4 of them, floor 3 admits 185, and the 4 are two marks alone.
+/// mid-function, so `fn ` and `use ` are behind the cut. Floor 2 admits almost no real Rust
+/// windows; floor 3 admits far more.
 const ENOUGH_ANYWHERE: usize = 3;
 
 /// Strong marks (see [`shape`]) two of which carry a language on their own.
@@ -1351,9 +1351,8 @@ impl Pty {
         }
     }
 
-    /// The cut this rule exists for. Measured at this pin's base, a Rust grid, `-Dkebab-case` was
-    /// `("-", Plain), ("Dkebab", TypeName), ("-case", Plain)` — three spans, the middle one
-    /// coloured — and a `check-fmt` under a Ruby grid is `check`|`-`|`fmt` the same way.
+    /// The cut this rule exists for: without it a Rust grid splits `-Dkebab-case` into three
+    /// spans and colours the middle one, and a Ruby grid splits `check-fmt` the same way.
     #[test]
     fn a_word_the_tokeniser_cuts_is_one_plain_span() {
         for word in [

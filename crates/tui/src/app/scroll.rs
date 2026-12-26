@@ -353,10 +353,10 @@ impl App {
                 // draws, and a card a layer answered must be as many rows here as it is there.
                 let cards = Cards::row(cards_host, &self.items[k]);
                 // The same rows the drawing walk hands the card, so a card that shows what its call
-                // asked for is as many rows here as it is there (R457).
+                // asked for is as many rows here as it is there.
                 let asked = crate::ui::transcript::tool_result::rows_asked(&self.items, k);
                 // And the clause a `task` row draws under its card: this walk measures the rows the
-                // drawing walk draws, so it counts that row too (R457).
+                // drawing walk draws, so it counts that row too.
                 let call_brief = crate::ui::transcript::tool_result::call_brief(&self.items, k);
                 item_lines(
                     &self.items[k],

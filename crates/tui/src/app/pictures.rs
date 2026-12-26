@@ -307,14 +307,10 @@ impl App {
         self.apply_cell_px(Some(px));
     }
 
-    /// Tell the head what a cell of this terminal measures, in device pixels. It comes from
-    /// `CSI 16 t` where the terminal answers it and from the window size where it fills that, and
-    /// it is what the viewer's fit and its 1:1 are measured in: a Retina terminal's cell is not the
-    /// twice-as-tall-as-wide square every box here was computed against, which is why a picture
-    /// that filled a plain terminal stopped at a fraction of a HiDPI one.
-    ///
-    /// An answer that arrives after a picture is open still reaches it: the popup's layout is
-    /// dropped, so the next frame takes the box the real cell gives and re-places the picture.
+    /// Tell the head what a cell of this terminal measures, in device pixels (`CSI 16 t`, or the
+    /// window size): the viewer's fit and its 1:1 are measured in it, and a HiDPI cell is not twice
+    /// as tall as wide. An answer after a picture is open drops the popup's layout, so the next
+    /// frame re-places it.
     pub fn set_cell_px(&mut self, px: Option<(u32, u32)>) {
         self.apply_cell_px(px.filter(|(w, h)| *w > 0 && *h > 0));
     }
@@ -330,22 +326,11 @@ impl App {
         self.picture_fixed = None;
     }
 
-    /// The box a picture fills in a pane `cols` by `rows` cells, in the cell the terminal was
-    /// asked about (see [`App::set_cell_px`]): the PANE's box at the picture's shape, its width
-    /// first and the pane's height when the shape is taller than that. Not `image_box`'s width,
-    /// which is the thumbnail's own rule (half the frame, never over 80 columns): a viewer cut at
-    /// that box draws the picture at the size the conversation already showed it.
-    ///
-    /// And NOT capped at `IMAGE_MAX_ROWS`. That constant is rano's row-mark table - thirty of the
-    /// two hundred and ninety-seven diacritics the protocol lists - and a picture whose fit needed
-    /// more than it was cut to it: the operator's 1287×909 in a Retina pane came out at 85×30 cells,
-    /// about a third of the pane and the same number whatever the pane's width was. A box taller
-    /// than the table is drawn by placing the picture at the cursor instead of on placeholders, so
-    /// it is the pane's box and not the table's ([`App::sync_picture_fixed`]).
-    ///
-    /// `cell` is the terminal's own cell in device pixels where it has said ([`App::cell_px`]);
-    /// `None` is the cell twice as tall as wide, which is what every box here was computed against
-    /// before the head asked, and is still what a terminal that never answers gets.
+    /// The box a picture fills in a pane `cols` by `rows` cells: the PANE's box at the picture's
+    /// shape. Not `image_box`, the thumbnail's rule, and not capped at `IMAGE_MAX_ROWS` (rano's
+    /// row-mark table): a box taller than the table is placed at the cursor instead
+    /// ([`App::sync_picture_fixed`]). `cell` is the terminal's cell in device pixels where it has
+    /// said; `None` is twice as tall as wide.
     pub(crate) fn picture_cells(
         px: (Option<u32>, Option<u32>),
         cols: usize,

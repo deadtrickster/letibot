@@ -41,7 +41,7 @@ fn a_bare_line_while_the_runs_request_is_open_is_not_spent_on_the_model() {
 /// And the refusal answers nothing, in the head rather than in the matcher: Enter in the card's box
 /// is what turns words into an `Action`, so a refusal that still answered the marked row would hand
 /// the daemon a grant nobody chose. No action, the words still in the box, the ask still open. A
-/// line submitted from the composer is never the card's at all (R688).
+/// line submitted from the composer is never the card's at all.
 #[test]
 fn words_the_marked_rung_cannot_use_answer_nothing_and_keep_themselves() {
     use letibot_sessionlog::event::{OnTimeout, OptionKind};
@@ -777,8 +777,8 @@ fn the_send_verb_is_recognised_before_the_bare_bang() {
 
 /// A question can be answered: it carries `options: []` with the model's choices in `choices`, so a
 /// ladder bounded on `options.len()` is a ladder with nothing to wrap on. The three answers are
-/// the index, the choice's own text, and free text - the last a first-class one - and since R688 the
-/// words come from the card's own reply box, never from the composer's line.
+/// the index, the choice's own text, and free text - the last a first-class one - and the words
+/// come from the card's own reply box, never from the composer's line.
 #[test]
 fn a_question_is_drawn_with_its_choices_and_can_be_answered_three_ways() {
     use letibot_sessionlog::event::OnTimeout;
@@ -879,7 +879,7 @@ fn a_question_is_drawn_with_its_choices_and_can_be_answered_three_ways() {
 
     // 3. Free text - a sentence the model did not offer. This is the field the
     // requirement names as first-class; a line typed in the composer under the same
-    // card is a prompt and reaches none of these arms (R688).
+    // card is a prompt and reaches none of these arms.
     let mut a = app();
     a.apply(hello(
         "s",
@@ -1837,11 +1837,7 @@ fn a_bang_line_with_no_history_match_leaves_the_text_untouched() {
 /// A prompt queued behind a re-seat says so: the daemon names the carry (`Filling`), so an untaken
 /// prompt says what it waits behind while that runs and goes back to `queued` when it ends, rather
 /// than sitting under a bare `queued` that reads like a daemon that stopped listening.
-///
-/// R442 changed the second half of this scene. A prompt typed WHILE the carry runs is no longer held
-/// in the composer: it leaves at once, rides the carry, and the conversation is prefilled once for
-/// both. The mark is still true to the row - the row lands when the carry lands - but the words are
-/// on their way rather than sitting where they were typed.
+/// A prompt typed WHILE the carry runs leaves at once and rides the carry: one prefill for both.
 #[test]
 fn a_prompt_queued_behind_a_reseat_says_so() {
     let mut a = app();

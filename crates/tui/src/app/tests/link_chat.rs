@@ -1,8 +1,8 @@
-//! R673: `/login chat <code>` asks the operator before a LibreChat account is linked to the head
+//! `/login chat <code>` asks the operator before a LibreChat account is linked to the head
 //! API, and bare `/login chat`, `/login chat deny CODE` and `/logout chat LABEL` travel to the
 //! daemon that owns the file and the head API.
 //!
-//! R681: only `y`/`Y` links, the card ignores keys in the submitting read and its first moments,
+//! Only `y`/`Y` links, the card ignores keys in the submitting read and its first moments,
 //! and Enter dismisses without linking.
 
 use super::*;
@@ -79,7 +79,7 @@ fn login_chat_code_raises_a_confirmation_and_links_only_on_yes() {
     );
 }
 
-/// R681: the Enter that submitted `/login chat CODE` must not answer the card it raised, and
+/// The Enter that submitted `/login chat CODE` must not answer the card it raised, and
 /// neither must any other key in the same input read.
 #[test]
 fn a_key_in_the_same_read_as_the_submitting_enter_is_ignored() {
@@ -110,7 +110,7 @@ fn a_key_in_the_same_read_as_the_submitting_enter_is_ignored() {
     );
 }
 
-/// R681: a `y` in the card's first moments is ignored; past the guard it links.
+/// A `y` in the card's first moments is ignored; past the guard it links.
 #[test]
 fn y_links_only_after_the_guard() {
     let mut a = app();

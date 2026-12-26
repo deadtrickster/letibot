@@ -83,13 +83,9 @@ impl App {
     }
 
     /// The fold a session this head has not been watching is in, read from that session's OWN
-    /// snapshot. A head hears only the session it is seated in, so after a switch its memory says
-    /// nothing; and `CompactionProgress` is live-only, so no snapshot can say "still running"
-    /// either. What a snapshot can say is the ORDER of the family, and its last word is the
-    /// answer: announced and not yet reported is a fold, and one reported while this head was
-    /// elsewhere is over however many times it was announced first. The clock starts at the
-    /// seating, which is when this head began watching. The family is the live arm's
-    /// ([`App::on_warning`]): a code that starts or ends a fold there is one this reader owes too.
+    /// snapshot: `CompactionProgress` is live-only, so only the ORDER of the warning family can say
+    /// it, and its last word wins. The clock starts at the seating. The family is the live arm's
+    /// ([`App::on_warning`]).
     pub(crate) fn fold_from_snapshot(&mut self, warnings: &[Warned]) {
         self.fold_ends();
         for w in warnings {
@@ -168,13 +164,13 @@ impl App {
                 if code == "turn_failed" || code == "self_door_down" {
                     return Disposition::Filtered;
                 }
-                // R737: the self-hosted door's wait is live state on the status row, not a note:
+                // The self-hosted door's wait is live state on the status row, not a note:
                 // the row says what it waits for and how long, and the lift or the ending clears it.
                 // The model has already set it; the sentence is not a note.
                 if code == "self_door_waiting" {
                     return Disposition::Filtered;
                 }
-                // R711's seat wait is state on the status row as well as the note it was.
+                // The seat wait is state on the status row as well as a note.
                 if code == "model_seat_wait" {
                     self.seat_wait =
                         Some((detail.to_string(), if ts > 0 { ts } else { self.now_ms }));
@@ -200,10 +196,9 @@ impl App {
                 if code == "operator_shell_failed" {
                     self.operator_run = None;
                 }
-                // R542: the door is not there at all. R514's wait row claims the prompt is out and
-                // the door is working on it; nothing listens at that address, so the row goes down
-                // now rather than counting silence towards a deadline no answer will meet. Said per
-                // attempt, so a retry's row is taken down by its own refusal.
+                // Nothing listens at the door, so the wait row goes down now rather than counting
+                // towards a deadline no answer will meet. Said per attempt, so a retry's row is
+                // taken down by its own refusal.
                 if code == "endpoint_refused" {
                     self.end_the_wait_row();
                 }

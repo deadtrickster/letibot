@@ -161,7 +161,7 @@ fn a_failed_childs_line_switches_to_it() {
 }
 
 /// A child the store holds and this daemon does NOT (the list says `live: false`): the click, like
-/// Enter on the row (R558), opens the child's PAGE and asks the daemon nothing - a look may not
+/// Enter on the row, opens the child's PAGE and asks the daemon nothing - a look may not
 /// reopen a session. The reopen is the pane's `O`, pinned by
 /// `the_closed_childs_page_holds_the_answer_and_reopen_opens_the_store`; the LIST's own door
 /// (`switch_to`, the picker) still takes the store door, which the control below keeps.
@@ -229,7 +229,7 @@ fn a_finished_child_click_lands_on_its_page_and_the_lists_door_still_resumes() {
 }
 
 /// Clicking a shadow offer while its shadow session is not held shows the offer's details and
-/// reads the shadow's stored transcript, without a resume, a switch or any signal (R584).
+/// reads the shadow's stored transcript, without a resume, a switch or any signal.
 #[test]
 fn a_click_on_a_shadow_offer_shows_its_details_and_reads_the_stored_transcript() {
     let mut a = app();

@@ -357,7 +357,7 @@ impl App {
     }
 
     /// A shadow offer's details: the offer row's own words, then the shadow session's transcript
-    /// read through `Peek` - a read, never a switch, a resume or a signal (R558).
+    /// read through `Peek` - a read, never a switch, a resume or a signal.
     pub(crate) fn open_shadow_offer(&mut self, title: String, body: String, session_id: String) {
         let opening = format!("{body}\n\nreading the shadow's stored transcript…");
         self.open_text_popup(opening, (title, Role::Faint));
@@ -961,20 +961,11 @@ impl App {
         }
     }
 
-    /// The popup's rows for a picture in a pane `width` by `body` cells. The box is what the view
-    /// asked for: fitted to the pane ([`App::picture_cells`]), or, with `native`, one pixel of the
-    /// screen per pixel of the picture ([`App::native_cells`], where the terminal has said how big
-    /// its cell is) - and nothing where the terminal cannot draw one, the edge says why. Either box
-    /// is the pane's, not the thumbnail's, at the frame it is open over: opening is to see more.
-    ///
-    /// A `whole` view is the mermaid card's: the pane's full width and the rows the picture's own
-    /// shape takes, taller than the pane where it is - the popup's scroll reads it, never a shrink
-    /// into the pane's box.
-    ///
-    /// A box the row-mark table does not reach is drawn as BLANK cells of the box's width, because
-    /// there are no placeholders for it ([`App::sync_picture_fixed`] places the picture over them);
-    /// the width is spelled out rather than left empty because the popup reads the box back off
-    /// these rows, and an empty line would read as no picture at all.
+    /// The popup's rows for a picture in a pane `width` by `body` cells: fitted to the pane
+    /// ([`App::picture_cells`]) or, with `native`, one screen pixel per picture pixel
+    /// ([`App::native_cells`]). A `whole` view is the mermaid card's, taller than the pane and
+    /// scrolled. A box past the row-mark table is BLANK cells of the box's width: the popup reads
+    /// the box back off these rows, and an empty line would read as no picture.
     pub(crate) fn picture_popup_layout(
         &self,
         id: u32,
@@ -1183,7 +1174,7 @@ impl App {
                 }
                 // The press that closed the view was spent closing, and it is the first half of the
                 // interrupt pair: what the reader reaches Esc for under a detail view is the turn
-                // running behind it, so the next press is the stop and not another arming (R710).
+                // running behind it, so the next press is the stop and not another arming.
                 // Ctrl+C belongs to the quit pair, and a card keeps its keys.
                 if matches!(k, Key::Esc) && !deciding && self.an_esc_would_stop_a_turn() {
                     self.editor.arm_interrupt(self.now_ms);

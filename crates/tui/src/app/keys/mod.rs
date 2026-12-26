@@ -597,7 +597,7 @@ impl App {
             }
             // The second Ctrl+C asks instead of leaving: an operator who wanted the daemon
             // stopped would need a second terminal. The card opens over a decision card too
-            // (R654) — its leave/stop choice is the only way to take the daemon down here.
+            // — its leave/stop choice is the only way to take the daemon down here.
             Reaction::Quit => {
                 if !self.open.is_empty() {
                     self.say(
@@ -639,7 +639,7 @@ impl App {
     /// `Action::AnswerQuestion`. The words in the card's own box ride a rung that uses them (refusal
     /// reason, always-allow glob); a rung with no use for them answers nothing, never dropping the
     /// words. A question's row is a choice, so words in its box hold the Enter: they are a reply, and
-    /// the box's own Enter is what sends it. The composer's line is never read here (R688).
+    /// the box's own Enter is what sends it. The composer's line is never read here.
     pub(crate) fn answer_marked(&mut self) -> Option<Action> {
         if !self.card_focus {
             return None;
@@ -697,8 +697,8 @@ impl App {
     /// Enter in the card's reply box: a question is answered with the box's words - a choice by its
     /// own text, a choice and `--` a note, `abstain`, or the person's own reply - and a permission's
     /// marked row is answered with them as its reason or its rule. An empty box sends nothing; words a
-    /// rung cannot use stay in the box, said. This and only this turns typed words into an answer
-    /// (R688): the composer's Enter is a prompt whatever card is up.
+    /// rung cannot use stay in the box, said. This and only this turns typed words into an answer:
+    /// the composer's Enter is a prompt whatever card is up.
     pub(crate) fn answer_from_field(
         &mut self,
         d: &letibot_sessionlog::view::OpenDecision,

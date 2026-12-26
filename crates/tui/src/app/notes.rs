@@ -258,14 +258,10 @@ impl App {
         self.counters().exceeds(self.acked)
     }
 
-    /// The first disclosure counter that moved past what was acknowledged, by name: what the edge's
-    /// triangle says, so it is not a mark with no explanation. The count is `/status`'s, so the
-    /// edge does not change on every tick.
-    ///
-    /// For the two fault counters the word is the CODE behind the number, not just the class of it:
-    /// `⚠ failed · /status` named a register and left the operator to hunt the list for the fault,
-    /// which is the finding the 12-24 sweep filed. The note list is the record and the counter is
-    /// only its number, so the edge names the newest fault the list still holds.
+    /// The first disclosure counter that moved past what was acknowledged, by name, so the edge's
+    /// triangle is explained. The count is `/status`'s, so the edge does not change every tick. For
+    /// the two fault counters the word is the CODE of the newest fault the note list holds, not its
+    /// class.
     pub(crate) fn alarm_word(&self) -> Option<String> {
         let (now, seen) = (self.counters(), self.acked);
         let (name, _, _) = [

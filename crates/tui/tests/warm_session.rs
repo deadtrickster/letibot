@@ -493,16 +493,9 @@ impl SessionSource for DoorStore {
     }
 }
 
-/// A CHILD session the daemon closed for its own reasons. Nothing reaches a head when a session is
-/// closed (`Registry::close_session` removes the hub, rings the bell and sends no `Sessions`
-/// frame), so the head goes on holding a row for a session that is gone. At base Enter read the
-/// daemon's list, found the child "live", and sent a `Switch`, which the daemon refuses by name
-/// for an id it cannot resolve (`REJECT_UNKNOWN_SESSION`, `crates/sessionlog/src/server.rs:1841`):
-/// the operator was left in the parent with `no such session`. 6c83ed77f put the STORE door behind
-/// the row, which answered by REOPENING the session - a state change caused by a person merely
-/// looking at a row. R558 takes the reopen off Enter: the key asks the view door, the refusal lands
-/// on the child's PAGE, and the session stays closed until the pane's own `O` asks for it - which
-/// still works, because the capability was moved behind a key that says so, not deleted.
+/// A CHILD session the daemon closed for its own reasons. No `Sessions` frame reaches the head, so
+/// it still holds the row. Enter asks the view door, the refusal lands on the child's PAGE, and
+/// the session stays closed until the pane's own `O` reopens it.
 #[test]
 fn enter_on_a_child_the_daemon_closed_lands_on_its_page_and_the_pane_reopens_it() {
     const CHILD: &str = "s-child";
@@ -659,24 +652,9 @@ fn enter_on_a_child_still_open_lands_without_saying_this_daemon_opened_it() {
     link.detach();
 }
 
-/// The child's Enter, in the shape the change is actually about: a child this daemon never held.
-/// The two above are the other two. `enter_on_a_child_the_daemon_closed_reopens_it...` makes a hub
-/// and closes it, so the head's list still says `live: true` and the row is the daemon's memory of a
-/// session it did hold; `enter_on_a_child_still_open_lands...` has a hub the whole time. Here NO hub
-/// for the id is made in this process at all, so the daemon's list (the rows the `Hello` handed this
-/// head, `ServerFrame::Hello { sessions: registry.list() }`, `crates/sessionlog/src/server.rs:464`)
-/// carries the child as `live: false`. That is `SessionBrief::live` (`crates/sessionlog/src/registry.rs:310`),
-/// and `unheld` sets it false for a stored row with no hub (`crates/sessionlog/src/registry.rs:437`);
-/// the fixture's own type, `StoredBrief` (`crates/sessionlog/src/registry.rs:556`), has no `live`
-/// field to set. Whether a row is live is the registry's answer and never the store's, so "not live"
-/// is made here by NOT calling `create_under`, and asserted off `registry.list()`.
-///
-/// What this pins since R558: the key asks the view door, the refusal lands on the child's page,
-/// and NOTHING opens - the store's rows stay in the store until the pane's `O` asks for them. The
-/// base SAID `resuming X from the store…` on the way and REOPENED the session without being asked;
-/// the view door says nothing on the way (it is the ordinary switch) and opens nothing on arrival.
-/// The reopen survives as `O`, and only as `O`: the last stretch of this test is the store's child
-/// coming back and its rows being drawn, one deliberate key after the look.
+/// A child this daemon never held: no hub is made, so the daemon's list carries it as
+/// `live: false` (the registry's answer, never the store's). Enter asks the view door, the
+/// refusal lands on the child's page, and NOTHING opens until the pane's `O` asks for it.
 #[test]
 fn enter_on_a_child_the_list_says_is_not_live_lands_on_its_page_and_the_reopen_opens_the_store() {
     const CHILD: &str = "s-child";

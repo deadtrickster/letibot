@@ -643,7 +643,7 @@ impl App {
             return self.mode_action(name);
         }
         // `/login chat CODE` links a LibreChat account to the head API: the daemon does the
-        // linking, but the operator confirms it first, and the card is this head's (R673).
+        // linking, but the operator confirms it first, and the card is this head's.
         if let Some(args) = verb_arg(cmd, "login") {
             let words: Vec<&str> = args.split_whitespace().collect();
             if words.first().copied() == Some("chat")
@@ -1702,19 +1702,16 @@ pub(crate) fn verb_hint(key: &str) -> String {
     crate::i18n::t(key).to_string()
 }
 
-/// Which of a daemon row's `choices` its `value` names - the reading both the picker's cursor and the card's `← now` use.
-/// A row's `value` is a name plus whatever qualifies it:
+/// Which of a daemon row's `choices` its `value` names - read by the picker's cursor and the card's
+/// `← now`. A `value` is a name plus a qualifier:
 ///
 /// ```text
 /// value   "writes allowed"                     choice  "writes allowed"
 /// value   "allow-all (this box, consented)"     choice  "allow-all"
-/// value   "local (qwen-3.8-27b)"               choice  "local"
 /// value   "deepseek/deepseek-flash --key …"    choice  "deepseek/deepseek-flash"
 /// ```
-/// The value itself; failing that, the longest choice the value begins with at a whitespace boundary. Not the first word:
-/// a name can contain a space (`writes allowed`), and `Mode::parse` folds `_` and spaces to `-`, so a fixture can agree with
-/// itself while the wire differs. A boundary, so `automode-edits` is not read as `automode`. There is no separator list:
-/// an unrecognised qualifier shows as *no choice named* and no `← now`, never a mark on the wrong row.
+/// The value itself, else the longest choice it begins with at a whitespace boundary (names contain
+/// spaces; `automode-edits` is not `automode`). An unrecognised qualifier marks no row.
 pub(crate) fn named_choice<'a>(value: &str, choices: &'a [String]) -> Option<&'a str> {
     choices
         .iter()

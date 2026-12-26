@@ -605,7 +605,7 @@ fn a_wide_panes_viewer_fills_it_instead_of_the_thumbnails_box() {
         (cols, rows),
         "the rows draw {drawn_cols}×{drawn} placeholders for a {cols}×{rows} placement"
     );
-    // And not the thumbnail's box, which is the box this viewer used to draw.
+    // And not the thumbnail's box.
     let (_, tcols, trows, _) = crate::ui::render::user_picture_box("viewer.wide", 1, a.cfg.width)
         .expect("the row's picture is registered");
     assert_ne!(
@@ -973,7 +973,7 @@ fn a_picture_no_row_draws_is_freed_when_the_viewer_closes() {
 
 // ---- the pane's keys, the leave card, and the one scaling key --------------------------------
 
-/// The operator's own path on a Mac (mac1 #4335/#4336), with a picture a `screen` call returned:
+/// The operator's own path on a Mac, with a picture a `screen` call returned:
 /// a click opens it, ONE esc leaves it, and ctrl-c twice asks whether to leave with nothing of the
 /// pane left armed. The card owns the arrows and Enter, and no pane comes back over the question.
 #[test]
@@ -1195,13 +1195,9 @@ fn keeps_shape_at(cols: usize, rows: usize, w: u32, h: u32, cell: (u32, u32)) ->
     (c * cw * h - r * ch * w).abs() <= (cw * h).max(ch * w)
 }
 
-/// The reader's Retina case, at his own numbers: 1287×909 in a Ghostty pane whose cell the terminal
-/// said is 16×34 device pixels. The fit is the PANE's box at the picture's shape - 136 columns and
-/// 46 rows - and that is taller than the row-mark table rano places pictures on, which is thirty
-/// marks of the two hundred and ninety-seven the protocol names. So there are no placeholders for
-/// it, and the bytes place it AT THE CURSOR at the cell the frame drew its blank box in, scaled to
-/// that box, with nothing about `U=1`. Before this the picture was cut to the table: 85×30 cells,
-/// about a third of the pane, and the same number whatever the pane's width was.
+/// A Retina case: 1287×909 in a pane whose cell is 16×34 device pixels. The fit is the PANE's box,
+/// 136×46, taller than rano's row-mark table, so the bytes place the picture AT THE CURSOR in the
+/// frame's blank box, scaled to it, without `U=1` - never cut to the table.
 #[test]
 fn a_picture_taller_than_the_row_table_is_placed_at_the_cursor() {
     let (w, h) = (140, 48);

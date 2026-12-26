@@ -621,7 +621,7 @@ impl App {
     /// call's own row performs once it lands, because a click that answers nothing reads as a head
     /// that stopped listening. A call that has not returned has no body, so the running case says
     /// so - except a running `digest`, whose part readers are children of this session: the click
-    /// opens the one reading now (R450), the door the hand over its card already promises.
+    /// opens the one reading now, the door the hand over its card already promises.
     pub(crate) fn open_call(&mut self, call_id: &str) -> Option<Action> {
         // The call, copied out - the frame's record names it by id, and everything below
         // writes to the head.
@@ -654,7 +654,7 @@ impl App {
         match state {
             CallState::Proposed | CallState::Running => {
                 // A running digest is not a wall: its part readers are this session's children,
-                // and the click goes to the one reading now (R450). Between parts - the previous
+                // and the click goes to the one reading now. Between parts - the previous
                 // reader settled and the next has not started - the click says so, which is the
                 // same one line the hover's hand promises an act for.
                 if name == "digest"
@@ -685,7 +685,7 @@ impl App {
     /// Would a click on this live card ACT? The hover's own question, read from the same arms
     /// [`App::open_call`] has, so the hand cannot promise what the click will not deliver: a card
     /// with a change to look at, and a `digest` whose part reader is up, are doors; a call that is
-    /// merely running answers with a sentence, and R450's rule is that a sentence keeps no hand.
+    /// merely running answers with a sentence, and a sentence keeps no hand.
     pub(crate) fn live_call_acts(&self, call_id: &str) -> bool {
         let Some(c) = self
             .turn

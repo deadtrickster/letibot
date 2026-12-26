@@ -59,7 +59,7 @@ fn a_click_on_each_pane_selects_the_row_drawn_under_it() {
     click_on(&mut a, "second child's prompt");
     assert_eq!(a.subagents_sel, 1, "the subagents pane took the click");
     // Enter on a child's row is the view door: `Switch`, which attaches to a hub the daemon holds
-    // and refuses one it does not - and opens nothing on the way (R558).
+    // and refuses one it does not - and opens nothing on the way.
     assert_eq!(a.key(Key::Enter), Some(Action::Switch("s-sub-2".into())));
 
     // Jobs.

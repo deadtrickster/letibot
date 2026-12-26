@@ -400,7 +400,7 @@ pub(crate) const QUEUED_STATE: &str = "queued";
 
 /// A child's state word from the moment `job_kill` reaches it until it ends - the daemon's own word
 /// (`harness::children::STOPPING_STATE`). Not `running`: nothing it does now is the work it was
-/// started for, and the pane says so instead of drawing it as progress (R519).
+/// started for, and the pane says so instead of drawing it as progress.
 pub(crate) const STOPPING_STATE: &str = "stopping";
 
 /// A child as a person reads it: `slug · …tail`, or the short id alone when nobody named it.

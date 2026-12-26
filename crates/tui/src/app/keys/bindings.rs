@@ -107,14 +107,13 @@ pub(crate) enum Act {
     Alt,
     /// Read a subagent's output without leaving.
     Peek,
-    /// The subagents pane's `M`: go into that child and put the model card in front of it (R482).
+    /// The subagents pane's `M`: go into that child and put the model card in front of it.
     /// The card is aimed at the session the head is seated in, so this is the switch and then the
     /// card - not a card drawn from over here, which would list the parent's models. Capital
-    /// because `m` is the rooms view's DM key and one letter means one act everywhere (R289).
+    /// because `m` is the rooms view's DM key and one letter means one act everywhere.
     Model,
-    /// The subagents pane's `O`: open a CLOSED child's session from the store - the REOPEN that
-    /// Enter performed unasked until R558 took it off the view door and onto this key. Enter looks
-    /// and never opens; this asks, in words, for the opening.
+    /// The subagents pane's `O`: open a CLOSED child's session from the store. Enter looks and
+    /// never opens; this asks for the opening.
     Resume,
     /// Read the open output again.
     Reread,

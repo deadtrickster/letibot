@@ -213,10 +213,7 @@ impl App {
     }
 
     /// Every session's parent, as a position on this list, built in ONE pass: a chain walk that
-    /// looks each parent up by scanning the list is quadratic, and `placements` walks every chain.
-    /// Measured with 500 sessions ten deep: 1.3 ms by the scan and 1.1 ms by the index, so this is
-    /// not what makes a big list slow - the drawing is, see `tests::sessions_list` - but the shape
-    /// is the one that stays linear when a daemon has thousands.
+    /// scans the list per parent is quadratic, and `placements` walks every chain.
     pub(crate) fn parent_index(&self) -> Vec<Option<usize>> {
         let at: std::collections::HashMap<&str, usize> = self
             .sessions
@@ -936,13 +933,9 @@ impl App {
     }
 
     /// `O` on a CHILD's row: the RESUME door. The store opens a closed child's session from its
-    /// rows, or answers with the hub it already holds - and this is the only child-row key that may
-    /// do that, because opening a session is a state change and a person merely reading a row must
-    /// not cause one. Enter, the click and the settled page all ask [`App::view_child`] instead.
-    /// The list cannot answer for this one either way: a daemon closing a session sends no
-    /// `Sessions` frame (`Sessions::close`, `crates/harnessd/src/sessions.rs:3649`), so a head holds
-    /// a row for a session that is gone, and a `Switch` naming an id the daemon cannot resolve is
-    /// refused by name (`REJECT_UNKNOWN_SESSION`, `crates/sessionlog/src/server.rs:1841`).
+    /// rows, or answers with the hub it holds. Only this key may: opening is a state change and
+    /// reading a row must not cause one, so Enter, the click and the settled page ask
+    /// [`App::view_child`] instead.
     pub(crate) fn enter_child(&mut self, id: String) -> Option<Action> {
         self.trip_to(id, Trip::Child)
     }
@@ -1055,17 +1048,10 @@ impl App {
         }
     }
 
-    /// Enter on a child the head cannot be seated in: the PAGE. A `queued` child sits on the
-    /// `[subagents]` cap, an `opening` one is inside its own open, a finished one has no session for
-    /// the daemon to seat a head in, and a view trip the daemon refused named a session that is
-    /// gone. All four left the person at the row they pressed with a sentence about a session that
-    /// is not there. The head holds what there is of such a child - the brief it was sent with, the
-    /// daemon's sentence about it, and a `done` child's answer - so it shows them, and says in
-    /// words that this is a page and not a conversation. It is not a trip: nothing is asked of the
-    /// daemon, which is why the state is not [`App::fetching`] (a `Rejected` about anything else
-    /// would end it). `closed` tells the two kinds apart: a child that has not started yet, and one
-    /// whose session ran and ended - the latter's full rows are in the store and the pane's `O`
-    /// opens them.
+    /// Enter on a child the head cannot be seated in (`queued`, `opening`, finished, or a refused
+    /// view trip): the PAGE - the brief, the daemon's sentence and a `done` child's answer, said to
+    /// be a page. Nothing is asked of the daemon, so it is not [`App::fetching`]. `closed` marks a
+    /// child whose session ran and ended; the pane's `O` opens its rows from the store.
     pub(crate) fn open_child_page(&mut self, id: &str, closed: bool) {
         let name = self
             .subagents
@@ -1184,7 +1170,7 @@ impl App {
     /// Whether the daemon's list says a hub STANDS for this child now - the weaker question
     /// [`App::child_has_a_session`] asks is whether it ever opened, and a stored row (`live: false`)
     /// names a session no view door can attach to: seating it needs the store door, which a look
-    /// must never ask for (R558). Enter, a click and `M` are all judged by this one.
+    /// must never ask for. Enter, a click and `M` are all judged by this one.
     pub(crate) fn child_holds_a_hub(&self, id: &str) -> bool {
         self.sessions.iter().any(|b| b.session_id == id && b.live)
             || self
@@ -1359,26 +1345,13 @@ pub struct Restarting {
     pub went_down: bool,
 }
 
-/// A head that has asked the daemon to stop, and is waiting to find out.
-///
-/// The operator chose *exit, and stop the daemon too* and got the exit without the stop, leaving `harnessd`
-/// idle. The old code discarded both results and returned:
-///
-/// ```text
-/// let _ = self.client.stop(app.seq, &who);
-/// let _ = self.client.detach();
-/// ```
-///
-/// A request is not an outcome: the head does not leave while the stop is unresolved, and keeps apart three
-/// observations, each a different answer for the operator:
+/// A head that has asked the daemon to stop, and is waiting to find out. A request is not an
+/// outcome, so the head does not leave while the stop is unresolved, and keeps apart:
 /// - `sent`: the write returned `Ok`, the most a writer can know.
 /// - `acked`: the daemon answered `Accepted { note: "stopping" }`, so the request was read.
 /// - `closed`: the daemon's socket file is gone.
-/// - `gone`: the process has exited and been collected, by `waitpid(WNOHANG)` for this head's own child and
-///   by `/proc` otherwise, a zombie counting as gone. The only observation that is *the daemon has gone*.
-///
-/// A bare `fs::metadata("/proc/{pid}")` test would report a stopped daemon as running, since a zombie keeps its
-/// directory until its parent waits. See [`crate::driver::Parentage`].
+/// - `gone`: the process has exited and been collected (`waitpid(WNOHANG)` for this head's own
+///   child, `/proc` otherwise, a zombie counting as gone). The only proof *the daemon has gone*.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stopping {
     /// The identity that asked, as the daemon will have announced it.

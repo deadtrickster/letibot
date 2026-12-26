@@ -170,7 +170,7 @@ fn without_the_edge(frame: &[String]) -> String {
 }
 
 /// The keys into the front card's reply box, the way a person reaches it: `↑` when the composer has
-/// the keys, then `tab` from the card's marked row. Whatever is marked stays marked (R688).
+/// the keys, then `tab` from the card's marked row. Whatever is marked stays marked.
 fn into_the_box(a: &mut App) {
     if !a.card_focus {
         a.key(Key::Up);

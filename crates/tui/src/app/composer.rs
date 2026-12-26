@@ -138,20 +138,12 @@ impl App {
         if self.pick_card_up() && self.pick == Some(Pick::Mode) {
             return self.pick_mode(text.trim());
         }
-        // An open decision reads nothing here: the composer's line is a prompt, a verb or a command
-        // whatever card is up (R688). A card is answered from its own rows and its own reply box
-        // (`App::answer_marked`, `App::answer_from_field`), never from a line typed under it - a
-        // prompt typed while another seat's question was the front card used to go out as that
-        // question's free answer, and the session never got it.
-        // A line typed while a fill is still running. Only an IMPORT holds it: an import is one
-        // worker job and the daemon has no conversation of its own to put the words into yet, so a
-        // head that showed the line as sent would be showing something it has not given the model.
-        //
-        // Every other fill is a carry of a conversation this daemon already holds - R442's
-        // `re-seating:` carry, a compaction's or a prune's fork - and the line goes out at once. It
-        // belongs on top of the conversation being carried, which is the one prompt the cold prefill
-        // will read; held here it waited for a turn of its own after the carry, which cost a second
-        // prefill and left the row drawn `queued` through a re-seat that can run for minutes.
+        // The composer's line is a prompt, a verb or a command whatever card is up. A card is
+        // answered only from its own rows and reply box (`App::answer_marked`,
+        // `App::answer_from_field`), never from a line typed under it.
+        // Only an import holds a line typed during a fill: the daemon has no conversation to put
+        // it in yet. Any other fill carries a conversation it holds, so the line goes out at once
+        // and rides the carry's one prefill.
         if let Some((what, ..)) = &self.filling
             && what.contains("import")
         {

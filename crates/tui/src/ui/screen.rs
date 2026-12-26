@@ -256,7 +256,7 @@ impl App {
                 (None, None, _) if self.todo_draft.is_some() => {
                     (self.todo_card_lines(w), Vec::new())
                 }
-                // The head's leave card opens over a decision too (R654), and `key_quit_card`
+                // The head's leave card opens over a decision too, and `key_quit_card`
                 // is dispatched ahead of `key_decision`: the slot draws it in front the same
                 // way. The decision stays in `open` and comes back when the card closes.
                 (None, None, _) if self.quit_card => {
@@ -363,13 +363,10 @@ impl App {
         } else {
             (None, None)
         };
-        // The rows the chrome may have: the terminal's, less the header's, less the one row the body
-        // always keeps. The ladder and the backstop budget the same frame, and the ladder is told one
-        // row more than the backstop allows because its stop is strict - it breaks when what it has
-        // laid out is SHORTER than the height it is given, leaving that row for the transcript, which
-        // is exactly the row the body keeps. Tell the ladder the terminal's own `h` and it is one row
-        // out everywhere a header is drawn; tell it the backstop's number and it gives up the answer
-        // field to find a row that the body was never going to take.
+        // The rows the chrome may have: the terminal's, less the header's, less the one row the
+        // body always keeps. The ladder is told one row more than the backstop allows because its
+        // stop is strict: it breaks when its layout is SHORTER than the height given, leaving
+        // exactly that row to the body.
         let rows_below_header = h - usize::from(header.is_some());
         let chrome_rows = rows_below_header.saturating_sub(1).max(1);
 
@@ -731,7 +728,7 @@ impl App {
                 stops: Vec::new(),
             });
         }
-        // The `waiting on: …` words as a door onto the monitors view (mac1 #4423), on that same
+        // The `waiting on: …` words as a door onto the monitors view, on that same
         // row and for the same reason the shortcuts above are: the cells are read off the drawn
         // row, so a row the frame cut has no target and a click on words nobody can see lands
         // nowhere. Searched for as the whole drawn text, so it survives a locale - the word
@@ -866,7 +863,7 @@ impl App {
             caret_col.min(w.saturating_sub(1)) + gutter,
         ));
         // While the card's reply box has the keys the caret is the box's own: where the next
-        // character typed lands, measured from the frame the box was drawn on (R688).
+        // character typed lands, measured from the frame the box was drawn on.
         if self.card_focus
             && self.card_in_field
             && drained == 0
@@ -1020,7 +1017,7 @@ impl App {
         let top = BoxTop {
             // A live child is one or the other: running, or parked on the `[subagents]` cap. A
             // STOPPING child is neither: `job_kill` reached it, so it is winding down and does not
-            // count as work this session has running (R519).
+            // count as work this session has running.
             subagents_running: self
                 .subagents
                 .iter()
@@ -1053,13 +1050,9 @@ impl App {
     }
 
     /// What the composer's top edge names, and in which register. While the rooms view has the
-    /// keyboard, WHERE A LINE GOES (US-54): `/rooms` landed a repo session in the host room with the
-    /// composer drawn exactly as it is for a prompt, and the next Enter was a post to the fleet -
-    /// loud once the line has words, since that is the Enter that posts. The chat layer that owns the
-    /// rooms view's input takes the line through its own command door and posts it to the channel
-    /// all the same, so it changes nothing here. While a decision card is up, that the box under the
-    /// card is the prompt (US-119): the card has its own framed reply box, and two framed inputs
-    /// stacked read as two places to type. Otherwise nothing.
+    /// keyboard, WHERE A LINE GOES - loud once the line has words, since that Enter posts to a
+    /// room. While a decision card is up, that the box under the card is the prompt, not the card's
+    /// reply box. Otherwise nothing.
     pub(crate) fn composer_edge_legend(&self) -> Option<(String, Role)> {
         if self.focused_surface() == Some(Surface::Rooms)
             && let Some(to) = self.rooms.posting_to()

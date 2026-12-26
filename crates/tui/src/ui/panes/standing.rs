@@ -123,7 +123,7 @@ impl App {
         }
         // The legend only when it has something to say: the form column exists because the
         // budget's effect was invisible, and one line on what `indexed` means turns the word
-        // into a fact a reader can act on with Enter. Since R542 there are two ways to be indexed
+        // into a fact a reader can act on with Enter. There are two ways to be indexed
         // - the prompt's index listed this note, or its budget was spent and the note is counted
         // - and the prompt carries neither one's text.
         if indexed > 0 {

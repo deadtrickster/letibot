@@ -1,7 +1,5 @@
 //! The operator's own `!` run while it is in flight: the head stays the operator's, the line's
-//! row says `running` with a clock, and ctrl-o moves the run to the background. Measured
-//! 2026-12-03: `! sudo <a two-minute test>` held the head for the whole two minutes - no key,
-//! no scroll, no ctrl-o - while its row said `queued`.
+//! row says `running` with a clock, and ctrl-o moves the run to the background.
 
 use super::*;
 
@@ -72,8 +70,8 @@ fn keys_and_scrolling_stay_the_operators_while_a_bang_run_is_in_flight() {
     forty_rows(&mut a);
     a.screen(100, 30);
     a.apply(started(100, "j7", "sudo ~/bench/ramtest.sh"));
-    // What the daemon says of a run it may not look at - and, from a daemon older than this
-    // head, the card it used to raise for it.
+    // What the daemon says of a run it may not look at - and, from an older daemon, the card it
+    // raises for it.
     a.apply(unreadable(101, "sudo ~/bench/ramtest.sh"));
     a.apply(ServerFrame::Event(env(
         102,
@@ -458,8 +456,7 @@ fn interrupted_rows(a: &mut App, seq: u64, id: &str, line: &str, job: &str) {
 
 /// Esc on a running row sends the interrupt frame, named by the job, and the row says
 /// `interrupting…` on that same frame; a second Esc while it is pending sends nothing, so it cannot
-/// become the next turn's interrupt; the run's rows settle it as interrupted. Measured 2026-12-03:
-/// the same key said *nothing is running* and the command ran on.
+/// become the next turn's interrupt; the run's rows settle it as interrupted.
 #[test]
 fn esc_on_a_running_row_sends_the_interrupt_and_the_row_settles_interrupted() {
     let mut a = typed_bang("!sleep 30");

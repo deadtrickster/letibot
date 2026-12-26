@@ -1,9 +1,6 @@
 //! A fold is the SESSION's and not the head's: `compacting`, its clock and its why, and a
-//! compaction announced but not yet running. A child's `compacting` warning set them, and only
-//! the child's own `compacted`/`reseated`/failure - or a daemon replacement - cleared them, so a
-//! `Hello` that moved the head to another session carried a fold into a view that was not folding
-//! (mac1 #4458: one arangodb child compacting, and `Compacting` drawn in every view, the main
-//! session included).
+//! compaction announced but not yet running. A `Hello` that moves the head to another session
+//! must not carry a child's fold into a view that is not folding.
 //!
 //! A session this head has not been watching answers from its OWN record, because a head hears
 //! only the session it is seated in: a fold announced in the snapshot is drawn, and a fold

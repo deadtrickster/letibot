@@ -205,14 +205,10 @@ pub(crate) fn reading_is_empty(detail: &str) -> bool {
     rest.trim().is_empty() && intents.split_whitespace().all(|i| i == "unknown")
 }
 
-/// A rung's label in the language this head draws in.
-///
-/// In English the daemon's own label is drawn unchanged: those words ARE the English source, and a
-/// daemon that words a rung differently must not be relabelled by a head that thinks it knows
-/// better. A translated language has to choose, and this is the choice: the rung's id is the
-/// daemon's stable name, so the words come from the catalog - except where two rungs share an id,
-/// and except for the two that carry a VALUE (the rule an always-allow writes, the program a
-/// session grant covers), whose value is the daemon's data and is taken out of its sentence.
+/// A rung's label in the language this head draws in. In English the daemon's label is drawn
+/// unchanged. A translation takes the words from the catalog by the rung's stable id, except where
+/// two rungs share an id and for the two that carry a VALUE (an always-allow's rule, a grant's
+/// program), whose value is the daemon's data and is taken out of its sentence.
 fn option_label(o: &letibot_sessionlog::event::DecisionOption) -> String {
     use letibot_sessionlog::event::OptionKind as K;
     if crate::i18n::active() == crate::i18n::Lang::En {
@@ -702,7 +698,7 @@ impl App {
         let p = self.cfg.palette();
         let question = d.kind == "question";
         // A board question another seat asked is headed by whose it is, above the question: a
-        // reader must not take a relayed ask for their own session's (R688). The seat is printed
+        // reader must not take a relayed ask for their own session's. The seat is printed
         // as the room's roster prints it - its handle at its box - and never as the raw seat id.
         if let Some(seat) = board_asker(d) {
             // A sibling SESSION of this daemon asks by id (`seat-ask:s-…`): the header names it as
@@ -779,7 +775,7 @@ impl App {
                 choices.push(l);
             }
         }
-        // The card's own reply box: the one place its words come from (R688). Under the rows, where
+        // The card's own reply box: the one place its words come from. Under the rows, where
         // `↓` off the last one lands, and above the hints that explain it.
         for l in self.field_rows(d, w).0 {
             choices.push(rano::agent::text::one(l, rano::style::Role::Plain));

@@ -216,7 +216,7 @@ impl App {
                 return ControlFlow::Break(None);
             }
             // The wait words open the monitors view - the same door the box-top count and
-            // `/monitors` take, which also asks for the table on the way in (mac1 #4423).
+            // `/monitors` take, which also asks for the table on the way in.
             (Target::WaitingMonitor, _) => {
                 return ControlFlow::Break(self.toggle_surface(Surface::Monitors));
             }
@@ -249,7 +249,7 @@ impl App {
             }
             // A call the turn is still drawing opens what its own row will - the diff popup for a
             // card with a change behind it, a sentence for one without, and a running digest's
-            // part reader for its card (R450). The record is keyed by the CALL, so a card whose
+            // part reader for its card. The record is keyed by the CALL, so a card whose
             // words changed since the frame still answers about the call.
             (Target::LiveCall, Some(k)) => {
                 let call = self.call_rows.get(k).map(|(_, id)| id.clone());
@@ -258,7 +258,7 @@ impl App {
             // A finished child's line goes to the child: the popup only restated the notice the
             // model already had, and its conclusions are in its own conversation. It takes the same
             // VIEW door as Enter on the child's row - one decision, so a click can never reopen
-            // (R558) what a key press only opens: a closed session lands on the child's page for
+            // what a key press only opens: a closed session lands on the child's page for
             // both. `esc` still gives the parent back as the list does.
             (Target::TaskAgent, Some(k)) => {
                 let Some(session) = self.task_switches.get(k).cloned() else {
@@ -266,7 +266,7 @@ impl App {
                 };
                 return ControlFlow::Break(self.open_child(session));
             }
-            // A red target's warning opens whole in a popup, like a job's notice. R737's recovery
+            // A red target's warning opens whole in a popup, like a job's notice. The recovery
             // offer is the exception: the click is the one tap, `/retry`, and nothing to read.
             (Target::NoteCard, Some(i)) => {
                 if self.note_cards.get(i).and_then(|c| c.code.as_deref()) == Some("provider_back") {
@@ -440,7 +440,7 @@ impl App {
             },
             // A click on a row marks it and gives the card the keys - Enter answers it from here; a
             // click on the card's reply box gives the keys to the box. Both are the explicit move
-            // `key_decision` makes with ↑ and tab (R688).
+            // `key_decision` makes with ↑ and tab.
             (Target::Decision, Some(CARD_FIELD)) => {
                 self.card_focus = true;
                 self.card_in_field = true;

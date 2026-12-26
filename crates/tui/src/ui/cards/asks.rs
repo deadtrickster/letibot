@@ -271,13 +271,9 @@ fn is_assignment(word: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')
 }
 
-/// The masked card's words for the fabric's token. The same card a provider's key is typed into -
-/// the composer draws the dots and one line of this sits above it - because a token is exactly the
-/// kind of thing the masked field exists for, and rano's `KeyAsk` card is a provider's: it says
-/// "needs a key this box does not hold", which is not what a seat has not got.
-///
-/// `rest` is what the operator typed between `login` and the flag, echoed so they can see the seat
-/// and address the token will be sent with.
+/// The masked card's words for the fabric's token - the same masked field a provider's key uses,
+/// with this head's words, since rano's `KeyAsk` says "needs a key this box does not hold". `rest`
+/// echoes what was typed between `login` and the flag: the seat and address the token goes to.
 fn flowy_key_lines(rest: &str, w: usize) -> Vec<rano::render::Line> {
     use rano::agent::text::{one, wrapped};
     use rano::style::Role;

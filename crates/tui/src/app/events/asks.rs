@@ -9,7 +9,7 @@ impl App {
     /// A question the operator was answering as the daemon stopped holding it. The words typed in the card's
     /// reply box were an answer, not a prompt, and the card they belonged to is gone: they are dropped, said and not
     /// silent. A permission's words go with it too - the box is the card's, whoever typed into it - and nothing in
-    /// the composer is ever touched (R688).
+    /// the composer is ever touched.
     pub(crate) fn drop_a_gone_questions_draft(
         &mut self,
         was_asking: Option<OpenDecision>,

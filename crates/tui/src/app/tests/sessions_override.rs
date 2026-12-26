@@ -151,9 +151,8 @@ fn a_projects_sessions_layer_renames_a_branch_and_hides_its_rows() {
 /// manifest is what a reviewer reads, and a view that reaches past it is not drawn. It is not
 /// quietly replaced by a second drawing either: the refusal is the whole answer.
 ///
-/// And the pane says WHICH refusal: `sdk::UNANSWERED` used to be drawn here, which reads as *no layer
-/// answered, which is a defect* - false, and the reason the reader of this pane's bug report believed
-/// the daemon listed nothing.
+/// And the pane says WHICH refusal, not `sdk::UNANSWERED`, which reads as *no layer answered* and
+/// suggests the daemon listed nothing.
 #[test]
 fn a_layer_that_uses_an_undeclared_act_is_refused_and_said() {
     let project = the_project_with_the_override();

@@ -1,15 +1,8 @@
 //! The reflow gate: every surface the head draws, at every window the operator can hand it, and
-//! the checks a frame must pass at each of them.
+//! the checks a frame must pass at each: no line past the edge, no wide character cut by a wrap, no
+//! answer field below the fold, no status line pushing the composer off.
 //!
-//! This is the TUI's twin of the LibreChat reflow gate: the web client renders every surface at a
-//! row of viewports in light and dark, runs automated overlap/overflow/clip checks over the
-//! result, and leaves contact sheets a person looks at. A terminal has the same failure modes —
-//! a line that runs past the edge, a wide character cut in half by a wrap, a card whose answer
-//! field is below the fold, a status line that pushes the composer off the bottom — and until
-//! this file had none of it.
-//!
-//! A new surface adds a row to [`cases`]. The gate is one test over that table, so a surface that
-//! is not in the table is a surface nobody checks at eighty columns.
+//! A new surface adds a row to [`cases`]; a surface not in the table is checked by nobody.
 
 use super::*;
 use letibot_transcript::ToolEditExcerpt;

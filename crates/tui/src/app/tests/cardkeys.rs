@@ -193,7 +193,7 @@ fn a_digit_on_a_permission_marks_its_numbered_row_and_enter_answers() {
 /// A line typed before a permission card is the operator's: the card leaves it where it is and
 /// answers nothing until `tab` gives it the keys, and then it answers with no note - the line is
 /// not the card's to spend. The reason a deny carries is typed in the card's own box, and a line
-/// typed at a card that HAS the keys is a prompt on its way (R688).
+/// typed at a card that HAS the keys is a prompt on its way.
 #[test]
 fn a_permission_leaves_an_earlier_line_alone_and_takes_its_reason_from_the_box() {
     let mut b = app();
@@ -343,7 +343,7 @@ fn the_prompt_card_put_away_has_a_resident_line_and_alt_a_brings_it_back() {
 
 // ─────────────── the quit card and what it can be answered by ───────────────
 
-/// R654: ctrl-c twice over a permission card opens the head's own leave card — the one that
+/// Ctrl-c twice over a permission card opens the head's own leave card — the one that
 /// offers `leave this head` or `leave and stop the daemon` — and the permission keeps waiting at
 /// the daemon. Esc on the card goes back to it; a decision arriving over an open card closes it.
 #[test]
@@ -394,7 +394,7 @@ fn the_quit_card_stands_over_a_decision_and_a_new_one_closes_it() {
     assert!(!b.quit);
 }
 
-/// R654: ctrl-c twice over a board row's question card opens the head's own card; Enter on its
+/// Ctrl-c twice over a board row's question card opens the head's own card; Enter on its
 /// marked row leaves the head, and the decision stays open at the daemon.
 #[test]
 fn ctrl_c_twice_opens_the_quit_card_over_a_waiting_rows_question_card() {
@@ -683,9 +683,8 @@ fn esc_puts_a_card_away_and_the_explicit_key_refuses() {
         })
     );
 
-    // The password card: esc refuses it, on ctrl-c's frame, and the card is gone with the
-    // refusal. It used to put the card away with nothing sent, which left the ask open at the
-    // daemon and the composer masked under it.
+    // The password card: esc refuses it, on ctrl-c's frame, and the card is gone with the refusal -
+    // never put away with nothing sent, which leaves the ask open and the composer masked.
     let mut b = app();
     ask(
         &mut b,
@@ -982,7 +981,7 @@ fn a_resync_puts_the_todo_card_away_with_its_draft() {
 
 /// A model's question dropped by a resync while its reply is being typed in the box: the words were
 /// an answer, not a prompt, so they go with the card. A line typed in the composer under a
-/// permission is the operator's own and stays (R688).
+/// permission is the operator's own and stays.
 #[test]
 fn a_question_a_resync_drops_takes_its_draft_with_it() {
     let hub = Hub::new("s");
@@ -1342,7 +1341,7 @@ fn an_answered_card_closes_at_once_and_a_refusal_reopens_it() {
     assert!(a.open.is_empty(), "settled elsewhere: not reopened");
 }
 
-/// A refusal that says the card EXPIRED (R408) is the daemon's *gone* in more words - when it
+/// A refusal that says the card EXPIRED is the daemon's *gone* in more words - when it
 /// expired and what the model was told follow the constant. The card does not come back, and the
 /// in-flight answer is spent.
 #[test]
@@ -1371,7 +1370,7 @@ fn an_expired_refusal_puts_nothing_back() {
 
 /// Typing `16` as the free answer to "how many workers?" once marked row 1 and left `6` in the
 /// field, so the answer sent was not the one typed. A question's rows carry no number, and a digit
-/// typed anywhere is text: in the composer it is a prompt's, in the card's box the reply's (R688).
+/// typed anywhere is text: in the composer it is a prompt's, in the card's box the reply's.
 #[test]
 fn a_question_cards_digit_is_typed_not_marked() {
     let mut a = app();
@@ -1507,7 +1506,7 @@ fn a_notification_names_what_needs_the_person_including_a_stale_prompt() {
 /// A question the daemon settles while the operator types a reply in its box - a deadline lapsed,
 /// or another head answered it - takes the words in the box, which were an answer to a question
 /// that is gone. The same defect the snapshot door had, at the live door. A line typed in the
-/// composer under a permission is the operator's own and stays (R688).
+/// composer under a permission is the operator's own and stays.
 #[test]
 fn a_question_settled_live_takes_the_reply_in_its_box_with_it() {
     let mut a = app();
@@ -1876,7 +1875,7 @@ fn a_todo_rows_question_card_carries_the_same_reply_box() {
     );
 }
 
-/// R654: with no decision card up, Ctrl-C twice opens the head's OWN card — the one that offers
+/// With no decision card up, Ctrl-C twice opens the head's OWN card — the one that offers
 /// leaving this head or leaving and stopping the daemon — in every state the operator can be in:
 /// idle, a turn running, after a compaction started, and detached from the daemon. The card's
 /// stop/restart choice answers `Action::StopDaemon`.

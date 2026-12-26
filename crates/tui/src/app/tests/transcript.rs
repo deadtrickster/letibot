@@ -4066,23 +4066,9 @@ fn a_grown_entry_keeps_the_mark_its_original_text_carried() {
     );
 }
 
-/// ONE marker for the work, not one per kind of work.
-///
-/// Sampled from the live head:
-///
-/// ```text
-/// ...a call finished, its result row landed, and the next round is THINKING...
-///
-/// [1 tool call] · ctrl-t opens it          <- the walk's marker for the hidden run
-///
-///   [1 thinking line] · ctrl-t opens it    <- the PANE's marker, a second one
-///     Responding · 3m10s
-/// ```
-///
-/// Tools and thinking must print separately, and thinking alone must advance the counter. Two markers, because the walk draws one for a
-/// hidden RUN and the live pane one for the work IN FLIGHT, and `live_tail_covered` answers false in exactly the case it exists for
-/// (`!rung.hides_the_working() && …`). A marker was also glued twice to one line: the end-of-walk join (`App::live_join`) is recorded and
-/// restored, but the in-walk join at a run's first row appends to `hist_lines[at]` with no record. This renders the same state twice.
+/// ONE marker for the work, not one per kind of work: the walk draws one for a hidden RUN and the
+/// live pane one for the work IN FLIGHT, and they must not both show after a call's result row
+/// lands and the next round is thinking. Tools and thinking still count separately.
 #[test]
 fn a_marker_is_glued_to_a_line_once_however_many_frames_draw_it() {
     let mut a = app();
@@ -4625,19 +4611,9 @@ fn the_yellow_does_not_stay_on_a_run_the_work_has_left() {
     );
 }
 
-/// THE REPLY MUST NOT BE DRAWN ABOVE THE QUEUED MESSAGE IT ANSWERS.
-///
-/// A reply must not stream above a queued message and then see the message dequeued above it: a UI desync.
-///
-/// The ordering the head must draw, whatever tick it is on:
-///
-/// ```text
-/// the operator's words          <- queued, bound to the row the daemon announced
-/// the model's reply             <- streaming, or committed
-/// ```
-///
-/// The window is between the daemon taking the prompt and the row's body arriving: `TranscriptAppended` carries no text, so the head
-/// draws the row from its own echo (`App::bound_prompts`) and must NOT also draw the echo at the tail.
+/// The reply is never drawn above the queued message it answers. Between the daemon taking the
+/// prompt and the row's body arriving, `TranscriptAppended` carries no text, so the head draws the
+/// row from its own echo (`App::bound_prompts`) and must NOT also draw the echo at the tail.
 #[test]
 fn the_reply_is_never_drawn_above_the_queued_message_it_answers() {
     let mut a = app();
@@ -6023,29 +5999,10 @@ fn changing_the_rung_closes_the_run_it_opened() {
     assert!(!shown.contains("pages down"), "no window is open: {shown}");
 }
 
-/// One turn's work is counted once, even while its own counts are still moving.
-///
-/// Two markers for one turn, which later merge to `[2 tool calls]`, show a number that was wrong and then corrected. Only ONE marker
-/// may carry the in-flight counts. Every guard asks *has a run ALREADY carried it*, answered from the walk, which folds the live work
-/// into a run only while that run is the last thing in the transcript. The live pane's marker is drawn when no run carried the counts,
-/// so the two disagree while a round's rows are committed underneath.
-///
-/// And the state that actually splits them is a ROUND BOUNDARY. The operator's screen:
-///
-/// ```text
-///   ▌ their message
-///                    ← blank
-///   [2 tool calls]
-///                    ← blank
-///   [N thinking lines]
-/// ```
-///
-/// Round 2 starts with an empty `appended` (a fresh `TurnPane`) while the run on screen still holds the previous round's result rows, so
-/// `live_here` says no, the walk draws `[2 tool calls]` alone and the pane draws its own `[N thinking lines]`.
-/// The thinking count moves as the thinking streams, not when the answer starts: the walk bakes its marker into `hist_lines`, rebuilt
-/// only from the row something changed at, and a reasoning delta changes no row. The number must move without any row arriving.
-/// The yellow arrives when the call starts running: `marker_carries_live` is `live.running > 0` while invalidation keyed on `live.calls` and
-/// `live.think_lines` alone. The fixture draws the work PROPOSED, starts the call, and asserts the colour on the next frame.
+/// One turn's work is counted once, even while its own counts are still moving. Only ONE marker
+/// carries the in-flight counts, and a ROUND BOUNDARY (a fresh `TurnPane` while the run on screen
+/// holds the previous round's rows) is the state that splits them. The thinking count moves with
+/// the reasoning deltas, and the colour turns when the call starts running.
 #[test]
 fn the_yellow_arrives_when_the_call_starts_not_when_a_row_lands() {
     let mut a = app();

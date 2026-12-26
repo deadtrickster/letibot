@@ -156,7 +156,7 @@ pub struct App {
     /// A `/login chat <code>` waiting for the operator's yes. See [`LinkAsk`].
     pub(crate) link_ask: Option<LinkAsk>,
     /// When the link card became the front card, on [`App::now_ms`]: the arming window it ignores
-    /// every key for, since it opens from the Enter that submitted the line (R681).
+    /// every key for, since it opens from the Enter that submitted the line.
     pub(crate) link_ask_at: u64,
     /// A `!term close` waiting for the status read. The head cannot always answer *is there a
     /// pane to end* from what it holds, having just attached or never opened one, so the line
@@ -420,7 +420,7 @@ pub struct App {
     pub(crate) fork_pending: Vec<String>,
     /// Set when this head asked for a session and is waiting to be told its id.
     pub(crate) want_new_session: bool,
-    /// The session the operator asked to have its MODEL picked, and is not seated in yet (R482, the
+    /// The session the operator asked to have its MODEL picked, and is not seated in yet (the
     /// subagents pane's `m`). A model card is aimed at the session the head sits in, so the ask has
     /// to outlive the switch into that session: it is spent by the `Hello` that lands there, and
     /// dropped by any other - a card opened over the wrong session would offer to move a model that
@@ -676,7 +676,7 @@ pub struct App {
     pub(crate) sel_for: String,
     /// Whether the card in front holds the keyboard: its marked row answers Enter, and Esc, ↓ off
     /// the last row and `tab` round hand the keys back to the composer. The composer is never the
-    /// card's field (R688): a line typed under a card is a prompt whatever is up, and the card's
+    /// card's field: a line typed under a card is a prompt whatever is up, and the card's
     /// own words live in [`App::card_field`]. A card that arrives over an empty composer and has
     /// rows takes the keys; one that arrives over a line, or has none, waits for ↑, `tab` or a
     /// click. A head with no card in front keeps whatever it last was - the question is the card's,
@@ -1463,7 +1463,7 @@ pub struct App {
     /// the waiting line says how long it has held.
     pub(crate) activity_since_ms: Option<u64>,
     /// The round's prompt is out on a door and nothing has come back yet, as the daemon last said it
-    /// (`SessionEvent::FirstByte`, R514). Held on the App and not on the turn pane because the event
+    /// (`SessionEvent::FirstByte`). Held on the App and not on the turn pane because the event
     /// is published BEFORE the round's `TurnStarted` - the daemon says what it is about to wait for,
     /// then the round begins - so the pane that exists at the time is the previous one. Taken down by
     /// the first thing that proves the door answered (a delta, a prefill frame) and by every ending.
@@ -1472,7 +1472,7 @@ pub struct App {
     /// (`SessionEvent::DoorQueue`). `None` is the door saying nothing, which is the row as it was:
     /// a cloud door has no queue this head can see.
     pub(crate) door_queue: Option<(u64, String)>,
-    /// R737: a self-hosted door the turn is waiting for, as `(model, since_ms)`: the status row
+    /// A self-hosted door the turn is waiting for, as `(model, since_ms)`: the status row
     /// says `waiting for <model> to come back` until the lift, the ending or a new round.
     pub(crate) waiting_provider: Option<(String, u64)>,
     /// A seat wait on a self-hosted door the round has not been sent to yet, as `(words, since_ms)`:

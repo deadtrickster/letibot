@@ -72,13 +72,8 @@ pub(crate) fn written_name(raw: &str) -> Option<&str> {
 }
 
 /// The call the model is writing right now - "writing tool call `read` · 412 chars" - as a segment
-/// of the STATUS ROW and never a row of the transcript.
-///
-/// It was a row: `push_turn_pane` pushed an indented `⠹ writing a tool call` under the reply, so the
-/// markup growing by a token moved every row above it and the row went away at the proposal and
-/// moved them back - the operator's *"the conversation jumps every time it starts"*, and the reason
-/// they saw two status rows stacked. A row of its own cannot reserve a height for something that
-/// then disappears, so the fact lives in the one row that is already reserved and always one line.
+/// of the STATUS ROW and never a row of the transcript: its markup grows by the token and goes away
+/// at the proposal, and a row cannot reserve a height for that.
 pub(crate) fn writing_call_words(app: &App) -> Option<String> {
     // Busy as well as writing: the segment rides the row's own turn line, and an idle row (waiting on
     // a job, a restore) is not the turn's - a `writing tool call` under it would name work nobody is
@@ -501,7 +496,7 @@ pub(crate) fn call_card(
         decision: c.decision.as_ref().map(settled_decision),
         fold: fold.into(),
     };
-    // R617: a call the daemon has not started is not running, and rano's `Proposed` phase still
+    // A call the daemon has not started is not running, and rano's `Proposed` phase still
     // spells the verb in the running tense (`Running bash`). The header names the tool itself
     // until the call starts, and the tail says what it waits behind.
     let lines = if matches!(c.state, CallState::Proposed) {

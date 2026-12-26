@@ -89,7 +89,7 @@ impl App {
                     self.mode_away = None;
                 }
                 if session_id == self.session_id && mine {
-                    // `withdrawn` is the asker taking its question back (R405): nobody
+                    // `withdrawn` is the asker taking its question back: nobody
                     // declined, and the person must not read a decision they never made.
                     let who = match answer.as_str() {
                         "yes" => "confirmed",

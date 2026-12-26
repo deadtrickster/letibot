@@ -255,7 +255,7 @@ fn a_running_calls_card_is_a_target_and_says_there_is_nothing_yet() {
     );
 }
 
-/// A running digest's card is a door, not a wall (R450): the hand already shows over every row
+/// A running digest's card is a door, not a wall: the hand already shows over every row
 /// of the card, so the click has to act - the part reader reading now opens, the same act a
 /// click on the child's own row gives. Before the fix the click said "nothing to open yet".
 #[test]
@@ -294,7 +294,7 @@ fn a_click_on_a_running_digests_card_opens_its_part_reader() {
     );
 }
 
-/// R450's rule, said generally (R457): the hand over a live card is a promise that the click acts.
+/// The hand over a live card is a promise that the click acts.
 /// A call that is merely running answers a click with one sentence - its body arrives when it
 /// returns - so its card keeps no hand, while a running `digest` with a part reader reading now
 /// opens that reader and keeps the hand. The wall's sentence is unchanged either way: the card is
@@ -313,7 +313,7 @@ fn the_hand_over_a_live_card_is_where_the_click_acts() {
         Some(true),
         "a card whose click only says a sentence keeps no hand"
     );
-    // The digest is the other case: the part reader reading now is a door, and R450 built it.
+    // The digest is the other case: the part reader reading now is a door.
     let mut d = a_call_in_flight("digest");
     d.apply(ServerFrame::Event(env(
         8,

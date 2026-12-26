@@ -97,7 +97,7 @@ pub(crate) struct ItemCtx<'a> {
     pub(crate) targets: &'a std::collections::HashMap<String, String>,
     /// The rows this row's call asked for, when the call did not succeed and its arguments carried
     /// a list of them. Read off the round's assistant row by `tool_result::rows_asked`, because a
-    /// result row says how a call ended and never what was written into it (R457). Empty for every
+    /// result row says how a call ended and never what was written into it. Empty for every
     /// row that has nothing to show.
     pub(crate) asked: &'a [String],
     /// The whole of this row's call, when the call carried prose its header could not show - a

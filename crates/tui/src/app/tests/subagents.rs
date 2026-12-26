@@ -66,7 +66,7 @@ fn the_card_says_when_the_call_is_a_subagents_and_names_it() {
     );
 }
 
-/// R519: a child `job_kill` reached is drawn as STOPPING, and it is not one of the running
+/// A child `job_kill` reached is drawn as STOPPING, and it is not one of the running
 /// children - the two facts a head owed the caller that was told `running` about a copy and a boot
 /// being torn down.
 #[test]
@@ -2190,8 +2190,8 @@ fn a_held_childs_row_names_the_job_it_is_held_for_and_stays_live() {
     );
 }
 
-/// A child the `[subagents]` cap PARKED: it has a handle and no session yet, and the pane used to draw
-/// it as running. Its row says queued now - the mark of a queued thing, in the severity table's
+/// A child the `[subagents]` cap PARKED: it has a handle and no session yet. Its row says queued -
+/// the mark of a queued thing, in the severity table's
 /// pending register, and the daemon's own sentence about the cap under it - and it is still live work
 /// rather than one of the finished.
 #[test]
@@ -3126,9 +3126,8 @@ fn a_waiting_childs_row_keeps_its_task_as_the_title() {
 
 /// Enter on a STOPPING child's row goes in exactly as on a running one, and the FRAME is the proof:
 /// the switch seats the head and what it draws is the child's transcript, which is what a person
-/// watching a winding-down child came for. Refusing this row (a8bff63f4) solved the wrong problem:
-/// the session going away under a seated head is fixed by KEEPING the view when it ends
-/// (`a_bye_on_a_childs_view_keeps_the_conversation`), not by barring the door while it is open.
+/// watching a winding-down child came for. The session going away under a seated head is handled
+/// by KEEPING the view when it ends (`a_bye_on_a_childs_view_keeps_the_conversation`).
 /// The key asks the VIEW door - `Switch`, the one that attaches to a hub and never opens a
 /// session - so a child that ended between the row's publish and the key lands on its page
 /// (`enter_never_signals_the_child_it_opens`) instead of being reopened.
@@ -3197,16 +3196,9 @@ fn enter_opens_a_stopping_childs_session() {
     );
 }
 
-/// Enter on a child the DAEMON CLOSED. A daemon's close sends no `Sessions` frame
-/// (`Sessions::close`, `crates/harnessd/src/sessions.rs`, drops the harness and the writer `Claim`
-/// and publishes no list), so the head goes on holding a row whose state word is the last one it
-/// heard and a list that still says the session is live. Enter asks the VIEW door - the plain
-/// `Switch` - which the daemon refuses by name for an id it cannot resolve
-/// (`REJECT_UNKNOWN_SESSION`, `crates/sessionlog/src/server.rs:1841`) and, unlike the store door
-/// 6c83ed77f put in its place, cannot OPEN as a side effect of looking. The refusal is the landing
-/// gear: the key opens the child's PAGE - what the head holds of it - rather than saying `no such
-/// session` at a person who only wanted to read. The reopen the old Enter performed is the pane's
-/// own `O` now, one deliberate key.
+/// Enter on a child the DAEMON CLOSED. A close sends no `Sessions` frame, so the head still holds
+/// the row as live. Enter asks the VIEW door (`Switch`), which cannot open a session; the daemon's
+/// `REJECT_UNKNOWN_SESSION` lands the head on the child's PAGE. Reopening is the pane's `O`.
 #[test]
 fn enter_on_a_child_the_daemon_closed_lands_on_its_page_and_the_pane_reopens_it() {
     let mut a = app();
@@ -3455,8 +3447,7 @@ fn a_stopped_childs_row_is_titled_and_never_by_its_states_words() {
 /// screen being left. `queued` and `opening` have no session for the daemon to answer with and open
 /// the child's page instead, which the tests below and `enter_on_a_queued_child_lands_on_its_page`
 /// pin. `stopping` goes in with the rest: its session is live until the thread ends, and when it
-/// ends under a seated head the view stays (see `a_bye_on_a_childs_view_keeps_the_conversation`),
-/// which is the honest fix for what a8bff63f4 tried to solve by refusing the row.
+/// ends under a seated head the view stays (see `a_bye_on_a_childs_view_keeps_the_conversation`).
 #[test]
 fn enter_goes_into_every_state_that_has_a_session() {
     for state in ["running", "held", "stopping"] {
@@ -3550,8 +3541,8 @@ fn enter_goes_into_every_state_that_has_a_session() {
 /// What the key queues is the view door (`Switch`, which attaches to a hub the daemon holds) or
 /// nothing at all (the page states, where there is no hub to attach to) - never the store's reopen,
 /// an interrupt, a stop, a prompt or a read. And the row's own state word after the key is the word
-/// before it: a person reading a child is not the act that changes it. The reopen this key performed
-/// until R558 is the pane's `O`, and the view surviving a child that ends under a seated head is
+/// before it: a person reading a child is not the act that changes it. Reopening is the pane's
+/// `O`, and the view surviving a child that ends under a seated head is
 /// `a_bye_on_a_childs_view_keeps_the_conversation`.
 #[test]
 fn enter_never_signals_the_child_it_opens() {
@@ -3703,9 +3694,8 @@ fn the_closed_childs_page_holds_the_answer_and_reopen_opens_the_store() {
 
 /// A child's session CLOSED under a head seated in it ends the CHILD, not the head: the rows this
 /// head holds stay on the screen as a closed view, the composer refuses (a line typed here reaches
-/// no session), and `esc` gives the parent back. This is the fact that made a8bff63f4 bar the door -
-/// Enter on a stopping child, then the child ends, then the head quits - and the honest fix is the
-/// view surviving, not the key refusing to open it.
+/// no session), and `esc` gives the parent back. Enter on a stopping child stays safe because the
+/// view survives the child's end.
 #[test]
 fn a_bye_on_a_childs_view_keeps_the_conversation() {
     let mut a = app();

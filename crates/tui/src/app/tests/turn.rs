@@ -1102,15 +1102,9 @@ fn the_decode_line_does_not_repeat_the_prompts_cache_numbers() {
 
 #[test]
 fn no_counter_rides_the_status_line_and_a_dead_one_never_did() {
-    // The question this once settled is gone: both counters left the row, so what
-    // is worth pinning now is their absence - neither the server's counter nor the
-    // character fallback reaches this row, through any event that once put one there.
-    //
-    // One figure does ride the row, and this test does not see it because it is on the
-    // ROW and not on the turn line: the length of the call markup arriving right now,
-    // which is a fact about something not yet on the screen. It is pinned by
-    // `the_only_figure_the_status_row_carries_is_the_markup_being_written`, which also
-    // pins that it is the only one.
+    // Neither the server's counter nor the character fallback reaches this row, through any event.
+    // The one figure the ROW carries, the call markup being written, is pinned by
+    // `the_only_figure_the_status_row_carries_is_the_markup_being_written`.
     let mut a = app();
     a.apply(ServerFrame::Event(env(1, testing::turn_started("t1"))));
     a.apply(ServerFrame::Event(env(
@@ -1719,22 +1713,10 @@ fn a_boundary_nobody_measured_does_not_split_the_run() {
     );
 }
 
-/// The work in flight is ONE fold with the run it is about to join; the pair on the operator's screen was two folds:
-///
-/// Their screen, verbatim, and the pair is two folds where one belongs:
-///
-/// ```text
-///   [36 tool calls, 869 thinking lines]
-///   [94 thinking lines]
-/// ```
-///
-/// The first is the walk's marker for the run the conversation rung hides; the second was the live pane's, for thinking still
-/// streaming with no row of its own. `live_here` and `walk_carried_live` asked *does this run hold a row of the CURRENT TURN*, and a
-/// turn that has committed no row yet has an empty `turn_rows`, so the pane drew the work BESIDE the run, not inside it. Not only a new
-/// prompt: `Sessions::wake` opens a turn with no prompt row, which puts the two folds on ADJACENT lines, the shape this fixture drives.
-///
-/// Driven through the live path one frame at a time, rows appended and reasoning arriving as deltas in the daemon's order. See
-/// [`run_carries_live`]: a run of an EARLIER turn's rows must not fold the live counts in.
+/// The work in flight is ONE fold with the run it is about to join, even for a turn that has
+/// committed no row yet (`Sessions::wake` opens one with no prompt row, putting two folds on
+/// adjacent lines). Driven through the live path one frame at a time. See [`run_carries_live`]: a
+/// run of an EARLIER turn's rows must not fold the live counts in.
 #[test]
 fn thinking_that_is_still_arriving_is_one_fold_with_the_run_it_will_join() {
     /// One display line at this frame's width.
@@ -2217,15 +2199,9 @@ fn a_waiting_list_is_drawn_while_no_turn_runs() {
     assert!(a.turn_status(120).is_empty(), "quiet draws nothing");
 }
 
-/// A child is named the way the subagents pane names it, and a kind that repeats is counted:
-///
-/// ```text
-/// waiting on: monitor letibot-gate-after-wired · child s-1793010881933039000-sub-1793225939092557000 · child s-1793010881933039000-sub-1793225939285082000 · child s-1793010881933039000-sub-1793225939482158000
-/// ```
-///
-/// Every fact in it is right and the line is unusable: a session id is not a name, and three of them push the monitor off a narrow row.
-/// So the child is `child fix-login · …<tail>` ([`crate::app::child_name`]) and three of a kind is `3 subagents`. One of a kind keeps
-/// the singular, since a reader who sees `1 subagent` learns nothing about *which*.
+/// A child is named the way the subagents pane names it, and a kind that repeats is counted: a
+/// session id is not a name, and three of them push the monitor off a narrow row. So the child is
+/// `child fix-login · …<tail>` ([`crate::app::child_name`]) and three of a kind is `3 subagents`.
 #[test]
 fn a_waiting_list_names_its_children_and_counts_what_repeats() {
     use letibot_sessionlog::activity::{Activity, Waiting};

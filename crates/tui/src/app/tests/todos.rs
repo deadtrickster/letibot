@@ -920,19 +920,10 @@ fn a_cancelled_row_stays_on_the_board_and_is_not_open_work() {
     }
 }
 
-/// A row is drawn ONCE, under the author that wrote it. The wire's list is the union (`TodoBoard::snapshot`: the model's rows,
-/// then the operator's), so a pane drawing it under one heading showed the operator's rows as the model's plan:
-///
-/// ```text
-/// [x] push leticl to github  — you
-/// [x] push leticl to github  — model
-/// ```
-///
-/// A duplicate AND a false author, from one row on the board. This asserts both halves of the fix: each row once, under the heading of
-/// the half that owns it. `by: Operator` does NOT mean "came from the file": `SetOperatorTodos` is a whole-half write from the head
-/// (`/todo TEXT`, the `[+]` card, the pane's toggle) with no line in the file behind it, so a whole-file migration would replace
-/// the operator's half and lose those rows. What this pins decides the wire: either the operator's rows all come from the file,
-/// or a row says which origin it came from. Inferring origin from `by` is neither.
+/// A row is drawn ONCE, under the author that wrote it: the wire's list is the union of both halves
+/// (`TodoBoard::snapshot`). `by: Operator` does NOT mean "came from the file" - `SetOperatorTodos`
+/// writes the head's half with no line in the file behind it, so origin is never inferred from
+/// `by`.
 #[test]
 fn the_operators_own_rows_are_not_in_the_file_so_by_operator_is_not_file_sourced() {
     let dir = std::env::temp_dir().join(format!(
@@ -2664,7 +2655,7 @@ fn the_pane_marks_the_row_and_enter_opens_its_question_card() {
     assert!(a.open.is_empty(), "the card comes down once answered");
 
     // alt-a opens it again, from anywhere; the other three shapes are typed - in the card's own
-    // reply box, `↓` off the last row (R688).
+    // reply box, `↓` off the last row.
     for (typed_line, answer) in [
         (
             "sqlite -- only for tests",

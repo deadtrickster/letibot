@@ -56,16 +56,9 @@ pub(crate) fn line(p: &Prefill, seen: &PrefillWindow, cols: usize, clock: Option
     Line::raw(trim_to(&head, cols))
 }
 
-/// The estimated form of the segment, for a self-hosted door that says nothing about its own
-/// prefill: the daemon knows how big the prompt is and how fast this door has read one before, and
-/// that is a bar - but it has to say so. `est.` is the difference between a wait a person can plan
-/// around and a number the harness invented beside their own hardware.
-///
-/// The tokens are the ones that have to be READ, not the prompt: the cached prefix costs nothing and
-/// saying 140 000 for a 400-token tool round is the wrong fact. The estimate is the whole prefill's
-/// cost at the door's speed, not what is left of it - the elapsed seconds beside it say how far in
-/// the round is. With no speed measured for the door yet there is nothing to advance the bar by, so
-/// it sits on the cached prefix and the row says `est. ?` and keeps the clock.
+/// The estimated form of the segment, for a self-hosted door that reports no prefill progress: the
+/// prompt's uncached tokens at the door's measured speed, marked `est.` so it is never read as the
+/// server's own number. With no speed measured yet the row says `est. ?` and keeps the clock.
 pub(crate) fn estimated(p: &Prefill, cols: usize, clock: Option<u64>) -> Line {
     let head = format!(
         "prefill ~{} tok",

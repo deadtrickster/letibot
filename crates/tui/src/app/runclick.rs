@@ -519,14 +519,10 @@ impl App {
         Some((top + m.y, m.from + gutter, m.to + gutter))
     }
 
-    /// The frame's own marker clauses, as targets - the rows of this frame below the history
-    /// (`hist_lines`): the live pane, and the air the reply ends with, which the foot marker takes
-    /// (`App::marker_row`).
-    ///
-    /// Its run is the RUN when the marker came from a run of rows (`App::foot_run`), and [`LIVE_RUN`]
-    /// only for work that has no row yet - the pane's own count. The run's own id is what a click needs:
-    /// `run_open_at` answers about a ROW, and the live tail's sentinel names none - so a landed run's
-    /// marker would be a button that opens nothing.
+    /// The frame's own marker clauses, as targets: the rows below the history (`hist_lines`) - the
+    /// live pane, and the air the foot marker takes (`App::marker_row`). The target is the RUN for
+    /// a marker from rows (`App::foot_run`), and [`LIVE_RUN`] only for work with no row yet:
+    /// `run_open_at` answers about a ROW, and the live sentinel names none.
     pub(crate) fn live_marker_rows(&self, start: usize, out: &[String]) -> Vec<MarkerHit> {
         let mut hits = Vec::new();
         // Nothing to read while no turn is up and no run is at the foot, and a row with no `]` holds

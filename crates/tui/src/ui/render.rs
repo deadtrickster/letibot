@@ -271,7 +271,7 @@ pub const ASSISTANT_PROSE_LINES: usize = 200;
 pub const ASSISTANT_FOLD_ROWS: usize = 16;
 
 /// Parse a finished document, closing every fence rano left open: an unclosed fence in
-/// finished content was cut, not still arriving. Rano has no complete flag; see R593.
+/// finished content was cut, not still arriving. Rano has no complete flag.
 pub fn finished_blocks(text: &str) -> Vec<Block> {
     rano::markdown::lex(text)
         .into_iter()

@@ -374,7 +374,7 @@ fn a_daemon_fact_with_no_model_twin_is_held_and_counted() {
     );
 }
 
-/// R737: the door's wait is replayed as state in the order it happened - a head that attaches
+/// The door's wait is replayed as state in the order it happened - a head that attaches
 /// after the turn ended draws no wait, and one that attaches while it waits names the model.
 #[test]
 fn a_snapshot_replays_the_door_wait_until_the_turn_it_belonged_to_ended() {

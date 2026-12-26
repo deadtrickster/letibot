@@ -69,23 +69,11 @@ pub(crate) struct TurnPane {
     /// Once the turn has ended and those rows carry their content the transcript is authoritative, so
     /// the pane stands down and only its summary line survives; otherwise the answer is drawn twice.
     pub(crate) appended: Vec<String>,
-    /// Every row this TURN has produced across all rounds. `appended` is per ROUND (each `TurnStarted` builds a fresh `TurnPane`), right for
-    /// what the live pane still draws and whether the turn is superseded, but wrong for *does this run hold a row of the current turn*:
-    ///
-    /// Their screen, and their question:
-    ///
-    /// ```text
-    ///   ▌ their message
-    ///                    ← blank
-    ///   [2 tool calls, 28 thinking lines]      ← the walk's marker, on the run of committed rows
-    ///   [8 thinking lines]                     ← the pane's marker, for the same turn
-    ///   ⠇ Responding · 1m42s
-    /// ```
-    ///
-    /// Because round 3 forgot what rounds 1 and 2 did: the run of committed rows stopped reading as this turn's, so `live_here` and
-    /// `walk_carried_live` answered *no* and the pane drew its reasoning beside the run - two markers, two thinking counts.
-    /// One turn is one `began_ms`, carried on every round's `TurnStarted`. Cleared only when the turn is PROVEN to have changed: a
-    /// boundary with no `began_ms` is *nobody measured this one*, not *a new prompt*.
+    /// Every row this TURN has produced across all rounds. `appended` is per ROUND (each
+    /// `TurnStarted` builds a fresh `TurnPane`), which is wrong for *does this run hold a row of
+    /// the current turn*: without this, a later round draws a second marker beside the run. One
+    /// turn is one `began_ms`; a boundary with no `began_ms` is *nobody measured this one*, not *a
+    /// new prompt*.
     pub(crate) turn_rows: Vec<String>,
     /// How many of `calls` the transcript has taken over: rows are appended in call order after every call was invoked, so the nth row is about `calls[n-1]` with no id matching, the ids repeating every round.
     /// The mark advances at the row's ANNOUNCEMENT: a row with no body still draws its own header, so the call is on the screen in its own row from that moment. The live cards, `live_work` and `settled_rows` all read it, and `App::settle_rows` is the one door that moves it.
@@ -297,20 +285,10 @@ impl App {
         )
     }
 
-    /// Is the model WORKING - generating, or waiting on a call it made?
-    ///
-    /// The question the call sites must ask instead of the state name, as this daemon-side view shows for a
-    /// `sleep 60` in flight:
-    ///
-    /// ```text
-    /// (:TURN-STATE "finished"  :CALLS (("call_…" "running")))
-    /// ```
-    ///
-    /// The turn is plainly working while *generating* is false, so "is the model busy" must ask the CALLS:
-    /// generating, OR any call of this turn has not finished. Not "a call exists" and not "a call is running":
-    /// a finished call is history. `Waiting::Turn` is the prompt's span (`PROTOCOL_VERSION` 52), asked first;
-    /// the round-level state below is the fallback for an older daemon. One definition, so the colour and the
-    /// status line cannot disagree.
+    /// Is the model WORKING - generating, or waiting on a call it made? A turn can be `finished`
+    /// with a call still running, so this asks the CALLS too: generating, or any call of this turn
+    /// unfinished. `Waiting::Turn` is asked first; the round state is the fallback for an older
+    /// daemon. One definition, so the colour and the status line cannot disagree.
     pub(crate) fn turn_busy(&self) -> bool {
         // The daemon's answer first (`PROTOCOL_VERSION` 52) - see the paragraph above: `Turn`
         // is the prompt's span and `Calls` the round detail inside it, and together they hold this
@@ -341,14 +319,8 @@ impl App {
     }
 
     /// The round's first byte has arrived: a streamed delta on any channel, or a generation
-    /// counter that moved. Two lines say *nothing has come back yet* and both are about this
-    /// moment: R514's wait for the door to answer, and the round's prefill row.
-    ///
-    /// The prefill row needs this door because its end is not on the wire. A server's last
-    /// prompt-progress frame can stop short of its own total - the operator's screen read
-    /// `prefill 97% … ~5.6s left` under reasoning that had been streaming for minutes, the 100%
-    /// frame never coming - and before this nothing but an ending took the bar down, so one
-    /// missed frame held the row for the rest of the round (R523, mac1 #4548).
+    /// counter that moved. Takes down the door's wait row and the prefill row. The prefill's end
+    /// is not on the wire: a server's last progress frame can stop short of 100%.
     pub(crate) fn first_byte_of_round(&mut self) {
         self.end_the_wait_row();
         if let Some(t) = self.turn.as_mut() {

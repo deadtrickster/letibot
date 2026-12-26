@@ -586,8 +586,7 @@ impl App {
     }
 
     /// `ctrl-s` opens the list on an EMPTY search: what the composer holds is the operator's next
-    /// message, not a query, so it is held aside and the list's search starts blank. A draft naming
-    /// no session used to filter every session out of sight.
+    /// message, not a query, so it is held aside and the list's search starts blank.
     pub(crate) fn hold_the_composer_for_the_picker(&mut self) {
         if self.picker_draft.is_some() {
             return;
