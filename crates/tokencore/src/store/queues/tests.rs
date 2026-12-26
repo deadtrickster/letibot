@@ -1082,7 +1082,7 @@ fn the_running_gate_is_one_row_and_a_stop_is_bound_to_one_run() {
     assert_eq!(s.live_gate("/repo").unwrap(), None);
 }
 
-/// R566: the daemon that next claims the lease reaps a dead gate_live row at once and records the
+/// The daemon that next claims the lease reaps a dead gate_live row at once and records the
 /// death in queue_transition.
 #[test]
 fn a_lease_claim_reaps_a_dead_gate_row_and_records_its_death() {

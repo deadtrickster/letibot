@@ -226,12 +226,10 @@ impl Store {
     ///
     /// - A cause already FINAL is not replaced. Only a daemon's own words (`daemon:` …) give way,
     ///   which is `StopBy::is_final` read from the other side: a person's `job_kill` followed by
-    ///   the daemon's sweep over the parent's children used to leave `daemon:close` behind, a cause
-    ///   that is not final, so a child somebody stopped came back on a resume.
+    ///   the daemon's sweep must not leave `daemon:close`, or the child comes back on a resume.
     /// - A stop does not overwrite an ENDING that is not a stop. A child that answered and is still
     ///   alive (it holds for its own children) is stopped by its parent closing the session, and its
-    ///   row must keep the answer it gave: `done` was being rewritten to `killed`, which lost the
-    ///   answer for a parent that never read it.
+    ///   row must keep `done`, or a parent that never read the answer loses it.
     pub fn stop_subagent_run(
         &self,
         child_id: &str,
@@ -677,10 +675,8 @@ mod tests {
     use super::*;
 
     /// A cause already FINAL is not replaced, and only a daemon's own word gives way. The rule lives
-    /// in the statement because the row is the only reader of it that cannot race: a person's
-    /// `job_kill` followed by the daemon's sweep over the parent's children used to leave
-    /// `daemon:close` behind - a cause that is not final - so a child somebody stopped came back on a
-    /// resume.
+    /// in the statement because the row is the only reader of it that cannot race. A person's
+    /// `job_kill` followed by the daemon's sweep must keep the person's cause.
     #[test]
     fn a_final_cause_survives_the_daemons_own_sweep() {
         let store = Store::open_in_memory().unwrap();

@@ -3257,7 +3257,7 @@ impl Store {
         }
         if from < 66 {
             // v66: the instant a PERSON confirmed `allow-all` for a session, kept when the point
-            // later drops (R418). Additive: a NULLed column, and true - no earlier row ever held a
+            // later drops. Additive: a NULLed column, and true - no earlier row ever held a
             // confirm apart from the point in force, so every row already here reads as *no confirm
             // on record*, which is the hold it already was. Guarded by the TABLE and not by the v27
             // arm that makes it: a fixture's hand-written `session_mode` table takes this one too.

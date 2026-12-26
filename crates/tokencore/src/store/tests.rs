@@ -5677,16 +5677,9 @@ fn schema_without_subagent_cap() -> String {
 /// last - and takes the index over it with it, since a partial index on a column the schema does
 /// not have is a CREATE that fails.
 ///
-/// Not `ALTER TABLE session DROP COLUMN starter`, which is what every other walk-back in this file
-/// uses: sqlite refuses it on THIS table. Dropping the last column of a table is a textual rewrite
-/// of the stored `CREATE TABLE`, and for the last one sqlite takes the comma to remove as the
-/// nearest comma in the raw text before the column name WITHOUT skipping comments. In this schema
-/// every column definition is followed by a `--` comment that holds commas, so the comma it finds
-/// is inside `subagent_model`'s comment and the closing `)` is re-emitted inside that comment,
-/// where it never closes: `error in table session after drop column: incomplete input`. Only the
-/// newest column of a table meets this - a column in the middle has a following comma to bound the
-/// cut - and a real upgrade never drops one: the v65 arm is an `ADD COLUMN`, and a table sqlite
-/// appended the column to (``, starter TEXT`` on its own line after the comment) drops fine.
+/// Not `ALTER TABLE session DROP COLUMN starter`: dropping a table's LAST column makes sqlite cut
+/// at the nearest comma in the raw `CREATE TABLE`, which here sits inside a `--` comment, so the
+/// rewritten schema never closes (`incomplete input`).
 fn schema_without_session_starter() -> String {
     // Everything from the column before `starter` onwards: the comma that ends that column's
     // definition, `starter` itself, its comment, and the table's own `)`.
@@ -5791,7 +5784,7 @@ fn a_sessions_starter_is_the_seat_that_opened_it_and_survives_a_reopen() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// R631: `/remote-control` is the session's own row, off by default, and a child's row is its
+/// `/remote-control` is the session's own row, off by default, and a child's row is its
 /// own - it never inherits the parent's exposure.
 #[test]
 fn remote_control_is_off_by_default_and_never_inherited() {
