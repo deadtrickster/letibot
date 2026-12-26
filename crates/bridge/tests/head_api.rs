@@ -9692,6 +9692,38 @@ fn the_attention_list_has_each_card_once_and_no_external_wait() {
     assert!(since.windows(2).all(|w| w[0] <= w[1]), "{body}");
 }
 
+/// A row with a detail after its title, and longer than the relay keeps, is still listed once: the
+/// card names the row by its shortened title, so the match is on the question.
+#[test]
+fn a_long_titled_rows_question_is_listed_once() {
+    let _env = lock_env();
+    let row = TodoItem {
+        content: format!(
+            "Secret-card e2e probe — {}",
+            "after stack 11 the probe runs; ".repeat(6)
+        ),
+        ..asking_row()
+    };
+    let world = World::start_with_seat_board(
+        "atlong",
+        vec![Script::Text("unused".into())],
+        SEAT,
+        vec![row],
+    );
+    expose(&world);
+    let req_id = wait_for_seat_ask(&world);
+    let room = Coordinator::start("atlong");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+
+    let (status, body) = call(addr, "GET", "/v1/attention", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let items = v["items"].as_array().unwrap();
+    let asking: Vec<&Value> = items.iter().filter(|i| i["body"] == QUESTION).collect();
+    assert_eq!(asking.len(), 1, "one item per question: {body}");
+    assert_eq!(asking[0]["id"], format!("card:{req_id}"), "{body}");
+}
+
 /// Backdate a seat board's last write, the way a seat gone for days left it.
 fn age_seat_board(world: &World, seat: &str, days: u64) {
     let at = std::time::SystemTime::now()
