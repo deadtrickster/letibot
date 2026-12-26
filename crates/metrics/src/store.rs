@@ -49,8 +49,8 @@ CREATE TABLE IF NOT EXISTS daily (
 );
 ";
 
-/// One view per kind, naming the slots - shipped by the reader rather than migrated
-///, so a new kind is a new line here and never an `ALTER`. `TEMP`, so a read-only
+/// One view per kind, naming the slots - shipped by the reader rather than migrated,
+/// so a new kind is a new line here and never an `ALTER`. `TEMP`, so a read-only
 /// connection can make them.
 pub const VIEWS: &str = "
 CREATE TEMP VIEW IF NOT EXISTS turn_start AS
