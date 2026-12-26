@@ -196,19 +196,24 @@ pub struct World {
 
 impl World {
     pub fn start(tag: &str) -> World {
-        World::start_with(tag, Hold::default(), None)
+        World::start_with(tag, Hold::default(), None, |_| {})
+    }
+
+    /// A held world whose daemon's config `edit` changes before it starts.
+    pub fn start_held_with(tag: &str, edit: impl FnOnce(&mut Config)) -> World {
+        World::start_with(tag, Hold::armed(), None, edit)
     }
 
     /// A world whose provider holds its first answer until [`Hold::release`]: the brief's turn runs
     /// until the test says so, which is what makes a prompt sent mid-turn sendable at all.
     pub fn start_held(tag: &str) -> World {
-        World::start_with(tag, Hold::armed(), None)
+        World::start_with(tag, Hold::armed(), None, |_| {})
     }
 
     /// A world whose daemon a seat started for its child `mcp-<tag>` (`--parent-seat seat`), over a
     /// store that already holds `seat`'s board: the daemon's first idle pass reads it.
     pub fn start_a_seats_child(tag: &str, seat: &str, todos: &[TodoItem]) -> World {
-        World::start_with(tag, Hold::default(), Some((seat, todos)))
+        World::start_with(tag, Hold::default(), Some((seat, todos)), |_| {})
     }
 
     /// The gate the fake is holding on, for a test that has to open it.
@@ -216,7 +221,12 @@ impl World {
         self.fake.hold.clone()
     }
 
-    fn start_with(tag: &str, hold: Hold, seat: Option<(&str, &[TodoItem])>) -> World {
+    fn start_with(
+        tag: &str,
+        hold: Hold,
+        seat: Option<(&str, &[TodoItem])>,
+        edit: impl FnOnce(&mut Config),
+    ) -> World {
         let dir = TempDir::new(tag);
         let root = dir.path().to_path_buf();
         std::fs::create_dir_all(root.join("config/letibot")).expect("config dir");
@@ -281,6 +291,7 @@ impl World {
                 .expect("the seat's board");
         }
         cfg.parent_seat = seat.map(|(seat, _)| seat.to_string());
+        edit(&mut cfg);
 
         let parts: &'static Parts = Box::leak(Box::new(
             Parts::load(&cfg).expect("a provider session opens on the byte vocabulary"),
@@ -308,6 +319,17 @@ impl World {
         let (registry, worker) = serve(self.parts, &self.cfg);
         self.registry = registry;
         self.worker = Some(worker);
+    }
+
+    /// [`World::restart`] with `edit` applied to the config first.
+    pub fn restart_with(&mut self, edit: impl FnOnce(&mut Config)) {
+        edit(&mut self.cfg);
+        self.restart();
+    }
+
+    /// The daemon's worker has returned, as it does when the daemon stops on its own.
+    pub fn daemon_stopped(&self) -> bool {
+        self.worker.as_ref().is_none_or(|w| w.is_finished())
     }
 
     fn stop_daemon(&mut self) {
