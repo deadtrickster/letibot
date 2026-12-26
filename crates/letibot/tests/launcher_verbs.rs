@@ -186,7 +186,7 @@ fn a_word_that_is_not_a_verb_is_still_a_prompt() {
     );
 }
 
-/// R428, as the operator met it: `letibot whereis` is not a command, and it printed the daemon's
+/// As the operator met it: `letibot whereis` is not a command, and it printed the daemon's
 /// start-up lines and opened a session on the word. A first argument shaped like a command and
 /// answered by nothing is a typo, and a typo is refused with the list and the nearest verb — with
 /// nothing started, because a started session is a billed turn the model is asked to make sense of.

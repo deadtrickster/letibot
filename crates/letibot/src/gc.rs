@@ -1559,7 +1559,7 @@ mod tests {
         assert_eq!(json["vms"][0]["work"], "out");
         assert_eq!(json["vms"][0]["flagged"], true);
         assert_eq!(json["pool"][0]["state"], "sleeping");
-        // A gc that stopped short is in the report, which is what item 5 asks for.
+        // A gc that stopped short is in the report.
         assert_eq!(json["gc"]["target_reached"], false);
         assert_eq!(
             json["gc"]["reason"],
