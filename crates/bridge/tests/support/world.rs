@@ -189,6 +189,8 @@ pub struct World {
     pub session: String,
     pub registry: Arc<Registry>,
     pub fake: Fake,
+    parts: &'static Parts,
+    cfg: Config,
     worker: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -286,27 +288,32 @@ impl World {
         *parts.mode_store.write().unwrap() = letibot_harnessd::modes::ModeStore::default();
 
         let session = cfg.session_id.clone();
-        let registry = Registry::new();
-        registry
-            .create(session.clone(), "", Sessions::wiring(&cfg))
-            .expect("a fresh registry takes the session");
-        let daemon = Daemon::serve(registry.clone(), &socket).expect("the socket binds");
-        letibot_sessionlog::placement::write(&socket, "host").expect("the placement record");
-        let worker_registry = registry.clone();
-        let worker = std::thread::spawn(move || {
-            let mut sessions = Sessions::open_first(parts, cfg, worker_registry)
-                .expect("the daemon opens its first session");
-            daemon.run(&mut sessions, |_, _| {});
-            daemon.shutdown();
-        });
-
+        let (registry, worker) = serve(parts, &cfg);
         World {
             dir,
             socket,
             session,
             registry,
             fake,
+            parts,
+            cfg,
             worker: Some(worker),
+        }
+    }
+
+    /// Stop the daemon as a shutdown does - every head is told `Bye` - and serve a new one on the
+    /// same socket, which resumes the first session from the store.
+    pub fn restart(&mut self) {
+        self.stop_daemon();
+        let (registry, worker) = serve(self.parts, &self.cfg);
+        self.registry = registry;
+        self.worker = Some(worker);
+    }
+
+    fn stop_daemon(&mut self) {
+        self.registry.close();
+        if let Some(w) = self.worker.take() {
+            let _ = w.join();
         }
     }
 
@@ -323,9 +330,25 @@ impl World {
 
 impl Drop for World {
     fn drop(&mut self) {
-        self.registry.close();
-        if let Some(w) = self.worker.take() {
-            let _ = w.join();
-        }
+        self.stop_daemon();
     }
+}
+
+/// A daemon on `cfg`'s socket with `cfg`'s session first, and the worker thread that runs it.
+fn serve(parts: &'static Parts, cfg: &Config) -> (Arc<Registry>, std::thread::JoinHandle<()>) {
+    let registry = Registry::new();
+    registry
+        .create(cfg.session_id.clone(), "", Sessions::wiring(cfg))
+        .expect("a fresh registry takes the session");
+    let daemon = Daemon::serve(registry.clone(), &cfg.socket).expect("the socket binds");
+    letibot_sessionlog::placement::write(&cfg.socket, "host").expect("the placement record");
+    let worker_registry = registry.clone();
+    let cfg = cfg.clone();
+    let worker = std::thread::spawn(move || {
+        let mut sessions = Sessions::open_first(parts, cfg, worker_registry)
+            .expect("the daemon opens its first session");
+        daemon.run(&mut sessions, |_, _| {});
+        daemon.shutdown();
+    });
+    (registry, worker)
 }

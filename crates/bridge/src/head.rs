@@ -2141,6 +2141,11 @@ impl Head {
         g.closed.is_some() || g.boot_failed.is_some()
     }
 
+    /// Whether the daemon closed this connection (`Bye` or EOF). A failed boot alone leaves it up.
+    pub fn is_closed(&self) -> bool {
+        self.has_closed()
+    }
+
     /// Let go of the daemon the way a completion does, with `Detach`, and wait as long as
     /// `patience` for the connection to end: a socket merely shut down is a broken pipe to the
     /// daemon, and it says so on its stderr.
