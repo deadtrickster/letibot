@@ -5956,6 +5956,9 @@ pub(crate) fn provider_notes(
                 // A tool-call block the round could not read: the call did not run, and the block
                 // is left in the answer where the person can see what was asked for.
                 letibot_provider::openai::Heard::CallMarkup => hub.warn("model_call_markup", said),
+                letibot_provider::openai::Heard::FullReprefill => {
+                    hub.warn("model_full_reprefill", said)
+                }
             };
         },
     )
