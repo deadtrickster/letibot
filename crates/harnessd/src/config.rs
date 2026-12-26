@@ -841,6 +841,12 @@ pub struct Config {
     /// no monitor, no queue work - and then it exits (`Sessions::idle_exit_due`), so idle daemons do
     /// not hold replaced builds for days. Default one hour; `0` keeps it up.
     pub idle_exit_after: Option<std::time::Duration>,
+    /// When the bounded systemd scope this daemon runs in was made, from the unit name the bridge
+    /// gives it (`scope_started_ms`). `None` outside such a scope.
+    pub scope_started_ms: Option<u64>,
+    /// How old that scope may get before the daemon restarts into a fresh one at an idle point
+    /// (`Sessions::age_restart_due`). The scope's bound is an hour past it.
+    pub restart_after: Option<std::time::Duration>,
     /// What this daemon does when its executable is replaced by another build: re-execute onto
     /// it at the first idle moment, or keep running (`[daemon] reexec_on_update`). `Never` in
     /// [`Config::for_this_box`], because a fixture's executable is the test binary.
@@ -2486,6 +2492,10 @@ impl Config {
             held_results_cap: crate::delivery::HELD_RESULTS_CAP,
             restore_within: crate::restart::RESTORE_WITHIN,
             idle_exit_after: Some(std::time::Duration::from_secs(3600)),
+            scope_started_ms: None,
+            restart_after: Some(std::time::Duration::from_millis(
+                letibot_tools::lifecycle::PACKAGE_HARD_TTL_MS as u64,
+            )),
             reexec_on_update: crate::reexec::Policy::Never,
             one_shot: false,
             adjudicator: AdjudicatorChoice::default(),
@@ -5372,6 +5382,24 @@ mod compaction_trigger_tests {
     }
 }
 
+/// When this process's bounded scope was made: the bridge names it
+/// `letibot-package-<key>-<nanos>.scope`, `nanos` read just before the scope starts.
+pub fn scope_started_ms() -> Option<u64> {
+    let cgroup = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+    scope_started_in(&cgroup)
+}
+
+fn scope_started_in(cgroup: &str) -> Option<u64> {
+    // The daemon moves itself into a leaf under its scope, so the scope is any component.
+    let unit = cgroup
+        .lines()
+        .last()?
+        .split('/')
+        .find(|c| c.starts_with("letibot-package-") && c.ends_with(".scope"))?;
+    let (_, nanos) = unit.strip_suffix(".scope")?.rsplit_once('-')?;
+    Some((nanos.parse::<u128>().ok()? / 1_000_000) as u64)
+}
+
 #[cfg(test)]
 mod reference_tests {
     use std::collections::BTreeSet;
@@ -5416,5 +5444,21 @@ mod reference_tests {
         });
         let _ = std::fs::remove_dir_all(&dir);
         assert!(refused.is_empty(), "{refused:#?}");
+    }
+}
+
+#[cfg(test)]
+mod scope_tests {
+    #[test]
+    fn a_package_scopes_start_is_read_from_its_unit_name() {
+        let line = "0::/user.slice/user-1000.slice/user@1000.service/letibot.slice/\
+                    letibot-package-a156c9c34c8e-1798184948418275535.scope\n";
+        assert_eq!(super::scope_started_in(line), Some(1_798_184_948_418));
+        let leaf = "0::/letibot.slice/letibot-package-k-2000000.scope/daemon\n";
+        assert_eq!(super::scope_started_in(leaf), Some(2));
+        assert_eq!(
+            super::scope_started_in("0::/user.slice/session-2.scope\n"),
+            None
+        );
     }
 }
