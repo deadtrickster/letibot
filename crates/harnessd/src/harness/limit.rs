@@ -1140,6 +1140,19 @@ impl Harness {
                 let now = self.limit_now_ms();
                 let within = self.cfg.wait_if_within;
                 let left = std::time::Duration::from_millis(reset_ms.saturating_sub(now));
+                // A model a person or a seat chose is waiting for this turn's end: the limit
+                // takes it now, ahead of a park or `[fallback]`, and leaves no way back.
+                if let Some(next) = self.chosen_switch_waiting()
+                    && self.limited_until(&next).is_none()
+                {
+                    self.write_limit_row(None);
+                    let why = format!(
+                        "{here} reset {} - the switch to {next} chosen for this session is made \
+                         now",
+                        clock_words_from(now, reset_ms)
+                    );
+                    return AfterTheLadder::Moved { next, why };
+                }
                 if self.cfg.on_limit == OnLimit::Switch {
                     // A reset this close costs less waited for than a switch there and back.
                     if left < within {

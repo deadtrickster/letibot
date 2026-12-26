@@ -19,6 +19,10 @@ pub const SELF_DOOR_ENDPOINT_WAITS: usize = 3;
 /// failing, not for an empty port, and waiting them out is a prompt that hangs silently.
 pub const UNREACHABLE_ATTEMPTS: u32 = 3;
 
+/// How many times a self door that closed a request mid-way is sent the round again after it
+/// answers its probe. A server that crashes on this prompt must not be crashed for an hour.
+pub const MID_REQUEST_RESENDS: u32 = 4;
+
 /// The waits before the second and the last try (R683): three calls over five seconds.
 pub const UNREACHABLE_WAITS: [std::time::Duration; 2] = [
     std::time::Duration::from_secs(1),
@@ -4068,6 +4072,12 @@ impl Harness {
         let mut unreachable_waited = std::time::Duration::ZERO;
         // R737: whether the one "the model server is restarting" notice has been said this round.
         let mut restart_said = false;
+        // Closes mid-request on a self door this round, bounded by `MID_REQUEST_RESENDS`.
+        let mut mid_request_closes = 0u32;
+        // A self door answering `NoSlot`: its own backoff and bound, said once.
+        let mut seat_attempts = 0u32;
+        let mut seat_waited = std::time::Duration::ZERO;
+        let mut seat_said = false;
         // The ending a spent bound decides, said by `judge_the_round` in place of the ladder's,
         // which counted none of these attempts. Cleared here so it cannot outlive this round.
         self.first_byte_ending = None;
@@ -4431,9 +4441,20 @@ impl Harness {
             // 503 while it loads - waits out its own bound instead of R683's three tries over five
             // seconds. Read here because the outage row's bound depends on it. A daemon that
             // retries nothing means it, as the offline budget reads it.
+            let spoke_now = spoke.load(Ordering::SeqCst);
+            let closed_mid = closed_mid_request(&e, spoke_now);
+            if self_door && closed_mid {
+                mid_request_closes += 1;
+            }
+            // A self door with every slot working is up and busy: a seat wait, not a refusal.
+            let seat_wait = self_door
+                && self.cfg.http_retries > 0
+                && letibot_http::retry::Policy::is_out_of_slots(&e);
             let restart_wait = self_door
                 && self.cfg.http_retries > 0
-                && restarting_door(&e, spoke.load(Ordering::SeqCst));
+                && !seat_wait
+                && restarting_door(&e, spoke_now)
+                && (!closed_mid || mid_request_closes <= MID_REQUEST_RESENDS);
             // R737: any other HTTP answer means the door is back; the wait's notice comes down
             // before this failure's own notice replaces it.
             if !restart_wait {
@@ -4527,7 +4548,17 @@ impl Harness {
                     ));
                     None
                 } else {
-                    let w = letibot_http::retry::self_door_backoff(unreachable_attempts).min(left);
+                    // A `503` naming its `Retry-After` is waited for at least that long.
+                    let asked = match &e {
+                        letibot_turn::HttpError::Status {
+                            retry_after: Some(s),
+                            ..
+                        } => std::time::Duration::from_secs(*s),
+                        _ => std::time::Duration::ZERO,
+                    };
+                    let w = letibot_http::retry::self_door_backoff(unreachable_attempts)
+                        .max(asked)
+                        .min(left);
                     unreachable_waited += w;
                     // Wait the door out here: the round goes out again only once the probe
                     // answers, and a window that is spent falls through to the ladder's ending
@@ -4573,6 +4604,45 @@ impl Harness {
                         }
                         DoorWait::Ended(Waited::Out) => unreachable!("the door wait only ends out"),
                     }
+                }
+            } else if seat_wait {
+                seat_attempts += 1;
+                let door = self
+                    .cfg
+                    .provider
+                    .as_ref()
+                    .map(|p| p.name.clone())
+                    .unwrap_or_default();
+                if !seat_said {
+                    seat_said = true;
+                    self.hub.warn(
+                        "model_seat_wait",
+                        format!(
+                            "waiting for a seat on `{door}`: {} at {attempt_host} has no free \
+                             slot, so the round is sent again when one frees, for up to {}. \
+                             esc esc stops the turn. Nothing was recorded by the round that \
+                             failed.",
+                            self.model_name(),
+                            crate::restart::span(self.cfg.self_door_restart_budget)
+                        ),
+                    );
+                }
+                let left = self
+                    .cfg
+                    .self_door_restart_budget
+                    .saturating_sub(seat_waited);
+                if left.is_zero() {
+                    self.connect_ending = Some(format!(
+                        "{} at {attempt_host}: every slot stayed busy. waited {} \
+                         ({seat_attempts} sends), then gave up; `/retry` asks again",
+                        self.model_name(),
+                        crate::restart::span(seat_waited)
+                    ));
+                    None
+                } else {
+                    let w = letibot_http::retry::self_door_backoff(seat_attempts).min(left);
+                    seat_waited += w;
+                    Some(w)
                 }
             } else if refused_connection(&e) {
                 // R683: a port with nothing behind it is retried briefly and then the turn ends
@@ -5580,6 +5650,11 @@ impl Harness {
         tried: &mut Vec<String>,
     ) -> Option<String> {
         let here = self.model_name();
+        // A model a person or a seat chose waits for its moment: `[fallback]` does not replace it.
+        // A limit takes it up at once instead (`after_the_ladder`).
+        if self.chosen_switch_waiting().is_some() {
+            return None;
+        }
         let mut list =
             crate::leticode_config::fallback_for(&self.cfg.fallback_for, &self.cfg.fallback, &here)
                 .to_vec();
@@ -5780,6 +5855,9 @@ impl Harness {
         // `fallback_notice`'s, said by the caller with the provider's own refusal in it.
         let target = model_name_of(&Some(pc.clone()));
         self.pend_switch(Some(pc), target.clone());
+        if let Some(p) = self.pending_switch.as_mut() {
+            p.forced = true;
+        }
         // A move made for MONEY leaves the way home open: the door it left is out of the way the
         // moment a call on its account succeeds, and the next turn is decided again
         // (`reconsider_the_fallback_home`). Other refusals have no such fact to wait on, so their
@@ -7001,12 +7079,12 @@ fn refused_connection(e: &letibot_turn::HttpError) -> bool {
     letibot_http::retry::Policy::what(e) == "the connection was refused"
 }
 
-/// R737: a failure a restarting self-hosted door produces BEFORE any byte of an answer: a refused
-/// connection, a connection reset before the first byte, or the `503` a server answers while it is
-/// still loading. A round that started streaming and then broke keeps today's rule, which is why
-/// `spoke` is part of the question.
+/// R737: a failure a restarting self-hosted door produces: a refused connection, a reset before
+/// the first byte, the `503` of a server still loading, or a request the server closed mid-way (an
+/// in-band `PeerClosed`, a stream that broke after it began). The caller bounds the last kind by
+/// `MID_REQUEST_RESENDS`.
 fn restarting_door(e: &letibot_turn::HttpError, spoke: bool) -> bool {
-    if refused_connection(e) {
+    if refused_connection(e) || closed_mid_request(e, spoke) {
         return true;
     }
     match e {
@@ -7016,6 +7094,15 @@ fn restarting_door(e: &letibot_turn::HttpError, spoke: bool) -> bool {
         letibot_turn::HttpError::Status { code, .. } => *code == 503,
         letibot_turn::HttpError::Malformed(_) => false,
     }
+}
+
+/// The server closed this request after taking it: its own word (`PeerClosed`), an SSE `error`
+/// event that names no `4xx` (the stream's status is already `200`), or a transport that broke once
+/// the answer had begun. Read only on a self door.
+fn closed_mid_request(e: &letibot_turn::HttpError, spoke: bool) -> bool {
+    letibot_http::retry::Policy::is_peer_closed(e)
+        || matches!(e, letibot_turn::HttpError::Status { code, .. } if *code < 300)
+        || (spoke && letibot_http::retry::Policy::closed_mid_answer(e))
 }
 
 /// R683: an address with nothing behind it, in the sentence a turn's ending and a `[fallback]`
@@ -7060,6 +7147,10 @@ fn restart_ending(
     let cause = match letibot_http::retry::Policy::what(e) {
         "the connection was reset" => "connection reset - the model server is restarting",
         "the provider said to try again" => "the server answered 503 - it is still loading",
+        "the server closed the request before it answered" => {
+            "the server closed the request - the model server is restarting"
+        }
+        _ if closed_mid_request(e, true) => "the answer broke off - the model server is restarting",
         _ => "connection refused - the model server is not running",
     };
     let sends = if tries == 1 {
@@ -9235,10 +9326,11 @@ mod restarting_door_tests {
         }
     }
 
-    /// R737: refused always; a reset only before the first byte; a 503 while it loads. A round
-    /// that spoke keeps today's rule, and so does everything else.
+    /// R737: refused always, a reset, a 503 while it loads. A request the server closed mid-way is
+    /// one too: a reset after the first byte, an in-band `PeerClosed` or SSE `error` event. A `4xx`,
+    /// a `500`, a timeout and a garbled chunk are not.
     #[test]
-    fn a_restarting_door_is_refused_a_pre_first_byte_reset_or_a_503() {
+    fn a_restarting_door_is_refused_a_reset_a_503_or_a_request_closed_mid_way() {
         assert!(restarting_door(
             &io(std::io::ErrorKind::ConnectionRefused),
             false
@@ -9251,10 +9343,18 @@ mod restarting_door_tests {
             &io(std::io::ErrorKind::ConnectionReset),
             false
         ));
-        assert!(!restarting_door(
+        assert!(restarting_door(
             &io(std::io::ErrorKind::ConnectionReset),
             true
         ));
+        let in_band = |body: &str| letibot_turn::HttpError::Status {
+            code: 200,
+            body: body.into(),
+            retry_after: None,
+        };
+        assert!(restarting_door(&in_band("PeerClosed"), false));
+        assert!(restarting_door(&in_band("decode failed"), true));
+        assert!(!restarting_door(&status(400), true));
         assert!(restarting_door(&status(503), false));
         assert!(!restarting_door(&status(500), false));
         assert!(!restarting_door(&status(429), false));

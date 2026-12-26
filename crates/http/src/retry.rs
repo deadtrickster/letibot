@@ -229,6 +229,11 @@ impl Policy {
                     // asked to send elsewhere is the ladder's, and the daemon's `[fallback]` when
                     // the ladder runs out: the router has other instances.
                     Class::TryAgain
+                } else if Self::is_peer_closed(e) || Self::is_out_of_slots(e) {
+                    // The server talking about itself after the headers went out: its backend
+                    // closed mid-request, or every slot is busy. Neither is a verdict on the
+                    // prompt.
+                    Class::TryAgain
                 } else if TRY_AGAIN.contains(code) {
                     Class::TryAgain
                 } else {
@@ -455,6 +460,109 @@ impl Policy {
         }
     }
 
+    /// A body's words, lowercased, split on punctuation and on camel case: `NoSlot` and
+    /// `no slot available` read the same.
+    fn words(body: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut cur = String::new();
+        let mut prev_lower = false;
+        for c in body.chars() {
+            if !c.is_ascii_alphanumeric() {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+                prev_lower = false;
+                continue;
+            }
+            if c.is_ascii_uppercase() && prev_lower && !cur.is_empty() {
+                out.push(std::mem::take(&mut cur));
+            }
+            prev_lower = c.is_ascii_lowercase() || c.is_ascii_digit();
+            cur.push(c.to_ascii_lowercase());
+        }
+        if !cur.is_empty() {
+            out.push(cur);
+        }
+        out
+    }
+
+    fn says_any(body: &str, phrases: &[&[&str]]) -> bool {
+        let w = Self::words(body);
+        phrases.iter().any(|p| {
+            w.windows(p.len())
+                .any(|win| win.iter().zip(p.iter()).all(|(a, b)| a == b))
+        })
+    }
+
+    /// The server's word that the connection behind it closed before the answer was whole: a
+    /// router whose backend died mid-request (`PeerClosed`), or a proxy saying so.
+    pub fn names_a_closed_peer(body: &str) -> bool {
+        Self::says_any(
+            body,
+            &[
+                &["peer", "closed"],
+                &["connection", "closed"],
+                &["connection", "reset"],
+                &["unexpected", "eof"],
+                &["proxy", "error"],
+            ],
+        )
+    }
+
+    /// The server's word that every slot it has is working (`NoSlot`, `no slot available`).
+    pub fn names_no_free_slot(body: &str) -> bool {
+        Self::says_any(
+            body,
+            &[
+                &["no", "slot"],
+                &["no", "slots"],
+                &["no", "free", "slot"],
+                &["no", "available", "slot"],
+                &["no", "idle", "slot"],
+                &["all", "slots", "busy"],
+                &["all", "slots", "are", "busy"],
+            ],
+        )
+    }
+
+    /// A closed peer, read only where the server talks about itself: a `2xx` (in band) or a
+    /// `5xx`. A `4xx` is a verdict on the request and stays one.
+    pub fn is_peer_closed(e: &HttpError) -> bool {
+        match e {
+            HttpError::Status { code, body, .. } => {
+                (*code < 400 || *code >= 500) && Self::names_a_closed_peer(body)
+            }
+            HttpError::Io(_) | HttpError::Malformed(_) => false,
+        }
+    }
+
+    /// No free slot, on the same statuses as [`Policy::is_peer_closed`].
+    pub fn is_out_of_slots(e: &HttpError) -> bool {
+        match e {
+            HttpError::Status { code, body, .. } => {
+                (*code < 400 || *code >= 500) && Self::names_no_free_slot(body)
+            }
+            HttpError::Io(_) | HttpError::Malformed(_) => false,
+        }
+    }
+
+    /// The transport broke after the answer began: a reset, a broken pipe, an early EOF, or a
+    /// stream that closed without its ending.
+    pub fn closed_mid_answer(e: &HttpError) -> bool {
+        match e {
+            HttpError::Io(err) => {
+                matches!(
+                    err.kind(),
+                    std::io::ErrorKind::ConnectionReset
+                        | std::io::ErrorKind::BrokenPipe
+                        | std::io::ErrorKind::ConnectionAborted
+                        | std::io::ErrorKind::UnexpectedEof
+                ) || err.to_string().contains("the stream closed without")
+            }
+            HttpError::Malformed(_) | HttpError::Status { .. } => false,
+        }
+    }
+
     /// A refusal no retry can lift: the account behind the key cannot pay. Only phrases naming
     /// MONEY, because a bare `quota` is the transient thing the ladder exists for, and swallowing
     /// it would stop retrying the case it was written around. A body is asked this only on
@@ -526,6 +634,10 @@ impl Policy {
                 } else if Self::is_draining(e) {
                     // Not a refusal and not a broken server: this one is leaving, and said so.
                     "the server is draining"
+                } else if Self::is_peer_closed(e) {
+                    "the server closed the request before it answered"
+                } else if Self::is_out_of_slots(e) {
+                    "every slot on the server is busy"
                 } else if TRY_AGAIN.contains(code) {
                     "the provider said to try again"
                 } else {
@@ -549,6 +661,10 @@ impl Policy {
                     // Before the status's own words: `200 server error` is what the outage row said
                     // for a drain (R479), and a reader cannot act on a status that is not the news.
                     "the server is draining".to_string()
+                } else if Self::is_peer_closed(e) {
+                    "connection closed".to_string()
+                } else if Self::is_out_of_slots(e) {
+                    "no free slot".to_string()
                 } else if *code == 429 || *code == 408 {
                     format!("{code} rate limited")
                 } else {
@@ -1003,6 +1119,65 @@ mod tests {
             "a content refusal was retried"
         );
         assert!(ladder.ending(&refused).contains("a refusal is not retried"));
+    }
+
+    /// A self-hosted router whose backend died mid-request answers `200` with an in-band
+    /// `PeerClosed`; one with every slot working answers `NoSlot`. Both are the server's weather,
+    /// never a verdict on the prompt, so the ladder retries them. A `4xx` stays a refusal.
+    #[test]
+    fn a_closed_peer_and_no_free_slot_are_try_again_and_a_4xx_stays_refused() {
+        for body in [
+            "PeerClosed",
+            "proxy error: Connection closed",
+            "peer closed (PeerClosed)",
+        ] {
+            let e = said(200, body);
+            assert!(Policy::is_peer_closed(&e), "{body}");
+            assert_eq!(Policy::standard().class(&e), Class::TryAgain, "{body}");
+            assert_eq!(Policy::brief(&e), "connection closed");
+            let mut ladder = Ladder::new(Policy::standard());
+            assert!(ladder.failed(&e).is_some(), "{body} was not retried");
+            assert!(!ladder.ending(&e).contains("a refusal is not retried"));
+        }
+        for body in ["NoSlot", "no slot available", "all slots are busy"] {
+            for code in [200u16, 500] {
+                let e = said(code, body);
+                assert!(Policy::is_out_of_slots(&e), "{code} {body}");
+                assert_eq!(Policy::standard().class(&e), Class::TryAgain, "{body}");
+            }
+        }
+        for code in [400u16, 413, 422] {
+            for body in ["PeerClosed", "NoSlot"] {
+                let e = said(code, body);
+                assert!(!Policy::is_peer_closed(&e) && !Policy::is_out_of_slots(&e));
+                assert_eq!(
+                    Policy::standard().class(&e),
+                    Class::Refused,
+                    "{code} {body}"
+                );
+            }
+        }
+        for body in [
+            "",
+            "invalid_request_error: messages[3] is not a valid JSON message",
+            "the prompt is too long for the context window",
+            "the request was rejected by the content policy",
+            "the piano slot is taken",
+            "unknown slot id",
+        ] {
+            assert!(!Policy::names_a_closed_peer(body), "{body}");
+            assert!(!Policy::names_no_free_slot(body), "{body}");
+            assert_eq!(
+                Policy::standard().class(&said(200, body)),
+                Class::Refused,
+                "{body}"
+            );
+        }
+        let early = HttpError::Io(std::io::Error::other(
+            "provider unreachable: the stream closed without `[DONE]` or a finish_reason",
+        ));
+        assert!(Policy::closed_mid_answer(&early));
+        assert!(!Policy::closed_mid_answer(&refused()));
     }
 
     /// A spent window the provider put a clock on is the limit rule's on the FIRST call and never

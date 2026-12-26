@@ -133,6 +133,9 @@ pub(crate) struct PendingSwitch {
     pub(crate) model: String,
     /// When it takes.
     pub(crate) when: SwitchWhen,
+    /// A `[fallback]` move recorded it; nobody chose it. Every other pending switch is a person's
+    /// or a seat's choice, which a limit's move must not replace.
+    pub(crate) forced: bool,
 }
 
 impl PendingSwitch {
@@ -147,6 +150,7 @@ impl PendingSwitch {
             choice,
             model,
             when,
+            forced: false,
         }
     }
 }
@@ -920,6 +924,7 @@ impl Harness {
             choice,
             model: target,
             when,
+            forced: false,
         });
         if announce {
             self.hub.warn("model_switch_pending", said.clone());
@@ -1019,6 +1024,7 @@ impl Harness {
             choice,
             model: target.clone(),
             when,
+            forced: false,
         });
         self.hub.warn(
             "model_switch_pending",
@@ -2194,6 +2200,15 @@ impl Harness {
     /// `false` when nothing is waiting under `target` (an operator's line took its place) or the
     /// switch cannot be made: the caller then ends the turn as the base always did, on the model
     /// that refused, rather than re-sending to it and meeting the same `429`.
+    /// The model a person or a seat chose while a turn ran, still waiting for its moment: `None`
+    /// when nothing waits, when a `[fallback]` move recorded it, or when it is the model on now.
+    pub(crate) fn chosen_switch_waiting(&self) -> Option<String> {
+        self.pending_switch
+            .as_ref()
+            .filter(|p| !p.forced && p.model != self.model_name())
+            .map(|p| p.model.clone())
+    }
+
     pub(crate) fn take_the_fallbacks_move_now(&mut self, target: &str) -> bool {
         let Some(pending) = self.pending_switch.take() else {
             return false;
