@@ -117,7 +117,9 @@ impl MessagesBackend for Echo {
             finish: Finish::Stop,
             cost: TurnCost {
                 meter: Meter::Metered,
-                prompt_tokens: 100,
+                // No count: the fold re-plans by the door's count, and a made-up one would shrink
+                // the plan these tests compare against.
+                prompt_tokens: 0,
                 cached_tokens: 0,
                 generated_tokens: 12,
                 wall_ms: 5,
