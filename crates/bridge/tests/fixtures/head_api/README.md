@@ -32,7 +32,8 @@ Rules the set pins:
   card.
 - The completion stream carries the record's `notice` and `user` rows as additive `event: row` SSE
   events beside the `data:` chunks, each `data` one item of the history shape (`{seq,role,text,ts,
-  turn_id}`, a notice adding `of` and `messages`). The prompt the completion itself sent is not
+  turn_id}`, a notice adding `of` and `messages`, the row that opened a wake turn adding `wake: true` -
+  see the history rule below). The prompt the completion itself sent is not
   echoed; a prompt another head sends and a notice injected mid-turn are (`docs/remote-control.md`,
   Rows beside the chunks).
 - An own permission card lists its `allow_always` rung as a normal choice with `"kind": "allow_always"`
@@ -221,9 +222,16 @@ Rules the set pins:
   `version: 2`, `args`, `edits`, `label` and all - are the ones the stream sent for that call; a
   question is the same `letibot-card` fence with `settled: true` and the answer in `note`. The ask's
   own tool row and the operator's answer row are that card's and not two more messages, and the kinds
-  a chat has no line for - reasoning, an assistant row carrying only calls, anything this build does
-  not read - are not replayed at all. `total` counts every row, including those that render as
-  nothing. Owner-only: a non-owner token is `403` `not_owner`.
+  a chat does not draw are not items (`docs/remote-control.md`, the history route). `turn_id` names
+  the turn a row belongs to, `<transcript id>#<seq of the row that opened it>`: the operator's
+  prompt, or - a WAKE - an agent's or a peer's row (a `[meanwhile]` batch, a room message, a
+  `[restart]`/`[reseat]` notice) that follows a finished answer or a restart or reseat row. Only that
+  wake row's item carries `"wake": true`; a delivery inside a running turn keeps the current turn.
+  A chat groups rows into messages by `turn_id`, so every wake turn is its own message: a mock that
+  gives three wakes one turn id merges them, which is the bug this key fixes. Additive: no fence or
+  protocol number moved. The kinds a chat has no line for - reasoning, an assistant row carrying only
+  calls, anything this build does not read - are not replayed at all. `total` counts every row,
+  including those that render as nothing. Owner-only: a non-owner token is `403` `not_owner`.
 - A call that made something a person can look at puts ONE `letibot-media` fence right after its own
   tool fence: `{"version":1,"call_id":"…","items":[{"id","kind","mime","name","bytes","width?",
   "height?"}]}`, `kind` one of `image`, `model`, `video`, `file`. It carries **no byte** of the media
