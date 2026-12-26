@@ -183,7 +183,9 @@ class Stage1:
             p.requires_grad_(False)
         self.layers = inject_adapter_in_model(lora_config(), layers)
         self.lora = [p for n, p in self.layers.named_parameters() if "lora_" in n]
+        # Stage 0's get_peft_model keeps adapters in fp32; bf16 LoRA weights would drop small AdamW steps.
         for p in self.lora:
+            p.data = p.data.float()
             p.requires_grad_(True)
         self.opt = torch.optim.AdamW(self.lora, lr=lr_default, weight_decay=0.0)
         self.link = link
@@ -193,9 +195,13 @@ class Stage1:
     def run(self, hidden, meta, grad):
         kw = {"position_embeddings": meta["position_embeddings"], "attention_mask": meta.get("attention_mask"),
               "conv_mask": meta.get("conv_mask"), "cache": None, "ple_input_ids": None}
-        h = hidden
-        for layer in self.layers:
-            h = checkpoint(layer, h, use_reentrant=False, **kw) if grad else layer(h, **kw)
+        # Stage 0 runs under the trainer's autocast; its layers are only correct under the same one.
+        # Non-reentrant checkpoint restores this autocast state for the backward recompute.
+        amp = meta.get("autocast")
+        with torch.autocast(self.link.device.type, dtype=amp or torch.bfloat16, enabled=amp is not None):
+            h = hidden
+            for layer in self.layers:
+                h = checkpoint(layer, h, use_reentrant=False, **kw) if grad else layer(h, **kw)
         return h
 
     def serve(self):
@@ -214,12 +220,13 @@ class Stage1:
                 else:
                     with torch.no_grad():
                         out = self.run(hidden, meta, False)
+                self.link.send_obj({"shape": tuple(out.shape), "dtype": out.dtype})
                 self.link.send_tensor(out.detach())
             elif op == "bwd":
                 hidden, out = self.graphs.pop(cmd["mb"])
                 grad = self.link.recv_tensor(out.shape, out.dtype)
                 out.backward(grad)
-                self.link.send_tensor(hidden.grad)
+                self.link.send_tensor(hidden.grad.to(hidden.dtype))
             elif op == "drop":
                 self.graphs.pop(cmd["mb"], None)
             elif op == "step":
@@ -347,14 +354,15 @@ class _Remote(torch.autograd.Function):
     @staticmethod
     def forward(ctx, hidden, stage):
         ctx.stage, ctx.mb = stage, stage._fwd(hidden, grad=True)
+        ctx.in_shape, ctx.in_dtype, ctx.out_dtype = hidden.shape, hidden.dtype, stage._last.dtype
         return stage._last
 
     @staticmethod
     def backward(ctx, grad):
         link = ctx.stage.link
         link.send_obj({"op": "bwd", "mb": ctx.mb})
-        link.send_tensor(grad)
-        return link.recv_tensor(grad.shape, grad.dtype), None
+        link.send_tensor(grad.to(ctx.out_dtype))
+        return link.recv_tensor(ctx.in_shape, ctx.in_dtype), None
 
 
 class RemoteStage(torch.nn.Module):
@@ -368,11 +376,15 @@ class RemoteStage(torch.nn.Module):
 
     def _fwd(self, hidden, grad):
         self._mb += 1
-        meta = self._meta
+        meta = dict(self._meta)
+        dev = hidden.device.type
+        meta["autocast"] = torch.get_autocast_dtype(dev) if torch.is_autocast_enabled(dev) else None
         self.link.send_obj({"op": "fwd", "mb": self._mb, "grad": grad, "shape": tuple(hidden.shape),
                             "dtype": hidden.dtype, "meta": meta})
         self.link.send_tensor(hidden.detach())
-        self._last = self.link.recv_tensor(hidden.shape, hidden.dtype)
+        # Stage 1's output dtype follows its autocast, not the input's.
+        head = self.link.recv_obj()
+        self._last = self.link.recv_tensor(head["shape"], head["dtype"])
         return self._mb
 
     def forward(self, hidden_states, position_embeddings=None, attention_mask=None, conv_mask=None, cache=None,
