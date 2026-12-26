@@ -275,3 +275,37 @@ fn the_instruction_scopes_the_record_to_its_part() {
     assert!(text.contains("`read` /a.rs"));
     assert!(!text.contains("## Next Move"));
 }
+
+#[test]
+fn a_long_command_is_covered_by_its_head_and_a_gap_alone_is_not_refused() {
+    let long = format!(
+        "cd /srv/app && cargo test --offline -j 8 {}",
+        "x".repeat(200)
+    );
+    let args = serde_json::json!({ "command": long }).to_string();
+    let items = vec![
+        user("run it"),
+        call("c1", "bash", &args),
+        result("c1", "bash", true, "ok"),
+        user("again"),
+        call("c2", "bash", &args),
+        result("c2", "bash", true, "ok"),
+        user("more"),
+        user("more"),
+    ];
+    let c = Chunk {
+        from: 0,
+        to: 3,
+        tokens: 3,
+    };
+    // The record names nothing; the harness's call map carries the command clipped.
+    let calls = call_map(&items[..3], 1_000);
+    let rec = render_segment(1, "## Decisions\n- none", "", &calls);
+    let v = judge(&items, &c, "", &rec);
+    assert!(v.forward_misses.is_empty(), "{:?}", v.forward_misses);
+
+    let bare = render_segment(1, "## Decisions\n- none", "", "");
+    let v = judge(&items, &c, "", &bare);
+    assert!(!v.passed());
+    assert!(!v.refuses(), "a gap is asked about, then kept");
+}

@@ -460,6 +460,13 @@ impl Verdict {
             && self.contradictions.is_empty()
     }
 
+    /// Whether a record that failed its second ask is refused rather than kept: only for what would
+    /// freeze a wrong fact into the prefix. A gap after the second ask is kept and counted, as
+    /// today's fold keeps a thin record after its one re-ask.
+    pub fn refuses(&self) -> bool {
+        !self.fidelity.introduced.is_empty() || !self.contradictions.is_empty()
+    }
+
     /// The re-ask, naming the gap, or `None` when the record passes.
     pub fn ask_again(&self) -> Option<String> {
         if self.passed() {
@@ -508,6 +515,16 @@ fn established(record: &str) -> String {
     let body = &record[at + "## Established".len()..];
     let end = body.find("\n## ").unwrap_or(body.len());
     body[..end].to_string()
+}
+
+/// Whether the record names `needle`. A long one (a command line) counts when its head is there:
+/// the call map carries it clipped to [`SIGNATURE_CHARS`], and that head is what makes the call again.
+fn covered(hay: &str, needle: &str) -> bool {
+    if hay.contains(needle) {
+        return true;
+    }
+    let head: String = needle.chars().take(SIGNATURE_CHARS / 2).collect();
+    needle.chars().count() > SIGNATURE_CHARS / 2 && hay.contains(&head)
 }
 
 /// What the items used: paths and commands of their calls, and identifiers their model rows spell.
@@ -568,7 +585,7 @@ pub fn judge(items: &[TranscriptItem], chunk: &Chunk, held: &str, record: &str) 
         .into_iter()
         .filter(|r| {
             let needle = flat(r);
-            !needle.is_empty() && chunk_text.contains(&needle) && !hay.contains(&needle)
+            !needle.is_empty() && chunk_text.contains(&needle) && !covered(&hay, &needle)
         })
         .collect();
 
