@@ -517,6 +517,12 @@ fn established(record: &str) -> String {
     body[..end].to_string()
 }
 
+/// A job handle (`j11965`): the facts item at the head of the tail carries live jobs, so the
+/// record is not asked for them.
+fn is_job_handle(s: &str) -> bool {
+    s.len() > 1 && s.starts_with('j') && s[1..].bytes().all(|b| b.is_ascii_digit())
+}
+
 /// Whether the record names `needle`. A long one (a command line) counts when its head is there:
 /// the call map carries it clipped to [`SIGNATURE_CHARS`], and that head is what makes the call again.
 fn covered(hay: &str, needle: &str) -> bool {
@@ -595,7 +601,10 @@ pub fn judge(
         .into_iter()
         .filter(|r| {
             let needle = flat(r);
-            !needle.is_empty() && chunk_text.contains(&needle) && !covered(&hay, &needle)
+            !needle.is_empty()
+                && !is_job_handle(&needle)
+                && chunk_text.contains(&needle)
+                && !covered(&hay, &needle)
         })
         .collect();
 

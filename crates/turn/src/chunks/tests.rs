@@ -338,3 +338,25 @@ fn what_the_harness_carries_counts_as_named_and_is_never_invented() {
     );
     assert!(v.passed(), "{v:?}");
 }
+
+#[test]
+fn a_job_handle_used_later_is_not_asked_for() {
+    let items = vec![
+        user("start the build"),
+        call("c1", "bash", r#"{"command":"make"}"#),
+        result("c1", "bash", true, "started job j11965"),
+        user("next"),
+        said("waiting on j11965"),
+        user("more"),
+        user("more"),
+    ];
+    let c = Chunk {
+        from: 0,
+        to: 3,
+        tokens: 3,
+    };
+    let rec = render_segment(1, "## Decisions\n- build started", "", "- `bash` make");
+    let v = judge(&items, &c, "", &rec, "");
+    assert!(v.forward_misses.is_empty(), "{:?}", v.forward_misses);
+    assert!(v.passed(), "{v:?}");
+}
