@@ -581,3 +581,59 @@ fn a_box_that_never_answered_adds_nothing() {
     assert_eq!(status, 404, "{body}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A hub in front of a stub box, with an owner and a non-owner token.
+fn stub_hub(tag: &str, stub: &StubBox) -> (SocketAddr, Serving, std::path::PathBuf) {
+    let _ = letibot_bridge::exe_stamp::refuse_if_replaced();
+    let dir = std::env::temp_dir().join(format!("hub-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let users = dir.join("tokens");
+    private_file(
+        &users,
+        &format!("alice {TOKEN_A} 2026-12-21 owner\nphone {TOKEN_B}\n"),
+    );
+    let link = dir.join("testbox.token");
+    private_file(&link, &format!("{TOKEN_LINK}\n"));
+    let hub = Hub::new(vec![BoxDef {
+        name: BOX.into(),
+        addr: stub.addr.to_string(),
+        token_file: link,
+    }]);
+    let (addr, serving) = serve(
+        head_api::Server::new(
+            head_api::read_tokens(&users).unwrap(),
+            dir.join("no-store"),
+            dir.join("no-run"),
+            HUB.into(),
+        )
+        .with_hub(Some(hub)),
+    );
+    (addr, serving, dir)
+}
+
+/// The non-owner's Stop exemption covers `POST` on a one-segment model only. Any other method,
+/// a deeper path or an encoded `/` in the model is refused at the hub and never sent on.
+#[test]
+fn a_non_owner_stop_is_post_on_one_segment_only() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let stub = StubBox::open(r#"{"stub":"from-the-box"}"#);
+    let (addr, _serving, dir) = stub_hub("stop-shape", &stub);
+    for (method, path) in [
+        ("GET", format!("/v1/sessions/s-1@{BOX}/interrupt")),
+        ("DELETE", format!("/v1/sessions/s-1@{BOX}/interrupt")),
+        ("POST", format!("/v1/sessions/s-1@{BOX}/deep/interrupt")),
+        ("GET", format!("/v1/sessions/s-1@{BOX}/history/interrupt")),
+        ("POST", format!("/v1/sessions/a%2Fb@{BOX}/interrupt")),
+    ] {
+        let (status, got) = call(addr, method, &path, TOKEN_B, None);
+        assert_eq!(status, 403, "{method} {path}: {got}");
+        assert_eq!(error_code(&got), "not_owner", "{method} {path}: {got}");
+    }
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+    let stop = format!("/v1/sessions/s-1@{BOX}/interrupt");
+    let (status, got) = call(addr, "POST", &stop, TOKEN_B, None);
+    assert_eq!(status, 200, "{got}");
+    assert_eq!(stub.seen(), vec![format!("POST {stop} HTTP/1.1")]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
