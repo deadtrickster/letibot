@@ -1426,13 +1426,10 @@ impl Peer {
         });
     }
 
-    /// Dial the boxes an operator NAMED, and keep doing it while their link is down. This is the
-    /// half of peering that does not need a beacon at all: a box whose `[peering] peers` names the
-    /// address of the other has it before anything is heard on the LAN, and a beacon that cannot
-    /// get out (a Mac whose Local Network permission was never granted) costs it nothing.
-    ///
-    /// It is a thread of its own rather than a round of the announce loop: a box that names its
-    /// peers keeps dialling them even while the beacon is failing or being opened again.
+    /// Dial the boxes an operator NAMED, and keep doing it while their link is down. This half of
+    /// peering needs no beacon, so a box whose beacon cannot get out (a Mac without Local Network
+    /// permission) still links. Its own thread, so dialling continues while the beacon fails or
+    /// reopens.
     fn spawn_named(&self) {
         if self.inner.named.is_empty() {
             return;
@@ -1570,9 +1567,9 @@ fn dial(inner: &Arc<Inner>, addr: SocketAddr, host: Option<&str>) -> std::io::Re
 fn run_link(inner: &Arc<Inner>, stream: TcpStream, how: Dialed) -> std::io::Result<()> {
     stream.set_nodelay(true)?;
     stream.set_write_timeout(Some(WRITE))?;
-    // The handshake is bounded and the link is not: a box that dials and then says nothing used to
-    // hold a thread and three descriptors for the life of the coordinator, and a port that has
-    // gone quiet is a connection, not a link. Cleared below, because an idle link is a link.
+    // The handshake is bounded and the link is not: a box that dials and says nothing must not
+    // hold a thread and descriptors for the life of the coordinator. Cleared below, because an
+    // idle link is a link.
     stream.set_read_timeout(Some(HANDSHAKE))?;
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut writer = stream.try_clone()?;
@@ -1907,7 +1904,7 @@ enum HandshakeErr {
 /// One line as a frame, for a handshake: a line this build cannot read is a REFUSAL and not a skip.
 /// Before a link is up there is nothing but a handshake that could have sent it, so a frame this
 /// build does not know is the far side speaking another peering protocol - which is what an old
-/// coordinator answers a newer box with, and what used to become a dial every two seconds.
+/// coordinator answers a newer box with. Redialing it every two seconds would never succeed.
 fn read_handshake_frame(
     reader: &mut BufReader<TcpStream>,
 ) -> Result<Option<PeerFrame>, HandshakeErr> {

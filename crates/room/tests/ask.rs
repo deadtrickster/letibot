@@ -913,8 +913,7 @@ impl Raw {
 }
 
 /// A family label is the mail a suffixed bridge seat reads; it is not a seat. The ask records the
-/// seat it reaches, or the seat that was asked is refused as not the target: `cc@dead` asked
-/// `cc@letibot`, the ask reached `cc@letibot-d5d`, and its answer was turned away (ask #7878).
+/// seat it reaches, or the seat that was asked is refused as not the target.
 #[test]
 fn an_ask_of_a_family_label_records_the_seat_behind_it() {
     let dir = Scratch::new();

@@ -350,13 +350,10 @@ fn an_fyi_wakes_only_the_reader_it_names_and_a_blocker_wakes_its_room_and_its_ta
     assert_eq!(fyi_dm.reach(false), chat::Reach::Passing);
 }
 
-/// An `announce` names the ROOM and not a reader, so the room keeps that fact and every seat it may
-/// show the line to is owed it - a session whose own room is elsewhere included. It asks nothing of
-/// its reader, so it is a NOTE there: a seat it does not name holds the line for its next turn and
-/// is not woken - an announcement that started a turn in every idle session of the host room was a
-/// cold prefill per session for a line none of them had to answer. Before this an announcement was
-/// stored as an ordinary post with no kind ref at all, so every reader downstream saw host chatter
-/// between others and dropped it.
+/// An `announce` names the ROOM and not a reader, so every seat the room may show it to is owed it,
+/// a session whose own room is elsewhere included. It asks nothing, so it is a NOTE: a seat it does
+/// not name holds it for its next turn and is not woken, which would cost a cold prefill per idle
+/// session.
 #[test]
 fn an_announcement_is_read_back_and_reaches_every_seat_of_the_room() {
     let dir = Scratch::new();

@@ -400,8 +400,8 @@ fn a_beacon_socket_that_fails_its_sends_recovers_and_links() {
     });
 }
 
-/// A beacon socket that could not be opened at boot (the network is up later) is opened again: the
-/// loop used to return on that error, and the box was never found until it was restarted.
+/// A beacon socket that could not be opened at boot (the network is up later) is opened again,
+/// so the box is found without a restart.
 #[test]
 fn a_beacon_socket_that_cannot_be_opened_at_boot_is_opened_again_and_links() {
     let lan = Lan::new();

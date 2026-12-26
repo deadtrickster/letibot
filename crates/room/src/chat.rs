@@ -505,7 +505,7 @@ pub struct Message {
     /// Todo and merge-queue rows this message is about.
     #[serde(default)]
     pub refs: Vec<Ref>,
-    /// Pictures and files the message carries. Absent from every line written before P0, so an
+    /// Pictures and files the message carries. Absent from older lines, so an
     /// old store replays unchanged: the field is defaulted and skipped when it is empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
@@ -1154,12 +1154,8 @@ pub fn echo_of(text: &str, to: Option<&str>, recent: &[Message]) -> Option<u64> 
 }
 
 /// The most lines, and the most BYTES, a post may have before the room files it as a record: the
-/// room carries the first line and a pointer, and the whole text is one `read` away.
-///
-/// One number, and it is the smallest bound on the walk to a reader: a row carried here has to
-/// survive every wake (`harnessd::room::wake::CHAT_TEXT_MAX` also 600), because a body carried by
-/// the room and cut by the wake has no door at all. #1109 - a 353-byte dm of five lines - was filed
-/// under the old three lines and reached its reader as `room read #1109`: a tool call for a paragraph.
+/// room carries the first line and a pointer, and the whole text is one `read` away. The byte bound
+/// matches `harnessd::room::wake::CHAT_TEXT_MAX`: a body the wake would cut has no door at all.
 pub const RECORD_LINES: usize = 20;
 pub const RECORD_INLINE: usize = 600;
 /// The most of a record's first line the room itself carries, in bytes.
@@ -3394,16 +3390,13 @@ impl Chat {
     }
 
     /// What `id` missed: visible messages after its cursor that pass `attention`, oldest first, up
-    /// to `limit`, plus how many visible ones were left out. Moves nothing.
-    /// Two arguments because they answer two questions: `id` is whose cursor is read - a seat keeps
-    /// it across a rename - and `name` is how that seat is addressed in the text (`to`, a mention),
-    /// which is the label and moves when the seat takes another.
-    /// `family` is the name a suffixed bridge also answers to: its mail counts under this cursor.
-    /// A message the seat was NOT addressed to but whose watch caught it arrives here like a direct
-    /// one - same cursor, same page - and carries the watch in its `via`, so the reader knows why.
-    /// Only the CHEAP matchers are scored here: a `{like: …}` watch is scored where the message is
-    /// said, because a page that scored one would embed a page of texts under the chat lock this
-    /// method is called with. A meaning match reaches its reader through the push it arrived on.
+    /// to `limit`, plus how many were left out. Moves nothing. `id` is whose cursor is read (it
+    /// survives a rename), `name` how the seat is addressed in text, and `family` the name a
+    /// suffixed bridge also answers to. A watched message arrives like a direct one and carries the
+    /// watch in `via`.
+    ///
+    /// Only the cheap matchers are scored here: a `{like: …}` watch is scored where the message is
+    /// said, since scoring it here would embed texts under the chat lock.
     #[allow(clippy::too_many_arguments)]
     pub fn inbox(
         &self,

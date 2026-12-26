@@ -29,8 +29,8 @@ const COOKIE: &str = "a word only this LAN knows";
 /// to read to know it.
 const WHY: &str = "No route to host (os error 65)";
 
-/// A beacon socket that fails on demand. `reopens` is how many times the loop threw one away - the
-/// socket a box cut off at boot needs and never used to get.
+/// A beacon socket that fails on demand. `reopens` is how many times the loop threw one away and
+/// opened another, which a box cut off at boot needs.
 #[derive(Clone)]
 struct Deaf {
     sends: Arc<AtomicU64>,
@@ -244,8 +244,7 @@ fn a_coordinator_that_cannot_send_tells_the_operator_once_and_opens_a_new_socket
 
 #[test]
 fn a_socket_that_cannot_be_read_is_not_the_end_of_the_beacon_loop() {
-    // The loop used to `return` on a read error: the box could then never be found again, and
-    // nothing said so either.
+    // A loop that returned on a read error would leave the box never found again, silently.
     let deaf = Deaf::new(false, true);
     let _machine = Machine::open("unreadable", deaf.clone());
     wait_until("the beacon loop to outlive a read error", || {

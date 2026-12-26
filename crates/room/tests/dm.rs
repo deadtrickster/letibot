@@ -258,7 +258,7 @@ fn a_dm_to_a_bridge_that_is_away_is_refused_naming_the_ones_that_answer() {
     assert!(logged(&dir).is_empty(), "a refused dm writes nothing");
 }
 
-/// The project-scoped refusal is operator-overridden (R606): a name that fits a seat in another
+/// The project-scoped refusal is operator-overridden: a name that fits a seat in another
 /// project is that seat, and a dm by the nick reaches it - cross-project consent is a separate
 /// rule, asked of the addressee, not a refusal of the name.
 #[test]
@@ -790,7 +790,7 @@ fn a_dm_across_projects_asks_the_addressee_and_needs_its_yes() {
     tell(&me, vec![top("s-mine", "mine")]);
     tell(&them, vec![top("s-theirs", "theirs")]);
 
-    // The id form, which used to cross unasked.
+    // The id form needs consent too.
     let refusal = refused(me.dm("1", "s-theirs", "a word in private"));
     assert!(
         matches!(refusal, Refused::DmNeedsConsent { .. }),
@@ -849,10 +849,7 @@ fn a_dm_across_projects_asks_the_addressee_and_needs_its_yes() {
 }
 
 /// The repeat test asks whether the SAME reader is being told the same thing twice. A dm's echo key
-/// carries its addressee, so the same words to two seats are two messages - before this the second
-/// was refused as a repeat of the first, and a session could tell only one of its own project's
-/// seats a fact (R460, mac1 #4236: the echo check refused a dm to nvidia-lru as a repeat of #1730,
-/// same text and a different recipient).
+/// carries its addressee, so the same words to two seats are two messages, not a repeat.
 #[test]
 fn the_same_words_to_two_seats_are_two_direct_messages() {
     let dir = Scratch::new();
@@ -887,8 +884,7 @@ fn the_same_words_to_two_seats_are_two_direct_messages() {
 
 /// A one-message consent is spent by the message that ARRIVES, not by the attempt. A send the room
 /// refuses after the consent gate - here as a repeat - delivered nothing, so the grant is still
-/// there for the next one (R460, mac1 #4236: the addressee answered `allow once`, the echo check
-/// refused the send, and the next dm asked for consent again as #1733).
+/// there for the next one.
 #[test]
 fn a_send_refused_after_the_consent_gate_does_not_spend_the_grant() {
     let dir = Scratch::new();

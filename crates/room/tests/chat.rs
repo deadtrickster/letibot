@@ -697,7 +697,7 @@ fn a_member_joining_a_busy_room_gets_a_digest_and_its_mention_verbatim() {
 
 /// A line said while a seat is joining reaches it exactly once: pushed live or folded into the
 /// join digest, never both. The seam holds the joining thread after its registration and digest
-/// snapshot - the window that used to say the same line twice.
+/// snapshot - the window where a line could be said twice.
 #[test]
 fn a_line_said_as_a_seat_joins_is_delivered_once() {
     let dir = Scratch::new();
