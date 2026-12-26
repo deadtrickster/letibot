@@ -11,7 +11,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -87,10 +87,10 @@ struct Inner {
     socket: PathBuf,
     client: Mutex<Option<Arc<Client>>>,
     /// One end of every open `GET /v1/rooms/events`, by the id this hands its owner.
-    streams: Mutex<Vec<(u64, Sender<Value>)>>,
+    streams: Mutex<Vec<(u64, SyncSender<Value>)>>,
     next_stream: AtomicU64,
     /// R734: one end of every open `GET /v1/seats/events`, carrying the operator's DMs.
-    seat_streams: Mutex<Vec<(u64, Sender<Value>)>>,
+    seat_streams: Mutex<Vec<(u64, SyncSender<Value>)>>,
     next_seat_stream: AtomicU64,
     /// The `Say` frame's id: one per post, so a frame the room replays is recognisable.
     next_said: AtomicU64,
@@ -458,7 +458,7 @@ impl Rooms {
     /// The end of an events stream that is not the room's: the id to take it off again with, and
     /// the messages. Subscribe before opening the connection, so nothing said in between is lost.
     pub fn subscribe(&self) -> (u64, Receiver<Value>) {
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(STREAM_QUEUE);
         let id = self.inner.next_stream.fetch_add(1, Ordering::SeqCst);
         self.inner
             .streams
@@ -480,7 +480,7 @@ impl Rooms {
     /// to the operator's connection. Subscribe before opening the connection, so a DM in between
     /// is lost to nobody.
     pub fn subscribe_seats(&self) -> (u64, Receiver<Value>) {
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(STREAM_QUEUE);
         let id = self.inner.next_seat_stream.fetch_add(1, Ordering::SeqCst);
         self.inner
             .seat_streams
@@ -596,16 +596,25 @@ impl Rooms {
     }
 }
 
-/// Each open stream gets the row; one that has gone comes off the list.
+/// Rows an events stream may hold unsent. A client that stops reading is dropped at this many,
+/// so its queue never grows past it; it reconnects and reads again.
+pub const STREAM_QUEUE: usize = 1024;
+
+/// Each open stream gets the row; one that has gone or is this far behind comes off the list.
 fn fan(inner: &Arc<Inner>, row: Value) {
     let mut streams = inner.streams.lock().unwrap_or_else(|e| e.into_inner());
-    streams.retain(|(_, tx)| tx.send(row.clone()).is_ok());
+    offer(&mut streams, &row);
 }
 
-/// Each open seats stream gets the DM row; one that has gone comes off the list.
+/// Each open seats stream gets the DM row; one that has gone or is full comes off the list.
 fn fan_seats(inner: &Arc<Inner>, row: Value) {
     let mut streams = inner.seat_streams.lock().unwrap_or_else(|e| e.into_inner());
-    streams.retain(|(_, tx)| tx.send(row.clone()).is_ok());
+    offer(&mut streams, &row);
+}
+
+/// Never blocks: a full queue drops its stream, whose handler then sees the end and closes.
+fn offer(streams: &mut Vec<(u64, SyncSender<Value>)>, row: &Value) {
+    streams.retain(|(_, tx)| tx.try_send(row.clone()).is_ok());
 }
 
 /// R734: the one message a seats stream carries from the hub - a direct message, as the room
@@ -852,6 +861,42 @@ fn wrong_answer(what: &str, other: &Response) -> RoomError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stream_that_stops_reading_is_dropped_at_its_queue_bound() {
+        let rooms = Rooms::at(PathBuf::from("/nowhere.sock"));
+        let (slow, slow_rx) = rooms.subscribe();
+        let (_, quick_rx) = rooms.subscribe();
+        let (_, seats_rx) = rooms.subscribe_seats();
+        for n in 0..STREAM_QUEUE {
+            fan(&rooms.inner, json!({ "n": n }));
+            assert_eq!(quick_rx.recv().unwrap()["n"], json!(n));
+        }
+        assert_eq!(rooms.inner.streams.lock().unwrap().len(), 2);
+        fan(&rooms.inner, json!({ "n": STREAM_QUEUE }));
+        let left: Vec<u64> = rooms
+            .inner
+            .streams
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|s| s.0)
+            .collect();
+        assert!(!left.contains(&slow), "{left:?}");
+        assert_eq!(left.len(), 1);
+        assert_eq!(quick_rx.recv().unwrap()["n"], json!(STREAM_QUEUE));
+        // The dropped stream drains what it holds, then sees the end.
+        assert_eq!(slow_rx.try_iter().count(), STREAM_QUEUE);
+        assert!(matches!(
+            slow_rx.recv_timeout(std::time::Duration::from_millis(10)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        for n in 0..=STREAM_QUEUE {
+            fan_seats(&rooms.inner, json!({ "n": n }));
+        }
+        assert!(rooms.inner.seat_streams.lock().unwrap().is_empty());
+        assert_eq!(seats_rx.try_iter().count(), STREAM_QUEUE);
+    }
 
     #[test]
     fn a_kind_is_the_rooms_word_list_and_anything_else_is_refused_by_name() {
