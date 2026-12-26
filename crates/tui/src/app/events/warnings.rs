@@ -550,6 +550,7 @@ impl App {
                     r.said = said;
                     r.log = log;
                     r.ended = ended;
+                    r.moved_ms = ts;
                 }
                 // The row is a seam the walk has already passed and the walk is incremental, so the
                 // one honest way to move a drawn row is to make it draw again from the row before.
@@ -578,6 +579,7 @@ impl App {
             log,
             ended,
             ts,
+            moved_ms: ts,
         }));
     }
 }
