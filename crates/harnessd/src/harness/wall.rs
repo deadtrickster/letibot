@@ -3510,6 +3510,67 @@ impl Harness {
         self.clear_reseat_at_compaction();
     }
 
+    /// The fold benchmark's door onto a prompt: an exported system and tool list seated as this
+    /// session's prefix, in the store (a row, and this transcript's address for it) and in memory.
+    pub(crate) fn bench_seat_prefix(
+        &mut self,
+        system: String,
+        tools_json: Vec<String>,
+    ) -> Result<(), HarnessError> {
+        if !self.session.items.is_empty() {
+            return Err(HarnessError::Setup(
+                "the bench prompt is seated before any row is appended".into(),
+            ));
+        }
+        let prefix = StablePrefix { system, tools_json };
+        // The session's ledger is the prefix's rendering, so a new prompt is a new session: the
+        // rows the bench appends afterwards are tokenised against the prefix they are seated on.
+        let opened = self
+            .engine
+            .open(&self.transcript_id, &prefix)
+            .map_err(|e| HarnessError::Setup(format!("rendering the bench prompt: {e}")))?;
+        let rec = StablePrefixRecord {
+            dialect_sha: hex32(&self.render.spec().template_sha),
+            system: prefix.system.clone(),
+            tools_json: prefix.tools_json.clone(),
+            tokens: opened.ledger.prefix_tokens().to_vec(),
+            h_init: opened.ledger.h_init(),
+            vocab_source: self.engine.vocab().source().to_string(),
+            effort: self.cfg.effort.clone(),
+        };
+        let store = self
+            .store
+            .as_ref()
+            .ok_or_else(|| HarnessError::Setup("no store to record the bench prompt in".into()))?;
+        let id = store
+            .put_stable_prefix(&rec)
+            .map_err(|e| HarnessError::Store(e.to_string()))?;
+        store
+            .set_transcript_prefix(&self.transcript_id, &id)
+            .map_err(|e| HarnessError::Store(e.to_string()))?;
+        self.session = opened;
+        self.speak(prefix, id);
+        // The exported prompt IS the whole system the model read: no live notes are added to it.
+        self.set_late_system(String::new());
+        Ok(())
+    }
+
+    /// The fold benchmark's door onto the adapter: a fixture's fake, or a door shared with the
+    /// benchmark's own arm, so the fold and the arm are answered by the same adapter.
+    pub(crate) fn bench_set_door(&mut self, door: Box<dyn letibot_backend::MessagesBackend>) {
+        self.provider = Some(door);
+    }
+
+    /// The door the harness holds, taken out so a caller can share it with its own requests.
+    pub(crate) fn bench_take_door(&mut self) -> Option<Box<dyn letibot_backend::MessagesBackend>> {
+        self.provider.take()
+    }
+
+    /// The tool schemas the prompt in force announces, as a request sends them.
+    pub(crate) fn bench_tools_json(&self) -> &[String] {
+        &self.prefix.tools_json
+    }
+
     /// Whether the operator chose to wait for the next compaction to re-seat this session.
     pub fn reseat_at_compaction(&self) -> bool {
         self.reseat_at_compaction
