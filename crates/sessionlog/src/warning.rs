@@ -111,6 +111,13 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Class::Failure,
         Action::Do("lower the tail share, or raise the window"),
     ),
+    // The summary turn answered with no text, so the fold was refused and nothing was dropped.
+    // The window it was to free is still full, which is the reader's to act on.
+    (
+        "compaction_empty_summary",
+        Class::Failure,
+        Action::Do("`/compact` tries again"),
+    ),
     // A compaction asked for mid-turn, waiting for that turn to end. State behind the status row.
     ("compaction_pending", Class::Routine, Action::Nothing),
     // The built-in embedding model is being fetched for the first time; said once at start.
@@ -2319,15 +2326,15 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_151_routine_18_refused_and_140_failures() {
+    fn the_table_is_151_routine_18_refused_and_141_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 309, "the table's size");
+        assert_eq!(TABLE.len(), 310, "the table's size");
         // 151: housekeeping, a command's own answer, and a hiccup already being handled.
         assert_eq!(count(Class::Routine), 151, "the limits are routine");
         assert_eq!(count(Class::Refused), 18, "the eighteen in READER_INPUT");
-        // 140, and 151 + 18 + 140 is the 309 above: every row sits in exactly one register.
-        assert_eq!(count(Class::Failure), 140);
+        // 141, and 151 + 18 + 141 is the 310 above: every row sits in exactly one register.
+        assert_eq!(count(Class::Failure), 141);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);
         assert_eq!(class("memory_high"), Class::Failure);
