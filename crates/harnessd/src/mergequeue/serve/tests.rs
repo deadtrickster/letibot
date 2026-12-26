@@ -7763,18 +7763,22 @@ impl GateRunner for Recording {
 /// A `pass` loop that drives a row's OWN gate to its verdict without settling - a settle drives
 /// every gate the verdict starts, and a test that wants to look at what a landing leaves before the
 /// full gate takes the next pass must not let it.
+///
+/// Bounded by [`SERVE_BUDGET`], as [`pass_until`] is: the gate is a real process, and a count of
+/// passes is a guess at how fast a loaded box runs one.
 fn drive(w: &World, q: &RepoQueue, id: &str) -> MergeState {
-    let mut state = MergeState::Queued;
-    for _ in 0..60 {
-        state = w.store().merge_row(id).unwrap().unwrap().state;
-        if !matches!(state, MergeState::Queued | MergeState::Gating) {
-            return state;
+    let stop = AtomicBool::new(false);
+    let state = || w.store().merge_row(id).unwrap().unwrap().state;
+    let left = crate::testing::wait_until(SERVE_BUDGET, || {
+        if !matches!(state(), MergeState::Queued | MergeState::Gating) {
+            return true;
         }
-        let stop = AtomicBool::new(false);
         let _ = q.pass(&stop).unwrap();
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    panic!("`{id}` never left the queue: {state:?}");
+        false
+    });
+    let state = state();
+    assert!(left, "`{id}` never left the queue: {state:?}");
+    state
 }
 
 /// A project that declares one `Merge gate` section is the project it was: that gate lands the
