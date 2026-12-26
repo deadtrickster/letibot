@@ -4,7 +4,7 @@
 
 use letibot_tokencore::Vocab;
 use letibot_tools::spill::{SpillContext, Spiller, admit, stored_cap};
-use letibot_transcript::TranscriptItem;
+use letibot_transcript::{SystemOrigin, TranscriptItem};
 
 use super::Harness;
 use super::wall::counted;
@@ -112,6 +112,45 @@ impl Harness {
             self.provider.is_some(),
             rows_before,
         )
+    }
+
+    /// The prompt split into the six parts the compaction row's `sent_after` is summed from, on the
+    /// same basis [`Harness::sent_len`] uses: `system`, `tools` and `template` split the stable
+    /// prefix, `summary` is the leading run of `Update` system rows (0 when none) and `tail` the rest,
+    /// and `late` is the late block. The six sum to [`Harness::sent_len`] exactly.
+    pub(crate) fn sent_parts(&self) -> crate::instruments::SentParts {
+        let vocab = self.engine.vocab();
+        let prefix = u64::from(self.session.ledger.prefix_len());
+        let system = counted(vocab, &self.prefix.system);
+        let tools = counted(vocab, &self.prefix.tools_json.join("\n"));
+        let template = prefix.saturating_sub(system).saturating_sub(tools);
+        let lead = self
+            .session
+            .items
+            .iter()
+            .take_while(|item| {
+                matches!(
+                    item,
+                    TranscriptItem::System {
+                        origin: SystemOrigin::Update,
+                        ..
+                    }
+                )
+            })
+            .count();
+        // Per-row sent sizes, not the stored counts: a capped tool result costs the next request
+        // the capped form, which is what `sent_len` counted too.
+        let sizes = self.sent_sizes();
+        let summary: u64 = sizes.iter().take(lead).sum();
+        let tail: u64 = sizes.iter().skip(lead).sum();
+        crate::instruments::SentParts {
+            system,
+            tools,
+            template,
+            summary,
+            tail,
+            late: self.session.late_tokens().len() as u64,
+        }
     }
 
     /// The fold's own per-item sizes, for the planner: the CLIPPED history the fold will read, so a

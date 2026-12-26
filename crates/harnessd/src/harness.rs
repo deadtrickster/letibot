@@ -457,6 +457,9 @@ pub struct Harness {
     /// This turn's metrics, as it runs - begun and closed by the turn tail, fed
     /// by the round loop. See `crate::instruments`.
     pub(crate) meter: crate::instruments::TurnMeter,
+    /// The context wall this session is waiting out, from the hit to the first token that answers it
+    /// (or until the turn ends): the row `window_full.ttft` is written from it. See `window_full`.
+    pub(crate) wall_hit: Option<window_full::WallHit>,
     /// The encoder and error signal. Always constructed and always attached  -
     /// measuring costs nothing and `Verification::NoEncoder` is a state whose
     /// reason is ours rather than the model's.
@@ -3151,6 +3154,23 @@ impl Harness {
         self.meter.round(session, transcript, m, ledger, provider);
     }
 
+    /// The first token of a live round after a wall hit closes the wait: the row `window_full.ttft`.
+    /// A round that generated nothing leaves the hit pending for the next round or the turn's end.
+    fn meter_window_full(&mut self, m: &letibot_turn::metrics::TurnMetrics, round: usize) {
+        if self.wall_hit.is_none() {
+            return;
+        }
+        if m.predicted_tokens == 0 && m.first_byte_ms.is_none() {
+            return;
+        }
+        let (ttft, upper_bound) = match m.first_byte_ms {
+            Some(ms) => (ms, false),
+            // No first byte was timed but the round generated: its own wall time is the upper bound.
+            None => (m.wall_ms, true),
+        };
+        self.answer_the_wall_hit(round as u32, &m.turn_id, ttft, upper_bound);
+    }
+
     fn meter_nag(&mut self, named: Option<&str>) {
         let status = named.and_then(|r| self.row_status(r));
         let operators = named.is_some_and(|r| self.row_is_operators(r));
@@ -3172,32 +3192,35 @@ impl Harness {
         crate::instruments::wake(&mut self.meter, &self.cfg.session_id, &causes, ran);
     }
 
-    /// An automatic compaction: `(before, ledger before)`; the after is read here. `door` is which
-    /// door asked, since a fold the operator did not ask for is read differently by whoever is
-    /// watching the bill: `pre-wall`, `refused-door` or `cold-wake` (R742). Both ledger counts are
-    /// the SENT prompt (`Harness::sent_len`), as `before.0` is: the raw ledger leaves out the late
-    /// block, so a fold that failed and changed nothing read as a small one. `why` labels a fold that
-    /// did not land by what stopped it, so a run of failures is counted by cause.
+    /// An automatic compaction: `(before, ledger before, sent before)`; the after is read here.
+    /// `door` is which door asked, since a fold the operator did not ask for is read differently by
+    /// whoever is watching the bill: `pre-wall`, `refused-door` or `cold-wake` (R742). Both ledger
+    /// counts are the SENT prompt (`Harness::sent_len`), as `before.0` is: the raw ledger leaves out
+    /// the late block, so a fold that failed and changed nothing read as a small one. `why` labels a
+    /// fold that did not land by what stopped it, so a run of failures is counted by cause.
     fn meter_compaction(
-        &self,
+        &mut self,
         door: &str,
         ok: bool,
         started: Instant,
-        before: (u64, u64),
+        before: (u64, u64, u64),
         why: Option<&'static str>,
     ) {
         let after = self.sent_len();
         let outcome = if ok { "ok" } else { "failed" };
         let shown = (before.0, self.wall_count(after));
         let unit = self.token_unit();
-        let session = &self.cfg.session_id;
+        let parts = self.sent_parts();
+        let session = self.cfg.session_id.clone();
+        self.note_fold(ok, started.elapsed().as_millis() as u64);
         crate::instruments::compaction(
-            session,
+            &session,
             door,
             outcome,
             started,
             shown,
             (before.1, after),
+            (before.2, parts),
             &unit,
             why,
         );
@@ -3486,6 +3509,9 @@ pub(crate) mod warm;
 mod prune;
 pub use prune::{PruneReport, prune_reply};
 mod wall;
+// The wait a session spends at its context wall - the hit, the folds under it, and the token that
+// answers it. See the module's header.
+pub(crate) mod window_full;
 #[cfg(test)]
 pub(crate) use children::steer_for_turn;
 #[cfg(test)]

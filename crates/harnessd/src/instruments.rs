@@ -11,6 +11,7 @@ use letibot_sessionlog::QueuedCommand;
 use letibot_tools::ToolResult;
 use letibot_turn::metrics::TurnMetrics;
 
+use crate::harness::window_full::WallHit;
 use crate::harness::{HarnessError, Reply};
 
 thread_local! {
@@ -488,6 +489,10 @@ pub fn turn_ends(
     if let Some(Err(e)) = out {
         wall(&session, h.meter.turn_id(), e, walls);
     }
+    // A wall hit no round answered before the turn ended: the session was blocked that long and no
+    // token came, which is a different row from the one the answering round closes it with.
+    let turn = h.meter.turn_id().to_string();
+    h.miss_the_wall_hit(&turn);
     let rows: Vec<(String, String)> = if letibot_metrics::enabled() {
         h.todo_snapshot_words()
     } else {
@@ -654,10 +659,30 @@ pub fn delivered(session: &str, d: &crate::delivery::Delivered<'_>) {
         .emit();
 }
 
-/// A compaction - automatic (`pre-wall` / `refused-door` / `cold-wake`) or the operator's. `before` and
-/// `after` in the unit the operator reads; the ledger pair beside them. `why` labels a fold that did
-/// not land by what stopped it (`crate::harness::wall::compaction_failed_because`), so a week of
-/// failures can be counted by cause and not re-derived from the code.
+/// The prompt's own parts in ledger tokens, on the basis the next request SENDS it: `system`,
+/// `tools` and `template` split the stable prefix, `summary` and `tail` split the rows, and `late`
+/// is the late block. The six sum to the prompt's sent length exactly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SentParts {
+    pub system: u64,
+    pub tools: u64,
+    pub template: u64,
+    pub summary: u64,
+    pub tail: u64,
+    pub late: u64,
+}
+
+impl SentParts {
+    /// The whole prompt as the next request sends it - the compaction row's `sent_after`.
+    pub fn total(&self) -> u64 {
+        self.system + self.tools + self.template + self.summary + self.tail + self.late
+    }
+}
+
+/// A compaction - automatic (`pre-wall` / `refused-door` / `cold-wake`) or the operator's. `before`
+/// and `after` in the unit the operator reads; the ledger pair beside them; and the two sent lengths
+/// with the six parts of the prompt after the row's moment, which sum to `sent_after` exactly. `why` labels a fold that did not land by what stopped it
+/// (`crate::harness::wall::compaction_failed_because`), so failures can be counted by cause.
 #[allow(clippy::too_many_arguments)]
 pub fn compaction(
     session: &str,
@@ -666,6 +691,7 @@ pub fn compaction(
     started: Instant,
     (before, after): (u64, u64),
     ledger: (u64, u64),
+    (sent_before, parts): (u64, SentParts),
     unit: &str,
     why: Option<&'static str>,
 ) {
@@ -683,7 +709,15 @@ pub fn compaction(
         .n2(after)
         .attr("before_ledger", ledger.0)
         .attr("after_ledger", ledger.1)
-        .attr("unit", unit);
+        .attr("unit", unit)
+        .attr("sent_before", sent_before)
+        .attr("sent_after", parts.total())
+        .attr("system", parts.system)
+        .attr("tools", parts.tools)
+        .attr("template", parts.template)
+        .attr("summary", parts.summary)
+        .attr("tail", parts.tail)
+        .attr("late", parts.late);
     let event = match why {
         Some(why) => event.attr("why", why),
         None => event,
@@ -691,10 +725,64 @@ pub fn compaction(
     event.emit();
 }
 
+/// The wall's wait: from the hit to the first token a live round answered with, or to the turn's
+/// end when no token came. `n3` is the round's own time to first token; `first_token` says when that
+/// is only its wall time (`round-end`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn window_full_ttft(
+    session: &str,
+    hit: &WallHit,
+    outcome: &str,
+    turn: &str,
+    round: Option<u32>,
+    n1: u64,
+    n3: Option<u64>,
+    first_token: Option<&'static str>,
+    provider: &str,
+    model: &str,
+) {
+    if !letibot_metrics::enabled() {
+        return;
+    }
+    let door = format!("{provider}/{model}");
+    let mut e = Event::new(kind::WINDOW_FULL_TTFT)
+        .at(hit.ts_ms)
+        .dur(n1)
+        .session(session)
+        .turn(turn, round)
+        .name(door)
+        .outcome(outcome)
+        .n1(n1)
+        .n2(hit.fold_ms)
+        .attr("provider", provider)
+        .attr("model", model)
+        .attr("how", hit.how)
+        .attr("rounds", hit.round)
+        .attr("folds_ok", hit.folds_ok)
+        .attr("folds_failed", hit.folds_failed)
+        .attr("resident", hit.resident)
+        .attr("window", hit.window)
+        .attr("unit", hit.unit.as_str());
+    if let Some(ms) = n3 {
+        e = e.n3(ms);
+    }
+    if let Some(what) = first_token {
+        e = e.attr("first_token", what);
+    }
+    e.emit();
+}
+
 /// [`compaction`] for the operator's `/compact` (`Sessions::compact`), measured off the harness.
-pub fn operator_compaction(h: &crate::harness::Harness, before: u64, started: Instant, ok: bool) {
+pub fn operator_compaction(
+    h: &crate::harness::Harness,
+    before: u64,
+    sent_before: u64,
+    started: Instant,
+    ok: bool,
+) {
     let after = h.ledger_len() as u64;
     let c = h.config();
+    let parts = h.sent_parts();
     compaction(
         &c.session_id,
         "operator",
@@ -702,6 +790,7 @@ pub fn operator_compaction(h: &crate::harness::Harness, before: u64, started: In
         started,
         (h.wall_count(before), h.wall_count(after)),
         (before, after),
+        (sent_before, parts),
         &h.token_unit(),
         None,
     );

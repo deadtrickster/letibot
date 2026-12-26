@@ -816,7 +816,14 @@ impl Harness {
                  the conversation.{because}{pressing}"
             ),
         );
-        let (started, compacted) = (Instant::now(), self.compact_with(fold));
+        let started = Instant::now();
+        let sent_before = self.sent_len();
+        // The pre-emptive door is the origin of the wait when nothing stamped one earlier: a turn's
+        // own stop, a mid-turn fold or a cold wake has already stamped this same wall.
+        if !matches!(why, WallWhy::Refused) {
+            self.hit_the_wall("pre-turn", 0, r, w, unit.clone());
+        }
+        let compacted = self.compact_with(fold);
         let ok = compacted.is_ok();
         let stopped = compacted.as_ref().err().map(compaction_failed_because);
         match compacted {
@@ -855,7 +862,7 @@ impl Harness {
             },
             ok,
             started,
-            (r, resident),
+            (r, resident, sent_before),
             stopped,
         );
         // It ran. Whether it HELPED is the controller's, in its own words either

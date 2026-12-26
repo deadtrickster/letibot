@@ -2681,6 +2681,12 @@ impl Harness {
                     window,
                 );
                 if only_the_round {
+                    // The round that cannot fit folds first: the wait is measured from this wall, and
+                    // the fold this door runs is its own.
+                    let (w_shown, _) = self.cfg.shown_wall();
+                    let r_shown = self.measure_resident().tokens;
+                    let unit = self.token_unit();
+                    self.hit_the_wall("mid-turn", round, r_shown, w_shown, unit);
                     self.compact_if_at_the_wall();
                     // Measured again: the fork moved the base, and a compaction that freed enough
                     // is the round's permission to run. Anything else - a fold that did not help, a
@@ -2769,6 +2775,7 @@ impl Harness {
                     "  {session_id}: context wall: stopped after {round} round(s) at {r} of {w} \
                          {unit} ({resident} of {window} ledger tokens)"
                 );
+                self.hit_the_wall("round-stop", round, r, w, unit.clone());
                 return Err(HarnessError::ContextWall {
                     rounds: round,
                     resident: r,
@@ -3255,6 +3262,11 @@ impl Harness {
             // Never an authorisation and never citable.
             self.trail.claims(&text);
             self.meter_round(&ok.metrics, rendered_at);
+            // The first token of a live round after a wall hit is what the wait was waiting for; a
+            // summary round's token is the fold's, not an answer to the wall.
+            if !self.compacting {
+                self.meter_window_full(&ok.metrics, round);
+            }
             metrics.push(ok.metrics);
 
             // The context claim, judged once per round against what the daemon measured, so the log has
@@ -3967,6 +3979,7 @@ impl Harness {
                          of {window} ledger tokens)",
                         self.cfg.session_id
                     );
+                    self.hit_the_wall("refused", round, r, w, unit.clone());
                     return Err(HarnessError::ContextWall {
                         rounds: round,
                         resident: r,

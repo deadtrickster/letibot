@@ -198,7 +198,13 @@ impl Harness {
             }
             Err(e) => Err(e),
         };
-        self.meter_compaction("switch", ok, started, (now.tokens, ledger_before), stopped);
+        self.meter_compaction(
+            "switch",
+            ok,
+            started,
+            (now.tokens, ledger_before, ledger_before),
+            stopped,
+        );
         out
     }
 }

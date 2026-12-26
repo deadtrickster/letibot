@@ -4564,8 +4564,9 @@ impl<'a> Sessions<'a> {
         let hub = self.registry.get(session_id);
         let harness = self.harness(session_id)?;
         let (started, before) = (std::time::Instant::now(), harness.ledger_len() as u64);
+        let sent_before = harness.sent_len();
         let out = harness.compact();
-        crate::instruments::operator_compaction(harness, before, started, out.is_ok());
+        crate::instruments::operator_compaction(harness, before, sent_before, started, out.is_ok());
         match out {
             Ok(r) => {
                 // The fabric may have moved since the session opened; after a compaction is the
