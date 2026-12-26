@@ -552,8 +552,16 @@ fn used_by(next: &[TranscriptItem]) -> Vec<String> {
 }
 
 /// Judge one chunk's record. `items` is the whole transcript the summary was asked over, `held`
-/// what else the model read (system prompt, late notes), `record` the segment as it will be sent.
-pub fn judge(items: &[TranscriptItem], chunk: &Chunk, held: &str, record: &str) -> Verdict {
+/// what else the model read (system prompt, late notes), `record` the segment as it will be sent,
+/// and `carried` what the base carries beside it that the harness wrote: it counts as named, and
+/// is never read for invented identifiers.
+pub fn judge(
+    items: &[TranscriptItem],
+    chunk: &Chunk,
+    held: &str,
+    record: &str,
+    carried: &str,
+) -> Verdict {
     let part = &items[chunk.from..chunk.to];
     let mut facts = Facts::of(part);
     // Anything the model could read is not invented: the rest of the conversation and the prompt.
@@ -561,9 +569,11 @@ pub fn judge(items: &[TranscriptItem], chunk: &Chunk, held: &str, record: &str) 
         facts.hold_item(item);
     }
     facts.hold(held);
-    let fidelity = facts.measure(record);
+    let both = format!("{record}\n\n{carried}");
+    let mut fidelity = facts.measure(&both);
+    fidelity.introduced = facts.introduced(record);
 
-    let hay = flat(record);
+    let hay = flat(&both);
     let chunk_text = flat(
         &part
             .iter()

@@ -218,6 +218,9 @@ pub(crate) struct Job {
     /// The conversation the summary is asked over: the session's items when it went out.
     pub items: Vec<TranscriptItem>,
     pub instruction: String,
+    /// The harness facts the composed base carries beside the segments: what the gate may count
+    /// as named without the model writing it.
+    pub facts: String,
     /// The record the gate sent back and the sentence naming its gap, on a second ask.
     pub reask: Option<(String, String)>,
     pub attempt: u32,
@@ -548,6 +551,7 @@ impl Harness {
             tools_json: self.prefix.tools_json.clone(),
             items: items[..upto].to_vec(),
             instruction: chunks::instruction(part, items, &chunk, budget, &superseded),
+            facts: self.harness_facts(),
             reask: None,
             attempt: 1,
             // Reasoning off where it does not change the prompt's head; else the session's own.
@@ -685,7 +689,8 @@ impl Harness {
         let calls = chunks::call_map(part, job.budget as usize * 2);
         let summary = answer.text.trim().to_string();
         let rendered = chunks::render_segment(job.part, &summary, &operator, &calls);
-        let verdict = chunks::judge(&job.items, &job.chunk, &job.system, &rendered);
+        // The base carries the facts item beside the segment, so the gate reads both.
+        let verdict = chunks::judge(&job.items, &job.chunk, &job.system, &rendered, &job.facts);
         let passed = verdict.passed() && !summary.is_empty();
         if !passed {
             let some = |v: &[String]| v.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
@@ -914,6 +919,19 @@ impl Harness {
             } else {
                 "small_shrink"
             };
+            eprintln!(
+                "  {}: rolling swap not taken ({why}): {} chunk record(s), prefix {prefix_tokens} + \
+                 segments and facts {leads} + tail {tail} = {base} against {before} before and a \
+                 target of {target}; introduced [{}]",
+                self.cfg.session_id,
+                c.chunks,
+                introduced
+                    .iter()
+                    .take(5)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
             self.meter_swap(
                 "fold-fallback",
                 (before, base, tail),
