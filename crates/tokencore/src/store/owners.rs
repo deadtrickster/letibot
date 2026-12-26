@@ -614,6 +614,25 @@ impl Store {
         Ok(())
     }
 
+    /// Move `o` from `live` to `closing` only if its row still names the daemon `o` names. A daemon
+    /// that took the owner over since `o` was read wrote its own pid and start, and a close judged
+    /// on the old pair is not a close of it. Answers whether the row moved.
+    pub fn begin_close(&self, o: &OwnerRow, why: &str, now_ms: i64) -> Result<bool> {
+        let moved = self.exec(
+            "UPDATE owner SET state = 'closing', closed_ms = COALESCE(closed_ms, ?2),
+                              closed_why = COALESCE(closed_why, ?3), last_closed_ms = ?2
+               WHERE id = ?1 AND state = 'live' AND daemon_pid IS ?4 AND daemon_start IS ?5",
+            params![
+                o.id,
+                now_ms,
+                why,
+                o.daemon_pid,
+                o.daemon_start.map(|s| s as i64)
+            ],
+        )?;
+        Ok(moved == 1)
+    }
+
     /// Renew an owner's lease: the clock every idle TTL is measured from. Called where activity
     /// happens: a turn, a message, an open job, or a head attached to a package that has not
     /// landed (`docs/lifecycle.md` d.3).

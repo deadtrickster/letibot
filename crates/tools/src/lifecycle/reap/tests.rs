@@ -987,3 +987,75 @@ fn a_remote_controlled_session_is_never_closed_automatically() {
     assert_eq!(close_due(&old, &a, week), None);
     assert!(close_due(&old, &activity(false), week).is_some());
 }
+
+/// A daemon that takes an owner over after its previous daemon exited is not closed by a pass
+/// whose owner list was read before the takeover, nor by the new daemon's own pass.
+#[test]
+fn a_daemon_that_took_an_owner_over_is_not_closed_by_a_pass_read_before_it() {
+    let b = Box_::new("takeover");
+    let places = b.places();
+    let s = b.store();
+    let now = now_ms();
+    let mut owner = package("s-1", now, 60 * 60 * 1000);
+    owner.daemon_pid = Some(4_000_000_000);
+    owner.daemon_start = Some(1);
+    s.put_owner(&owner).expect("the owner");
+    // Another daemon's pass reads its list while the old daemon is gone.
+    let read_by_the_pass = s.owner("s-1").unwrap().expect("the row");
+
+    // The new daemon opens the owner: its open writes its own pid and start on the row.
+    let mut new_daemon = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .expect("a sleep");
+    let info = procs::read(new_daemon.id()).expect("its /proc entry");
+    let mut taken =
+        crate::lifecycle::owner_for_open(&s, "s-1", OwnerKind::Package, Some("/w".into()), now)
+            .expect("the open's row");
+    taken.daemon_pid = Some(new_daemon.id());
+    taken.daemon_start = Some(info.start);
+    s.put_owner(&taken).expect("the takeover");
+
+    let mut out = Pass::default();
+    compute(
+        &s,
+        &places,
+        &quick("test"),
+        &read_by_the_pass,
+        now,
+        &mut out,
+    );
+    let after_other = s.owner("s-1").unwrap().unwrap();
+
+    let mine = Ops {
+        daemon_up_ms: Some(now),
+        ..quick("new daemon")
+    };
+    let own = pass(&s, &places, &mine, None, now + START_GRACE_MS + 1).expect("a pass");
+    let after_own = s.owner("s-1").unwrap().unwrap();
+    let _ = new_daemon.kill();
+    let _ = new_daemon.wait();
+
+    assert_eq!(
+        after_other.state,
+        OwnerState::Live,
+        "a pass closed the owner on the daemon it read before the takeover: {out:?}"
+    );
+    assert_eq!(after_own.state, OwnerState::Live, "{own:?}");
+    assert!(
+        s.reap_events_of("s-1")
+            .unwrap()
+            .iter()
+            .all(|e| e.act != "signal" && e.act != "close"),
+        "{:?}",
+        s.reap_events_of("s-1").unwrap()
+    );
+
+    // And with the new daemon gone too, the same pass closes it: the check can still fire.
+    let gone = pass(&s, &places, &quick("test"), None, now).expect("a pass");
+    assert_eq!(
+        s.owner("s-1").unwrap().unwrap().state,
+        OwnerState::Closed,
+        "{gone:?}"
+    );
+}
