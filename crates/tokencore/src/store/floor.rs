@@ -127,9 +127,11 @@ pub const READER_ARMS: &[(i64, Arm)] = &[
     (74, Arm::Additive), // session.remote_control: a defaulted column an older reader never names
     (75, Arm::Additive), // session.priority_set: a NULLed column an older reader never names
     (76, Arm::Additive), // session_selection: a new table, which an older reader never names
-    (77, Arm::Additive), // session.claude_carry_at: a NULLed column an older reader never names, so a
-                         // switch it wrote nothing for reads to it as nothing owed - which is what it
-                         // was before the engine could be switched onto mid-conversation
+    // session.claude_carry_at: a NULLed column an older reader never names, so a switch it wrote
+    // nothing for reads to it as nothing owed - which is what it was before the engine could be
+    // switched onto mid-conversation
+    (77, Arm::Additive),
+    (78, Arm::Additive), // todo/seat_todo.changed_json: a defaulted column an older reader never names
 ];
 
 /// The floor a store at `version` carries: the newest arm at or below it that [`Arm::Breaks`],

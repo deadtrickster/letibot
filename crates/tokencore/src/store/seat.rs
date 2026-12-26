@@ -4,13 +4,14 @@
 
 use rusqlite::{OptionalExtension, params};
 
-use super::{Result, Store, TodoItem, now_ms};
+use super::{Result, Store, TodoItem};
 
 pub const SEAT_TODO_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS seat_todo (
     seat        TEXT PRIMARY KEY,
     todos_json  TEXT NOT NULL,   -- JSON array of {content, status, by, needs}
-    updated_ms  INTEGER NOT NULL
+    updated_ms  INTEGER NOT NULL,
+    changed_json TEXT NOT NULL DEFAULT '{}'   -- {content: unix ms} each row last changed
 );
 "#;
 
@@ -81,12 +82,7 @@ impl Store {
     /// Replace the seat's board whole, for `put_todos`' reason: a board is what it is now, not a
     /// sequence of edits.
     pub fn put_seat_todos(&self, seat: &str, todos: &[TodoItem]) -> Result<()> {
-        self.exec(
-            "INSERT INTO seat_todo (seat, todos_json, updated_ms) VALUES (?1, ?2, ?3)
-             ON CONFLICT(seat) DO UPDATE SET todos_json = ?2, updated_ms = ?3",
-            params![seat, serde_json::to_string(todos)?, now_ms()],
-        )?;
-        Ok(())
+        self.put_board("seat_todo", "seat", seat, todos)
     }
 
     /// File the board written under `from` under `to`, and only when `to` has none: a seat that has
