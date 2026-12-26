@@ -56,8 +56,7 @@ fn served_from_model_list(endpoint: &Endpoint) -> Option<String> {
 /// and aborting every target after it. `SKIPPED ... THIS IS NOT A PASS` is the phrasing.
 ///
 /// A SHORT connect comes first: an address that is black-holed must read as absent rather than as
-/// a request that never comes back, which is what a fixture inheriting the daemon's minutes-long
-/// endpoint waits used to look like (R516).
+/// a request that never comes back under the daemon's minutes-long endpoint waits.
 pub fn reachable(endpoint: &Endpoint) -> bool {
     if !letibot_tokencore::apparatus::answers(&endpoint.authority()) {
         return false;
@@ -340,11 +339,8 @@ pub fn served_props(endpoint: &Endpoint) -> Result<ServedProps, String> {
     })
 }
 
-// R425 removed `template_matches`, which compared a served template to a dialect's shipped bytes
-// with only trailing whitespace trimmed. That asked the wrong question: a server template edited
-// anywhere at all stopped matching, so one edit to one model's file refused every switch to it.
-// `Dialect::drives_template` in the harness asks what matters instead - whether every boundary
-// literal the dialect's renderer writes is present in what the server reports.
+// No byte comparison of templates: one edit to a model's file would refuse every switch to it.
+// `Dialect::drives_template` in the harness checks the boundary literals the renderer writes.
 
 fn field(body: &str, key: &str) -> Option<String> {
     let at = body.find(key)? + key.len();
@@ -595,7 +591,7 @@ mod wrong_model_tests {
         }
     }
 
-    /// R548's failure: a box runs someone else's `llama-server` on `:8080`, the probe finds "a
+    /// A box runs someone else's `llama-server` on `:8080`, the probe finds "a
     /// model server", and the tests spend a turn on the wrong vocabulary. The sentence must name
     /// BOTH - which one is there, and which one was needed.
     #[test]

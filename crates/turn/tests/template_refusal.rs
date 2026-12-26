@@ -3,12 +3,8 @@
 //! `TranscriptItem::System`, the daemon appends it rather than rewriting message 0, and whether it
 //! may go as a `{"role": "system"}` turn is the DOOR's fact.
 //!
-//! Measured on lab2x1 before this: llama-server with Qwen's template answered the summary request
-//! (355 messages, `[0]` the system prompt, the instruction appended at the end) with a `500 Jinja
-//! Exception: System message must be at the beginning`, and the ladder spent six calls in 32 s on
-//! a render that could not change.
-//!
-//! The stub here is that server: it raises when any message but the first is a `system` turn, and
+//! The stub is llama-server with Qwen's template: it raises `500 Jinja Exception: System message
+//! must be at the beginning` when any message but the first is a `system` turn, and
 //! answers a summary otherwise. What is asserted is the ROLES the door received, not the code path
 //! that decided them.
 
@@ -562,7 +558,7 @@ fn an_openai_shaped_door_keeps_a_system_turn_mid_conversation() {
     );
     // And the instruction, which the item walk put LAST: a request may not END on a system
     // message on any transport (`trailing_system_becomes_user`), so that one is a user turn here -
-    // which is why the shape that raised on lab2x1 was the one with rows after the instruction.
+    // so the shape that raises is the one with rows after the instruction.
     assert_eq!(roles.last().map(String::as_str), Some("user"), "{roles:?}");
 }
 

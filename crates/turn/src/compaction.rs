@@ -1369,10 +1369,8 @@ pub const LOCAL_TAIL_PER_MILLE: u64 = 150;
 /// door nor the session names a share. Smaller than the own server's, and the reason is what a fold
 /// costs on each door kind: both bases are cold (the record's new bytes sit directly after the
 /// system prefix, so a positional prefix cache can reuse the prefix and nothing behind the record),
-/// so the tail is bought with PREFILL SECONDS on hardware the operator runs. Measured on a
-/// `[provider.darwin]` door at a 262,144-token window: a 150-per-mille tail carried 39,322 tokens
-/// that were then prefilled cold with the record - 70,230 tokens in 25 s. Forty per mille is 10,486
-/// there, a third of the prefill for the two or three exchanges that tell the model where it was.
+/// so the tail is bought with PREFILL SECONDS on hardware the operator runs. Forty per mille still
+/// holds the two or three exchanges that tell the model where it was.
 pub const SELF_HOSTED_TAIL_PER_MILLE: u64 = 40;
 
 /// A LOCAL model's verbatim tail: [`LOCAL_TAIL_PER_MILLE`] of its window, less what the prefix, a
@@ -2601,7 +2599,7 @@ pub fn summarise_rolling(
     sink: &mut dyn EventSink,
     answerer: &Answerer<'_>,
     measured: Option<(u64, u64)>,
-    // R732: the most bytes one item of a pass may carry into its prompt; anything over it stands as
+    // The most bytes one item of a pass may carry into its prompt; anything over it stands as
     // a stub naming where its body is.
     ceiling: usize,
 ) -> Result<Harvest, TurnFailure> {
@@ -2845,7 +2843,7 @@ fn summarise_one(
     // The `max_tokens` this summary turn is sent: [`summary_output_tokens`] for the overrun halves,
     // [`rolling_output_tokens`] for a pass, whose room is held back against exactly this number.
     cap: u32,
-    // R732: the most bytes one item of this slice may carry into the fold's prompt. Anything over it
+    // The most bytes one item of this slice may carry into the fold's prompt. Anything over it
     // stands as a stub naming where its body is, so an old store's giant row can never make a fold
     // prompt that no door will hold.
     ceiling: usize,
@@ -2856,10 +2854,10 @@ fn summarise_one(
     // The rows go to a `NullSink` and stay there; see `CompactionSink` for why that is
     // the right answer for the slice and the wrong one for the progress.
     let mut quiet = NullSink;
-    // R732: the fold's prompt is built from the CLIPPED slice: every body over the ceiling stands as
+    // The fold's prompt is built from the CLIPPED slice: every body over the ceiling stands as
     // the stub `recall` reaches it by, so the prompt this pass is sent always fits its room.
     let clipped = crate::evict::clip_oversized(slice, ceiling, store);
-    // R615: the request carries the slice as the live turn sent it. `reduce` still names the
+    // The request carries the slice as the live turn sent it. `reduce` still names the
     // bodies the fork drops, but its stubs must not rewrite the prompt: a server-rendered
     // template caches from the first token, so a stubbed result re-prefills everything after it.
     let reduced = crate::evict::reduce(&clipped.items, rows, store);
@@ -3209,9 +3207,8 @@ mod compaction_sink {
         CLOCK_MS.fetch_add(ms, std::sync::atomic::Ordering::SeqCst);
     }
 
-    /// A summary turn that writes slowly still ticks. Measured (lead 61): a head's spinner and its
-    /// elapsed clock stood still for twelve seconds inside a summary turn, because the only publish
-    /// was every thirty-second delta - and a messages stream writes a few characters a second.
+    /// A summary turn that writes slowly still ticks: a messages stream writes a few characters a
+    /// second, so publishing only every thirtieth delta would freeze a head's spinner.
     #[test]
     fn a_slow_summary_turn_publishes_on_the_interval_not_only_on_the_stride() {
         let mut rec = Recorder::default();

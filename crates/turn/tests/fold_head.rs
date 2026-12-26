@@ -1,4 +1,4 @@
-//! R599: a fold's summary request must carry the SAME head as the live turn it folds, because a
+//! A fold's summary request must carry the SAME head as the live turn it folds, because a
 //! server-rendered template (llama-server) hashes and caches from the first token: a template
 //! switch that differs at the head re-prefills the whole conversation cold.
 

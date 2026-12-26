@@ -322,9 +322,8 @@ pub struct TurnEngine {
     /// turn was opened by a sentence that allows it, a cheap wake's round is capped by design, and a
     /// compaction summary's cap IS its budget - continuing it would write a record larger than the
     /// room it was sized for. Whoever runs the rounds sets it for the turns where the answer is owed,
-    /// and clears it again. The two shapes it covers were both measured on `darwin/darwin-180b`:
-    /// a turn that stopped mid-sentence at the door's 2000-token default (R431), and a round of 24
-    /// tokens carrying `reasoning_content` with `content` empty, right after a tool result (R432).
+    /// and clears it again. It covers a turn cut mid-sentence at the door's token cap, and a round
+    /// carrying only `reasoning_content` with `content` empty, right after a tool result.
     pub expect_an_answer: bool,
     /// How many times this turn asks a reply cut by `finish_reason=length` for the rest of ITSELF.
     /// The bound is a door's and a session's, not the engine's: a small cap wants more askings, a
@@ -337,7 +336,7 @@ pub struct TurnEngine {
     /// [`TurnEngine::with_session`], and again on every reseat, because the id is the session's and
     /// not the engine's.
     pub session: String,
-    /// R568: the turn id a `/retry` round reuses for the failed turn it continues; taken by the
+    /// The turn id a `/retry` round reuses for the failed turn it continues; taken by the
     /// first round and absent for every other turn.
     pub reuse_turn_id: Option<String>,
     /// Set by a compaction's caller so a stop or `/restart` abandons the summary promptly.
@@ -393,10 +392,8 @@ impl TurnEngine {
     /// rest of ITSELF, before the turn keeps what it has and says the answer is incomplete; a
     /// session sets its own bound in [`TurnEngine::length_continuations`].
     ///
-    /// Two. Each asking is a round of its own and a multiplier on the round's cap - which is why the
-    /// cap is an eighth of the window and not a quarter (see `Config::round_output_cap`, the
-    /// harness's side of the same number) - and a door that answers at its cap every time is a turn
-    /// that never ends, so the bound is low and the ending says so rather than asking again.
+    /// Two. Each asking multiplies the round's cap (see `Config::round_output_cap`), and a door
+    /// that answers at its cap every time would never end the turn, so the bound is low.
     pub const MAX_LENGTH_CONTINUATIONS: u32 = 2;
 }
 
@@ -1364,23 +1361,16 @@ impl TurnEngine {
     /// Two answers that are not answers are asked for again here rather than ended on, when the
     /// turn was told it owes one ([`TurnEngine::expect_an_answer`]):
     ///
-    /// * `finish_reason=length` with real text in it is a CUT, not a completed answer. The partial
-    ///   is kept as the assistant's own row (marked truncated, as it always was) and the round is
-    ///   sent again, so the model picks up where it stopped instead of the turn ending mid-sentence.
-    ///   Bounded at [`TurnEngine::length_continuations`], which the caller sets; past that the turn
-    ///   keeps what it has and says it is incomplete, which is the part that must never happen
-    ///   silently. Each asking says so first, as one note line.
+    /// * `finish_reason=length` with real text in it is a CUT. The partial is kept (marked
+    ///   truncated) and the round is sent again, bounded at [`TurnEngine::length_continuations`];
+    ///   past that the turn keeps what it has and says it is incomplete, never silently.
     /// * `finish_reason=stop` with empty `content` and no call is retried ONCE, with one line
-    ///   appended first: the harness's own "your reply said nothing; continue". R432 re-sent the
-    ///   request BYTE-IDENTICAL, and that is why it did not work - the same prompt answered the same
-    ///   way, three times measured on `darwin/darwin-180b` (R543's round 4, R549's round 73, R552's
-    ///   round 7, each one `reasoning_content` with `content` empty right after a tool result; R552's
-    ///   retry was 3 tokens whose whole reasoning read `CONTINUE`). Retried and empty again, the turn
-    ///   ends on it and says so, naming the reply and the door that gave it.
+    ///   appended first: the harness's own "your reply said nothing; continue". A byte-identical
+    ///   retry gets the same empty answer, hence the line. Retried and empty again, the turn ends
+    ///   on it and says so, naming the reply and the door that gave it.
     ///
-    /// Each asking is a round of its own: its `TurnStarted`, its stream, its `TurnFinished`. That
-    /// is what a head already sees for the second round of a tool loop, and a delta stream left
-    /// with nothing to answer it is the bug `end_a_failed_attempt` exists for.
+    /// Each asking is a round of its own: its `TurnStarted`, its stream, its `TurnFinished`, as a
+    /// head already sees for the second round of a tool loop.
     #[allow(clippy::too_many_arguments)]
     pub fn run_turn_messages_with_tail(
         &mut self,
@@ -1489,8 +1479,7 @@ impl TurnEngine {
     }
 
     /// One round against a `messages` backend: the request, the stream, the verdict, the rows.
-    /// This is the whole of what [`TurnEngine::run_turn_messages_with_tail`] used to be, and that
-    /// function is now the loop over it.
+    /// [`TurnEngine::run_turn_messages_with_tail`] is the loop over it.
     ///
     /// `retry_empty` is the round's own instruction about one answer: a `finish_reason=stop` whose
     /// `content` says nothing and which proposes no call is NOT written down - the round reports
@@ -1918,11 +1907,8 @@ impl TurnEngine {
         self.salvage.cleared();
 
         // A `finish_reason=stop` whose content says nothing and which proposes no call is not an
-        // answer (R432, measured on `darwin/darwin-180b`: 24 tokens, `reasoning_content` only, an
-        // empty `content` arriving right after a tool result, and the turn ended with nothing in
-        // it). Asked for again. THIS round commits nothing - not the reasoning either, so the
-        // request the caller sends is the one just answered, byte for byte - and the turn is ended
-        // here, because the deltas that already reached a head have to be answered by something.
+        // answer; it is asked for again. THIS round commits nothing, not the reasoning either, and
+        // the turn is ended here because the deltas that reached a head need an answer.
         //
         // `retry_empty` is the caller's yes, and `quiet_end` is a turn whose empty answer IS the
         // reply; a round opened by such a sentence is never asked twice.
@@ -2204,7 +2190,7 @@ impl TurnEngine {
         let cancel = self.cancel.clone();
         // A stop raised before the server answered is the caller's ending, not a transport failure:
         // as `Http(Io)` the retry ladder would take the round again behind the stop, which is an
-        // operator's Esc arriving as a fresh prefill (R710). The turn ends as an interrupt with
+        // operator's Esc arriving as a fresh prefill. The turn ends as an interrupt with
         // what the round has - at this point, nothing.
         let body = match body {
             Ok(body) => body,
