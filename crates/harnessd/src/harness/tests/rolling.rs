@@ -510,3 +510,229 @@ fn a_gap_left_after_the_reask_is_patched_into_the_record() {
             >= 1
     );
 }
+
+// The shadow lineage, against a loopback door that keeps the delta-turn contract.
+
+use letibot_provider::delta_turns::{Chain, DeltaTurns};
+use letibot_provider::testing::delta_door::{self, DeltaDoor};
+
+static SHADOW_PRESET: letibot_provider::Preset = letibot_provider::Preset {
+    name: "rolling-shadow-test",
+    url: "http://127.0.0.1:9/v1/chat/completions",
+    protocol: letibot_provider::Protocol::ChatCompletions,
+    ..letibot_provider::presets::OPENAI
+};
+
+/// A door on `door` that continues the chain at `chain`: the session's own when `resend`, the
+/// shadow's when not.
+fn delta_provider(
+    door: &DeltaDoor,
+    chain: PathBuf,
+    resend: bool,
+    sink: Option<letibot_provider::delta_turns::Sink>,
+) -> letibot_provider::OpenAiProvider {
+    let creds = letibot_provider::Credentials {
+        key: String::new(),
+        from: "test".into(),
+        prices: Default::default(),
+        url: Some(door.url.clone()),
+    };
+    letibot_provider::OpenAiProvider::new(&SHADOW_PRESET, Some("darwin"), creds)
+        .with_catalogue(Arc::new(letibot_provider::catalogue::Catalogue::default()))
+        .with_self_hosted(true)
+        .with_mid_system(Some(letibot_provider::MidSystem::AsUser))
+        .with_session("s-shadow")
+        .with_delta_turns(Some(DeltaTurns {
+            chain: Chain::at(chain),
+            sink,
+            resend_on_miss: resend,
+        }))
+}
+
+/// A session past its soft line with chunk records written, whose shadow goes to `door`.
+fn shadowed(dir: &Scratch, id: &str, door: &DeltaDoor) -> Harness {
+    let (mut h, _asked) = session(dir, id, false);
+    h.cfg.context_window = Some(60_000);
+    h.rolling_force(true);
+    talk(&mut h, 0, 12);
+    assert!(h.rolling_catch_up().written >= 1);
+    let shadow = delta_provider(door, h.shadow_chain_path(), false, Some(h.shadow_sink()));
+    h.shadow_set_door(
+        Arc::new(shadow),
+        crate::harness::rolling::shadow::Mode::Delta,
+    );
+    h
+}
+
+/// One pause: the shadow catches up with the written records.
+fn pause(h: &mut Harness) {
+    // A stopped extension frees the door when its request returns, so the pause may wait for it.
+    letibot_provider::testing::wait_until("the pause extends the shadow", || {
+        h.rolling_idle_for(Duration::from_secs(30));
+        h.rolling_due()
+    });
+    h.shadow_wait();
+}
+
+fn messages(p: &delta_door::Posted) -> Vec<serde_json::Value> {
+    p.body["messages"].as_array().cloned().unwrap_or_default()
+}
+
+fn segment_message(m: &serde_json::Value) -> bool {
+    m["content"]
+        .as_str()
+        .is_some_and(|c| c.starts_with(letibot_turn::chunks::SEGMENT_LEAD))
+}
+
+/// Each pause after a record sends that record alone on the shadow's id: prefill only, no
+/// generation prompt, at batch priority.
+#[test]
+fn the_shadow_is_extended_by_each_record() {
+    let dir = Scratch::new("rc-shadow-extend");
+    let door = delta_door::start();
+    let mut h = shadowed(&dir, "s-shadow-extend", &door);
+    let first_records = h.shadow_items().len();
+    pause(&mut h);
+    talk(&mut h, 12, 6);
+    let caught = h.rolling_catch_up();
+    assert!(caught.written > first_records, "{caught:?}");
+    pause(&mut h);
+    let posted = door.posted();
+    assert_eq!(posted.len(), 2, "{posted:#?}");
+    assert_eq!(posted[0].previous, None, "the first goes full");
+    assert_eq!(
+        messages(&posted[0])
+            .iter()
+            .filter(|m| segment_message(m))
+            .count(),
+        first_records
+    );
+    for p in &posted {
+        assert_eq!(p.body["max_tokens"], 0, "prefill only");
+        assert_eq!(p.body["add_generation_prompt"], false);
+        assert_eq!(p.priority.as_deref(), Some("batch"));
+    }
+    assert_eq!(posted[1].previous.as_deref(), Some(posted[0].id.as_str()));
+    let second = messages(&posted[1]);
+    assert_eq!(second.len(), h.shadow_items().len() - first_records);
+    assert!(second.iter().all(segment_message), "{second:#?}");
+}
+
+/// A live turn stops an extension in flight; the stopped request got no id, so the next pause
+/// continues from the last complete one.
+#[test]
+fn a_live_turn_cancels_a_shadow_extension() {
+    let dir = Scratch::new("rc-shadow-cancel");
+    let door = delta_door::start();
+    let mut h = shadowed(&dir, "s-shadow-cancel", &door);
+    pause(&mut h);
+    let complete = door.posted()[0].id.clone();
+    talk(&mut h, 12, 6);
+    assert!(h.rolling_catch_up().written > 0);
+    door.stall_next();
+    letibot_provider::testing::wait_until("the pause starts an extension", || {
+        h.rolling_idle_for(Duration::from_secs(30));
+        h.rolling_due()
+    });
+    letibot_provider::testing::wait_until("the held extension", || door.posted().len() == 2);
+    talk(&mut h, 18, 1);
+    assert!(!h.shadow_running_now(), "the turn stopped it");
+    assert!(h.shadow_behind(), "a stopped extension covers nothing");
+    pause(&mut h);
+    let posted = door.posted();
+    let last = posted.last().expect("the next extension");
+    assert_eq!(
+        last.previous.as_deref(),
+        Some(complete.as_str()),
+        "continued from the last complete id: {posted:#?}"
+    );
+}
+
+/// The swap sends nothing itself: the live chain takes the shadow's link, and the next turn is a
+/// delta on the shadow's id carrying only what the shadow does not hold and its own message.
+#[test]
+fn the_swap_sends_the_tail_on_the_shadow_and_switches_the_live_chain() {
+    let dir = Scratch::new("rc-shadow-swap");
+    let door = delta_door::start();
+    let mut h = shadowed(&dir, "s-shadow-swap", &door);
+    // Enough history that the composed base frees a fifth of the request.
+    talk(&mut h, 12, 6);
+    assert!(h.rolling_catch_up().written > 0);
+    pause(&mut h);
+    let shadow_id = door.posted()[0].id.clone();
+    let live_chain = crate::harness::open::delta_chain_path(&h.cfg);
+    h.provider = Some(Box::new(delta_provider(
+        &door,
+        live_chain.clone(),
+        true,
+        None,
+    )));
+    h.compact().expect("the swap lands");
+    assert_eq!(door.posted().len(), 1, "the swap sends nothing by itself");
+    let swapped = h.items().to_vec();
+    let head = letibot_turn::chunks::head(&swapped);
+    let link = Chain::at(live_chain).load().expect("the live chain");
+    assert_eq!(
+        link.response_id, shadow_id,
+        "the live chain is the shadow's"
+    );
+    let ((), got) = letibot_metrics::capture(|| {
+        talk(&mut h, 18, 1);
+        h.rolling_watch_tick(true);
+    });
+    let next = door.posted().last().cloned().expect("the next turn");
+    assert_eq!(next.previous.as_deref(), Some(shadow_id.as_str()));
+    assert_eq!(
+        messages(&next).len(),
+        swapped.len() - head.segments + 1,
+        "the facts item, the raw tail and the new message"
+    );
+    let row = got
+        .iter()
+        .find(|e| e.kind == letibot_metrics::kind::SWAP)
+        .expect("the swap row");
+    assert_eq!(row.get("shadow"), Some(&"delta".into()));
+    assert!(row.get("tail_tokens").is_some(), "{row:?}");
+    assert!(row.get("shadow_lag_tokens").is_some(), "{row:?}");
+    assert!(row.get("swap_ttft_ms").is_some(), "{row:?}");
+}
+
+/// A 409 on an extension drops the shadow without a resend, and the swap falls back: the live
+/// chain is empty, so the next turn goes full.
+#[test]
+fn a_miss_on_the_shadow_drops_it_and_the_swap_falls_back() {
+    let dir = Scratch::new("rc-shadow-miss");
+    let door = delta_door::start();
+    let mut h = shadowed(&dir, "s-shadow-miss", &door);
+    pause(&mut h);
+    door.restart();
+    talk(&mut h, 12, 6);
+    assert!(h.rolling_catch_up().written > 0);
+    let before = door.posted().len();
+    pause(&mut h);
+    assert_eq!(door.posted().len(), before + 1, "one miss, no resend");
+    assert!(!h.shadow_chain_path().exists(), "the shadow is dropped");
+    let live_chain = crate::harness::open::delta_chain_path(&h.cfg);
+    h.provider = Some(Box::new(delta_provider(
+        &door,
+        live_chain.clone(),
+        true,
+        None,
+    )));
+    let ((), got) = letibot_metrics::capture(|| {
+        h.compact().expect("the swap lands anyway");
+        h.rolling_watch_tick(true);
+    });
+    assert!(Chain::at(live_chain).load().is_none(), "no live chain");
+    let row = got
+        .iter()
+        .find(|e| e.kind == letibot_metrics::kind::SWAP)
+        .expect("the swap row");
+    assert_eq!(row.get("shadow"), Some(&"dropped".into()));
+    talk(&mut h, 18, 1);
+    assert_eq!(
+        door.posted().last().unwrap().previous,
+        None,
+        "the next turn goes full"
+    );
+}

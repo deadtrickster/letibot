@@ -20,6 +20,8 @@ use sha2::{Digest, Sha256};
 use super::wall::{CompactReport, Cut, ForkTail, Judged, counted, fold_budget};
 use super::*;
 
+pub(crate) mod shadow;
+
 /// The shortest idle that counts as a pause: shorter gaps are tool calls.
 pub(crate) const PAUSE: Duration = Duration::from_secs(20);
 
@@ -124,6 +126,11 @@ struct SwapWatch {
     after: u64,
     tail: u64,
     chunks: usize,
+    /// What the swap did with the shadow, and the first token of the round after it.
+    shadow: shadow::Swapped,
+    ttft_ms: Option<u64>,
+    /// The first round's prompt not served from cache: what the swap cost the door.
+    tail_tokens: Option<u64>,
 }
 
 /// Rounds, re-reads and repeated calls in `after`, up to [`WATCH_ROUNDS`] rounds. A re-read is a
@@ -190,6 +197,8 @@ pub(crate) struct Rolling {
     pub(crate) forced: Option<bool>,
     /// The last swap, until its row is written.
     watch: Option<SwapWatch>,
+    /// The shadow lineage the next swap continues from.
+    pub(crate) shadow: shadow::Shadow,
 }
 
 struct Running {
@@ -342,6 +351,7 @@ struct Composed {
 impl Harness {
     /// A turn is starting: a piece in flight is stopped, and the pause it ends is recorded.
     pub(crate) fn rolling_turn_starts(&mut self) {
+        self.shadow_turn_starts();
         if let Some(r) = self.rolling.running.take() {
             let key = (r.job.transcript_id.clone(), r.job.chunk.from);
             *self.rolling.preempted.entry(key).or_insert(0) += 1;
@@ -384,8 +394,20 @@ impl Harness {
             (w.before, w.after, w.tail),
             w.chunks,
             None,
-            Some(w.counts),
+            Some((w.counts, &w.shadow, w.ttft_ms, w.tail_tokens)),
         );
+    }
+
+    /// A live round ended: the first one after a swap gives the swap its first-token time.
+    pub(crate) fn rolling_note_round(&mut self, m: &letibot_turn::metrics::TurnMetrics) {
+        let Some(w) = self.rolling.watch.as_mut() else {
+            return;
+        };
+        if w.ttft_ms.is_some() || (m.predicted_tokens == 0 && m.first_byte_ms.is_none()) {
+            return;
+        }
+        w.ttft_ms = Some(m.first_byte_ms.unwrap_or(m.wall_ms));
+        w.tail_tokens = Some(m.prompt_tokens.saturating_sub(m.cached_tokens));
     }
 
     /// Whether rolling compaction runs for this session.
@@ -579,7 +601,9 @@ impl Harness {
             return false;
         }
         self.rolling_collect();
+        self.shadow_collect();
         if self.rolling.running.is_some()
+            || self.shadow_running_now()
             || self.turn_open
             || self.compacting
             || self.prompt_in_flight.load(Ordering::SeqCst)
@@ -604,7 +628,8 @@ impl Harness {
             None => self.rolling_next_job(false),
         };
         let Some(job) = job else {
-            return false;
+            // Every record is written: bring the shadow up to them.
+            return self.shadow_extend();
         };
         let predicted = Duration::from_millis(job.predicted_ms);
         let gaps: Vec<Duration> = self.rolling.gaps.iter().copied().collect();
@@ -1001,6 +1026,7 @@ impl Harness {
         });
         let (gained, lost) = self.adopt_reseat(reseat);
         let after = self.sent_len();
+        let shadow = self.shadow_swap();
         let summarised = &items[..c.tail_from];
         let mut calls = HashSet::new();
         for item in summarised {
@@ -1023,6 +1049,9 @@ impl Harness {
             after,
             tail,
             chunks: c.chunks,
+            shadow,
+            ttft_ms: None,
+            tail_tokens: None,
         });
         eprintln!(
             "  {}: rolling swap: {} chunk record(s), {} -> {} in {} ms",
@@ -1048,7 +1077,7 @@ impl Harness {
         (before, after, tail): (u64, u64, u64),
         chunks: usize,
         why: Option<&'static str>,
-        watched: Option<(usize, usize, usize)>,
+        watched: Option<Watched<'_>>,
     ) {
         if !letibot_metrics::enabled() {
             return;
@@ -1065,15 +1094,28 @@ impl Harness {
         if let Some(why) = why {
             e = e.attr("why", why);
         }
-        if let Some((rounds, rereads, repeats)) = watched {
+        if let Some(((rounds, rereads, repeats), shadow, ttft, tail_tokens)) = watched {
             e = e
                 .attr("rounds", rounds as u64)
                 .attr("rereads", rereads as u64)
-                .attr("repeat_calls", repeats as u64);
+                .attr("repeat_calls", repeats as u64)
+                .attr("shadow", shadow.kind)
+                .attr("shadow_lag_tokens", shadow.lag_tokens)
+                .attr_opt("tail_tokens", tail_tokens)
+                .attr_opt("swap_ttft_ms", ttft);
         }
         e.emit();
     }
 }
+
+/// What a swap row carries once its rounds are counted: rounds, re-reads and repeats, the
+/// shadow's part, and the first token after the swap.
+type Watched<'a> = (
+    (usize, usize, usize),
+    &'a shadow::Swapped,
+    Option<u64>,
+    Option<u64>,
+);
 
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
