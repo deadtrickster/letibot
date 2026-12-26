@@ -114,6 +114,13 @@ pub struct ImportReport {
     pub caught_up: bool,
 }
 
+/// What [`Store::forget_session`] removed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ForgetReport {
+    pub transcripts: usize,
+    pub items: usize,
+}
+
 /// Where an import puts the session - the two things a transfer cannot know about the
 /// other side of the move.
 #[derive(Debug, Clone)]
@@ -345,6 +352,120 @@ impl Store {
                 |r| r.get(0),
             )
             .optional()?)
+    }
+
+    /// Remove a session and every row kept for it: transcripts, items, fold records, todos, jobs,
+    /// marks, grants. For an imported foreign conversation, whose source file stays the record; a
+    /// fork another session made of it is refused, since its rows would point at nothing.
+    pub fn forget_session(&self, session_id: &str) -> Result<ForgetReport> {
+        if self.session(session_id)?.is_none() {
+            return Err(StoreError::NotFound(format!("session {session_id}")));
+        }
+        let forks: Vec<String> = {
+            let conn = self.at("transcript");
+            let mut st = conn.prepare(
+                "SELECT DISTINCT session_id FROM transcript WHERE session_id <> ?1 AND \
+                 parent_transcript_id IN (SELECT id FROM transcript WHERE session_id = ?1)",
+            )?;
+            st.query_map(rusqlite::params![session_id], |r| r.get(0))?
+                .collect::<std::result::Result<_, _>>()?
+        };
+        if !forks.is_empty() {
+            return Err(StoreError::Refused(format!(
+                "session {session_id} has forks in other sessions ({}): their rows begin in its \
+                 transcripts. Nothing was removed.",
+                forks.join(", ")
+            )));
+        }
+        let mut report = ForgetReport::default();
+        let exists = |table: &str| -> Result<bool> {
+            Ok(self
+                .at(table)
+                .query_row(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                    rusqlite::params![table],
+                    |_| Ok(()),
+                )
+                .optional()?
+                .is_some())
+        };
+        // Children first, so no row is left pointing at one already gone.
+        const OWN: &[(&str, &str)] = &[
+            ("fold_chunk", "session_id = ?1"),
+            ("recall_unit", "session = ?1"),
+            ("pending_intent", "session_id = ?1"),
+            ("queued_prompt", "session_id = ?1"),
+            ("import_pending", "session_id = ?1"),
+            ("session_writer", "session_id = ?1"),
+            ("session_grant", "session_id = ?1"),
+        ];
+        let owned = OWN.iter().copied().chain(
+            TABLES
+                .iter()
+                .rev()
+                .filter(|(t, _, _)| !matches!(*t, "session" | "stable_prefix" | "transcript"))
+                .map(|(t, f, _)| (*t, *f)),
+        );
+        for (table, filter) in owned {
+            let table = &table;
+            if !exists(table)? {
+                continue;
+            }
+            let n = self.write_tx_at(table, |tx| {
+                let triggers = if *table == "transcript_item" {
+                    crate::migrate_split::triggers_on(tx, &["transcript_item"])?
+                } else {
+                    Vec::new()
+                };
+                for (name, _) in &triggers {
+                    tx.execute_batch(&format!("DROP TRIGGER IF EXISTS {name}"))?;
+                }
+                let gone = tx.execute(
+                    &format!("DELETE FROM {table} WHERE {filter}"),
+                    rusqlite::params![session_id],
+                );
+                for (_, sql) in &triggers {
+                    tx.execute_batch(sql)?;
+                }
+                Ok(gone?)
+            })?;
+            if *table == "transcript_item" {
+                report.items = n;
+            }
+        }
+        let prefixes: Vec<String> = {
+            let conn = self.at("transcript");
+            let mut st = conn.prepare(
+                "SELECT DISTINCT stable_prefix_id FROM transcript WHERE session_id = ?1",
+            )?;
+            st.query_map(rusqlite::params![session_id], |r| r.get(0))?
+                .collect::<std::result::Result<_, _>>()?
+        };
+        report.transcripts = self.write_tx_at("transcript", |tx| {
+            Ok(tx.execute(
+                "DELETE FROM transcript WHERE session_id = ?1",
+                rusqlite::params![session_id],
+            )?)
+        })?;
+        // A prefix is shared by content: only one no other transcript still uses goes.
+        self.write_tx_at("stable_prefix", |tx| {
+            for p in &prefixes {
+                tx.execute(
+                    "DELETE FROM stable_prefix WHERE id = ?1 AND NOT EXISTS \
+                     (SELECT 1 FROM transcript WHERE stable_prefix_id = ?1)",
+                    rusqlite::params![p],
+                )?;
+            }
+            Ok(())
+        })?;
+        self.write_tx_at("session", |tx| {
+            tx.execute(
+                "DELETE FROM session WHERE id = ?1",
+                rusqlite::params![session_id],
+            )?;
+            Ok(())
+        })?;
+        Ok(report)
     }
 
     /// Clear a marker, for the operator who has looked at what the dead run left and finished or

@@ -477,6 +477,16 @@ refused with the closest transcripts. `harnessd --find-foreign WORD` is the look
 `--continue oc-<id>` (`opencode-<id>`) imports an opencode session. Import only: opencode has no
 engine here, so its turns run on letibot's own model.
 
+On the Claude engine letibot never sends its copy of the conversation, so it never folds it: no
+wall compaction, `/compact`, rolling records or keep-warms on letibot's door. Claude Code compacts
+its own context.
+
+`letibot --forget claude-<id>` (`cc-`, `oc-`, a unique prefix) removes the session an import made,
+with its rows, transcripts and fold records, so the next `--continue` imports the conversation
+again. The source transcript is never touched. It is refused while a daemon holds the session open,
+and asks first unless given `--yes`. A reopen whose transcript was written since the session last
+was says so and names `--forget`. `harnessd --forget-foreign WORD --yes` is the store half.
+
 ## What is measured
 
 `crates/bridge/tests/transcript.rs` and `crates/bridge/tests/mode_consent.rs` drive the daemon's own

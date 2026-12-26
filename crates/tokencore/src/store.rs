@@ -43,7 +43,9 @@ mod transfer;
 /// Who may append to a session's transcript (schema 32) - the row and its compare-and-swap.
 /// See [`writers`] for the daemon-shared store this exists in and the two writers it stops.
 pub mod writers;
-pub use transfer::{ImportInto, ImportReport, SessionTransfer, TRANSFER_FORMAT, TableExport};
+pub use transfer::{
+    ForgetReport, ImportInto, ImportReport, SessionTransfer, TRANSFER_FORMAT, TableExport,
+};
 mod queues;
 pub use busy::{BUSY_RETRY_TOTAL, Watch, WatchGuard, is_busy_sql, watch_busy_waits};
 pub use queues::*;

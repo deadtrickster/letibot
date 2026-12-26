@@ -290,6 +290,7 @@ const EXERCISED: &[&str] = &[
     "put_breaker",
     "import_pending",
     "forget_import",
+    "forget_session",
     "recall_transcripts",
     "recall_rows",
     "sessions_to_search",
@@ -513,6 +514,27 @@ fn every_project_method_runs_on_a_split_set() {
     s.fork_session_at("s2", "t4", 0, "s4").unwrap();
     s.put_session(&session("s-empty", None)).unwrap();
     s.delete_empty_session("s-empty").unwrap();
+    // An import forgotten on a split set: its rows go from the project file, its row from the
+    // index, and the shared prefix stays for the sessions still on it.
+    s.put_session(&session("cc-gone", None)).unwrap();
+    s.put_transcript("tg", "cc-gone", &pid).unwrap();
+    let rg = TokenLedger::new("tg", &tokens)
+        .unwrap()
+        .append("it-g", &[13])
+        .unwrap()
+        .clone();
+    s.append_item("tg", 0, &say("g"), &rg, &[13]).unwrap();
+    let gone = s.forget_session("cc-gone").unwrap();
+    assert_eq!((gone.transcripts, gone.items), (1, 1));
+    assert!(s.session("cc-gone").unwrap().is_none());
+    assert!(
+        s.get_stable_prefix(&pid).is_ok(),
+        "a prefix still in use stays"
+    );
+    assert!(
+        s.forget_session("s2").is_err(),
+        "a session another one forked is refused"
+    );
 
     s.put_todos(
         "s1",
