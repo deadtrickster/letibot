@@ -283,6 +283,20 @@ fn mode_reaches(socket: &Path, session: &str, want: &str) -> String {
     }
 }
 
+/// The store once `settled` holds of it, or the last reading when the patience runs out. The
+/// daemon moves the live point first and writes the rows after, so a `Settings` that already
+/// names the new point can come before the row that records it.
+fn rows_reach(db: &Path, settled: impl Fn(&ModeStore) -> bool) -> ModeStore {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let rows = ModeStore::load(db);
+        if settled(&rows) || Instant::now() >= deadline {
+            return rows;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 #[test]
 fn a_mode_that_needs_nobody_applies_and_allow_all_waits_for_a_person() {
     let world = World::start();
@@ -329,7 +343,9 @@ fn a_mode_that_needs_nobody_applies_and_allow_all_waits_for_a_person() {
         "read-only",
         "the daemon's own row says the point moved: {moved}"
     );
-    let rows = ModeStore::load(&world.dir.path().join("sessions.db"));
+    let rows = rows_reach(&world.dir.path().join("sessions.db"), |rows| {
+        rows.session(&plain).map(|(m, _)| m.name) == Some("read-only")
+    });
     assert_eq!(
         rows.session(&plain).map(|(m, _)| m.name.to_string()),
         Some("read-only".to_string()),
@@ -567,7 +583,9 @@ fn a_mode_that_needs_nobody_applies_and_allow_all_waits_for_a_person() {
         OPENING_MODE,
         "the line typed in a head moved the session it was typed in"
     );
-    let rows = ModeStore::load(&world.dir.path().join("sessions.db"));
+    let rows = rows_reach(&world.dir.path().join("sessions.db"), |rows| {
+        rows.for_project(&world.worktree).name == OPENING_MODE
+    });
     // `set_at` is a MILLISECOND, and the typed line can land in the same one the baseline was
     // read in: "not older" is all that clock can say. A head's write that never landed is still
     // caught, because the opening row is older than a baseline read after it.
