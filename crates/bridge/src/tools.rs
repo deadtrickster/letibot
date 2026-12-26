@@ -117,6 +117,9 @@ fn seated_caller(seat: &str) -> Option<String> {
     id.is_bridge().then_some(id.local)
 }
 
+/// How long a head that lost a race to hold its session waits for the daemon to see it go.
+const LET_GO_PATIENCE: Duration = Duration::from_secs(5);
+
 struct Gone {
     said: String,
     outbox: Option<Arc<crate::push::Outbox>>,
@@ -986,13 +989,23 @@ impl Bridge {
         })
     }
 
-    fn hold(&self, h: &Arc<Head>) {
+    /// Hold `h` and answer the head now held. Two calls that reopened one session at once each
+    /// attached a head: a live one already held is kept and `h` lets go, so every held head has
+    /// its reaper. A held head whose connection is closed is replaced.
+    fn hold(&self, h: &Arc<Head>) -> Arc<Head> {
         let mut g = self.heads.lock().unwrap_or_else(|e| e.into_inner());
-        let new = g.insert(h.session.clone(), h.clone()).is_none();
-        drop(g);
-        if !new {
-            return;
+        if let Some(held) = g.get(&h.session).cloned() {
+            if Arc::ptr_eq(&held, h) {
+                return held;
+            }
+            if !held.is_closed() {
+                drop(g);
+                h.let_go_within(LET_GO_PATIENCE);
+                return held;
+            }
         }
+        g.insert(h.session.clone(), h.clone());
+        drop(g);
         // A channel left by a head of this session that ended is not this head's watcher.
         self.gone
             .lock()
@@ -1006,6 +1019,7 @@ impl Bridge {
             self.channel(h).attach(tx);
         }
         self.reap_when_closed(h);
+        h.clone()
     }
 
     /// Drop `h` once its daemon has closed the connection: after its watcher recorded the end, so
@@ -1015,7 +1029,6 @@ impl Bridge {
         let channels = Arc::downgrade(&self.channels);
         let gone = Arc::downgrade(&self.gone);
         let me = Arc::downgrade(h);
-        let session = h.session.clone();
         h.when_closed(move || {
             let (Some(heads), Some(channels), Some(gone), Some(me)) = (
                 heads.upgrade(),
@@ -1025,32 +1038,8 @@ impl Bridge {
             ) else {
                 return;
             };
-            // `stop` drops its own head. Otherwise only this head: a new one may hold the id.
-            if me.stopped_by_bridge() {
-                return;
-            }
-            let mut g = heads.lock().unwrap_or_else(|e| e.into_inner());
-            if !g.get(&session).is_some_and(|held| Arc::ptr_eq(held, &me)) {
-                return;
-            }
-            g.remove(&session);
-            drop(g);
-            let outbox = channels
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&session);
-            gone.lock().unwrap_or_else(|e| e.into_inner()).insert(
-                session,
-                Gone {
-                    said: last_state(&me),
-                    outbox: outbox.clone(),
-                    worktree: me.worktree.clone(),
-                    placement: me.placement.clone(),
-                    watch_only: me.watch_only,
-                },
-            );
             // `me` outlives the watcher's last pass; its drop then closes the socket.
-            if let Some(outbox) = outbox {
+            if let Some(outbox) = retire(&heads, &channels, &gone, &me) {
                 outbox.wait_ended(crate::push::LAST_PASS);
             }
         });
@@ -1183,12 +1172,20 @@ impl Bridge {
     }
 
     /// The head this bridge already holds for a session, if any.
+    /// One whose daemon is over is retired here rather than handed out: its reaper runs only when
+    /// the connection's reader ends, and a call must not wait on that.
     fn held(&self, session: &str) -> Option<Arc<Head>> {
-        self.heads
+        let h = self
+            .heads
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(session)
-            .cloned()
+            .cloned()?;
+        if h.is_closed() {
+            retire(&self.heads, &self.channels, &self.gone, &h);
+            return None;
+        }
+        Some(h)
     }
 
     /// A line into a session the bridge holds. Steered into a running turn at its next step
@@ -1400,7 +1397,7 @@ impl Bridge {
 
     /// Reopen a session this bridge held until its daemon ended it, as the head it had.
     fn reopen_gone(&self, session: &str) -> Result<Arc<Head>, String> {
-        let (worktree, placement, watch_only) = {
+        let (worktree, placement, watch_only, said) = {
             let g = self.gone.lock().unwrap_or_else(|e| e.into_inner());
             let gone = g
                 .get(session)
@@ -1409,10 +1406,13 @@ impl Bridge {
                 gone.worktree.display().to_string(),
                 gone.placement.clone(),
                 gone.watch_only,
+                gone.said.clone(),
             )
         };
         self.attach_placed(&worktree, session, watch_only, placement.as_ref())
-            .map_err(|e| format!("`{session}` was dropped and reopening it failed: {e}"))?;
+            .map_err(|e| {
+                format!("`{session}` was dropped because {said}, and reopening it failed: {e}")
+            })?;
         self.head(session)
     }
 
@@ -2151,18 +2151,15 @@ impl Bridge {
             ));
         }
         let h = Arc::new(Head::attach(&d, session)?);
-        self.hold(&h);
-        Ok(h)
+        Ok(self.hold(&h))
     }
 
     /// One held session, or a refusal naming the ones it does hold - a caller that mistyped
     /// an id should not have to ask `leticode_list` to find out.
     fn head(&self, session: &str) -> Result<Arc<Head>, String> {
-        let g = self.heads.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(h) = g.get(session) {
-            return Ok(h.clone());
+        if let Some(h) = self.held(session) {
+            return Ok(h);
         }
-        drop(g);
         // Not held HERE, and this door deliberately does not attach one: holds are re-derived in
         // `notifications/initialized` and `leticode_list` ([`Bridge::reclaim`]). A folder's seat id
         // is the FOLDER's without `CLAUDE_CODE_SESSION_ID`, so attaching on a store lookup could
@@ -2276,6 +2273,41 @@ fn stored_here(d: &daemon::Daemon, session: &str) -> bool {
     };
     let root = Path::new(&row.workspace_root);
     root == d.workspace || daemon::workspace_of(root).is_ok_and(|w| w == d.workspace)
+}
+
+/// Move a head whose connection the daemon closed from the held map to `gone`, so the next call on its session
+/// reopens it. Only `me`: a newer head may hold the id. A session `stop` closed is not retired.
+/// Answers the head's outbox when it was retired.
+fn retire(
+    heads: &Mutex<HashMap<String, Arc<Head>>>,
+    channels: &Mutex<HashMap<String, Arc<crate::push::Outbox>>>,
+    gone: &Mutex<HashMap<String, Gone>>,
+    me: &Arc<Head>,
+) -> Option<Arc<crate::push::Outbox>> {
+    if me.stopped_by_bridge() {
+        return None;
+    }
+    let mut g = heads.lock().unwrap_or_else(|e| e.into_inner());
+    if !g.get(&me.session).is_some_and(|held| Arc::ptr_eq(held, me)) {
+        return None;
+    }
+    g.remove(&me.session);
+    drop(g);
+    let outbox = channels
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&me.session);
+    gone.lock().unwrap_or_else(|e| e.into_inner()).insert(
+        me.session.clone(),
+        Gone {
+            said: last_state(me),
+            outbox: outbox.clone(),
+            worktree: me.worktree.clone(),
+            placement: me.placement.clone(),
+            watch_only: me.watch_only,
+        },
+    );
+    outbox
 }
 
 /// The daemon of `worktree` and the session id it names, starting that daemon on `session` when
@@ -2508,7 +2540,9 @@ impl For<'_> {
     /// lets go as a completion does, because the session must outlive the request.
     fn done(&self, h: &Arc<Head>) {
         match self {
-            For::Bridge(b) => b.hold(h),
+            For::Bridge(b) => {
+                b.hold(h);
+            }
             For::Chat { .. } => h.let_go_within(Duration::from_secs(5)),
         }
     }
