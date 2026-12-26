@@ -1723,6 +1723,49 @@ fn a_card_reaches_a_head_attached_to_another_session_of_the_daemon() {
     );
 }
 
+/// A bridge holds a `remote` head on every session it started, and that head speaks for its own
+/// session alone: a card of a headless sibling is not relayed there, or the bridge files it as the
+/// sibling's ask.
+#[test]
+fn a_card_is_not_relayed_to_a_bridge_head_on_another_session() {
+    let hubs: Arc<std::sync::Mutex<Vec<std::sync::Weak<Hub>>>> = Default::default();
+    let asker = Hub::new("s-asker");
+    asker.share_peers(hubs.clone());
+    hubs.lock().unwrap().push(Arc::downgrade(&asker));
+    let sibling = Hub::new("s-held");
+    sibling.share_peers(hubs.clone());
+    hubs.lock().unwrap().push(Arc::downgrade(&sibling));
+    let _bridge = sibling.attach("remote", "letibot-mcp", Caps::default(), 0);
+    let answers = Arc::new(Answers::new());
+    asker.set_answer_sink(answers.clone());
+    sibling.set_answer_sink(answers.clone());
+
+    let adj = HeadAdjudicator::new(asker.clone(), answers.clone())
+        .with_budget(Duration::from_millis(1500));
+    let req = request();
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (watched, stop) = (sibling.clone(), done.clone());
+    let watcher = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+            for d in watched.snapshot().open_decisions {
+                if !seen.contains(&d.req_id) {
+                    seen.push(d.req_id);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        seen
+    });
+    let d = adj.decide(&req);
+    done.store(true, std::sync::atomic::Ordering::SeqCst);
+    let seen = watcher.join().unwrap();
+    assert!(
+        seen.is_empty(),
+        "the sibling's bridge head was shown the asker's card {seen:?}: {d:?}"
+    );
+}
+
 /// The same, one moment later: no head anywhere when the card was raised, and the person arrives at
 /// a SIBLING session while the card waits. Nothing tells the waiter that another session gained a
 /// head, so the card has to be looked at again and relayed there.

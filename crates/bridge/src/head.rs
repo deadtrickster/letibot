@@ -1225,7 +1225,13 @@ impl State {
         if snap.turn.is_some() || !self.last_row.is_empty() {
             self.turned = true;
         }
-        self.asks = snap.open_decisions.iter().map(Ask::from_open).collect();
+        let session = self.session.clone();
+        self.asks = snap
+            .open_decisions
+            .iter()
+            .filter(|d| !a_siblings_card(&session, &d.req_id, d.subagent.is_some()))
+            .map(Ask::from_open)
+            .collect();
         self.asks.retain(|a| !a.req_id.is_empty());
         // And the ones that already settled, so a late answer to one is the daemon's to refuse
         // rather than *no such ask*: the newest the head keeps, oldest first like the snapshot.
@@ -1603,6 +1609,13 @@ impl State {
                 });
                 self.troubles += 1;
             }
+            // A sibling session's card, relayed to a person's head on this session: not this
+            // session's ask, so nothing here lists it, pushes it or answers it.
+            SessionEvent::DecisionRequested {
+                ref req_id,
+                ref subagent,
+                ..
+            } if a_siblings_card(&self.session, req_id, subagent.is_some()) => {}
             SessionEvent::DecisionRequested {
                 req_id,
                 kind,
@@ -1783,6 +1796,27 @@ fn question_answer(
         note,
         ..QuestionAnswer::default()
     })
+}
+
+/// Whether a card on this session's hub is a sibling session's, relayed by the daemon to a person's
+/// head here. Its id names the asker (`adj-<session>-`, `q-<session>-`); a subagent's or a queue
+/// session's card carries `subagent` and is this session's to answer.
+fn a_siblings_card(session: &str, req_id: &str, subagent: bool) -> bool {
+    if subagent || session.is_empty() {
+        return false;
+    }
+    let rest = req_id
+        .strip_prefix("adj-")
+        .or_else(|| req_id.strip_prefix("q-"));
+    match rest.and_then(|r| r.rsplit_once('-')) {
+        Some((asker, n)) => {
+            !asker.is_empty()
+                && !n.is_empty()
+                && n.bytes().all(|b| b.is_ascii_digit())
+                && asker != session
+        }
+        None => false,
+    }
 }
 
 /// What a caller waiting on a session learns.
