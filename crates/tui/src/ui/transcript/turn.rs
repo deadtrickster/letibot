@@ -41,6 +41,9 @@ pub(crate) fn turn_footer(cfg: &RenderConfig, state: &TurnState) -> Vec<String> 
             } else {
                 "no partial answer"
             };
+            if is_stopped_by_you(reason) {
+                return notice(cfg, format!("── stopped by you ({kept})"));
+            }
             let line = if reason.is_empty() {
                 format!("── interrupted ({kept})")
             } else {
@@ -52,6 +55,16 @@ pub(crate) fn turn_footer(cfg: &RenderConfig, state: &TurnState) -> Vec<String> 
             error,
             partial_kept,
         } => {
+            // The engine's guard for an explicit abort or an urgent steer is a FAILURE on the wire,
+            // but the operator stopped the turn: it reads as their act, not as a fault.
+            if is_stopped_by_you(error) {
+                let kept = if *partial_kept {
+                    "the partial answer is kept"
+                } else {
+                    "no partial answer"
+                };
+                return notice(cfg, format!("── stopped by you ({kept})"));
+            }
             let error = if error.contains("gave up") && !error.contains("/retry asks again") {
                 format!("{error} · /retry asks again")
             } else {
@@ -64,6 +77,14 @@ pub(crate) fn turn_footer(cfg: &RenderConfig, state: &TurnState) -> Vec<String> 
         }
     };
     row_strings(&end.lines(cfg.width), cfg.palette())
+}
+
+/// Whether a reason or guard error is the engine's word for the operator stopping the turn - an
+/// explicit abort or an urgent steer, which `letibot_turn` names `steering_urgent`.
+fn is_stopped_by_you(why: &str) -> bool {
+    why == "steering_urgent"
+        || why.starts_with("steering_urgent:")
+        || why.starts_with("steering_urgent ")
 }
 
 /// The two ways out of a park, in the status row's words.

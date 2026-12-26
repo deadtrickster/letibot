@@ -2458,6 +2458,43 @@ fn an_interrupt_says_whether_the_partial_answer_is_kept() {
     );
 }
 
+/// The engine names an explicit abort and an urgent steer `steering_urgent`, and its guard arrives
+/// as a `TurnFailed`. Read as a failure it said `FAILED — steering_urgent`; it is the operator's own
+/// stop, said as such, and never the failure register.
+#[test]
+fn an_operator_stop_reads_as_stopped_by_you_not_as_a_failure() {
+    let mut a = app();
+    a.apply(ServerFrame::Event(env(1, testing::turn_started("t1"))));
+    a.apply(ServerFrame::Event(env(
+        2,
+        interrupted("steering_urgent", false, None),
+    )));
+    let screen = a.screen(160, 24).join("\n");
+    assert!(
+        screen.contains("── stopped by you (no partial answer)"),
+        "{screen}"
+    );
+    assert!(!screen.contains("steering_urgent"), "{screen}");
+
+    let mut a = app();
+    a.apply(ServerFrame::Event(env(1, testing::turn_started("t1"))));
+    a.apply(ServerFrame::Event(env(
+        2,
+        SessionEvent::TurnFailed {
+            turn_id: "t1".into(),
+            error: "steering_urgent: aborted".into(),
+            partial_kept: true,
+        },
+    )));
+    let screen = a.screen(160, 24).join("\n");
+    assert!(
+        screen.contains("── stopped by you (the partial answer is kept)"),
+        "{screen}"
+    );
+    assert!(!screen.contains("FAILED"), "{screen}");
+    assert!(!screen.contains("steering_urgent"), "{screen}");
+}
+
 /// The waiting line says how long its list has held once past a minute, from the time the daemon
 /// published it, and a list from a snapshot, whose start is unknown, says none.
 #[test]
