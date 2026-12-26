@@ -167,7 +167,7 @@ impl Harness {
         lines.push(format!(
             "turns now run on Claude Code (`claude -p`, permission mode {}): it runs its own \
              tools; letibot keeps the rows, the cards and Stop",
-            self.cfg.claude_mode
+            self.cfg.claude_permission_mode()
         ));
         crate::slash::SlashReply { lines, ok: true }
     }
@@ -347,7 +347,7 @@ impl Harness {
         Ok(Launch {
             claude_id: id.clone(),
             resume,
-            mode: self.cfg.claude_mode.clone(),
+            mode: self.cfg.claude_permission_mode(),
             model: self.cfg.claude.model.clone(),
             deny: self.cfg.claude_deny.clone(),
             extra: self.cfg.claude_args.clone(),
@@ -411,6 +411,10 @@ impl Harness {
     ) -> Result<Option<Reply>, HarnessError> {
         proc.set_in_turn(true);
         let woken = line.is_none();
+        // The session's point may have moved since the process started (`/mode`).
+        let mode = self.cfg.claude_permission_mode();
+        proc.set_mode(&mode)
+            .map_err(|e| HarnessError::Setup(format!("claude stopped reading its input: {e}")))?;
         if let Some(line) = &line {
             proc.write(line).map_err(|e| {
                 HarnessError::Setup(format!("claude stopped reading its input: {e}"))

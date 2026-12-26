@@ -490,3 +490,24 @@ fn a_tight_narrowed_or_placed_seat_never_reaches_claude_code() {
         "{root:?}"
     );
 }
+
+/// Each approval point runs Claude Code at the mode that asks the same things; bypass only where a
+/// VM is the boundary.
+#[test]
+fn a_letibot_point_maps_onto_a_claude_permission_mode() {
+    use letibot_tools::mode::Mode;
+    for (mode, want) in [
+        (Mode::READ_ONLY, "plan"),
+        (Mode::ALWAYS_ASK, "default"),
+        (Mode::WRITES_ALLOWED, "acceptEdits"),
+        (Mode::AUTO, "auto"),
+        (Mode::AUTO_EDITS, "auto"),
+        (Mode::ALLOW_ALL, "bypassPermissions"),
+        (Mode::ALLOW_ALL_HERE, "auto"),
+    ] {
+        assert_eq!(permission_mode(&mode), want, "{}", mode.name);
+    }
+    let line: Value = serde_json::from_str(&set_mode_line("m1", "plan")).unwrap();
+    assert_eq!(line["request"]["subtype"], json!("set_permission_mode"));
+    assert_eq!(line["request"]["mode"], json!("plan"));
+}

@@ -395,7 +395,7 @@ pub(super) const FLAGS: &[Flag] = &[
     flag(
         &["--claude-permission-mode"],
         Some("MODE"),
-        "`claude -p --permission-mode`; default auto",
+        "`claude -p --permission-mode`; default from the session's mode",
         None,
     ),
     flag(

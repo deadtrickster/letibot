@@ -1300,7 +1300,7 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
             // The progress check's tolerance band. `0` turns it off, and the daemon
             // says so at startup - see `Config::disclosures`.
             "--engine" => cfg.engine = crate::claude_engine::Engine::parse(&next()?)?,
-            "--claude-permission-mode" => cfg.claude_mode = next()?,
+            "--claude-permission-mode" => cfg.claude_mode = Some(next()?),
             // The first one replaces the built-in list; each further one adds to it.
             "--claude-deny" => {
                 if !claude_deny_named {

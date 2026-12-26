@@ -3460,6 +3460,7 @@ mod room;
 pub(crate) mod seats;
 // Every tool result is bounded at write in BYTES by the cap its tool renders under.
 mod claude_turn;
+pub(crate) use claude_turn::release as release_claude;
 mod stored;
 mod trail;
 mod turns;
