@@ -1,7 +1,7 @@
 //! The split layout: every table in exactly one file, a file from a newer build refused by name, and
 //! a second open of a set that is not a second connection. Each runs on its own `$TMPDIR` directory.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use rusqlite::{Connection, params};
@@ -17,8 +17,8 @@ const KEY: &str = "42ce9f1aae08";
 
 /// A directory of this test's own. The name carries the test's, so eight threads of this binary
 /// cannot collide, and a killed run's leftovers are removed before anything opens them.
-fn temp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("store-split-{}-{name}", std::process::id()));
+fn temp(name: &str) -> letibot_testenv::TempDir {
+    let dir = letibot_testenv::TempDir::new(&format!("store-split-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a temp directory");
     dir
@@ -779,7 +779,8 @@ fn an_import_files_the_session_where_its_rows_landed() {
     let into = super::ImportInto {
         workspace: "/there".into(),
     };
-    let to = Store::open_set(&temp("filed-to"), to_key).expect("the destination set");
+    let to_dir = temp("filed-to");
+    let to = Store::open_set(&to_dir, to_key).expect("the destination set");
     to.import_session(&transfer, &into).expect("the import");
     assert_eq!(
         to.session_project("s-1").unwrap().as_deref(),

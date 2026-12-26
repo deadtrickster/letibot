@@ -176,11 +176,7 @@ fn a_listed_session_carries_its_last_row() {
 /// `items` and `transcript_id` off it, and empty columns there open the session a second time.
 #[test]
 fn a_split_sets_session_carries_its_project_files_history() {
-    let dir = std::env::temp_dir().join(format!(
-        "store-split-history-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
+    let dir = letibot_testenv::TempDir::new("store-split-history");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let s = Store::open_set(&dir, "42ce9f1aae08").expect("a set's handle");
@@ -249,11 +245,7 @@ fn seeded_in(s: &Store, id: &str, rows: u32) {
 /// open, which is another project's and answers zero rows for every session but its own.
 #[test]
 fn a_split_listing_reads_every_sessions_history_from_its_own_project_file() {
-    let dir = std::env::temp_dir().join(format!(
-        "store-split-listing-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
+    let dir = letibot_testenv::TempDir::new("store-split-listing");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let (a, b) = (
@@ -317,11 +309,7 @@ fn a_split_listing_reads_every_sessions_history_from_its_own_project_file() {
 /// session whose history was renamed away answers, and the row is still there.
 #[test]
 fn a_split_listing_answers_when_a_project_file_is_gone() {
-    let dir = std::env::temp_dir().join(format!(
-        "store-split-gone-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
+    let dir = letibot_testenv::TempDir::new("store-split-gone");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let (a, b) = (
@@ -351,11 +339,7 @@ fn a_split_listing_answers_when_a_project_file_is_gone() {
 /// the other project's rows still answer, and the damaged one keeps the index's columns.
 #[test]
 fn a_split_listing_answers_when_a_project_file_is_not_a_database() {
-    let dir = std::env::temp_dir().join(format!(
-        "store-split-corrupt-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
+    let dir = letibot_testenv::TempDir::new("store-split-corrupt");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let (a, b) = (
@@ -836,27 +820,9 @@ fn kinds_are_denormalised_correctly() {
 #[test]
 fn a_v1_store_is_migrated_and_its_rows_read_as_unrecorded() {
     // A file, not `open_in_memory`, because the point is a store that already
-    // exists on disk at an older version. No dev-dependency for one test.
-    let path = std::env::temp_dir().join(format!(
-        "letibot-migrate-v1-{}-{}-{}.db",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos(),
-        {
-            static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        }
-    ));
-    let _ = std::fs::remove_file(&path);
-    struct Clean(std::path::PathBuf);
-    impl Drop for Clean {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
-    let _clean = Clean(path.clone());
+    // exists on disk at an older version.
+    let path_dir = letibot_testenv::TempDir::new("letibot-migrate-v1");
+    let path = path_dir.join("letibot-migrate-v1.db");
 
     // Make a REAL store, then reverse the v2 step on it. Hand-writing the v1 DDL was the first
     // attempt and it was wrong: the fixture lacked `transcript`, which `list_sessions` joins, so
@@ -947,26 +913,8 @@ fn a_v1_store_is_migrated_and_its_rows_read_as_unrecorded() {
 fn a_v2_store_is_migrated_and_gains_a_todo_table() {
     // Same fixture rule as the v1 test: a real store, one step reversed, and
     // the migration has to put back exactly what `SCHEMA_SQL` would have.
-    let path = std::env::temp_dir().join(format!(
-        "letibot-migrate-v2-{}-{}-{}.db",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos(),
-        {
-            static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        }
-    ));
-    let _ = std::fs::remove_file(&path);
-    struct Clean(std::path::PathBuf);
-    impl Drop for Clean {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
-    let _clean = Clean(path.clone());
+    let path_dir = letibot_testenv::TempDir::new("letibot-migrate-v2");
+    let path = path_dir.join("letibot-migrate-v2.db");
 
     {
         let s = Store::open(&path).unwrap();
@@ -1025,7 +973,7 @@ fn a_v2_store_is_migrated_and_gains_a_todo_table() {
 /// ago answered `no job ... here` to the next daemon. Closing and reopening the store is the proof.
 #[test]
 fn a_job_survives_the_daemon_that_ran_it() {
-    let dir = std::env::temp_dir().join(format!("letibot-jobs-{}", std::process::id()));
+    let dir = letibot_testenv::TempDir::new("letibot-jobs");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("sessions.db");
@@ -1090,26 +1038,8 @@ fn a_job_survives_the_daemon_that_ran_it() {
 /// back, and assert the migration puts back exactly what `SCHEMA_SQL` would have.
 #[test]
 fn a_v14_store_is_migrated_and_gains_a_job_table() {
-    let path = std::env::temp_dir().join(format!(
-        "letibot-migrate-v14-{}-{}-{}.db",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos(),
-        {
-            static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        }
-    ));
-    let _ = std::fs::remove_file(&path);
-    struct Clean(std::path::PathBuf);
-    impl Drop for Clean {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
-    let _clean = Clean(path.clone());
+    let path_dir = letibot_testenv::TempDir::new("letibot-migrate-v14");
+    let path = path_dir.join("letibot-migrate-v14.db");
 
     {
         let s = Store::open(&path).unwrap();
@@ -1609,26 +1539,8 @@ fn the_last_turns_context_lives_on_the_session_row() {
 fn a_v7_store_is_migrated_and_gains_the_context_columns() {
     // Same fixture rule as the v1/v2 tests: a real store, one step reversed,
     // and the migration has to put back exactly what `SCHEMA_SQL` would have.
-    let path = std::env::temp_dir().join(format!(
-        "letibot-migrate-v7-{}-{}-{}.db",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos(),
-        {
-            static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        }
-    ));
-    let _ = std::fs::remove_file(&path);
-    struct Clean(std::path::PathBuf);
-    impl Drop for Clean {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
-    let _clean = Clean(path.clone());
+    let path_dir = letibot_testenv::TempDir::new("letibot-migrate-v7");
+    let path = path_dir.join("letibot-migrate-v7.db");
 
     {
         let s = Store::open(&path).unwrap();
@@ -1712,26 +1624,8 @@ fn a_v7_store_is_migrated_and_gains_the_context_columns() {
 /// additive arm, and the other tables are absent, so this reads through `connection()`.
 #[test]
 fn a_v13_store_gains_the_context_window_column() {
-    let path = std::env::temp_dir().join(format!(
-        "letibot-migrate-v13-{}-{}-{}.db",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos(),
-        {
-            static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        }
-    ));
-    let _ = std::fs::remove_file(&path);
-    struct Clean(std::path::PathBuf);
-    impl Drop for Clean {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
-    let _clean = Clean(path.clone());
+    let path_dir = letibot_testenv::TempDir::new("letibot-migrate-v13");
+    let path = path_dir.join("letibot-migrate-v13.db");
 
     {
         let c = rusqlite::Connection::open(&path).unwrap();
@@ -1800,26 +1694,8 @@ fn a_v13_store_gains_the_context_window_column() {
 /// written before them reads as *the guard has not fired*, and a pair written through the API comes back.
 #[test]
 fn a_v18_store_gains_the_stood_down_pair() {
-    let path = std::env::temp_dir().join(format!(
-        "letibot-migrate-v18-{}-{}-{}.db",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos(),
-        {
-            static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        }
-    ));
-    let _ = std::fs::remove_file(&path);
-    struct Clean(std::path::PathBuf);
-    impl Drop for Clean {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
-    let _clean = Clean(path.clone());
+    let path_dir = letibot_testenv::TempDir::new("letibot-migrate-v18");
+    let path = path_dir.join("letibot-migrate-v18.db");
 
     {
         let c = rusqlite::Connection::open(&path).unwrap();
@@ -1893,26 +1769,8 @@ fn a_v18_store_gains_the_stood_down_pair() {
 /// *nobody recorded one here* - and a fingerprint written through the API comes back.
 #[test]
 fn a_v20_store_gains_the_prefix_fingerprint_column() {
-    let path = std::env::temp_dir().join(format!(
-        "letibot-migrate-v20-{}-{}-{}.db",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos(),
-        {
-            static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        }
-    ));
-    let _ = std::fs::remove_file(&path);
-    struct Clean(std::path::PathBuf);
-    impl Drop for Clean {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
-    let _clean = Clean(path.clone());
+    let path_dir = letibot_testenv::TempDir::new("letibot-migrate-v20");
+    let path = path_dir.join("letibot-migrate-v20.db");
 
     {
         let c = rusqlite::Connection::open(&path).unwrap();
@@ -1990,15 +1848,8 @@ fn a_v20_store_gains_the_prefix_fingerprint_column() {
 #[test]
 fn a_v45_file_with_no_prompt_journal_still_opens() {
     // A split set's `shared.db` at v45: the journal table lives in the project file.
-    let path = std::env::temp_dir().join(format!(
-        "letibot-migrate-v45-shared-{}-{}.db",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    let _ = std::fs::remove_file(&path);
+    let path_dir = letibot_testenv::TempDir::new("letibot-migrate-v45-shared");
+    let path = path_dir.join("letibot-migrate-v45-shared.db");
     {
         let c = rusqlite::Connection::open(&path).unwrap();
         c.execute_batch(
@@ -2022,15 +1873,8 @@ fn a_v45_file_with_no_prompt_journal_still_opens() {
 #[test]
 fn a_v44_project_file_with_no_session_table_still_opens() {
     // A split set's project file at v44: `session` lives in `shared.db`.
-    let path = std::env::temp_dir().join(format!(
-        "letibot-migrate-v44-project-{}-{}.db",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    let _ = std::fs::remove_file(&path);
+    let path_dir = letibot_testenv::TempDir::new("letibot-migrate-v44-project");
+    let path = path_dir.join("letibot-migrate-v44-project.db");
     {
         let c = rusqlite::Connection::open(&path).unwrap();
         c.execute_batch(
@@ -2065,15 +1909,8 @@ fn a_v44_project_file_with_no_session_table_still_opens() {
 /// A journal written before v53 reads as the operator's steers, and the columns then round-trip.
 #[test]
 fn a_v51_store_gains_the_prompt_sender_and_lane_columns() {
-    let path = std::env::temp_dir().join(format!(
-        "letibot-migrate-v51-{}-{}.db",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    let _ = std::fs::remove_file(&path);
+    let path_dir = letibot_testenv::TempDir::new("letibot-migrate-v51");
+    let path = path_dir.join("letibot-migrate-v51.db");
     {
         let s = Store::open(&path).unwrap();
         s.connection()
@@ -2106,15 +1943,8 @@ fn a_v51_store_gains_the_prompt_sender_and_lane_columns() {
 /// A journal written before v55 reads as prompts, and a queued skill load then round-trips.
 #[test]
 fn a_v53_store_gains_the_queued_skill_column() {
-    let path = std::env::temp_dir().join(format!(
-        "letibot-migrate-v53-{}-{}.db",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    let _ = std::fs::remove_file(&path);
+    let path_dir = letibot_testenv::TempDir::new("letibot-migrate-v53");
+    let path = path_dir.join("letibot-migrate-v53.db");
     {
         let s = Store::open(&path).unwrap();
         s.connection()
@@ -2143,15 +1973,8 @@ fn a_v53_store_gains_the_queued_skill_column() {
 /// A session written before v56 reads as nothing limited, and its limit state then round-trips.
 #[test]
 fn a_v55_store_gains_the_limit_state_column() {
-    let path = std::env::temp_dir().join(format!(
-        "letibot-migrate-v55-{}-{}.db",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    let _ = std::fs::remove_file(&path);
+    let path_dir = letibot_testenv::TempDir::new("letibot-migrate-v55");
+    let path = path_dir.join("letibot-migrate-v55.db");
     {
         let s = Store::open(&path).unwrap();
         let _ = seeded(&s);
@@ -2182,15 +2005,8 @@ fn a_v55_store_gains_the_limit_state_column() {
 /// pays for it does not lose it, and does not pay for it twice.
 #[test]
 fn a_v76_store_gains_the_claude_carry_column() {
-    let path = std::env::temp_dir().join(format!(
-        "letibot-migrate-v76-{}-{}.db",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    let _ = std::fs::remove_file(&path);
+    let path_dir = letibot_testenv::TempDir::new("letibot-migrate-v76");
+    let path = path_dir.join("letibot-migrate-v76.db");
     {
         let s = Store::open(&path).unwrap();
         let _ = seeded(&s);
@@ -2218,26 +2034,8 @@ fn a_v76_store_gains_the_claude_carry_column() {
 
 #[test]
 fn a_v44_store_gains_the_prompt_context_column() {
-    let path = std::env::temp_dir().join(format!(
-        "letibot-migrate-v44-{}-{}-{}.db",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos(),
-        {
-            static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        }
-    ));
-    let _ = std::fs::remove_file(&path);
-    struct Clean(std::path::PathBuf);
-    impl Drop for Clean {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
-    let _clean = Clean(path.clone());
+    let path_dir = letibot_testenv::TempDir::new("letibot-migrate-v44");
+    let path = path_dir.join("letibot-migrate-v44.db");
 
     {
         let c = rusqlite::Connection::open(&path).unwrap();
@@ -2330,16 +2128,9 @@ fn a_v44_store_gains_the_prompt_context_column() {
 /// that explained a session that would not tidy itself. Closing and reopening proves the row is on disk.
 #[test]
 fn a_stood_down_compaction_survives_the_daemon_that_decided_it() {
-    let dir = std::env::temp_dir().join(format!("letibot-stood-{}", std::process::id()));
+    let dir = letibot_testenv::TempDir::new("letibot-stood");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    struct Clean(std::path::PathBuf);
-    impl Drop for Clean {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-    let _clean = Clean(dir.clone());
     let path = dir.join("sessions.db");
 
     // The pair at the wedge's own scale: a session compacted
@@ -2504,26 +2295,8 @@ fn the_recent_models_are_the_last_switches_newest_first_and_once_each() {
 /// so the migration is exercised against rows that already exist rather than an empty file.
 #[test]
 fn a_v12_store_gains_the_provider_column_as_never_switched() {
-    let path = std::env::temp_dir().join(format!(
-        "letibot-v13-{}-{}-{}.db",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos(),
-        {
-            static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        }
-    ));
-    let _ = std::fs::remove_file(&path);
-    struct Clean(std::path::PathBuf);
-    impl Drop for Clean {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
-    let _clean = Clean(path.clone());
+    let path_dir = letibot_testenv::TempDir::new("letibot-v13");
+    let path = path_dir.join("letibot-v13.db");
 
     {
         let s = Store::open(&path).unwrap();
@@ -2558,26 +2331,8 @@ fn the_v8_migration_backfills_the_context_of_a_conversation_already_on_disk() {
     // The case that matters: a store being upgraded holds a conversation whose last turn finished
     // before the column existed. Without the backfill its row reads `NULL` - "no turn has finished" -
     // and an attaching head shows no context until the next turn.
-    let path = std::env::temp_dir().join(format!(
-        "letibot-backfill-v8-{}-{}-{}.db",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos(),
-        {
-            static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        }
-    ));
-    let _ = std::fs::remove_file(&path);
-    struct Clean(std::path::PathBuf);
-    impl Drop for Clean {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
-    let _clean = Clean(path.clone());
+    let path_dir = letibot_testenv::TempDir::new("letibot-backfill-v8");
+    let path = path_dir.join("letibot-backfill-v8.db");
 
     {
         let s = Store::open(&path).unwrap();
@@ -2879,23 +2634,8 @@ fn a_row_keeps_the_clock_it_was_announced_at() {
 /// lock, and a re-seat takes minutes; a run per transaction does not. Trips are asserted, not time.
 #[test]
 fn a_run_takes_the_write_lock_once_per_chunk_not_once_per_row() {
-    let path = std::env::temp_dir().join(format!(
-        "letibot-append-commits-{}-{}.db",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos(),
-    ));
-    struct Clean(std::path::PathBuf);
-    impl Drop for Clean {
-        fn drop(&mut self) {
-            for ext in ["", "-wal", "-shm"] {
-                let _ = std::fs::remove_file(format!("{}{ext}", self.0.display()));
-            }
-        }
-    }
-    let _clean = Clean(path.clone());
+    let path_dir = letibot_testenv::TempDir::new("letibot-append-commits");
+    let path = path_dir.join("letibot-append-commits.db");
     let s = Store::open(&path).unwrap();
     let (tr, prefix_id) = seeded(&s);
     s.put_transcript("tr-2", "sess-1", &prefix_id).unwrap();
@@ -2995,15 +2735,8 @@ fn the_context_row_rides_the_rows_commit() {
     assert_eq!(s.item_count(&tr).unwrap(), 5);
 }
 
-fn job_store(tag: &str) -> (std::path::PathBuf, Store) {
-    let dir = std::env::temp_dir().join(format!(
-        "letibot-jobs-{tag}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+fn job_store(tag: &str) -> (letibot_testenv::TempDir, Store) {
+    let dir = letibot_testenv::TempDir::new(&format!("letibot-jobs-{tag}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("sessions.db");
@@ -3259,28 +2992,16 @@ mod reader_floor {
 
     /// A store file of this test's own, removed when it drops. The house pattern in this file is
     /// four lines of temp path plus a `Clean` guard per test; one struct is enough here.
-    struct TempDb(std::path::PathBuf);
+    struct TempDb(
+        std::path::PathBuf,
+        #[expect(dead_code, reason = "held for its drop, which removes the file")]
+        letibot_testenv::TempDir,
+    );
 
     impl TempDb {
         fn new(tag: &str) -> TempDb {
-            static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let p = std::env::temp_dir().join(format!(
-                "letibot-floor-{tag}-{}-{}-{}.db",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos(),
-                N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            ));
-            let _ = std::fs::remove_file(&p);
-            TempDb(p)
-        }
-    }
-
-    impl Drop for TempDb {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
+            let dir = letibot_testenv::TempDir::new(&format!("letibot-floor-{tag}"));
+            TempDb(dir.join("store.db"), dir)
         }
     }
 
@@ -3794,8 +3515,8 @@ fn synthetic_store(path: &std::path::Path, n: usize, items: u32) -> Store {
 /// are the list's rows for the same sessions, and it finishes in a fixed fraction of a full list.
 #[test]
 fn a_childrens_read_is_keyed_and_independent_of_the_session_count() {
-    let path = std::env::temp_dir().join(format!("letibot-kin-{}.db", std::process::id()));
-    let _ = std::fs::remove_file(&path);
+    let path_dir = letibot_testenv::TempDir::new("letibot-kin");
+    let path = path_dir.join("letibot-kin.db");
     let s = synthetic_store(&path, 2000, 20);
 
     // Plan: every table is reached by SEARCH. A SCAN of `session`, `transcript` or
@@ -4026,15 +3747,8 @@ fn the_reads_an_open_makes_reach_a_row_by_an_index() {
 /// row this leaves behind is what makes every later open's counts an index read.
 #[test]
 fn a_store_from_before_the_corpus_index_is_migrated_onto_it() {
-    let path = std::env::temp_dir().join(format!(
-        "letibot-corpus-index-{}-{}.db",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    let _ = std::fs::remove_file(&path);
+    let path_dir = letibot_testenv::TempDir::new("letibot-corpus-index");
+    let path = path_dir.join("letibot-corpus-index.db");
     {
         let s = Store::open(&path).unwrap();
         let (sid, _prefix) = seeded(&s);
@@ -4077,11 +3791,7 @@ fn a_store_from_before_the_corpus_index_is_migrated_onto_it() {
 /// version, gets it on open: the split refuses a store whose tables are not this schema's.
 #[test]
 fn a_current_store_missing_queue_mute_gets_it_on_open() {
-    let dir = std::env::temp_dir().join(format!(
-        "store-queue-mute-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
+    let dir = letibot_testenv::TempDir::new("store-queue-mute");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("one.db");
@@ -4181,7 +3891,7 @@ fn a_store_from_before_the_archive_columns_gains_them() {
 /// A journal grown by writes is back to zero after the checkpoint, and the rows are still there.
 #[test]
 fn a_truncating_checkpoint_shrinks_the_wal() {
-    let dir = std::env::temp_dir().join(format!("letibot-wal-truncate-{}", std::process::id()));
+    let dir = letibot_testenv::TempDir::new("letibot-wal-truncate");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("one.db");
@@ -4309,8 +4019,8 @@ fn held_file(dir: &std::path::Path) -> (std::path::PathBuf, std::sync::mpsc::Sen
     (path, release)
 }
 
-fn open_dir(tag: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("letibot-open-{tag}-{}", std::process::id()));
+fn open_dir(tag: &str) -> letibot_testenv::TempDir {
+    let dir = letibot_testenv::TempDir::new(&format!("letibot-open-{tag}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -4386,20 +4096,18 @@ mod interrupted_arms {
     use super::*;
 
     /// A store file this test owns, removed when it drops.
-    struct Fixture(std::path::PathBuf);
+    struct Fixture(
+        std::path::PathBuf,
+        #[expect(dead_code, reason = "held for its drop, which removes the file")]
+        letibot_testenv::TempDir,
+    );
 
     impl Fixture {
         /// A store of this build for the test to unwind: the arms' own DDL is the only honest
         /// record of what an older file looked like, so an old file is made from a current one.
         fn seeded(tag: &str) -> Fixture {
-            static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let path = std::env::temp_dir().join(format!(
-                "letibot-interrupted-{tag}-{}-{}.db",
-                std::process::id(),
-                N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            ));
-            let _ = std::fs::remove_file(&path);
-            let fixture = Fixture(path);
+            let dir = letibot_testenv::TempDir::new(&format!("letibot-interrupted-{tag}"));
+            let fixture = Fixture(dir.join("store.db"), dir);
             Store::open(fixture.path()).expect("a store of this build");
             fixture
         }
@@ -4416,12 +4124,6 @@ mod interrupted_arms {
                 .expect("a connection to the fixture")
                 .execute_batch(sql)
                 .expect("the fixture's DDL");
-        }
-    }
-
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
         }
     }
 
@@ -4523,18 +4225,16 @@ mod unreadable_files {
     use super::*;
 
     /// A store file of this build, made old and unanswerable by the caller.
-    struct Fixture(std::path::PathBuf);
+    struct Fixture(
+        std::path::PathBuf,
+        #[expect(dead_code, reason = "held for its drop, which removes the file")]
+        letibot_testenv::TempDir,
+    );
 
     impl Fixture {
         fn seeded(tag: &str) -> Fixture {
-            static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let path = std::env::temp_dir().join(format!(
-                "letibot-unreadable-{tag}-{}-{}.db",
-                std::process::id(),
-                N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            ));
-            let _ = std::fs::remove_file(&path);
-            let fixture = Fixture(path);
+            let dir = letibot_testenv::TempDir::new(&format!("letibot-unreadable-{tag}"));
+            let fixture = Fixture(dir.join("store.db"), dir);
             Store::open(fixture.path()).expect("a store of this build");
             fixture
         }
@@ -4556,12 +4256,6 @@ mod unreadable_files {
                 .expect("a connection")
                 .query_row("SELECT version FROM schema_version", [], |r| r.get(0))
                 .expect("the version row")
-        }
-    }
-
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
         }
     }
 
@@ -4605,9 +4299,8 @@ mod migrated_schema {
     const KEY: &str = "42ce9f1aae08";
 
     /// A directory of this test's own.
-    fn temp(name: &str) -> std::path::PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("store-migrated-{}-{name}", std::process::id()));
+    fn temp(name: &str) -> letibot_testenv::TempDir {
+        let dir = letibot_testenv::TempDir::new(&format!("store-migrated-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("a temp directory");
         dir
@@ -4999,8 +4692,8 @@ mod names {
         .unwrap();
     }
 
-    fn dir(tag: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("name-{}-{tag}", std::process::id()));
+    fn dir(tag: &str) -> letibot_testenv::TempDir {
+        let d = letibot_testenv::TempDir::new(&format!("name-{tag}"));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -5172,7 +4865,8 @@ mod names {
     /// loser is told who has it. Not a read before a write - the read would let both through.
     #[test]
     fn two_renames_at_once_cannot_both_win() {
-        let file = dir("race").join("sessions.db");
+        let at = dir("race");
+        let file = at.join("sessions.db");
         {
             let s = Store::open(&file).unwrap();
             put(&s, "s-1", "/w", None);
@@ -5306,7 +5000,8 @@ mod names {
     /// no keys, no index - because that is the shape the arm has to carry forward.
     #[test]
     fn the_name_migration_dashes_the_duplicates_it_finds() {
-        let file = dir("migrate").join("sessions.db");
+        let at = dir("migrate");
+        let file = at.join("sessions.db");
         {
             let s = Store::open(&file).unwrap();
             put(&s, "s-1", "/w", Some("same"));
@@ -5354,7 +5049,7 @@ mod names {
 /// both: it exists to catch a return to per-row work, not to hold a busy box to a millisecond.
 #[test]
 fn a_listing_over_five_hundred_sessions_answers_in_the_time_a_list_should() {
-    let dir = std::env::temp_dir().join(format!("letibot-516-{}", std::process::id()));
+    let dir = letibot_testenv::TempDir::new("letibot-516");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let s = set_of(&dir, 516, 40);
@@ -5497,7 +5192,7 @@ fn a_sessions_open_processes_are_its_own_rows_and_not_the_stores() {
 /// read makes is pairing a page's answer with another page's rows.
 #[test]
 fn a_history_batch_fills_every_row_of_its_page() {
-    let dir = std::env::temp_dir().join(format!("letibot-batch-{}", std::process::id()));
+    let dir = letibot_testenv::TempDir::new("letibot-batch");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let s = set_of(&dir, 600, 3);
@@ -5527,7 +5222,7 @@ fn a_history_batch_fills_every_row_of_its_page() {
 /// every session that never chose one is.
 #[test]
 fn the_subagent_model_is_a_sessions_fact_that_survives_a_reopen() {
-    let dir = std::env::temp_dir().join(format!("letibot-subagent-model-{}", std::process::id()));
+    let dir = letibot_testenv::TempDir::new("letibot-subagent-model");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("sessions.db");
@@ -5581,7 +5276,7 @@ fn the_subagent_model_is_a_sessions_fact_that_survives_a_reopen() {
 /// written - the number can be moved but not switched off, which is the config's rule too.
 #[test]
 fn the_subagent_cap_is_a_sessions_fact_that_survives_a_reopen() {
-    let dir = std::env::temp_dir().join(format!("letibot-subagent-cap-{}", std::process::id()));
+    let dir = letibot_testenv::TempDir::new("letibot-subagent-cap");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("sessions.db");
@@ -5709,7 +5404,7 @@ fn schema_without_session_starter() -> String {
 /// a hold no seat re-derives - rather than a guess made from the parent edge.
 #[test]
 fn a_sessions_starter_is_the_seat_that_opened_it_and_survives_a_reopen() {
-    let dir = std::env::temp_dir().join(format!("letibot-starter-{}", std::process::id()));
+    let dir = letibot_testenv::TempDir::new("letibot-starter");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("sessions.db");
@@ -5836,7 +5531,7 @@ fn remote_control_is_off_by_default_and_never_inherited() {
 /// existing row reads as not exposed.
 #[test]
 fn a_store_before_remote_control_migrates_to_off() {
-    let dir = std::env::temp_dir().join(format!("letibot-v74-{}", std::process::id()));
+    let dir = letibot_testenv::TempDir::new("letibot-v74");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("sessions.db");
