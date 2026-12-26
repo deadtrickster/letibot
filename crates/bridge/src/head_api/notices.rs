@@ -41,10 +41,10 @@ pub struct Notice {
     pub text: String,
     /// What it is about, spelled `provider/model`, or empty when the event names none.
     pub model: String,
-    /// R734: the route a chat calls to pick a turn up again, on the one notice about a turn that
+    /// The route a chat calls to pick a turn up again, on the one notice about a turn that
     /// outlived its completion stream. Additive: every other notice leaves it out.
     pub follow: Option<Follow>,
-    /// R737: the one tap a recovery offer carries - `/retry` through the verb route. Additive:
+    /// The one tap a recovery offer carries - `/retry` through the verb route. Additive:
     /// every other notice leaves it out.
     pub action: Option<Action>,
     /// What it does to the chip the standing line holds.
@@ -64,7 +64,7 @@ pub struct Action {
 }
 
 impl Action {
-    /// R737: the offer after a self-hosted door came back. One tap, and the daemon never resumes
+    /// The offer after a self-hosted door came back. One tap, and the daemon never resumes
     /// the old turn by itself.
     pub const RETRY: Action = Action {
         id: "retry",
@@ -175,7 +175,7 @@ pub fn notice_block(notice: &Notice, since_ms: u64, id: &str, model_id: &str) ->
     )
 }
 
-/// R719: the completion's own ending when the turn it asked for has not answered by the
+/// The completion's own ending when the turn it asked for has not answered by the
 /// first-token deadline. `taken` is false when the prompt's own row never appeared, so the turn
 /// it asked for did not start; `activity` is what the daemon last said the session waits on, so
 /// the notice names the card, job or limit that holds it.
@@ -203,7 +203,7 @@ pub fn no_reply_notice(patience: std::time::Duration, taken: bool, activity: &Ac
     }
 }
 
-/// R734: the completion's own ending when the turn it follows outlived the stream's deadline. The
+/// The completion's own ending when the turn it follows outlived the stream's deadline. The
 /// turn is still running and the head only detached, so the notice says so and names the route a
 /// chat calls to pick the rest up - never an error a client draws as a provider failure or retries.
 pub fn turn_continues_notice() -> Notice {
@@ -228,7 +228,7 @@ fn waited_words(patience: std::time::Duration) -> String {
     }
 }
 
-/// R731: the session was stopped when the chat spoke, and this completion woke it. `info`: nothing
+/// The session was stopped when the chat spoke, and this completion woke it. `info`: nothing
 /// is wrong. The wait is `since_ms` of the block rather than a number in the sentence - a resume is
 /// a measured thing, and a sentence with a measurement in it cannot be a contract a client replays.
 pub fn woken_notice() -> Notice {
@@ -333,7 +333,7 @@ fn noted(n: &LineNote) -> Notice {
     } else {
         INFO
     };
-    // R737: the recovery offer carries the one tap that resumes the turn it stopped, never a
+    // The recovery offer carries the one tap that resumes the turn it stopped, never a
     // replay; the sentence says the same thing in words.
     if n.code == "provider_back" {
         return Notice {
@@ -811,7 +811,7 @@ mod tests {
         assert!(v.get("action").is_none(), "a trouble offers no tap");
     }
 
-    /// R734: a turn that outlived the completion stream ends with an info notice that says it is
+    /// A turn that outlived the completion stream ends with an info notice that says it is
     /// still working and names the route to pick the rest up; it is a remark, never a lift.
     #[test]
     fn a_timed_out_turn_says_it_continues_and_names_the_follow_route() {
@@ -836,7 +836,7 @@ mod tests {
         assert_eq!(age_ms(now + 5, now), 0);
     }
 
-    /// R737: the recovery offer after a self-hosted door came back carries one tap - the verb
+    /// The recovery offer after a self-hosted door came back carries one tap - the verb
     /// route's `/retry` for this session - and the sentence names the same line.
     #[test]
     fn a_door_that_comes_back_offers_one_retry_and_the_ending_carries_it_too() {

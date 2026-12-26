@@ -1,5 +1,5 @@
-//! The fold and its drop rules, driven without a daemon: what the board holds, and - the part that
-//! was wrong in R400 - what the bridge ASKS FOR. Every test here reads the ask log as well as the
+//! The fold and its drop rules, driven without a daemon: what the board holds, and what the bridge
+//! asks for. Every test here reads the ask log as well as the
 //! board, because a board that looks right while still asking about a dead session is the bug.
 
 use std::path::{Path, PathBuf};
@@ -273,7 +273,7 @@ fn a_follow_of_a_session_nobody_holds_is_said_once_and_its_request_deleted() {
     let tmp = TempDir::new("gone");
     let fake = Fake::at("/work/one");
     fake.holds(vec![live("s-live")]);
-    // The R400 shape: an id the bridge no longer holds at all, kept by a pane from earlier.
+    // An id the bridge no longer holds at all, kept by a pane from earlier.
     follow(&tmp.0, "/work/one", "s-dead-hours-ago");
     let polls = Polls::new();
 

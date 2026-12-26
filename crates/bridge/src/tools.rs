@@ -391,13 +391,11 @@ impl Bridge {
         }
     }
 
-    /// The session a call this bridge serves is made FOR, or `None` when nothing names one: the local
-    /// half of this bridge's own seat - `cc-<the Claude Code session id>` - which is the id the same
-    /// conversation's transcript is imported under. Asked once, then kept.
-    ///
-    /// It is the local half of [`Bridge::seat_id`] and not a second look at the room, so the two
-    /// facts cannot disagree: the id a session is FILED under (`session.starter`) and the parent it
-    /// hangs off (`parent_session_id`) are one seat, and [`Bridge::started`] reads both.
+    /// The session a call this bridge serves is made FOR, or `None` when nothing names one: the
+    /// local half of this bridge's seat, `cc-<the Claude Code session id>`, the id the
+    /// conversation's transcript is imported under. Asked once, then kept. Derived from
+    /// [`Bridge::seat_id`] so the starter row and the parent edge [`Bridge::started`] reads always
+    /// name one seat.
     pub fn caller(&self) -> Option<String> {
         let mut g = self.caller.lock().unwrap_or_else(|e| e.into_inner());
         g.get_or_insert_with(|| seated_caller(&self.seat_id()))
@@ -845,12 +843,10 @@ impl Bridge {
                 }
             }
         }
-        // Before the brief, so the first tool call already runs at the point the caller
-        // asked for: the daemon's own request is applied before any prompt runs. A session this
-        // call started in a running daemon is owned by this seat (its parent edge is this seat's
-        // conversation), so the daemon may set its mode at start - including the literal
-        // `allow-all` - without a head. The seat claim rides `ModeConfirm`; a VM or a remote
-        // worker still opening takes it queued behind the model and ahead of the brief.
+        // Before the brief, so the first tool call runs at the asked point. This seat owns a
+        // session it started (its parent edge), so the daemon may set its mode at start,
+        // `allow-all` included, without a head; the claim rides `ModeConfirm`. A VM or remote
+        // worker still opening queues it behind the model and ahead of the brief.
         let seat = who.starter();
         let set = if d.started || placement.is_vm() {
             h.set_mode(mode)
@@ -1579,7 +1575,7 @@ impl Bridge {
     /// Answer a card. The option must be one the ask offered; anything else is refused
     /// with the list, because an answer to a question nobody asked is input from nowhere.
     /// `answered` is the daemon's own word, not the fact that the frame was sent: an ask past its
-    /// deadline comes back `expired: true`, with when and what the model was told (R408).
+    /// deadline comes back `expired: true`, with when and what the model was told.
     pub fn answer(
         &self,
         session: &str,
@@ -1630,18 +1626,12 @@ impl Bridge {
     }
 
     /// Move the session's approval point, and ask a PERSON for the one that needs them -
-    /// `leticode_mode`. The bridge never consents: a program that sent `consented: true`
-    /// for `allow-all` would be exactly the lie the consent exists to prevent.
+    /// `leticode_mode`. The bridge never consents: a program that sent `consented: true` for
+    /// `allow-all` would be the lie the consent exists to prevent.
     ///
-    /// A CHILD of a session this bridge holds is a session of its own here: `… -sub-…` answers, and
-    /// the point set on it is the child's own - its parent's later `/mode` does not take it back
-    /// (`Harness::point_is_own`). A child of a session it does not hold is refused by name.
-    ///
-    /// And it moves ONE session. `scope: "session"` says so in the answer, because the other point
-    /// with a similar name is the PROJECT's standing mode, which is what every later session in the
-    /// checkout opens on and is the operator's `/mode` in a head to set (R402: a seat narrowing one
-    /// probe session moved the checkout for everything opened in it afterwards). The daemon's own
-    /// sentence, which this answer carries verbatim, says the same.
+    /// A CHILD of a held session is a session of its own here, and its point is its own
+    /// (`Harness::point_is_own`). It moves ONE session: `scope: "session"` in the answer separates
+    /// it from the PROJECT's standing mode, which is the operator's `/mode` to set.
     pub fn set_mode(&self, session: &str, mode: &str) -> Result<Value, String> {
         self.set_mode_within(session, mode, MODE_PATIENCE)
     }
@@ -1658,12 +1648,10 @@ impl Bridge {
             return Err("`mode` is empty: name the approval point, e.g. `writes-allowed`".into());
         }
         let h = self.head_or_child(session)?;
-        // Inside a VM the boundary IS the guest, so `allow-all` there needs nobody - and before the
-        // worker has opened there is nobody who could be asked. The point is queued instead of a
-        // card being put in front of a person who would be answering a question already settled.
-        // This one session is the whole of what the guest's daemon holds, and the store its `/mode`
-        // door writes goes with the VM, so `scope` says the same thing from here as the ask door's
-        // answer does.
+        // Inside a VM the guest IS the boundary, so `allow-all` needs nobody, and before the worker
+        // opens there is nobody to ask: the point is queued instead. The guest's daemon holds only
+        // this session and its store goes with the VM, so `scope` reads the same as the ask door's
+        // answer.
         if in_a_vm(&h) {
             h.set_mode(mode.trim())?;
             return Ok(json!({
@@ -1684,9 +1672,8 @@ impl Bridge {
             "mode": settled.name,
             "applied": settled.applied,
             // Who settled it, in one word: `yes` (a person in a head), `no` (a person in a
-            // head), `nobody` (no person had to be asked), or `restored` (R418: this seat started
-            // the session and the operator's earlier confirm on it is on record, so no card was
-            // put in front of anybody — `said` names the instant that confirm was given).
+            // head), `nobody` (no person had to be asked), or `restored` (the operator's earlier
+            // confirm on this seat's session is on record - `said` names when it was given).
             "answer": settled.answer,
             // The ask door moves the session and no project row (`Harness::move_session_point`).
             "scope": "session",
@@ -1695,12 +1682,9 @@ impl Bridge {
     }
 
     /// Move the session's model, at the next turn boundary - `leticode_model`. The daemon's
-    /// `/models` verb is per session and writes its row, so a restart restores it; a mid-turn switch
-    /// takes at the turn's end, the daemon's rule.
-    ///
-    /// A CHILD is a session with a model of its own, so a `…-sub-…` id answers this too, through the
-    /// same door `leticode_mode` uses. Before it the verb was unreachable for the one session an
-    /// operator was looking at: `/models` is a line, and a line has one addressee.
+    /// `/models` verb is per session and writes its row, so a restart restores it; a mid-turn
+    /// switch takes at the turn's end. A `…-sub-…` CHILD id answers too, through the door
+    /// `leticode_mode` uses.
     pub fn set_model(
         &self,
         session: &str,
@@ -1754,7 +1738,7 @@ impl Bridge {
     }
 
     /// Lift a session's consecutive-refusal circuit breaker so its calls are asked again -
-    /// `leticode_breaker` (R420). Only the seat that STARTED that session may, and the daemon
+    /// `leticode_breaker`. Only the seat that STARTED that session may, and the daemon
     /// checks the name the line carries, so a bridge that cannot name its own seat refuses HERE
     /// rather than sending the bare line: that spelling is a person at a head's, and sending it
     /// would spend the operator's permission on a seat's behalf.
@@ -2003,18 +1987,13 @@ impl Bridge {
         })
     }
 
-    /// Say, in the store, that this seat started `session`. The durable half of the hold: a bridge
-    /// that starts again is a new PROCESS under the same seat id, so its map is empty and the
-    /// session's own row is the record it re-derives from ([`Bridge::reclaim`]).
+    /// Say, in the store, that this seat started `session`: the durable half of the hold, which a
+    /// restarted bridge re-derives from ([`Bridge::reclaim`]).
     ///
-    /// Off the caller's thread, and that is the measured part: the row this is written on is the
-    /// daemon WORKER's to write, and the answer to a new-session is the registry's, so the row lands
-    /// seconds after the id does (4 to 6 s on this box, and `leticode_start` must not wait for it).
-    /// The writer therefore keeps asking until the row is there, up to [`STARTER_PATIENCE`], and a
-    /// session whose row never lands runs no turn either - it says so rather than dying quietly.
-    ///
-    /// A hold does not depend on this landing before a reconnect, either: [`Bridge::started`] reads
-    /// the seat's own half of the parent edge as well, which the daemon writes with the row.
+    /// Off the caller's thread: the row belongs to the daemon worker and lands seconds after the
+    /// id, so the writer retries up to [`STARTER_PATIENCE`] and says so if the row never lands.
+    /// [`Bridge::started`] also reads the parent edge, so a reconnect does not depend on this
+    /// write.
     fn record_starter(&self, session: &str) {
         let seat = self.seat_id();
         let store_at = match crate::holds::store_of(self) {
@@ -2097,22 +2076,14 @@ impl Bridge {
         out
     }
 
-    /// Every session this seat started, from the store - by the two traces the store keeps.
+    /// Every session this seat started, from the store: the `session.starter` row
+    /// ([`Bridge::record_starter`]) or the parent edge to this seat's own conversation (`cc-<id>`),
+    /// which the daemon writes with the session row, so a hold is re-derivable before the starter
+    /// write lands. The local half is unique to one conversation, so no other seat's session
+    /// matches.
     ///
-    /// `session.starter` is the seat written down as such ([`Bridge::record_starter`]), and it is
-    /// the whole answer for a session this bridge opened on a daemon it started itself. The other
-    /// trace is the PARENT EDGE: a session `leticode_start` makes in a daemon that was already up
-    /// hangs off this seat's own conversation (`cc-<id>`, `Bridge::caller`), and the daemon writes
-    /// that in the same row, at the same commit, as the session itself. So a hold is re-derivable
-    /// the moment the session exists, whether or not the bridge's own write has landed yet -
-    /// which matters because that write cannot land before the row does and the row takes seconds.
-    /// The local half is unique to one conversation, so this cannot reach another seat's session.
-    ///
-    /// `Err` when the store could not be read at all: *nothing is recorded* and *the store would
-    /// not open* are different facts and the seat is owed the one that is true.
-    ///
-    /// An archived session is left out: it is one the operator put out of sight, and a hold on it
-    /// would be a hold on nothing a person can see.
+    /// `Err` when the store would not open, which is not the same fact as nothing recorded.
+    /// Archived sessions are left out: the operator put them out of sight.
     fn started(&self, seat: &str) -> Result<Vec<letibot_tokencore::store::Started>, String> {
         let store_at = crate::holds::store_of(self)?;
         if !crate::store::exists(&store_at) {
@@ -2192,14 +2163,11 @@ impl Bridge {
             return Ok(h.clone());
         }
         drop(g);
-        // Not held HERE - and this door does NOT attach one, deliberately. The hold is re-derived
-        // where a seat's sessions belong: `notifications/initialized` and `leticode_list`
-        // ([`Bridge::reclaim`]). An attach on a MISS would be a head that may prompt and decide, made
-        // on the strength of a store lookup alone: a folder's seat id is the FOLDER's when
-        // `CLAUDE_CODE_SESSION_ID` is absent (`rooms::known_seat`), so a second bridge in one folder
-        // is `the same seat` and would silently take a live session another head is driving, skipping
-        // the room's `may_prompt` consent that `send_unheld` asks (`prompt_unheld.rs`). What this door
-        // owes a caller is the truth, including where the hold went.
+        // Not held HERE, and this door deliberately does not attach one: holds are re-derived in
+        // `notifications/initialized` and `leticode_list` ([`Bridge::reclaim`]). A folder's seat id
+        // is the FOLDER's without `CLAUDE_CODE_SESSION_ID`, so attaching on a store lookup could
+        // take a live session another bridge drives, skipping the `may_prompt` consent
+        // `send_unheld` asks.
         let store_said = match self.ours(session) {
             // It IS this seat's and not held here: the re-derivation has not run, or did not land.
             // The one call that re-derives it is named rather than done behind the caller's back.
@@ -2240,15 +2208,10 @@ impl Bridge {
         ))
     }
 
-    /// The head a verb about a session's OWN approval point speaks through: the session this
-    /// bridge holds, or a CHILD of one it holds.
-    ///
-    /// A subagent is a session in its parent's daemon (`Hub::attach` serves it like any other), and
-    /// its point is its own the moment somebody sets it - so `leticode_mode` on
-    /// `…-sub-…` is the door the operator asked to be open, and no child of a session this bridge
-    /// does NOT hold is reachable: the parent edge in the store is what makes a child this seat's.
-    /// The head attached for a child is not held (`hold` is what `leticode_list` and `listicode_stop`
-    /// read), so one verb about one child leaves the bridge's holds exactly as they were.
+    /// The head a verb about a session's OWN approval point speaks through: a held session, or a
+    /// CHILD of one. The parent edge in the store is what makes a child this seat's, so a child of
+    /// an unheld session is unreachable. A child's head is not held, so the verb leaves
+    /// `leticode_list`'s holds as they were.
     fn head_or_child(&self, session: &str) -> Result<Arc<Head>, String> {
         if let Some(h) = self.held(session) {
             return Ok(h);
@@ -3293,7 +3256,7 @@ fn slash_line(text: &str) -> SendLine<'_> {
 
 /// The daemon verbs a chat may run through head-api's verb route: an allow-list, because the
 /// daemon's own `VERBS` holds a person's commands too (a login, a grant, a log level) and a chat's
-/// typed text is always a prompt (R683). `/restart` stays out: it needs the launcher.
+/// typed text is always a prompt. `/restart` stays out: it needs the launcher.
 pub const CHAT_VERBS: &[&str] = &[
     "auto-compact",
     "clear",
@@ -3550,7 +3513,7 @@ pub fn call(bridge: &Bridge, name: &str, args: &Value) -> Result<Value, String> 
         "leticode_queue_verb" => crate::queue_desk::verb_call(bridge, args),
         "todo_write" => bridge.seat()?.write(args),
         "todos" => {
-            // R443: the read lists the rows that are work by default; `{"all": true}` reaches the
+            // The read lists the rows that are work by default; `{"all": true}` reaches the
             // finished ones.
             let all = args.get("all").and_then(|v| v.as_bool()).unwrap_or(false);
             let seat = bridge.seat()?;
@@ -4066,7 +4029,7 @@ mod tests {
         );
     }
 
-    /// `leticode_breaker` (R420) is a seat's door, so a bridge that cannot name its own seat never
+    /// `leticode_breaker` is a seat's door, so a bridge that cannot name its own seat never
     /// sends the line that names nobody: that spelling belongs to the person at a head, and sending
     /// it would spend their permission on a seat's behalf. Read on the claim rather than through the
     /// call, because whether this process holds a seat is a fact about the folder and the
@@ -4356,7 +4319,7 @@ mod tests {
     /// does hold - the caller's next move is one call, not a listing.
     #[test]
     fn an_unknown_session_is_refused_with_what_is_held() {
-        // R417: a store of the test's own, or `reclaim`/`ours` read the box's live one and the
+        // A store of the test's own, or `reclaim`/`ours` read the box's live one and the
         // "holds none" answer comes back with the box's sessions in it.
         let dir = std::env::temp_dir().join(format!("letibot-bridge-holds-{}", std::process::id()));
         let b = Bridge::new().with_names(dir.join("sessions.db"), &dir);
@@ -4527,7 +4490,7 @@ mod tests {
         );
     }
 
-    /// R543: `when` is the same four words a head's `/models <name> <when>` takes. A fifth word is
+    /// `when` is the same four words a head's `/models <name> <when>` takes. A fifth word is
     /// the caller's mistake and is answered with the list - before the session is looked up, so a
     /// bridge holding nothing still says what is wrong with the CALL.
     #[test]

@@ -1,4 +1,4 @@
-//! R734: the seats a chat may read and write - who the coordinator knows across boxes, each
+//! The seats a chat may read and write - who the coordinator knows across boxes, each
 //! seat's board, and the operator's direct-message thread with it.
 //!
 //! The list and the DM thread come from the coordinator's operator seat (`rooms::Rooms`); the

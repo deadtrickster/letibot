@@ -1,4 +1,4 @@
-//! The waiter's print moves the SEAT's cursor (R551). The plugin's waiter is a `while :` loop that
+//! The waiter's print moves the SEAT's cursor. The plugin's waiter is a `while :` loop that
 //! restarts this binary for every message, so a seat's place in the log has to live where the loop
 //! cannot lose it: on the coordinator. The mark in the folder is a backstop for one attention read
 //! beside another - it is keyed by the handle, and a fresh process of a renamed or moved seat has

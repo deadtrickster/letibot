@@ -89,7 +89,7 @@ struct Inner {
     /// One end of every open `GET /v1/rooms/events`, by the id this hands its owner.
     streams: Mutex<Vec<(u64, SyncSender<Value>)>>,
     next_stream: AtomicU64,
-    /// R734: one end of every open `GET /v1/seats/events`, carrying the operator's DMs.
+    /// One end of every open `GET /v1/seats/events`, carrying the operator's DMs.
     seat_streams: Mutex<Vec<(u64, SyncSender<Value>)>>,
     next_seat_stream: AtomicU64,
     /// The `Say` frame's id: one per post, so a frame the room replays is recognisable.
@@ -476,7 +476,7 @@ impl Rooms {
             .retain(|(stream, _)| *stream != id);
     }
 
-    /// R734: one end of `GET /v1/seats/events`: the operator's DMs, as the coordinator pushes them
+    /// One end of `GET /v1/seats/events`: the operator's DMs, as the coordinator pushes them
     /// to the operator's connection. Subscribe before opening the connection, so a DM in between
     /// is lost to nobody.
     pub fn subscribe_seats(&self) -> (u64, Receiver<Value>) {
@@ -498,7 +498,7 @@ impl Rooms {
             .retain(|(stream, _)| *stream != id);
     }
 
-    /// R734: the coordinator's discovery read, every seat across the boxes it knows.
+    /// The coordinator's discovery read, every seat across the boxes it knows.
     pub fn who_rows(&self, all: bool) -> Result<Value, RoomError> {
         match self.ask(&Request::Who { all })? {
             Response::Who { rows, you } => Ok(json!({ "rows": rows, "you": you })),
@@ -506,7 +506,7 @@ impl Rooms {
         }
     }
 
-    /// R734: one direct message said as the operator, and its `seq`. The room never pushes an
+    /// One direct message said as the operator, and its `seq`. The room never pushes an
     /// author their own words back, so the line is fanned to every seats stream here.
     pub fn dm(&self, to: &str, text: &str) -> Result<u64, RoomError> {
         let id = format!(
@@ -617,7 +617,7 @@ fn offer(streams: &mut Vec<(u64, SyncSender<Value>)>, row: &Value) {
     streams.retain(|(_, tx)| tx.try_send(row.clone()).is_ok());
 }
 
-/// R734: the one message a seats stream carries from the hub - a direct message, as the room
+/// The one message a seats stream carries from the hub - a direct message, as the room
 /// pushes it to the operator. A room line is the rooms stream's, not this one's.
 fn seat_event(message: &Message) -> Option<Value> {
     if message.room != letibot_room::chat::DM_ROOM {

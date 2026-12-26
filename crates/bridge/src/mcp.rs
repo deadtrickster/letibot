@@ -16,19 +16,13 @@ use crate::tools::Bridge;
 /// reads it, because the fields it uses are the same three.
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
 
-/// Serve one client, reading requests from `input` and writing answers to `output`. Returns when
-/// the input ends. Writer errors are returned: a client that closed stdout is gone. The output is
-/// shared with the room stream's writer thread, so lines never interleave.
+/// Serve one client, reading requests from `input` and writing answers to `output`, until the input
+/// ends. Writer errors are returned: a client that closed stdout is gone.
 ///
-/// One request never waits for another. Every request that carries an `id` - the only shape a
-/// client can be blocked on - is answered on a thread of its own, and every answer is written by
-/// the one writer thread, so two results cannot interleave inside a line and each still carries
-/// the id its caller pairs it by (R526: `leticode_mode` waiting out its 120 s patience held
-/// `leticode_asks` behind it, and the client dropped the whole connection at 283 s).
-///
-/// NOTIFICATIONS are handled here, on the reading thread, in the order they arrived:
-/// `notifications/initialized` is the handshake that re-derives this seat's holds and starts the
-/// room stream, so a call read after it must not run before it has finished.
+/// Every request with an `id` runs on its own thread, so a slow verb never holds a quick one, and
+/// one writer thread (shared with the room stream) keeps lines whole. Notifications run in order on
+/// the reading thread: `notifications/initialized` re-derives holds and starts the room stream, and
+/// a later call must not run before it finishes.
 pub fn serve<R: BufRead, W: Write + Send>(
     mut input: R,
     output: W,
@@ -226,12 +220,9 @@ fn read_loop<'scope, 'env, R: BufRead>(
     }
 }
 
-/// The most bytes one line may be, its newline included. Claude Code reads one JSON-RPC message
-/// per stdout line and kills the whole CONNECTION when a line passes 16 MB - "wrote >16MB to stdout
-/// without a JSON-RPC message boundary", every pending call lost with it (R397) - so the cap is the
-/// client's and this is a sixteenth of it. The margin is the point: the cost of being wrong is a
-/// seat's whole board, and 1 MiB is already more prose than a 200k-token context holds, so no
-/// answer a model could have used whole is cut for it.
+/// The most bytes one line may be, its newline included. Claude Code kills the whole connection
+/// when a stdout line passes 16 MB, losing every pending call, so this cap is a sixteenth of that;
+/// 1 MiB is still more than a model could use whole.
 pub const MAX_LINE: usize = 1024 * 1024;
 
 /// One message, one line, bounded: the message itself when it fits, the cut summary of it when it
@@ -537,7 +528,7 @@ mod tests {
     }
 
     /// The same over a bridge of the test's own - one that names its own store, so a listing test
-    /// never reads the box's live sessions (R417).
+    /// never reads the box's live sessions.
     fn run_with(lines: &[&str], bridge: &Bridge) -> Vec<Value> {
         let input = lines.join("\n") + "\n";
         let mut out: Vec<u8> = Vec::new();
@@ -767,7 +758,7 @@ mod tests {
             r#"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{}}"#,
         ]);
         assert_eq!(answers.len(), 3, "{answers:?}");
-        // By ID and not by position: each request is answered as it finishes (R526), so the order
+        // By ID and not by position: each request is answered as it finishes, so the order
         // two answers come back in is the server's business, and what a client pairs is the id it
         // sent. The parse error carries `null`, which is what makes it findable here.
         let by_id = |id: u64| {
@@ -960,7 +951,7 @@ mod tests {
     /// `leticode_list` on a bridge holding nothing is `isError: false` with an empty list -     /// a listing is a question, and "none" is an answer.
     #[test]
     fn a_listing_of_nothing_is_not_an_error() {
-        // R417: the bridge names a store of its own, or `reclaim` re-derives the box's live
+        // The bridge names a store of its own, or `reclaim` re-derives the box's live
         // sessions and the empty listing comes back with them in it.
         let dir = std::env::temp_dir().join(format!("letibot-mcp-list-{}", std::process::id()));
         let bridge = Bridge::new().with_names(dir.join("sessions.db"), &dir);
@@ -983,7 +974,7 @@ mod tests {
         assert_eq!(answers[0]["id"], 7);
     }
 
-    /// R397: every line this server writes is bounded, and the bound is one rule in the writer
+    /// Every line this server writes is bounded, and the bound is one rule in the writer
     /// rather than a promise each tool keeps. A client reads one JSON-RPC message per line and
     /// drops the CONNECTION - every pending call with it - when a line passes 16 MB, so an answer
     /// that would is cut to a summary saying what was cut and how to ask for less.

@@ -2,7 +2,7 @@
 //! over MCP so a Claude Code seat can see its own leftovers. Same index, discovery walk and
 //! verdicts as `letibot holds` and `letibot gc`. Read-only: nothing here removes, stops or writes.
 //!
-//! Both answers are bounded by ROWS and not by bytes (R397): a busy box's plan is tens of megabytes,
+//! Both answers are bounded by ROWS and not by bytes: a busy box's plan is tens of megabytes,
 //! and one line that big costs a client its whole connection. `gc_plan` therefore answers counts,
 //! the biggest rows, and what it did not send with the argument that lists it - `mcp::MAX_LINE` is
 //! the backstop for everything else, not the plan's own bound.
@@ -364,7 +364,7 @@ mod tests {
         assert_eq!(full["owners"][0]["holds"][0]["bytes"], 4096);
 
         // The plan's answer is the same facts as a summary, and never the rendered plan beside the
-        // JSON: two spellings of one plan on one line is how the line got to 16 MB (R397).
+        // JSON: two spellings of one plan on one line is how the line got to 16 MB.
         let plan = gc_plan(&bridge, Some("s-42"), None, None, None).expect("the plan answers");
         assert_eq!(plan["read_only"], true);
         assert!(
@@ -403,7 +403,7 @@ mod tests {
     }
 
     /// A store of one owner holding `rows` build caches, each bigger than the last: the shape a
-    /// box's `/build` reaches, and the one R397 was measured on.
+    /// box's `/build` reaches.
     fn seed(path: &std::path::Path, rows: u64) {
         let store = Store::open(path).expect("a store");
         store
@@ -461,7 +461,7 @@ mod tests {
         (line.len(), text)
     }
 
-    /// R397: the whole plan is tens of megabytes on a busy box, and a client that is handed one
+    /// The whole plan is tens of megabytes on a busy box, and a client that is handed one
     /// line that big drops the connection and every call in flight with it. What answers instead
     /// is a summary that says how many rows it left out, which owner and class they are under, and
     /// the argument that lists the next ones.

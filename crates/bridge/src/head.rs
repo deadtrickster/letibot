@@ -73,7 +73,7 @@ const WORDS_KEEP: usize = 64;
 
 /// How many asks that settled a head still knows by id. An answer that comes after the deadline
 /// is late by seconds, and the daemon refuses it in its own words - which the seat can only be
-/// given if the id is still known here (R408).
+/// given if the id is still known here.
 const SETTLED_ASKS_KEEP: usize = 32;
 
 /// How long an answer waits for the daemon's word on it. One round trip: the daemon replies on
@@ -224,7 +224,7 @@ pub enum Answered {
     /// The waiter has it: the daemon's own note on the answer.
     Took { said: String },
     /// The ask's deadline passed before it arrived, so it settled nothing and nothing ran. The
-    /// daemon's sentence says when the ask expired and what the model was told (R408).
+    /// daemon's sentence says when the ask expired and what the model was told.
     Expired { said: String },
 }
 
@@ -396,13 +396,9 @@ impl Ring {
         self.next
     }
 
-    /// Whether a turn ENDED after `since` - the ending an armed `wait` is waiting for, and not a
-    /// turn that merely STARTED: a start's answer has not been said yet, and releasing on one is
-    /// how a wait came back carrying the turn that started the job. An interrupted turn is an
-    /// ending too - it sets the session idle, and the wait answers with what it last said.
-    ///
-    /// The ring is bounded ([`RING`]), so this is a bounded scan; it is asked on a wait's release
-    /// path, not per frame.
+    /// Whether a turn ENDED after `since` - what an armed `wait` waits for. A turn that merely
+    /// started has not said its answer yet. An interrupted turn counts as an ending. A bounded scan
+    /// of the ring ([`RING`]), asked on a wait's release path, not per frame.
     pub fn turn_ended_since(&self, since: u64) -> bool {
         self.entries.iter().any(|e| {
             e.cursor > since && e.kind == "turn" && matches!(e.state, "ended" | "interrupted")
@@ -431,13 +427,9 @@ fn switch_verdict(code: &str) -> Option<bool> {
     }
 }
 
-/// The `/models` line, spelled once: the send that waits and the one that does not must reach the
-/// daemon as the same command, or a queued switch and a waited-for one would be two different verbs.
-///
-/// The moment is spelled ALWAYS, `turn-end` included: a word the caller named has to be sayable, or
-/// the moment is only as good as the door that happens to read it. A bare line is a different
-/// question - the one a stalled round cuts for as `now` would (R421) - so spelling it is also what
-/// keeps `turn-end` meaning the turn's end rather than whatever the round felt like.
+/// The `/models` line, spelled once, so the waiting and non-waiting sends are the same command. The
+/// moment is always spelled, `turn-end` included: a bare line is the question a stalled round reads
+/// as `now`.
 fn model_line(want: &str, when: ModelWhen) -> String {
     format!("models {} {}", want.trim(), when.word())
 }
@@ -600,7 +592,7 @@ pub struct State {
     jobs_wanted: bool,
     /// Whether a `Jobs` frame has landed on THIS connection. A head that has just attached holds an
     /// empty list because it has not asked yet, not because the session has no job - and a row waiting
-    /// on a handle read against that empty list reads as ready (R453). Reset with the connection, set
+    /// on a handle read against that empty list reads as ready. Reset with the connection, set
     /// by the frame that answers `ListJobs`. Read by the seat's plan check, which must not read an
     /// absence in a list that was never fetched as an ending.
     pub(crate) jobs_seen: bool,
@@ -633,7 +625,7 @@ pub struct State {
     /// Request ids of `CloseSession` frames the daemon has acked as done.
     pub close_acks: Vec<String>,
     /// The daemon's word on the last few frames that carried a `client_request_id`, newest last
-    /// and bounded by [`WORDS_KEEP`]. An answer's word is what `leticode_answer` reports (R408).
+    /// and bounded by [`WORDS_KEEP`]. An answer's word is what `leticode_answer` reports.
     pub words: Vec<(String, Word)>,
     /// The asks that settled recently and are no longer open, newest last and bounded by
     /// [`SETTLED_ASKS_KEEP`]: a late answer to one is the daemon's to refuse, in its own words.
@@ -651,9 +643,7 @@ pub struct State {
     /// The last refusal that named the frame it refused, as `(client_request_id, reason)`. A
     /// `Rejected` carries the id of the request it answers, so a verb waiting on a card keys on
     /// that and not on the sentence: the daemon's refusal of a second identical ask is the same
-    /// bytes as the first, and a comparison of words cannot tell one refusal from the one before
-    /// it (R526: `leticode_mode allow-all` on a session with no head waited out its whole
-    /// patience against a refusal it had already been given once).
+    /// bytes as the first, and a comparison of words cannot tell one refusal from the one before.
     pub refused: Option<(String, String)>,
     /// The daemon's answer to the last `/` line this head sent, whole. See [`SlashSaid`].
     pub slash: Option<SlashSaid>,
@@ -661,13 +651,10 @@ pub struct State {
     /// the one it was already holding when it asked.
     pub slashes: u64,
     /// The daemon's sentence about a model switch asked for while a turn ran, with whether it was
-    /// taken. `model_switch_pending` (recorded for its moment) and `model_switch_not_applied`
-    /// (refused) are the ONLY answer a `/models <name> <when>` line gets when its moment is read by
-    /// the round in flight: that round applies the line itself and answers with the warning, and no
-    /// `slash` reply is sent for it (`harness/hub_io::switch_asked`,
-    /// `harness/turns::apply_queued_model`). A caller that waited only for the reply would sit out
-    /// its patience on a switch that did happen. The sentence names the target verbatim, which is
-    /// what makes it matchable to the line that asked for it.
+    /// taken. `model_switch_pending` and `model_switch_not_applied` are the ONLY answer such a
+    /// `/models <name> <when>` line gets: the round in flight applies it and sends no `slash` reply
+    /// (`harness/hub_io::switch_asked`). The sentence names the target verbatim, which ties it to
+    /// the line.
     pub switch_said: Option<(bool, String)>,
     /// How many such sentences have landed - the same baseline trick as [`State::slashes`].
     pub switch_says: u64,
@@ -714,34 +701,20 @@ impl State {
 
     /// This head has not read the session's job list yet - the state of a connection that has just
     /// attached, before the answer to `ListJobs` lands. An absence in `jobs_open` is then not an
-    /// ending, and the plan check reads a row waiting on a job as still waiting (R453).
+    /// ending, and the plan check reads a row waiting on a job as still waiting.
     pub fn blind_to_jobs(mut self) -> State {
         self.jobs_seen = false;
         self
     }
 
-    /// Whether a quiet reading of this head ends a `wait` - the whole decision, stated on the
-    /// reading so it is answerable without a daemon, a job or a scheduler.
+    /// Whether a quiet reading of this head ends a `wait`. `armed` says the wait saw a turn, call,
+    /// job or child when it parked; `since` is the ring's tail at that moment.
     ///
-    /// `armed` is the wait's own fact: it saw a turn, a call, a job or a child when it parked.
-    /// `since` is the ring's tail at that moment.
-    ///
-    /// The activity is the DAEMON's word on what the session is waiting on, and the session's own
-    /// jobs and children are in that word ([`Waiting::Job`], [`Waiting::Child`]) - so a quiet
-    /// reading already carries every job. [`Self::jobs_open`] is a second, narrower mirror that the
-    /// seat's board reads, and it is not an authority over this decision: asking for it here held
-    /// every turn end of a head that never got a `Jobs` frame - a fake daemon that answers no
-    /// `ListJobs`, a connection whose ask is still out - behind a list this function never looks at
-    /// (measured: `head_reap` delivered no `turn_ended` at all, and only its deadline answered).
-    ///
-    /// What a quiet reading cannot answer is an ARMED wait whose own business is not done: a job's
-    /// or a child's settlement clears the activity, and the turn it WAKES is the answer this wait
-    /// exists to bring back - the wait's own arming comment says so. The fold can state that quiet
-    /// before the woken turn's message and end land (a loaded box delivers the frames in one batch,
-    /// a seed replaces the whole reading at once), and answering there hands back the turn that
-    /// STARTED the job. So an armed wait ends when a turn has ENDED since it parked, not when the
-    /// thing it was armed on goes away, and not when a turn merely starts (see
-    /// [`Ring::turn_ended_since`]).
+    /// The daemon's activity already names the session's jobs and children, so [`Self::jobs_open`]
+    /// (the board's mirror) is not consulted: a head that never got a `Jobs` frame must still end.
+    /// An armed wait ends only once a turn has ENDED since it parked: a settlement clears the
+    /// activity before the turn it wakes lands, and answering then would hand back the turn that
+    /// started the job (see [`Ring::turn_ended_since`]).
     pub(crate) fn quiet_ends_a_wait(&self, armed: bool, since: u64) -> bool {
         if !self.activity.is_quiet() {
             return false;
@@ -1092,7 +1065,7 @@ impl State {
                 self.jobs_open = open;
                 self.jobs_cgroup = cgroups;
                 // The list is in hand: from here an absence in it is a job that ended, and until here
-                // it is only a question not yet answered (R453).
+                // it is only a question not yet answered.
                 self.jobs_seen = true;
             }
             ServerFrame::Rejected {
@@ -1185,14 +1158,9 @@ impl State {
     /// is what makes a `Switch` or a resync land correctly.
     fn seed(&mut self, snap: &Snapshot) {
         self.seq = self.seq.max(snap.seq);
-        // R453: and ask for the job list. A snapshot does not carry it, so a head that has just
-        // attached (or has just been resynced) holds an EMPTY list because it has not asked - and a row
-        // of a seat's board waiting on a job started before the reconnect would read as a job that
-        // ended. The list is the only fact that closes that gap, so seeding asks for it.
-        //
-        // And the reading is blind until the answer lands. Setting the ask without clearing the
-        // flag would leave a RESYNCED head asserting a list it has just thrown away and not yet
-        // re-fetched - the reconnect this exists for, read the wrong way round.
+        // A snapshot does not carry the job list, so a freshly attached or resynced head must ask,
+        // or a board row waiting on an older job would read it as ended. The reading stays blind
+        // until the answer lands, so a resynced head never asserts the list it just threw away.
         self.jobs_wanted = true;
         self.jobs_seen = false;
         // What the session is waiting on, as the daemon last said it. Seeded before the turn
@@ -1711,7 +1679,7 @@ impl State {
                         .saying(one_line(&said, LINE)),
                 );
                 // Still known by id once it is off the open list: a late answer to it is the
-                // daemon's to refuse, and the daemon needs the id to say in what words (R408).
+                // daemon's to refuse, and the daemon needs the id to say in what words.
                 if let Some(a) = self.asks.iter().find(|a| a.req_id == req_id) {
                     if self.settled_asks.len() >= SETTLED_ASKS_KEEP {
                         self.settled_asks.remove(0);
@@ -2314,7 +2282,7 @@ impl Head {
     /// well as the daemon's, because the two failures differ: an option the ask never had is
     /// refused here with the list, and one the daemon no longer wants is its own `Rejected`,
     /// waited for and handed back. `Expired` is the card whose deadline passed first: it settled
-    /// nothing, and the daemon's sentence says when and what the model was told (R408).
+    /// nothing, and the daemon's sentence says when and what the model was told.
     pub fn answer(&self, ask: &str, option: &str, note: Option<&str>) -> Result<Answered, String> {
         // Before the ask is looked for. A caller that tried to answer a watched session's
         // card must be told the bridge is not holding it, not that the card is gone - the
@@ -2330,7 +2298,7 @@ impl Head {
                     a.choices.clone(),
                 ),
                 // Off the open list. An ask that settled a moment ago is still the daemon's to
-                // refuse in its own words (R408), so it is sent with no ladder to check against.
+                // refuse in its own words, so it is sent with no ladder to check against.
                 None if g.settled_asks.iter().any(|a| a.req_id == ask) => {
                     settled = true;
                     (String::new(), Vec::new(), Vec::new())
@@ -2540,14 +2508,12 @@ impl Head {
             .map_err(|e| e.to_string())
     }
 
-    /// Put this session on the model the caller named: the daemon's `/models` verb, which
-    /// is per SESSION. It writes the session's own row, so a restart restores it; a refusal
-    /// is the answer, not a silence, because a brief must not run on a model nobody asked for.
+    /// Put this session on the model the caller named via the daemon's per-session `/models` verb,
+    /// which writes the session's row so a restart restores it. A refusal is returned: a brief must
+    /// not run on a model nobody asked for.
     ///
-    /// `when` is the MOMENT the switch stands - the same four words a head's `/models <name> <when>`
-    /// takes, read by the same door. Of a running turn, `turn-end` means that turn finishes on the
-    /// model it started on; asked between turns, the moment is the next request whatever word was
-    /// sent, and the daemon's own sentence says which of the two happened.
+    /// `when` takes the same words as a head's `/models <name> <when>`; between turns the switch is
+    /// the next request whatever was sent, and the daemon's sentence says which happened.
     pub fn set_model(&self, want: &str, when: ModelWhen) -> Result<String, String> {
         self.set_model_within(want, when, MODEL_PATIENCE)
     }
@@ -2608,15 +2574,11 @@ impl Head {
             .map_err(|e| e.to_string())
     }
 
-    /// Send a slash verb and wait for the answer to THIS line. A slash reply comes back as a
-    /// `slash` / `slash_refused` warning, so the wait is for the reply that carries this line and
-    /// not for any reply: an answer to a verb typed earlier is still in the state.
+    /// Send a slash verb and wait for the answer to THIS line, not to one typed earlier.
     ///
-    /// A `/models <name> <when>` line asked of a running turn has a SECOND answer, and it is not a
-    /// slash reply: the round in flight reads the moment itself and says the pending line, or
-    /// refuses it ([`State::switch_said`]) - `slash_verdict` counts neither code, so a wait for the
-    /// reply alone would time out on a switch that happened. The sentence names the model the line
-    /// asked for, which is what ties it back to this call.
+    /// A `/models <name> <when>` line asked of a running turn is answered by the round in flight
+    /// ([`State::switch_said`]), which `slash_verdict` does not count, so that answer is waited on
+    /// too; its sentence names the model asked for.
     fn slash_said(&self, line: &str, patience: Duration) -> Result<String, String> {
         let target = switch_target(line);
         let (before, said_before) = {
@@ -2668,7 +2630,7 @@ impl Head {
     }
 
     /// `/gate reopen SEAT`: lift this session's refusal circuit breaker so its calls are asked
-    /// again (R420). The seat travels IN THE LINE because every bridge head shares one identity,
+    /// again. The seat travels IN THE LINE because every bridge head shares one identity,
     /// so the daemon can only check the name the line carries - which is why the caller refuses
     /// before sending a line that names nobody: that spelling is a person at a head's, not a
     /// seat's to use.
@@ -2807,14 +2769,12 @@ impl Head {
         }
     }
 
-    /// Ask the daemon to put a confirmation in front of a person - `leticode_mode`.
-    /// The one route to `allow-all` this bridge has, and deliberately not a set: the daemon
-    /// lets any head attached to the session EXCEPT this one answer, so the answer is a person's.
+    /// Ask the daemon to put a confirmation in front of a person - `leticode_mode`. The one route
+    /// to `allow-all` this bridge has: the daemon lets any head EXCEPT this one answer, so the
+    /// answer is a person's.
     ///
-    /// `seat` is this bridge's own seat id, which the daemon weighs for ONE thing (R418): putting
-    /// back an `allow-all` the operator had already confirmed on this session, from the seat that
-    /// started it. It is not a credential — the daemon checks the claim against the session's row —
-    /// and every other ask still ends at a person.
+    /// `seat` lets the daemon restore an `allow-all` the operator already confirmed on a session
+    /// this seat started. It is not a credential: the daemon checks it against the session's row.
     pub fn ask_mode(
         &self,
         name: &str,
@@ -2874,7 +2834,7 @@ impl Head {
                 .unwrap_or_else(|e| e.into_inner());
             drop(next);
         }
-        // Nobody answered in time, so the question is taken back (R405): the daemon closes the
+        // Nobody answered in time, so the question is taken back: the daemon closes the
         // ask as `withdrawn`, the card comes down, and an answer arriving on it later settles
         // nothing. Left open, the ask was settled by the next call this tool made - with
         // `answer: nobody`, which is what a retry read back as applied. Best effort: a connection
@@ -3008,7 +2968,7 @@ impl Head {
             )
         });
         // Where this wait's own record of the head's progress begins: the ring's tail the moment it
-        // parked. An armed wait asks it whether a turn has ENDED since (R453) - see
+        // parked. An armed wait asks it whether a turn has ENDED since - see
         // [`State::quiet_ends_a_wait`].
         let began_events = g.events.tail();
         let grace = Instant::now() + START_GRACE;
@@ -3048,7 +3008,7 @@ impl Head {
                 troubles = g.troubles;
             }
             let now = Instant::now();
-            // R453: quiet alone is not enough for an ARMED wait - [`State::quiet_ends_a_wait`]
+            // Quiet alone is not enough for an ARMED wait - [`State::quiet_ends_a_wait`]
             // states what else the reading must hold (a turn boundary that landed after it parked),
             // because a fold that states the quiet before the woken turn's frames is a head catching
             // up rather than a session finishing. The job list is not asked: the daemon's activity

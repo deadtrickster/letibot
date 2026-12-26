@@ -1,4 +1,4 @@
-//! R405: `leticode_mode allow-all` on a session whose person does not answer, twice, over a real
+//! `leticode_mode allow-all` on a session whose person does not answer, twice, over a real
 //! daemon and a real seat.
 //!
 //! `allow-all` without a boundary is a person's answer, so the tool asks, and the ask is a wait: when
@@ -469,7 +469,7 @@ fn a_timed_out_allow_all_ask_is_refused_and_a_retry_asks_again() {
     );
     let (card, asked) = person.shown[0].clone();
     assert_eq!(asked, "allow-all", "and named the point it was about");
-    // R405: the refusal is the daemon's too. The asker stopped waiting, so it took the question
+    // The refusal is the daemon's too. The asker stopped waiting, so it took the question
     // back: the card is down, and how it ended says so - not `nobody`, the word a settle that
     // the NEXT call writes carried before.
     let settled = person
@@ -524,8 +524,8 @@ fn a_timed_out_allow_all_ask_is_refused_and_a_retry_asks_again() {
         .settled_of(&second_card, SETTLE_PATIENCE)
         .expect("the second ask was taken back too, once the asker stopped waiting");
     assert_eq!(again.answer, "withdrawn", "{again:?}");
-    // And nothing else was said about either ask: in particular no `nobody` - the word the
-    // retry used to write over the first ask when it settled it as superseded.
+    // And nothing else was said about either ask: in particular no `nobody` over the first ask
+    // when the retry settles it as superseded.
     let mut other = person.settles_unread();
     other.push((card.clone(), settled.answer.clone()));
     other.push((second_card.clone(), again.answer.clone()));
@@ -552,7 +552,7 @@ fn a_timed_out_allow_all_ask_is_refused_and_a_retry_asks_again() {
         let seen = person.shown.len();
         let (req_id, asked) = person.answer_the_next_card(true, PATIENCE);
         // Answered, and still attached: the daemon reads whose hand answered off the LIVE
-        // connection (R535), so the head goes back to the test rather than dropping here.
+        // connection, so the head goes back to the test rather than dropping here.
         (person, req_id, asked, seen)
     });
     let yes = bridge

@@ -1,4 +1,4 @@
-//! R526: no tool call holds the stdio loop. A request that takes its time must not delay the
+//! No tool call holds the stdio loop. A request that takes its time must not delay the
 //! answer to the next line, because a client answers that with a dropped connection.
 //!
 //! The seam is the wire itself: two requests on ONE stdin, and the order their answers come back

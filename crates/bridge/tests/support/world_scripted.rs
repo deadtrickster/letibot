@@ -60,9 +60,9 @@ pub enum Script {
         rest: Vec<Value>,
         gate: Gate,
     },
-    /// R683: refuse the request outright with `status` and `body`.
+    /// Refuse the request outright with `status` and `body`.
     Fail { status: u16, body: String },
-    /// R683: hold the connection open and say nothing until the gate opens - a model endpoint
+    /// Hold the connection open and say nothing until the gate opens - a model endpoint
     /// that never answers.
     Silent(Gate),
 }
@@ -310,7 +310,7 @@ impl World {
         World::start_with(tag, script, None, Vec::new(), None, "")
     }
 
-    /// R697: the same, with extra lines in the `providers.toml` it writes. `{url}` in them is this
+    /// The same, with extra lines in the `providers.toml` it writes. `{url}` in them is this
     /// world's fake, so a test can declare a second door: one whose window is smaller than the
     /// conversation, to watch a switch refuse itself before anything moves.
     pub fn start_with_providers(tag: &str, script: Vec<Script>, providers: &str) -> World {
@@ -328,7 +328,7 @@ impl World {
         World::start_with(tag, script, None, rules, None, "")
     }
 
-    /// R693: the same, over a store that already holds `seat`'s board: the daemon's first idle
+    /// The same, over a store that already holds `seat`'s board: the daemon's first idle
     /// pass relays its operator question onto the main session as a `seat-ask:` card
     /// (`seat_asks`), whose answer settles the row where it was asked.
     pub fn start_with_seat_board(

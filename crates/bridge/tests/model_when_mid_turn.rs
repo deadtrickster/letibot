@@ -1,4 +1,4 @@
-//! R543: `leticode_model` asked for a MOMENT. A switch told to wait for the turn's end waits for
+//! `leticode_model` asked for a MOMENT. A switch told to wait for the turn's end waits for
 //! it — the turn in flight finishes on the model it started on — and the reply says so in the
 //! daemon's own words, rather than answering with a silence or a timeout for a switch that did
 //! happen.

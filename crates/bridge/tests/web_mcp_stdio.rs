@@ -1,4 +1,4 @@
-//! R619: `letibot-mcp web` over stdio, with no provider key on the box: it starts, lists the two
+//! `letibot-mcp web` over stdio, with no provider key on the box: it starts, lists the two
 //! web tools, and a `web_search` answers with which providers are unconfigured. No test here
 //! leaves this box: the config directory is an empty scratch one, so no key resolves.
 

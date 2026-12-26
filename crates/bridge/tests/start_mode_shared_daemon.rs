@@ -1,4 +1,4 @@
-//! R625: `leticode_start` with `mode: allow-all` on a daemon that was already running applies the
+//! `leticode_start` with `mode: allow-all` on a daemon that was already running applies the
 //! mode at the session's start (the seat owns the parent edge and the session has no prompt yet),
 //! `leticode_mode allow-all` then restores it with no head, and a failed mode ask leaves no
 //! refusal that can hold a stop up.

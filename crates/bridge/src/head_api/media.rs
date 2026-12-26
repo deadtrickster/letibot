@@ -17,7 +17,7 @@
 //!   there. Those bytes are in the row, so the route answers from the row.
 //! * the file the call's ARGUMENTS name: `cube.stl` a CAD tool wrote, the clip one rendered. A
 //!   model or a video is never in `ToolResult::media`, because that field rides the model's
-//!   multimodal payload (R669, `media::media_in_order`), so the path the arguments carry is all the
+//!   multimodal payload (`media::media_in_order`), so the path the arguments carry is all the
 //!   row has. The route reads it from the session's own workspace and refuses one outside it.
 
 use std::collections::HashMap;
@@ -437,7 +437,7 @@ fn kind_of_mime(mime: &str) -> &'static str {
     }
 }
 
-/// The kind and mime a NAME claims, by extension: the TUI's rule (R669) with the pictures and the
+/// The kind and mime a NAME claims, by extension: the TUI's rule with the pictures and the
 /// PDF `read` already handles added, so a preview a CAD server wrote beside its STL names itself.
 /// `None` says the name claims nothing, and no item is made of it.
 fn kind_of_name(name: &str) -> Option<(&'static str, &'static str)> {

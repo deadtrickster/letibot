@@ -1550,15 +1550,11 @@ impl RoomLink {
         let mut writer = stream;
         let _ = writer.set_read_timeout(Some(Duration::from_secs(2)));
         let _ = writer.set_write_timeout(Some(Duration::from_secs(2)));
-        // Seat and speaker are constants: nothing a tool says reaches them. The room is the one
-        // thing the working folder decides: the project's room, never every room, and the host
-        // room alone outside any folder.
+        // Seat and speaker are constants: nothing a tool says reaches them. The working folder
+        // picks the room: the project's, or the host room outside any folder.
         //
-        // Unless this process is one of a Claude Code session's, and that session's seat has already
-        // spoken: then the SEAT decides both. Its processes do not begin in one folder (a monitor
-        // may run in a subdirectory of the repository its MCP server was started in), so a handle
-        // and a room minted from whichever directory this one started in would split one seat into
-        // two rows of two projects.
+        // Once a Claude Code session's seat has spoken, the SEAT decides both: its processes start
+        // in different directories, and minting from each would split one seat across two projects.
         let session = session_env();
         let settled = session
             .as_deref()
@@ -1715,12 +1711,9 @@ impl RoomLink {
         Ok(())
     }
 
-    /// Take `nick` as the label this seat is drawn by. The room holds it, because it is the one
-    /// place that can see every live seat on the box: it refuses a name another seat answers to,
-    /// saying whose it is and which counter is free. The seat's id is its identity, so a rename
-    /// never moves it and never makes the seat somebody else; the label is kept for the SESSION that
-    /// asked for it (and for the folder, for a bridge started without a session id) so a restart
-    /// asks again with what was given.
+    /// Take `nick` as the label this seat is drawn by. The room holds it because it sees every live
+    /// seat and refuses a name another seat answers to. The id never moves; the label is kept for
+    /// the SESSION (or the folder, without a session id) so a restart asks again with it.
     pub fn nick(&self, nick: &str) -> Result<Value, String> {
         let nick = nick.trim().to_lowercase();
         // Nothing is judged here: the room is the one place that sees every live seat, and it is what
@@ -3318,7 +3311,7 @@ fn dispatch(link: &RoomLink, name: &str, args: &Value, workspace: &Path) -> Resu
                 // An ack says the seat HAS what it was shown, so it moves to the highest seq this
                 // read returned - and no further. The head is not that number: every row the filter
                 // left out between the last one and the head was never shown, and a cursor past them
-                // is those rows read for the seat by a call that never said them (R551).
+                // is those rows read for the seat by a call that never said them.
                 let to = reply["rows"]
                     .as_array()
                     .into_iter()
@@ -3386,13 +3379,10 @@ pub fn wait_marked(
     // MCP server and may not reach the monitor that runs this loop - so the waiter names none and
     // the room attaches it to the seat that holds the name.
     link.as_reader();
-    // A session started with the development-channels flag already has every room message pushed
-    // into it as a channel frame. The waiter would then be a second wake for the same message on a
-    // second connection of the same seat, so it steps aside: the bridge marks the session when it
-    // finds the flag on its `claude` ancestor's command line. Only for the attention the channel
-    // actually delivers - a seat asking for `mentions` or `all` is not served by `to_me` frames,
-    // and standing down for it would make `room-wait --attention all` return at once, empty, for
-    // ever, which is a monitor that spins and sees nothing.
+    // A session started with the development-channels flag already gets every room message as a
+    // channel frame, so the waiter steps aside rather than wake the seat twice. Only for the
+    // attention the channel delivers: standing down for `mentions` or `all` would make `room-wait`
+    // return at once, empty, forever.
     if attention.delivered_by_the_channel() && crate::channel::is_live(&data_dir(), &handle()) {
         eprintln!(
             "letibot-mcp: the channel delivers this session's room messages, so the waiter is not \
@@ -3472,30 +3462,21 @@ fn replay(link: &RoomLink, attention: Attention, mark: &Path) -> Result<Option<S
     Ok(Some(rows.iter().map(line).collect::<Vec<_>>().join("\n")))
 }
 
-/// Move the seat's cursor past what the waiter printed. The print is the only thing the seat is
-/// told, so it is the seat's reading of the row, and the cursor is the one place that outlives this
-/// process: the mark beside it is keyed by the HANDLE and thrown away when the coordinator's start
-/// changes, so a `while :` loop that restarted this binary on that mark alone printed rows the seat
-/// had handled long ago (R551). Best effort: the mark is already written, so a coordinator that
-/// cannot be reached leaves the seat where it stands and the next pass reads the rows again rather
-/// than losing them.
+/// Move the seat's cursor past what the waiter printed. The cursor outlives this process, while the
+/// handle-keyed mark is dropped when the coordinator restarts, so without it a restarting loop
+/// reprints old rows. Best effort: an unreachable coordinator means the rows are read again, not
+/// lost.
 fn ack_printed(link: &RoomLink, seq: u64) {
     if seq > 0 {
         let _ = link.ack(seq);
     }
 }
 
-/// One mark per SEAT and ATTENTION: the waiter loop restarts this binary for every message, so a
-/// mark filed under the process that wrote it is a new mark every time and the same message is
-/// printed again on every pass. The handle is the seat's own name, which every restart of one
-/// session shares. It is NOT what the room keys the cursor by - that is the seat's id, which a
-/// waiter neither mints nor keeps - so the mark is a backstop beside the cursor rather than a copy
-/// of it: the rows it has printed are the rows THIS attention has delivered, and the cursor has
-/// moved past them anyway. The attention is part of the key because the marks are cursors, not
-/// furniture: a `to_me` waiter that delivered #3013 has not delivered the unaddressed row below it,
-/// and an `all` waiter sharing its mark would skip every row under the seq the other one happened
-/// to read. Public because a test proves WHICH name the mark is under, and that is a fact about
-/// this path and no other.
+/// One mark per SEAT and ATTENTION. The waiter loop restarts this binary for every message, so a
+/// per-process mark would reprint the same message every pass; the handle survives restarts. The
+/// mark is a backstop beside the room's cursor (keyed by seat id, which a waiter cannot mint). The
+/// attention is in the key because a `to_me` waiter that delivered a row has not delivered the
+/// unaddressed row below it. Public so a test can prove which name the mark is under.
 pub fn wait_mark_path(attention: Attention) -> PathBuf {
     let key = format!("{} {}", handle(), attention.word());
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
