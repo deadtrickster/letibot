@@ -250,7 +250,9 @@ impl App {
         // first on a narrow screen, because the context numbers are what this header exists for.
         let (mut tok_per_s, mut duration_ms, mut out_tokens) = (None, None, None);
         if let (Some(u), Some(tm)) = (self.usage, self.last_timings) {
-            if tm.predicted_ms > 0.0 {
+            // A round too short or too small to time says nothing: an instant tool-call round
+            // read as `900000 tok/s`.
+            if tm.predicted_ms >= RATE_MIN_MS && u.predicted_tokens >= RATE_MIN_TOKENS {
                 tok_per_s = Some(u.predicted_tokens as f64 * 1000.0 / tm.predicted_ms);
             }
             // While a turn runs the header shows NO duration and NO rate: `last_timings` is measured
@@ -260,7 +262,16 @@ impl App {
             // a defect in whichever is wrong; the composer row is the one clock and the one rate then.
             let busy = self.turn_busy();
             tok_per_s = tok_per_s.filter(|_| !busy);
-            duration_ms = (!busy && tm.wall_ms > 0).then_some(tm.wall_ms);
+            // The whole turn's clock where the head saw it start and end; a round's own wall time
+            // is the last round's, which after a tool call is a few milliseconds.
+            let turn_ms = self
+                .turn
+                .as_ref()
+                .filter(|t| t.started_ms != 0 && self.turn_ended_ts > t.started_ms)
+                .map(|t| self.turn_ended_ts - t.started_ms);
+            duration_ms = turn_ms
+                .or((tm.wall_ms >= RATE_MIN_MS as u64).then_some(tm.wall_ms))
+                .filter(|_| !busy);
             // And how much the answer was - the last of the turn's numbers, and
             // the reason an ordinary ending leaves the body with no footer line
             // at all.
@@ -324,6 +335,10 @@ pub(crate) use rano::agent::header::header_model;
 
 /// The shortest the header's path gets: rano's own floor, below which it drops the path instead.
 const PATH_FLOOR: usize = 8;
+
+/// The least decode time and output a header rate is drawn from.
+const RATE_MIN_MS: f64 = 250.0;
+const RATE_MIN_TOKENS: u64 = 32;
 
 /// The fewest columns a long title is cut to so the model fits beside it.
 const TITLE_FLOOR: usize = 16;
