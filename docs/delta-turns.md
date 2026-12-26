@@ -76,6 +76,22 @@ that re-prefilled a conversation the client expected the server to hold (`resend
 `not_honoured`, `prefix_changed`, `params_changed`) also files `model_full_reprefill`, a routine
 warning heads already draw. No protocol change.
 
+## The shadow lineage (rolling compaction)
+
+With rolling compaction on, a second chain, `<session logs>/delta-chain-shadow.json`, holds the
+compacted conversation's frozen segments (the server's "Shadow lineage"). Each pause after a chunk
+record is written sends an extension on it: the session's prompt and the segments, `max_tokens: 0`,
+`add_generation_prompt: false`, at batch priority, as a delta on the shadow's last id. A live turn
+cancels an extension in flight; the server keeps an id only once its final chunk is sent, so the
+next extension continues from the last complete one. The client never sends a prefill-only request
+that ends on an assistant message.
+
+A miss on the shadow drops it, with no resend. At the swap the live chain takes the shadow's link,
+and the next turn is a delta on the shadow's id carrying the facts item, the raw tail and its own
+message. A door with byte-prefix caching and no delta turns gets the segments warmed with
+`max_tokens: 1` instead; a metered door gets nothing. The `swap` row says which (`shadow`), with
+`tail_tokens` (the first round's uncached prompt), `shadow_lag_tokens` and `swap_ttft_ms`.
+
 ## Not covered yet
 
 - `GET /v1/delta/{id}` to price the next turn before sending it, and compaction or pre-warm in a
