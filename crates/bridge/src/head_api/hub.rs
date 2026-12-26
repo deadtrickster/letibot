@@ -212,8 +212,9 @@ fn str_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str)
 }
 
-/// `GET /v1/models`: this box's rows and every box's, each with an additive `box`.
-pub fn models_route(stream: &mut TcpStream, server: &Server, hub: &Hub) {
+/// `GET /v1/models`: this box's rows and, for an owner, every box's, each with an additive `box`.
+/// A non-owner sees this box's rows only, so its listing never fans out.
+pub fn models_route(stream: &mut TcpStream, server: &Server, hub: &Hub, owner: bool) {
     let local = match super::box_models_json(server) {
         Ok(v) => v,
         Err(why) => return super::openai_error(stream, 500, &why),
@@ -222,7 +223,12 @@ pub fn models_route(stream: &mut TcpStream, server: &Server, hub: &Hub) {
     for row in &mut data {
         row["box"] = json!(server.host);
     }
-    for listed in fan_out(hub, super::PATH_MODELS) {
+    let listed = if owner {
+        fan_out(hub, super::PATH_MODELS)
+    } else {
+        Vec::new()
+    };
+    for listed in listed {
         let rows = listed.body["data"].as_array().cloned().unwrap_or_default();
         hub.learn(
             &listed.boxname,
@@ -319,6 +325,26 @@ pub fn box_of(server: &Server, hub: &Hub, word: &str) -> Option<String> {
     hub.indexed(&word)
 }
 
+/// [`box_of`] without the fan-out on a miss: a `@box` suffix, or a word the index already holds
+/// and this box does not answer itself.
+fn known_box(server: &Server, hub: &Hub, word: &str) -> Option<String> {
+    let word = decode_segment(word);
+    if let Some((_, b)) = word.rsplit_once('@') {
+        if b == server.host {
+            return None;
+        }
+        if hub.def(b).is_some() {
+            return Some(b.to_string());
+        }
+    }
+    if super::store_row(server, &word).is_some()
+        || matches!(super::resolve_exposed(server, &word), Ok(Some(_)))
+    {
+        return None;
+    }
+    hub.indexed(&word)
+}
+
 /// The session word a request addresses, if it addresses one: a `/v1/sessions/<word>/…` path,
 /// `?model=` on the card list, or `model` in the body of a completion or a card answer.
 fn addressed_word(req: &crate::browser::http::Request, path: &str) -> Option<String> {
@@ -351,7 +377,7 @@ pub fn route(
 ) -> bool {
     match (req.method.as_str(), path) {
         ("GET", super::PATH_MODELS) => {
-            models_route(stream, server, hub);
+            models_route(stream, server, hub, owner);
             return true;
         }
         ("GET", super::PATH_SESSIONS) => {
@@ -365,7 +391,13 @@ pub fn route(
     let Some(word) = addressed_word(req, path) else {
         return false;
     };
-    let Some(boxname) = box_of(server, hub, &word) else {
+    // A non-owner never makes the hub ask every box: only a word it already knows is proxied.
+    let found = if owner {
+        box_of(server, hub, &word)
+    } else {
+        known_box(server, hub, &word)
+    };
+    let Some(boxname) = found else {
         return false;
     };
     // The forward goes out with the hub's link token, an owner line on that box, and nothing in it
