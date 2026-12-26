@@ -10,11 +10,13 @@
 //! is what is read when `/metrics` is absent or unparsable, with the slot list's own cap.
 
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
 use letibot_provider::seats::{self, Reading};
+
+mod common;
 
 /// What to answer each probe path with. `None` for `/metrics` or `/props` is the 404 a build that
 /// does not have that endpoint — or a proxy in front of one — answers with.
@@ -64,12 +66,10 @@ fn slots_server() -> (String, Arc<Mutex<Answer>>, Arc<Asks>) {
     std::thread::spawn(move || {
         for conn in listener.incoming() {
             let Ok(mut conn) = conn else { continue };
-            let mut reader = BufReader::new(conn.try_clone().unwrap());
-            let mut first = String::new();
-            if reader.read_line(&mut first).is_err() {
+            let Ok(req) = common::read_request(&mut conn) else {
                 continue;
-            }
-            let path = first.split_whitespace().nth(1).unwrap_or("").to_string();
+            };
+            let path = req.path().to_string();
             counting.hit(&path);
             let (status, body) = {
                 let said = serving.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -93,7 +93,7 @@ fn slots_server() -> (String, Arc<Mutex<Answer>>, Arc<Asks>) {
             );
             let _ = conn.write_all(head.as_bytes());
             let _ = conn.write_all(body.as_bytes());
-            let _ = conn.flush();
+            common::finish(conn);
         }
     });
     (url, answer, asks)

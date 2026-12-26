@@ -4,7 +4,7 @@
 //! `Error::Timeout` it does fire into `io::Error::other` — so a gap mid-stream came back as
 //! `ErrorKind::Other`, which is no trouble at all to a ladder that reads a timeout off the kind.
 
-use std::io::{Read, Write};
+use std::io::Write;
 use std::net::TcpListener;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -13,6 +13,8 @@ use letibot_backend::{BackendError, MessagesBackend, StreamFlow, TurnRequest};
 use letibot_provider::openai::OpenAiProvider;
 use letibot_provider::{Credentials, presets};
 use letibot_transcript::{TranscriptItem, UserPart};
+
+mod common;
 
 /// What the door sends before it stops: two chunks of a three-chunk answer.
 const HEAD: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\n\
@@ -36,8 +38,9 @@ fn door(hold: bool) -> String {
     std::thread::spawn(move || {
         for conn in listener.incoming() {
             let Ok(mut conn) = conn else { continue };
-            let mut buf = [0u8; 8192];
-            let _ = conn.read(&mut buf);
+            if common::read_request(&mut conn).is_err() {
+                continue;
+            }
             let _ = write!(
                 conn,
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{HEAD}",
@@ -49,7 +52,7 @@ fn door(hold: bool) -> String {
                 // the round, not the socket going away under it.
                 std::thread::sleep(Duration::from_secs(60));
             }
-            drop(conn);
+            common::finish(conn);
         }
     });
     url

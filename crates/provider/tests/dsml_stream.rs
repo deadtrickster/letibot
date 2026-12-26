@@ -6,7 +6,7 @@
 //! words either way and the call must run exactly once. The block's shape is the one
 //! `crates/harnessd/tests/fixtures/deepseek-v4.1-flash.jinja` tells the model to write.
 
-use std::io::{Read, Write};
+use std::io::Write;
 use std::net::TcpListener;
 use std::sync::Arc;
 
@@ -14,6 +14,8 @@ use letibot_backend::{Completion, Finish, MessagesBackend, StreamFlow, TurnReque
 use letibot_provider::openai::OpenAiProvider;
 use letibot_provider::{Credentials, presets};
 use letibot_transcript::{TranscriptItem, UserPart};
+
+mod common;
 
 /// One `bash` call as the template tells the model to write it.
 const BLOCK: &str = "<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"bash\">\n\
@@ -38,10 +40,10 @@ fn door(pieces: &[&str], tail: &str, template: Option<&str>) -> String {
     std::thread::spawn(move || {
         for conn in listener.incoming() {
             let Ok(mut conn) = conn else { continue };
-            let mut buf = [0u8; 8192];
-            let got = conn.read(&mut buf).unwrap_or(0);
-            let head = String::from_utf8_lossy(&buf[..got]).into_owned();
-            let asked = |needle: &str| head.lines().next().is_some_and(|l| l.contains(needle));
+            let Ok(req) = common::read_request(&mut conn) else {
+                continue;
+            };
+            let asked = |needle: &str| req.line().contains(needle);
             if asked("/props") {
                 match &template {
                     Some(t) => {
@@ -57,7 +59,7 @@ fn door(pieces: &[&str], tail: &str, template: Option<&str>) -> String {
                         let _ = write!(conn, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
                     }
                 }
-                drop(conn);
+                common::finish(conn);
                 continue;
             }
             let mut body = String::new();
@@ -77,8 +79,7 @@ fn door(pieces: &[&str], tail: &str, template: Option<&str>) -> String {
                  Content-Length: {}\r\n\r\n{body}",
                 body.len()
             );
-            let _ = conn.flush();
-            drop(conn);
+            common::finish(conn);
         }
     });
     format!("http://{addr}/v1/chat/completions")

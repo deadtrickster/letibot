@@ -11,6 +11,8 @@ use letibot_provider::keys::Credentials;
 use letibot_provider::openai::OpenAiProvider;
 use letibot_transcript::{TranscriptItem, UserPart};
 
+mod common;
+
 struct Fake {
     url: String,
     seen: Arc<Mutex<Vec<(String, String)>>>, // (auth header, body)
@@ -1328,12 +1330,13 @@ fn raw_server(answer: Option<String>) -> String {
     std::thread::spawn(move || {
         for conn in listener.incoming() {
             let Ok(mut conn) = conn else { continue };
-            let mut buf = [0u8; 8192];
-            let _ = conn.read(&mut buf);
+            if common::read_request(&mut conn).is_err() {
+                continue;
+            }
             match &answer {
                 Some(bytes) => {
                     let _ = conn.write_all(bytes.as_bytes());
-                    let _ = conn.flush();
+                    common::finish(conn);
                 }
                 // Held open and silent for longer than any deadline a test sets.
                 None => std::thread::sleep(Duration::from_secs(60)),

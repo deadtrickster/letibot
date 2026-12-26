@@ -6,7 +6,7 @@
 //! prompt is big: 92k tokens at the ~1.4k tok/s the box measured is 65 s before the head arrives,
 //! and expiring on it re-posts the prompt, so the server starts that work again from nothing.
 
-use std::io::{Read, Write};
+use std::io::Write;
 use std::net::TcpListener;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -15,6 +15,8 @@ use letibot_backend::{BackendError, MessagesBackend, StreamFlow, TurnRequest};
 use letibot_provider::openai::OpenAiProvider;
 use letibot_provider::{Credentials, presets};
 use letibot_transcript::{TranscriptItem, UserPart};
+
+mod common;
 
 /// A prompt of at least `bytes`: the head bound is sized from the request body, so this is the test
 /// saying how long a prefill the door is being asked for.
@@ -35,18 +37,8 @@ fn door(slow: Duration) -> String {
     std::thread::spawn(move || {
         for conn in listener.incoming() {
             let Ok(mut conn) = conn else { continue };
-            let mut buf = [0u8; 4096];
-            // Read the request out before answering, so the door is a server and not a pipe.
-            loop {
-                match conn.read(&mut buf) {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        if buf[..n].windows(4).any(|w| w == b"\r\n\r\n") {
-                            break;
-                        }
-                    }
-                    Err(_) => break,
-                }
+            if common::read_request(&mut conn).is_err() {
+                continue;
             }
             std::thread::sleep(slow);
             let _ = write!(
@@ -54,8 +46,7 @@ fn door(slow: Duration) -> String {
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{ANSWER}",
                 ANSWER.len()
             );
-            let _ = conn.flush();
-            drop(conn);
+            common::finish(conn);
         }
     });
     format!("http://{addr}/v1/chat/completions")
