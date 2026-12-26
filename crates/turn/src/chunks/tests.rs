@@ -205,7 +205,7 @@ fn the_gate_sends_back_a_record_missing_what_the_next_exchanges_used() {
         tokens: 4,
     };
     let bare = render_segment(1, "## Decisions\n- look at the log", "", "");
-    let v = judge(&items, &c, "", &bare);
+    let v = judge(&items, &c, "", &bare, "");
     assert!(!v.passed());
     assert!(
         v.forward_misses.contains(&"/src/wal.rs".to_string()),
@@ -215,7 +215,7 @@ fn the_gate_sends_back_a_record_missing_what_the_next_exchanges_used() {
     assert!(v.ask_again().unwrap().contains("/src/wal.rs"));
 
     let named = render_segment(1, "## Files\n- /src/wal.rs: read, flush is the bug", "", "");
-    let v = judge(&items, &c, "", &named);
+    let v = judge(&items, &c, "", &named, "");
     assert!(v.passed(), "{v:?}");
     assert_eq!(
         v.ask_again(),
@@ -242,11 +242,11 @@ fn a_failing_command_written_as_established_is_a_contradiction() {
         "",
         "",
     );
-    let v = judge(&items, &c, "", &rec);
+    let v = judge(&items, &c, "", &rec, "");
     assert_eq!(v.contradictions, vec!["cargo test -p wal".to_string()]);
     assert!(!v.passed());
     let rec = render_segment(1, "## Failed\n- cargo test -p wal: 1 failed\n", "", "");
-    assert!(judge(&items, &c, "", &rec).contradictions.is_empty());
+    assert!(judge(&items, &c, "", &rec, "").contradictions.is_empty());
 }
 
 #[test]
@@ -301,11 +301,36 @@ fn a_long_command_is_covered_by_its_head_and_a_gap_alone_is_not_refused() {
     // The record names nothing; the harness's call map carries the command clipped.
     let calls = call_map(&items[..3], 1_000);
     let rec = render_segment(1, "## Decisions\n- none", "", &calls);
-    let v = judge(&items, &c, "", &rec);
+    let v = judge(&items, &c, "", &rec, "");
     assert!(v.forward_misses.is_empty(), "{:?}", v.forward_misses);
 
     let bare = render_segment(1, "## Decisions\n- none", "", "");
-    let v = judge(&items, &c, "", &bare);
+    let v = judge(&items, &c, "", &bare, "");
     assert!(!v.passed());
     assert!(!v.refuses(), "a gap is asked about, then kept");
+}
+
+#[test]
+fn what_the_harness_carries_counts_as_named_and_is_never_invented() {
+    let items = vec![
+        user("go"),
+        call("c1", "read", r#"{"path":"/src/wal.rs"}"#),
+        result("c1", "read", true, "fn flush()"),
+        user("next"),
+        call("c2", "edit", r#"{"path":"/src/wal.rs"}"#),
+        result("c2", "edit", true, "edited"),
+        user("more"),
+        user("more"),
+    ];
+    let c = Chunk {
+        from: 0,
+        to: 3,
+        tokens: 3,
+    };
+    let rec = render_segment(1, "## Decisions\n- none", "", "");
+    let carried = "## Facts the harness recorded\n- `/src/wal.rs` read\n- job j999 running";
+    let v = judge(&items, &c, "", &rec, carried);
+    assert!(v.forward_misses.is_empty(), "{:?}", v.forward_misses);
+    assert!(v.fidelity.introduced.is_empty(), "{:?}", v.fidelity.introduced);
+    assert!(v.passed(), "{v:?}");
 }
