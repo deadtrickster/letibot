@@ -371,7 +371,7 @@ pub fn route(
     // The forward goes out with the hub's link token, an owner line on that box, and nothing in it
     // says who asked yet (slice 2). So only an owner gets anything proxied. The Stop button is the
     // one route the box itself answers to any token that may chat.
-    if super::interrupt_target(path).is_none() && !require_owner(stream, owner) {
+    if !is_stop(req, path) && !require_owner(stream, owner) {
         return true;
     }
     match hub.def(&boxname) {
@@ -379,6 +379,17 @@ pub fn route(
         None => return false,
     }
     true
+}
+
+/// `POST /v1/sessions/{model}/interrupt` with `{model}` one segment. The exemption must not lean
+/// on the remote box checking the method and shape before its own owner gate.
+fn is_stop(req: &crate::browser::http::Request, path: &str) -> bool {
+    let raw = path
+        .strip_prefix("/v1/sessions/")
+        .and_then(|r| r.strip_suffix("/interrupt"));
+    req.method == "POST"
+        && raw.is_some_and(|w| !w.is_empty() && !w.contains('/'))
+        && super::interrupt_target(path).is_some_and(|m| !m.contains('/'))
 }
 
 /// Headers the hub sets itself or that belong to one hop.
