@@ -138,6 +138,10 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // built on another door. Handled - the round went again once in this door's shape, and every
     // later request sends that shape - so the operator is told what changed and why.
     ("model_refused_reasoning", Class::Routine, Action::Nothing),
+    // A delta-turn door re-prefilled the whole conversation: the server lost the state, did not
+    // take the delta, or the history changed. Handled - the full body went once - and said so the
+    // cost of the slow turn has a reason.
+    ("model_full_reprefill", Class::Routine, Action::Nothing),
     // A model wrote its tool call as DSML text and this daemon could not read it as a call, so the
     // call did not run and the turn stopped with the intention left in the answer. The block is
     // quoted there; what has to change is on the door — its parser, or the model's own markup.
@@ -2326,14 +2330,14 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_151_routine_18_refused_and_141_failures() {
+    fn the_table_is_152_routine_18_refused_and_141_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 310, "the table's size");
-        // 151: housekeeping, a command's own answer, and a hiccup already being handled.
-        assert_eq!(count(Class::Routine), 151, "the limits are routine");
+        assert_eq!(TABLE.len(), 311, "the table's size");
+        // 152: housekeeping, a command's own answer, and a hiccup already being handled.
+        assert_eq!(count(Class::Routine), 152, "the limits are routine");
         assert_eq!(count(Class::Refused), 18, "the eighteen in READER_INPUT");
-        // 141, and 151 + 18 + 141 is the 310 above: every row sits in exactly one register.
+        // 141, and 152 + 18 + 141 is the 311 above: every row sits in exactly one register.
         assert_eq!(count(Class::Failure), 141);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);

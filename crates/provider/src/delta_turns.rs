@@ -1,0 +1,551 @@
+//! Stateful delta turns on a door we host: the request names the previous response and carries
+//! only the messages after it, and the server prefills only that tail from the state it kept.
+//! The contract is the server's `docs/delta-turns.md` (llama.cpp fork); every wire name lives in
+//! this module so a change to the draft is a change here. Design: `docs/delta-turns.md`.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
+
+/// Request fields a delta body adds.
+pub const PREVIOUS_RESPONSE_ID: &str = "previous_response_id";
+pub const CONVERSATION_HASH: &str = "conversation_hash";
+/// The 409 error code that asks for the full body. The client acts on this code only.
+pub const RESEND_FULL: &str = "resend_full";
+pub const MISS_STATUS: u16 = 409;
+/// The extension field on the final chunk (or a non-streamed body).
+pub const DELTA_STATE: &str = "delta_state";
+/// Sent before the stream on every 200 of a server in delta mode: where the previous state was
+/// found, or `full`. Absent on a delta's 200 means a server that ignored the delta.
+pub const HIT_HEADER: &str = "x-llama-delta-hit";
+/// The hit header's value on an answer that was not a delta.
+pub const HIT_FULL: &str = "full";
+/// `GET /props` must carry `delta_turns.enabled = true` before any delta is sent.
+pub const PROPS_KEY: &str = "delta_turns";
+
+/// Body fields after `messages` that change the rendered prompt. The server refuses a delta whose
+/// values differ from the previous request's (`params_changed`), so a change goes out full.
+const PROMPT_PARAMS: &[&str] = &[
+    "tool_choice",
+    "chat_template_kwargs",
+    "reasoning_effort",
+    "reasoning",
+    "thinking",
+    "enable_thinking",
+    "response_format",
+    "json_schema",
+    "grammar",
+];
+
+/// How long a `/props` answer is trusted. Short, because a server restarted into an older build
+/// ignores `previous_response_id` and would answer the tail as the whole conversation.
+pub const PROPS_TTL: Duration = Duration::from_secs(10);
+
+/// The session file a chain is kept in, under the session's logs directory.
+pub const CHAIN_FILE: &str = "delta-chain.json";
+
+/// What the previous answered request left for the next one to continue from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Link {
+    pub door: String,
+    pub model: String,
+    pub url: String,
+    /// The `id` the next delta names. Empty when the server kept no record for the response
+    /// (`delta_state.response_id: null`), and then the next turn goes full.
+    pub response_id: String,
+    /// The contract's hash: the bytes that request SENT, up to its last message's closing `}`.
+    pub wire_hash: String,
+    /// Ours: the same span of the FULL body that request stood for, so a history rewritten since
+    /// (fold, spill, new system prompt, tools) is seen before anything is sent.
+    pub full_hash: String,
+    /// How many messages that full body held.
+    pub messages: usize,
+    /// The prompt-shaping fields after `messages`, as sent.
+    pub params: String,
+    /// `delta_state.tier` and `age_s` as last reported.
+    pub tier: Option<String>,
+    pub age_s: Option<u64>,
+    pub at_ms: u64,
+}
+
+/// A session's chain on disk, so a daemon restart can still try a delta.
+#[derive(Debug, Clone)]
+pub struct Chain {
+    path: PathBuf,
+}
+
+impl Chain {
+    pub fn at(path: impl Into<PathBuf>) -> Chain {
+        Chain { path: path.into() }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn load(&self) -> Option<Link> {
+        let text = std::fs::read_to_string(&self.path).ok()?;
+        serde_json::from_str(&text).ok()
+    }
+
+    pub fn save(&self, link: &Link) {
+        if let Some(dir) = self.path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let tmp = self.path.with_extension("json.tmp");
+        let Ok(text) = serde_json::to_string(link) else {
+            return;
+        };
+        if std::fs::write(&tmp, text).is_ok() {
+            let _ = std::fs::rename(&tmp, &self.path);
+        }
+    }
+
+    pub fn forget(&self) {
+        forget(&self.path);
+    }
+}
+
+/// Drop a chain: a fold or a rolling swap changed the conversation's prefix.
+pub fn forget(path: &Path) {
+    let _ = std::fs::remove_file(path);
+}
+
+/// How a turn went out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// A delta, answered.
+    Hit,
+    /// A delta answered `409 resend_full`, then the full body went once.
+    ResendFull,
+    /// A delta answered 200 without the hit header: the server did not take it as a delta. The
+    /// stream was dropped unread and the full body went once.
+    NotHonoured,
+    /// Full, and why no delta was tried.
+    Full(Why),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    /// Nothing kept: the first turn, or the chain was reset by a fold.
+    NoState,
+    /// The kept link is another door's or model's.
+    OtherDoor,
+    /// The history the link stood for is no longer this body's prefix.
+    PrefixChanged,
+    /// A prompt-shaping field after `messages` changed.
+    ParamsChanged,
+    /// Nothing after the previous request's messages.
+    NoTail,
+    /// The previous response carried no `delta_state`, so the server kept nothing for it.
+    Unconfirmed,
+    /// The previous response's `delta_state.response_id` was null: no state to continue from.
+    NoRecord,
+    /// `/props` does not say `delta_turns.enabled`.
+    NotEnabled,
+    /// The body could not be cut at its message boundaries.
+    Unsplittable,
+}
+
+impl Outcome {
+    pub fn word(self) -> &'static str {
+        match self {
+            Outcome::Hit => "hit",
+            Outcome::ResendFull => "resend_full",
+            Outcome::NotHonoured => "not_honoured",
+            Outcome::Full(w) => w.word(),
+        }
+    }
+
+    /// Whether this turn re-prefilled a conversation the client expected the server to hold.
+    pub fn paid_full_prefill(self) -> bool {
+        matches!(
+            self,
+            Outcome::ResendFull
+                | Outcome::NotHonoured
+                | Outcome::Full(Why::PrefixChanged)
+                | Outcome::Full(Why::ParamsChanged)
+        )
+    }
+}
+
+impl Why {
+    pub fn word(self) -> &'static str {
+        match self {
+            Why::NoState => "no_state",
+            Why::OtherDoor => "other_door",
+            Why::PrefixChanged => "prefix_changed",
+            Why::ParamsChanged => "params_changed",
+            Why::NoTail => "no_tail",
+            Why::Unconfirmed => "unconfirmed",
+            Why::NoRecord => "no_record",
+            Why::NotEnabled => "not_enabled",
+            Why::Unsplittable => "unsplittable",
+        }
+    }
+}
+
+/// `delta_state` as a response reported it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Reported {
+    pub response_id: Option<String>,
+    pub tier: Option<String>,
+    pub age_s: Option<u64>,
+    pub hit: Option<String>,
+    pub prefilled: Option<u64>,
+    pub reused: Option<u64>,
+    /// Why the response has no record, when `response_id` is null.
+    pub reason: Option<String>,
+}
+
+impl Reported {
+    pub fn of(v: &Value) -> Option<Reported> {
+        let s = v.get(DELTA_STATE)?;
+        if !s.is_object() {
+            return None;
+        }
+        let text = |k: &str| s.get(k).and_then(Value::as_str).map(str::to_string);
+        let num = |k: &str| s.get(k).and_then(Value::as_u64);
+        Some(Reported {
+            response_id: text("response_id"),
+            tier: text("tier"),
+            age_s: num("age_s"),
+            hit: text("hit"),
+            prefilled: num("prefilled"),
+            reused: num("reused"),
+            reason: text("reason"),
+        })
+    }
+}
+
+/// One turn's row: what went, what it saved, what the server said about the state.
+#[derive(Debug, Clone)]
+pub struct Turn {
+    pub door: String,
+    pub model: String,
+    pub outcome: Outcome,
+    /// Bytes of the request that was answered (the delta on a hit).
+    pub sent_bytes: usize,
+    /// Bytes of the full body for the same turn.
+    pub full_bytes: usize,
+    /// Bytes a 409 or a not-honoured delta cost before the full body went.
+    pub wasted_bytes: usize,
+    /// Messages in the full body.
+    pub messages: usize,
+    pub reported: Option<Reported>,
+    /// The server's hit header, when one came.
+    pub hit_header: Option<String>,
+    /// The 409's `reason`, kept for the row only: the client acts on the code.
+    pub miss_reason: Option<String>,
+}
+
+impl Turn {
+    pub fn saved_bytes(&self) -> usize {
+        match self.outcome {
+            Outcome::Hit => self.full_bytes.saturating_sub(self.sent_bytes),
+            _ => 0,
+        }
+    }
+}
+
+/// Where a turn's row goes: the daemon writes the metrics row. A closure so this crate stays
+/// below the metrics writer.
+pub type Sink = Arc<dyn Fn(&Turn) + Send + Sync>;
+
+/// Delta turns for one session's own door.
+#[derive(Clone)]
+pub struct DeltaTurns {
+    pub chain: Chain,
+    pub sink: Option<Sink>,
+}
+
+/// A full body cut at its message boundaries.
+pub struct Split {
+    /// `{` through `"messages":[`.
+    head: String,
+    /// Each message's compact bytes.
+    messages: Vec<String>,
+    /// The prompt-shaping fields after `messages`.
+    params: String,
+}
+
+impl Split {
+    /// Cut `body` as `payload` (its serialization) lays it out, or `None` when the two disagree.
+    pub fn of(body: &Value, payload: &str) -> Option<Split> {
+        let obj = body.as_object()?;
+        let list = obj.get("messages")?.as_array()?;
+        let mut before = Map::new();
+        for (k, v) in obj {
+            if k == "messages" {
+                break;
+            }
+            before.insert(k.clone(), v.clone());
+        }
+        let mut head = Value::Object(before).to_string();
+        head.pop();
+        if head.len() > 1 {
+            head.push(',');
+        }
+        head.push_str("\"messages\":[");
+        let messages: Vec<String> = list.iter().map(Value::to_string).collect();
+        let mut params = Map::new();
+        for k in PROMPT_PARAMS {
+            if let Some(v) = obj.get(*k) {
+                params.insert((*k).to_string(), v.clone());
+            }
+        }
+        let split = Split {
+            head,
+            messages,
+            params: Value::Object(params).to_string(),
+        };
+        let joined = split.messages.join(",");
+        let rest = payload.strip_prefix(split.head.as_str())?;
+        rest.strip_prefix(joined.as_str())?.strip_prefix(']')?;
+        Some(split)
+    }
+
+    pub fn len(&self) -> usize {
+        self.messages.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.messages.is_empty()
+    }
+
+    /// The contract's hash over this body's first `n` messages.
+    pub fn hash(&self, n: usize) -> String {
+        let mut h = Sha256::new();
+        h.update(self.head.as_bytes());
+        for (i, m) in self.messages[..n.min(self.messages.len())]
+            .iter()
+            .enumerate()
+        {
+            if i > 0 {
+                h.update(b",");
+            }
+            h.update(m.as_bytes());
+        }
+        hex(&h.finalize())
+    }
+
+    pub fn params(&self) -> &str {
+        &self.params
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// What to send this turn.
+pub enum Plan {
+    Full(Why),
+    Delta { body: Value, payload: String },
+}
+
+/// Decide between a delta and the full body. `enabled` is the door's `/props` answer, asked only
+/// when everything else would allow a delta.
+pub fn plan(
+    body: &Value,
+    split: Option<&Split>,
+    link: Option<&Link>,
+    door: (&str, &str, &str),
+    enabled: impl FnOnce() -> bool,
+) -> Plan {
+    let Some(split) = split else {
+        return Plan::Full(Why::Unsplittable);
+    };
+    let Some(link) = link else {
+        return Plan::Full(Why::NoState);
+    };
+    let (name, model, url) = door;
+    if link.door != name || link.model != model || link.url != url {
+        return Plan::Full(Why::OtherDoor);
+    }
+    if link.tier.is_none() {
+        return Plan::Full(Why::Unconfirmed);
+    }
+    if link.response_id.is_empty() {
+        return Plan::Full(Why::NoRecord);
+    }
+    if split.len() < link.messages || split.hash(link.messages) != link.full_hash {
+        return Plan::Full(Why::PrefixChanged);
+    }
+    if split.params != link.params {
+        return Plan::Full(Why::ParamsChanged);
+    }
+    if split.len() == link.messages {
+        return Plan::Full(Why::NoTail);
+    }
+    if !enabled() {
+        return Plan::Full(Why::NotEnabled);
+    }
+    let mut delta = body.clone();
+    let tail: Vec<Value> = body["messages"]
+        .as_array()
+        .map_or_else(Vec::new, |m| m[link.messages..].to_vec());
+    delta["messages"] = Value::Array(tail);
+    delta[PREVIOUS_RESPONSE_ID] = Value::String(link.response_id.clone());
+    delta[CONVERSATION_HASH] = Value::String(link.wire_hash.clone());
+    let payload = delta.to_string();
+    Plan::Delta {
+        body: delta,
+        payload,
+    }
+}
+
+/// Whether a refusal is the server asking for the full body. `code` only, never `reason`.
+pub fn is_resend_full(status: u16, body: &str) -> bool {
+    if status != MISS_STATUS {
+        return false;
+    }
+    serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| {
+            v.get("error")?
+                .get("code")?
+                .as_str()
+                .map(|c| c == RESEND_FULL)
+        })
+        .unwrap_or(false)
+}
+
+/// A miss's `reason`, for the metrics row.
+pub fn miss_reason(body: &str) -> Option<String> {
+    serde_json::from_str::<Value>(body)
+        .ok()?
+        .get("error")?
+        .get("reason")?
+        .as_str()
+        .map(str::to_string)
+}
+
+/// Whether a 200 to a delta is the server taking it: the hit header names where the previous
+/// state was found. Absent or `full`, the tail was answered as a whole conversation.
+pub fn honoured(hit_header: Option<&str>) -> bool {
+    hit_header.is_some_and(|h| !h.is_empty() && h != HIT_FULL)
+}
+
+/// The link the answered request leaves. `sent` is what went (the delta on a hit), `full` the full
+/// body it stood for. `None` when the response named no id.
+pub fn link_after(
+    sent: &Split,
+    full: &Split,
+    door: (&str, &str, &str),
+    response_id: Option<String>,
+    reported: Option<&Reported>,
+) -> Option<Link> {
+    let response_id = match reported {
+        Some(r) => r.response_id.clone().unwrap_or_default(),
+        None => response_id?,
+    };
+    Some(Link {
+        door: door.0.to_string(),
+        model: door.1.to_string(),
+        url: door.2.to_string(),
+        response_id,
+        wire_hash: sent.hash(sent.len()),
+        full_hash: full.hash(full.len()),
+        messages: full.len(),
+        params: full.params.clone(),
+        tier: reported.and_then(|r| r.tier.clone()),
+        age_s: reported.and_then(|r| r.age_s),
+        at_ms: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0),
+    })
+}
+
+/// Whether `props` (a `/props` answer) enables delta turns.
+pub fn props_enable(props: &Value) -> bool {
+    props
+        .get(PROPS_KEY)
+        .and_then(|d| d.get("enabled"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// How long a server that answered a delta without taking it is not sent another, whatever its
+/// `/props` says.
+pub const DISTRUST: Duration = Duration::from_secs(600);
+
+/// `/props` answers per URL: the answer, since when, and for how long.
+type Cache = Mutex<HashMap<String, (bool, Instant, Duration)>>;
+
+fn props_cache() -> &'static Cache {
+    static CACHE: std::sync::OnceLock<Cache> = std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+/// Whether the server at `props_url` takes delta turns, asking it when the cached answer is stale.
+pub fn enabled(props_url: &str, ask: impl FnOnce() -> Option<Value>) -> bool {
+    if let Some((on, at, ttl)) = props_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(props_url)
+        && at.elapsed() < *ttl
+    {
+        return *on;
+    }
+    let on = ask().is_some_and(|p| props_enable(&p));
+    props_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(props_url.to_string(), (on, Instant::now(), PROPS_TTL));
+    on
+}
+
+/// No deltas to `props_url` for [`DISTRUST`]: it answered one without the hit header.
+pub fn distrust(props_url: &str) {
+    props_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(props_url.to_string(), (false, Instant::now(), DISTRUST));
+}
+
+/// Drop the cached answer: the server missed or did not honour a delta, so it may have restarted.
+pub fn reprobe(props_url: &str) {
+    props_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(props_url);
+}
+
+/// The sentence a head reads when a turn paid a full re-prefill.
+pub fn said(t: &Turn, link: Option<&Link>) -> String {
+    let why = match t.outcome {
+        Outcome::ResendFull => format!(
+            "the server could not continue from its saved state (409 resend_full, {})",
+            t.miss_reason.as_deref().unwrap_or("no reason given")
+        ),
+        Outcome::NotHonoured => "the server answered the delta without taking it as one, so it \
+                                 gets no delta for a while"
+            .to_string(),
+        Outcome::Full(Why::PrefixChanged) => {
+            "the conversation's history changed since the last turn".to_string()
+        }
+        Outcome::Full(Why::ParamsChanged) => {
+            "tools, template or reasoning settings changed since the last turn".to_string()
+        }
+        _ => "no delta was possible".to_string(),
+    };
+    let last = link
+        .and_then(|l| l.tier.as_deref().map(|t| (t, l.age_s)))
+        .map(|(tier, age)| match age {
+            Some(s) => format!(" Its state was last reported in {tier}, {s} s old."),
+            None => format!(" Its state was last reported in {tier}."),
+        })
+        .unwrap_or_default();
+    format!(
+        "{}: this turn sent the whole conversation again ({} bytes, {} messages) and pays its \
+         prefill, because {why}.{last}",
+        t.door, t.full_bytes, t.messages
+    )
+}

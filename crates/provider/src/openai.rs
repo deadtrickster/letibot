@@ -103,6 +103,8 @@ pub struct OpenAiProvider {
     waiting: Option<crate::priority::Waiting>,
     /// `[provider.<name>] priority`: the operator's fixed claim for this door, over `waiting`.
     pinned: Option<crate::priority::Priority>,
+    /// `delta_turns = true` on a door we host, for the session's own door only.
+    delta: Option<crate::delta_turns::DeltaTurns>,
 }
 
 /// What a provider learned that a person has to read. The KIND is here rather than in the
@@ -121,6 +123,9 @@ pub enum Heard {
     /// A tool-call block the model wrote as text and this round could not read as calls: filed as
     /// `model_call_markup`, once per round, with the block left in the answer.
     CallMarkup,
+    /// A delta-turn door re-prefilled the whole conversation: a 409 `resend_full`, a delta the
+    /// server did not take, or a history that changed since the last turn. `model_full_reprefill`.
+    FullReprefill,
 }
 
 /// How much of the history is sent the empty `reasoning_content` field it has no thought for, for
@@ -180,6 +185,7 @@ impl OpenAiProvider {
             class: None,
             waiting: None,
             pinned: None,
+            delta: None,
         }
     }
 
@@ -188,6 +194,13 @@ impl OpenAiProvider {
     /// and its `prompt_cache_key` is the SESSION's - see [`Self::with_session`].
     pub fn with_self_hosted(mut self, self_hosted: bool) -> Self {
         self.self_hosted = self_hosted;
+        self
+    }
+
+    /// Delta turns for this door: only on a door we host, and only for the session's own turn,
+    /// because a side call through the same chain would replace the conversation's link.
+    pub fn with_delta_turns(mut self, delta: Option<crate::delta_turns::DeltaTurns>) -> Self {
+        self.delta = delta;
         self
     }
 
