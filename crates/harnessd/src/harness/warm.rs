@@ -375,6 +375,7 @@ impl Harness {
             Some(self.cfg.session_id.as_str()),
             Some("warm"),
             letibot_provider::priority::Waiting::nobody(),
+            None,
         )
         .ok()?;
         let backend = crate::harness::open::scoped_provider(

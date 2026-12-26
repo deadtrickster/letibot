@@ -923,6 +923,38 @@ pub fn mem_sample(
         .emit();
 }
 
+/// One delta-turn door's request: how it went out, the bytes it saved, and the state the server
+/// reported.
+pub fn delta_turn(session: &str, t: &letibot_provider::delta_turns::Turn) {
+    if !letibot_metrics::enabled() {
+        return;
+    }
+    let turn = now_of(session).and_then(|(t, _)| t).unwrap_or_default();
+    let r = t.reported.as_ref();
+    Event::new(kind::DELTA_TURN)
+        .session(session)
+        .turn(&turn, None)
+        .name(t.door.as_str())
+        .outcome(t.outcome.word())
+        .n1(t.sent_bytes as u64)
+        .n2(t.full_bytes as u64)
+        .n3(t.saved_bytes() as u64)
+        .attr("model", t.model.as_str())
+        .attr("messages", t.messages as u64)
+        .attr("wasted_bytes", t.wasted_bytes as u64)
+        .attr_opt(
+            "hit",
+            r.and_then(|r| r.hit.clone()).or(t.hit_header.clone()),
+        )
+        .attr_opt("tier", r.and_then(|r| r.tier.clone()))
+        .attr_opt("age_s", r.and_then(|r| r.age_s))
+        .attr_opt("prefilled", r.and_then(|r| r.prefilled))
+        .attr_opt("reused", r.and_then(|r| r.reused))
+        .attr_opt("miss_reason", t.miss_reason.clone())
+        .attr_opt("no_record", r.and_then(|r| r.reason.clone()))
+        .emit();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
