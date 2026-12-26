@@ -102,7 +102,7 @@ class LetibotRolloutLoop(AsyncRolloutLoop):
             a.harnessd = self.lb["harnessd"]
         return a
 
-    def _run(self, prompt, group_id):
+    def _rollout_one(self, prompt, group_id):
         task = self.tasks.get(prompt[-1]["content"])
         if task is None:
             logger.warning("no task for this prompt; rollout unscorable")
@@ -132,7 +132,7 @@ class LetibotRolloutLoop(AsyncRolloutLoop):
 
     async def generate_one(self, prompt, tools, group_id=0):
         loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(self._pool, self._run, prompt, group_id)
+        return await loop.run_in_executor(self._pool, self._rollout_one, prompt, group_id)
 
 
 def task_key(messages):
@@ -148,7 +148,7 @@ class LetichatRolloutLoop(LetibotRolloutLoop):
         self.tasks = {task_key(t["messages"]): t for t in letichat_tasks(letibot.get("split"))}
         self._start_proxy(letibot)
 
-    def _run(self, prompt, group_id):
+    def _rollout_one(self, prompt, group_id):
         task = self.tasks.get(task_key(prompt))
         if task is None:
             logger.warning("no letichat task for this prompt; rollout unscorable")
