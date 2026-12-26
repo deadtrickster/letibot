@@ -29,23 +29,21 @@ pub const OFFLINE_BUDGET: Duration = Duration::from_secs(60 * 60);
 /// The longest one wait for the network to come back.
 pub const OFFLINE_STEP: Duration = Duration::from_secs(30);
 
-/// R737: how long a turn keeps retrying a `hosting = "self"` door that is out - a refused
+/// How long a turn keeps retrying a `hosting = "self"` door that is out - a refused
 /// connection, a reset before the first byte, or a `503` while it loads - before the turn ends and
-/// says so. The operator's own door answering `connection refused` for ~10 minutes during a
-/// crash-loop ended every session on it at the four-minute bound this used to be; this is the
-/// window that waits the outage out, one hour by default and configurable as `[provider]
-/// restart_budget`.
+/// says so. Long enough to wait out a crash-looping server, one hour by default and configurable
+/// as `[provider] restart_budget`.
 pub const SELF_DOOR_RESTART_BUDGET: Duration = Duration::from_secs(60 * 60);
 
-/// The first wait on an out self door, doubling from there per attempt (R737). Each wait ends in
+/// The first wait on an out self door, doubling from there per attempt. Each wait ends in
 /// a cheap health probe, so a long outage is probed at [`SELF_DOOR_RESTART_CAP`] and the whole
 /// prompt is only re-sent once the door answers.
 pub const SELF_DOOR_RESTART_STEP: Duration = Duration::from_secs(2);
 
-/// The longest one wait on an out self door, however far the doubling has run (R737).
+/// The longest one wait on an out self door, however far the doubling has run.
 pub const SELF_DOOR_RESTART_CAP: Duration = Duration::from_secs(30);
 
-/// R737: the wait before the `attempts`-th retry of a restarting self door (`1` on the first):
+/// The wait before the `attempts`-th retry of a restarting self door (`1` on the first):
 /// doubling from [`SELF_DOOR_RESTART_STEP`], capped at [`SELF_DOOR_RESTART_CAP`].
 pub fn self_door_backoff(attempts: u32) -> Duration {
     let rung = 2u64 << attempts.saturating_sub(1).min(31);
@@ -170,7 +168,7 @@ impl Policy {
     /// does not resolve. Not one byte was exchanged, so the silence that follows is not a slow
     /// first byte - an address with nothing behind it answers in microseconds, and every
     /// first-byte deadline in the tree would be waiting for an answer nobody is going to send
-    /// (R542). A reset, a timeout and a dropped stream are NOT this: something was there.
+    ///. A reset, a timeout and a dropped stream are NOT this: something was there.
     pub fn nothing_listens(e: &HttpError) -> bool {
         matches!(
             Self::what(e),
@@ -221,13 +219,9 @@ impl Policy {
                     // measured at SIX in 32 s over one llama-server with Qwen's template.
                     Class::Refused
                 } else if Self::is_draining(e) {
-                    // The instance is going away and says so. Measured 2026-12-09 (R479): a
-                    // self-hosted server mid-drain answered **HTTP 200** with an error chunk -
-                    // `this instance is draining; retry against the next instance` - which the
-                    // provider turns into a refusal carrying the RESPONSE's status, so this arm is
-                    // what stands between that sentence and an ended turn. A request the server
-                    // asked to send elsewhere is the ladder's, and the daemon's `[fallback]` when
-                    // the ladder runs out: the router has other instances.
+                    // The instance is going away and says so, possibly on an HTTP 200, so this arm
+                    // keeps the turn alive: the ladder retries, then `[fallback]` - the router has
+                    // other instances.
                     Class::TryAgain
                 } else if TRY_AGAIN.contains(code) {
                     Class::TryAgain
@@ -417,8 +411,8 @@ impl Policy {
 
     /// The server itself is on its way out, and is asking for the call to go somewhere else. The
     /// words are an operator's load balancer, not a caller's: a self-hosted instance mid-drain
-    /// answers `this instance is draining; retry against the next instance` (R479, measured
-    /// 2026-12-09) - and does it on a status that says nothing of the kind, because the drain is
+    /// answers `this instance is draining; retry against the next instance` - and does it on a
+    /// status that says nothing of the kind, because the drain is
     /// noticed after the headers were sent.
     ///
     /// Every marker names the SERVER's state or its own instruction. A bare `drain` is not one:
@@ -547,7 +541,7 @@ impl Policy {
                     "the account cannot pay".to_string()
                 } else if Self::is_draining(e) {
                     // Before the status's own words: `200 server error` is what the outage row said
-                    // for a drain (R479), and a reader cannot act on a status that is not the news.
+                    // for a drain, and a reader cannot act on a status that is not the news.
                     "the server is draining".to_string()
                 } else if *code == 429 || *code == 408 {
                     format!("{code} rate limited")
@@ -770,7 +764,7 @@ fn span(d: Duration) -> String {
 mod tests {
     use super::*;
 
-    /// R737: 2 s doubling, capped at 30 s per wait.
+    /// 2 s doubling, capped at 30 s per wait.
     #[test]
     fn the_self_door_backoff_doubles_from_two_seconds_and_caps_at_thirty() {
         let secs = |d: Duration| d.as_secs();
@@ -901,7 +895,7 @@ mod tests {
     }
 
     /// A server mid-drain says so in its own words, on a status that says nothing of the kind.
-    /// R479 measured **HTTP 200** carrying
+    /// A real one is HTTP 200 carrying
     /// `data: {"error":{"message":"this instance is draining; retry against the next instance"}}`,
     /// which `in_band_refusal` turns into a refusal wearing the response's status — and a 200 is no
     /// verdict. That is an outage with a name: the ladder runs, the turn earns the `[fallback]`
@@ -1551,7 +1545,7 @@ mod tests {
         assert_eq!(again, runs[0], "a seed is a replay");
     }
 
-    /// R542: the three failures that mean "there is nothing at that address" are one question a
+    /// The three failures that mean "there is nothing at that address" are one question a
     /// caller must be able to ask, and everything else - a timeout above all - is not one.
     #[test]
     fn an_address_with_nothing_behind_it_is_told_apart_from_a_slow_one() {

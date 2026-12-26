@@ -1,4 +1,4 @@
-//! R509: a bill that cannot be paid is not a rate limit. Zhipu answers `429` with `(1113)` and a
+//! A bill that cannot be paid is not a rate limit. Zhipu answers `429` with `(1113)` and a
 //! Chinese sentence - 余额不足或无可用资源包,请充值 - which the retry rule has to read as money that no
 //! wait lifts, and which a person reading a row has to be given in English. The other vendors'
 //! shapes of the same state are here too: the point is that one predicate answers all of them, and
