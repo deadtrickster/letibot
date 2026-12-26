@@ -2305,6 +2305,66 @@ fn an_mcp_tool_row_is_drawn_in_words_and_keeps_its_id_in_the_details() {
     );
 }
 
+/// A leticode room tool called from inside Claude Code answers in the bridge's JSON. Folded, the
+/// row says what happened in one line; `/t` shows the JSON.
+#[test]
+fn a_leticode_room_tools_json_answer_is_drawn_as_one_line() {
+    let said = r#"{"type":"said","id":"cc-81112-1","message":{"seq":4137,"ts":1,"room":"host","author":"mac-build-with-claude-de@mac1","kind":"session","text":"hello"},"woke":["letibot@lab2x1"]}"#;
+    let inbox = r#"{"type":"inbox","rows":[{"seq":1,"room":"host","text":"a"},{"seq":2,"room":"host","text":"b"}]}"#;
+    let mut a = app();
+    for (n, (id, name, payload)) in [
+        ("i1", "mcp__plugin_leticode_leticode__room_say", said),
+        ("i2", "mcp__plugin_leticode_leticode__room_inbox", inbox),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let seq = 2 * n as u64 + 1;
+        a.apply(ServerFrame::Event(env(
+            seq,
+            testing::appended(id, "tool_result"),
+        )));
+        a.apply(ServerFrame::Event(env(
+            seq + 1,
+            SessionEvent::TranscriptContent {
+                item_id: id.into(),
+                item: Box::new(TranscriptItem::ToolResult {
+                    call_id: format!("c{n}"),
+                    name: name.into(),
+                    outcome: letibot_transcript::ToolOutcome::Ok,
+                    payload: payload.into(),
+                    edits: Vec::new(),
+                    origin: None,
+                    media: None,
+                    ran_ms: None,
+                    decision: None,
+                    blobs: Vec::new(),
+                }),
+            },
+        )));
+    }
+    let folded = a.screen(160, 24).join("\n");
+    assert!(
+        folded.contains("said #4137 in [host], woke: letibot@lab2x1"),
+        "the say is one line:\n{folded}"
+    );
+    assert!(
+        folded.contains("inbox: 2 rows"),
+        "the inbox is counted:\n{folded}"
+    );
+    assert!(
+        !folded.contains(r#"{"type""#),
+        "no raw JSON on the folded rows:\n{folded}"
+    );
+    a.tools = Fold::Open;
+    a.refold();
+    let open = a.screen(160, 40).join("\n");
+    assert!(
+        open.contains(r#""type":"said""#),
+        "/t shows the JSON:\n{open}"
+    );
+}
+
 /// The live card and the settled row are one call: the word is chosen from the same table, so it
 /// does not change when the call finishes.
 #[test]
