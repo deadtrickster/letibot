@@ -167,7 +167,9 @@ fn scripted_daemon(path: PathBuf) -> std::sync::mpsc::Receiver<Attach> {
                 SessionEvent::TranscriptContent {
                     item_id: "s.0".into(),
                     item: Box::new(TranscriptItem::User {
-                        speaker: Default::default(),
+                        // The person's own row, said so: a row with no speaker reads as the
+                        // session's, and two harness notices in a row fold into one line.
+                        speaker: letibot_transcript::Speaker::Operator,
                         parts: vec![UserPart::Text {
                             text: "remember this row".into(),
                         }],
@@ -203,7 +205,7 @@ fn scripted_daemon(path: PathBuf) -> std::sync::mpsc::Receiver<Attach> {
             SessionEvent::TranscriptContent {
                 item_id: "s.1".into(),
                 item: Box::new(TranscriptItem::User {
-                    speaker: Default::default(),
+                    speaker: letibot_transcript::Speaker::Operator,
                     parts: vec![UserPart::Text {
                         text: "this is what you missed".into(),
                     }],

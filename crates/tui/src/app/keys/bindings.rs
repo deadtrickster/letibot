@@ -242,6 +242,7 @@ pub(crate) const OWN: &[(Key, &str)] = &[
     (Key::CtrlN, "clears notes"),
     (Key::CtrlV, "newest result"),
     (Key::AltN, "newest notice"),
+    (Key::AltU, "background updates"),
     (Key::CtrlP, "hold"),
 ];
 
@@ -271,6 +272,7 @@ pub(crate) fn key_word(k: &Key) -> Option<&'static str> {
         // Spelled for a hint or a refusal, and left out of [`OWN`]: the bar has one alt row already and this
         // key is named by the clause under the row it opens, as alt-h and alt-j are named by what they do.
         Key::AltT => "alt-t",
+        Key::AltU => "alt-u",
         _ => return None,
     })
 }

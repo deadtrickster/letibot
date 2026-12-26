@@ -1485,6 +1485,7 @@ mod askaway;
 mod askedcard;
 mod asks;
 mod attention;
+mod background;
 mod bang_run;
 mod bindings;
 mod board_question;

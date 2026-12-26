@@ -242,6 +242,14 @@ impl App {
             self.reasoning,
             self.run_boundary(),
         );
+        // The background runs, as the forward walk reads them: the index of the rows as they are
+        // now, and whether this rung folds them (`ui::transcript::background`).
+        let bg = crate::ui::transcript::background::BackgroundIndex::of(
+            &self.items,
+            self.visibility,
+            &self.bound_prompts,
+        );
+        let bg_folded = !self.visibility.shows(Show::System);
         // The calls in force and the ids answered, carried down the walk rather than
         // rescanned per row: both hold until the walk crosses the row that changes them,
         // which is the row the scans would have stopped at anyway.
@@ -325,7 +333,15 @@ impl App {
             // note: an open run's marker is the header of the rows it lifted, and its clauses are
             // the toggle that closes it again. The two walks keep the same three states.
             let unseen = unseen_run_at(&runs, live, k);
-            carry = unseen.is_some_and(|(start, _)| start < k);
+            // A background run (`ui::transcript::background`): the line at its first row, nothing
+            // under it while it is folded, and the line as the rows' header when it is open - the
+            // forward walk's three states, so the two walks draw one block alike.
+            let bg_run = bg_folded.then(|| bg.at(k)).flatten();
+            let bg_open =
+                bg_run.is_some_and(|run| self.background_is_open(&self.items[run.start].item_id));
+            carry = unseen.is_some_and(|(start, _)| start < k)
+                // And a folded background run: its line is drawn at its first row too.
+                || (bg_run.is_some_and(|run| run.start < k) && !bg_open);
             // A row of an OPEN run draws itself under that header, and a row the click's kind
             // skips draws nothing. A CLOSED run's rows are not lexed at all.
             let skipped = open_run && crate::app::runclick::run_skips(self.lift, &self.items[k]);
@@ -429,21 +445,36 @@ impl App {
             } else {
                 (RowClass::Other, Vec::new())
             };
-            let (class, rows) = match unseen {
-                Some((start, _)) if start == k => {
-                    let mut rows = vec![
-                        marker
-                            .as_ref()
-                            .expect("a marker was built for this row")
-                            .painted(&cfg),
-                    ];
-                    rows.extend(body);
-                    (RowClass::Marker, rows)
+            let (class, rows) = match bg_run {
+                Some(run) if run.start == k => {
+                    let mut rows = vec![crate::ui::transcript::background::line(
+                        run,
+                        bg_open,
+                        self.items[k].ts,
+                        &cfg,
+                    )];
+                    if bg_open {
+                        rows.extend(body);
+                    }
+                    (RowClass::Other, rows)
                 }
-                // A row of an open run - its header was drawn at the run's first row - and a row
-                // of a closed one, which draws nothing.
-                Some(_) => (body_class, body),
-                None => (body_class, body),
+                Some(_) if !bg_open => (RowClass::Other, Vec::new()),
+                _ => match unseen {
+                    Some((start, _)) if start == k => {
+                        let mut rows = vec![
+                            marker
+                                .as_ref()
+                                .expect("a marker was built for this row")
+                                .painted(&cfg),
+                        ];
+                        rows.extend(body);
+                        (RowClass::Marker, rows)
+                    }
+                    // A row of an open run - its header was drawn at the run's first row - and a row
+                    // of a closed one, which draws nothing.
+                    Some(_) => (body_class, body),
+                    None => (body_class, body),
+                },
             };
             if !rows.iter().all(|l| l.trim().is_empty()) {
                 built.push((k, class, rows));

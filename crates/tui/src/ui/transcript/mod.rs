@@ -2,6 +2,7 @@
 
 pub mod asked_card;
 pub mod assistant;
+pub mod background;
 pub mod blocks;
 pub mod call;
 pub mod child_page;

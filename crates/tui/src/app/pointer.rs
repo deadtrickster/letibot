@@ -237,6 +237,11 @@ impl App {
         if let Some(k) = self.key_hint_at(x, y) {
             return Some(Hovered::one(k.y, Some((k.x, k.x + k.w))));
         }
+        // A background run's line lights whole, every row of it one: a click anywhere on it opens
+        // or folds the run (`app::background`).
+        if self.background_at(y).is_some() {
+            return Some(Hovered::one(usize::from(y), None));
+        }
         let hit = self.hit_at(x, y)?;
         let row = usize::from(y);
         match hit.target {
