@@ -687,6 +687,22 @@ impl Harness {
         let rendered = chunks::render_segment(job.part, &summary, &operator, &calls);
         let verdict = chunks::judge(&job.items, &job.chunk, &job.system, &rendered);
         let passed = verdict.passed() && !summary.is_empty();
+        if !passed {
+            let some = |v: &[String]| v.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
+            eprintln!(
+                "  {}: chunk part {} (items {}..{}) failed the gate on ask {}: {}; introduced [{}]; \
+                 used later and missing [{}]; contradicted [{}]",
+                self.cfg.session_id,
+                job.part,
+                job.chunk.from,
+                job.chunk.to,
+                job.attempt,
+                verdict.fidelity.line(),
+                some(&verdict.fidelity.introduced),
+                some(&verdict.forward_misses),
+                some(&verdict.contradictions),
+            );
+        }
         if !passed && job.attempt == 1 {
             let gap = verdict
                 .ask_again()
@@ -699,7 +715,9 @@ impl Harness {
             });
             return;
         }
-        let state = if passed { "written" } else { "refused" };
+        // After the second ask a gap is kept and counted; only a wrong fact is refused.
+        let keep = passed || (!summary.is_empty() && !verdict.refuses());
+        let state = if keep { "written" } else { "refused" };
         self.meter_chunk(&job, &answer, state, Some(&verdict));
         let row = FoldChunk {
             transcript_id: job.transcript_id.clone(),
@@ -711,7 +729,7 @@ impl Harness {
             state: state.into(),
             summary_text: summary,
             render_hash: text_hash(&rendered),
-            rendered: if passed { rendered } else { String::new() },
+            rendered: if keep { rendered } else { String::new() },
             chunk_tokens: job.chunk.tokens,
             fidelity: verdict.fidelity.line(),
             door: job.door.clone(),
