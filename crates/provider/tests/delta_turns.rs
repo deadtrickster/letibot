@@ -314,6 +314,7 @@ fn provider(door: &Door, chain: &Path, rows: &Rows, heard: &Heards) -> OpenAiPro
         .with_notes(Arc::new(move |h, s| heard.lock().unwrap().push((h, s))))
         .with_delta_turns(Some(DeltaTurns {
             chain: Chain::at(chain),
+            resend_on_miss: true,
             sink: Some(Arc::new(move |t: &Turn| {
                 rows.lock().unwrap().push(t.clone())
             })),
