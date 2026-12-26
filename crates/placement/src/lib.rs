@@ -1,4 +1,4 @@
-//! Where a session starts (R743): a brief's needs, read against one snapshot of the fleet, give
+//! Where a session starts: a brief's needs, read against one snapshot of the fleet, give
 //! a door and a place by an ordered ladder of pure rules.
 
 pub mod ladder;
