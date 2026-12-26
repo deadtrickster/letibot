@@ -496,6 +496,13 @@ pub(super) const FLAGS: &[Flag] = &[
         None,
     ),
     flag(
+        &["--forget-foreign"],
+        Some("WORD"),
+        "remove the session an import of `claude-<id>`/`oc-<id>` made (with --yes)",
+        None,
+    ),
+    flag(&["--yes"], None, "confirm a verb that removes rows", None),
+    flag(
         &["--rename"],
         Some("ID"),
         "name a session, or clear it with an empty title",

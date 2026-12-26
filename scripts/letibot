@@ -12,6 +12,8 @@
 #   letibot --continue claude-ID  continue a Claude Code conversation (`cc-ID`, or a unique id
 #                               prefix) on the Claude engine; the second time reopens that session.
 #                               `oc-ID` imports an opencode one onto letibot's own model.
+#   letibot --forget claude-ID  remove the session that import made; the transcript stays and
+#                               the next --continue imports it again
 #   letibot --session ID|NAME   reopen a particular one; a NAME is a /rename title: exact
 #                               (any case), else a unique prefix, in THIS workspace first
 #                               and then in every folder (asked before moving there)
@@ -751,6 +753,19 @@ letibot session rename ID [TITLE]
     letibot session rename s-1789919514688401228 'gate red'
 EOF
       ;;
+    --forget)
+      cat <<'EOF'
+letibot --forget claude-ID|cc-ID|oc-ID [--yes]
+  Remove the letibot session an import of that conversation made: its rows, transcripts and
+  fold records. The Claude Code or opencode transcript is not touched, so the next
+  `letibot --continue claude-ID` imports it fresh. A unique id prefix works. Refused while a
+  daemon holds the session open (`letibot --stop` there first). Asks before removing;
+  `--yes` skips the question.
+
+  example:
+    letibot --forget claude-e90320f4
+EOF
+      ;;
     --delete)
       cat <<'EOF'
 letibot session delete ID
@@ -994,6 +1009,7 @@ flags_table() {
 --sessions --list      |more  |       |old spelling of `session list`
 --tsv                  |more  |       |a listing in its plain form, one line each with no grouping
 --list-claude --claude-sessions |more |  |what Claude Code has on this box, and the id `--session cc-<id>` takes
+--forget               |more  |WORD   |remove the session an import of `claude-<id>`/`oc-<id>` made; the next `--continue` imports it again
 --providers            |more  |       |every provider: built-ins, `[provider.NAME]` entries, env base URLs
 --handover             |more  |SESSION DIR |write a session out as a `claude --resume` transcript, plus Markdown
 --note                 |more  |TRANSCRIPT TEXT |append one line to a Claude Code transcript, after a backup
@@ -1012,6 +1028,7 @@ flags_table() {
 --copy-keys            |more  |       |with `--migrate`: send providers.toml too (mode 600, never printed)
 --force                |more  |       |with `--stop`/`--room --stop`: SIGKILL one still there after 5s
 --all                  |more  |       |with `--stop`: every folder's daemon, not this one
+--yes                  |more  |       |with `--forget`: remove without asking
 --room                 |more  |       |the BOX'S ROOM coordinator, one per box (`--room --stop` stops it)
 --list-all             |more  |       |`--ls` under its long name
 --where                |more  |[FOLDER] |the socket this folder's daemon listens on, and whether it is up
@@ -2912,6 +2929,22 @@ case "${1:-}" in
   --list-claude | --claude-sessions)
     shift
     exec "${NOGPU[@]}" "$BIN/harnessd" --list-claude "$@"
+    ;;
+  # Drop the session an import made, so the next `--continue` imports the conversation again.
+  # The source transcript is never touched; a session a daemon holds open is refused.
+  --forget)
+    [ $# -ge 2 ] || need "claude-ID|oc-ID" --forget
+    forget_word="$2"
+    if [ "${3:-}" != --yes ]; then
+      [ -t 0 ] || die "--forget removes letibot's copy of $forget_word; with no terminal to ask on, pass --yes"
+      printf 'letibot: remove the letibot session holding %s and all its rows? The transcript stays. [y/N] ' "$forget_word" >&2
+      read -r forget_ans || forget_ans=""
+      case "$forget_ans" in
+        y | Y | yes) ;;
+        *) die "nothing was removed" ;;
+      esac
+    fi
+    exec "${NOGPU[@]}" "$BIN/harnessd" --store "$STORE" --forget-foreign "$forget_word" --yes
     ;;
   # Every door this box knows, and a bad `[provider.NAME]` entry with its reason.
   --providers)

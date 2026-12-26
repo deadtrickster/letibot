@@ -200,6 +200,62 @@ pub(crate) fn opencode_target(stored: &[StoredSession], typed: &str) -> Result<T
     })
 }
 
+/// The imported session `word` names, for `--forget`: a `claude-<id>` or `cc-<id>` session for a
+/// Claude Code word, an `oc-<id>` one for opencode, by the whole id or a unique prefix. A session
+/// only switched onto the conversation is letibot's own and is never a candidate.
+pub(crate) fn forget_target(stored: &[StoredSession], word: &str) -> Result<String, String> {
+    let (marks, typed): (&[&str], &str) = match parse(word) {
+        Some(Word::Claude(t)) => (&["claude-", "cc-"], t),
+        Some(Word::Opencode(t)) => (&["oc-"], t),
+        None => {
+            return Err(format!(
+                "`{word}` names no imported conversation: `claude-<id>`, `cc-<id>`, \
+                 `opencode-<id>` or `oc-<id>`"
+            ));
+        }
+    };
+    let want = typed.trim().to_ascii_lowercase();
+    let of = |s: &StoredSession| {
+        marks
+            .iter()
+            .find_map(|m| s.id.strip_prefix(m))
+            .map(str::to_ascii_lowercase)
+    };
+    let exact: Vec<&StoredSession> = stored
+        .iter()
+        .filter(|s| of(s).is_some_and(|id| id == want))
+        .collect();
+    let hits: Vec<&StoredSession> = if exact.is_empty() && !want.is_empty() {
+        stored
+            .iter()
+            .filter(|s| of(s).is_some_and(|id| id.starts_with(&want)))
+            .collect()
+    } else {
+        exact
+    };
+    match hits.as_slice() {
+        [one] => Ok(one.id.clone()),
+        [] => Err(format!(
+            "no imported session holds `{word}`: nothing to forget. `letibot --continue {word}` \
+             imports it."
+        )),
+        many => Err(format!(
+            "`{word}` names {} imported sessions; type more of the id:\n{}",
+            many.len(),
+            many.iter()
+                .map(|s| format!("  {}", s.id))
+                .collect::<Vec<_>>()
+                .join("\n")
+        )),
+    }
+}
+
+/// Whether a Claude Code transcript was written after its session last was: what was said there
+/// since is not in letibot's copy. A minute of slack covers the session's own last write.
+pub(crate) fn grown_since(meta: &SessionMeta, session: &StoredSession) -> bool {
+    meta.mtime_ms as i64 > session.last_activity_ms.max(session.created_ms) + 60_000
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -311,6 +367,53 @@ mod tests {
         assert!(e.contains("--list-claude"), "{e}");
         let e = target(&[], "../etc").unwrap_err();
         assert!(e.contains("no Claude Code conversation"), "{e}");
+    }
+
+    #[test]
+    fn forget_names_only_an_imported_session() {
+        let ours = stored(&[
+            (format!("claude-{ID}").as_str(), None),
+            (format!("cc-{TWIN}").as_str(), None),
+            ("s-1", Some(format!("claude/opus#{ID}").as_str())),
+            ("oc-ses_1", None),
+        ]);
+        assert_eq!(
+            forget_target(&ours, &format!("cc-{ID}")).unwrap(),
+            format!("claude-{ID}")
+        );
+        assert_eq!(
+            forget_target(&ours, "claude-E9032").unwrap(),
+            format!("claude-{ID}")
+        );
+        assert_eq!(
+            forget_target(&ours, "cc-e9aa").unwrap(),
+            format!("cc-{TWIN}")
+        );
+        assert!(
+            forget_target(&ours, "claude-e9")
+                .unwrap_err()
+                .contains("names 2")
+        );
+        assert_eq!(forget_target(&ours, "oc-ses_1").unwrap(), "oc-ses_1");
+        let none = forget_target(
+            &stored(&[("s-1", Some(format!("claude#{ID}").as_str()))]),
+            ID,
+        );
+        assert!(
+            none.is_err(),
+            "a bare word or a switched session is not an import"
+        );
+    }
+
+    #[test]
+    fn a_transcript_written_after_the_session_last_was_has_grown() {
+        let ours = stored(&[(format!("claude-{ID}").as_str(), None)]);
+        let s = &ours[0];
+        let mut m = meta(ID, "/w");
+        m.mtime_ms = s.last_activity_ms.max(s.created_ms) as u64 + 30_000;
+        assert!(!grown_since(&m, s), "the session's own last write");
+        m.mtime_ms += 3_600_000;
+        assert!(grown_since(&m, s), "an hour of Claude Code after it");
     }
 
     #[test]
