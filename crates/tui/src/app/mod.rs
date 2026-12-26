@@ -775,6 +775,10 @@ pub struct App {
     /// opened. See `Counters::exceeds`.
     pub(crate) refused: u64,
     pub(crate) failed: u64,
+    /// The faults behind those two numbers that still describe NOW: one row per standing condition,
+    /// with the daemon's own sentence. A condition that ends takes its row with it, so the edge is a
+    /// live alarm rather than a scar. See `App::note_fault` and `App::end_fault`.
+    pub(crate) faults: Vec<Fault>,
     /// The counter values this reader has already been shown: the `⚠` on the composer's edge is
     /// drawn while a counter exceeds its value here, so reading the screen clears it. Not persisted,
     /// because the counters die with this process and an ack on disk would outlive them.
@@ -1876,6 +1880,7 @@ impl App {
             slow_first_byte: 0,
             refused: 0,
             failed: 0,
+            faults: Vec::new(),
             acked: Counters::default(),
             scroll: 0,
             editor: Editor::new(),

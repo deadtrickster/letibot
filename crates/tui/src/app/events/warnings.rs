@@ -418,7 +418,7 @@ impl App {
                         _ => self.say(&detail),
                     },
                     letibot_sessionlog::warning::Go::Model => {}
-                    letibot_sessionlog::warning::Go::Notes => self.count_fault(&code),
+                    letibot_sessionlog::warning::Go::Notes => self.note_fault(&code, &detail),
                 }
                 // The weather counter (`warning::ALARM_ONLY`) is a second count over the same
                 // rule: one code, one counter, and a code that names the edge and has none says so.
@@ -494,24 +494,13 @@ impl App {
         // conversation and counted on the edge, as every `Go::Notes` failure is.
         let code = "provider_quota";
         let detail = letibot_sessionlog::warning::quota_sentence(&model, &detail, reset_ms, count);
-        self.count_fault(code);
+        self.note_fault(code, &detail);
         self.note_beside(Note::Warned(Warned {
             code: code.into(),
             detail,
             ts,
         }));
         Disposition::Filtered
-    }
-
-    /// A fault is never only a list nobody opened: the edge counts it, and `/status` holds the
-    /// number. A routine note asks the reader nothing and is listed alone.
-    fn count_fault(&mut self, code: &str) {
-        let class = letibot_sessionlog::warning::class(code);
-        if class.is_refused() {
-            self.refused += 1;
-        } else if class.is_failure() {
-            self.failed += 1;
-        }
     }
 
     /// The model not answering, as one live line rewritten on each attempt. A count that goes down

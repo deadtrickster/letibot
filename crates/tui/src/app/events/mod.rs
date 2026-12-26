@@ -490,6 +490,9 @@ impl App {
         };
         let mut before: Vec<(Placed, Note)> = Vec::new();
         self.trouble_from_snapshot(&s.warnings);
+        // The daemon's own list of what still stands: a durable fault this snapshot no longer
+        // carries has ended, and the edge stops pointing at it.
+        self.end_faults_not_in(&s.warnings);
         for w in s.warnings {
             // Same rule as the live arm: `turn_failed` is the log's record of what the turn's own terminal state
             // already says on the screen, so filtering it here is what stops a snapshot putting it back.
