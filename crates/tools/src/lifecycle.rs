@@ -288,10 +288,8 @@ pub fn own_view(places: &Places, owner: &str, spill: &Path, tmp: &Path) -> OwnVi
 /// A session's two temporary directories, both under its owner root ON DISK: `spill`, where tools
 /// leave artifacts too big for the transcript, and `tmp`, the `/tmp` a confined command is given.
 ///
-/// Never the runtime directory. `$XDG_RUNTIME_DIR` is RAM, and on 2026-11-13 a Go fuzz job's 54 323
-/// worker temp dirs under `<runtime>/scratch-<pid>/tmp/<session>` filled this box's 19 GiB tmpfs and
-/// broke every other session's gate. The runtime dir keeps sockets and records; a session's temp
-/// files are a cache of its owner's, on the disk the owner root was put on.
+/// Never the runtime directory: `$XDG_RUNTIME_DIR` is RAM, and one job's temp dirs can fill the
+/// tmpfs and break every other session's gate. The runtime dir keeps sockets and records.
 pub fn session_dirs(places: &Places, owner: &str) -> std::io::Result<(PathBuf, PathBuf)> {
     use std::os::unix::fs::DirBuilderExt;
     let spill = places.owner_root(owner).join(SPILL_REL);
@@ -310,12 +308,9 @@ pub fn session_dirs(places: &Places, owner: &str) -> std::io::Result<(PathBuf, P
 
 /// The canonical spelling of a directory that was just made.
 ///
-/// [`box_id`] reads `/etc/hostname`, which on a renamed box is the OLD name: lab2x1 keeps
-/// `lab2x1.h.khaprov.com` as a link to `lab2x1.home.khaprov.com`, so every owner root under it was
-/// spelled through the link. Handed to a session, that is the scratch the prompt names, the `TMPDIR`
-/// its commands see and the root the gate compares - three spellings of one directory, and the one
-/// a card prints is the one an operator cannot `cd` to after the link is retired. Where the link
-/// cannot be resolved the path made stands, which is what every caller has today.
+/// [`box_id`] reads `/etc/hostname`, which on a renamed box may be an old name kept as a link, so
+/// the scratch, the `TMPDIR` and the gate's root would be three spellings of one directory. Where
+/// the link cannot be resolved the path made stands.
 fn made(d: &Path) -> PathBuf {
     std::fs::canonicalize(d).unwrap_or_else(|_| d.to_path_buf())
 }
@@ -654,12 +649,10 @@ pub(crate) fn discover_all_cached(store: &Store, owner: &OwnerRow, places: &Plac
 
 /// [`discover`], plus what a row already in the store still names.
 ///
-/// Two witnesses matter here. The scope walk starts from the DAEMON's `/proc` entry, so a daemon
-/// that died takes the evidence with it while the cgroup it delegated can still hold every process
-/// the owner started - the case R201 was filed on. And a WORK holding may sit outside the owner root
-/// altogether: an adopted worktree (`letibot gc --adopt`), which the root walk cannot see, is found
-/// by its row - checked against the disk and the repository before it is believed, and re-proved by
-/// the settle step itself.
+/// The scope walk starts from the DAEMON's `/proc` entry, so a dead daemon takes the evidence
+/// with it while its delegated cgroup may still hold the owner's processes; the row still names
+/// them. A WORK holding may sit outside the owner root (an adopted worktree), found by its row and
+/// checked against the disk and the repository before it is believed.
 ///
 /// A `stuck` holding is carried, so the plan keeps saying it and nothing re-tries it in the dark.
 pub fn discover_all(store: &Store, owner: &OwnerRow, places: &Places) -> Vec<Found> {

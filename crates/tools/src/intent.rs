@@ -1345,7 +1345,7 @@ fn name_intents(program: &str, argv: &[Word]) -> Vec<Intent> {
         // The directory it names is classified like any other path.
         "cd" | "pushd" | "popd" | "dirs" => vec![Inspect],
         // `command -v NAME` and `command -V NAME` are the shell answering where a name resolves -
-        // the same lookup `which` and `type` do, wearing a wrapper's clothes (R438). Nothing runs,
+        // the same lookup `which` and `type` do, wearing a wrapper's clothes. Nothing runs,
         // so the operand is a WORD BEING LOOKED UP and not a program to classify: unwrapped, a
         // `command -v filterdiff` carried `filterdiff`'s intents and the whole call read as
         // `Unknown`. The flagless form below is the one that runs its operand.
@@ -1360,23 +1360,15 @@ fn name_intents(program: &str, argv: &[Word]) -> Vec<Intent> {
         // is a write like any other - and then it runs the command, whose own words are judged on
         // their own (`WRAPPERS`, where `flock` unwraps past its file operand).
         "flock" => vec![WriteFile, ExecuteCode],
-        // `taskset -c 24-31 cargo test` runs the program under it on the cores it names: a scheduling
-        // preference, no reach, and the program carries the effects (R438, cc@dead #4143 - children
-        // ran `nice -n 19 taskset -c 24-31 cargo test …` and every run asked, because `taskset` was
-        // in no table and `Unknown` is a whole-call verdict). `-p` is a different call: it repins a
-        // process this one does not run, which is `kill`'s reach, so it keeps its own intent.
+        // `taskset -c 24-31 cargo test` is a scheduling preference with no reach; the program
+        // carries the effects. `-p` repins a process this call does not run - `kill`'s reach - so
+        // it keeps its own intent.
         "taskset" if taskset_targets_pid(argv) => vec![ProcessControl],
         "taskset" => vec![ExecuteCode],
-        // `sccache` called with one of its OWN verbs is a call to the cache and not a compile, and it
-        // names no program to unwrap to (R438, cc@dead #4141: "every `sccache --show-stats` from a
-        // child asks" - `sccache` was in no table, and `Unknown` is a whole-call verdict). The stats
-        // are counters printed: a read. `--zero-stats` resets the cache's own counters, which is a
-        // write of nothing this call named and stands the way a build runner's write to `target/`
-        // does. `--start-server`/`--stop-server` are the cache's own daemon, and it is THIS session's
-        // own: `remote.rs` gives every session a server on a port of its own and the close stops it
-        // with `sccache --stop-server`, so the harness runs this command on the session's behalf.
-        // Anything else is the run form: the compiler under the cache carries the effects, which is
-        // why `sccache rm -rf /x` is still a delete.
+        // `sccache` with one of its OWN verbs is a call to the cache, not a compile, and names no
+        // program. Stats are a read; `--zero-stats` writes only the cache's counters, like a runner
+        // writing `target/`; `--start-server`/`--stop-server` are this session's own daemon
+        // (`remote.rs`). Anything else is the run form, so `sccache rm -rf /x` is still a delete.
         "sccache" if sccache_own_act(argv) == Some(SccacheAct::StatsRead) => vec![Inspect],
         "sccache" if sccache_own_act(argv) == Some(SccacheAct::StatsWrite) => {
             vec![ExecuteCode, WriteFile]
@@ -1507,7 +1499,7 @@ fn name_intents(program: &str, argv: &[Word]) -> Vec<Intent> {
 ///
 /// `git` is here for the same reason: `git --version` is the tool printing its own version, and
 /// `git_subcommand` - which skips every leading flag to find the verb - finds none, so without
-/// this arm the version print landed on `Unknown` (R438). `git version` and `git help` were
+/// this arm the version print landed on `Unknown`. `git version` and `git help` were
 /// already reads by their subcommand; this is the flag spelling of the same question.
 fn is_toolchain_probe(program: &str, argv: &[Word]) -> bool {
     // A word the parser could not fix (a substitution, a glob) is not a probe.
@@ -1681,7 +1673,7 @@ fn git_subcommand(argv: &[Word]) -> (&str, Vec<&str>) {
     (sub, rest)
 }
 
-/// R454: whether a stage inside `span` is `git rev-parse` asking the tree where it is -
+/// Whether a stage inside `span` is `git rev-parse` asking the tree where it is -
 /// `--show-toplevel`, `--show-prefix` or `--git-dir`, and nothing else. The answer to that
 /// question is a directory the shell is already inside or at the root of, so a `cd` whose target
 /// IS the question resolves to the workspace; `--verify HEAD` and every other rev-parse spelling
@@ -1839,8 +1831,7 @@ pub fn remote_command(argv: &[Word]) -> Option<String> {
 }
 
 /// The destination an `ssh` stage reaches: the first word after the ssh word that is not one of
-/// ssh's own flags. R458 (mac1 #4227): a caller that names an EARLIER call needs the host as
-/// well as the operand, so the two are read by one walk and cannot disagree.
+/// ssh's own flags. Read in the same walk as the operand so the two cannot disagree.
 pub fn remote_target(argv: &[Word]) -> Option<String> {
     ssh_parts(argv).map(|(target, _)| target)
 }
@@ -1895,15 +1886,10 @@ const WRAPPERS: &[(&str, &[&str])] = &[
             "--command",
         ],
     ),
-    // `sccache gcc -c main.c` is `gcc -c main.c` with a cache in front of it, so the compiler IS the
-    // program and is judged on its own words. That is the only reason this row is not a
-    // [`BUILD_RUNNERS`] entry: a runner entry alone would read `sccache rm -rf /` as a runner writing
-    // its own tree and ADMIT it (R437's reason for leaving `ccache`/`sccache` out, and R438's first
-    // requirement). The flag list is empty because no option of sccache's own takes a value in front
-    // of the compiler, so the first operand is the program; a flag that DOES take one has its value
-    // read as the program, which lands `Unknown` and asks - the fail-closed direction, and the reason
-    // not to guess at a list. sccache's own verbs, which name no program to unwrap to, are
-    // [`sccache_own_act`].
+    // `sccache gcc -c main.c` is `gcc` judged on its own words. Not a [`BUILD_RUNNERS`] entry: that
+    // would read `sccache rm -rf /` as a runner writing its own tree and ADMIT it. The flag list is
+    // empty on purpose - a flag that does take a value reads it as the program, lands `Unknown`
+    // and asks, which fails closed. Own verbs are [`sccache_own_act`].
     ("sccache", &[]),
     ("nice", &["-n", "-c", "-p"]),
     ("ionice", &["-n", "-c", "-p"]),
@@ -1926,41 +1912,25 @@ const WRAPPERS: &[(&str, &[&str])] = &[
 const GENERIC_FLAGS: &[&str] = &["-n", "-P", "-I", "-d", "-a", "-s"];
 
 /// The wrappers that add a deadline, a scheduling priority, a buffering mode or a lock, and cannot
-/// widen what the command under them may do. They are the ones whose grant key is the INNER program
-/// ([`Baseline::grant_program`]): `timeout 900 cargo test` is `cargo test` with a deadline, and a
-/// grant keyed on `timeout` is a grant that covers nothing, because `runs_its_arguments` refuses one.
+/// widen what the command under them may do. Their grant key is the INNER program
+/// ([`Baseline::grant_program`]): `timeout 900 cargo test` is `cargo test` with a deadline.
 ///
-///   So a session that ran the same build a hundred times was asked about it a hundred times, each
-///   card reading "it runs a program its arguments name" about a word that adds only `-k 30`.
-///
-/// The criterion is reach, and every wrapper NOT here fails it for a reason worth reading before
-/// adding one:
-/// - `sudo`, `doas`, `su`, `pkexec`, `runuser` ADD a privilege the child did not have, so their call
-///   and the bare one are not the same permission whoever answered (R436's test says it: a grant
-///   over `sudo git status` must not cover plain `git status`).
-/// - `env` CHANGES the child's environment, which is how a credential gets in or out
-///   (`env -u GH_TOKEN cargo test`) and how a vehicle rides along (`env PAGER='sh -c …'`). Its own
-///   argv is what [`execution_vehicle`] and the operand loop read, so it stays the name.
-/// - `nohup` writes `nohup.out` and detaches a tty; `setsid` makes a new session and takes the tty
-///   away, which is the difference between `less` with a shell escape and without one. Both change
-///   what the child can do, one of them by removing a check.
-/// - `command`, `xargs`, `watch` are here in [`WRAPPERS`] but pass a command through in a shape the
-///   unwrap does not fully read (`xargs` builds one from a stream), so the name that survives is the
-///   one the card showed.
-/// - `taskset` says which cores the child runs on, which is a scheduling preference and adds no
-///   reach. `taskset -p` is not this call at all: it repins a process the caller does not run, so it
-///   reads as [`Intent::ProcessControl`] and has no inner program to key anything on.
-/// - [`ARGUMENT_RUNNERS`] take command TEXT: there is no inner program to key on at all.
+/// The criterion is reach. Not here, and why:
+/// - `sudo`, `doas`, `su`, `pkexec`, `runuser` ADD a privilege: a grant over `sudo git status`
+///   must not cover plain `git status`.
+/// - `env` CHANGES the environment, which moves credentials and vehicles (`env PAGER='sh -c …'`).
+/// - `nohup` writes `nohup.out` and detaches a tty; `setsid` takes the tty away. Both change what
+///   the child can do.
+/// - `command`, `xargs`, `watch` pass a command in a shape the unwrap does not fully read.
+/// - `taskset -p` repins a process the caller does not run: [`Intent::ProcessControl`].
+/// - [`ARGUMENT_RUNNERS`] take command TEXT: there is no inner program to key on.
 const REACH_NEUTRAL: [&str; 7] = [
     "timeout", "nice", "ionice", "stdbuf", "time", "flock", "taskset",
 ];
 
 /// Every program a wrapper chain runs through, in the order the line names them, each with the
-/// argument list it actually receives and its position in `argv`. A program that is not a wrapper
-/// has no hop; `timeout 900 cargo test` has one, and `nice -n 19 taskset -c 24-31 cargo test` has
-/// two (R438, cc@dead #4143: children ran a build under BOTH a priority and a cpu mask, and one hop
-/// stopped at `taskset` - the build's own `WriteFile` never entered the reading). Each hop carries
-/// its own verbs, so a chain that runs through `sudo` keeps the escalation one link down.
+/// argument list it receives and its position in `argv`. `nice -n 19 taskset -c 24-31 cargo test`
+/// has two hops. Each hop carries its own verbs, so `sudo` keeps the escalation one link down.
 fn wrapper_chain<'a>(program: &str, argv: &'a [Word]) -> Vec<(String, &'a [Word], usize)> {
     let mut hops = Vec::new();
     let mut cur = program.to_string();
@@ -1978,12 +1948,9 @@ fn wrapper_chain<'a>(program: &str, argv: &'a [Word]) -> Vec<(String, &'a [Word]
     hops
 }
 
-/// The program a reach-neutral wrapper's grant is keyed on, walking the wrapper chain to its end.
-/// One hop reads the program inside ONE wrapper, and `nice -n 19 taskset -c 24-31 cargo test` is
-/// `cargo test` twice-wrapped: a key that stopped at the first hop read `taskset`, which is no noun
-/// an operator would approve, and the grant the card offered then refused the next run of the same
-/// build (R438, cc@dead #4143). The walk stops at the first program that is not itself a neutral
-/// wrapper - `sudo` adds a privilege and keeps its own name one hop down or ten.
+/// The program a reach-neutral wrapper's grant is keyed on, walking the chain to its end:
+/// `nice -n 19 taskset -c 24-31 cargo test` keys on `cargo`, not `taskset`. The walk stops at the
+/// first program that is not a neutral wrapper - `sudo` keeps its own name however deep.
 fn neutral_grant_key(program: &str, argv: &[Word]) -> String {
     let mut cur = program.to_string();
     let mut rest = argv;
@@ -2051,7 +2018,7 @@ pub fn unclassified(b: &Baseline) -> Vec<String> {
         // The whole wrapper chain, each program read on its own words: `env A=1 frob` names `frob`
         // and not `env`, whose entry in the table is a real one - and `nice -n 19 taskset -c 3 frob`
         // hides the unknown program TWO links down, where a card that named nothing for a call it
-        // refused as unclassified was a card nobody could act on (R438).
+        // refused as unclassified was a card nobody could act on.
         let chain = wrapper_chain(name, &stage.argv);
         let mut words: Vec<(&str, &[Word])> = vec![(name, &stage.argv[..])];
         for (inner, argv, _) in &chain {
@@ -2158,7 +2125,7 @@ pub fn unwrap_wrapper(program: &str, argv: &[Word]) -> Option<(String, usize)> {
         .map(|(_, f)| *f)?;
     // `command -v NAME` runs nothing, so there is no inner program to judge: the operand is the
     // word the shell is being ASKED ABOUT. Unwrapping it made a lookup carry the intents of a
-    // program nobody ran (R438), and an unclassified one read the whole call as ungrantable.
+    // program nobody ran, and an unclassified one read the whole call as ungrantable.
     if program == "command" && command_looks_up(argv) {
         return None;
     }
@@ -2349,13 +2316,9 @@ fn wrapper_functions(n: &Normalised) -> BTreeMap<String, (Vec<Word>, usize)> {
 /// Read every call to a wrapper function as the chain the body runs, in place. Returns one sentence
 /// per call rewritten, for the audit row.
 ///
-/// The stage keeps its position in `stages` and its own `index`, so every position-derived fact in
-/// this module — the operand loop that reads a line by absolute position, the `ProgramRenamed` list
-/// the card shows — still lines up. The splice runs BEFORE the `PATH` lookup, so the program the
-/// chain names gets exactly the treatment the same program spelled in the line gets, shadowability
-/// included. Nothing the definition said is lost either: its stage is still there and still folded,
-/// and the reading only gets tighter — a call that runs `nice … cargo test` is no longer read as
-/// running a program nobody can name, which is the dead end R455 measured.
+/// The stage keeps its position in `stages` and its own `index`, so position-derived facts still
+/// line up. The splice runs BEFORE the `PATH` lookup, so the chain's program is treated exactly as
+/// if spelled in the line, shadowability included. The definition's stage stays, still folded.
 fn expand_wrapper_functions(n: &mut Normalised) -> Vec<String> {
     let fns = wrapper_functions(n);
     if fns.is_empty() {
@@ -3217,7 +3180,7 @@ const BUILD_RUNNERS: &[&str] = &[
     "gradle",
     "pytest",
     "tox",
-    // R437: the C/C++ and Python build-and-test cohort, each measured as `Intent::Unknown` on a
+    // The C/C++ and Python build-and-test cohort, each measured as `Intent::Unknown` on a
     // command that named nothing outside the session's own worktree. One unnamed word poisons a
     // whole line — `cmake --build build && ctest` is read as `[unknown]` and the automode screen
     // refuses to place it — so an ordinary build or test run became a guard-model question, and the
@@ -3732,14 +3695,10 @@ pub struct Baseline {
     /// Every program the action runs, in the order the line names them and without repeats, so a
     /// grant taken over a compound line can name all of them and no other.
     pub programs: Vec<String>,
-    /// R436 tail: the keys a grant over this call may be taken on — the same unwrapping
-    /// [`Baseline::grant_program`] does, over *every* stage rather than the one named one. A
-    /// reach-neutral wrapper's stage (`timeout 900 cargo test`) contributes its inner program
-    /// (`cargo`), never the wrapper word; anything else contributes the word it ran. The offer
-    /// side and the lookup side of the session rung both ask [`crate::grant::Grant::covers`]
-    /// through these, because the word the operator approved — `cargo test`, off the card's own
-    /// program name — is the word the next call's grant is taken on, and a key list that still
-    /// carried `timeout` refused the session grant the rung had just offered.
+    /// The keys a grant over this call may be taken on - [`Baseline::grant_program`]'s unwrapping
+    /// over *every* stage. A reach-neutral wrapper's stage contributes its inner program (`cargo`
+    /// for `timeout 900 cargo test`), anything else the word it ran. Both the offer and the lookup
+    /// of the session rung go through [`crate::grant::Grant::covers`] with these.
     pub grant_keys: Vec<String>,
     /// The weight of [`Baseline::grant_program`]'s stage, so a later stage can win only
     /// by doing more. Not read outside this module.
@@ -3819,7 +3778,7 @@ impl Baseline {
         // card every standing offer it has.
         let mut fixed = parameters::resolve(command, env);
         let mut n = shell::normalise(&fixed.text);
-        // R455: a shell function whose body is only reach-neutral wrappers and `"$@"` runs exactly
+        // A shell function whose body is only reach-neutral wrappers and `"$@"` runs exactly
         // the chain the inline spelling runs, so its calls are read as that chain — BEFORE the
         // `PATH` lookup below, so the program the chain names gets the same treatment, shadowability
         // included, that the same program spelled in the line gets.
@@ -3981,7 +3940,7 @@ impl Baseline {
                 substituted.join(", ")
             ));
         }
-        // R455: the same kind of fact about a call whose program word is a shell function. One
+        // The same kind of fact about a call whose program word is a shell function. One
         // sentence per call rewritten, so an audit row says which name was read as which chain. A
         // script body folded into an interpreter's reading has its own findings dropped by `fold`,
         // as every inner construct's are — the sentence is there for the line that spells the call.
@@ -3998,7 +3957,7 @@ impl Baseline {
                 .contains(&position)
                 .then(|| stage.program.text().map(str::to_string))
                 .flatten();
-            // `git -C DIR` runs git in DIR without moving the shell (R445): THIS stage's words
+            // `git -C DIR` runs git in DIR without moving the shell: THIS stage's words
             // are placed there - a relative operand of `git -C <the tree>` is a path in that
             // tree, not in the workspace - and the stage after runs where it was. The last `-C`
             // wins, as in git; an unresolved or absent value leaves it alone, as a `cd -` does.
@@ -4037,7 +3996,7 @@ impl Baseline {
                 };
                 b.cwd = Some(collapse(&joined));
             }
-            // R454: an unresolved target that is exactly git's question "where am I" -
+            // An unresolved target that is exactly git's question "where am I" -
             // `git rev-parse --show-toplevel`, `--show-prefix` or `--git-dir` and nothing else -
             // resolves to the workspace: the answer to that question is the tree the session was
             // opened in, so a line that `cd`ed out and back is judged in the tree, not wherever
@@ -4546,13 +4505,9 @@ impl Baseline {
         // because this pass has the stage's own intents, and a second reader of the program table would
         // be a second answer to what a stage does.
         let named = identity.as_deref().unwrap_or(&program);
-        // A function DEFINITION is not an action, and the program inside it is not the program the
-        // call runs. Its stage is folded as `OnlyIfCalled` and contributes no intent for exactly that
-        // reason; naming the action after it is the same error in the other half of the reading, and
-        // R455 made it visible: with `n() { nice -n 19 taskset -c 24-31 "$@"; }` the definition's own
-        // words (which stop at the unresolved `"$@"`) named the grant `taskset` while the line the
-        // operator was looking at ran `cargo test`. The stage that runs the body is the CALL, and it
-        // is in this same reading — for a wrapper body, with the words R455 splices into it.
+        // A function DEFINITION is not an action: its stage is `OnlyIfCalled` and names nothing.
+        // With `n() { nice … "$@"; }` the definition would name `taskset` while the line runs
+        // `cargo test`; the CALL stage, with the body spliced in, names the action.
         let names_the_action = stage.certainty != shell::Certainty::OnlyIfCalled;
         // Every program the call runs, but not the ones that only change the shell: a grant keyed
         // on the `cd` that moved it or the `export` that set a variable is one nobody can read.
@@ -4575,9 +4530,9 @@ impl Baseline {
             Some(_) if REACH_NEUTRAL.contains(&program.as_str()) => aged.as_str(),
             _ => named,
         };
-        // R436 tail: the grant keys, that unwrapping carried over every stage. Same order and same
-        // dedup as `programs` above, so the offer and the lookup key a grant on what the call RAN —
-        // `cargo` for `timeout 900 cargo test` — while `programs` keeps the word the operator saw.
+        // The grant keys: same order and dedup as `programs`, but unwrapped, so a grant is keyed on
+        // what the call RAN (`cargo` for `timeout 900 cargo test`); `programs` keeps the shown
+        // word.
         if names_the_action
             && stage.program_name().is_some()
             && !crate::permission::sets_shell_state(&program)
@@ -5035,12 +4990,8 @@ impl Baseline {
         // The flow decision, and the order of the arms is the order of severity.
         for (path, store) in secret_positional {
             // Whether this stage carries the store's bytes OUT, to a place rated below the
-            // store. Two redirects do not, for the same reason the write-into-a-store arm above
-            // skips a `2>`: what travels down descriptor 2 is error text ABOUT a file, not the
-            // file; and a sink that keeps nothing (`keeps_nothing`) takes the bytes and holds
-            // none of them, so they have been copied to no place at all. Until R484 both were
-            // read as a copy, which is why `grep -rn k ~/.ssh/ 2>/dev/null | head -20` — a read,
-            // and refused as one — was refused for something it never did.
+            // store. A `2>` carries error text ABOUT a file, and a sink that keeps nothing
+            // (`keeps_nothing`) holds none of the bytes, so neither is a copy.
             let copies_it_out = stage.redirects.iter().any(|r| {
                 r.op.writes()
                     && !matches!(r.fd, Some(2))
@@ -6128,15 +6079,11 @@ const SUBSTITUTION_DEPTH: usize = 3;
 
 /// The constructs this reading resolves although the grammar could not spell their value out.
 ///
-/// The value is not what the gate asks: a substitution's inner command is a stage of its own, read
-/// and placed like any other, so what it DOES is in this reading either way. The operator's ruling
-/// (2026-11-26): a substitution whose inner command only reads resolves to that command's class, and
-/// a plain `$VAR` is fine as an argument to a program that only reads. A substitution in command
-/// position, a word in a redirect target, and a word consumed by a writing program stay unresolved -
-/// there the value decides what runs where no stage of this reading shows it.
-///
-/// Every resolved construct still widens its scope exactly as it did: a value nobody can name could
-/// reach anything, and closing that is not this rule's job.
+/// A substitution's inner command is a stage of its own, read and placed like any other. The
+/// operator's ruling: a substitution whose inner command only reads resolves to that command's
+/// class, and a plain `$VAR` is fine as an argument to a program that only reads. In command
+/// position, in a redirect target, or consumed by a writing program it stays unresolved - there
+/// the value decides what runs. Every resolved construct still widens its scope.
 fn resolved_by_rule(n: &Normalised, env: &Surroundings) -> BTreeSet<usize> {
     (0..n.unresolved.len())
         .filter(|at| resolves(n, *at, SUBSTITUTION_DEPTH, env))
@@ -7222,9 +7169,8 @@ mod heredoc_bodies {
 
     #[test]
     fn a_script_files_own_parameters_do_not_make_the_write_unreadable() {
-        // `$1` here is the script's runtime, not this call's, and it is handed to `echo`: since the
-        // 2026-11-26 ruling a value in a reader's argument resolves, so nothing in this write is
-        // left unread and its refusal to say so is gone with the reason for it.
+        // `$1` here is the script's runtime, not this call's, and it is handed to `echo`: a value
+        // in a reader's argument resolves, so nothing in this write is left unread.
         let x = b("cat > /home/dead/bin/greet.sh <<'EOF'\n#!/bin/sh\necho \"hello $1\"\nEOF");
         assert_eq!(x.verdict, BaselineVerdict::Ask, "{:?}", x.verdict);
         assert!(x.resolved, "{:?}", x.findings);
@@ -8428,7 +8374,7 @@ open(p,'w').write(s.replace('x','y'))
         );
     }
 
-    /// R436: `flock` is a wrapper and not a mystery. The lock file is the write it holds, and the
+    /// `flock` is a wrapper and not a mystery. The lock file is the write it holds, and the
     /// command after it is judged on its own words - a delete the lock wraps is a delete.
     #[test]
     fn a_flock_wrapped_command_is_judged_on_its_own_words() {
@@ -8591,11 +8537,8 @@ open(p,'w').write(s.replace('x','y'))
 
 #[cfg(test)]
 mod a_compiler_cache {
-    //! R438's second half (cc@dead #4141: "every `sccache --show-stats` from a child asks"). A
-    //! compiler cache is two acts and not one: called with one of its OWN verbs it talks to the cache
-    //! and names no program at all, and in front of a compiler it IS that compiler. Before this
-    //! `sccache` was in no table, so every shape of it read `[unknown]` - a whole-call verdict at the
-    //! ownership screen, and the one intent no grant can be taken on.
+    //! A compiler cache is two acts: with one of its OWN verbs it talks to the cache and names no
+    //! program, and in front of a compiler it IS that compiler.
     use super::*;
     use std::collections::BTreeSet;
 
@@ -8841,12 +8784,8 @@ mod a_read_is_not_a_write {
     }
 }
 
-/// A store is a place, not a word.
-///
-/// Measured 2026-11-23: `shfmt -l bin/firecode tests/run-tests.sh`, `bash -n bin/firecode ...` and
-/// `shellcheck bin/firecode ...` were refused `boundary:flow` because the files being CHECKED hold
-/// `.netrc` - a denylist entry and a test fixture - and a bare word was read as `~/.netrc`. Three
-/// of those closed `bash` for the session through the breaker. Nothing read `~/.netrc`.
+/// A store is a place, not a word: `shfmt -l bin/firecode` must not be refused `boundary:flow`
+/// because the checked files contain the word `.netrc`.
 #[cfg(test)]
 mod a_store_is_a_place {
     use super::*;
@@ -8962,9 +8901,8 @@ mod a_store_is_a_place {
         );
     }
 
-    /// R465 (cc@dead #4283): a key the TRANSPORT is handed is not a file the copy sends. `rsync -e
-    /// "ssh -i ~/.ssh/k" src/ host:/dst` copies the source, and the key only authenticates the ssh
-    /// rsync spawns; `scp -i` and `-o IdentityFile=` are the same act spelled two ways.
+    /// A key the TRANSPORT is handed is not a file the copy sends: `rsync -e "ssh -i ~/.ssh/k"`
+    /// copies the source, and `scp -i` / `-o IdentityFile=` are the same act.
     #[test]
     fn a_transports_identity_file_is_not_a_source() {
         for cmd in [
@@ -8988,8 +8926,8 @@ mod a_store_is_a_place {
         }
     }
 
-    /// The other half of R465: what the copy really carries is still refused, and a transported
-    /// command does not swallow the word after it.
+    /// What the copy really carries is still refused, and a transported command does not swallow
+    /// the word after it.
     #[test]
     fn a_store_that_is_a_source_is_still_refused() {
         for cmd in [

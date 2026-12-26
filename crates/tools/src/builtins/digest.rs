@@ -11,7 +11,7 @@
 //!
 //! Folding, not map-reduce, oldest-first: each chunk is answered with the previous conclusions in hand.
 //!
-//! A question about a sweep that matched hundreds of rows is read one of two ways (R459). Every
+//! A question about a sweep that matched hundreds of rows is read one of two ways. Every
 //! matched row is folded; or, where the box has a second similarity tier, the question is ranked
 //! against the rows and only the most alike are read, in one pass. The fold is the fallback and the
 //! default: no tier, a ranking that does not separate from the rows under the cut, or `all: true`.
@@ -19,7 +19,7 @@
 //! It does not answer from its own knowledge: a subagent that found nothing says so, and this tool
 //! passes that through.
 //!
-//! A ctrl-o mid-fold moves the parts not yet read to a job of the session's own table (R449): the
+//! A ctrl-o mid-fold moves the parts not yet read to a job of the session's own table: the
 //! turn goes on, and the answer arrives as that job's settlement, the way a promoted command's
 //! output does.
 
@@ -270,7 +270,7 @@ impl DigestTool {
     }
 
     /// Rank the matched rows against the question with the box's second tier, so a sweep that
-    /// matched hundreds of rows is read from the ones the question is about (R459). Without one
+    /// matched hundreds of rows is read from the ones the question is about. Without one
     /// every matched row is folded, which is also what a ranking that does not separate gets.
     pub fn with_tier(mut self, tier: Option<Tier>) -> Self {
         self.tier = tier;
@@ -407,7 +407,7 @@ impl Tool for DigestTool {
         let mut rows = hits.rows.clone();
         rows.sort_by_key(|r| (std::cmp::Reverse(r.generation), r.seq));
 
-        // Ranked or whole (R459). The fold reads every matched row, a part per chunk, and a
+        // Ranked or whole. The fold reads every matched row, a part per chunk, and a
         // question about a sweep that matched hundreds is minutes of serial reads. Where the box
         // has a second tier, the question is asked of the rows and only the ones it ranks highest
         // are read; every other case keeps the fold.
@@ -500,7 +500,7 @@ impl Tool for DigestTool {
                 cut_short_at = Some(n - 1);
                 break;
             }
-            // A ctrl-o mid-fold (R449) is this call's too: the promote flag is taken here and
+            // A ctrl-o mid-fold is this call's too: the promote flag is taken here and
             // the parts not yet read move to a job of the session's table, so the turn goes on
             // and the answer arrives as that job's settlement. Only asked where a host exists,
             // since a handle with nowhere to live would settle nowhere - and the flag would
@@ -596,7 +596,7 @@ struct Carry {
 }
 
 impl DigestTool {
-    /// ctrl-o landed mid-fold (R449): the parts not yet read move to a job of this session's
+    /// ctrl-o landed mid-fold: the parts not yet read move to a job of this session's
     /// own table, the call answers `Backgrounded`, and the fold continues on the job's thread.
     /// The answer is the job's settlement, so it arrives when the work ends - the way a
     /// promoted command's output does. `Err` is the table refusing the handle, which the
@@ -675,7 +675,7 @@ impl DigestTool {
     }
 }
 
-/// One backgrounded digest, as the session's job table holds it (R449): the parts not yet read,
+/// One backgrounded digest, as the session's job table holds it: the parts not yet read,
 /// the answer so far, and the thread that keeps folding. `state` is the truth once it is not
 /// `Running`, and `output` is an append-only journal, so an offset stays meaningful.
 struct DigestJob {
@@ -1078,7 +1078,7 @@ fn final_answer(so_far: &str, total: usize, facts: &Facts) -> String {
             facts.covered, facts.rows,
         ));
     }
-    // How the rows were picked (R459): a ranked read says what it left behind, and a whole read
+    // How the rows were picked: a ranked read says what it left behind, and a whole read
     // says why it was whole.
     match &facts.reading {
         Reading::Ranked { kept, of } => out.push_str(&format!(
@@ -1212,7 +1212,7 @@ mod tests {
     }
 
     /// A runner that presses ctrl-o while part 1 is being read: the flag lands after the first
-    /// fold, so the move carries part 2 on and not part 1 - the mid-fold shape R449 is about.
+    /// fold, so the move carries part 2 on and not part 1.
     struct PromoteMidFold {
         promote: Arc<Mutex<Option<String>>>,
         folds: Mutex<usize>,
@@ -1344,7 +1344,7 @@ mod tests {
         );
     }
 
-    /// A ctrl-o mid-fold (R449): the promote flag is THIS call's too. The parts not yet read
+    /// A ctrl-o mid-fold: the promote flag is THIS call's too. The parts not yet read
     /// move to a job of the session's table, the call answers `Backgrounded` with the operator
     /// named, the flag is taken (not left for the next `bash`), the completion is wanted the
     /// moment it exists, and the remaining parts fold on the job's own thread - the answer
@@ -1812,7 +1812,7 @@ mod tests {
         assert!(said.contains("no read-only role"), "{said}");
     }
 
-    // ---- the ranked read (R459) ----
+    // ---- the ranked read ----
 
     /// The box's second tier as a fixture: one dimension per word group, so a row carrying the
     /// question's word scores 1.0 against it and a row carrying only the other group scores 0.
@@ -2006,8 +2006,8 @@ mod tests {
         assert_eq!(keep(Some(45)), 45, "inside it");
     }
 
-    /// ctrl-o mid a RANKED read (R449 on the other path): the parts not yet read move to a job of
-    /// the session's table, and the settlement is the answer the ranked read would have given.
+    /// ctrl-o mid a RANKED read: the parts not yet read move to a job of the session's table, and
+    /// the settlement is the answer the ranked read would have given.
     #[test]
     fn a_promote_mid_ranked_read_moves_the_remaining_parts_to_a_job() {
         use crate::exec::{JobId, JobState, ProcessHost as _};

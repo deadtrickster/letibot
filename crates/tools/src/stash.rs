@@ -1,19 +1,13 @@
-//! The shared `git stash` list, and whose entry a command would take (R475).
+//! The shared `git stash` list, and whose entry a command would take.
 //!
-//! Every worktree of one repository shares ONE `refs/stash`. On 2026-12-09 one package session's
-//! `git stash pop` took and dropped an entry another session had pushed in its own worktree, and
-//! the work survived only because a patch copy existed. Git records no owner on a stash entry, so
-//! letibot puts one there: a session working in a package worktree stamps its push with its own id
-//! (`git stash push -m "<session>: what"`), and an op that would take an entry stamped as
-//! somebody else's is refused before it runs. `list` and `show` stay free — reading what is there
-//! destroys nothing, and a session that cannot see the list cannot find its own entry.
+//! Every worktree of one repository shares ONE `refs/stash`, and git records no owner on an
+//! entry, so letibot puts one there: a session in a package worktree stamps its push with its id
+//! (`git stash push -m "<session>: what"`), and an op that would take an entry stamped as somebody
+//! else's is refused before it runs. `list` and `show` stay free.
 //!
-//! The list is read from the reflog FILE, not from a `git` subprocess. Git keeps
-//! `<common dir>/logs/refs/stash` to exactly the live entries — `drop`, `pop` and `apply` DELETE a
-//! line rather than writing a new one (measured with git 2.53.0: three pushes, a drop of the
-//! middle, and the file holds the two survivors in push order) — so the LAST line is `stash@{0}`.
-//! A gate that runs a program in order to decide about a program is a gate that can be made to
-//! run anything.
+//! The list is read from the reflog FILE, not a `git` subprocess: `drop`, `pop` and `apply` delete
+//! a line, so `<common dir>/logs/refs/stash` holds exactly the live entries and the LAST line is
+//! `stash@{0}`. A gate that runs a program to decide about a program can be made to run anything.
 
 use std::path::{Path, PathBuf};
 

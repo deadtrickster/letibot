@@ -1,21 +1,11 @@
 //! A job that outgrows its memory cap on a host with NO kernel memory controller is ended by the
 //! watcher, and its end says the number it reached and the cap it was held to.
 //!
-//! R448: on mac1-4 a `bash` job (`while :; do a.append('x'*10_000_000); done`, no `memory`
-//! argument) ran 1h44m and grew until macOS killed the session. The tool's memory caps never
-//! applied once, because every one of them is `memory.max` in a cgroup and macOS has no cgroups:
-//! `cap_memory` returned `Err`, the job ran `NotAsked`, and nothing read its memory.
-//!
-//! The tree under test is [`ProcessGroups`] — the tree macOS runs on, built here with
-//! `probe_under` so the same code path runs on a Linux box that has a cgroup of its own. The two
-//! tests are the two halves of the report: the job that passes its cap is ended *and says so*, and
-//! the job that stays under it is left alone while its memory is still read.
-//!
-//! Both are red without the watcher, and the two were measured separately with the source
-//! switched back: with the poller off, the first job runs to completion holding 200 MB past a
-//! 64 MiB cap (`Exited { code: 0 }` — nothing enforces a number no kernel is holding) and the
-//! second is never measured while it lives, because the only reader this tree had runs at the
-//! settle and reads `memory.current` — a file only a cgroup has.
+//! The tree under test is [`ProcessGroups`] - the tree macOS runs on, built with `probe_under` so
+//! the same code runs on Linux. Two halves: the job that passes its cap is ended *and says so*,
+//! and the job that stays under it is left alone while its memory is still read. Without the
+//! poller nothing enforces a number no kernel holds, and the settle-time reader reads
+//! `memory.current`, which only a cgroup has.
 
 #![cfg(unix)]
 
@@ -155,10 +145,8 @@ fn a_job_under_its_cap_is_left_alone_and_still_measured() {
 
     let id = eat(&host, 512 * MIB);
 
-    // Read it WHILE it runs: on this tree the poller is the only thing that can. The reader that
-    // existed before the fix runs at the settle and reads `memory.current` — a file only a cgroup
-    // has — so a job on a process-group tree was never measured while it lived, which is half of
-    // why the R448 job grew unnoticed for 1h44m.
+    // Read it WHILE it runs: on this tree the poller is the only thing that can. The settle-time
+    // reader reads `memory.current`, which only a cgroup has.
     let seen = until(Duration::from_secs(30), || {
         host.job(&id)
             .and_then(|v| v.memory)

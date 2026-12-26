@@ -67,25 +67,13 @@ fn programs(key: &str) -> impl Iterator<Item = &str> {
 }
 
 /// The programs that only read or rewrite a stream, so a grant for the program that DID the work
-/// covers them: `git log | head` is `git`'s permission, and asking again for `git status && git
-/// diff` because the helper changed is the same permission asked four times.
+/// covers them: `git log | head` is `git`'s permission. Never enough on their own, and the class
+/// still has to match, so a helper turned vehicle (`less` with a shell escape) falls out.
 ///
-/// They are never enough on their own - a call whose every program is here names nothing granted -
-/// and the class still has to match, so a program that became a vehicle (`less` with a shell escape
-/// on a tty) lands in a different class and falls out with the program that carried it.
-///
-/// `pwd` and the shell's own no-ops joined for the same reason `cd` and `export` are excused in
-/// [`crate::permission::sets_shell_state`]: they are the residue a script wrapper leaves on a line
-/// (`cd "$(dirname "$0")" && pwd && ./gate.sh`), and a call made of nothing but these still names
-/// nothing granted.
-///
-/// `echo` and `printf` joined for R438's status line (`… | tail -4; echo "exit=$?"`), which is how a
-/// verdict is run through a pipe at all: a pipeline's exit is its LAST stage, so the child that pipes
-/// its gate to `tail` says the status itself. Their operands are declared words and never places
-/// (`intent::NON_PATH_OPERANDS`), and the shell's own numbers are written out as `0` before the
-/// reading (`intent::parameters`), so the status line is literal text. What the NAME cannot say is
-/// whether this echo writes a file, and a `> path` is a write that the CLASS carries (the classifier
-/// puts `echo x > ~/.bashrc` in the home region with `write_file`) - which is why
+/// `pwd` and the shell's no-ops are a script wrapper's residue, excused as `cd` and `export` are in
+/// [`crate::permission::sets_shell_state`]. `echo` and `printf` carry a status line through a pipe
+/// (`… | tail -4; echo "exit=$?"`): their operands are never places and `$?` reads as `0`, so the
+/// text is literal. A `> path` write is carried by the CLASS, which is why
 /// [`crate::project_code::pinned_script`] tests the shape and not just the name.
 pub const READ_ONLY_HELPER: [&str; 15] = [
     "head", "tail", "grep", "wc", "sort", "cat", "cut", "uniq", "tr", "less", "pwd", "true",
@@ -94,16 +82,10 @@ pub const READ_ONLY_HELPER: [&str; 15] = [
 
 /// Whether a stage that is NOT the one doing the work is a bystander: it rewrites a stream
 /// ([`READ_ONLY_HELPER`]), prints the machine's own state ([`crate::intent::BOX_FACTS`]), or only
-/// moves the shell ([`crate::permission::sets_shell_state`]). Two places ask this question -
-/// [`Grant::covers`] filters these names out of what a grant must name, and
-/// [`crate::project_code::pinned_script`] allows them beside the script whose bytes it pins - and it
-/// is one question, so it has one answer: `nproc; sh scripts/clippy-gate.sh … | tail -4` is one
-/// script run with three things alongside it, and each family was already excused by one reader or
-/// the other - neither reader excused all three (R438, cc@letibot-d5d).
+/// moves the shell ([`crate::permission::sets_shell_state`]). [`Grant::covers`] and
+/// [`crate::project_code::pinned_script`] both ask this, so it has one answer.
 ///
-/// `date` and `hostname` are NOT here, for the reason [`crate::intent::BOX_FACTS`] gives for itself:
-/// `date -s` sets the clock and `hostname NAME` sets the host's name, and to be on this list is to
-/// be covered by a grant taken over the work beside them.
+/// `date` and `hostname` are NOT here: `date -s` and `hostname NAME` change the machine.
 pub fn only_reads_or_moves(name: &str) -> bool {
     READ_ONLY_HELPER.contains(&name)
         || crate::intent::is_box_fact(name)
@@ -655,9 +637,8 @@ mod tests {
         }
     }
 
-    /// The operator's card, 2026-11-29: `ls …; which firecode; firecode --help | head` offered
-    /// "Allow `ls, which, firecode, head` (this class)", and the grant it wrote (carrying
-    /// `unknown`) admitted the next unclassifiable `firecode …`. This is the CHECK and not the
+    /// `ls …; which firecode; firecode --help | head` must not leave a class grant carrying
+    /// `unknown` that admits the next unclassifiable `firecode …`. This is the CHECK and not the
     /// write, so a grant already kept in the store stops covering too.
     #[test]
     fn a_grant_never_covers_a_reading_that_holds_unknown() {
@@ -771,8 +752,7 @@ mod tests {
         }
     }
 
-    /// The operator's ruling on R436 item 2, the case the whole thing is for: `bash deploy.sh`,
-    /// answered once, and then `bash deploy.sh` again with the file untouched.
+    /// `bash deploy.sh` answered once, then `bash deploy.sh` again with the file untouched.
     #[test]
     fn a_script_grant_covers_the_same_script_at_the_same_bytes() {
         let g = deploy_grant();

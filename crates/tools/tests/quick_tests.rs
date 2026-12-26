@@ -1,11 +1,10 @@
 //! `scripts/quick-tests.sh` maps the paths a gate run changed to the crates they are in, and runs
-//! nextest over those crates and what depends on them. The mapping is the whole of the step's
-//! judgement, so it is held here: a path in a crate selects that crate, a change that can reach
-//! everything selects everything, and prose selects nothing.
+//! nextest over those crates and what depends on them. The mapping is the step's whole judgement:
+//! a path in a crate selects that crate, a change that can reach everything selects everything,
+//! and prose selects nothing.
 //!
-//! The command LINE is held here too, because what a step builds decides which tests can run at
-//! all: R520 found thirteen `letibot-harnessd` reds that had sat on main unseen behind a build with
-//! no `local` feature, where every vocabulary test skips and a skip counts as a pass.
+//! The command LINE is held too: a build with no `local` feature skips every vocabulary test, and
+//! a skip counts as a pass.
 
 use std::path::{Path, PathBuf};
 
@@ -226,8 +225,7 @@ fn the_command_carries_the_feature_set_and_the_profile_that_bounds_it() {
 }
 
 /// The `gate` profile's own bound, read from the file nextest reads: a test still going after ten
-/// 60-second periods is killed. R516's outage-ladder hang ran for nearly two hours, and a step with
-/// no bound of its own is a gate that can wedge - which is what the full gate did for three weeks.
+/// 60-second periods is killed. A step with no bound of its own is a gate that can wedge.
 #[test]
 fn the_gate_profile_kills_a_test_that_hangs() {
     let table = std::fs::read_to_string(root().join(".config/nextest.toml")).unwrap();
@@ -277,8 +275,8 @@ fn a_box_without_the_vocabulary_says_what_is_missing_and_demands_nothing() {
     );
 }
 
-/// A caller that already demands the apparatus keeps it, with or without the box's vocabulary: the
-/// full gate's own spelling, which is the meaning R520's row had no way to reach.
+/// A caller that already demands the apparatus keeps it, with or without the box's vocabulary:
+/// the full gate's own spelling.
 #[test]
 fn a_run_that_already_demands_the_apparatus_is_left_alone() {
     let empty_home =

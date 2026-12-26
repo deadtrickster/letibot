@@ -467,13 +467,10 @@ impl TodoNagClock {
             self.arm_census(now);
             return;
         }
-        // EVERY ROW WAITS ON SOMETHING THAT CANNOT BE MOVED HERE (R453). The clock is then the
-        // re-ask schedule and not the ladder: an `external` wait is asked about once at each doubling
-        // instant, a waited-on process is read again on its poll, and a plan with nothing of either
-        // kind is left alone until a wait resolves or one of the quiet states below turns. The
-        // ladder cannot pace this plan: its identity is a sentence, and a sentence that carries a
-        // waited-on child's age says something new every minute, so `should_arm` reads the same
-        // stalled plan as news forever - which is the metronome this replaces.
+        // EVERY ROW WAITS ON SOMETHING THAT CANNOT BE MOVED HERE. The clock is then the re-ask
+        // schedule, not the ladder: an `external` wait is asked about at each doubling instant, a
+        // waited-on process on its poll, and otherwise nothing until a wait resolves. The ladder's
+        // identity is a sentence, and one carrying a child's age is news every minute.
         if super::plan_is_all_waits(todos, children, jobs) {
             self.armed_for = None;
             self.due = when_an_external_wait_is_reasked(todos, jobs)

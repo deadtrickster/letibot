@@ -1321,8 +1321,7 @@ mod tests {
     }
 
     /// A turn that opens by naming the work it is doing next and stops there is a commitment with
-    /// no future tense in it: the shape measured on db-fuzz's `s-1792687430252160872`, which ended
-    /// on "Resuming the two entries" with no tool call after it and no reminder.
+    /// no future tense in it ("Resuming the two entries", no tool call after it).
     #[test]
     fn an_announcement_that_opens_the_answer_is_a_commitment() {
         let said = "Resuming the two entries. The plpgsql entry I can do properly here";

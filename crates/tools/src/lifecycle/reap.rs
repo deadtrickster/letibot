@@ -503,7 +503,7 @@ pub fn pass(
 }
 
 /// [`pass`] with the disk half optional. Every daemon closes idle owners each minute, but the
-/// disk half (work, caches, shared targets, remote hosts) is one daemon's per box (R223).
+/// disk half (work, caches, shared targets, remote hosts) is one daemon's per box.
 pub fn pass_halves(
     store: &Store,
     places: &Places,
@@ -777,7 +777,7 @@ fn reap_compute(
         }
     }
     // And the processes themselves, for a box that could make no cgroup: the `process` row's
-    // `(pid, identity)` is the proof a bare pid never is (d.4, R192's fallback).
+    // `(pid, identity)` is the proof a bare pid never is (d.4).
     left += end_processes(store, owner, ops, at_ms, out);
     if left == 0 {
         let why = owner

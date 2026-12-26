@@ -848,9 +848,9 @@ mod tests {
         assert!(s.repairs.iter().any(|r| r.code == "shape.bare_value"));
     }
 
-    /// R415's own call, verbatim: glm wrote the value unquoted. The lenient reader keeps it as text,
-    /// so the object that reaches the tool names none of its parameters — the tool answers an error
-    /// and runs nothing. Only the request wire needed fixing (R415: `messages::wire_arguments`).
+    /// A model wrote the value unquoted. The lenient reader keeps it as text, so the object the
+    /// tool gets names none of its parameters - the tool answers an error and runs nothing. The
+    /// fix belongs on the request wire (`messages::wire_arguments`).
     #[test]
     fn an_unquoted_value_is_kept_as_text_and_names_no_parameter() {
         let s = salvage(r#"{"memory": 8G}"#, &read_schema()).unwrap();

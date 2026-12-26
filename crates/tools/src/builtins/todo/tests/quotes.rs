@@ -84,7 +84,7 @@ fn a_quote_marks_exactly_one_row() {
     assert_eq!(snap[0].status, TodoStatus::Pending);
     assert_eq!(snap[1].status, TodoStatus::Completed);
     assert_eq!(snap[2].status, TodoStatus::Pending);
-    // R443: the reply lists the row the call moved, with its new state.
+    // The reply lists the row the call moved, with its new state.
     assert!(
         r.payload.contains("[x] seat the tool"),
         "the moved row is listed with its new state: {}",

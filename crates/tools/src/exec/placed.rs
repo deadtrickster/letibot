@@ -1,5 +1,5 @@
 //! Process state of the machine a placed session's tools run on, asked of the placement's own
-//! backend (R452) - the same door a `bash` call of this session goes through, so a host that
+//! backend - the same door a `bash` call of this session goes through, so a host that
 //! cannot be reached refuses by naming the host rather than answering from this box's `/proc`.
 //! The local box keeps its `/proc` fast path: every helper here is for the session whose tools
 //! run elsewhere, and the answers are that machine's, in the shape [`procs::ProcInfo`] already
@@ -178,7 +178,7 @@ fn parse(text: &[u8]) -> Vec<ProcInfo> {
         .collect()
 }
 
-/// A monitor condition over processes of a PLACED machine (R452): every poll asks that
+/// A monitor condition over processes of a PLACED machine: every poll asks that
 /// machine's own table through its [`ProcessHost`], and a poll that cannot reach the machine
 /// keeps watching rather than firing - "all gone" on a host that did not answer would be a lie,
 /// and the TTL is how a watch over a machine that never comes back ends. A failed poll is

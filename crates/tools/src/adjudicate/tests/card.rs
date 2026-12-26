@@ -46,9 +46,8 @@ fn an_unreadable_command_is_never_offered_a_session_grant() {
     assert_eq!(note.lines().count(), 1, "the card has one line: {note}");
 }
 
-/// The other side of the same rule, since 2026-11-26: a plain `$VAR` handed to a program that only
-/// reads resolves to that program's class, so the card offers the standing rung. This is the ask
-/// the operator answered by hand, once per session, for every read-only diagnostic they ran.
+/// The other side of the same rule: a plain `$VAR` handed to a program that only reads resolves
+/// to that program's class, so the card offers the standing rung.
 #[test]
 fn a_plain_variable_in_a_readers_argument_is_offered_the_session_grant() {
     let mut g = AdjudicatedGate::closed()
@@ -315,9 +314,8 @@ fn no_durable_rule_is_offered_over_a_command_that_sets_state() {
     );
 }
 
-/// A label is a button and not a paragraph. The ladder at a once-only point used to explain its own
-/// mode inside the Deny rung, and the two rungs that end every ladder are the same two words
-/// everywhere: what a grant lasts is the card's sentence, drawn in the half that scrolls.
+/// A label is a button and not a paragraph: the two rungs that end every ladder are the same two
+/// words everywhere, and what a grant lasts is the card's sentence, drawn in the half that scrolls.
 #[test]
 fn every_rung_is_one_line_and_the_two_refusals_are_one_shape() {
     let offer = offered(Some("sed -i*"), "sed");
@@ -405,9 +403,8 @@ fn a_session_grant_is_marked_as_one() {
     );
 }
 
-/// The operator's card, 2026-11-29: `ls …; which firecode; firecode --help | head` offered "Allow
-/// `ls, which, firecode, head` (this class)", and the grant it wrote admitted the next
-/// unclassifiable `firecode …`. The one-shot answers stay; only the class goes.
+/// `ls …; which firecode; firecode --help | head` must not offer a class grant that would admit
+/// the next unclassifiable `firecode …`. The one-shot answers stay; only the class goes.
 #[test]
 fn the_operators_card_holding_an_unclassified_program_offers_no_session_rung() {
     for (command, culprit) in [

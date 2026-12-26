@@ -1362,7 +1362,7 @@ const FAKE_MEMINFO: &str = "MemTotal:       129000000 kB\nMemFree:  1000 kB\n\
                                    MemAvailable:   15800000 kB\nSwapFree: 4096 kB\n";
 
 /// A placement's memory is read off ITS host, over the link the session already has, and the
-/// card's numbers come from there — the daemon's box is a different machine (R155).
+/// card's numbers come from there — the daemon's box is a different machine.
 #[test]
 fn a_hosts_memory_is_read_over_its_own_link_and_cached() {
     let rig = MemRig::new("read").written(FAKE_MEMINFO);

@@ -1,33 +1,16 @@
 //! The session's brief as authority for one thing: a path it names exactly.
 //!
-//! R399 filed it, R430 is the same loss: the automode guard refuses
-//! `rm -rf /build/target-pkg-localreds` with *nothing in the trail asks for this*, although the
-//! sentence that opened the session named that path. Nothing here is a new kind of authority — it
-//! is the operator's own words, which the oracle is already built to require. What the oracle
-//! cannot do is read them: the trail it is shown is the last [`crate::authorise`] window of
-//! utterances, and a brief spoken on turn 1 is out of that window long before the delete that
-//! follows it. So the brief is matched here, by the one thing it can be matched by — the path —
-//! rather than handed to a model as prose.
+//! The oracle requires the operator's words, but its trail is only the last [`crate::authorise`]
+//! window, so a turn-1 brief is gone by the time its delete comes. The brief is matched here by
+//! path instead of handed to a model as prose, and mechanically:
 //!
-//! The match is deliberately mechanical, because the sentence the operator wrote is not being
-//! interpreted by anybody:
-//!
-//! * only a path the brief spells out absolute, and to at least two components below the root,
-//!   counts. `rm -rf /` and `rm -rf /build` are never admitted from a brief;
-//! * how the sentence spells it does not decide: a full stop after it, a backtick or parenthesis
-//!   around it, or a `CARGO_TARGET_DIR=` in front of it are all that path. What decides is whether
-//!   the sentence *chose* a directory — a `$`, a `*` or a relative value means it did not;
-//! * every destroy and write this call makes has to land on one of those paths, exactly. A delete
-//!   of the *parent* of a brief-named directory asks: the brief said that directory, not the one
-//!   above it, and a prefix match would turn "clean the build dir" into "clean `/build`";
-//! * a permission change (R434's `chmod -R` before the `rm -rf`) rides along only as the way to
-//!   the delete: every path operand of the stage has to be one of those paths AND one this same
-//!   line destroys, and a `chmod` of anything else keeps asking;
-//! * every other path the call touches is inside the session or is one of those paths, so the
-//!   brief's authority is never spent on a read it was never about;
-//! * the rule only applies to the one always-ask entry it is the exception to —
-//!   [`RULE`] — so a call raised by any other entry, or by a plugin layer's floor (which restamps
-//!   the tier with its own rule name), is untouched by this file.
+//! * only a path spelled out absolute, at least two components below the root, counts;
+//! * punctuation, backticks or a `CARGO_TARGET_DIR=` around it do not matter; a `$`, `*` or
+//!   relative value means the sentence did not choose a directory;
+//! * every destroy and write must land on one of those paths exactly - a delete of the PARENT asks;
+//! * a `chmod` rides along only on paths this same line destroys;
+//! * every other path the call touches is inside the session or one of those paths;
+//! * it applies only to [`RULE`], the always-ask entry it is the exception to.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -139,11 +122,9 @@ pub fn admits(reading: &Baseline, brief: &str) -> Option<String> {
         Tier::AlwaysAsk { rule, .. } if *rule == RULE => {}
         _ => return None,
     }
-    // A delete, and nothing else this file can speak for. The intents left standing are the ones a
-    // path carries by itself: looking at it, reading it, writing it, removing it, and - R434, and
-    // only with the stage check below - loosening the modes on the way to removing it. Anything
-    // else — the network, a privilege, a credential, a service, the machine, code whose text is
-    // not in this command — is a different ask, and the brief was not about it.
+    // A delete, and nothing else this file can speak for: looking at, reading, writing or removing
+    // a path, and loosening its modes only with the stage check below. The network, a privilege,
+    // a credential, a service or unseen code is a different ask.
     if !reading.intents.contains(&Intent::Destroy) {
         return None;
     }
@@ -198,7 +179,7 @@ pub fn admits(reading: &Baseline, brief: &str) -> Option<String> {
         return None;
     }
 
-    // R434: a permission change is admitted only as the way to the delete. Every stage that runs a
+    // A permission change is admitted only as the way to the delete. Every stage that runs a
     // member of the permission family must act on places this very line also destroys: each of its
     // path operands has to be one of the brief's paths AND one of `destroyed`, and a stage with no
     // path operand at all keeps the ask. `chmod -R u+rwX /build/tmp/x && rm -rf /build/tmp/x` is

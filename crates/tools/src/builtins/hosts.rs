@@ -614,7 +614,7 @@ mod tests {
             .filter_map(|n| hosts.get(n).cloned())
             .collect();
         let said = listing(&file, &chosen, &paths);
-        // R618: tool results are plain text, so no markdown emphasis on the header.
+        // Tool results are plain text, so no markdown emphasis on the header.
         assert!(said.contains("2 host(s) declared"), "{said}");
         assert!(said.contains("`lab2x1`"), "{said}");
         assert!(said.contains("`lub1`"), "{said}");
@@ -724,7 +724,7 @@ mod tests {
             second.contains("`two`"),
             "the file is read at the call: {second}"
         );
-        // R618: plain text, no markdown emphasis on the header.
+        // Plain text, no markdown emphasis on the header.
         assert!(second.contains("2 host(s) declared"), "{second}");
         let _ = std::fs::remove_dir_all(file.parent().expect("a directory"));
     }
@@ -784,7 +784,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(file.parent().expect("a directory"));
     }
 
-    /// R618: the first result line is plain and short - the host, where ssh reached it and its
+    /// The first result line is plain and short - the host, where ssh reached it and its
     /// cores - and no result text carries markdown emphasis.
     #[test]
     fn the_probe_first_line_is_plain_and_names_the_host() {

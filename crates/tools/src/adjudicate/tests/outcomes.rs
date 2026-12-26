@@ -892,7 +892,7 @@ fn an_unreadable_command_runs_at_allow_all_and_is_still_refused_elsewhere() {
 
 /// `allow-all` follows exec whatever the substrate was built to follow: a session that opens at a
 /// narrower point and is moved to `/mode allow-all` mid-run must stop asking too, and the gate does
-/// not get rebuilt at a move. A review-queue seat is NOT the exception it was (R416): its limits
+/// not get rebuilt at a move. A review-queue seat is NOT the exception it was: its limits
 /// narrow every point that can still ask, and a point that admits everything asks nobody.
 #[test]
 fn a_point_that_admits_everything_follows_exec_without_the_substrate_flag() {
@@ -921,7 +921,7 @@ fn a_point_that_admits_everything_follows_exec_without_the_substrate_flag() {
     assert_eq!(asked.load(Ordering::Relaxed), 0, "nothing was consulted");
     assert_eq!(g.log[0].decision.by, "gate:mode");
 
-    // The same point on a review-queue seat asks no more than anywhere else (R416): the limits
+    // The same point on a review-queue seat asks no more than anywhere else: the limits
     // narrow a point that can still ask, and a point that admits everything has none left.
     let mut reviewer = AdjudicatedGate::new(Box::new(AskAdjudicator::new(
         "human:test",
@@ -1083,7 +1083,7 @@ fn a_bare_command_name_is_not_run_when_the_shell_was_not_declared_fixed() {
     }
 }
 
-/// A review-queue seat at `allow-all` asks NOTHING (R416): the operator's word was for the whole
+/// A review-queue seat at `allow-all` asks NOTHING: the operator's word was for the whole
 /// box, so its clone limits narrow a point that can still ask and never the one that admits
 /// everything. Its probes ran unasked before too — only the step they are admitted at changed — and
 /// a narrower point is unchanged: a write outside the clone, a push or a first contact still ask.
@@ -1135,13 +1135,12 @@ fn a_reviewers_seat_at_allow_all_asks_nothing_and_a_narrower_point_is_unchanged(
         // A write the shell only redirects is judged as a write, which the point admits itself.
         assert!(log[0].decision.by.starts_with("gate:"), "`{cmd}`");
     }
-    // The point admits these itself now (R416): a review seat's limits are consulted for every
+    // The point admits these itself now: a review seat's limits are consulted for every
     // point that can still ask, and never carve the one point that admits everything out.
     let (_, _, log) = runs(Mode::ALLOW_ALL_HERE, true, "python3 /tmp/probe.py");
     assert_eq!(log[0].decision.by, "gate:mode");
-    // And what a review seat used to put to a person even at `allow-all` — a write outside the
-    // clone, a push, a first contact — runs unasked too: the word that opened the box was for the
-    // whole box, and a card at a point that admits everything is the bug R416 names.
+    // A write outside the clone, a push, a first contact also run unasked at `allow-all`: a card
+    // at a point that admits everything is a bug.
     for cmd in [
         "python3 -c \"open('/home/dead/mc.rs','w').write('fn main() {}')\"",
         "python3 -c \"open('/tmp/mc.rs','w').write('fn main() {}')\"",
@@ -1169,9 +1168,8 @@ fn a_reviewers_seat_at_allow_all_asks_nothing_and_a_narrower_point_is_unchanged(
     );
 }
 
-/// What the reviewer's probe used to refuse — a program nobody can name, a write into the shared
-/// `/tmp` — is admitted by the point itself (R416): the probe only ever fires at a point that
-/// admits exec, and such a point admits everything without asking, limits or no limits.
+/// A program nobody can name and a write into the shared `/tmp` are admitted by the point itself:
+/// the reviewer's probe fires only at a point that admits exec, and such a point admits everything.
 #[test]
 fn what_the_reviewers_probe_refused_is_admitted_at_the_point() {
     use crate::mode::Mode;

@@ -1357,21 +1357,11 @@ impl NotesTool {
                 .file_stem()
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or_default();
-            // The way out, and the only one that works from here. The score reads a note's
-            // SHAPE — stem, abstract, headings (`similarity::index_text`) — and never its body,
-            // so a log filed per run under one template (`glm-rebase-1130`, `glm-rebase-1205`)
-            // reads as a copy of the run before whatever the two runs did differently, and the
-            // author is left repeating a refusal they cannot satisfy by rewording.
-            //
-            // Scoring bodies as well is not the fix. Two notes that hold one fact tend to hold
-            // it in the same words, so a body in the score lifts the true copies the gate exists
-            // for while per-run logs still collide on their template; the floor would have to be
-            // re-measured for both, and neither direction is measured here.
-            //
-            // So the judgement is the author's to overrule, and the claim is the price: name the
-            // note it is near and say in one line what this one is a different thing OF. It goes
-            // into the notes commit beside the pair, so the next reader of the two sees that it
-            // was decided and on what words. The same call without the claim is refused again.
+            // The way out. The score reads a note's SHAPE (stem, abstract, headings) and never its
+            // body, so per-run logs under one template collide; scoring bodies would also lift the
+            // true copies the gate exists for. So the author may overrule with a claim - the note
+            // it is near and one line on how this one differs - which goes into the notes commit.
+            // The same call without the claim is refused again.
             let which = args
                 .get("distinct_from")
                 .and_then(Value::as_str)

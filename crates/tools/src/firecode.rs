@@ -547,7 +547,7 @@ pub struct FirecodeSpec {
     pub dotenv_carry_vm: bool,
     /// Whether the spawn this VM is being booted for has been stopped: asked before the copy, while
     /// it runs, before the boot, and while the boot is in flight, so an opening that nobody wants
-    /// any more stops where it is instead of delivering a VM five minutes later (R519).
+    /// any more stops where it is instead of delivering a VM five minutes later.
     pub stop: crate::builtins::task::Stop,
 }
 
@@ -555,9 +555,8 @@ impl FirecodeSpec {
     /// [`FirecodeSpec::new`], with what this box's `[firecode]` and `[gc]` tables say: where the
     /// state layers and the run directories go, and the ephemerality this tree wants.
     ///
-    /// Every package VM letibot boots is ephemeral (`FIRECODE_EPHEMERAL=1`): a stopped VM's 32 GiB
-    /// layer plus its copy is what filled this box's root disk on 2026-11-13 and killed three
-    /// running VMs. A session that is resumable on purpose opts out by setting the field back.
+    /// Every package VM is ephemeral (`FIRECODE_EPHEMERAL=1`): a stopped VM's 32 GiB layer plus
+    /// its copy fills a root disk fast. A session resumable on purpose sets the field back.
     pub fn for_box(source: impl Into<PathBuf>, name: impl Into<String>) -> Self {
         let settings = crate::lifecycle::Settings::load_or_default();
         let mut spec = FirecodeSpec::new(source, name);
@@ -791,7 +790,7 @@ impl FirecodeBackend {
         }
 
         // The layers and the boot are the two things left that cost minutes, and neither is worth
-        // starting for a spawn that has been stopped: the copy goes with the unwind above (R519).
+        // starting for a spawn that has been stopped: the copy goes with the unwind above.
         if spec.stop.hit() {
             return Err(BackendError::Io(
                 crate::builtins::task::stopped_while_opening(
@@ -1377,7 +1376,7 @@ impl FirecodeBackend {
     /// A child stopped before its first turn ran made nothing to collect, and [`Self::down`] would
     /// still copy the guest's whole tree out (`debugfs -R rdump /` on a 5 GiB tree) and wait for
     /// firecode's record of it - minutes spent delivering nothing, after the session the work was
-    /// for is over (R519). `firecode down --discard --no-wait` is firecode's own door for it: the
+    /// for is over. `firecode down --discard --no-wait` is firecode's own door for it: the
     /// VM stops, no copy is taken, and the client returns at once.
     pub fn abandon(&self) -> Option<String> {
         if !self.owns {
@@ -2083,7 +2082,7 @@ impl ExecBackend for FirecodeBackend {
     }
 
     /// The machine the tools run on, spelled the way [`SshBackend`](crate::remote::SshBackend)
-    /// spells a VM placement (R452): a firecode session is a placement too, and the process
+    /// spells a VM placement: a firecode session is a placement too, and the process
     /// tools route through the label rather than read this box's table for a session that works
     /// in a guest. The VM's own name is firecode's: the pooled VM's by name when there is one,
     /// the run's id otherwise - what `firecode ls` lists it under.
@@ -2513,7 +2512,7 @@ fn human(bytes: u64) -> String {
 /// an error rsync reports, because a copy that succeeds after ten minutes and 112 GB is a success.
 ///
 /// `stop` ends it where it is: rsync is polled, not waited on, so a `job_kill` that lands on this
-/// spawn does not have to sit out five gigabytes before anything happens (R519).
+/// spawn does not have to sit out five gigabytes before anything happens.
 fn copy_tree(
     from: &Path,
     to: &Path,
@@ -2525,7 +2524,7 @@ fn copy_tree(
         return Err(BackendError::NotADirectory(from.display().to_string()));
     }
     // A stop that is already in copies nothing, and does not even MEASURE the tree: the walk is a
-    // read of every file, which is work for a spawn nobody wants (R519).
+    // read of every file, which is work for a spawn nobody wants.
     if stop.hit() {
         return Err(BackendError::Io(
             crate::builtins::task::stopped_while_opening(
@@ -2589,7 +2588,7 @@ fn copy_tree(
     Ok(())
 }
 
-/// Give the copy a git identity of its own before anything can run git in it (R220).
+/// Give the copy a git identity of its own before anything can run git in it.
 ///
 /// A worktree's `.git` is a FILE naming the source repository's `worktrees/<name>` entry, so a copy
 /// that keeps it is not an independent checkout: any git command in the copy reads and writes the

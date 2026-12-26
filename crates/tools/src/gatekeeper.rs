@@ -109,7 +109,7 @@ impl ReviewRequest {
     /// the row records - a red target's base is its head's parent by design, and a row whose
     /// `merge-base` git could not answer still has one. This is what a command is built from;
     /// [`ReviewRequest::base_sha`] is what the prompt's LABEL rests on, an empty one there meaning
-    /// "not a merge base" (R537).
+    /// "not a merge base".
     pub fn diff_from(&self) -> &str {
         let base = self.base_sha.trim();
         if base.is_empty() {
@@ -256,7 +256,7 @@ impl Verdict {
         Verdict {
             branch: req.branch.clone(),
             // The base the reviewer was TOLD to diff from, not the row's field it was not given: a
-            // verdict rendered under a blank `base` names no tree it judged (R537).
+            // verdict rendered under a blank `base` names no tree it judged.
             base_sha: req.diff_from().to_string(),
             decision,
             reasons,
@@ -317,7 +317,7 @@ pub struct Submission {
     pub looked_at: LookedAt,
     /// Its answer about each flagged test - empty when the change flagged none, and read as
     /// UNANSWERED when it did. A branch that rewrites a test cannot be accepted as a whole while
-    /// the rewrite goes unjudged (R557).
+    /// the rewrite goes unjudged.
     pub test_verdicts: Vec<TestVerdict>,
 }
 
@@ -613,7 +613,7 @@ pub fn native_policy(req: &ReviewRequest, door: Door) -> String {
     // `git diff ...<head>`: in a reviewer's clone, which is at `<head>`, that is `HEAD...<head>` - an
     // empty diff, and an empty diff read as a small change. So the row's own cut point is used when
     // git named no merge base (a red target's is its head's parent), and with neither the reviewer is
-    // pointed at the history instead of at a command that answers nothing (R537).
+    // pointed at the history instead of at a command that answers nothing.
     let from = req.diff_from();
     let (first_rule, shapes) = if from.is_empty() {
         (
@@ -843,7 +843,7 @@ mod tests {
 
     /// A row with no merge base still has a base to diff from, and every command the reviewer is
     /// handed says it: a red target's own row records the head's parent, and `git diff ...<head>` in
-    /// a clone that IS at `<head>` is an empty diff read as a small change (R537).
+    /// a clone that IS at `<head>` is an empty diff read as a small change.
     #[test]
     fn a_row_with_no_merge_base_still_spells_the_base_it_has_in_its_commands() {
         let mut req = request();

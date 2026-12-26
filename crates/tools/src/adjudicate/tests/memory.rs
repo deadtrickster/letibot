@@ -95,7 +95,7 @@ fn a_session_grant_covers_a_later_ask_no_larger_than_the_grant() {
     assert_eq!(asked.load(Ordering::SeqCst), 3, "uncapped asks");
 }
 
-/// R419, the report: 64 GiB granted at 22:49 with 40.8 GiB free, and the same command asked for
+/// The report: 64 GiB granted at 22:49 with 40.8 GiB free, and the same command asked for
 /// 64 GiB again two minutes later and got a new card. A cap bounds the command and reserves
 /// nothing, and the amount worth granting is regularly larger than what happens to be free, so
 /// holding the grant against `MemAvailable` made it cover nothing - the grant could not even cover
@@ -307,7 +307,7 @@ fn a_once_grant_covers_nothing_after_it_and_a_mode_change_drops_the_session_gran
     );
 }
 
-/// R416: the memory card is an ask, and a point that admits everything asks nobody. The cap the
+/// The memory card is an ask, and a point that admits everything asks nobody. The cap the
 /// call named stands even beyond what is free - the operator's word about this box is already the
 /// answer the card would have asked for.
 #[test]

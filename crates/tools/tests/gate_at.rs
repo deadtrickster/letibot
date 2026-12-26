@@ -59,7 +59,7 @@ fn gate_with_path(tag: &str, steps: &[&str], cargo_body: &str, path: Option<&str
     gate_with(tag, steps, cargo_body, path, &[], None, None)
 }
 
-/// The same, with the three things a changed-test case needs (R557): extra environment for the gate,
+/// The same, with the three things a changed-test case needs: extra environment for the gate,
 /// a commit of its own on top of `the-base` (path, contents) so there is a diff to read, and a stub
 /// `letibot-test-changes` to point the check at. The stub is written INSIDE the scratch the gate runs
 /// on, which `scratch` would otherwise have just wiped.
@@ -76,7 +76,7 @@ fn gate_with(
     let repo = dir.join("repo");
     std::fs::create_dir_all(repo.join("scripts")).unwrap();
     // The scripts gate-at.sh calls by name: the env builder, the step reader, and the changed-test
-    // front that judges the landing after the steps (R557).
+    // front that judges the landing after the steps.
     for s in ["gate-env.sh", "gate-steps.sh", "check-test-changes.sh"] {
         let from = root().join("scripts").join(s);
         if from.is_file() {

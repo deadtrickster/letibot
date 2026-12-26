@@ -140,9 +140,8 @@ fn the_check_asks_about_the_other_rows_and_says_the_operators_answer_is_theirs()
     );
 }
 
-/// NO sentence of the check tells the model to answer the operator's question itself. It used to -
-/// *"try to work the question out yourself ... take the wait off"* - and a seat that did decided
-/// for somebody still thinking. Every shape the operator's question reaches is read here.
+/// NO sentence of the check tells the model to answer the operator's question itself: a seat
+/// that did would decide for somebody still thinking. Every shape the question reaches is read.
 #[test]
 fn no_check_sentence_asks_the_model_to_answer_the_operators_question() {
     let broken = needs("tidy up", TodoStatus::Pending, &["no such row"]);
@@ -181,8 +180,7 @@ fn no_check_sentence_asks_the_model_to_answer_the_operators_question() {
 }
 
 /// A plan whose every open row waits on the operator - directly, or through a row that waits on
-/// one that does - is PARKED: said once as itself, and never as a plan to unblock. The operator's
-/// case, 2026-11-26: a seat's rows left open on purpose until they answer.
+/// one that does - is PARKED: said once as itself, and never as a plan to unblock.
 #[test]
 fn a_plan_parked_on_the_operator_says_parked_and_never_that_nothing_can_start() {
     let after = needs("announce it", TodoStatus::Pending, &[DEPLOY]);

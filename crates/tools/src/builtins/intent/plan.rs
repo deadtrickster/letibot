@@ -204,7 +204,7 @@ mod tests {
         // name-not-in-the-registry branch and measure the gap instead of plan mode.
         r.register(Box::new(crate::builtins::bash::Bash::default()))
             .unwrap();
-        // And the job surface that travels with it (R513): `m2_coder` names all seven beside
+        // And the job surface that travels with it: `m2_coder` names all seven beside
         // `bash`, and `resolve_role` refuses a role naming a tool the fixture does not hold.
         r.register(Box::new(crate::builtins::jobs::JobList::default()))
             .unwrap();

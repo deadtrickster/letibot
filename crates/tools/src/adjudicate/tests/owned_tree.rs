@@ -113,10 +113,8 @@ fn writes_allowed_admits_a_write_to_either_name() {
     }
 }
 
-/// The machine is a fact of the CARD and never part of the path. The runtime used to hand the gate
-/// `{workspace} (on {host})` as one string, which is what `path_is_inside` compares - so an
-/// absolute argument in a remote session read as outside its own tree, and a relative one resolved
-/// against a directory nobody has.
+/// The machine is a fact of the CARD and never part of the path: `{workspace} (on {host})` as one
+/// string would make an absolute argument in a remote session read as outside its own tree.
 #[test]
 fn the_card_names_the_machine_and_the_workspace_stays_a_path() {
     let args = writing("/run/letibot/work/TODO.md");

@@ -30,9 +30,9 @@ pub struct Predicate {
     /// diagnosis may claim.
     pub full_cmdline: bool,
     pub intent: Intent,
-    /// R458 (mac1 #4225): the predicate is inside an `ssh` operand and runs on the FAR side.
-    /// The remote shell that evaluates it holds the pattern in its own command line (and the
-    /// ssh process carrying the operand holds it here), so a loop around it waits forever.
+    /// The predicate is inside an `ssh` operand and runs on the FAR side. The remote shell holds
+    /// the pattern in its own command line (and the local ssh holds it here), so a loop around it
+    /// waits forever.
     pub remote: bool,
 }
 
@@ -50,16 +50,14 @@ pub struct Witness {
     pub why: String,
     /// Whether waiting for this to exit can never finish while the session runs.
     pub deadlock: bool,
-    /// R458 (mac1 #4227): an `ssh` ARTIFACT - the far side's shell, or this box's `ssh` client -
-    /// rather than the thing being watched. An artifact match is a notice with the escapes that
-    /// work on a machine this harness cannot see, never a refusal of its own.
+    /// An `ssh` ARTIFACT - the far side's shell, or this box's `ssh` client - rather than the thing
+    /// watched. A notice with the escapes that work there, never a refusal of its own.
     pub ssh_artifact: bool,
 }
 
-/// One `ssh` call this session has made (R458, mac1 #4227): the transcript row it is on, the
-/// destination, and the command the far side ran. A live client that call left behind - a
-/// `nohup` launcher lingers - carries the operand in its own argv, so a notice that flags the
-/// match can say which call started it.
+/// One `ssh` call this session has made: its transcript row, destination and far-side command.
+/// A client it left behind carries the operand in its argv, so a notice can say which call
+/// started it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SshCall {
     pub seq: u64,
@@ -99,11 +97,9 @@ pub fn ssh_in(command: &str) -> Option<(String, String)> {
     None
 }
 
-/// The `ssh` clients on this box as protected entries (R458, mac1 #4227): a live client's argv
-/// IS the operand it carries, so a `pgrep -f` over command lines matches it - an artifact of the
-/// call that started it, not the thing being watched. A client a recorded call matches is named
-/// by that call's seq; `target` (this call's own destination, when it has one) keeps an operand
-/// to another machine out of the same host's notice.
+/// The `ssh` clients on this box as protected entries: a client's argv IS its operand, so
+/// `pgrep -f` matches it. A client a recorded call matches is named by that call's seq; `target`
+/// keeps an operand to another machine out of the same host's notice.
 pub fn ssh_artifacts(
     processes: &[crate::exec::procs::ProcInfo],
     calls: &[SshCall],
@@ -231,9 +227,8 @@ pub fn examine(command: &str, protected: &[Protected]) -> Verdict {
             });
         }
 
-        // 2. What the harness owns and the model cannot see - including the `ssh` clients on
-        //    this box (R458, mac1 #4227), whose argv is the command they carry, so a
-        //    `pgrep -f` matches the client rather than the thing being watched.
+        // 2. What the harness owns and the model cannot see - including this box's `ssh` clients,
+        //    whose argv `pgrep -f` matches instead of the thing watched.
         for e in protected {
             let hay = if p.full_cmdline { &e.cmdline } else { &e.comm };
             if hay.is_empty() || !matches(&p.pattern, hay) {
@@ -359,19 +354,15 @@ fn basename(w: &str) -> &str {
     w.rsplit('/').next().unwrap_or(w)
 }
 
-/// Every process predicate in a command, with what it would do - including the ones an `ssh`
-/// operand runs on the FAR side (R458, mac1 #4225): `while ssh h 'pgrep -f X'; do …; done`
-/// keeps the quoted operand as one word, so the far side's `pgrep` was invisible and the loop
-/// never ended - the remote shell running the predicate holds the pattern in its own command
-/// line, and so does the ssh process carrying it here. The operand is read as a command by
-/// [`crate::intent::remote_command`], the same reader the kill case uses.
+/// Every process predicate in a command, with what it would do - including ones an `ssh` operand
+/// runs on the FAR side (`while ssh h 'pgrep -f X'; do …; done`), where the remote shell holds the
+/// pattern in its own command line. The operand is read by [`crate::intent::remote_command`], the
+/// same reader the kill case uses.
 pub fn predicates(command: &str) -> Vec<Predicate> {
     let ws = words(command);
     let lowered: Vec<String> = ws.iter().map(|w| basename(w).to_string()).collect();
     // A predicate is a WAIT only where a `while`/`until` POLLS it - its condition, or its body.
-    // A `for` over a fixed list is not a wait: it runs its body once per item and finishes, and a
-    // `pgrep` after it is a look (mac1 #4535 refused `for p in 1916730; do ps …; done; … pgrep -af X`
-    // as "this loop cannot terminate").
+    // A `for` over a fixed list runs once per item and finishes, and a `pgrep` after it is a look.
     let waits = wait_positions(&lowered);
     // A `kill` anywhere makes a `pgrep` in the same command a KILL: `kill $(pgrep
     // -f x)` is `pkill -f x` with more steps.
@@ -395,7 +386,7 @@ pub fn predicates(command: &str) -> Vec<Predicate> {
             p.intent = match p.intent {
                 Intent::Kill => Intent::Kill,
                 // A `ps | grep` reads whatever the local line does with the number: it is fed a
-                // pattern, never a pid, so only a `kill` here kills something a `pgrep` found (R513).
+                // pattern, never a pid, so only a `kill` here kills something a `pgrep` found.
                 _ if killing && p.tool != "ps|grep" => Intent::Kill,
                 _ if waits.get(i).copied().unwrap_or(false) => Intent::Wait,
                 other => other,
@@ -510,7 +501,7 @@ fn predicates_over(
                 // `ps aux | grep foo; kill -0 $!` is not a grep that kills. What decides is whether
                 // this stage's output is fed to a kill later in the SAME pipeline
                 // (`ps | grep x | xargs kill`) — the words after the pattern and before the next
-                // `;`/`&`/newline, so neither the pattern itself nor a later command counts (R513).
+                // `;`/`&`/newline, so neither the pattern itself nor a later command counts.
                 let after = &ws[i + 1..];
                 let at = after
                     .iter()
@@ -577,7 +568,7 @@ fn operand(rest: &[String]) -> (Option<String>, bool) {
 /// The refusal body: the diagnosis, what it currently matches, and the command that does what
 /// was meant. One function so the shape cannot drift between the kill and the wait case, since
 /// a refusal missing the third part is one the model routes around. `seat` is what this session
-/// holds, and the remedy names only those verbs (R513).
+/// holds, and the remedy names only those verbs.
 pub fn refusal(command: &str, hazards: &[Hazard], seat: crate::runtime::Seat) -> String {
     let mut s = String::new();
     s.push_str(
@@ -626,7 +617,7 @@ pub fn refusal(command: &str, hazards: &[Hazard], seat: crate::runtime::Seat) ->
 /// What to call instead, and the point of the whole module: the alternative has no pattern, so
 /// there is nothing that can match the caller. Every verb named is one this seat holds: a child
 /// with `bash` has `job_wait`, `job_kill` and `job_list` ([`crate::runtime::BESIDE_BASH`]) and a
-/// narrowed seat is told what it can still do (R513).
+/// narrowed seat is told what it can still do.
 pub(crate) fn remedy(hazards: &[Hazard], seat: crate::runtime::Seat) -> String {
     // The handle verbs as this seat spells them, so a sentence is never advice it cannot take.
     let wait_tool = match seat.job_wait {
@@ -650,8 +641,8 @@ pub(crate) fn remedy(hazards: &[Hazard], seat: crate::runtime::Seat) -> String {
     };
     let waiting = hazards.iter().any(|h| h.predicate.intent == Intent::Wait);
     if waiting {
-        // A wait that an `ssh` ARTIFACT keeps alive (R458, mac1 #4225/#4227): the same rule, and
-        // the two escapes that work on a machine this harness cannot see.
+        // A wait that an `ssh` ARTIFACT keeps alive: the same rule, and the two escapes that work
+        // on a machine this harness cannot see.
         if hazards.iter().any(|h| {
             h.predicate.intent == Intent::Wait && h.witnesses.iter().any(|w| w.ssh_artifact)
         }) {
@@ -685,10 +676,9 @@ pub(crate) fn remedy(hazards: &[Hazard], seat: crate::runtime::Seat) -> String {
     }
 }
 
-/// The note an admitted probe carries: a wrong number, not a refusal. A probe on the far side
-/// of an `ssh` (R458, mac1 #4226) gets the same notice - the remote shell carrying the operand
-/// is what inflates its count - and the escapes that work there rather than this box's
-/// cgroup advice, which answers a question about a machine the far side cannot see.
+/// The note an admitted probe carries: a wrong number, not a refusal. A probe on the far side of
+/// an `ssh` gets the same notice, with the escapes that work there rather than this box's cgroup
+/// advice.
 pub fn annotation(hazards: &[Hazard]) -> String {
     let mut s = String::from(
         "this predicate also matches the process asking, so the count it returns is \
@@ -717,9 +707,8 @@ pub fn annotation(hazards: &[Hazard]) -> String {
         }
     }
     s.push_str(&parts.join(", "));
-    // An `ssh` artifact - the far side's shell, or this box's client that carries an operand -
-    // gets the escapes that work on the machine the pattern is matching against (R458, mac1
-    // #4226/#4227), not advice about this box's cgroup, which cannot answer for either.
+    // An `ssh` artifact gets the escapes that work on the machine the pattern matches against,
+    // not advice about this box's cgroup.
     if hazards
         .iter()
         .any(|h| h.witnesses.iter().any(|w| w.ssh_artifact))
@@ -842,11 +831,8 @@ mod tests {
         assert!(h[0].witnesses.iter().any(|w| w.pid == Some(384248)));
     }
 
-    /// R458 (mac1 #4225): a predicate on the FAR side of an `ssh` is the same hazard, and the
-    /// quoted operand kept it invisible - `words` hands `pgrep -f X` back as one word, so the
-    /// loop waited on a process that could never be gone, because the remote shell running the
-    /// predicate holds the pattern in its own command line. Measured live: the arangodb loop
-    /// never exited for exactly this.
+    /// A predicate on the FAR side of an `ssh` is the same hazard: `words` hands `pgrep -f X` back
+    /// as one word, and the remote shell running it holds the pattern, so the loop never ends.
     #[test]
     fn a_waiter_on_a_pattern_inside_an_ssh_operand_is_the_same_deadlock() {
         let cmd = "while ssh arango 'pgrep -f arangod'; do sleep 5; done";
@@ -879,9 +865,8 @@ mod tests {
         assert_eq!(h[0].predicate.tool, "ps|grep");
         assert!(h[0].predicate.remote);
 
-        // With no loop around it, the far side's probe is a count: annotated, not refused -
-        // and it gets the same self-match notice a local probe does (mac1 #4226), with the
-        // escapes that work on the other machine. `job_list` cannot answer about that box.
+        // With no loop around it, the far side's probe is a count: annotated, not refused, with
+        // the self-match notice and the escapes that work on the other machine.
         let v = examine("ssh h 'pgrep -f arangod'", &[]);
         let Verdict::Annotate(h) = &v else {
             panic!("a remote probe is a count, not a deadlock: {v:?}")
@@ -906,10 +891,8 @@ mod tests {
         ));
     }
 
-    /// R458 (mac1 #4227): the `pgrep -f` matches that are HARNESS ARTIFACTS, not real targets.
-    /// A live `ssh` client on this box carries its operand in its own argv, so a local
-    /// `pgrep -f` matches the client - a notice with the escapes, naming the call that started
-    /// it by its transcript row, and never a refusal of its own.
+    /// The `pgrep -f` matches that are HARNESS ARTIFACTS: a local `ssh` client carries its operand
+    /// in its argv. A notice naming the call's transcript row, never a refusal of its own.
     #[test]
     fn a_live_ssh_client_is_an_artifact_match_and_the_notice_names_the_call() {
         let cmd = "pgrep -f arangod";
@@ -1033,11 +1016,9 @@ mod tests {
         assert!(note.contains("job_list"), "{note}");
     }
 
-    /// A one-shot LOOK is not a wait, whatever loops sit beside it (mac1 #4535). A child asked
-    /// what one pid was doing with `for p in 1916730; do ps …; done; … pgrep -af X | grep -v
-    /// pgrep | head -5` and was refused as "it would wait for these to go away … THIS LOOP CANNOT
-    /// TERMINATE": the `for` iterates a FIXED list and ends, and the `pgrep` is after it. Red on
-    /// the old rule, which made every predicate in a line containing `for`/`while`/`until` a wait.
+    /// A one-shot LOOK is not a wait, whatever loops sit beside it: in
+    /// `for p in 1916730; do ps …; done; … pgrep -af X | head -5` the `for` iterates a FIXED list
+    /// and ends, and the `pgrep` is after it.
     #[test]
     fn a_one_shot_look_beside_a_fixed_for_loop_is_not_a_wait() {
         let command = "for p in 1916730; do ps -o pid=,args= -p $p; done; \
@@ -1092,7 +1073,7 @@ mod tests {
         assert_eq!(note.matches("the evaluating shell").count(), 1, "{note}");
     }
 
-    /// A `ps | grep` READS (R513). It was classed as a kill whenever the word `kill` appeared
+    /// A `ps | grep` READS. It was classed as a kill whenever the word `kill` appeared
     /// anywhere in the line, so `ps aux | grep foo; kill -0 $!` was reported as "it would kill
     /// these" about a grep that only counted; the intent is what consumes this stage's output, in
     /// the SAME pipeline. Red on the old rule for the first case (it answered `Kill`).

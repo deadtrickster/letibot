@@ -1500,7 +1500,7 @@ fn a_full_gate_on_one_machine_does_not_stop_a_placement_on_another() {
     assert_eq!(b.read("README").expect("it reads"), b"the first commit\n");
 }
 
-/// R519. A spawn stopped before its checkout was sent never sends it: the placement refuses at its
+/// A spawn stopped before its checkout was sent never sends it: the placement refuses at its
 /// first step, names that step, and the machine is not touched at all.
 #[test]
 fn a_stop_before_the_placement_sends_nothing_to_the_host() {
@@ -1518,7 +1518,7 @@ fn a_stop_before_the_placement_sends_nothing_to_the_host() {
     );
 }
 
-/// R519, second half: a session that ran no turn is torn down without its branch being fetched
+/// Second half: a session that ran no turn is torn down without its branch being fetched
 /// back. Its processes are still swept and its owner home's build output is still freed, so this is
 /// a smaller teardown and not a missing one.
 #[test]

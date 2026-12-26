@@ -224,11 +224,8 @@ pub const POLL_CAP_MAX: u64 = 16 << 30;
 pub const POLL_CAP_FRACTION: u64 = 4;
 
 /// The cap for a job on a host with no kernel memory controller that asked for none: a quarter of
-/// RAM, never more than [`POLL_CAP_MAX`].
-///
-/// A box whose RAM cannot be read still gets the ceiling rather than no bound: the alternative is
-/// the R448 job again — a `python3` loop growing for 1h44m until macOS killed the session, on the
-/// one platform with nothing else to stop it.
+/// RAM, never more than [`POLL_CAP_MAX`]. A box whose RAM cannot be read still gets the ceiling
+/// rather than no bound.
 pub fn poll_default_cap(total: Option<u64>) -> u64 {
     match total {
         Some(t) if t > 0 => POLL_CAP_MAX.min(t / POLL_CAP_FRACTION),
@@ -409,7 +406,7 @@ pub struct MemoryAsk {
     /// The most it may take without asking. `None` when the machine's memory could not be read.
     pub ceiling: Option<u64>,
     /// The machine the command will run on, and what was read off it: the numbers a person is
-    /// shown have to be that machine's, or the card is about the wrong box (R155).
+    /// shown have to be that machine's, or the card is about the wrong box.
     pub machine: Machine,
 }
 
@@ -512,7 +509,7 @@ mod tests {
         Machine::Here(Some(mem(avail_gib)))
     }
 
-    /// Another machine, as a placement's host answers it (R155's report: 15.1 GiB of 123 GiB).
+    /// Another machine, as a placement's host answers it.
     fn lubuntu3(avail_gib: u64) -> Machine {
         Machine::There {
             host: "lubuntu3".into(),
@@ -609,8 +606,7 @@ mod tests {
     }
 
     /// A placement's cap is decided from ITS host's numbers and the card says which machine they
-    /// are: the fault R155 reports is a card quoting the daemon's box for a command that runs
-    /// somewhere else.
+    /// are, not the daemon's box.
     #[test]
     fn a_placements_cap_reads_its_hosts_memory_and_the_card_names_the_host() {
         let card = a_12_gib_ask(&lubuntu3(15));

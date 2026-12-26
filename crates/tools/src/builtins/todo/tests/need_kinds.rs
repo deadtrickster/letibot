@@ -1,7 +1,6 @@
-//! The two doors onto one set of waits: a `needs` entry on a row, and a `wait_on` key. R518 was a
-//! kind - a monitor - the board had honoured since it existed and the `wait_on` door had never
-//! heard of, so these tests derive both vocabularies from what the model is TOLD and what the door
-//! TAKES, and hold them to each other: a kind added to one and not the other has to fail here.
+//! The two doors onto one set of waits: a `needs` entry on a row, and a `wait_on` key. These tests
+//! derive both vocabularies from what the model is TOLD and what the door TAKES and hold them to
+//! each other: a kind added to one and not the other fails here.
 
 use super::*;
 
@@ -105,7 +104,7 @@ fn needs_kinds(s: &ToolSchema) -> Vec<String> {
 }
 
 /// The keys the schema tells a model one `wait_on` entry may carry, sorted - the argument's own
-/// list and the one an entry carries (R498), which must be the same vocabulary.
+/// list and the one an entry carries, which must be the same vocabulary.
 fn wait_on_keys(at: &Value) -> Vec<String> {
     let mut out: Vec<String> = at["items"]["properties"]
         .as_object()
@@ -123,13 +122,8 @@ fn names(sentence: &str, key: &str) -> bool {
     sentence.contains(&format!("`{key}`")) || sentence.contains(&format!("\"{key}\""))
 }
 
-/// One set of waits, two doors, and the same words in both: what a `needs` entry may carry is what
-/// a `wait_on` entry may name, once the two keys that are not waits are taken out (`content` is the
-/// row itself, `detach` takes the waits off) and `ask` is put back - a question to another session
-/// is the one thing only `wait_on` may write.
-///
-/// R518 was this test's absence: `monitor` had been a `needs` kind and a `NeedFate` since the board
-/// existed, and the `wait_on` door answered `unknown field`.
+/// What a `needs` entry may carry is what a `wait_on` entry may name, minus the two keys that are
+/// not waits (`content`, `detach`) and plus `ask`, which only `wait_on` may write.
 #[test]
 fn every_needs_kind_has_a_wait_on_key() {
     let s = TodoWriteTool::new(Arc::new(TodoBoard::new(Vec::new()))).schema();

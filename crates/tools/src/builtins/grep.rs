@@ -943,7 +943,7 @@ fn stopped(scan: &Scan, stop: &Stop, scope: &str, bound: std::time::Duration) ->
              the turn; ask again on a narrower scope."
         )),
         // The operator stopped the turn: the scan gave up between pages rather than hold a turn
-        // nobody is waiting on any more (R617).
+        // nobody is waiting on any more.
         Stop::Cancelled => Invocation::interrupted(body),
         Stop::Channel(why) => {
             Invocation::failed(format!("the search could not read its tree: {why}"), body)
@@ -1773,9 +1773,9 @@ mod pushdown_tests {
         }
     }
 
-    /// A backend over a real tree that CAN run a command: a remote host or a VM, which is where the
-    /// pages this tool used to pay for were round trips. `describe` carries a serial so two of them
-    /// never share a probe: the probe cache is keyed by the backend's identity.
+    /// A backend over a real tree that CAN run a command: a remote host or a VM, where each page
+    /// is a round trip. `describe` carries a serial so two never share a probe: the probe cache is
+    /// keyed by the backend's identity.
     struct Run {
         inner: HostBackend,
         mode: Loud,
@@ -2085,7 +2085,7 @@ mod walk_guard_tests {
 
     use crate::testing::writable_harness;
 
-    /// R617: a small tree with the heavy directories and a symlink loop in it is searched promptly.
+    /// A small tree with the heavy directories and a symlink loop in it is searched promptly.
     /// `target`, `node_modules` and `.git` are skipped, and a link back into the tree is listed
     /// but never walked - following it is how one search of a small tree never returned.
     #[test]
@@ -2125,10 +2125,8 @@ mod walk_guard_tests {
 mod long_line_tests {
     use crate::testing::writable_harness;
 
-    /// A hit on a line of 2 500 characters used to be cut at 400 characters with nothing marked as
-    /// shown, so the model could read a location and could not change it. It now shows a window
-    /// around the match, says which characters of how many it is, names the `read` that continues
-    /// it, and allows an edit inside what it showed.
+    /// A hit on a 2 500-character line shows a window around the match, says which characters of
+    /// how many it is, names the `read` that continues it, and allows an edit inside the window.
     #[test]
     fn a_hit_on_a_very_long_line_shows_its_window_and_that_window_can_be_edited() {
         let mut h = writable_harness();

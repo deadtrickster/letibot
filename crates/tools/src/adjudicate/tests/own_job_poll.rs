@@ -1,11 +1,8 @@
 //! A session that waits on its OWN job with a clock of its own, instead of trusting the delivery.
 //!
-//! The delivery is the harness's job (mac1 #4421): a job started with `background: true` ends the
-//! turn and its completion arrives on its own, and `job_wait` blocks on the handle and returns the
-//! moment it ends. What a session did instead, some twenty-five times overnight, was run a shell
-//! command that sleeps and then reads the job's spill file — and every one of those calls was
-//! itself a job, so each one died at the foreground bound with no answer at all, and the next one
-//! started the wait again. The rung refuses the shape and names the handle.
+//! A `background: true` job's completion arrives on its own and `job_wait` returns the moment it
+//! ends. A shell command that sleeps and then reads the spill file is itself a job that dies at
+//! the foreground bound with no answer. The rung refuses the shape and names the handle.
 
 use super::*;
 
@@ -36,8 +33,8 @@ fn poll_refusal(g: &AdjudicatedGate) -> Option<String> {
         .find_map(|r| (r.decision.by == "gate:own-job-poll").then(|| r.decision.basis.clone()))
 }
 
-/// The two shapes from #4421 — a `sleep` beside a read of the job's output, and a loop over it —
-/// refused, each naming the job the path carries so the tool that does the waiting takes it.
+/// The two shapes - a `sleep` beside a read of the job's output, and a loop over it - refused,
+/// each naming the job the path carries so the tool that does the waiting takes it.
 #[test]
 fn a_poll_on_the_sessions_own_job_is_refused_and_names_the_job() {
     for (command, job) in [

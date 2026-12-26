@@ -350,9 +350,8 @@ fn a_paraphrase_with_no_shared_word_is_refused_by_the_second_tier() {
     let _ = std::fs::remove_dir_all(&data);
 }
 
-/// The shape R422 was filed for: a log filed per run under one template. The same stem shape,
-/// the same abstract, the same headings - and a body that says what *that* run did, which is the
-/// one thing the score cannot see.
+/// A log filed per run under one template: the same stem, abstract and headings, and a body that
+/// says what *that* run did - the one thing the score cannot see.
 const RUN_LOG_1130: &str = "<!-- abstract: a llama.cpp rebase run, logged per run: what was \
                             rebased, what broke in the build, and what the models got wrong -->\n\n\
                             ## The rebase\n\nThe tree was rebased onto upstream master.\n\n\
@@ -1360,10 +1359,9 @@ fn the_notes_repo_is_read_and_written_directly_even_under_the_workspace() {
     );
 }
 
-/// The card's half of a notes write: the note as it is against the note the call would leave, worked
-/// out by the same [`note_text`] rule the write applies - and nothing at all for a call that would be
-/// refused, since that call leaves no file. This is the half the permission card used to get none of:
-/// a note is outside the session's tree, so nothing but this tool can read it.
+/// The card's half of a notes write: the note as it is against the note the call would leave, by
+/// the same [`note_text`] rule the write applies, and nothing for a call that would be refused.
+/// A note is outside the session's tree, so nothing but this tool can show it.
 #[test]
 fn a_write_previews_the_note_it_would_leave() {
     let h = writable_harness();

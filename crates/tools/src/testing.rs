@@ -1312,7 +1312,7 @@ pub fn wait_within(limit: std::time::Duration, cond: impl FnMut() -> bool) -> bo
 }
 
 /// A backend that answers [`ExecBackend::host_label`] with a host name: a session placed on
-/// another machine (R447). Nothing runs and no file is read - every operation refuses - so a
+/// another machine. Nothing runs and no file is read - every operation refuses - so a
 /// tool that reaches for this machine instead of the placement says so by running it, and the
 /// refusal it owes is the only answer it can get.
 pub struct PlacedHost {
@@ -1357,7 +1357,7 @@ impl crate::backend::ExecBackend for PlacedHost {
     }
 }
 
-/// A placed machine that ANSWERS (R452): a canned `ps` table and the pids `kill` succeeds on.
+/// A placed machine that ANSWERS: a canned `ps` table and the pids `kill` succeeds on.
 /// Both doors a placed session's process tools go through - the backend's `run` and the
 /// monitor poller's [`crate::exec::ProcessHost::probe`] - dispatch into the same table, so a
 /// test says once what the machine's processes are and every tool answers from there. A
@@ -1510,7 +1510,7 @@ impl PlacedMachine {
     }
 }
 
-/// A placement that ANSWERS (R452): [`ExecBackend::host_label`] names the machine, `run` goes
+/// A placement that ANSWERS: [`ExecBackend::host_label`] names the machine, `run` goes
 /// to a [`PlacedMachine`], and `processes_arc` hands out the process host the monitor polls
 /// through - the shape a placed session's `ps`, `pkill` and `monitor` tests need. `processes`
 /// is `None` for the tools that never reach a process host, and the monitor tests fill it in.

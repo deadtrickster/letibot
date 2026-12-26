@@ -1,19 +1,13 @@
-//! R430 at the gate: a delete of the exact path the session's brief named is admitted without a
-//! card, and a delete of anything else — the parent of that path, something inside it, a path the
-//! brief never spelled out, a path plus one more — asks exactly as it did before this rung existed.
-//!
-//! The brief is the operator's own sentence, so these tests are about one thing: that the *path* is
-//! matched and nothing else is swept in with it. The oracle's half (an ALLOW has to cite an
-//! operator's words, and a brief spoken as a peer prompt is not one) is why the match lives here at
-//! all; see [`crate::briefed`]'s header.
+//! A delete of the exact path the session's brief named is admitted without a card. Anything else
+//! - the parent, something inside, a path the brief never spelled out absolute - still asks.
+//! The tests are about one thing: the path is matched and nothing else is swept in with it.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 
-/// The opening sentence of the session R430 was filed from: work to do, and one directory named
-/// for deletion at the end.
+/// A session opening: work to do, and one directory named for deletion at the end.
 const BRIEF: &str = "Fix R430, then rm -rf /build/target-pkg-r430 once the tests are green.";
 
 /// A gate at `mode` whose adjudicator counts what it is asked and answers `allow` to each, with
@@ -79,9 +73,8 @@ fn a_path_a_brief_assigned_to_a_variable_is_the_path_the_brief_named() {
     assert_eq!(g.log[0].decision.by, "gate:brief");
 }
 
-/// R434: the line the ticket was filed for — `chmod -R u+rwX` over a build directory the `rm -rf`
-/// then removes, against a brief naming that directory. The chmod is the way to the delete, so it
-/// is admitted as the delete, unasked, and the row says so.
+/// `chmod -R u+rwX` over a build directory the `rm -rf` then removes, against a brief naming that
+/// directory: the chmod is the way to the delete, so it is admitted as the delete, unasked.
 #[test]
 fn a_chmod_on_the_brief_path_is_admitted_with_the_delete_it_clears_the_way_for() {
     let brief = "Fix R434, then rm -rf /build/tmp/r433 once the tests are green.";

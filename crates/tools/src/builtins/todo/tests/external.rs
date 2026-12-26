@@ -24,7 +24,7 @@ fn waiting(what: &str, since_ms: Option<u64>) -> TodoItem {
 
 /// Inside the window the row is silent and the clock is armed for its end; past it the row is
 /// asked about with the three acts that end the question, and then once per DOUBLING window - 2 h,
-/// 6 h, 14 h - rather than on the check's ladder (R453).
+/// 6 h, 14 h - rather than on the check's ladder.
 #[test]
 fn an_external_wait_is_quiet_for_its_window_and_asked_about_after_it() {
     let board = vec![waiting("R156's review at arangodb", Some(T0))];
@@ -60,16 +60,15 @@ fn an_external_wait_is_quiet_for_its_window_and_asked_about_after_it() {
     assert!(text.contains("\"detach\": true"), "{text}");
     // Past the first window the wait is a wait still: what crossed is the silence about it. So the
     // clock is armed for the END of the doubled window, and the plan says the wait rather than
-    // "nothing can start" (R453).
+    // "nothing can start".
     assert_eq!(
         when_an_external_wait_is_reasked(&board, &after),
         Some(Duration::from_millis(hours(4) - 1) + Duration::from_secs(1)),
         "the next re-ask is the end of the doubled window (6 h from the wait), not a ladder step"
     );
 
-    // Delivered once, then left alone until the next window ends: the ladder is not re-armed for a
-    // plan of nothing but waits, because its identity is a sentence and a sentence that carries an age
-    // says something new every minute - which is the metronome R453 is about.
+    // Delivered once, then left alone until the next window ends: a sentence carrying an age
+    // says something new every minute, so the ladder is not re-armed for a plan of only waits.
     let t1 = t0 + Duration::from_millis(hours(1)) + Duration::from_secs(1);
     assert!(clock.due_now(t1));
     clock.rearm(&board, t1, &none, &after);

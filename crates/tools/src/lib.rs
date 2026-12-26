@@ -20,7 +20,7 @@ pub mod args;
 pub mod attach;
 pub mod authorise;
 pub mod backend;
-/// R430: the session's brief as authority for exactly the paths it names, and the mechanical
+/// The session's brief as authority for exactly the paths it names, and the mechanical
 /// match that keeps it to that. See the module's own header for why the oracle cannot do this.
 pub mod briefed;
 pub mod builtins;
@@ -57,7 +57,7 @@ pub mod gatekeeper;
 pub mod git;
 pub mod grant;
 pub mod grant_ledger;
-/// The fixed prompt-head tool set (R602).
+/// The fixed prompt-head tool set.
 pub mod head;
 pub mod head_run;
 pub mod heredoc;

@@ -19,8 +19,7 @@ use letibot_code::shell::{Construct, Decides, Normalised, Stage};
 use crate::adjudicate::{AdjudicationRequest, Tier};
 use crate::intent::{Baseline, Intent, Region, UNRESOLVED_TARGET};
 
-/// The branch prefixes that are a session's work by name: the operator's rule (2026-11-23), and
-/// the two they settled on.
+/// The branch prefixes that are a session's work by name, as the operator settled them.
 pub const OWN_BRANCHES: [&str; 2] = ["ik/", "wt-"];
 
 /// Where an owned call lands, as the row records it and the card's basis reads it.
@@ -152,9 +151,8 @@ impl Owned {
     }
 
     /// Where `path` sits, when this session owns it. Both sides are read after resolving links:
-    /// an owned root reached under a link to it is the same directory (R423 - a box that was
-    /// renamed keeps its old hostname as a link, and a session told that spelling writes its own
-    /// scratch), and a link inside an owned root that points out is not the session's.
+    /// an owned root reached under a link (a renamed box's old hostname) is the same directory,
+    /// and a link inside an owned root that points out is not the session's.
     pub fn covers(&self, path: &Path) -> Option<Where> {
         // [`crate::view::key`] is the lexical path with its deepest existing ancestor canonicalised,
         // so a path not created yet is keyed under the place it would land.
@@ -242,7 +240,7 @@ pub fn admits(
     {
         return Err("it names ~/.config/letibot/keys, which no session owns".into());
     }
-    // R414: the parts the grammar could not spell out widen the call only when they come from
+    // The parts the grammar could not spell out widen the call only when they come from
     // outside it. A loop variable this command's own `read` binds, a name it assigns, or the output
     // of its own substitution is the session's own data: the stages say what runs and where it
     // lands, and the unknown word is an argument inside them.
@@ -350,7 +348,7 @@ fn effects(
     match placed {
         Some(at) => Ok(at),
         None => {
-            // R414: a box fact is the machine's own state - how full a disk is, how many cores, the
+            // A box fact is the machine's own state - how full a disk is, how many cores, the
             // load, the account this runs as - and `df -h /build` names a FILESYSTEM rather than
             // opening `/build`. So a line of nothing but these is the session looking at the host it
             // was given. `cat /etc/hostname` is not a box fact and still asks: reading a file the
@@ -377,7 +375,7 @@ fn effects(
                 ) {
                     continue;
                 }
-                // R445: a pure read whose every placed path is the session's own - `git -C <the
+                // A pure read whose every placed path is the session's own - `git -C <the
                 // worktree it added> branch --show-current` reads a path its own command created,
                 // and the region alone cannot say which path made it. The reading's own placed
                 // paths are the answer: every anchored path a read verb landed on must be covered,
@@ -398,7 +396,7 @@ fn effects(
 }
 
 /// Whether every anchored path a read verb landed on is a place this session owns - a worktree it
-/// was opened in, its scratch, a temp directory, or a path its own command created (R445). A call
+/// was opened in, its scratch, a temp directory, or a path its own command created. A call
 /// that placed no path at all is `false`: an unplaced region is a widening, not a read of the
 /// session's own work.
 fn reads_covered(reading: &Baseline, owned: &Owned) -> bool {
@@ -409,7 +407,7 @@ fn reads_covered(reading: &Baseline, owned: &Owned) -> bool {
             .all(|t| owned.covers(Path::new(t)).is_some())
 }
 
-/// R445: every path this call writes or destroys is one THIS session's own command created - a log
+/// Every path this call writes or destroys is one THIS session's own command created - a log
 /// its build redirected into, a tree its `git worktree add` left behind. A path the session created
 /// is owned for the session's lifetime, so working on it is the session working on its own work,
 /// and a card about its artefact is the boundary asking about the session itself.
@@ -495,7 +493,7 @@ const OWNABLE_WHILE_UNRESOLVED: [Intent; 4] = [
     Intent::ExecuteCode,
 ];
 
-/// R414: whether the parts of this reading the grammar could not resolve widen the call.
+/// Whether the parts of this reading the grammar could not resolve widen the call.
 ///
 /// `Ok` when each of them is a value this command makes for itself - a variable its own `read`
 /// binds, a name it assigns in the same line, or the output of a command this reading resolved as a
@@ -725,7 +723,7 @@ fn unknown_is_data(stage: &Stage, owned: &Owned, workspace: &Path) -> bool {
         // Nobody can name the program, so nothing here says what the word becomes.
         return false;
     };
-    // R426: `cd` moves the session and opens nothing, so its word is not a destination and not code.
+    // `cd` moves the session and opens nothing, so its word is not a destination and not code.
     // Where it lands is judged by the substitution's own operands, which layer A places like any
     // other stage - `cd "$(cat /home/dead/dir)"` still asks, on the `cat`, not on the `cd`.
     if matches!(prog, "cd" | "pushd") {

@@ -563,12 +563,9 @@ mod tests {
         );
     }
 
-    /// R436 tail, the operator's live shape: a compound line whose every OTHER stage only moves or
-    /// reads the shell carries the pin for its one script run. `cd` places the run, `| tail`
-    /// rewrites a stream, `timeout` is unwrapped into the interpreter - and the `exec` in the
-    /// script's own last line is the body's, folded in, not a stage of this line. Two script runs
-    /// are still no pin's business, and a second stage that DOES work still keeps the ask (the
-    /// test above, `&& rm -rf`).
+    /// A compound line whose every OTHER stage only moves or reads the shell carries the pin for
+    /// its one script run: `cd` places it, `| tail` rewrites a stream, `timeout` is unwrapped, and
+    /// the script's own `exec` is the body's. A second stage that DOES work keeps the ask.
     #[test]
     fn a_pin_is_made_for_the_one_script_stage_of_a_line_that_only_moves_or_reads() {
         let one = script(

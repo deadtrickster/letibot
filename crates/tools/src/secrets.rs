@@ -61,10 +61,8 @@ pub const STORES: &[Store] = &[
     both(".ssh"),
     both(".gnupg"),
     both(".aws"),
-    // The operator's ruling (2026-11-23): a top-level session runs `kubectl` against the clusters
-    // its project's `.env` names, and a `KUBECONFIG` under `~/.kube` is the ordinary case there.
-    // A child has no cluster to spend, so the store is masked in a child's view only - the same
-    // ruling `gh` and `psql` already have.
+    // The operator's ruling: a top-level session runs `kubectl` against the clusters its project's
+    // `.env` names, so `~/.kube` is masked in a child's view only - as `gh` and `psql` are.
     tight(".kube"),
     both(".netrc"),
     tight(".config/gh"),

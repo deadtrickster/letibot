@@ -310,8 +310,7 @@ fn batch(ctx: &mut InvokeCtx<'_>, path: &str, args: &Value) -> Invocation {
     // before it left it, on a checkout of the ledger that is thrown away unless the whole batch
     // writes, and the ledger is updated once in write_out.
     let mut shown = ctx.files.checkout(path);
-    // Every step the shown-lines gate refuses, for the one refusal at the end: a batch's refusal
-    // names every uncovered step at once, not only the first (R493, mac1 #4427).
+    // A batch's refusal names every uncovered step at once, not only the first.
     let mut refused: Vec<RefusedStep> = Vec::new();
     for (i, step) in steps.iter().enumerate() {
         let n = i + 1;
@@ -548,9 +547,7 @@ fn runs(lines: &[usize]) -> String {
 }
 
 /// The refusal's reason: one clause per class of uncovered lines, so a range that mixes shown
-/// and never-shown lines says "not been shown" about the latter and nothing about the former
-/// (R493, mac1 #4427: "changed since this session was shown them" was said of a line no read
-/// had ever shown).
+/// and never-shown lines says "not been shown" about the latter and nothing about the former.
 fn class_reasons(class: &SpanClass, path: &str) -> String {
     let mut parts: Vec<String> = Vec::new();
     if !class.never.is_empty() {
@@ -663,7 +660,7 @@ fn unshown_refusal(
     Invocation::failed(class_reasons(class, path), payload)
 }
 
-/// The one refusal for a batch with uncovered steps (R493): every refused step's uncovered lines
+/// The one refusal for a batch with uncovered steps: every refused step's uncovered lines
 /// in one message, each with its own on-disk lines and `read`, instead of the first alone.
 fn batch_gate_refusal(
     files: &FileLedger,
@@ -1126,8 +1123,7 @@ fn lines_containing(file: &FileText, token: &str) -> Vec<(usize, String)> {
         .collect()
 }
 
-/// R493's tests live in their own file, so they can be proven red against this file's
-/// pre-fix code.
+/// Kept in their own file so they can be run against an older copy of this one.
 #[cfg(test)]
 mod unshown_wording;
 

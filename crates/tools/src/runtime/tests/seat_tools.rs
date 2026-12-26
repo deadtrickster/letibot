@@ -1,20 +1,12 @@
-//! Every message that names a tool must name one the seat it is shown to actually holds (R513,
-//! mac1 #4520).
+//! Every message that names a tool must name one the seat it is shown to actually holds; a child
+//! told to call `job_kill` without it goes looking for a pid to signal.
 //!
-//! The measurement behind it: over 48 hours the Mac's store held 24 coder and 12 reviewer children,
-//! every one of them with `bash` and not one with `job_output`, `job_wait`, `job_kill`, `job_list`
-//! or `monitor` - while `bash`'s own description, the `STILL_RUNNING` body, the gate's own-job-poll
-//! refusal and the process-predicate refusal all told them to call those verbs. A child read "I do
-//! not have `job_kill` in my tool list" off its own prompt and went looking for a pid to signal.
+//! Two claims:
 //!
-//! Two claims here, and they are different:
-//!
-//! 1. Every role that lists `bash` also lists the verbs `bash`'s own text names
-//!    ([`BESIDE_BASH`]) - the structural half, which is what makes the static descriptions
-//!    (`bash`'s schema is one string for every seat) true wherever it is seated.
-//! 2. Every message this build composes around a job names only what that seat holds, and a seat
-//!    that holds none of the verbs is told the fallback instead - the wording half, which is what
-//!    covers a seat narrowed below its role by a skill's `allowed-tools` or a downgrade.
+//! 1. Every role that lists `bash` also lists the verbs `bash`'s own text names ([`BESIDE_BASH`]),
+//!    so `bash`'s one schema string is true wherever it is seated.
+//! 2. Every message composed around a job names only what that seat holds, and a seat holding
+//!    none of the verbs is told the fallback - which covers a seat narrowed below its role.
 
 use super::*;
 use crate::runtime::BESIDE_BASH;

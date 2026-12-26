@@ -1,4 +1,4 @@
-//! R511: a `command` monitor is run ONCE, and the friction was a model that read its exit as
+//! A `command` monitor is run ONCE, and the friction was a model that read its exit as
 //! "not yet". Three claims, each its own refusal or its own declaration:
 //!
 //! - a line that is already over says so, in words that name the once-only rule and print the
@@ -205,7 +205,7 @@ fn failed(r: &crate::result::ToolResult) -> bool {
     matches!(r.outcome, ToolOutcome::Failed { .. })
 }
 
-/// The reported friction, as a refusal (R511): `ssh lab1x1 'test -f X'` armed as a `command`
+/// The reported friction, as a refusal: `ssh lab1x1 'test -f X'` armed as a `command`
 /// watch, the model reading a non-zero exit as "not yet, keep polling until 0". The refusal has
 /// to say the line runs ONCE and is not polled, and print the caller's own line rewritten as
 /// the loop that would wait for it.
@@ -272,7 +272,7 @@ fn the_loop_it_prints_stays_a_loop_for_a_line_with_semicolons() {
     );
 }
 
-/// The half that makes the remote-file watch possible at all (R511): `until: true` re-runs the
+/// The half that makes the remote-file watch possible at all: `until: true` re-runs the
 /// line until it exits 0, and fires on that exit rather than on the first non-zero one.
 #[test]
 fn until_true_watches_a_condition_that_is_not_true_yet_and_fires_when_it_is() {
@@ -350,7 +350,7 @@ fn until_on_a_line_that_is_already_true_says_so() {
     );
 }
 
-/// One refusal for every problem (R511): the line is already over AND the ttl is past the cap.
+/// One refusal for every problem: the line is already over AND the ttl is past the cap.
 /// The old shape named the line alone, so the second mistake cost a whole turn to find.
 #[test]
 fn a_call_with_two_mistakes_names_both_in_one_refusal() {

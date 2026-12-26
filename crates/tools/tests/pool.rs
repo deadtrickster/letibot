@@ -315,7 +315,7 @@ impl Tool for Held {
     }
 }
 
-/// R617: a round's calls of other access classes are independent too. A slow session call (the
+/// A round's calls of other access classes are independent too. A slow session call (the
 /// `digest` of the report) must not hold a command beside it: both start together.
 #[test]
 fn a_slow_session_call_does_not_hold_a_command_beside_it() {
@@ -348,7 +348,7 @@ fn a_slow_session_call_does_not_hold_a_command_beside_it() {
 }
 
 /// A tool that declares its calls exclusive is a barrier like a write: it waits for the batch
-/// ahead and the batch after waits for it (R617).
+/// ahead and the batch after waits for it.
 struct Exclusive(Spans);
 
 impl Tool for Exclusive {
@@ -400,7 +400,7 @@ fn a_declared_exclusive_tool_is_a_barrier() {
     }
 }
 
-/// The wait a call had since the round's proposal reaches the tool (R617): `bash`'s foreground
+/// The wait a call had since the round's proposal reaches the tool: `bash`'s foreground
 /// threshold and every other budget that counts from the proposal read it from here.
 struct Queued;
 

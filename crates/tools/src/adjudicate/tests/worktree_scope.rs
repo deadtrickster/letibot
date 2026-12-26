@@ -1,16 +1,10 @@
-//! R437: a session opened on a plain worktree owns that worktree exactly as a package owns its
-//! worktree, and an ordinary build or test line inside it is its own work.
+//! A session opened on a plain worktree owns it exactly as a package owns its worktree, and an
+//! ordinary build or test line inside it is its own work.
 //!
-//! The report (`cc@dead`, dm #4128) said a `leticode_start` session on a worktree with no `package`
-//! had `cmake`, `python3`, `mkdir`, `flock` and `git commit` refused *inside its own worktree*, and
-//! guessed that the worktree was never registered as an owned root. That is not what the tree does:
-//! [`crate::ownership::Owned`] is built in one place, from the session's own workspace, with no
-//! package arm - so the first test below is the guard that it stays that way, not a fix.
-//!
-//! What the screen does refuse, and what the second half of this file fixes, is a command with one
-//! word layer A has no entry for: `Unknown` is a whole-call verdict, so `cmake --build build &&
-//! ctest` was unplaceable and went to the guard model, which had nothing in the trail to answer
-//! with. The fix is to name the program (R436's idiom for `flock`), never to widen the screen.
+//! [`crate::ownership::Owned`] is built in one place, from the session's workspace, with no
+//! package arm; the first test guards that. `Unknown` is a whole-call verdict, so one unnamed word
+//! (`cmake`, `ctest`) makes a line unplaceable. The fix is to name the program, never to widen the
+//! screen.
 
 use super::*;
 
@@ -83,9 +77,8 @@ fn a_write_outside_the_worktree_still_asks() {
     }
 }
 
-/// R437's fix: the build-and-test drivers that were `Intent::Unknown`. One unnamed word made the
-/// whole call unplaceable, so `cmake --build build && ctest` - nothing but the session's own tree -
-/// became a guard-model question that the trail could not answer.
+/// Build-and-test drivers are named, not `Intent::Unknown`: one unnamed word made
+/// `cmake --build build && ctest` unplaceable and a guard-model question.
 #[test]
 fn the_build_and_test_cohort_is_the_sessions_own_work() {
     for command in [

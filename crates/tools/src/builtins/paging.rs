@@ -16,7 +16,7 @@ pub enum Stop {
     /// The call spent its wall clock: [`crate::runtime::Limits::call_timeout`].
     Time,
     /// The operator stopped the turn while the scan was running: the call asked
-    /// [`InvokeCtx::cancelled`] between pages and gave up (R617).
+    /// [`InvokeCtx::cancelled`] between pages and gave up.
     Cancelled,
     /// The substrate stopped answering. The string is the last error it gave.
     Channel(String),

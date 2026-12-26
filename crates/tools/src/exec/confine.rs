@@ -1036,20 +1036,14 @@ pub const NETWORK_ROOTS: &[&str] = &[
 /// would be wrong in both directions, a keep list only in the visible one.
 pub const KEEP_ENV: &[&str] = &["PATH", "TERM", "LANG", "LC_ALL", "TZ"];
 
-/// R547: the pair that dials the user's own systemd manager. `systemctl --user`,
-/// `systemd-run --user` and `busctl --user` read `$DBUS_SESSION_BUS_ADDRESS`, fall back to
-/// `$XDG_RUNTIME_DIR/bus`, and with neither set say only `$XDG_RUNTIME_DIR ... not defined`
-/// — which is what a session's bash said on arangodb1, where the project's rule is to run
-/// every database server under `systemd-run --user` (#4611). The address is COMPUTED from
-/// the uid and not inherited from this process, because a daemon's own `XDG_RUNTIME_DIR`
-/// is a scratch directory in tests and under the gate (gate-env.sh), while the manager
-/// lives at `/run/user/<uid>` wherever systemd answers.
+/// The pair that dials the user's own systemd manager: `systemctl --user` and friends read
+/// `$DBUS_SESSION_BUS_ADDRESS`, then `$XDG_RUNTIME_DIR/bus`. Computed from the uid, not
+/// inherited, because the daemon's own `XDG_RUNTIME_DIR` is a scratch directory in tests and
+/// under the gate.
 ///
-/// Whether the SOCKET is there is the mount view's answer, not this pair's: a wide seat
-/// holds the machine and does not mask `/run/user/<uid>/bus` (only the `letibot` directory
-/// beside it is covered), and a tight view gets a fresh `/run`, where no socket is — so it
-/// is handed no pointer either, and `systemd-run --user` there reads as the absent manager
-/// it is rather than as a broken one.
+/// Whether the SOCKET is there is the mount view's answer: a wide seat sees
+/// `/run/user/<uid>/bus`, and a tight view's fresh `/run` has none, so `systemd-run --user` there
+/// reads as the absent manager it is.
 pub fn user_bus_env() -> [(&'static str, String); 2] {
     // SAFETY: `getuid` cannot fail and takes no arguments.
     let rd = format!("/run/user/{}", unsafe { libc::getuid() });
@@ -1712,7 +1706,7 @@ impl Boundary {
                 Egress::Host { why } => format!("the host's network, by decision — {why}"),
             }
         ));
-        // R547: the user bus is part of what the environment carries, and it belongs to
+        // The user bus is part of what the environment carries, and it belongs to
         // the VIEW and not to the namespace table: the wide seat holds the socket unmasked
         // and is handed the address; the tight view's fresh `/run` holds no socket, and no
         // pointer is offered either. A model decides `systemd-run --user` from this line.
@@ -3013,20 +3007,14 @@ pub(crate) fn prepared(mut view: ViewSpec) -> Result<ViewSpec, ExecError> {
     {
         *d = c;
     }
-    // And every path the view NAMES - a grant, a mask, a protection, a cover - made real for the
-    // same reason the project and the home are: bwrap creates a mount's DESTINATION, and it creates
-    // it through whatever the spelling says. A destination under a link is one it cannot create
-    // when the link's target is not in the view (a `$HOME` under a scratch root's `/tmp/lbt-<pid>`,
-    // a mac `/var` → `/private/var`), and one such entry refuses the WHOLE argv: MEASURED (R520),
-    // a daemon whose home was such a link refused the wide seat over `$HOME/.gitconfig` and exited
-    // 1 before it ran a word. A mask names a store that may be gone, so a path that does not
-    // resolve is made real down to its deepest existing parent and the rest re-joined.
+    // Every path the view NAMES - a grant, a mask, a protection, a cover - is made real: bwrap
+    // creates a mount's DESTINATION through the spelling, and one destination under a link whose
+    // target is not in the view refuses the WHOLE argv. A path that does not resolve is made real
+    // down to its deepest existing parent and the rest re-joined.
     //
-    // A grant and a `covered` dir's kept NAME are the exception, and it is the reason
-    // `made_real_name` exists: both are there so a program can spell them, so their last component
-    // stays as written. A kept entry is often a symlink itself (an agent socket linked in from
-    // `/run/user/<uid>/…`, `~/.cargo` → `/data/cargo`), and canonicalising the whole path would
-    // move the bind to the target and leave the covered dir without the name the program uses.
+    // A grant and a `covered` dir's kept NAME keep their last component as written
+    // (`made_real_name`): both exist so a program can spell them, and the last component is often
+    // a symlink itself.
     for g in view.grants.iter_mut() {
         *g.path_mut() = made_real_name(g.path());
     }
@@ -3779,7 +3767,7 @@ fn pieces_of(
         arg(&mut a, "TMPDIR");
         arg(&mut a, d.display().to_string());
     }
-    // R547: the user's systemd bus. A wide seat is this machine as this user, and the view
+    // The user's systemd bus. A wide seat is this machine as this user, and the view
     // does not mask `/run/user/<uid>/bus` — the `--clearenv` above was the only thing
     // keeping a command from dialing it, and a project rule that runs its servers under
     // `systemd-run --user` needs the address to dial at all. A tight view gets no pair:

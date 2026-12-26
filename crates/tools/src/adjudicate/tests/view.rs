@@ -695,7 +695,7 @@ fn an_unreadable_ledger_unbinds_the_view_grants_it_held() {
     assert_eq!(view.covers(path, ViewAccess::Read), None);
 }
 
-/// R416, at the door a view opens: a point that admits everything binds a hidden path by the
+/// At the door a view opens: a point that admits everything binds a hidden path by the
 /// mode rather than putting a card up, and settles the claim so a later look is covered. The
 /// other points still ask - a path outside the bind is a question wherever somebody has to be
 /// standing inside one.

@@ -356,7 +356,7 @@ fn stuck(
 }
 
 /// The owner has no work left: the session goes out of sight with the reason, and its rows are
-/// never touched (R184's remainder).
+/// never touched.
 fn settled(
     store: &Store,
     ops: &Ops,

@@ -104,9 +104,8 @@ impl StubEngine {
             while !flag.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, _)) => {
-                        // A socket accepted from a nonblocking listener may be nonblocking itself (BSD):
-                        // a read that lands before the request does would drop the stream - a Broken pipe
-                        // at the client, once in some runs (MEASURED 2026-12-01, 1 of 3 on macOS).
+                        // A socket accepted from a nonblocking listener may be nonblocking itself
+                        // (BSD): a read that lands before the request would drop the stream.
                         let _ = stream.set_nonblocking(false);
                         let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(30)));
                         let mut reader = BufReader::new(&stream);

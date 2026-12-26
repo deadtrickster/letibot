@@ -1,12 +1,8 @@
 //! The temp directory the daemon opened for this session, and nothing else under that name.
 //!
-//! A confined session is given `<owner root>/tmp/session`: the daemon makes it 0700 for that
-//! session alone, binds it as the command's `/tmp`, adds it to the file fence, hands it to
-//! `close()` to be removed, and prints it to the model as its scratch. Every one of those says
-//! "this is where you write" - and a `write` into it asked (R456, 2026-12-29: a session writing
-//! its own gate script to `tmp/session/r456-gate.sh`). The gate never knew the path existed:
-//! [`crate::intent::Surroundings::scratch`] is the DAEMON's scratch root, which a confined
-//! session's view does not even hold.
+//! A confined session's `<owner root>/tmp/session` is 0700 for that session, bound as its `/tmp`,
+//! fenced in, removed at close and shown as its scratch, so a write there is its own work.
+//! [`crate::intent::Surroundings::scratch`] is the DAEMON's scratch root, which the view lacks.
 
 use super::*;
 

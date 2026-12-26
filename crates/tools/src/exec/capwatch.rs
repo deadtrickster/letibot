@@ -1,23 +1,13 @@
 //! The memory cap on a host whose kernel will not hold one.
 //!
-//! On cgroup v2 the cap is `memory.max` and the kernel enforces it at the instant a process
-//! reaches it; nothing here runs, and nothing here needs to. On a host whose tree has no memory
-//! controller — macOS's process groups, a Linux box with no delegated cgroup — `cap_memory` can
-//! record a number and no kernel will act on it. That is the hole R448 is: a `bash` job on mac1-4
-//! (`while :; do a.append('x'*10_000_000); done`, no `memory` argument) grew for 1h44m until macOS
-//! killed the session, and the tool's own memory caps never once applied, because on that platform
-//! `ScopeTree::cap_memory` returned `Err` and the job ran with `MemoryCap::NotAsked` and no
-//! reader.
+//! On cgroup v2 the kernel enforces `memory.max` and nothing here runs. With no memory controller
+//! (macOS process groups, a Linux box with no delegated cgroup) `cap_memory` can only record a
+//! number, so a poller keeps it: one look a second at each watched scope through
+//! [`ScopeTree::memory_use`], and the tree's kill when two readings in a row are past the number.
+//! There is no interrupt to hook.
 //!
-//! So the cap is kept by a poller instead: one look a second at each watched job's scope through
-//! [`ScopeTree::memory_use`], and the tree's own kill when a reading — and the one after it — are
-//! past the number. A second of growth on a box with 16 GiB to spare is a far smaller price than
-//! the session that died, and it is the only price available: there is no interrupt to hook.
-//!
-//! This module is the *keeper* of the promise, not a second policy: the number comes from
-//! [`cap_to_hold`], which reads the same [`MemoryCap`] the cgroup path wrote. Where the kernel
-//! holds the cap, `memory_cap_is_kernel_held` is `true`, no thread starts, and nothing in this
-//! file runs.
+//! Not a second policy: the number comes from [`cap_to_hold`], over the same [`MemoryCap`] the
+//! cgroup path wrote.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -31,13 +21,9 @@ use super::scope::{ScopeTree, human_bytes};
 /// [`JobState::word`], so the row reads `killed by its memory cap — killed at 6.2 GiB (cap 4 GiB)`.
 pub const MEMORY_CAP_KILL: &str = "its memory cap";
 
-/// How often the watcher looks.
-///
-/// One second is the whole cost of the design: a job that doubles its footprint every second
-/// reaches a 16 GiB cap one doubling late at worst. It is not smaller because each look walks
-/// `/proc` (or every pid's `rusage`) for every watched scope, and a poller that costs the box more
-/// than the work it watches is a poller somebody turns off. It is not larger because R448's job
-/// grew for 1h44m: the bound has to arrive long before the box runs out.
+/// How often the watcher looks. Each look walks `/proc` (or every pid's `rusage`) per watched
+/// scope, so smaller costs the box too much; a doubling-per-second job still reaches a 16 GiB cap
+/// at most one doubling late.
 pub const POLL_TICK: Duration = Duration::from_secs(1);
 
 /// The cap a watched job is held to, or `None` when nothing is to hold it. Pure, so the three
@@ -121,8 +107,8 @@ impl CapWatch {
                 .name("letibot-capwatch".into())
                 .spawn(move || watch.run(tree))
             {
-                // Said rather than swallowed: on this platform a failed poller means a cap that
-                // reads as held and is not, which is the exact silence R448 was written against.
+                // Said rather than swallowed: a failed poller here means a cap that reads as
+                // held and is not.
                 eprintln!(
                     "letibot: the memory cap watcher did not start ({e}); jobs run with NO \
                      memory bound on a host with no kernel memory controller"
@@ -295,8 +281,8 @@ mod tests {
 
     #[test]
     fn no_cap_asked_for_is_the_poll_default_not_nothing() {
-        // The R448 job: no `memory` argument on a host with no controller. `NotAsked` is exactly
-        // the case the default exists for, and the default is a quarter of RAM up to 16 GiB.
+        // No `memory` argument on a host with no controller: `NotAsked` gets the default, a
+        // quarter of RAM up to 16 GiB.
         assert_eq!(cap_to_hold(&MemoryCap::NotAsked, 8 * GIB), Some(8 * GIB));
         assert_eq!(
             cap_to_hold(&MemoryCap::NotAsked, poll_default_cap(Some(32 * GIB))),

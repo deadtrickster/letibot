@@ -1,4 +1,4 @@
-//! R276: each auto-archive rule writes its reason, the guards keep a held session in the list,
+//! Each auto-archive rule writes its reason, the guards keep a held session in the list,
 //! and the backfill's dry run lists exactly what the rules pick.
 
 use std::path::PathBuf;

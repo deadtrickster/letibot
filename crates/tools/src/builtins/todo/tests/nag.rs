@@ -554,7 +554,7 @@ fn a_chain_that_bottoms_out_in_a_working_child_says_nothing_can_start_nothing() 
     assert!(said.contains("s-pkg"), "{said}");
 }
 
-/// R453, the reported failure. A board whose every open row waits on something that cannot be moved
+/// The reported failure. A board whose every open row waits on something that cannot be moved
 /// here read as "NOTHING can start … a plan where nothing can start is a plan to fix" the moment one
 /// of those waits passed its two-hour silence: a lapsed `external` wait stopped counting as a wait, so
 /// a mixed board (one row on a person, one outside) fell past the parked path into the sentence that
@@ -613,7 +613,7 @@ fn an_all_waiting_board_is_never_called_a_plan_to_fix() {
     );
 }
 
-/// R453, the cadence: an `external` wait is asked about ONCE at two hours and then once per doubling
+/// The cadence: an `external` wait is asked about ONCE at two hours and then once per doubling
 /// window (2 h, 6 h, 14 h), not every pass. The clock is armed for the re-ask instant; the ladder is
 /// not in it, because a notice whose text carries an age reads as news every minute and re-arms the
 /// ladder at its shortest step forever.
@@ -663,11 +663,8 @@ fn an_external_wait_past_its_window_wakes_once_and_then_at_the_doubled_instant()
     );
 }
 
-/// R453 as the two reported sessions were ACTUALLY in, measured in the store: waits written as prose
-/// `needs` entries that name no row - a job handle (`job j11962`) and an outside process (`external
-/// rsync lab2x1 -> ~/models/...`) - left a board with nothing ready, and the check called that a plan
-/// to fix four times in twenty-five minutes (`s-1796756390882861994`, 21:12:27, 21:20:52, 21:28:53,
-/// 21:33:22). Such a wait is a wait: nothing here can see it end.
+/// Waits written as prose `needs` entries that name no row (`job j11962`, an outside rsync) leave
+/// a board with nothing ready. That is a wait the check cannot see end, not a plan to fix.
 #[test]
 fn a_wait_naming_no_row_is_a_wait_and_not_a_plan_to_fix() {
     let on_a_job = TodoItem {
@@ -718,7 +715,7 @@ fn a_wait_naming_no_row_is_a_wait_and_not_a_plan_to_fix() {
     );
 }
 
-/// R742: which checks say something the model can ACT on. The two that name no act - PARKED on the
+/// Which checks say something the model can ACT on. The two that name no act - PARKED on the
 /// operator's answer, and the WAITING re-ask of a wait that reports its own ending - are said for
 /// the record and open no turn; a free head and "nothing can start" both name a move on the board,
 /// and their turn runs. The one predicate both doors read is pinned here, where the sentences are.
@@ -767,7 +764,7 @@ fn only_the_parked_line_and_the_re_ask_name_no_act() {
         "a row is named to start: {said}"
     );
 
-    // And the "nothing can start" sentence names the act of unblocking it (R671): the turn runs.
+    // And the "nothing can start" sentence names the act of unblocking it: the turn runs.
     let blocked = vec![
         needs(
             "write the answer up",
@@ -789,7 +786,7 @@ fn only_the_parked_line_and_the_re_ask_name_no_act() {
         "a plan to fix names what to fix: {said}"
     );
 
-    // And the sentence for a plan whose ready set is EMPTY names the act of unblocking a row (R671):
+    // And the sentence for a plan whose ready set is EMPTY names the act of unblocking a row:
     // going quiet there would read as "nothing to do", the one wrong reading.
     let cycle = vec![
         needs("deploy", TodoStatus::Pending, &["run the tests"]),

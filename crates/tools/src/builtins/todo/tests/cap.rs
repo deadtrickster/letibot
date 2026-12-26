@@ -246,7 +246,7 @@ fn a_parents_target_write_follows_the_same_bounds() {
     );
 }
 
-// -- the cap counts OPEN rows (R456) --------------------------------------
+// -- the cap counts OPEN rows --------------------------------------
 
 /// The case that made the rule: completed rows never leave the board, so a cap over EVERY row
 /// wedges a busy session out, and the refusal's own hint ("mark finished work completed") is no
