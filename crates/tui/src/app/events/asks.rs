@@ -151,8 +151,15 @@ impl App {
                         self.open[i] = d;
                     }
                     _ => {
+                        let new = !self.open.iter().any(|o| o.req_id == d.req_id);
                         self.open.retain(|o| o.req_id != d.req_id);
                         self.open.push(d);
+                        // A card is answered with its turn in view: a held place in the scrollback
+                        // drew it under rows from an earlier answer.
+                        if new && !self.following() {
+                            self.scroll = 0;
+                            self.anchor = None;
+                        }
                     }
                 }
                 Disposition::Rendered
