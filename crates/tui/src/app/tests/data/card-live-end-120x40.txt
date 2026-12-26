@@ -1,7 +1,7 @@
   ▌ message 59
   ▌
 
-  ? `edit` wants write access [permission]
+  ? edit wants write access [permission]
       README.md
     no oracle was consulted for this one — the judgement is yours alone
     ▸ 1  Allow once
@@ -9,7 +9,7 @@
   ╭─ words ──────────────────────────────────────────────────────────────────────────────────────────────────────────╮
   │ › this row takes no words — ↑↓ marks a deny or an always-allow                                                   │
   ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-    answering: `edit` wants write access · ↑↓ or a row number marks · enter answers · esc: prompt
+    answering: edit wants write access · ↑↓ or a row number marks · enter answers · esc: prompt
 
   ╭─ prompt ─────────────────────────────────────────────────────────────────────────────────────────────────────────╮
   │ ›                                                                                                                │
