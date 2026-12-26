@@ -567,7 +567,7 @@ impl SteeringSource for HubSteering {
                 let mut said: Vec<String> = Vec::new();
                 for part in &now.parts {
                     let line = match part {
-                        Said::Room { seqs, text } => self.said(
+                        Said::Room { seqs, text, .. } => self.said(
                             &Facts::Room {
                                 items: seqs.len().max(1),
                             },

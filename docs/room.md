@@ -845,7 +845,9 @@ A session's daemon applies `to_me` to decide whether to start a turn. The coordi
 **Inbox replay.** Each principal has a cursor on the coordinator, set to the head of the log at its
 first `hello` (a reader hears what happens next) and kept while the coordinator runs. After a gap, `inbox`
 returns what the filter lets through after the cursor and counts the rest as `skipped`. The reader acks
-once it has handled the rows. Delivery is at least once. A head, which has no push, polls `read` with
+once it has handled the rows. Delivery is at least once, so the reader makes it once: a session's
+pen drops a chat line at or below the `cursor` its `welcome` carried, and every ack the session writes
+raises that mark (see **One message is read once**). A head, which has no push, polls `read` with
 `since` or `inbox`.
 
 **Said since.** (Agent sessions and externals only: the operator's seat gets no digest, its view is the full stored history through `read`.) A member that says `hello` is not replayed what it missed. The coordinator keeps, per
@@ -925,14 +927,11 @@ A cheap turn still takes only passing-by lines, and anything addressed waits for
 What rings: an `fyi` and an `announce` ring the reader they NAME and nobody else, a `blocker` always
 rings, and a passing-by line rings only when it touches the seat's work.
 
-**Held room lines are said as one digest.** A line nothing rang for - a peer's passing note, an `fyi`
-or an `announce` naming nobody - is queued and rings nothing, so an idle session would wait for a turn
-that may never come. For a peer's passing note two clocks end that wait, and both make a turn of
-their own: the quiet window (`[room] held_quiet_seconds`, ten minutes by default) after which the pen
-is said, and the pen's own bound (`wake::HELD_ROOM_MAX`), which rings at the push. An `fyi` or an
-`announce` is not on the quiet window's clock (`RoomLine::no_turn`): it asks nothing of its reader, so
-it makes no turn of its own and is said at that session's next turn, under the same heading. The door
-that opens a turn says the whole batch under one heading, in arrival order:
+**Held room lines ride the next turn.** A line nothing rang for - a peer's passing note, an `fyi`
+_or an `announce` naming nobody - is queued and rings nothing, and nothing turns it into a turn of its
+own: not a quiet window, not the pen's bound, and not the next bell. A wake whose whole take is such
+notes is the empty wake (`Harness::wake` hands the notes back unacked and runs no turn), and the door
+that opens a turn for a reason of its own says the whole batch under one heading, in arrival order:
 
 ```text
 [meanwhile] 3 room messages while you were idle:
@@ -953,6 +952,20 @@ head's picker and the head's own counter say `N held` while the pen is not empty
 (`SessionStatus::held_rooms`, `SessionEvent::HeldResults::room`). A message queued twice - the live
 push and a reconnect's replay - is one line: the pen drops the second copy at the push by
 `(room, seq)`, and the door drops it again when it builds the batch.
+
+**One message is read once.** The room's delivery is at least once: a coordinator that restarted
+pushes a line its replay window still holds (`Server::append_and_push`), a seat's `hello` is answered
+with the digest of everything after its seen mark, and a door whose turn never opened hands its take
+back. The daemon keeps, per session, the newest chat `seq` a turn of it carried (`wake::said_upto`): raised
+by every ack a door writes, seeded from the `cursor` a link's `welcome` carries (`Welcome.cursor`, the
+room's own record of where the seat's model stands), and never moved back. A line at or below it is
+dropped at the push and dropped at a hand-back. A reseat changes nothing - the session id, and so the
+mark, are the same - and a daemon that restarted starts from the room's cursor. A reconnect whose
+`welcome` shows the room's cursor behind what the session has read (an ack sent while the link was
+down) is answered with the ack the room missed (`SessionRoom::reack_what_the_room_missed`), or every
+later join digest would start behind what was read. MEASURED 2026-12-25:
+one peer-introduction line (`peer-intro:`, an `external` post naming nobody) was read three times by
+one 425k session in a day, each reading a turn that answered "Nothing pending."
 
 **A session that closes keeps the notes it never took.** Its queue goes with the memory, because a
 closed session takes no turn - so the lines are appended to `room-notes.jsonl` under that session's own

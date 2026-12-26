@@ -700,6 +700,9 @@ pub(crate) enum Said {
     Room {
         seqs: Vec<u64>,
         text: String,
+        /// A room line nothing rang for: a note for this turn, never a reason for one. A wake whose
+        /// whole take is notes has nothing actionable and opens no turn.
+        note: bool,
     },
     Result {
         jobs: Vec<String>,
@@ -750,6 +753,7 @@ struct Owed(Held, Option<crate::delivery::Rule>);
 /// Everything one door took, in arrival order: the sentences to say, what was taken so the caller
 /// can mark it read or hand it back, and the newest chat `seq` among it - acked only when a turn
 /// carries it.
+#[derive(Clone)]
 pub(crate) struct HeldNow {
     pub(crate) parts: Vec<Said>,
     pub(crate) told: Vec<Held>,
@@ -771,6 +775,16 @@ fn results_of(told: &[Held]) -> Vec<JobCompletion> {
 impl HeldNow {
     pub(crate) fn is_empty(&self) -> bool {
         self.parts.is_empty()
+    }
+
+    /// Everything here is a room line nothing rang for. A wake that took nothing else has nothing
+    /// actionable: the notes ride a turn that opens for a reason of its own, and this is not one.
+    pub(crate) fn notes_only(&self) -> bool {
+        !self.parts.is_empty()
+            && self
+                .parts
+                .iter()
+                .all(|p| matches!(p, Said::Room { note: true, .. }))
     }
 
     /// The sentences as one text, in the order the door says them.
@@ -908,12 +922,14 @@ impl Deliveries {
                     out.push(Said::Room {
                         seqs: Vec::new(),
                         text: crate::delivery::meanwhile_room(held_rooms),
+                        note: true,
                     });
                 }
                 out.push(Said::Room {
                     // A digest stands for every line it folded, so the facts count those.
                     seqs: r.seqs(),
                     text: r.line.clone(),
+                    note: r.held,
                 });
                 i += 1;
                 continue;
@@ -1157,6 +1173,16 @@ impl Deliveries {
     /// Nothing was told - the turn that was to carry it did not open - so it is held again for the
     /// next break to say: the results in the watcher set, the room's lines back in their pen, unacked.
     pub(crate) fn put_back(&self, now: HeldNow) {
+        self.hand_back(now, true);
+    }
+
+    /// A take that was notes and nothing else: back in the pen, unacked, and no bell. A note is not
+    /// owed a turn, so ringing for it would be the wake that took it coming round again.
+    pub(crate) fn keep_held(&self, now: HeldNow) {
+        self.hand_back(now, false);
+    }
+
+    fn hand_back(&self, now: HeldNow, ring: bool) {
         let results = results_of(&now.told);
         let room: Vec<RoomLine> = now
             .told
@@ -1173,7 +1199,7 @@ impl Deliveries {
         if owed_room {
             crate::room::wake::put_back(&self.me, room);
         }
-        if owed_results || owed_room {
+        if ring && (owed_results || owed_room) {
             // The ring these arrived with was spent by the turn that could not say them, so the
             // wake that makes the next break happen has to be rung here or the session waits for ever.
             self.watch.a_batch_is_owed();

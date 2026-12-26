@@ -319,3 +319,153 @@ fn a_passing_by_wake_keeps_the_prompt_on_a_door_whose_template_reads_the_switch(
     assert!(!h.cheap_turn);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A held note is never a turn of its own. The room pushed a line nothing rang for - a peer's
+/// introduction, a post naming nobody that touches none of the seat's work - and the next bell
+/// (the room rings one every few seconds on a busy box) opened a turn that carried it alone. On a
+/// 425k session that was a full prompt per note, answered "Nothing pending." MEASURED 2026-12-25:
+/// five such turns in a day on one session, 2.1M prompt tokens. The wake now hands the notes back
+/// unacked, sends no request, rings nothing, and the next turn owed for a reason of its own says
+/// them under the one heading.
+#[test]
+fn a_wake_whose_whole_take_is_held_notes_runs_no_turn() {
+    let Some((mut h, seen, dir)) = a_harness("s-r8188-notes", letibot_backend::Finish::Stop, "")
+    else {
+        return;
+    };
+    let me = h.cfg.session_id.clone();
+    for (seq, said) in [
+        (
+            7611u64,
+            "#7611 [project/42ce9f1aae08] from mac-build-with-claude-de@mac1 (external) to all, passing by",
+        ),
+        (
+            7612,
+            "#7612 [project/42ce9f1aae08] from s-peer (session) to all, passing by",
+        ),
+    ] {
+        crate::room::wake::push_chat_in(
+            &me,
+            "project/42ce9f1aae08",
+            seq,
+            Reach::Passing,
+            format!("{said}\n> nothing asked"),
+            true,
+        );
+    }
+    // Bell after bell: every wake finds the notes and none of them is a turn.
+    for _ in 0..3 {
+        assert!(
+            h.wake().expect("the wake runs").is_none(),
+            "a held note opened a turn"
+        );
+    }
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "a wake with nothing actionable sent a request: {:?}",
+        seen.lock().unwrap()
+    );
+    assert_eq!(
+        crate::room::wake::waiting(&me),
+        2,
+        "the notes are still owed, unacked, in the order they arrived"
+    );
+    assert_eq!(
+        crate::room::wake::said_upto(&me),
+        0,
+        "and nothing was marked said"
+    );
+    assert!(
+        h.session
+            .items
+            .iter()
+            .all(|i| !letibot_sessionlog::view::body_of(i).contains("#7611")),
+        "no row was written for a note"
+    );
+
+    // A line that rings - a dm - opens the turn, and the notes ride it under one heading.
+    crate::room::wake::push_chat_in(
+        &me,
+        "dm",
+        7613,
+        Reach::Dm,
+        "#7613 [dm] from s-peer (session) to dm\n> port?".into(),
+        false,
+    );
+    h.wake()
+        .expect("the wake runs")
+        .expect("the dm opened a turn");
+    assert_eq!(seen.lock().unwrap().len(), 1, "one turn, for the dm");
+    let said: Vec<String> = h
+        .session
+        .items
+        .iter()
+        .map(letibot_sessionlog::view::body_of)
+        .collect();
+    let row = said
+        .iter()
+        .rev()
+        .find(|t| t.contains("#7613"))
+        .expect("the turn's row");
+    assert!(
+        row.starts_with("[meanwhile] 2 room messages while you were idle:"),
+        "{row}"
+    );
+    let first = row.find("#7611").expect("the first note");
+    let second = row.find("#7612").expect("the second note");
+    let dm = row.find("#7613").expect("the dm");
+    assert!(first < second && second < dm, "not in arrival order: {row}");
+    assert_eq!(crate::room::wake::waiting(&me), 0, "one take said them all");
+    assert_eq!(
+        crate::room::wake::said_upto(&me),
+        7613,
+        "the turn that carried them acked through them"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// One message is read once, whatever pushes it again. The room's delivery is at least once: a
+/// coordinator restart re-pushed a line the session had already read, and the next bell read it
+/// again as a turn. The ack a door writes is the mark; a push at or below it is dropped at the pen.
+#[test]
+fn a_room_line_a_turn_already_carried_is_not_a_turn_again() {
+    let Some((mut h, seen, dir)) = a_harness("s-r8188-said", letibot_backend::Finish::Stop, "")
+    else {
+        return;
+    };
+    let me = h.cfg.session_id.clone();
+    crate::room::wake::push_chat_in(
+        &me,
+        "project/42ce9f1aae08",
+        7611,
+        Reach::Dm,
+        "#7611 [dm] from s-peer (session) to dm\n> the one thing that is yours".into(),
+        false,
+    );
+    h.wake()
+        .expect("the wake runs")
+        .expect("the dm opened a turn");
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    assert_eq!(crate::room::wake::said_upto(&me), 7611);
+
+    // The coordinator restarted and pushed the same line again: said once, and not a turn.
+    crate::room::wake::push_chat_in(
+        &me,
+        "project/42ce9f1aae08",
+        7611,
+        Reach::Dm,
+        "#7611 [dm] from s-peer (session) to dm\n> the one thing that is yours".into(),
+        false,
+    );
+    assert_eq!(crate::room::wake::waiting(&me), 0, "dropped at the push");
+    assert!(
+        h.wake().expect("the wake runs").is_none(),
+        "a line already read opened a turn"
+    );
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        1,
+        "no second request for one message"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

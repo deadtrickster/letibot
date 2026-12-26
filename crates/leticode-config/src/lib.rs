@@ -3366,19 +3366,13 @@ impl NagKeys {
     }
 }
 
-/// The default the room's quiet window takes when `[room] held_quiet_seconds` says nothing: ten
-/// minutes, the operator's number for *long enough that it is not a turn per line, short enough
-/// that a passing line is not lost for the session's life*.
-pub const ROOM_QUIET_DEFAULT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
-
-/// `[room]` in a `leticode.toml`: the model that arbitrates the room's items, and how long a room
-/// line nothing rang for is held before it is said as one digest turn. `tie_breaker: None` is
-/// `room::coordinator::DEEPSEEK`.
+/// `[room]` in a `leticode.toml`: the model that arbitrates the room's items. `tie_breaker: None`
+/// is `room::coordinator::DEEPSEEK`. There is no digest clock any more: a room line that names
+/// nobody and touches no work is a note for the session's next turn, never a turn of its own, so
+/// `held_quiet_seconds` has nothing to delay and is refused by name.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RoomKeys {
     pub tie_breaker: Option<String>,
-    /// Seconds a session may hold room lines nothing rang for before they are said as one digest.
-    pub held_quiet_seconds: Option<u64>,
 }
 
 /// `[ui]` in a `leticode.toml`: how the head lays itself out. `rooms_sidebar` keeps the Rooms,
@@ -4242,8 +4236,7 @@ fn count_at(v: &toml::Value, from: &Origin, table: &str, key: &str) -> Result<u3
 }
 
 fn room_keys(value: &toml::Value, path: &Path, text: &str, user: bool) -> Result<RoomKeys, String> {
-    let keys = "the keys are `tie_breaker` (the model that arbitrates the room's items) and \
-                `held_quiet_seconds` (how long a held room line waits for its digest turn)";
+    let keys = "the key is `tie_breaker` (the model that arbitrates the room's items)";
     let table = table_at(value, path, text, "room", keys)?;
     let mut out = RoomKeys::default();
     for (key, v) in table {
@@ -4260,8 +4253,14 @@ fn room_keys(value: &toml::Value, path: &Path, text: &str, user: bool) -> Result
                     }
                 })?);
             }
+            // Refused by name rather than as a stranger: the file says why the key is gone.
             "held_quiet_seconds" => {
-                out.held_quiet_seconds = Some(seconds_at(v, &from, "room", key)?)
+                return Err(format!(
+                    "{from}: [room] `held_quiet_seconds` is not a key any more. A room line that \
+                     names nobody and touches none of the session's work is a note for its next turn \
+                     and never a turn of its own, so there is no digest turn to delay. Take the key \
+                     out."
+                ));
             }
             other => return Err(format!("{from}: [room] `{other}` is not a key; {keys}")),
         }
@@ -4805,10 +4804,6 @@ impl LeticodeConfig {
                     .tie_breaker
                     .clone()
                     .or_else(|| self.room.tie_breaker.clone()),
-                held_quiet_seconds: other
-                    .room
-                    .held_quiet_seconds
-                    .or(self.room.held_quiet_seconds),
             },
             // The box's settings are the user file's and the repository's is the project's, so
             // each level keeps what it alone may write.
@@ -4935,15 +4930,6 @@ impl LeticodeConfig {
                 .unwrap_or(DEFAULT_DAEMON_MAX_RUNNING),
             when_full: self.subagents.when_full.unwrap_or(WhenFull::Queue),
         }
-    }
-
-    /// How long a session may hold room lines nothing rang for before they are said as one digest
-    /// turn: `[room] held_quiet_seconds`, or [`ROOM_QUIET_DEFAULT`].
-    pub fn held_room_quiet(&self) -> std::time::Duration {
-        self.room
-            .held_quiet_seconds
-            .map(std::time::Duration::from_secs)
-            .unwrap_or(ROOM_QUIET_DEFAULT)
     }
 
     /// What this session does when its provider answers a usage limit with a known reset: the

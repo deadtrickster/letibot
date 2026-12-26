@@ -72,13 +72,10 @@ pub struct RoomLine {
     pub arrived: SystemTime,
     /// Only passing-by talk: a turn carrying nothing but these may run cheap.
     pub passing: bool,
-    /// Nothing rang for this line, so it is held until a quiet window (`HELD_ROOM_QUIET`) passes
-    /// and it is said as one digest. A line that rang a bell is not held: a turn is already coming
-    /// for it.
+    /// Nothing rang for this line: it is a note, held until a turn opens for a reason of its own
+    /// and said then under the `[meanwhile]` heading. A line that rang a bell is not held: a turn
+    /// is already coming for it.
     pub held: bool,
-    /// A note by its kind (`fyi`, `announce`) that asks nothing of its reader: it never starts a
-    /// turn of its own, not even the quiet-window digest, and rides the session's next turn.
-    pub no_turn: bool,
 }
 
 impl RoomLine {
@@ -420,10 +417,6 @@ pub fn meanwhile_heading(_n: usize, _rule: Rule, _cap: Duration) -> String {
 /// The opening word of a held batch - what the head's fold and every test that reads the batch
 /// apart from the rest of a delivery looks for.
 pub const MEANWHILE: &str = "[meanwhile] Finished while you were working:";
-
-/// How long an idle session may hold room lines nothing rang for before they are said as one
-/// digest turn. `Config`'s default, and `[room] held_quiet_seconds` overrides it.
-pub const HELD_ROOM_QUIET: Duration = Duration::from_secs(10 * 60);
 
 /// The heading a digest of held room lines opens with - the same `[meanwhile]` word a batch of
 /// held results opens with, because it is the same thing: what arrived while the session was busy

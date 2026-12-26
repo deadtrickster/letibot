@@ -954,6 +954,8 @@ impl Harness {
         });
         let mut room_seqs: Vec<u64> = Vec::new();
         let mut parts: Vec<Said> = Vec::new();
+        // Held notes a take with no door handed straight back: counted as the wake's held cause.
+        let mut kept = 0usize;
         let room_cheap;
         match &door {
             Some(now) => {
@@ -967,23 +969,31 @@ impl Harness {
                 parts.extend(now.parts.iter().cloned());
             }
             // Nothing to hold a result in: the room's lines are taken and said here, as they were
-            // before the door existed, so a session with no watcher set still hears its room.
+            // before the door existed, so a session with no watcher set still hears its room. A take
+            // that is held notes and nothing else has no door to hand it back through, so the rule
+            // is applied here: back in the pen, unacked, and no turn for it.
             None => {
-                let took = crate::room::wake::take_wake(&self.cfg.session_id);
+                let took = crate::room::wake::hold(&self.cfg.session_id);
                 room_cheap = took.cheap;
-                room_seqs.extend(took.seqs.iter().copied());
-                crate::room::wake::ack_through(&self.cfg.session_id, took.ack);
-                parts.extend(took.lines.into_iter().map(|r| Said::Room {
-                    seqs: r.seqs(),
-                    text: r.line,
-                }));
+                if !took.lines.is_empty() && took.lines.iter().all(|r| r.held) {
+                    kept = took.lines.len();
+                    crate::room::wake::put_back(&self.cfg.session_id, took.lines);
+                } else {
+                    room_seqs.extend(took.seqs.iter().copied());
+                    crate::room::wake::ack_through(&self.cfg.session_id, took.ack);
+                    parts.extend(took.lines.into_iter().map(|r| Said::Room {
+                        seqs: r.seqs(),
+                        text: r.line,
+                        note: r.held,
+                    }));
+                }
             }
         }
         // Said per source, through the same hook, so a layer may reword and may not delete: the
         // model is owed both facts.
         for part in &parts {
             let (facts, text) = match part {
-                Said::Room { seqs, text } => (
+                Said::Room { seqs, text, .. } => (
                     Facts::Room {
                         items: seqs.len().max(1),
                     },
@@ -1007,12 +1017,18 @@ impl Harness {
             let rows = due.iter().map(|(text, _, _)| text.clone()).collect();
             notices.extend(self.say(&Facts::Todo { rows }, &due_line));
         }
+        // A room line nothing rang for is a note: it rides a turn and never opens one. A wake whose
+        // whole take is notes has nothing actionable - it is the empty wake, and the notes go back to
+        // the pen unacked until a turn opens for a reason of its own. MEASURED 2026-12-25: on a
+        // 425k session every held line was said by the next bell, five seconds later, as a turn that
+        // answered "Nothing pending."; the room rings a bell every few seconds on a busy box.
+        let notes_only = kept > 0 || door.as_ref().is_some_and(|now| now.notes_only());
         let causes = [
             queue_n,
             monitor_n,
             result_n,
             due.len(),
-            door.as_ref().map_or(0, |now| {
+            kept + door.as_ref().map_or(0, |now| {
                 now.told.iter().filter(|h| h.room().is_some()).count()
             }),
         ];
@@ -1022,6 +1038,14 @@ impl Harness {
         // holds says delivery about a turn that is not coming.
         if !anything && let Some(w) = &self.job_watch {
             w.turn_began();
+        }
+        // And a take that was notes and nothing else is handed back without a bell: a note is not
+        // owed a turn, so ringing for it would be the wake that took it coming round again.
+        if !anything
+            && notes_only
+            && let (Some(d), Some(now)) = (&deliveries, &door)
+        {
+            d.keep_held(now.clone());
         }
         // What this session is waiting on has moved: the monitor cursor and `between_turns_unread`
         // took things that publish no event of their own, and the move that matters most is the one
