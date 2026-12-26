@@ -284,6 +284,9 @@ pub type Sink = Arc<dyn Fn(&Turn) + Send + Sync>;
 pub struct DeltaTurns {
     pub chain: Chain,
     pub sink: Option<Sink>,
+    /// Whether a miss is answered by sending the full body in the same request. A shadow chain
+    /// says no: its miss drops the chain and the request fails, so nothing is prefilled twice.
+    pub resend_on_miss: bool,
 }
 
 /// A full body cut at its message boundaries.

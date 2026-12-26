@@ -28,3 +28,7 @@ sha2 = "0.10"
 [dev-dependencies]
 # A fake provider for the tests: the same hand-rolled server shape the flowy
 # tests use, so a test needs no network and no key.
+
+[features]
+# The loopback doors and waits the tests use, for the daemon's tests too.
+testing = []

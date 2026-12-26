@@ -5936,6 +5936,7 @@ pub(crate) fn delta_turns(
     let session = cfg.session_id.clone();
     Some(letibot_provider::delta_turns::DeltaTurns {
         chain: letibot_provider::delta_turns::Chain::at(delta_chain_path(cfg)),
+        resend_on_miss: true,
         sink: Some(std::sync::Arc::new(
             move |t: &letibot_provider::delta_turns::Turn| {
                 crate::instruments::delta_turn(&session, t)
