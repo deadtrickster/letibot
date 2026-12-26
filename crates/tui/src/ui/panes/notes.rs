@@ -93,6 +93,9 @@ pub(crate) fn note_view(n: &Note) -> view::Note {
         Note::Compacted { kept, .. } => view::Note::NotRun {
             detail: compacted_line(*kept),
         },
+        Note::Ended { state, .. } => view::Note::NotRun {
+            detail: ended_text(state),
+        },
         Note::Decided(d) => {
             use letibot_sessionlog::event::DecisionOutcome as O;
             view::Note::Decided {
@@ -117,6 +120,9 @@ pub(crate) fn note_view(n: &Note) -> view::Note {
 /// One note, as the transcript draws it: ONE line a note - a card's ([`card_row`]) - and a
 /// pane's ending whole. See `rano::agent::notes::Note::lines` for the pane's.
 pub(crate) fn note_lines(cfg: &RenderConfig, n: &Note) -> Vec<String> {
+    if let Note::Ended { state, .. } = n {
+        return crate::ui::transcript::turn::turn_footer(cfg, state);
+    }
     match card_row(cfg, n) {
         Some(rows) => rows,
         None => row_strings(&note_view(n).lines(cfg.width), cfg.palette()),
@@ -212,7 +218,23 @@ pub(crate) fn note_card(
         // A seam is a sentence on the screen and nothing to open: the rows it names are above it,
         // and they are a scroll away rather than a click.
         Note::Compacted { .. } => None,
+        // Drawn whole, in the turn footer's own words, like the pane it replaces.
+        Note::Ended { .. } => None,
     }
+}
+
+/// A kept turn ending as one plain sentence, for `/notes`.
+fn ended_text(state: &letibot_sessionlog::view::TurnState) -> String {
+    let cfg = RenderConfig {
+        width: UNBOUNDED,
+        color: false,
+        ..RenderConfig::default()
+    };
+    crate::ui::transcript::turn::turn_footer(&cfg, state)
+        .iter()
+        .map(|l| l.trim())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The answers that let the call or the grant through: `allow_*` on a permission card,

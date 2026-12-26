@@ -171,8 +171,23 @@ impl App {
                 } else {
                     None
                 };
+                // The ending the pane drew goes with the pane unless it is filed: kept at the seam
+                // after the turn's rows, ahead of the prompt that opened this one.
+                let ended = previous
+                    .filter(|t| !same_turn && t.state.as_ref().is_some_and(ending_is_news))
+                    .map(|t| (t.turn_id.clone(), t.state.clone()));
                 if !same_turn {
                     self.turn_prompt_echo = if opened_by_prompt { pending_echo } else { None };
+                }
+                if let Some((ended_id, Some(state))) = ended {
+                    let at = self.items.len() - usize::from(prompt_row);
+                    let n = Note::Ended {
+                        turn_id: ended_id,
+                        state,
+                    };
+                    if !crate::app::notes::holds(&self.notes, &n) {
+                        self.file_note_at(at, n);
+                    }
                 }
                 self.turn = Some(TurnPane {
                     turn_id,
@@ -501,6 +516,22 @@ impl App {
             }
             _ => unreachable!("on_turn_event was handed an event it does not handle"),
         }
+    }
+}
+
+/// An ending the reader has to see after the next turn starts: a failure, an interrupt, an
+/// answer cut short. A park is left out: the reset opens the next turn and says so itself.
+fn ending_is_news(s: &TurnState) -> bool {
+    use letibot_sessionlog::event::FinishReason as F;
+    match s {
+        TurnState::Failed { .. } => true,
+        TurnState::Interrupted { reason, .. } => {
+            !crate::ui::transcript::turn::is_park_reason(reason)
+        }
+        TurnState::Finished { finish_reason, .. } => {
+            matches!(finish_reason, F::Length | F::Aborted | F::Other(_))
+        }
+        TurnState::Running | TurnState::Parked { .. } => false,
     }
 }
 
