@@ -1,14 +1,13 @@
 //! The last copy of a `leticode.toml` level that parsed cleanly.
 //!
-//! A parse error used to cost every caller the whole level: the daemon, the head and the bridge
-//! each replaced the user and project files with built-in defaults, so one typo in a file a
-//! newer build wrote took providers, seat defaults and models with it. A clean parse is kept both
+//! A parse error must not cost every caller the whole level: one typo in a file a newer build
+//! wrote would take providers, seat defaults and models with it. A clean parse is kept both
 //! in memory (the running process never drops what it already had) and on disk under
 //! `<data dir>/config-good/`: `user.toml` for the fixed user path and `project-<sha16>.toml` for a
 //! project file (one per source path, so two checkouts cannot evict each other), each beside a
 //! `.json` sidecar naming the source path, its mtime, the sha256 of its bytes and when the copy
 //! was captured. A failure uses the in-memory copy, else the on-disk one; only a level with no
-//! good copy at all runs on defaults, as before.
+//! good copy at all runs on defaults.
 //!
 //! Every fallback is loud and said once per distinct error: a warning naming the file, the line,
 //! the key and what was kept. The user's own file is never opened for writing - the good copy is

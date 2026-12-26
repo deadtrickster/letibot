@@ -1282,7 +1282,7 @@ fn exec_keys(value: &toml::Value) -> Result<ExecKeys, String> {
 /// `true` is a round of independent calls - reads, commands, session verbs, network calls - running
 /// at once, up to the pool's width; a writing call (`write`, `edit`, a write-class tool), a tool
 /// that declares its calls exclusive, and an unknown name are barriers whether this is on or off,
-/// and a call they hold says what it waits behind (R617). Off puts every call of the round on its
+/// and a call they hold says what it waits behind. Off puts every call of the round on its
 /// own, in the order the model proposed them. The project's file wins over the user's.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ToolKeys {

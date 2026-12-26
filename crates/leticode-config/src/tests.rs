@@ -307,7 +307,7 @@ fn an_unknown_key_is_named_not_ignored() {
     );
 }
 
-/// R639: the user file is the operator's own and is read by binaries of different ages, so a
+/// The user file is the operator's own and is read by binaries of different ages, so a
 /// top-level `[section]` a newer build wrote is skipped with one warning naming it — every
 /// setting this build knows still applies, and nothing falls back to the built-in defaults.
 #[test]
@@ -3392,7 +3392,7 @@ impl Drop for GoodEnv {
     }
 }
 
-/// R649: a running process that re-reads its config after an unknown nested key appears keeps the
+/// A running process that re-reads its config after an unknown nested key appears keeps the
 /// settings it already had - the provider override and the seat default both - and says the whole
 /// fact once, naming the file, the line, the key and what was kept.
 #[test]
@@ -3474,7 +3474,7 @@ fn a_running_process_keeps_the_last_good_config_and_warns_once() {
     assert_eq!(meta["sha256"].as_str().unwrap().len(), 64, "{meta}");
 }
 
-/// R649: a fresh process with a half-written (truncated) file and a good copy on disk uses the
+/// A fresh process with a half-written (truncated) file and a good copy on disk uses the
 /// copy rather than the built-in defaults.
 #[test]
 fn a_fresh_process_with_a_truncated_file_uses_the_good_copy() {
@@ -3508,7 +3508,7 @@ fn a_fresh_process_with_a_truncated_file_uses_the_good_copy() {
     assert!(after.error.is_some(), "the parse error is still reported");
 }
 
-/// R649: a fresh process with a broken file and NO good copy falls back to the built-in defaults
+/// A fresh process with a broken file and NO good copy falls back to the built-in defaults
 /// exactly as before, and says so once.
 #[test]
 fn a_fresh_process_with_no_good_copy_falls_back_to_defaults() {
@@ -3535,7 +3535,7 @@ fn a_fresh_process_with_no_good_copy_falls_back_to_defaults() {
     );
 }
 
-/// R649: a clean edit updates the good copy, so the copy that stands in after a later break is the
+/// A clean edit updates the good copy, so the copy that stands in after a later break is the
 /// last version that parsed rather than the first one ever seen.
 #[test]
 fn a_clean_edit_updates_the_good_copy() {
@@ -3565,7 +3565,7 @@ fn a_clean_edit_updates_the_good_copy() {
     assert_eq!(kept.config.main_model.as_deref(), Some("model-two"));
 }
 
-/// R649: the project level has the same semantics - last good kept, one warning, and the on-disk
+/// The project level has the same semantics - last good kept, one warning, and the on-disk
 /// copy used by a fresh process.
 #[test]
 fn the_project_level_keeps_its_last_good_too() {
