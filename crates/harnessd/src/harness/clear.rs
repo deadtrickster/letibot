@@ -64,7 +64,7 @@ impl Harness {
             reseat.as_ref().map(|(p, _)| p),
             reseat.as_ref().map(|(_, id)| id.as_str()),
             ForkTail::NONE,
-            Some(lead),
+            vec![lead],
         );
         self.compacting = false;
         let fork = fork?;

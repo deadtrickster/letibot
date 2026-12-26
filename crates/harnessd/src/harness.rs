@@ -570,6 +570,8 @@ pub struct Harness {
     /// The background warm-up a switch started for the door it landed on. One at a time:
     /// a prompt or a newer switch cancels it, and dropping the harness leaves its flag set.
     warm: Option<warm::WarmUp>,
+    /// Rolling compaction's chunk summaries: the piece in flight and the session's pauses.
+    rolling: rolling::Rolling,
     /// The cloud provider the turns go to, when the session has one. `None` is
     /// the local server through the engine's own `/completion` path - unless
     /// [`Harness::key_wanted`] is set, which is a provider with no key yet.
@@ -3469,6 +3471,7 @@ pub(crate) mod warm;
 // `/prune`: the fork that carries every row with the oldest bodies stubbed - the one fork with
 // no model behind it. See the module's header for the rules it keeps.
 mod prune;
+pub(crate) mod rolling;
 pub use prune::{PruneReport, prune_reply};
 mod wall;
 // The wait a session spends at its context wall - the hit, the folds under it, and the token that

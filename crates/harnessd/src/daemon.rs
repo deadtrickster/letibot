@@ -418,6 +418,10 @@ impl Daemon {
                         if kept > 0 {
                             log_info!("  cache -> {kept} session(s) kept warm or folded");
                         }
+                        // And rolling compaction's chunk summaries, one piece per door, in pauses.
+                        let pass = std::time::Instant::now();
+                        let rolled = sessions.rolling_due();
+                        crate::instruments::worker_pass("rolling", pass, rolled);
                         // And what each session's room pen holds, said to the heads (`N held`). It
                         // rings nothing: a line nothing rang for is a note, and rides the next turn.
                         let pass = std::time::Instant::now();

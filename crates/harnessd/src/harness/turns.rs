@@ -680,6 +680,7 @@ impl Harness {
     /// The tail's act rather than every caller's, since a turn taken and never ended is a state to avoid.
     pub(crate) fn turn_taken(&mut self) {
         self.turn_open = true;
+        self.rolling_turn_starts();
     }
 
     /// A prompt has arrived, and this is where the whole turn's clock starts: once per prompt, never per round,
@@ -728,6 +729,7 @@ impl Harness {
         // The turn the tail took is over - see the field. Cleared here rather than in `run_turn`
         // because this is the call every path out of the tail goes through, the empty one included.
         self.turn_open = false;
+        self.rolling_turn_ends();
         // The prompt's loop has returned - a final answer, an interrupt, a failure, or a wall that
         // ended it. Whatever the session is waiting on from here is said by the rest of the facts
         // (`delivery`, a job, a monitor, a child, a card) and not by a turn.
