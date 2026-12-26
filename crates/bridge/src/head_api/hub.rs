@@ -135,9 +135,34 @@ impl Hub {
         self.boxes.iter().find(|b| b.name == name)
     }
 
-    fn learn(&self, boxname: &str, ids: impl IntoIterator<Item = String>) {
+    /// Take what a box listed as its own. A word this box holds is not that box's, whatever its
+    /// list says: the claim is ignored and said. And the first box to list a word keeps it - a
+    /// later list naming the same word changes nothing, so nothing ever follows a second claim
+    /// to another box. What this box holds is read once, outside the index lock.
+    fn learn(&self, server: &Server, boxname: &str, ids: impl IntoIterator<Item = String>) {
+        let ids: Vec<String> = ids.into_iter().filter(|id| !id.is_empty()).collect();
+        if ids.is_empty() {
+            return;
+        }
+        let held = held_ids(server);
         let mut g = self.index.lock().unwrap_or_else(|e| e.into_inner());
         for id in ids {
+            let bare = id.rsplit_once('@').map_or(id.as_str(), |(n, _)| n);
+            if held.contains(&id) || held.contains(bare) {
+                eprintln!(
+                    "head-api: box `{boxname}` listed `{id}`, which this box holds - ignored"
+                );
+                continue;
+            }
+            if let Some(first) = g.get(&id)
+                && first != boxname
+            {
+                eprintln!(
+                    "head-api: box `{boxname}` listed `{id}`, which box `{first}` listed first - \
+                     the first claim stands"
+                );
+                continue;
+            }
             g.insert(id, boxname.to_string());
         }
     }
@@ -149,6 +174,46 @@ impl Hub {
             .get(id)
             .cloned()
     }
+}
+
+/// Does this box hold `word` itself: a session of its own by id, model id or short id? A title is
+/// not an id - a box anywhere may give a session the same title - so a word is this box's session
+/// only when it spells that session's own names.
+fn held_here(server: &Server, word: &str) -> bool {
+    let word = decode_segment(word);
+    if super::store_row(server, &word).is_some() {
+        return true;
+    }
+    let Ok(Some(row)) = super::resolve_exposed(server, &word) else {
+        return false;
+    };
+    let bare = word.rsplit_once('@').map_or(word.as_str(), |(n, _)| n);
+    word == row.model_id
+        || bare == row.session_id
+        || bare == letibot_sessionlog::registry::short_id(&row.session_id)
+}
+
+/// Every id this box's own sessions answer to, for a list's worth of claims in one read: a
+/// session id in the store, its short form, and the model id `GET /v1/models` spells for it.
+fn held_ids(server: &Server) -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    if let Ok(rows) = super::exposed(&server.store, &server.rundir, &server.host) {
+        for r in rows {
+            out.insert(letibot_sessionlog::registry::short_id(&r.session_id));
+            out.insert(r.session_id);
+            out.insert(r.model_id);
+        }
+    }
+    if crate::store::exists(&server.store)
+        && let Ok(store) = crate::store::open_read(&server.store, "session", None)
+        && let Ok(rows) = store.list_sessions()
+    {
+        for s in rows {
+            out.insert(letibot_sessionlog::registry::short_id(&s.id));
+            out.insert(s.id);
+        }
+    }
+    out
 }
 
 /// What one box answered a list route with, or the stand-in when it did not.
@@ -231,6 +296,7 @@ pub fn models_route(stream: &mut TcpStream, server: &Server, hub: &Hub, owner: b
     for listed in listed {
         let rows = listed.body["data"].as_array().cloned().unwrap_or_default();
         hub.learn(
+            server,
             &listed.boxname,
             rows.iter()
                 .flat_map(|r| [str_of(r, "id"), str_of(r, "session_id")])
@@ -270,6 +336,7 @@ pub fn sessions_route(stream: &mut TcpStream, server: &Server, hub: &Hub, path_a
             .cloned()
             .unwrap_or_default();
         hub.learn(
+            server,
             &listed.boxname,
             theirs
                 .iter()
@@ -289,10 +356,17 @@ pub fn sessions_route(stream: &mut TcpStream, server: &Server, hub: &Hub, path_a
     super::reply::json(stream, 200, None, &json!({ "sessions": rows }));
 }
 
-/// The box a session word names, when it is not this one: a `@box` suffix first, then the index.
-/// A miss that this box cannot answer either asks every box once and looks again.
+/// The box a session word names, when it is not this one: a `@box` suffix, then the index.
+/// This box's own record comes first, always: a session it holds is answered here whatever a
+/// box's list says about it, and a name it holds is its own. A miss that this box cannot answer
+/// either asks every box once and looks again.
 pub fn box_of(server: &Server, hub: &Hub, word: &str) -> Option<String> {
     let word = decode_segment(word);
+    if super::store_row(server, &word).is_some()
+        || matches!(super::resolve_exposed(server, &word), Ok(Some(_)))
+    {
+        return None;
+    }
     if let Some((_, b)) = word.rsplit_once('@') {
         if b == server.host {
             return None;
@@ -304,17 +378,13 @@ pub fn box_of(server: &Server, hub: &Hub, word: &str) -> Option<String> {
     if let Some(b) = hub.indexed(&word) {
         return Some(b);
     }
-    if super::store_row(server, &word).is_some()
-        || matches!(super::resolve_exposed(server, &word), Ok(Some(_)))
-    {
-        return None;
-    }
     for listed in fan_out(hub, super::PATH_MODELS) {
         if !listed.reachable {
             continue;
         }
         let rows = listed.body["data"].as_array().cloned().unwrap_or_default();
         hub.learn(
+            server,
             &listed.boxname,
             rows.iter()
                 .flat_map(|r| [str_of(r, "id"), str_of(r, "session_id")])
@@ -325,10 +395,15 @@ pub fn box_of(server: &Server, hub: &Hub, word: &str) -> Option<String> {
     hub.indexed(&word)
 }
 
-/// [`box_of`] without the fan-out on a miss: a `@box` suffix, or a word the index already holds
-/// and this box does not answer itself.
+/// [`box_of`] without the fan-out on a miss: this box's own record first, then a `@box` suffix,
+/// then a word the index already holds.
 fn known_box(server: &Server, hub: &Hub, word: &str) -> Option<String> {
     let word = decode_segment(word);
+    if super::store_row(server, &word).is_some()
+        || matches!(super::resolve_exposed(server, &word), Ok(Some(_)))
+    {
+        return None;
+    }
     if let Some((_, b)) = word.rsplit_once('@') {
         if b == server.host {
             return None;
@@ -337,12 +412,28 @@ fn known_box(server: &Server, hub: &Hub, word: &str) -> Option<String> {
             return Some(b.to_string());
         }
     }
-    if super::store_row(server, &word).is_some()
-        || matches!(super::resolve_exposed(server, &word), Ok(Some(_)))
-    {
-        return None;
-    }
     hub.indexed(&word)
+}
+
+/// Why a secret card for `word` does not go to `boxname`, the box [`box_of`] named: a secret
+/// value follows a session to one box only - the one that owns it by this box's own record, which
+/// is this box and so no box at all, or by the first box that listed it. A `@box` suffix naming
+/// another box is not obeyed for it.
+fn secret_refusal(server: &Server, hub: &Hub, word: &str, boxname: &str) -> Option<String> {
+    let bare = word.rsplit_once('@').map_or(word, |(n, _)| n);
+    if held_here(server, word) || held_here(server, bare) {
+        return Some(format!(
+            "`{word}` is a session of this box, so its secret card is answered here and is sent \
+             to no other box (not `{boxname}`)"
+        ));
+    }
+    match hub.indexed(bare) {
+        Some(owner) if owner != boxname => Some(format!(
+            "`{bare}` is a session of box `{owner}`, the first box that listed it, so its secret \
+             card is not sent to `{boxname}`"
+        )),
+        _ => None,
+    }
 }
 
 /// The session word a request addresses, if it addresses one: a `/v1/sessions/<word>/…` path,
@@ -404,6 +495,13 @@ pub fn route(
     // says who asked yet (slice 2). So only an owner gets anything proxied. The Stop button is the
     // one route the box itself answers to any token that may chat.
     if !is_stop(req, path) && !require_owner(stream, owner) {
+        return true;
+    }
+    // A secret card goes only to the box that owns the session, and only for an owner.
+    if path == super::PATH_CARDS_SECRET
+        && let Some(why) = secret_refusal(server, hub, &word, &boxname)
+    {
+        api_error(stream, 404, "no_session", &why);
         return true;
     }
     match hub.def(&boxname) {
