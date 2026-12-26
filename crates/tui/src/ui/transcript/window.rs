@@ -612,6 +612,28 @@ impl App {
             }
         }
 
+        // The counts, in a row of their own ABOVE the pane's text: where the thinking happened, not
+        // under the answer it preceded. The air they stand under is the frame's blank under the
+        // history (`count_at_the_foot`), so the counts start at that row's LEFT EDGE, the left edge
+        // of the prose. Drawing them here rather than in either source is what makes ONE row of them:
+        // the walk's marker for a run of hidden rows and the pane's count are the same thing to the
+        // frame. `reserve` is the row they stand in, and it is what forbids gluing them to a line above.
+        // Recorded for `bottom::Mark` (the bill does not read it): this frame painted the counts in the
+        // row it reserved, which is one row more than a frame that only kept the row.
+        self.marker_drawn = self.foot_marker.is_some();
+        if let Some(painted) = self.foot_marker.take() {
+            if std::env::var("LETIBOT_MARKER_DEBUG").is_ok() {
+                eprintln!("MARKER foot draws: {painted}");
+            }
+            count_at_the_foot(
+                &mut segs,
+                painted,
+                cfg.width,
+                activity_indent(cfg.width),
+                reserve,
+            );
+        }
+
         // The call cards this frame draws, and the call each row belongs to - recorded here
         // and turned into window rows below, with every other `*_rows` record.
         let mut cards: Vec<(usize, String)> = Vec::new();
@@ -630,29 +652,6 @@ impl App {
                 vis,
                 superseded,
                 lifted,
-            );
-        }
-
-        // And the counts themselves, in a row of their own UNDER the air the reply ends with
-        // ([`count_at_the_foot`]): the pane's trailing blank or the frame's blank under the history is
-        // the air, and the counts are pushed after it. Drawing them here rather than in either source is
-        // what makes ONE row of them: the walk's marker for a run of hidden rows and the pane's count are
-        // the same thing to the frame. `reserve` is the row they stand in, and it is what forbids gluing
-        // them to a line above - the counts start at their own row's left edge, the left edge of the
-        // prose - at the cost of that one row when they first appear.
-        // Recorded for `bottom::Mark` (the bill does not read it): this frame painted the counts in the
-        // row it reserved, which is one row more than a frame that only kept the row.
-        self.marker_drawn = self.foot_marker.is_some();
-        if let Some(painted) = self.foot_marker.take() {
-            if std::env::var("LETIBOT_MARKER_DEBUG").is_ok() {
-                eprintln!("MARKER foot draws: {painted}");
-            }
-            count_at_the_foot(
-                &mut segs,
-                painted,
-                cfg.width,
-                activity_indent(cfg.width),
-                reserve,
             );
         }
 

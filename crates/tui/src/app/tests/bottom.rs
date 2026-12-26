@@ -845,11 +845,11 @@ fn the_live_cards_fold_is_the_same_one_line_in_every_state() {
     );
 }
 
-/// The run's count under a reply is drawn in a row of its OWN, under the air the reply ends with -
-/// exactly one row more than the glued shape, which is what this asserts and what it is named for.
-/// The air row is the reply's and is kept whether or not a marker is drawn; the MARGIN is the blank
-/// under the counts, so a count changing inside its row moves nothing, and the transcript still ends
-/// on the row above the margin.
+/// The run's count over a reply is drawn in a row of its OWN, above the answer it belongs to - and
+/// costs the frame exactly one row more than the glued shape, which is what this asserts and what it
+/// is named for. The frame's air under the history is the row above the counts and is kept whether or
+/// not a marker is drawn; the MARGIN is the blank under the pane, so a count changing inside its row
+/// moves nothing.
 #[test]
 fn the_run_marker_stands_under_the_airs_row_and_costs_the_frame_one_line() {
     let mut a = conversation();
@@ -890,19 +890,21 @@ fn the_run_marker_stands_under_the_airs_row_and_costs_the_frame_one_line() {
         .iter()
         .position(|r| r.contains("1 tool call"))
         .unwrap_or_else(|| panic!("no marker:\n{}", marked.join("\n")));
-    // It IS the transcript's last line, and the row above it is the reply's own air - which is what
-    // "the counts stand under their air" means, said as the drawing's own fact rather than as a row
-    // index, so a change to how many rows sit between the conversation and the status row
-    // (`the-margin-above-the-status-line-stays`) cannot falsify it.
-    assert_eq!(
-        foot_row(&marked),
-        Some(at),
-        "the marker is not the pane's last line:\n{}",
+    // It stands in its own row over the reply - where the thinking happened - with the frame's air
+    // above it and the reply's last line below it, which is what "the counts stand under their air"
+    // means now, said as the drawing's own fact rather than as a row index.
+    let reply = marked
+        .iter()
+        .position(|r| r.contains("I will check the ledger."))
+        .unwrap_or_else(|| panic!("no reply:\n{}", marked.join("\n")));
+    assert!(
+        at < reply,
+        "the marker is not above the reply it counts for:\n{}",
         marked.join("\n")
     );
     assert!(
-        marked[at - 1].trim().is_empty(),
-        "the reply's air is not the row above the counts:\n{}",
+        at > 0 && marked[at - 1].trim().is_empty(),
+        "the frame's air is not the row above the counts:\n{}",
         marked.join("\n")
     );
     assert_eq!(
@@ -1128,15 +1130,15 @@ fn the_markers_own_row(screen: &[String], needle: &str, what: &str) -> usize {
     y
 }
 
-/// The foot's own three rows, as the layout fixes them: the transcript's last row on `status - 2` -
-/// the run marker's row, drawn or not - the one margin blank on `status - 1`, and nothing under it.
+/// The marker's row, as the layout fixes it: its own row under a blank air, above the margin blank on
+/// `status - 1`, and at the conversation's left edge. Below it sits whatever the pane draws - the
+/// answer it preceded - so the marker is never the last row once text streams.
 fn at_the_foot(f: &Frame, marker: usize, what: &str) {
     let status = status_row(&f.screen)
         .unwrap_or_else(|| panic!("{what}: no composer\n{}", f.screen.join("\n")));
-    assert_eq!(
-        marker + 2,
-        status,
-        "{what}: the marker is not the transcript's last row, two above the status row:\n{}",
+    assert!(
+        marker + 2 <= status,
+        "{what}: the marker is not above the margin, two rows short of the status row:\n{}",
         f.screen.join("\n")
     );
     assert!(
@@ -1152,12 +1154,18 @@ fn at_the_foot(f: &Frame, marker: usize, what: &str) {
         "{what}: the marker is not at the left edge of its own row:\n{}",
         f.screen.join("\n")
     );
+    // The air the marker stands under is blank: the frame's own blank under the history.
+    assert!(
+        marker > 0 && f.screen[marker - 1].trim().is_empty(),
+        "{what}: the air above the marker is gone:\n{}",
+        f.screen.join("\n")
+    );
 }
 
 /// The operator's own sequence, on the rung that hides the working: a reply with thinking, then the
-/// first tool call. The count at the foot of a reply is drawn in the AIR THE REPLY ENDS WITH, and
-/// that row is the marker's whether or not a marker is drawn - so the pane's count and the walk's
-/// marker are one row, and a hidden row landing costs nothing.
+/// first tool call. The count is drawn in its OWN row above the answer text - where the thinking
+/// happened - under the frame's blank under the history, so the pane's count and the walk's marker
+/// are one row, and a hidden row landing costs nothing.
 ///
 /// At the base the walk drew its marker as a line of its own behind a separator, on the frame the
 /// run's first hidden row landed: the `[ ]` block lifted, the reply moved down with it and the frame
@@ -1177,12 +1185,19 @@ fn a_run_marker_is_drawn_in_the_row_the_reply_ends_with() {
         "c1 proposed",
         testing::proposed_on("t1", "c1", "read", "/etc/hosts"),
     );
-    // The pane's own count, in the air the reply ends with: the transcript's last row, with the one
-    // margin under it.
+    // The pane's own count, above the reply it belongs to: its own row over the text, at the left
+    // edge of the conversation, with the margin under the pane.
     let pane = r.frames.len() - 1;
     let marker = row_with(&r.frames[pane].screen, "tool call")
         .unwrap_or_else(|| panic!("no count:\n{}", r.frames[pane].screen.join("\n")));
     at_the_foot(&r.frames[pane], marker, "the pane's count");
+    let reply = row_with(&r.frames[pane].screen, "I will check the ledger.")
+        .unwrap_or_else(|| panic!("no reply:\n{}", r.frames[pane].screen.join("\n")));
+    assert!(
+        marker < reply,
+        "the counts are not above the answer they precede:\n{}",
+        r.frames[pane].screen.join("\n")
+    );
     // The round's thought lands. It is HIDDEN at this rung, so it draws no line - and the run's
     // marker is the WALK's now, drawn in the row the count already had.
     let thought = r.apply(
@@ -1273,10 +1288,9 @@ fn the_run_markers_count_changing_moves_nothing() {
     r.check();
 }
 
-/// The whole of the operator's turn, to its end: the marker's row is the transcript's last row and
-/// the margin is the blank under it in EVERY frame - drawn by the pane at first, then by the walk,
-/// then by the frame's own air as the reply's row lands, then gone with the work. Whatever the marker
-/// does, the two rows stay where they are.
+/// The whole of the operator's turn, to its end: the marker's row is its own row above the answer
+/// and the margin is the blank under the pane in EVERY frame - drawn by the pane at first, then by
+/// the walk, then gone with the work. Whatever the marker does, the margin stays where it is.
 #[test]
 fn the_run_markers_row_stays_at_the_foot_through_the_whole_turn() {
     let mut a = conversation();
@@ -1395,36 +1409,31 @@ fn a_marker_under_a_prompt_with_no_reply_keeps_the_replys_air() {
         "the prompt's last line is not two above the counts:\n{}",
         r.frames[one].screen.join("\n")
     );
-    // The first reply text lands, in the row the air was keeping.
+    // The first reply text lands, below the counts: the counts keep their place directly over it,
+    // and the frame's air above them.
     let typed = r.apply("its first line", text("t1", "I will check the ledger."));
+    let screen = &r.frames[typed].screen;
+    let marker = the_marker_under_its_air(screen, "2 tool calls", "under the first text");
+    at_the_foot(&r.frames[typed], marker, "under the first text");
+    let reply = row_with(screen, "I will check the ledger.")
+        .unwrap_or_else(|| panic!("{}", screen.join("\n")));
     assert_eq!(
-        row_with(&r.frames[typed].screen, "2 tool calls"),
-        Some(marker),
-        "the first reply text moved the counts:\n{} 
----
-{}",
-        r.frames[one].screen.join("\n"),
-        r.frames[typed].screen.join("\n")
+        reply,
+        marker + 1,
+        "the answer is not the line directly under the counts:\n{}",
+        screen.join("\n")
     );
     assert_eq!(
-        status_row(&r.frames[typed].screen),
+        status_row(screen),
         Some(status),
         "the first reply text moved the status row"
-    );
-    assert_eq!(
-        r.frames[typed].mark.foot, r.frames[one].mark.foot,
-        "the first reply text moved the transcript's last row"
-    );
-    the_marker_under_its_air(
-        &r.frames[typed].screen,
-        "2 tool calls",
-        "under the first text",
     );
     r.check();
 }
 
 /// The operator's second shape: the reply HAS text, and `[1 tool call, 5 thinking lines]` was drawn
-/// as the last line of its prose. The prose's own air stays a blank row, and the counts are under it.
+/// as the last line of its prose. The counts now stand in their own row ABOVE the answer, with the
+/// frame's air above them and the prose streaming directly under them.
 #[test]
 fn a_marker_under_the_replys_prose_keeps_its_air() {
     let mut a = conversation();
@@ -1449,9 +1458,9 @@ fn a_marker_under_the_replys_prose_keeps_its_air() {
     let prose =
         row_with(screen, "Two corrections").unwrap_or_else(|| panic!("{}", screen.join("\n")));
     assert_eq!(
-        marker,
-        prose + 2,
-        "the prose and its air are not the two rows above the counts:\n{}",
+        prose,
+        marker + 1,
+        "the prose is not the line directly under the counts:\n{}",
         screen.join("\n")
     );
     assert_eq!(
