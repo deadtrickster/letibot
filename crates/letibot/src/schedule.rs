@@ -336,6 +336,15 @@ fn command_on(
     let mut cmd = if local {
         let mut c = Command::new(&argv[0]);
         c.args(&argv[1..]).current_dir(expand(folder));
+        // The host's `path` in front, as a remote run gets it: the daemon's own PATH (a systemd
+        // unit's) does not have the operator's `~/.local/bin`. A PATH set here is what spawn searches.
+        let dirs = letibot_tools::remote::Hosts::load()
+            .get(box_)
+            .map(|h| h.path.clone())
+            .unwrap_or_default();
+        if let Some(p) = local_path(&dirs, std::env::var_os("PATH")) {
+            c.env("PATH", p);
+        }
         c
     } else {
         let hosts = letibot_tools::remote::Hosts::load();
@@ -406,6 +415,21 @@ fn command_on(
         }
         std::thread::sleep(Duration::from_millis(200));
     }
+}
+
+/// The host's `path` list, `~` expanded, in front of `inherited`; `None` when the list is empty.
+fn local_path(
+    dirs: &[String],
+    inherited: Option<std::ffi::OsString>,
+) -> Option<std::ffi::OsString> {
+    if dirs.is_empty() {
+        return None;
+    }
+    let mut parts: Vec<PathBuf> = dirs.iter().map(|d| PathBuf::from(expand(d))).collect();
+    if let Some(rest) = inherited {
+        parts.extend(std::env::split_paths(&rest));
+    }
+    std::env::join_paths(parts).ok()
 }
 
 /// A folder as the far shell must spell it: `~` is that box's home, so it stays outside quotes.
