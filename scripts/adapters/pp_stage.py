@@ -197,17 +197,23 @@ class Stage1:
         self.tree_patched = False
 
     def match_backend(self, meta):
-        """Stage 0's attention kernel and SDPA flags. TRL's tree packing swaps both, and routes the linear
-        attention functions along each sample's path only in the process it patched."""
+        """Stage 0's attention kernel and SDPA flags, and TRL's tree packing patches: the trainer applies
+        them in its own process only, so stage 1 repeats what AsyncGRPOTrainer.__init__ does."""
         impl = meta.get("attn_implementation")
-        tree = any(k.startswith("tree_") for k in meta.get("kwargs", {}))
+        tree = "tree_kv_index" in meta.get("kwargs", {})
         if (tree or impl == "tree_fa3") and not self.tree_patched:
+            from types import SimpleNamespace
+
+            from trl.kernels.tree_qwen4_exp import patch_tree_qwen4_exp
             from trl.trainer.async_grpo_trainer import patch_tree_recurrent, register_tree_attention
 
             register_tree_attention()
-            types = set(self.cfg.layer_types) - {"full_attention"}
-            if types and not patch_tree_recurrent(self.layers[0], *types):
-                raise SystemExit(f"stage 1: TRL cannot route {sorted(types)} layers along the tree")
+            types = set(self.cfg.layer_types) - {"full_attention", "sliding_attention", "moe", "mlp"}
+            recurrent = types - {"indexed_attention"}
+            if recurrent and not patch_tree_recurrent(self.layers[0], *recurrent):
+                raise SystemExit(f"stage 1: TRL cannot route {sorted(recurrent)} layers along the tree")
+            if "indexed_attention" in types and not patch_tree_qwen4_exp(SimpleNamespace(config=self.cfg)):
+                raise SystemExit("stage 1: TRL cannot route indexed attention along the tree")
             self.tree_patched = True
         if impl and impl != self.cfg._attn_implementation:
             self.cfg._attn_implementation = impl
@@ -219,6 +225,12 @@ class Stage1:
         self.match_backend(meta)
         kw = {"position_embeddings": meta["position_embeddings"], "attention_mask": meta.get("attention_mask"),
               "conv_mask": meta.get("conv_mask"), "cache": None, "ple_input_ids": None, **meta.get("kwargs", {})}
+        if "tree_kv_index" in kw:
+            # What TRL's patched text-model forward adds on stage 0: the paths every layer reads.
+            from trl.kernels.tree_qwen4_exp import Qwen4ExpTree
+
+            kw["tree_qwen4_exp"] = Qwen4ExpTree(kw["tree_cu_seqlens_q"], kw["tree_segment_parents"],
+                                                kw["tree_kv_index"], kw["tree_cu_seqlens_k"])
         # Stage 0 runs under the trainer's autocast; its layers are only correct under the same one.
         # Non-reentrant checkpoint restores this autocast state for the backward recompute.
         amp = meta.get("autocast")
@@ -432,8 +444,9 @@ class RemoteStage(torch.nn.Module):
 
     def forward(self, hidden_states, position_embeddings=None, attention_mask=None, conv_mask=None, cache=None,
                 ple_input_ids=None, **kwargs):
-        # Layer kwargs stage 1's layers act on: TRL's tree packing (tree_*). The rest is the LM head's business.
-        tree = {k: v for k, v in kwargs.items() if k.startswith("tree_")}
+        # Layer kwargs stage 1's layers act on: TRL's tree packing tensors. Its path object is rebuilt there.
+        tree = {k: v for k, v in kwargs.items() if k.startswith("tree_") and k != "tree_qwen4_exp"}
+        kwargs.pop("tree_qwen4_exp", None)
         dropped = set(kwargs) - set(tree) - self._dropped
         if dropped:
             self._dropped |= dropped
