@@ -1,0 +1,3 @@
+80: audit@lab2x1  1/1 · deepseek/deepseek-flash · 900 ctx · 0% cached · 8.0s · 9 out
+120: audit@lab2x1                                          1/1 · deepseek/deepseek-flash · 900 ctx · 0% cached · 8.0s · 9 out
+200: audit@lab2x1                                                                                                                          1/1 · deepseek/deepseek-flash · 900 ctx · 0% cached · 8.0s · 9 out
