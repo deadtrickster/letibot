@@ -9,19 +9,37 @@ fn vocab() -> Vocab {
 }
 
 /// A scratch dir of this test's own, one per CALL rather than per name: twenty tests ask for
-/// `dir("none")` and would otherwise share one path and race each other's `remove_dir_all`.
-fn dir(name: &str) -> PathBuf {
-    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let d = letibot_sessionlog::testing::scratch_root().join(format!(
-        "letibot-standing-{}-{}-{name}",
-        std::process::id(),
-        N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    let _ = std::fs::remove_dir_all(&d);
+/// `dir("none")` and would otherwise share one path and race each other's `remove_dir_all`. It
+/// sits in a root of its own with its `-notes` sibling, and the root goes when the fixture drops.
+fn dir(name: &str) -> Fixture {
+    let root = letibot_testenv::TempDir::new(&format!("letibot-standing-{name}"));
+    let d = root.join(name);
     std::fs::create_dir_all(&d).expect("temp dir");
     // The reader spells a workspace as its backend does, which is the resolved path: a fixture
     // that asserted a heading by the name it typed would otherwise be testing `/tmp` on a Mac.
-    d.canonicalize().expect("a real path")
+    Fixture {
+        path: d.canonicalize().expect("a real path"),
+        _root: root,
+    }
+}
+
+/// A fixture directory, read as its path.
+struct Fixture {
+    path: PathBuf,
+    _root: letibot_testenv::TempDir,
+}
+
+impl AsRef<Path> for Fixture {
+    fn as_ref(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl std::ops::Deref for Fixture {
+    type Target = PathBuf;
+    fn deref(&self) -> &PathBuf {
+        &self.path
+    }
 }
 
 /// The section of a tree on THIS box: every fixture here is local, so the reader is the
@@ -77,10 +95,27 @@ fn write(path: &Path, text: &str) {
 
 /// A box with no instruction file of its own: every fixture points the box scope at scratch dirs
 /// that hold nothing, so the box the suite RUNS on cannot answer for it.
-fn no_box() -> crate::leticode_config::BoxDirs {
-    crate::leticode_config::BoxDirs {
-        config: dir("box-config"),
-        home: dir("box-home"),
+fn no_box() -> NoBox {
+    let (config, home) = (dir("box-config"), dir("box-home"));
+    NoBox {
+        dirs: crate::leticode_config::BoxDirs {
+            config: config.path.clone(),
+            home: home.path.clone(),
+        },
+        _held: [config, home],
+    }
+}
+
+/// [`no_box`]'s dirs, read as the `BoxDirs` they are, and removed when it drops.
+struct NoBox {
+    dirs: crate::leticode_config::BoxDirs,
+    _held: [Fixture; 2],
+}
+
+impl std::ops::Deref for NoBox {
+    type Target = crate::leticode_config::BoxDirs;
+    fn deref(&self) -> &crate::leticode_config::BoxDirs {
+        &self.dirs
     }
 }
 
