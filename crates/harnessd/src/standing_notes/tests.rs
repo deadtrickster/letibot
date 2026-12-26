@@ -190,15 +190,26 @@ fn over_the_index_budget_the_oldest_notes_are_counted_and_said() {
         s.contains("notes list") && s.contains("notes search"),
         "and the sentence names the verbs that reach them: {s}"
     );
-    // Newest first: note-19 is the newest, so it is listed and note-00 is not.
-    assert!(s.contains("note-19.md"), "the newest note is indexed: {s}");
+    // Newest first, whatever the fixture's path costs each entry: the listed notes are exactly
+    // the newest ones, note-39 down, and note-00 is one of the ones counted out.
+    let fits = listed.len() as u32;
+    for (k, line) in listed.iter().enumerate() {
+        let want = format!("note-{:02}.md", n - 1 - k as u32);
+        assert!(
+            line.contains(&format!("/{want} ")),
+            "entry {k} is {want}: {line}"
+        );
+    }
+    assert!(s.contains("note-39.md"), "the newest note is indexed: {s}");
     assert!(
         !s.contains("note-00.md"),
         "the oldest is one of the ones counted out: {s}"
     );
     // And the counted sentence is the LAST thing in the block, after every listed entry.
     let counted_at = s.find("older note(s)").expect("the count");
-    let last_listed = s.rfind("note-19.md").expect("a listed note");
+    let last_listed = s
+        .rfind(&format!("note-{:02}.md", n - fits))
+        .expect("the oldest listed note");
     assert!(counted_at > last_listed, "the count closes the index: {s}");
     let _ = std::fs::remove_dir_all(&ws);
 }
