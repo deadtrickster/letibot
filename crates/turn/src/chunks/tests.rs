@@ -65,6 +65,26 @@ fn a_chunk_never_splits_a_call_from_its_result() {
 }
 
 #[test]
+fn a_chunk_ends_at_an_exchange_start_and_never_between_a_prompt_and_its_answer() {
+    let items = vec![
+        user("a"),
+        said("x"),
+        user("b"),
+        said("y"),
+        user("c"),
+        said("z"),
+        user("d"),
+    ];
+    let sizes = vec![5, 5, 5, 5, 5, 5, 5];
+    // Full at 10 (after "x"): the next row starts an exchange, so the chunk ends there.
+    let c = next_chunk(&items, &sizes, 0, 10).expect("closes");
+    assert_eq!(c.to, 2);
+    // Full at 15 (after "b"): never right after a prompt; the next exchange start is at 4.
+    let c = next_chunk(&items, &sizes, 0, 15).expect("closes");
+    assert_eq!(c.to, 4);
+}
+
+#[test]
 fn a_chunk_is_eligible_three_exchanges_later() {
     let mut items = vec![user("a"), said("x")];
     let c = Chunk {
@@ -197,7 +217,11 @@ fn the_gate_sends_back_a_record_missing_what_the_next_exchanges_used() {
     let named = render_segment(1, "## Files\n- /src/wal.rs: read, flush is the bug", "", "");
     let v = judge(&items, &c, "", &named);
     assert!(v.passed(), "{v:?}");
-    assert_eq!(v.ask_again(), None, "a short record is never sent back for length");
+    assert_eq!(
+        v.ask_again(),
+        None,
+        "a short record is never sent back for length"
+    );
 }
 
 #[test]
