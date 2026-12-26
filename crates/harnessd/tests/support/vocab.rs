@@ -4,7 +4,12 @@
 
 use std::path::PathBuf;
 
+/// `None` in a build without `local`: only llama.cpp reads a GGUF, so such a build runs on the byte
+/// vocabulary even where `LETIBOT_VOCAB_GGUF` names a file for the crates that can load it.
 pub fn gguf() -> Option<PathBuf> {
+    if !cfg!(feature = "local") {
+        return None;
+    }
     std::env::var("LETIBOT_VOCAB_GGUF")
         .ok()
         .map(PathBuf::from)
