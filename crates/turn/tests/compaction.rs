@@ -211,8 +211,8 @@ fn compaction_appends_the_instruction_and_reads_the_summary_off_the_turn() {
     );
 }
 
-/// A summary turn that starts working instead of answering is surfaced, not
-/// swallowed: the outcome carries the tool calls and the caller refuses.
+/// A summary turn that starts working instead of answering is asked once more, and a second
+/// answer with calls is surfaced, not swallowed: the outcome carries them and the caller refuses.
 #[test]
 fn a_summary_turn_that_calls_tools_surfaces_them() {
     let Some(_) = letibot_llama::apparatus::present_gguf() else {
@@ -242,7 +242,8 @@ fn a_summary_turn_that_calls_tools_surfaces_them() {
         n_prompt: 30,
         cache_n: 29,
     });
-    let canned = Canned::serve(frames, 1);
+    // The attempt and its one re-ask; the script cycles.
+    let canned = Canned::serve(frames, 2);
     let mut engine = engine(canned.endpoint.clone());
     let mut session = session(&engine, "compact-tools");
     let mut sink = RecordingSink::new();
@@ -261,6 +262,11 @@ fn a_summary_turn_that_calls_tools_surfaces_them() {
     .unwrap();
     assert_eq!(outcome.tool_calls, 1, "{outcome:?}");
     assert!(outcome.summary.is_empty(), "{:?}", outcome.summary);
+    assert_eq!(
+        canned.request_sizes().len(),
+        2,
+        "asked once more, then refused"
+    );
 }
 
 /// A refused summary is taken back the same way a failed fold is, and the WITNESS with it: it names
@@ -273,34 +279,41 @@ fn a_refused_summary_is_taken_back_with_the_witness_it_left() {
     };
     let _lock = serial();
 
-    let mut call = vec![Frame::Progress {
-        total: 30,
-        processed: 30,
-    }];
-    call.extend(spoken_frames(&[THINK_CLOSE]));
-    call.push(Frame::Token {
-        id: TOOL_CALL_OPEN,
-        text: "",
-    });
     let body = ids_of("\n{\"name\": \"read\", \"arguments\": {\"path\": \"/tmp/a\"}}\n");
-    call.extend(body.iter().map(|id| Frame::Token { id: *id, text: "" }));
-    call.push(Frame::Token {
-        id: TOOL_CALL_CLOSE,
-        text: "",
-    });
-    call.extend(spoken_frames(&[IM_END]));
-    call.push(Frame::Final {
-        stop_type: "eos",
-        n_decoded: (body.len() + 4) as u64,
-        n_prompt: 30,
-        cache_n: 0,
-    });
+    let call = || {
+        let mut call = vec![Frame::Progress {
+            total: 30,
+            processed: 30,
+        }];
+        call.extend(spoken_frames(&[THINK_CLOSE]));
+        call.push(Frame::Token {
+            id: TOOL_CALL_OPEN,
+            text: "",
+        });
+        call.extend(body.iter().map(|id| Frame::Token { id: *id, text: "" }));
+        call.push(Frame::Token {
+            id: TOOL_CALL_CLOSE,
+            text: "",
+        });
+        call.extend(spoken_frames(&[IM_END]));
+        call.push(Frame::Final {
+            stop_type: "eos",
+            n_decoded: (body.len() + 4) as u64,
+            n_prompt: 30,
+            cache_n: 0,
+        });
+        call
+    };
 
     // One answer first, so there is a witness for the refusal to destroy and a conversation for it
-    // to leave in place.
+    // to leave in place. Then the summary's attempt and its one re-ask, both calling tools.
     let canned = Canned::serve_each(
-        vec![a_summary_turn(&[], &ids_of("the answer"), 20, 0), call],
-        2,
+        vec![
+            a_summary_turn(&[], &ids_of("the answer"), 20, 0),
+            call(),
+            call(),
+        ],
+        3,
     );
     let mut engine = engine(canned.endpoint.clone());
     let mut session = session(&engine, "compact-refused");
