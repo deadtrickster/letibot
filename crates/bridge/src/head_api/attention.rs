@@ -148,10 +148,16 @@ fn session_cards(
     errors: &mut Vec<Value>,
 ) -> Vec<Value> {
     let exposed = exposed(&server.store, &server.rundir, &server.host).unwrap_or_default();
-    // A value ask holds a running turn, so a running session is asked too; idle ones hold nothing.
+    // A value ask holds a running turn, so a running session is asked too; idle ones hold nothing
+    // of their own. A session holding only a board question relayed onto it is idle by its own
+    // lights (`fleet::state_of`) and still holds that card, so the count names it.
     let wanted: Vec<&crate::fleet::HeadRow> = rows
         .iter()
-        .filter(|r| r.live && r.remote_control && matches!(r.state, "asking" | "running"))
+        .filter(|r| {
+            r.live
+                && r.remote_control
+                && (matches!(r.state, "asking" | "running") || r.board_cards > 0)
+        })
         .collect();
     let (tx, rx) = mpsc::channel();
     let mut asked = 0;

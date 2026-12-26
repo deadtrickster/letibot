@@ -59,10 +59,14 @@ Rules the set pins:
   by default `/v1/sessions` lists only the top-level sessions with `/remote-control` on, live or
   stopped - a session nobody exposed, a subagent and a shadow are not rows - and `?all=1` is the
   old answer, every row the head can see (still no subagent). Every row carries `held`, additive
-  and `null` on a row a wake can act on; it is `{"box","head","pid","since_ms}` only when
+  and `null` on a row a wake can act on; it is `{"box","head","pid","since_ms"}` only when
   another live process holds the session and its own daemon does not answer with it, which is
   exactly when a wake answers `409` `held_elsewhere` (the mock seeds such a row as held rather
-  than waiting for the tap to fail). No fence or protocol number moved for it.
+  than waiting for the tap to fail). No fence or protocol number moved for it. Every row also
+  carries `board_cards` (additive): how many of `open_cards` are board questions relayed onto the
+  session from another seat's or session's board. `state` is `asking` only while one of the
+  session's OWN cards waits; a relayed question never makes it `asking`, so the mock must not
+  draw a session as blocked on another seat's answer.
 - `POST /v1/sessions/<id>/wake {"model"?: "<name>"}` is owner-only like those lists, and wakes a
   stored session: its folder's daemon is started on the id when down, the session resumed when an
   up daemon holds none of it, then `/remote-control on` and, when asked, the model moved (resolved
@@ -101,8 +105,10 @@ Rules the set pins:
   owner-only. The daemon's own reply comes back as `text`; a verb it knows and a chat may not run
   is `400 verb_not_allowed`, a word nobody knows `400 unknown_verb`.
 - `GET /v1/sessions/{model}/status` and `GET /v1/sessions/{model}/modes` are owner-only like the
-  lists: `status` answers the seven facts a chip bar draws (`state`, `llm`, `mode`, `ctx`, `turn_id`,
-  `notice`, `priority`), and `stopped` for a session the store holds and no daemon answers with;
+  lists: `status` answers the facts a chip bar draws (`state`, `board_cards`, `llm`, `mode`, `ctx`,
+  `turn_id`, `notice`, `priority`), and `stopped` for a session the store holds and no daemon answers
+  with; `board_cards` is the relayed count the session rows carry, and `state` is `asking` only for
+  the session's own cards, as on the rows;
   `modes` lists the three points a chat has words for and says where this session stands.
 - The box's rooms are owner-only too, and they answer for the BOX rather than a session: `GET
   /v1/rooms` lists `{"room","members","last_seq","unread","kind","project","label","last_ts"}` rows

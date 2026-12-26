@@ -513,6 +513,11 @@ opened stays at the daemon's own point, unexposed, and nothing ran). A valid tok
 Owner-only. This is the remote-control panel, so it lists the conversations a remote operator can
 act on: the **top-level** sessions with `/remote-control` on, live or stopped, each row `{id, title,
 model_id, llm, workspace, host, state, live, remote_control, last_activity_ms, open_cards, held}`.
+`state` is `asking` only while one of the session's OWN cards waits (a permission, a question, a
+value ask, a row on its own board that waits on the operator); `board_cards`, additive, counts the
+questions relayed onto the session from another seat's or session's board, which `open_cards`
+includes and the dock lists, and which never make the row `asking` (until 2026-12-26 they did, and a
+chat showed the main session blocked on another seat's question).
 "Top-level" is the one test `--continue` and the sidebar read
 (`letibot_sessionlog::is_operator_top_level`, applied to the store's row), so a session is not in
 the panel and out of the picker: a subagent, a shadow and the review queue's own work are not a
@@ -582,6 +587,7 @@ one more for a chat's wait line:
 ```json
 {
   "state": "running",
+  "board_cards": 0,
   "llm": "glm/glm-5.4",
   "mode": "writes-allowed",
   "ctx": { "resident": 41210, "window": 200000, "cached_pct": 92 },
@@ -593,9 +599,11 @@ one more for a chat's wait line:
 }
 ```
 
-`state` is `asking` while one of the session's cards waits for a person, `running` while a turn
+`state` is `asking` while one of the session's own cards waits for a person, `running` while a turn
 runs, `idle` with neither, and `stopped` when the store holds and exposes the session and no daemon
-answers with it. `llm` is what answers it - the model the last turn named, then what the daemon
+answers with it. `board_cards` (additive) counts the board questions relayed onto the session from
+another seat's or session's board, which the dock lists here and which never make `state` `asking`.
+`llm` is what answers it - the model the last turn named, then what the daemon
 wired it to, then the store's own choice - and empty means *not known*, never a guess. `mode` is
 the point it stands at, in the three words the chat has. `ctx` is the session's last measurement:
 the prompt tokens of its last turn, the window it plans its compaction against, and what share of

@@ -99,13 +99,7 @@ pub fn list(store: &Path, rundir: &Path, timeout: Duration) -> Result<Vec<Row>, 
             let Some(b) = briefs.iter().find(|b| b.session_id == s.id && b.live) else {
                 continue;
             };
-            let state = if b.waits_on_operator > 0 || !b.pending.is_empty() {
-                "asking"
-            } else if b.status.running {
-                "running"
-            } else {
-                "idle"
-            };
+            let state = crate::fleet::state_of(b);
             let title = s.title.clone().unwrap_or_default();
             out.push(Row {
                 id: s.id.clone(),
