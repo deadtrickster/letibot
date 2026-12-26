@@ -426,12 +426,14 @@ impl Harness {
 
     /// Whether rolling compaction runs for this session.
     pub(crate) fn rolling_on(&self) -> bool {
-        decide(
-            self.rolling.forced,
-            std::env::var("LETIBOT_ROLLING_COMPACTION").ok().as_deref(),
-            &self.cfg.leticode.rolling_compaction,
-            self.cfg.provider.as_ref().map(|p| p.name.as_str()),
-        )
+        // Claude Code keeps the context on the claude engine: nothing rolls, whatever the switch.
+        !self.context_is_claudes()
+            && decide(
+                self.rolling.forced,
+                std::env::var("LETIBOT_ROLLING_COMPACTION").ok().as_deref(),
+                &self.cfg.leticode.rolling_compaction,
+                self.cfg.provider.as_ref().map(|p| p.name.as_str()),
+            )
     }
 
     /// Whether rolling compaction is on for this session now, `leticode.toml` read again first:
