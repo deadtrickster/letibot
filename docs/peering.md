@@ -169,6 +169,24 @@ not yet announced - cannot be asked, and its id is taken and kept in this box's 
 in the chat store, crossing the link when the box returns. A line kept past an hour is dropped and
 its sender is told by a dm from the room: `lab2x1's room is unreachable; held 3720s, not delivered`.
 
+## What a line over a link may say
+
+The handshake proves a box knows the cookie, and nothing after it is signed: the link is meant to
+run inside an ssh tunnel (`bind`, `peers`), and every field of a line is still the far box's word.
+So a line is taken only as what a SEAT OF THAT BOX said, and only there:
+
+- **The author is a seat id whose host half is the link's own name.** `operator` is never taken
+  from a link, nor a seat of this box, nor a handle: an operator's line is a full turn for the
+  whole box, and the operator's head is only ever a local connection. An operator's announcement or
+  dm said on one box therefore stays on that box.
+- **The kind is a seat's** (`session` or `external`), never `operator` or `harness`.
+- **A dm is addressed to a seat here.** The host room takes an announcement, or a line naming a
+  seat of this box. A project room is one this box holds and the far box has a seat in - the same
+  repository identity on both boxes - or one the author was invited into by a line here that named
+  it. A `Broadcast` is an announcement or it is not filed.
+
+Anything else is refused and said on the log (`room: ...`), and the link is acked all the same.
+
 ## What this slice does not do
 
 - **Room history is not replicated.** A project room is one box's chat with that box's seats and
