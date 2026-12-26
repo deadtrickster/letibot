@@ -1,11 +1,13 @@
 //! The room's side of the delivery door: the reader thread composes a sentence per event, and it
 //! waits here - process-wide, keyed by the session id - until the door that says the session's held
-//! notices takes it. Nothing here decides when a line is said, and nothing here drops one.
+//! notices takes it. Nothing here decides when a line is said, and nothing here drops one but a
+//! line this session has already said: the room's delivery is at least once, and a model reads a
+//! message once.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::Write;
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use crate::delivery::RoomLine;
 
@@ -17,6 +19,11 @@ pub const HELD_ROOM_MAX: usize = 64;
 /// How many sessions have a queue at once. A daemon's sessions are tens, and a closed one gives its
 /// entry back; the bound is here so a name that is never closed again cannot grow the map.
 pub const MAX_SESSIONS: usize = 256;
+
+/// How many sessions' said marks are kept. A mark is one number, and a daemon holds tens of
+/// sessions; past this the one furthest behind goes, and the next push of what it had said is read
+/// once more rather than never again.
+pub const SAID_MAX: usize = 4 * MAX_SESSIONS;
 
 /// The lines the bound folded away, oldest first - what the digest line is made of.
 #[derive(Debug, Default)]
@@ -49,21 +56,54 @@ struct Queue {
     chat_seq: u64,
     /// A line other than a passing-by chat line is queued, so the wake is a full turn.
     full: bool,
-    /// When the idle digest last rang for this pen - so one quiet window rings once, however
-    /// often the daemon's pass runs ([`due_digest`]).
-    rang_at: Option<SystemTime>,
 }
 
-/// The process-wide queues and the counter that orders them.
+/// The process-wide queues, the counter that orders them, and what each session has said.
 #[derive(Debug, Default)]
 struct Queues {
     map: BTreeMap<String, Queue>,
     next: u64,
+    /// Per session, the newest chat `seq` a turn of its carried - or the room's own cursor, read
+    /// when a link opened. The room pushes a line at least once and a coordinator that restarted
+    /// pushes old lines again; a model reads each once.
+    said: BTreeMap<String, u64>,
 }
 
 fn queues() -> &'static Mutex<Queues> {
     static QUEUES: OnceLock<Mutex<Queues>> = OnceLock::new();
     QUEUES.get_or_init(Default::default)
+}
+
+/// Raise the mark of what `session` has said: never below what it was. `seq` is the newest chat
+/// `seq` a turn of that session carried, or the cursor the room answered a reconnecting link.
+pub fn said_through(session: &str, seq: u64) {
+    if seq == 0 {
+        return;
+    }
+    let mut q = queues().lock().unwrap_or_else(|e| e.into_inner());
+    let said = q.said.entry(session.to_string()).or_insert(0);
+    *said = (*said).max(seq);
+    if q.said.len() > SAID_MAX
+        && let Some((gone, _)) = q
+            .said
+            .iter()
+            .min_by_key(|(_, seq)| **seq)
+            .map(|(k, v)| (k.clone(), *v))
+    {
+        q.said.remove(&gone);
+    }
+}
+
+/// The newest chat `seq` a turn of `session` carried, as this process knows it: what it has said
+/// up to, and nothing at or below it is queued again.
+pub fn said_upto(session: &str) -> u64 {
+    queues()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .said
+        .get(session)
+        .copied()
+        .unwrap_or(0)
 }
 
 /// Put a sentence in front of a session's next turn - a queue event, a gap, a restart note.
@@ -77,8 +117,9 @@ pub fn push(session: &str, line: String) {
 
 /// A chat message's line, remembered by its room and `seq` so the turn that carries it can tell the
 /// room - and so the same message queued twice is one line. Only a `Passing` line leaves the wake
-/// cheap; `held` says nothing rang for it, which is what the idle digest is made of. `no_turn` is a
-/// note by its kind (`fyi`, `announce`): it never rings, not even the quiet-window digest.
+/// cheap; `held` says nothing rang for it, so it is a note for the session's next turn and never a
+/// turn of its own. A message at or below what the session has said is dropped here: the room
+/// pushed it once already, and this session's model read it.
 pub fn push_chat_in(
     session: &str,
     room: &str,
@@ -86,15 +127,13 @@ pub fn push_chat_in(
     reach: letibot_room::chat::Reach,
     line: String,
     held: bool,
-    no_turn: bool,
 ) {
     let passing = reach == letibot_room::chat::Reach::Passing;
     let mut q = queues().lock().unwrap_or_else(|e| e.into_inner());
-    enqueue(
-        &mut q,
-        session,
-        note_room(&line, room, seq, passing, held, no_turn),
-    );
+    if seq > 0 && seq <= q.said.get(session).copied().unwrap_or(0) {
+        return;
+    }
+    enqueue(&mut q, session, note_room(&line, room, seq, passing, held));
     if let Some(entry) = q.map.get_mut(session) {
         entry.chat_seq = entry.chat_seq.max(seq);
         entry.full |= !passing;
@@ -104,21 +143,14 @@ pub fn push_chat_in(
 /// [`push_chat_in`] for a caller that knows neither the room nor whether anything rang: a test, and
 /// a door that queues a line it is about to ring for.
 pub fn push_chat(session: &str, seq: u64, reach: letibot_room::chat::Reach, line: String) {
-    push_chat_in(session, "", seq, reach, line, false, false)
+    push_chat_in(session, "", seq, reach, line, false)
 }
 
 fn note(line: &str, seq: u64, passing: bool) -> RoomLine {
-    note_room(line, "", seq, passing, false, false)
+    note_room(line, "", seq, passing, false)
 }
 
-fn note_room(
-    line: &str,
-    room: &str,
-    seq: u64,
-    passing: bool,
-    held: bool,
-    no_turn: bool,
-) -> RoomLine {
+fn note_room(line: &str, room: &str, seq: u64, passing: bool, held: bool) -> RoomLine {
     RoomLine {
         seq,
         stands_for: Vec::new(),
@@ -127,7 +159,6 @@ fn note_room(
         arrived: SystemTime::now(),
         passing,
         held,
-        no_turn,
     }
 }
 
@@ -214,41 +245,7 @@ fn digest(entry: &Queue) -> Option<RoomLine> {
         arrived: first,
         passing: true,
         held: true,
-        no_turn: false,
     })
-}
-
-/// Has this session held room lines for a whole quiet window? The idle digest's clock: `true` says
-/// ring it now, and records the ring so one window rings once however often the pass runs. A line
-/// nothing rang for would otherwise wait for a turn that may never come. A note by its kind
-/// (`no_turn`: an `fyi`, an `announce`) is not on this clock: it asks nothing of its reader and is
-/// said at that session's next turn, never as a turn of its own.
-pub fn due_digest(session: &str, quiet: Duration, now: SystemTime) -> bool {
-    let mut q = queues().lock().unwrap_or_else(|e| e.into_inner());
-    let Some(entry) = q.map.get_mut(session) else {
-        return false;
-    };
-    let Some(oldest) = entry
-        .lines
-        .iter()
-        .filter(|l| !l.no_turn)
-        .map(|l| l.arrived)
-        .chain(entry.folded.first)
-        .min()
-    else {
-        return false;
-    };
-    if now.duration_since(oldest).unwrap_or(Duration::ZERO) < quiet {
-        return false;
-    }
-    if entry
-        .rang_at
-        .is_some_and(|at| now.duration_since(at).unwrap_or(Duration::ZERO) < quiet)
-    {
-        return false;
-    }
-    entry.rang_at = Some(now);
-    true
 }
 
 /// Everything waiting for this session, in the order it arrives - the door's take. It does not ack:
@@ -314,22 +311,30 @@ fn collect(entry: Queue) -> Taken {
 }
 
 /// Tell the room that a session has seen chat up to `seq` - the one ack, from the door that has a
-/// turn carrying those lines, or a session that took none.
+/// turn carrying those lines, or a session that took none. What was carried is said from here on:
+/// a line at or below `seq` is this session's to read once, whichever door pushes it again.
 pub fn ack_through(session: &str, seq: u64) {
     if seq > 0 {
+        said_through(session, seq);
         super::link::ack_taken(session, seq);
     }
 }
 
 /// Hand back lines a turn never opened: they go in front, in the order they were taken, and the
 /// bound folds them again if they overflow it. Nothing is acked, so the room still has them unseen.
+/// A line the session has said since is not handed back: it was read once, and a door that took it
+/// again took a copy.
 pub fn put_back(session: &str, lines: Vec<RoomLine>) {
     if lines.is_empty() {
         return;
     }
     let mut q = queues().lock().unwrap_or_else(|e| e.into_inner());
+    let said = q.said.get(session).copied().unwrap_or(0);
     let entry = q.map.entry(session.to_string()).or_default();
     for line in lines.into_iter().rev() {
+        if line.seq > 0 && line.seq <= said {
+            continue;
+        }
         // What the take would have said about the batch is restored with it: the newest seq an ack
         // names, and whether a line other than passing-by talk is in it.
         entry.chat_seq = entry.chat_seq.max(line.seq);
@@ -888,77 +893,86 @@ mod tests {
     fn the_same_message_queued_twice_is_one_line() {
         use letibot_room::chat::Reach;
         let s = "s-room-twice";
-        push_chat_in(
-            s,
-            "host",
-            1326,
-            Reach::Passing,
-            "#1326 a".into(),
-            true,
-            false,
-        );
-        push_chat_in(
-            s,
-            "host",
-            1326,
-            Reach::Passing,
-            "#1326 a".into(),
-            true,
-            false,
-        );
+        push_chat_in(s, "host", 1326, Reach::Passing, "#1326 a".into(), true);
+        push_chat_in(s, "host", 1326, Reach::Passing, "#1326 a".into(), true);
         assert_eq!(waiting(s), 1, "the second copy of a message is not a line");
         assert_eq!(hold(s).lines.len(), 1);
         // A hand-back of a line the pen already holds is dropped too.
-        push_chat_in(
-            s,
-            "host",
-            1327,
-            Reach::Passing,
-            "#1327 b".into(),
-            true,
-            false,
-        );
+        push_chat_in(s, "host", 1327, Reach::Passing, "#1327 b".into(), true);
         let taken = hold(s);
         put_back(s, taken.lines.clone());
         put_back(s, taken.lines.clone());
         assert_eq!(waiting(s), 1, "a put-back of a put-back is one line");
         // Two rooms, one seq: two messages (plus the hand-back still in the pen).
-        push_chat_in(s, "host", 7, Reach::Passing, "a".into(), true, false);
-        push_chat_in(s, "dm", 7, Reach::Passing, "b".into(), true, false);
+        push_chat_in(s, "host", 7, Reach::Passing, "a".into(), true);
+        push_chat_in(s, "dm", 7, Reach::Passing, "b".into(), true);
         assert_eq!(waiting(s), 3, "the same seq in two rooms is two messages");
         discard(s);
     }
 
-    /// The idle digest's clock: nothing before the window is out, once when it is, and never twice
-    /// inside one window however often the daemon's pass asks. A note by its kind - an `fyi`, an
-    /// `announce` - is not on it at all: it asks nothing of its reader and waits for a real turn.
+    /// One message is one line in front of the model, whatever door pushes it again. A turn carried
+    /// `#7611`; the coordinator restarted and pushed the same line a second and a third time, and
+    /// each was a turn on a 425k context that answered "Nothing pending." The take's ack is the
+    /// mark: a push at or below it is dropped, a put-back of it is dropped, and a newer line goes in.
     #[test]
-    fn the_digest_clock_is_a_quiet_window_and_rings_once() {
+    fn a_line_a_turn_carried_is_not_queued_again() {
         use letibot_room::chat::Reach;
-        let s = "s-room-digest-clock";
-        let quiet = Duration::from_millis(80);
-        assert!(!due_digest(s, quiet, SystemTime::now()), "nothing held");
-        push_chat_in(s, "host", 2, Reach::Passing, "#2 a note".into(), true, true);
-        std::thread::sleep(quiet + Duration::from_millis(30));
-        assert!(
-            !due_digest(s, quiet, SystemTime::now()),
-            "a kind that asks nothing rang a turn of its own"
+        let s = "s-room-said-once";
+        assert_eq!(said_upto(s), 0, "a session nothing said has no mark");
+        push_chat_in(s, "host", 7611, Reach::Passing, "#7611 a note".into(), true);
+        let taken = hold(s);
+        assert_eq!(taken.ack, 7611);
+        // The turn opened and its row is stored: the door acks through the take.
+        ack_through(s, taken.ack);
+        assert_eq!(said_upto(s), 7611);
+        push_chat_in(s, "host", 7611, Reach::Passing, "#7611 a note".into(), true);
+        push_chat_in(
+            s,
+            "host",
+            7600,
+            Reach::Passing,
+            "#7600 older still".into(),
+            true,
         );
+        assert_eq!(waiting(s), 0, "a line at or below the mark is not queued");
+        // And a door that hands the same take back, as one whose turn never opened does, hands
+        // nothing back.
+        put_back(s, taken.lines.clone());
+        assert_eq!(waiting(s), 0, "a put-back of what was said is dropped");
+        push_chat_in(
+            s,
+            "host",
+            7612,
+            Reach::Addressed,
+            "#7612 for you".into(),
+            false,
+        );
+        assert_eq!(waiting(s), 1, "a newer line is queued");
+        assert_eq!(said_upto(s), 7611, "queued is not said");
+        // A take that is handed back before any turn opened is owed still: nothing acked it.
+        let fresh = hold(s);
+        put_back(s, fresh.lines.clone());
+        assert_eq!(waiting(s), 1, "an unacked take is handed back");
         discard(s);
-        push_chat_in(s, "host", 1, Reach::Passing, "#1 a".into(), true, false);
-        assert!(
-            !due_digest(s, quiet, SystemTime::now()),
-            "a line held for no time at all is not due"
-        );
-        std::thread::sleep(quiet + Duration::from_millis(30));
-        let now = SystemTime::now();
-        assert!(due_digest(s, quiet, now), "the window is out");
-        assert!(!due_digest(s, quiet, now), "one window, one ring");
-        assert!(
-            !due_digest(s, quiet, now + quiet / 2),
-            "half a window later is not a second ring"
-        );
-        discard(s);
+    }
+
+    /// A daemon that restarted has no memory of what it said; the room does, and answers a link's
+    /// `hello` with the seat's cursor. The mark starts there, so the first push of an old line after
+    /// the restart is dropped too - and the reseat changes nothing: the session id, and so the mark,
+    /// are the same.
+    #[test]
+    fn a_restarted_daemon_starts_from_the_rooms_cursor() {
+        use letibot_room::chat::Reach;
+        let s = "s-room-said-after-restart";
+        said_through(s, 7996);
+        push_chat_in(s, "host", 7996, Reach::Passing, "#7996 a note".into(), true);
+        assert_eq!(waiting(s), 0, "the room already had this one read");
+        // The mark never moves back, and a cursor of 0 is no mark.
+        said_through(s, 0);
+        said_through(s, 12);
+        assert_eq!(said_upto(s), 7996);
+        push_chat_in(s, "host", 7997, Reach::Passing, "#7997 new".into(), true);
+        assert_eq!(hold(s).text(), vec!["#7997 new".to_string()]);
     }
 
     /// The map is bounded too, and the session evicted is the one pushed longest ago - which is the

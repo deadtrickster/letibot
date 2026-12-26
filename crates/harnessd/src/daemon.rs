@@ -418,15 +418,11 @@ impl Daemon {
                         if kept > 0 {
                             log_info!("  cache -> {kept} session(s) kept warm or folded");
                         }
-                        // And the room's held lines: a passing note nothing rang for is said as one
-                        // digest turn once the quiet window passes, so nothing waits for ever on a
-                        // turn that may never come.
+                        // And what each session's room pen holds, said to the heads (`N held`). It
+                        // rings nothing: a line nothing rang for is a note, and rides the next turn.
                         let pass = std::time::Instant::now();
-                        let rang = sessions.ring_due_digests();
-                        crate::instruments::worker_pass("room-digest", pass, rang);
-                        if rang > 0 {
-                            log_info!("  room digest -> {rang} session(s)");
-                        }
+                        let said = sessions.say_held_rooms();
+                        crate::instruments::worker_pass("room-held", pass, said);
                         // And the queue's stuck-row census, on the same idle arm and as a TURN one model call per
                         // interval per project while a row is stuck, because a notice reaches nobody. The clock is
                         // the plan check's, the daemon's clock being the only clock

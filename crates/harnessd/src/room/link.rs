@@ -126,6 +126,9 @@ pub struct SessionRoom {
     package: Arc<Mutex<Option<String>>>,
     /// The warning the last `call` left for the tool row - missed mentions that reached nobody.
     last_note: Mutex<Option<String>>,
+    /// The connection whose `welcome` the pane's tick last read for the room's cursor, so one
+    /// reconnect is answered once - see [`SessionRoom::reack_what_the_room_missed`].
+    welcomed: Mutex<u64>,
 }
 
 /// Tell the room `session` has taken chat up to `seq`, which is its seen mark: the room retells
@@ -314,6 +317,11 @@ impl SessionRoom {
         let named = letibot_room::room_name(&key, project);
         let client = Client::connect_named(socket, Speaker::top_level(session), named, wake)
             .map_err(|e| e.to_string())?;
+        // Where the room says this seat's model stands is where this daemon starts from. A daemon
+        // that restarted, or a session reopened, has no memory of what it said; the room kept the
+        // cursor, and a line at or below it is dropped at the push however the room comes to push
+        // it again. Read before the chat hook is installed, so the join digest is judged by it too.
+        wake::said_through(session, client.welcome().cursor);
         // Chat: kept for the feed, and a message wakes a turn when it names this session, comes
         // from the operator, or is said to a room it sits in. A tag's agent and the arbiter work
         // the queue and are never woken by chat.
@@ -377,10 +385,13 @@ impl SessionRoom {
                 // they NAME and ride everyone else's next turn as a `[meanwhile]` note. A `blocker`
                 // always rings.
                 if plain && wakes && m.reaches(&me, names, &sits_in) {
-                    let kind = m.say_kind();
                     let reach = wake::reach(m, names);
+                    // An `fyi` and an `announce` ask nothing of their reader: they ring exactly whom
+                    // they NAME and ride everyone else's next turn as a `[meanwhile]` note. A plain
+                    // post that passes by rings only the seat whose work it touches; any other line
+                    // is a note too, and a note never opens a turn of its own.
                     let note = matches!(
-                        kind,
+                        m.say_kind(),
                         letibot_room::SayKind::Fyi | letibot_room::SayKind::Announce
                     );
                     let ring = match note {
@@ -403,12 +414,10 @@ impl SessionRoom {
                         reach,
                         wake::chat_sentence(m, names),
                         !ring,
-                        note,
                     );
-                    // A line nothing rang for waits for a turn that may never come, so the pen's
-                    // own bound rings once it holds HELD_ROOM_MAX of them: the whole batch is then
-                    // said as one digest rather than growing for ever.
-                    if ring || wake::waiting(&me) >= wake::HELD_ROOM_MAX {
+                    // A line nothing rang for is held for the session's next turn, and that turn
+                    // opens for a reason of its own: never a bell here, and never the pen's bound.
+                    if ring {
                         bell(&me);
                     }
                 } else if !wake::seen_meanwhile(&me, m.seq) {
@@ -417,6 +426,7 @@ impl SessionRoom {
                 }
             }));
         }
+        let welcomed = Mutex::new(client.generation());
         let room = Arc::new(SessionRoom {
             recent,
             invited,
@@ -439,6 +449,7 @@ impl SessionRoom {
             bell,
             package,
             last_note: Mutex::new(None),
+            welcomed,
         });
         SessionRoom::reader(&room);
         links()
@@ -473,6 +484,7 @@ impl SessionRoom {
                     // was handed a count with its `Welcome`; the events are gone, so the session is
                     // woken to re-read the state rather than left believing it heard everything.
                     me.note_gap();
+                    me.reack_what_the_room_missed();
                     drop(me);
                     std::thread::sleep(std::time::Duration::from_millis(PANE_READ_EVERY_MS));
                     if weak.strong_count() == 0 {
@@ -820,6 +832,25 @@ impl SessionRoom {
             wake::missed_line(count, since_ms, letibot_room::server::now_ms()),
         );
         (self.bell)(&self.session);
+    }
+
+    /// The room's cursor is where its digest starts at the next join. An ack sent while the link
+    /// was down never landed, and from then on every reconnect would tell this session what it has
+    /// already read - as a digest, which is a turn. Each new connection's `welcome` is read once:
+    /// a cursor behind what this session has read is answered with the ack the room missed.
+    fn reack_what_the_room_missed(&self) {
+        let generation = self.client.generation();
+        {
+            let mut welcomed = self.welcomed.lock().unwrap_or_else(|e| e.into_inner());
+            if *welcomed == generation {
+                return;
+            }
+            *welcomed = generation;
+        }
+        let said = wake::said_upto(&self.session);
+        if said > self.client.welcome().cursor {
+            ack_taken(&self.session, said);
+        }
     }
 
     /// What the pane is told about the restart - whether this host may ask for one, why not

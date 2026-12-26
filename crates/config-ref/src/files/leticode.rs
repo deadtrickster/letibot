@@ -358,7 +358,6 @@ pub const LETICODE: File = File {
             needs: "",
             keys: &[
                 k("tie_breaker", "string", "deepseek/deepseek-flash", PW, "model that arbitrates the room's items", "\"deepseek/deepseek-flash\""),
-                k("held_quiet_seconds", "int >= 1", "600", PW, "how long held room lines wait for their digest turn", "600"),
             ],
         },
         Table {

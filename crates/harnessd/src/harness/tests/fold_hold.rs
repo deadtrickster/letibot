@@ -187,7 +187,6 @@ fn a_dm(me: &str, seq: u64, body: &str) {
         Reach::Dm,
         format!("#{seq} from s-peer to @you\n> {body}"),
         false,
-        false,
     );
 }
 

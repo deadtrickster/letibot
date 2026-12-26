@@ -315,7 +315,6 @@ fn everything_held_is_in_arrival_order() {
         arrived: t(ms),
         passing: true,
         held: true,
-        no_turn: false,
     };
     let all = in_arrival_order(
         vec![line(2, 300), line(3, 500)],
@@ -341,7 +340,6 @@ fn everything_held_is_in_arrival_order() {
         arrived: t(150),
         passing: false,
         held: false,
-        no_turn: false,
     };
     let all = in_arrival_order(vec![event, line(4, 160)], Vec::new());
     assert_eq!(all.len(), 2);
