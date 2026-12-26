@@ -403,11 +403,22 @@ stop() {
   lstop vllm 90
   local hand=ok msg
   if [ "$DRY" != 1 ]; then
-    local g apps
+    # vLLM's workers release the GPUs seconds after the leader exits: judge only once they are gone.
+    local g apps busy t=0 wait_s=${GPU_EXIT_WAIT_S:-120}
+    while :; do
+      busy=0
+      for g in 0 1; do
+        apps=$(nvidia-smi -i "$g" --query-compute-apps=pid --format=csv,noheader 2> /dev/null | grep -c .)
+        if [ "$apps" -ne 0 ]; then busy=1; fi
+      done
+      if [ "$busy" = 0 ] || [ "$t" -ge "$wait_s" ]; then break; fi
+      sleep 2
+      t=$((t + 2))
+    done
     for g in 0 1; do
       apps=$(nvidia-smi -i "$g" --query-compute-apps=pid --format=csv,noheader 2> /dev/null | grep -c .)
       if [ "$apps" -ne 0 ]; then hand=FAIL; fi
-      log "lab2x1 GPU $g: $apps process(es)"
+      log "lab2x1 GPU $g: $apps process(es) after ${t} s"
     done
   fi
   for h in "$S1" "$S2"; do
