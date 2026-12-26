@@ -1,9 +1,6 @@
-//! R705: doors that cannot hold the conversation. A session grown on a wide model and moved to a
-//! narrow one - 526k resident tokens onto a 262144-token door in the field - died at the context
-//! wall every turn for hours, each death claiming "A compaction was ATTEMPTED". The move is asked
-//! BEFORE it is made: the `[fallback]` list skips a name whose catalogue window cannot hold the
-//! conversation plus its headroom, and an explicit switch to such a door is refused with both
-//! numbers and the manual path (`/compact` first, or `/models X on-compaction`).
+//! Doors that cannot hold the conversation, on a dead port: a move there folds first, and with no
+//! door answering the fold the move is refused with both numbers. A `[fallback]` name that needs a
+//! fold is skipped once such a fold has failed for the session, so it is not retried every turn.
 
 use super::*;
 
@@ -52,6 +49,8 @@ fn opened_on_wide(session: &str, tag: &str) -> (Harness, OwnBox) {
     at_always_ask(&mut cfg);
     cfg.providers_file = Some(bx.providers().to_path_buf());
     cfg.web_search = None;
+    cfg.http_retries = 0;
+    cfg.endpoint_waits = Vec::new();
     let parts = Parts::load(&cfg).expect("the byte vocabulary needs no file");
     let mut h = Harness::open(&parts, cfg, Hub::new(session)).expect("the session opens");
     h.set_provider(Some(on("wide", "wide-model")))
@@ -63,8 +62,9 @@ fn opened_on_wide(session: &str, tag: &str) -> (Harness, OwnBox) {
 /// window, so a door whose window is unknown is left alone - the catalogue's silence is not a
 /// number to refuse by.
 #[test]
-fn a_fallback_name_whose_window_cannot_hold_the_conversation_is_skipped_with_its_numbers() {
+fn a_fallback_name_whose_fold_already_failed_is_skipped_with_its_numbers() {
     let (mut h, _bx) = opened_on_wide("s-r705-fallback", "r705-fallback");
+    h.move_fold_failed = true;
     h.cfg.fallback = vec!["narrow/narrow-model".into()];
     let e = letibot_turn::HttpError::Status {
         code: 429,
@@ -108,30 +108,24 @@ fn a_fallback_name_whose_window_cannot_hold_the_conversation_is_skipped_with_its
     );
 }
 
-/// The operator's own `/models` line: refused with the two numbers, with nothing changed, and
-/// with the manual path named - the fold is not applied on the quiet, because the move usually
-/// comes from a door that is dying, where a pre-fold could not run either.
+/// A switch no door can fold for is refused with the two numbers, and nothing changes.
 #[test]
-fn a_switch_to_a_door_whose_window_cannot_hold_the_conversation_is_refused_with_its_numbers() {
+fn a_switch_to_a_smaller_window_no_door_can_fold_for_is_refused_with_its_numbers() {
     let (mut h, _bx) = opened_on_wide("s-r705-switch", "r705-switch");
     match h.set_provider(Some(on("narrow", "narrow-model"))) {
         Ok(line) => panic!(
-            "this conversation outgrows the narrow door's 2048-token window; the switch was \
-             taken anyway: {line}"
+            "this conversation outgrows the narrow door's 2048-token window and no door answers \
+             a fold; the switch was taken anyway: {line}"
         ),
         Err(e) => {
             let said = e.to_string();
             assert!(
-                said.contains("2048"),
-                "the refusal names the window: {said}"
-            );
-            assert!(said.contains("/compact"), "and the manual path: {said}");
-            assert!(
-                said.contains("on-compaction"),
-                "and the fold-timed switch that stays available: {said}"
+                said.contains("window is 2048") && said.contains("holds about"),
+                "the refusal names both numbers: {said}"
             );
         }
     }
+    assert!(h.move_fold_failed, "the failed fold is remembered");
     assert_eq!(
         h.model_name(),
         "wide/wide-model",

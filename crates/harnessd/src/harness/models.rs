@@ -1081,23 +1081,6 @@ impl Harness {
             // window and vocabulary, re-seated, not a provider clear. `set_own_server` is this arm.
             None => self.set_own_server(true),
             Some(pc) => {
-                // R705: a door whose window cannot hold the conversation is refused, with both
-                // numbers, before anything moves. The fold the move would need is not applied on
-                // the quiet: it is lossy, and the usual reason for the move is a door that is
-                // dying, where a pre-fold could not run at all. The field switched 526k resident
-                // onto a 262144-token model and every turn died at the wall for hours. The manual
-                // path stays open and is named: `/compact` first, or `on-compaction`, which
-                // switches at the next fold and re-checks this with the post-fold count.
-                if let Some((resident, window)) = self.too_small_for_it(&pc) {
-                    let target = model_name_of(&Some(pc.clone()));
-                    return Err(HarnessError::Setup(format!(
-                        "{target} is not switched to: this conversation holds about {resident} \
-                         tokens and that model's window is {window}, which cannot hold it and \
-                         the turn after. Nothing changed. Compact first on the model that still \
-                         fits (`/compact`), then switch; or `/models {target} on-compaction` \
-                         makes the switch at the next fold."
-                    )));
-                }
                 // R711: a door whose SERVER says every seat is working is not moved onto. The count
                 // is the server's own, so it holds the sessions other hosts are driving at the same
                 // box — the ones nobody can see from here, which is why the key asks the machine
@@ -1121,21 +1104,16 @@ impl Harness {
                          frees."
                     )));
                 }
-                let p = build_provider(
-                    &pc,
-                    self.cfg.providers_file.as_deref(),
-                    provider_notes(&self.hub),
-                    self.cfg.deadlines_for(Some(&pc)),
-                    self.cfg.effort.as_deref(),
-                    Some(crate::harness::open::provider_refusals(&self.cfg)),
-                    self.cfg.image_budget_for(Some(&pc)),
-                    // A switch is not a new conversation: the key stays this session's id, so a
-                    // door we host keeps the same cache across the switch.
-                    Some(self.cfg.session_id.as_str()),
-                    Some("agent"),
-                    self.waiting(),
-                )
-                .map_err(HarnessError::Setup)?;
+                // A door whose window cannot hold the conversation is moved onto by folding to fit
+                // it first. A fold that lands nowhere leaves the session where it is.
+                let refused = self.refused_door.take();
+                let folded = match self.too_small_for_it(&pc) {
+                    Some((resident, window)) => {
+                        self.fold_for_the_move(&pc, resident, window, refused.as_deref())?
+                    }
+                    None => String::new(),
+                };
+                let p = self.built_door(&pc)?;
                 // Not "METERED": a remote door's caps are a cache fact (the prefix check is
                 // skipped), and two seats read the old word as a bill (R409).
                 let tail = if pc.self_hosted(self.cfg.providers_file.as_deref()) {
@@ -1144,7 +1122,7 @@ impl Harness {
                     "remote API: the prefix check is skipped; the ledger stays the record"
                 };
                 let mut line = format!(
-                    "turns go to {}/{} from the next one on — {tail}",
+                    "{folded}turns go to {}/{} from the next one on — {tail}",
                     p.name(),
                     p.model()
                 );
@@ -1201,7 +1179,7 @@ impl Harness {
     /// Keep the ratio a switch is about to clear, named after the model that measured it. Called only where the switch
     /// SUCCEEDED, since one refused for a missing key changes nothing. A second switch with nothing measured between
     /// keeps the older pair rather than overwriting it with `None`.
-    fn carry_the_scale(&mut self) {
+    pub(super) fn carry_the_scale(&mut self) {
         let Some((ledger, provider)) = self.cfg.ledger_scale else {
             return;
         };
@@ -1882,12 +1860,9 @@ impl Harness {
         Ok(())
     }
 
-    /// R705: why the door `pc` cannot hold this conversation as it stands, if it cannot: the
-    /// resident count and the target's window. The catalogue figure, or the door file's own
-    /// `window =`, is the only number to ask BEFORE a move; a door whose window nobody named is
-    /// not refused for a number nobody has, and neither is the model already on, where this is a
-    /// rebuild and not a move. Units: the resident is the wall's own measure, the window the
-    /// catalogue's — provider counts of the same conversation, which is what the wall compares.
+    /// Why the door `pc` cannot hold this conversation as it stands: the resident count and the
+    /// target's window (catalogue, else the door's `window =`), which a move folds to fit first. A
+    /// door with no named window is left alone, and so is the model already on.
     pub(crate) fn too_small_for_it(
         &mut self,
         pc: &crate::config::ProviderConfig,

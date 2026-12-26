@@ -83,7 +83,7 @@ IS. "Shape" is the one the code arrives in. "Golden" is the pinned file under
 | 404 | `not_your_room` | api | a project room of another box (the room's own code) | `head_api/rooms.rs:58-64` | - |
 | 405 | *(none)* | openai | `wrong method` on any route, including the pairing routes | `head_api.rs:2948`, `:2985`, `:3016`, `:3023`, `:3030`, `:3041`, `:3062`, `:3070`, `:3092`, `:3105`, `:3119`, `:3134-3138` | - |
 | 409 | `stale`, `code: card_expired` | card | `POST /v1/cards/answer` on a card that is gone, already answered, or whose session is no longer exposed; a client locks the card and re-reads `GET /v1/cards` | `card_expired` | `cards-answer-409-stale.json` |
-| 409 | `window_too_small` | api, plus two extra keys | the door's window cannot hold the conversation; `resident` and `window` ride beside the message (R705) | `head_api.rs:5719-5732` | - |
+| 409 | `window_too_small` | api, plus two extra keys | the door's window cannot hold the conversation and no door could fold it to fit; `resident` and `window` ride beside the message | `head_api.rs:5719-5732` | - |
 | 409 | `already_there` | api | a board row with those exact words already on the board: a row's words are its key | `head_api.rs:6884-6892` | - |
 | 409 | `no_question` | api | `POST /v1/seats/{id}/todos/answer` for a row that is not waiting on that question any more (a question already answered is `200` with `already: true`, not this) | `head_api/seats.rs` `no_question_said` | - |
 | 409 | `held_elsewhere` | api | a wake, or a seat board's answer on a session, that another live process holds; the sentence names the holder - the same rule the session list's `held` reads | `head_api.rs:3862`, `head_api/seats.rs` `held_said` | - |
