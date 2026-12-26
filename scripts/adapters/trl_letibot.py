@@ -60,11 +60,34 @@ class JsonlLog(TrainerCallback):
                                  "dir": os.path.join(args.output_dir, f"checkpoint-{state.global_step}")})
 
 
+_NO_CANDIDATES = []  # shared by every token without a candidate set; TRL only reads sampling masks
+
+
+def compact_sampling_masks():
+    """TRL keeps one empty candidate list per token in each queued sample, ~64 B a token. max_staleness 8
+    queues ~19k samples in the rollout process; one shared empty list saves ~1.3 GB of spark1's headroom."""
+    import trl.trainer.async_grpo_trainer as agt
+
+    chain = agt._chain_to_sequences
+    if getattr(chain, "compact", False):
+        return
+
+    def compact(rollout):
+        sequences, drifts = chain(rollout)
+        for seq in sequences:
+            seq.sampling_mask = [m if m else _NO_CANDIDATES for m in seq.sampling_mask]
+        return sequences, drifts
+
+    compact.compact = True
+    agt._chain_to_sequences = compact
+
+
 class LetibotRolloutLoop(AsyncRolloutLoop):
     _EMPTY = Rollout([], [], [])
 
     def __init__(self, *, letibot, **loop_kwargs):
         super().__init__(**loop_kwargs)
+        compact_sampling_masks()
         self.lb = letibot
         self.tasks = tasklib.by_prompt(tasklib.load_tasks(letibot["tasks_dir"], letibot.get("split")))
         self._start_proxy(letibot)
@@ -144,6 +167,7 @@ class LetichatRolloutLoop(LetibotRolloutLoop):
 
     def __init__(self, *, letibot, **loop_kwargs):
         AsyncRolloutLoop.__init__(self, **loop_kwargs)
+        compact_sampling_masks()
         self.lb = letibot
         self.tasks = {task_key(t["messages"]): t for t in letichat_tasks(letibot.get("split"))}
         self._start_proxy(letibot)
