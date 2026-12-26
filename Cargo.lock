@@ -2036,6 +2036,7 @@ dependencies = [
  "letibot-dialect",
  "letibot-metrics",
  "letibot-paths",
+ "letibot-testenv",
  "letibot-transcript",
  "libc",
  "rusqlite",

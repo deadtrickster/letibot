@@ -93,21 +93,15 @@ impl Store {
 mod tests {
     use super::*;
 
-    fn store() -> (Store, std::path::PathBuf) {
-        let p = std::env::temp_dir().join(format!(
-            "letibot-told-{}-{}.db",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        (Store::open(&p).unwrap(), p)
+    fn store() -> (Store, letibot_testenv::TempDir) {
+        let dir = letibot_testenv::TempDir::new("letibot-told");
+        (Store::open(&dir.join("store.db")).unwrap(), dir)
     }
 
     #[test]
     fn a_key_is_told_once_counted_and_forgotten_by_prefix_and_survives_a_reopen() {
-        let (s, p) = store();
+        let (s, dir) = store();
+        let p = dir.join("store.db");
         assert!(s.tell_once("rung:/r:health:main:abc:red", 5).unwrap());
         assert!(!s.tell_once("rung:/r:health:main:abc:red", 6).unwrap());
         drop(s);

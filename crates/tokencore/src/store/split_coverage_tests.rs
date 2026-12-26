@@ -3,7 +3,6 @@
 //! those methods from the source, so a new one fails the test until it is called here too.
 
 use std::collections::{BTreeSet, HashMap};
-use std::path::PathBuf;
 
 use super::split::PROJECT_TABLES;
 use super::*;
@@ -365,8 +364,8 @@ fn every_module_the_store_has_is_scanned() {
     );
 }
 
-fn temp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("store-split-cover-{}-{name}", std::process::id()));
+fn temp(name: &str) -> letibot_testenv::TempDir {
+    let dir = letibot_testenv::TempDir::new(&format!("store-split-cover-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
