@@ -16,6 +16,8 @@ RUN=${RUN:?RUN is the run dir}
 WATCHDOG=${WATCHDOG:-$HOME/gb10-watchdog/gb10-watchdog}
 FLOOR_MIB=${FLOOR_MIB:-10240}
 RATE_MIB_S=${RATE_MIB_S:-4096}
+# A weight load reads ~34 GB/s for ~2 s; a 1 s horizon projects that burst past the floor.
+HORIZON_MS=${HORIZON_MS:-100}
 mkdir -p "$RUN/pids" "$RUN/logs"
 rm -f "$RUN/logs/$name.rc"
 echo $$ > "$RUN/pids/$name.pid"
@@ -27,7 +29,7 @@ journal() {
 # Job control: without it a background job starts with SIGINT ignored, and the trainer would inherit
 # that through the watchdog's exec and never see the stop's SIGINT.
 set -m
-"$WATCHDOG" --floor-mib "$FLOOR_MIB" --below-start-mib "$below" --rate-mib-s "$RATE_MIB_S" \
+"$WATCHDOG" --floor-mib "$FLOOR_MIB" --below-start-mib "$below" --rate-mib-s "$RATE_MIB_S" --horizon-ms "$HORIZON_MS" \
   --log "$RUN/watchdog.log" -- "$@" &
 wd=$!
 echo "$wd" > "$RUN/pids/$name.watchdog.pid"
