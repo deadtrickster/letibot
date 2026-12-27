@@ -680,7 +680,6 @@ impl Harness {
     /// The tail's act rather than every caller's, since a turn taken and never ended is a state to avoid.
     pub(crate) fn turn_taken(&mut self) {
         self.turn_open = true;
-        self.rolling_turn_starts();
     }
 
     /// A prompt has arrived, and this is where the whole turn's clock starts: once per prompt, never per round,
@@ -701,6 +700,8 @@ impl Harness {
         if !self.turn_open || self.prompt_in_flight.load(Ordering::SeqCst) {
             return;
         }
+        // Here and not where the turn is taken: a wake with nothing to say is no end to a pause.
+        self.rolling_turn_starts();
         self.turn_began_ms = Some(began_ms);
         self.engine.turn_began_ms = Some(began_ms);
         // And a prompt is in flight from here until the loop returns - see the field. The

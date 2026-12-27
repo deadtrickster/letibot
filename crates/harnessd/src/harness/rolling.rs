@@ -382,8 +382,12 @@ impl Harness {
         }
     }
 
-    /// A turn has ended: the session is idle from now.
+    /// The turn tail is done: the session is idle from now, unless no turn started and the pause
+    /// before it goes on.
     pub(crate) fn rolling_turn_ends(&mut self) {
+        if self.rolling.idle_since.is_some() {
+            return;
+        }
         self.rolling.idle_since = Some(Instant::now());
         self.rolling_watch_tick(false);
     }
