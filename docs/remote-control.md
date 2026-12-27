@@ -755,7 +755,9 @@ shows `> bash: cargo test -p x - ok, 412 passed`. The fence is a **preview**. It
 
 `args` is the object the model sent while the whole text is JSON and fits the 2000-character bound,
 and the bounded text as a string when it does not - a cut call is never shown as half an object.
-`output` is the first 4000 characters of what the session's row holds. `output_bytes` is what the
+`output` is the first 4000 characters of what the session's row holds. The model's outcome
+envelope (`<<<TOOL_ERROR …>>>`) is taken off it, here and in the tool route. `summary` is the reason
+of a call that failed, abstained or did not run, else the first line of the output. `output_bytes` is what the
 whole output weighed, so `output_truncated` is true both when this fence cut the preview and when
 the row itself is a seam of a result the daemon spilled; `spill` then names the 16-hex locator, and
 is absent when nothing spilled. A call that changed a file carries `edits` too - the diff cards

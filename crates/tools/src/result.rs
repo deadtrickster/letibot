@@ -265,6 +265,22 @@ impl Envelope {
         )
     }
 
+    /// What a person reads of a rendered result: its body, without the outcome envelope's marker
+    /// lines. Text in no outcome envelope comes back whole.
+    pub fn unwrap(rendered: &str) -> &str {
+        if Envelope::classify(rendered).is_none() {
+            return rendered;
+        }
+        let Some((open, body)) = rendered.split_once('\n') else {
+            return "";
+        };
+        // The closing line is missing from a row the store cut.
+        let close = open.replacen("<<<", "<<<END_", 1);
+        body.trim_end()
+            .strip_suffix(close.as_str())
+            .map_or(body, str::trim_end)
+    }
+
     /// Which envelope a rendered payload is in, if any: one that says `NO_RESULT` at the top must
     /// round-trip to the class it was rendered from, or the structural claim is decoration.
     pub fn classify(rendered: &str) -> Option<&'static str> {
@@ -631,6 +647,27 @@ mod once_tests {
             },
         ] {
             assert_eq!(outcome_word_beside(&o, "anything"), outcome_word(&o));
+        }
+    }
+
+    /// What a person reads of a wrapped result is its body, and a payload that only quotes a
+    /// marker is left whole.
+    #[test]
+    fn unwrap_takes_off_the_outcome_envelope_and_nothing_else() {
+        for e in [
+            Envelope::error("c1"),
+            Envelope::no_result("c1"),
+            Envelope::still_running("c1"),
+        ] {
+            assert_eq!(
+                Envelope::unwrap(&e.wrap("why\nwhat to do")),
+                "why\nwhat to do"
+            );
+        }
+        // The stored row was cut before its closing marker.
+        assert_eq!(Envelope::unwrap("<<<TOOL_ERROR 1f>>>\nwhy"), "why");
+        for whole in ["plain", "a\n<<<TOOL_ERROR 1f>>>\nb", "<<<HEREDOC\nx"] {
+            assert_eq!(Envelope::unwrap(whole), whole);
         }
     }
 }

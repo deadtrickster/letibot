@@ -8429,18 +8429,23 @@ fn tool_payload_route(
         .find_map(letibot_transcript::seam::Seam::parse);
     let stored = seam.as_ref().and_then(|s| spilled_bytes(&row, &s.hash));
     let (output, full) = match &stored {
-        Some(bytes) => (String::from_utf8_lossy(bytes).into_owned(), true),
+        Some(bytes) => (
+            tool_body(&found.outcome, &String::from_utf8_lossy(bytes)).to_string(),
+            true,
+        ),
         // The locator outlived the file - evicted, or spilled on a box this one cannot see. What
         // the row kept is all this route can hand over, and it says so.
-        None if seam.is_some() => (found.payload.clone(), false),
-        None => (found.payload.clone(), true),
+        None => (
+            tool_body(&found.outcome, &found.payload).to_string(),
+            seam.is_none(),
+        ),
     };
     let output_bytes = match &stored {
         Some(bytes) => bytes.len(),
         None => seam
             .as_ref()
             .map(|s| whole_bytes_of(&found.payload, s))
-            .unwrap_or(found.payload.len()),
+            .unwrap_or(output.len()),
     };
     // Whole by definition here, so no bound is applied: the arguments are parsed when they are
     // JSON and handed over as text when the model sent something that was not.
@@ -10130,7 +10135,7 @@ fn outcome_word(o: &ToolOutcome) -> &'static str {
 /// The one line a tool call becomes in the assistant's content: `> bash: cargo test -p x - ok, 412
 /// passed`.
 fn tool_line(name: &str, target: &str, outcome: &ToolOutcome, payload: &str) -> String {
-    let short = tool_summary(payload);
+    let short = tool_summary(outcome, payload);
     let head = if target.trim().is_empty() {
         format!("> {name}")
     } else {
@@ -10143,15 +10148,42 @@ fn tool_line(name: &str, target: &str, outcome: &ToolOutcome, payload: &str) -> 
     }
 }
 
-fn tool_summary(payload: &str) -> String {
-    payload
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .unwrap_or_default()
-        .chars()
-        .take(120)
-        .collect()
+/// The row's one line: the outcome's own reason, else the first line a person would read. The
+/// envelope's marker and its `outcome:` line are the model's.
+fn tool_summary(outcome: &ToolOutcome, payload: &str) -> String {
+    let said = match outcome {
+        ToolOutcome::Failed { reason } | ToolOutcome::Abstained { reason } => reason.as_str(),
+        ToolOutcome::NotRun { why } => why.as_str(),
+        _ => "",
+    };
+    let first = |text: &str| -> String {
+        text.lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or_default()
+            .chars()
+            .take(120)
+            .collect()
+    };
+    if !said.trim().is_empty() {
+        return first(said);
+    }
+    let body = tool_body(outcome, payload);
+    match body.strip_prefix("outcome: ") {
+        Some(rest) if !matches!(outcome, ToolOutcome::Ok) => {
+            first(rest.split_once('\n').map_or("", |(_, below)| below))
+        }
+        _ => first(body),
+    }
+}
+
+/// A call's output as a person reads it. Only a call that did not end `Ok` was put in an outcome
+/// envelope, so an `Ok` payload that quotes one stays whole.
+fn tool_body<'a>(outcome: &ToolOutcome, payload: &'a str) -> &'a str {
+    match outcome {
+        ToolOutcome::Ok => payload,
+        _ => letibot_tools::result::Envelope::unwrap(payload),
+    }
 }
 
 /// How much of a tool's output travels in the chat: enough to read, never the whole file.
@@ -10236,11 +10268,16 @@ pub fn tool_block(
     edits: &[Value],
     facts: &ToolFacts,
 ) -> String {
-    let (output, preview_cut) = bound_chars(payload, TOOL_OUTPUT_LIMIT);
+    let shown = tool_body(outcome, payload);
+    let (output, preview_cut) = bound_chars(shown, TOOL_OUTPUT_LIMIT);
     let (args, args_cut) = args_value(&facts.args);
     // `full_bytes` is what the daemon measured. Without its finish event this head has only the
     // row, and the row is all there is.
-    let output_bytes = facts.full_bytes.unwrap_or(payload.len() as u64);
+    let row_bytes = payload.len() as u64;
+    let output_bytes = facts
+        .full_bytes
+        .filter(|n| *n != row_bytes)
+        .unwrap_or(shown.len() as u64);
     // The words a person reads, beside the id they stand for. `name` stays raw and first: the fork's
     // parser reads it as the tool's identity and matches the fallback blockquote on it, so a label
     // put there would break both. `server` is its own field because the label names the tool, not
@@ -10254,12 +10291,12 @@ pub fn tool_block(
         name: name.to_string(),
         target: target.trim().to_string(),
         outcome: outcome_word(outcome),
-        summary: tool_summary(payload),
+        summary: tool_summary(outcome, payload),
         output,
         output_bytes,
         // The chat is not seeing the whole output: either the bound cut it here, or the row itself
         // is the seam of a result that went to the spill store.
-        output_truncated: preview_cut || output_bytes > payload.len() as u64,
+        output_truncated: preview_cut || output_bytes > row_bytes,
         args,
         args_bytes: facts.args.len() as u64,
         args_truncated: args_cut,
