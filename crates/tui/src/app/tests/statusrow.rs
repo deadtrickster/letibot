@@ -1810,6 +1810,57 @@ fn a_place_that_comes_after_the_guessed_bar_takes_the_row() {
     assert!(row.contains("prefill"), "{row}");
 }
 
+/// A request waiting in a door's line shows both facts: its place, and how many of the door's seats
+/// are working. The seats give way before the place on a narrow row.
+#[test]
+fn a_queued_request_shows_the_doors_seats_beside_its_place() {
+    let (mut a, _hub) = conversation(true);
+    let host = "127.0.0.1:8090";
+    let mut seq = a.seq;
+    let mut say = |a: &mut App, at: u64, event: serde_json::Value| {
+        seq += 1;
+        a.clock(at);
+        let event: SessionEvent = serde_json::from_value(event).expect("a session event");
+        a.apply(ServerFrame::Event(env_at(seq, at, event)));
+    };
+    say(
+        &mut a,
+        1_000,
+        serde_json::json!({"event": "first_byte", "model": "deepseek41/deepseek", "host": host,
+            "tokens": 72_400, "cold": true, "attempt": 1, "of": 3, "deadline_ms": null}),
+    );
+    say(
+        &mut a,
+        18_000,
+        serde_json::json!({"event": "door_queue", "host": host, "queued": 2,
+            "place": {"at": "queued", "position": 2, "depth": 3},
+            "seats": {"busy": 4, "total": 4}}),
+    );
+    let row = a.turn_status(W);
+    assert!(row.contains("queued #2 of 3"), "{row}");
+    assert!(row.contains("seats 4/4 busy"), "{row}");
+    let narrow = a.turn_status(26);
+    assert!(narrow.contains("queued #2 of 3"), "{narrow}");
+    assert!(!narrow.contains("seats"), "{narrow}");
+    // A depth read off the door's own gauges carries the seats too.
+    say(
+        &mut a,
+        19_000,
+        serde_json::json!({"event": "door_queue", "host": host, "queued": 5,
+            "seats": {"busy": 4, "total": 4}}),
+    );
+    let row = a.turn_status(W);
+    assert!(row.contains("queued behind 5"), "{row}");
+    assert!(row.contains("seats 4/4 busy"), "{row}");
+    say(
+        &mut a,
+        20_000,
+        serde_json::json!({"event": "door_queue", "host": host, "queued": 0}),
+    );
+    let row = a.turn_status(W);
+    assert!(!row.contains("seats"), "{row}");
+}
+
 /// A fresh SEND is a new prompt out of the door, so a depth read for the attempt before it is a
 /// sentence about a request that is no longer the one waiting. The door says the line again if it
 /// is still holding requests.

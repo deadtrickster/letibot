@@ -1201,6 +1201,57 @@ mod tests {
         );
     }
 
+    /// The door names the request's place on the stream and its seats only on its gauges. The head
+    /// is told both on one event while the request is in line, and nothing after it is seated.
+    #[test]
+    fn a_door_that_says_a_place_has_its_seats_said_with_it() {
+        use letibot_provider::queue_position::{Place, Seen};
+        let (at, _asked) = serve_paths(|p| match p {
+            "/metrics" => Some(prometheus_metrics(4, 2)),
+            "/props" => Some(serde_json::json!({"parallel_max": 4}).to_string()),
+            _ => None,
+        });
+        let (hub, w) = watch(at.clone(), true, estimated(72_400, 0));
+        let events = |hub: &Hub| -> Vec<serde_json::Value> {
+            hub.retained()
+                .iter()
+                .filter(|e| matches!(e.event, SessionEvent::DoorQueue { .. }))
+                .map(|e| serde_json::to_value(&e.event).expect("an event is json"))
+                .collect()
+        };
+        let place = |seen: Seen| Place {
+            host: at.clone(),
+            seen,
+        };
+        say_place(
+            &hub,
+            place(Seen::Queued {
+                position: 2,
+                depth: Some(3),
+            }),
+        );
+        let both = |v: &serde_json::Value| {
+            v["place"]["position"] == 2 && v["seats"]["busy"] == 4 && v["seats"]["total"] == 4
+        };
+        assert!(
+            crate::testing::wait_until(crate::testing::PATIENCE, || events(&hub).iter().any(both)),
+            "no event carried the place and the seats: {:?}",
+            events(&hub)
+        );
+        say_place(&hub, place(Seen::Seated));
+        std::thread::sleep(Duration::from_millis(100));
+        w.finish();
+        let last = events(&hub).pop().expect("the seated event");
+        assert_eq!(last["queued"], 0, "{last}");
+        assert!(last.get("place").is_none(), "{last}");
+        assert!(last.get("seats").is_none(), "{last}");
+    }
+
+    fn say_place(hub: &Hub, place: letibot_provider::queue_position::Place) {
+        door_said_its_place(&hub.session_id(), &place);
+        hub.publish(super::super::open::door_queue_event(place));
+    }
+
     #[test]
     fn a_prefill_that_ends_short_of_its_total_is_said_done() {
         let at = serve(vec![
