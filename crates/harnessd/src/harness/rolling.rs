@@ -25,6 +25,9 @@ pub(crate) mod shadow;
 /// The shortest idle that counts as a pause: shorter gaps are tool calls.
 pub(crate) const PAUSE: Duration = Duration::from_secs(20);
 
+/// How soon a piece in flight is looked for again when no other clock wakes the worker.
+const COLLECT_EVERY: Duration = Duration::from_secs(5);
+
 /// How long a refused chunk waits before it is asked again.
 pub(crate) const REFUSED_RETRY: Duration = Duration::from_secs(3600);
 
@@ -201,6 +204,8 @@ pub(crate) struct Rolling {
     reask: Option<Job>,
     /// When the session last went idle; `None` while a turn runs.
     idle_since: Option<Instant>,
+    /// When the worker must look again: a session with no other clock is not looked at otherwise.
+    look_at: Option<Instant>,
     /// The session's pauses of at least [`PAUSE`], newest last.
     gaps: VecDeque<Duration>,
     /// Chunks (`transcript`, `item_from`) whose request failed, and when.
@@ -367,6 +372,7 @@ struct Composed {
 impl Harness {
     /// A turn is starting: a piece in flight is stopped, and the pause it ends is recorded.
     pub(crate) fn rolling_turn_starts(&mut self) {
+        self.rolling.look_at = None;
         self.shadow_turn_starts();
         if let Some(r) = self.rolling.running.take() {
             let key = (r.job.transcript_id.clone(), r.job.chunk.from);
@@ -390,7 +396,9 @@ impl Harness {
         if self.rolling.idle_since.is_some() {
             return;
         }
-        self.rolling.idle_since = Some(Instant::now());
+        let now = Instant::now();
+        self.rolling.idle_since = Some(now);
+        self.rolling.look_at = self.rolling_on().then(|| now + PAUSE);
         self.rolling_watch_tick(false);
     }
 
@@ -468,7 +476,7 @@ impl Harness {
 
     /// When the worker must look at this session's pause again, or `None` when it owes no look.
     pub(crate) fn rolling_next_at(&self) -> Option<Instant> {
-        None
+        self.rolling.look_at
     }
 
     /// How many times the piece for the chunk starting at `from` was stopped by a turn.
@@ -642,26 +650,24 @@ impl Harness {
     /// The worker pass: take in a finished piece, and start the next one when the session is in a
     /// pause long enough to hide it. Answers whether a piece was started.
     pub(crate) fn rolling_due(&mut self) -> bool {
+        self.rolling.look_at = None;
         // An edit to `[rolling_compaction]` applies here, at the next pause.
         if !self.rolling_compaction_now() {
             return false;
         }
         self.rolling_collect();
         self.shadow_collect();
-        if self.rolling.running.is_some()
-            || self.shadow_running_now()
-            || self.turn_open
-            || self.compacting
-            || self.prompt_in_flight.load(Ordering::SeqCst)
-        {
+        if self.rolling.running.is_some() || self.shadow_running_now() {
+            self.rolling.look_at = Some(Instant::now() + COLLECT_EVERY);
             return false;
         }
-        let Some(since) = self.rolling.idle_since else {
-            self.rolling.idle_since = Some(Instant::now());
+        if self.turn_open || self.compacting || self.prompt_in_flight.load(Ordering::SeqCst) {
             return false;
-        };
+        }
+        let since = *self.rolling.idle_since.get_or_insert_with(Instant::now);
         let idle = since.elapsed();
         if idle < PAUSE {
+            self.rolling.look_at = Some(since + PAUSE);
             return false;
         }
         // Below the soft line nothing is summarised: a short session costs nothing.
@@ -675,8 +681,12 @@ impl Harness {
         };
         let Some(job) = job else {
             // Every record is written: bring the shadow up to them.
-            return self.shadow_extend();
+            let started = self.shadow_extend();
+            self.rolling.look_at = started.then(|| Instant::now() + COLLECT_EVERY);
+            return started;
         };
+        // Whatever holds the piece back now (a short pause so far, a busy door) may pass.
+        self.rolling.look_at = Some(Instant::now() + PAUSE);
         let predicted = Duration::from_millis(job.predicted_ms);
         let gaps: Vec<Duration> = self.rolling.gaps.iter().copied().collect();
         // Stopped twice in a row: wait for a pause as long as the piece, not the floor.
@@ -707,6 +717,7 @@ impl Harness {
             *out.lock().unwrap_or_else(|e| e.into_inner()) = Some(answer);
         });
         self.rolling.running = Some(Running { job, cancel, slot });
+        self.rolling.look_at = Some(Instant::now() + COLLECT_EVERY);
         true
     }
 
