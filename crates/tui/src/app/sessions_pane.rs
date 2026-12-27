@@ -1539,7 +1539,7 @@ impl App {
                     "items": s.status.items,
                     "stored": s.stored_items,
                     "role": s.role,
-                    "model": s.wiring.model,
+                    "model": letibot_sessionlog::protocol::model_shown(&s.wiring.model),
                     "workspace": s.wiring.workspace,
                     // `waits_on` is the count a guest older than `pending` reads; `pending` is
                     // the same asks typed, which the gutter's `!` and `?` are read from.
@@ -1581,7 +1581,7 @@ impl App {
                             "heads": 0,
                             "items": 0,
                             "stored": s.stored_items,
-                            "model": s.wiring.model,
+                            "model": letibot_sessionlog::protocol::model_shown(&s.wiring.model),
                             "workspace": s.wiring.workspace,
                             "waits_on": 0,
                             "nags_paused": s.nags_paused.is_some(),
@@ -1612,7 +1612,7 @@ impl App {
                     "heads": 0,
                     "items": 0,
                     "stored": a.stored_items,
-                    "model": a.wiring.model,
+                    "model": letibot_sessionlog::protocol::model_shown(&a.wiring.model),
                     "workspace": a.wiring.workspace,
                     "waits_on": 0,
                     "nags_paused": false,

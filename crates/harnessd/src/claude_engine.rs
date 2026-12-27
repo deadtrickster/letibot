@@ -19,6 +19,7 @@ use letibot_claude::{Event, LineReader};
 use letibot_sessionlog::SessionEvent;
 use letibot_sessionlog::event::{DecisionOption, OnTimeout, OptionKind};
 use letibot_sessionlog::hub::Reply;
+use letibot_sessionlog::protocol::{CLAUDE_CODE, model_word};
 use letibot_transcript::TranscriptItem;
 use letibot_turn::DeltaTarget;
 use serde_json::{Value, json};
@@ -143,12 +144,12 @@ pub fn entries() -> Vec<Entry> {
 fn listed() -> Vec<Entry> {
     let mut out = vec![Entry {
         name: "claude".into(),
-        label: "Claude Code".into(),
+        label: CLAUDE_CODE.into(),
         facts: FACTS,
     }];
     out.extend(MODELS.iter().map(|(name, _)| Entry {
         name: format!("claude/{name}"),
-        label: format!("Claude Code · {name}"),
+        label: format!("{CLAUDE_CODE} · {name}"),
         facts: FACTS,
     }));
     out
@@ -258,6 +259,20 @@ impl Choice {
         )
     }
 
+    /// What a person reads: `Claude Code · opus5.5`, never the session it resumes.
+    pub fn shown(&self) -> String {
+        match &self.model {
+            Some(m) => format!("{CLAUDE_CODE} · {}", friendly(m)),
+            None => CLAUDE_CODE.to_string(),
+        }
+    }
+
+    /// The word a picker lists and `/models` switches by: [`Choice::name`] less the session.
+    pub fn word(&self) -> String {
+        model_word(&self.name()).to_string()
+    }
+
+    /// The stored spelling, session included, which is what a restart resumes from.
     pub fn name(&self) -> String {
         let mut s = match &self.model {
             Some(m) => format!("claude/{}", friendly(m)),

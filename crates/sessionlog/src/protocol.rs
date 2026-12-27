@@ -193,6 +193,34 @@ pub const MODEL_FACTS_KEY: &str = "models.facts";
 /// switches by the name; absent on a daemon older than the row.
 pub const MODEL_LABELS_KEY: &str = "models.labels";
 
+/// What a person reads for the Claude Code engine.
+pub const CLAUDE_CODE: &str = "Claude Code";
+
+/// A model's spelling as a person reads it: `claude/opus5.5#<session>` is `Claude Code · opus5.5`,
+/// and any other door's is itself. `claude/claude-…` with no session is the metered API's.
+pub fn model_shown(spelling: &str) -> String {
+    let (word, session) = match spelling.split_once('#') {
+        Some((w, _)) => (w, true),
+        None => (spelling, false),
+    };
+    match word.split_once('/') {
+        None if word == "claude" => CLAUDE_CODE.to_string(),
+        Some(("claude", m)) if session || !m.starts_with("claude-") => {
+            format!("{CLAUDE_CODE} · {m}")
+        }
+        _ => spelling.to_string(),
+    }
+}
+
+/// A Claude Code spelling without the session it resumes, which is the word a picker lists; any
+/// other door's spelling is itself.
+pub fn model_word(spelling: &str) -> &str {
+    match spelling.split_once('#') {
+        Some((w, _)) if w == "claude" || w.starts_with("claude/") => w,
+        _ => spelling,
+    }
+}
+
 /// One `<door> <catalogue>` per preset: two doors that serve one catalogue (`deepseek` and
 /// `deepseek-anthropic`) carry the same models, and a card that drew both would list each of them
 /// twice. Space-separated, one choice each, in the preset table's own order.

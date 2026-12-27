@@ -3282,7 +3282,7 @@ impl Config {
                 }
             }
             let now = match self.engine {
-                crate::claude_engine::Engine::Claude => self.claude.name(),
+                crate::claude_engine::Engine::Claude => self.claude.word(),
                 crate::claude_engine::Engine::Letibot => now,
             };
             // A model the operator named that is not one of the defaults is still
@@ -3290,15 +3290,30 @@ impl Config {
             // silently absent from a menu that claims to show what answers now.
             if !names.contains(&now) {
                 names.insert(1, now.clone());
-                facts.insert(1, named_model_facts(&self.provider, &cat, file));
-                labels.insert(1, String::new());
+                let (line, label) = match self.engine {
+                    crate::claude_engine::Engine::Claude => {
+                        (crate::claude_engine::FACTS.to_string(), self.claude.shown())
+                    }
+                    crate::claude_engine::Engine::Letibot => {
+                        (named_model_facts(&self.provider, &cat, file), String::new())
+                    }
+                };
+                facts.insert(1, line);
+                labels.insert(1, label);
             }
             let source = if self.provider.is_none() {
                 "--model"
             } else {
                 ""
             };
-            let mut r = row("model", now, source, "/models PROVIDER/MODEL");
+            // The session Claude Code resumes is a detail beside the model, never part of its name.
+            let source = match (&self.engine, &self.claude.session) {
+                (crate::claude_engine::Engine::Claude, Some(id)) => {
+                    format!("Claude Code session {id}")
+                }
+                _ => source.to_string(),
+            };
+            let mut r = row("model", now, &source, "/models PROVIDER/MODEL");
             r.choices = names.clone();
             out.push(r);
             // The facts beside those choices, one line each and in the same order, so a reader

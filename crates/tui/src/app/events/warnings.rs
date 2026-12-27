@@ -114,7 +114,7 @@ impl App {
                 let model = if s.model.is_empty() {
                     "the model server".to_string()
                 } else {
-                    s.model.clone()
+                    letibot_sessionlog::protocol::model_shown(&s.model)
                 };
                 self.waiting_provider = Some((model, s.at_ms));
             }

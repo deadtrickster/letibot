@@ -61,7 +61,14 @@ impl App {
         };
         // The model stays on the row ahead of the price window, the title, the last turn's numbers,
         // the spend, the git field and the path: each gives way in that order until it fits.
-        let model_cols = h.model.find(" · ").unwrap_or(h.model.len());
+        // `Claude Code · opus5.5` is a name whole, with no price window after it.
+        let on_claude = h
+            .model
+            .starts_with(letibot_sessionlog::protocol::CLAUDE_CODE);
+        let model_cols = match on_claude {
+            true => h.model.len(),
+            false => h.model.find(" · ").unwrap_or(h.model.len()),
+        };
         if model_cols > 0 && !says(&line, &h.model[..model_cols]) {
             let model = h.model[..model_cols].to_string();
             let shrinks: [fn(&mut Header, &str) -> bool; 5] = [
@@ -113,7 +120,8 @@ impl App {
         // hours are the warning, and every other state keeps the tail's faint. The door is
         // `header_door`'s answer - the same one the segment was built with - and a segment it
         // cannot name carries no words to cut out.
-        let price = h.model.split_once(" · ").and_then(|(model, words)| {
+        let priced = h.model.split_once(" · ").filter(|_| !on_claude);
+        let price = priced.and_then(|(model, words)| {
             self.header_door(model)
                 .map(|door| (door, words.to_string()))
         });
@@ -224,7 +232,16 @@ impl App {
         // reading of the provider's data, in this box's time. A door the head cannot name gets NO
         // segment: the price of an hour nobody identified is a missing fact, and `flat` would be a
         // claim - the one a bare alias made about DeepSeek's peak window.
-        let door = self.header_door(&model);
+        // Claude Code is no metered door: it is drawn by its label and has no price.
+        let unconfirmed = model.ends_with('?');
+        let shown = letibot_sessionlog::protocol::model_shown(model.trim_end_matches('?'));
+        let on_claude = shown.starts_with(letibot_sessionlog::protocol::CLAUDE_CODE);
+        let model = match (on_claude, unconfirmed) {
+            (true, true) => format!("{shown}?"),
+            (true, false) => shown,
+            (false, _) => model,
+        };
+        let door = (!on_claude).then(|| self.header_door(&model)).flatten();
         let model = match door.and_then(|d| self.price_of(&d)) {
             Some((_, words)) if !model.is_empty() => format!("{model} · {words}"),
             _ => model,

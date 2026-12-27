@@ -326,6 +326,7 @@ pub fn head_rows(
                     .provider_choice
                     .clone()
                     .filter(|p| !p.trim().is_empty())
+                    .map(|p| letibot_sessionlog::protocol::model_word(&p).to_string())
                     .unwrap_or_else(|| s.model_id.clone()),
                 workspace: workspace.clone(),
                 host: host.clone(),

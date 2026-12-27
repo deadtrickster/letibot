@@ -143,7 +143,7 @@ impl Harness {
     /// line is this session's cap from here on, over the file's.
     pub(crate) fn run_on_claude(
         &mut self,
-        choice: crate::claude_engine::Choice,
+        mut choice: crate::claude_engine::Choice,
         max_turns: Option<crate::slash::TurnCap>,
         mut lines: Vec<String>,
     ) -> crate::slash::SlashReply {
@@ -152,6 +152,11 @@ impl Harness {
             return crate::slash::SlashReply { lines, ok: false };
         }
         release(&self.cfg.session_id);
+        // Another model for the same conversation: the word names no session, so the one being
+        // resumed is kept.
+        if self.cfg.engine == Engine::Claude && choice.session.is_none() {
+            choice.session = self.cfg.claude.session.clone();
+        }
         self.cfg.engine = Engine::Claude;
         self.cfg.claude = choice;
         if let Some(cap) = max_turns {
@@ -730,7 +735,7 @@ impl Harness {
     fn claude_turn_started(&self, sink: &mut CapturingSink, turn_id: &str) {
         sink.emit(TurnEvent::TurnStarted {
             turn_id: turn_id.to_string(),
-            model: self.cfg.claude.name(),
+            model: self.cfg.claude.word(),
             ledger_head: String::new(),
             began_ms: Some(letibot_sessionlog::event::now_ms()),
         });
@@ -951,7 +956,7 @@ impl Harness {
         let first = f.text.lines().next().unwrap_or("").to_string();
         self.hub.publish(SessionEvent::ProviderTrouble {
             kind: "rate_limit".into(),
-            model: self.cfg.claude.name(),
+            model: self.cfg.claude.word(),
             detail: first.clone(),
             reset_ms: reset,
             count: 1,
