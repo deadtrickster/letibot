@@ -222,9 +222,9 @@ covers the two tiers, the variables and gating by hand.
   them off the whole test process and moves its XDG dirs to a scratch, and `EnvGuard` is the one
   lock a test holds to change the environment. A test's scratch goes under
   `letibot_testenv::temp_dir()` (`sessionlog::testing::scratch_root()` is its short name), which
-  ends with the test process and takes what still runs in it along. A lint refuses a `tests/` file that names a letibot
-  binary without it. A test that needs the box declares it as apparatus. A missing apparatus is
-  Blocked, never a pass, never an early return.
+  ends with the test process and takes what still runs in it along. A lint refuses a `tests/` file
+  that names a letibot binary without it. A test that needs the box declares it as apparatus. A
+  missing apparatus is Blocked, never a pass, never an early return.
 - An accepted flag or field applies or refuses. "Warn and continue" is not an outcome. A timeout
   says "may have run", never "did not". A fan-out checks each child's actual model, mode and exit
   against what it asked for before it uses the result.

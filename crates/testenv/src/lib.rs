@@ -60,6 +60,8 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
 pub fn daemon(program: impl AsRef<OsStr>) -> Command {
     let mut cmd = command(program);
     cmd.arg("--mode").arg("always-ask");
+    // Its sessions' owner roots, or they land in the operator's cache directory.
+    cmd.env("LETIBOT_GC_ROOT", temp_dir().join("gc"));
     cmd
 }
 

@@ -2452,7 +2452,11 @@ fn a_session_close_reaps_every_group_it_owns_and_spares_only_the_detached_job() 
     // The job the restart is promised: a background run on its own output file, on a scope that
     // outlives a turn. It must still be running after the close, or a `/restart` loses a build.
     let spared = h.spawn(&ask("sleep 300")).expect("a run starts");
-    let spared_pid = h.job(&spared).expect("the row").pid;
+    let spared_view = h.job(&spared).expect("the row");
+    let spared_pid = spared_view.pid;
+    let spared_gid = wait_for("the spared job's group recorded", || {
+        recorded_group(&spared_view.scope)
+    });
     let (kept, ended) = h.detach_for_restart("this test");
     assert_eq!(kept.len(), 1, "the background run is kept for the restart");
     assert!(ended.is_empty(), "nothing else was running to end");
@@ -2484,9 +2488,10 @@ fn a_session_close_reaps_every_group_it_owns_and_spares_only_the_detached_job() 
         super::super::procs::alive_pid(spared_pid),
         "a job handed to the restart was reaped by the close"
     );
+    // The group, not the pid: the wrapper's own children are in it.
     let _ = std::process::Command::new("kill")
-        .arg("-KILL")
-        .arg(spared_pid.to_string())
+        .args(["-KILL", "--"])
+        .arg(format!("-{spared_gid}"))
         .status();
     let _ = std::fs::remove_dir_all(&root);
 }

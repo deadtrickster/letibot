@@ -4019,6 +4019,10 @@ impl Drop for HostProcesses {
         // Then the empty directories: a cgroup holding nothing is not a leak of anything that
         // runs, but it is one more row in a listing somebody will one day have to decide about.
         self.tree.prune();
+        // A waiter that has not woken yet would remove its token, but the process may end first.
+        for job in self.jobs.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+            let _ = std::fs::remove_file(join_token(&job.id));
+        }
     }
 }
 

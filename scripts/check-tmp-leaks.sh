@@ -7,7 +7,9 @@
 #     bash scripts/check-tmp-leaks.sh <crate> [cargo test args ...]
 #
 # The /tmp half compares two listings, so another suite running on the box at the same time can
-# put a name there; the TMPDIR and process halves are this run's alone.
+# put a name there; the TMPDIR and process halves are this run's alone. LEAKS_PRIVATE_TMP=1 runs the
+# tests in a mount namespace whose /tmp is this run's own, which settles whose a name is; the
+# tests that need a namespace of their own skip there, so it is a second look and not the check.
 set -u
 
 [ "$#" -ge 1 ] || {
@@ -24,9 +26,11 @@ ours='^(letibot|lbt|lb|store|harnessd|head-api|s-|r[0-9]+-|migrate|providers|tes
 own=$(mktemp -d /tmp/kXXXX) || exit 2
 before=$(mktemp) || exit 2
 after=$(mktemp) || exit 2
+private=
+[ -z "${LEAKS_PRIVATE_TMP:-}" ] || private=$own.private
 cleanup() {
   chmod -R u+w "$own" 2>/dev/null
-  rm -rf "$own" "$before" "$after"
+  rm -rf "$own" "$before" "$after" ${private:+"$private"}
 }
 trap cleanup EXIT
 
@@ -41,7 +45,7 @@ names_in() {
 }
 
 ours_in_tmp() {
-  names_in /tmp | grep -E "$ours" | sort
+  names_in "${private:-/tmp}" | grep -E "$ours" | sort
 }
 
 # The live processes that name this run's TMPDIR in their environment or argv. Only pids are
@@ -57,8 +61,16 @@ of_this_run() {
 # Built first, under the usual TMPDIR: a compiler cache the build starts is not a leak.
 cargo test -q -p "$crate" --no-run "$@" || exit
 ours_in_tmp >"$before"
-TMPDIR=$own cargo test -q -p "$crate" "$@"
-rc=$?
+if [ -n "$private" ]; then
+  mkdir -p "$private/${own##*/}" || exit 2
+  TMPDIR=$own bwrap --dev-bind / / --bind "$private" /tmp cargo test -q -p "$crate" "$@"
+  rc=$?
+  rmdir "$own"
+  mv "$private/${own##*/}" "$own"
+else
+  TMPDIR=$own cargo test -q -p "$crate" "$@"
+  rc=$?
+fi
 # A process told to go is given the time to: what is alive after this was left.
 tries=20
 while alive=$(of_this_run) && [ -n "$alive" ] && [ "$tries" -gt 0 ]; do
@@ -82,6 +94,8 @@ grouped() {
 if [ -n "$left" ]; then
   echo "check-tmp-leaks: $crate left $(printf '%s\n' "$left" | wc -l) entries in its TMPDIR:" >&2
   grouped "$left"
+  # What is in them says which test made it.
+  find "$own" -mindepth 2 | head -n 20 | sed 's/^/        /' >&2
 fi
 if [ -n "$new" ]; then
   echo "check-tmp-leaks: $crate left $(printf '%s\n' "$new" | wc -l) new entries in /tmp:" >&2

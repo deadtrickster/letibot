@@ -267,7 +267,9 @@ mod tests {
         let taken = temp.join(format!("{PREFIX}{}", std::process::id()));
         std::fs::create_dir_all(&taken).unwrap();
         std::fs::write(taken.join("theirs"), "x").unwrap();
-        let root = make(&temp, &temp);
+        let links = temp.join("links");
+        std::fs::create_dir_all(&links).unwrap();
+        let root = make(&temp, &links);
         assert_ne!(root.dir, taken);
         assert!(taken.join("theirs").exists());
     }
