@@ -784,9 +784,6 @@ fn control_response(request_id: &str, answer: Value) -> String {
     .to_string()
 }
 
-/// How long a permission ask waits for a person before it is denied. A question and a plan wait.
-pub const ASK_PATIENCE: Duration = Duration::from_secs(10 * 60);
-
 /// What kind of card an ask is: a gate, or the model asking the operator something.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AskKind {
@@ -851,7 +848,7 @@ impl Ask {
     }
 
     /// This ask as the session's own card.
-    pub fn card(&self, now_ms: u64) -> SessionEvent {
+    pub fn card(&self) -> SessionEvent {
         let (kind, summary, choices, options, deadline, on_timeout, target) = match self.kind() {
             AskKind::Permission => (
                 "permission",
@@ -866,8 +863,8 @@ impl Ask {
                     ),
                     option("reject_once", "Deny", OptionKind::RejectOnce),
                 ],
-                Some(now_ms + ASK_PATIENCE.as_millis() as u64),
-                OnTimeout::Deny,
+                None,
+                OnTimeout::Ask,
                 self.target(),
             ),
             AskKind::Question => {
@@ -1004,16 +1001,6 @@ impl Ask {
             _ => deny("the answer did not fit the card"),
         };
         control_response(&self.request_id, answer)
-    }
-
-    /// The deny line an ask nobody answered in time gets.
-    pub fn timed_out_line(&self) -> String {
-        approval_line(
-            &self.request_id,
-            false,
-            &self.input,
-            "no answer from the operator in 10 minutes",
-        )
     }
 }
 

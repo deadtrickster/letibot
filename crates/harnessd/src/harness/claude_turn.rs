@@ -242,7 +242,7 @@ impl Drop for TurnCards {
 
 /// An open card this turn raised.
 enum Open {
-    Ask(Box<Ask>, Instant),
+    Ask(Box<Ask>),
     Stop,
 }
 
@@ -726,7 +726,6 @@ impl Harness {
                         return Ok(None);
                     }
                     self.claude_answers(proc, &answers, &mut open, &mut stopped);
-                    self.claude_expire(proc, &mut open, sink);
                     sink.look_again();
                     while let Some(m) = steering.try_next() {
                         if m.urgent && self.stopped.load(Ordering::SeqCst) {
@@ -784,9 +783,10 @@ impl Harness {
     }
 
     /// One `can_use_tool` as a card. A permission goes where any session's or child's does; a
-    /// question and a plan are this session's own.
+    /// question and a plan are this session's own. Unanswered, it stays up and Claude Code waits:
+    /// only an answer, a withdrawal or the turn's end closes it.
     fn claude_pose(&mut self, open: &mut HashMap<String, Open>, sink: &Arc<CardSink>, ask: Ask) {
-        let mut card = ask.card(letibot_sessionlog::event::now_ms());
+        let mut card = ask.card();
         let permission = ask.kind() == AskKind::Permission;
         let (hub, asker) = match permission {
             true => self.claude_ask_target(),
@@ -817,7 +817,7 @@ impl Harness {
             };
             (CardRoute::of(&hub), call)
         });
-        open.insert(ask.req_id(), Open::Ask(Box::new(ask), Instant::now()));
+        open.insert(ask.req_id(), Open::Ask(Box::new(ask)));
         sink.post(hub, card, route);
     }
 
@@ -1048,7 +1048,7 @@ impl Harness {
     ) {
         while let Ok((req_id, reply)) = answers.try_recv() {
             match open.remove(&req_id) {
-                Some(Open::Ask(ask, _)) => {
+                Some(Open::Ask(ask)) => {
                     let _ = proc.write(&ask.answer_line(&reply));
                 }
                 Some(Open::Stop) => {
@@ -1061,33 +1061,6 @@ impl Harness {
                     }
                 }
                 None => {}
-            }
-        }
-    }
-
-    /// A permission nobody answered in time is denied; a question and a plan wait.
-    fn claude_expire(
-        &mut self,
-        proc: &mut Proc,
-        open: &mut HashMap<String, Open>,
-        sink: &CardSink,
-    ) {
-        let late: Vec<String> = open
-            .iter()
-            .filter_map(|(id, o)| match o {
-                Open::Ask(ask, at)
-                    if ask.kind() == AskKind::Permission
-                        && at.elapsed() >= crate::claude_engine::ASK_PATIENCE =>
-                {
-                    Some(id.clone())
-                }
-                _ => None,
-            })
-            .collect();
-        for id in late {
-            if let Some(Open::Ask(ask, _)) = open.remove(&id) {
-                let _ = proc.write(&ask.timed_out_line());
-                sink.withdraw(&id, "denied: no answer from the operator in 10 minutes");
             }
         }
     }
