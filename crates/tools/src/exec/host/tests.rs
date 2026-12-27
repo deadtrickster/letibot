@@ -1575,12 +1575,11 @@ fn a_bash_env_planted_in_the_parent_never_reaches_the_child() {
     };
     let root = std::env::temp_dir().join(format!("letibot-r10-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
-    // Edition 2024: touching the process environment is unsafe, and this is the one test that
-    // needs to. `env_clear()` in the spawn path undoes it for every child this host starts.
-    unsafe {
-        std::env::set_var("BASH_ENV", "/tmp/letibot-absent.rc");
-        std::env::set_var("SHELLOPTS", "xtrace");
-    }
+    // Planted for the spawn below only: `env_clear()` in the spawn path undoes them for every
+    // child this host starts, and the guard puts them back on drop if an assertion panics first.
+    let mut env = letibot_testenv::EnvGuard::lock();
+    env.set("BASH_ENV", "/tmp/letibot-absent.rc")
+        .set("SHELLOPTS", "xtrace");
     let h = HostProcesses::new(&root).expect("this box has a cgroup v2 tree");
     let id = h
         .spawn(&SpawnRequest {
@@ -1616,10 +1615,9 @@ fn a_bash_env_planted_in_the_parent_never_reaches_the_child() {
     // Restored before anything can fail, because the variables are the whole process's:
     // every other test that starts a shell without clearing its environment inherited
     // `SHELLOPTS=xtrace` from here, where `/bin/sh` is bash and honours it.
-    unsafe {
-        std::env::remove_var("BASH_ENV");
-        std::env::remove_var("SHELLOPTS");
-    }
+    env.remove("BASH_ENV");
+    env.remove("SHELLOPTS");
+    drop(env);
     let pinned = std::env::var("PATH").unwrap_or_default();
     assert_eq!(
         text,

@@ -28,3 +28,6 @@ letibot-metrics.workspace = true
 
 [dev-dependencies]
 letibot-config-ref.workspace = true
+# The one env lock: a test that reads `HOME`/`XDG_*`-dependent state takes it, and puts back what
+# it moved.
+letibot-testenv.workspace = true

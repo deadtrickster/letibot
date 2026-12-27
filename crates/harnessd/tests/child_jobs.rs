@@ -164,13 +164,12 @@ fn rows_of(hub: &Hub, speaker: Who) -> Vec<String> {
 fn a_child_that_ends_over_a_job_is_turned_back_and_answers_after_it() {
     let scratch = letibot_sessionlog::testing::scratch("letibot-child-jobs");
     std::fs::create_dir_all(scratch.join("letibot")).expect("the scratch config dir");
-    // SAFETY: one test in this binary sets these, before any thread it starts reads them; the
-    // other tests here read nothing out of the environment.
-    unsafe {
-        std::env::set_var("XDG_CONFIG_HOME", &scratch);
-        std::env::set_var("XDG_DATA_HOME", &scratch);
-        std::env::remove_var("DEEPSEEK_API_KEY");
-    }
+    // The fixture's own config and data roots, held under the one env lock for the test's whole
+    // run so no parallel test reads them half-moved or moves them again meanwhile.
+    let mut env = letibot_testenv::EnvGuard::lock();
+    env.set("XDG_CONFIG_HOME", &scratch)
+        .set("XDG_DATA_HOME", &scratch)
+        .remove("DEEPSEEK_API_KEY");
     let (url, rounds) = a_stub();
     // The operator's own `providers.toml` is not this test's: the endpoint is the stub's.
     std::fs::write(

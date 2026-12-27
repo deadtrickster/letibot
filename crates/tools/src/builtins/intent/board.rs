@@ -709,16 +709,10 @@ mod tests {
         // The whole local path, with FLOWY_ADDR / FLOWY_TOKEN / FLOWY_AGENT removed from
         // the process: nothing here reads the environment or opens a socket, and the
         // property is worth a test rather than an assertion in a comment.
-        let _guard = env_lock();
-        let saved: Vec<(String, Option<String>)> = ["FLOWY_ADDR", "FLOWY_TOKEN", "FLOWY_AGENT"]
-            .iter()
-            .map(|k| (k.to_string(), std::env::var(k).ok()))
-            .collect();
-        for (k, _) in &saved {
-            // SAFETY: single-threaded within the env lock, and nothing in this
-            // crate reads these names.
-            unsafe { std::env::remove_var(k) };
-        }
+        let mut env = letibot_testenv::EnvGuard::lock();
+        env.remove("FLOWY_ADDR")
+            .remove("FLOWY_TOKEN")
+            .remove("FLOWY_AGENT");
 
         let mut f = Fix::local();
         f.call(r#"{"op":"add","text":"works with no fabric"}"#);
@@ -729,18 +723,6 @@ mod tests {
         assert!(out.contains("no board is mounted"), "{out}");
         let listed = f.call(r#"{"op":"list"}"#);
         assert_eq!(listed.outcome, ToolOutcome::Ok);
-
-        for (k, v) in saved {
-            if let Some(v) = v {
-                // SAFETY: as above.
-                unsafe { std::env::set_var(&k, v) };
-            }
-        }
-    }
-
-    /// Serialises the two tests that touch process environment.
-    fn env_lock() -> std::sync::MutexGuard<'static, ()> {
-        static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        L.lock().unwrap_or_else(|e| e.into_inner())
+        // The guard puts the three variables back when it drops.
     }
 }

@@ -6385,11 +6385,13 @@ A hidden room file is masked per file (`--ro-bind /dev/null <socket>`, `crates/t
 
 ## R751 - Tests that read `HOME`/`XDG_*` hold no lock while other tests move them
 
-**Status:** open, filed 2026-12-26 from the flake hunt on `ik/flake-hunt-1226`. Record: [docs/review/flake-hunt-1226.md](docs/review/flake-hunt-1226.md).
+**Status:** built on `pk/00657471/r751-env-class`, awaiting landing; left: the residue below. Filed 2026-12-26 from the flake hunt on `ik/flake-hunt-1226`. Record: [docs/review/flake-hunt-1226.md](docs/review/flake-hunt-1226.md).
 
 `EnvGuard` serialises the tests that WRITE `HOME`/`XDG_*`; nothing holds the readers. Any test that opens a confined session (bwrap binds `$HOME/.gitconfig`, the gc dir under `$XDG_CACHE_HOME`) or reads the user's config while an `OwnBox` or `config-keyed` test has the environment moved reads the other test's box, which is deleted when its test ends. The hunt's fixes 3, 8-12, 15-17, 19 and 24 each hold the guard in one more reader. Two harnessd tests still write the environment raw with no `EnvGuard`: `crates/harnessd/src/harness/tests/citations.rs` (`LETIBOT_GH`) and `crates/harnessd/src/loglevel.rs` (under a lock of its own).
 
-**Still open?** grep harnessd for `set_var`/`remove_var` outside `EnvGuard`, and for session-opening tests that do not hold the guard.
+Done on the branch: `EnvGuard` is an `RwLock` (`lock()` is the write side, `read()` the shared side for readers of env-dependent state); `loglevel` reads a persist file at an explicit path (`read_persisted_at`) and its tests move no env; `citations` sets `LETIBOT_GH` through `EnvGuard`; every other `#[test]` that wrote the env raw (18 of them, across harnessd, tools, tui, plugins, bridge, letibot and leticode-config) now goes through `EnvGuard`; `crates/testenv/tests/env_writers_lint.rs` fails on a `#[test]` that calls `set_var`/`remove_var` outside `EnvGuard` (a file under `crates/*/tests/` holding exactly one `#[test]` is exempt).
+
+**Still open?** the wider half: helpers in ANOTHER file (`tests/support/world.rs`, `world_scripted.rs`, `acp/tests/support/mod.rs` and the per-file `opened_with`/`scratch_home`/`drive_with`-style fixtures) still write the env raw for the tests that call them, under module-local mutexes or the one-test-per-binary claim; and readers still take the exclusive side rather than `EnvGuard::read()`.
 
 **Done when:** either `EnvGuard` is an `RwLock` (writers exclusive, every reader shared) or the writers stop moving the process environment and pass the directories to what they test, as `b5771d81e` did for two tests; `citations` and `loglevel` go through the same door.
 

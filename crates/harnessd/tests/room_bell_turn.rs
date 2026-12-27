@@ -170,12 +170,11 @@ fn a_room_event_starts_a_turn_in_a_session_nobody_typed_into() {
     let session = "s-bell-turn";
 
     // The room first, served as the coordinator serves it, pointed at by the one door a
-    // fixture has (`LETIBOT_ROOM_SOCKET`).
+    // fixture has (`LETIBOT_ROOM_SOCKET`), held under the one env lock for the test's whole
+    // run so no parallel test moves the door while the harness opens below.
     let server = Server::serve(&socket, Room::new()).expect("a room to talk to");
-    // SAFETY: this binary's first test sets the variable for the length of its own run, and the
-    // other test in this file reads no socket at all. `room::socket_path` is read once, when the
-    // harness opens below.
-    unsafe { std::env::set_var(letibot_harnessd::room::SOCKET_ENV, &socket) };
+    let mut env = letibot_testenv::EnvGuard::lock();
+    env.set(letibot_harnessd::room::SOCKET_ENV, &socket);
 
     let mut cfg = config(&store, session);
     let parts = Parts::load(&cfg).expect("the vocabulary must load");

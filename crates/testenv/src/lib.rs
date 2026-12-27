@@ -1,11 +1,12 @@
 //! Tests kept off the box they run on: a session's `LETIBOT_*` doors reach every command it spawns,
 //! so a `cargo test` inherits the operator's live daemon. [`command`] spawns without them,
-//! [`isolate`] clears this process, and [`EnvGuard`] is the one lock for tests that change the env.
+//! [`isolate`] clears this process, and [`EnvGuard`] is the one reader-writer lock over it: tests
+//! that change the env hold it alone, tests that read env-dependent state hold it shared.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 /// The `LETIBOT_*` variables a test keeps: read-only apparatus the tests measure against, and the
 /// gate's own switches. Every other `LETIBOT_*` is a door to something live.
@@ -58,21 +59,37 @@ pub fn daemon(program: impl AsRef<OsStr>) -> Command {
     cmd
 }
 
-static ENV: Mutex<()> = Mutex::new(());
+static ENV: RwLock<()> = RwLock::new(());
 
-/// The environment, held: every test in a binary that sets or removes a variable takes this one
-/// lock, and the variables it changed are put back when it drops. Not reentrant: [`isolate`]
-/// takes it too.
+/// The environment, held for writing: every test in a binary that sets or removes a variable takes
+/// this one lock, and the variables it changed are put back when it drops. Not reentrant:
+/// [`isolate`] takes it too.
+///
+/// The lock is a reader-writer one. A test that only READS env-dependent state — opens a confined
+/// session (bwrap binds `$HOME/.gitconfig`, the gc dir under `$XDG_CACHE_HOME`), or resolves a
+/// config through `$HOME` — takes [`EnvGuard::read`] instead: readers overlap with each other and
+/// still exclude every writer, which is what a reader needs while an `OwnBox` test of the same
+/// binary moves the directories out from under it.
 pub struct EnvGuard {
     saved: Vec<(OsString, Option<OsString>)>,
-    _lock: MutexGuard<'static, ()>,
+    _lock: RwLockWriteGuard<'static, ()>,
 }
 
 impl EnvGuard {
     pub fn lock() -> EnvGuard {
         EnvGuard {
             saved: Vec::new(),
-            _lock: ENV.lock().unwrap_or_else(|e| e.into_inner()),
+            _lock: ENV.write().unwrap_or_else(|e| e.into_inner()),
+        }
+    }
+
+    /// The shared side of the one env lock, for a test that reads `HOME`/`XDG_*`-dependent state
+    /// and changes nothing. Readers are never exclusive; a writer waits for all of them to drop.
+    /// Not reentrant and not upgradable: a holder must not take [`EnvGuard::lock`] or call
+    /// [`isolate`] or [`isolate_data`], which do.
+    pub fn read() -> EnvRead {
+        EnvRead {
+            _lock: ENV.read().unwrap_or_else(|e| e.into_inner()),
         }
     }
 
@@ -109,6 +126,12 @@ impl Drop for EnvGuard {
             }
         }
     }
+}
+
+/// The shared side of the one env lock: held by a reader of env-dependent state, dropped when the
+/// reader is done. Takes and restores nothing — reading moves nothing. See [`EnvGuard::read`].
+pub struct EnvRead {
+    _lock: RwLockReadGuard<'static, ()>,
 }
 
 /// Take the doors off this process and point its XDG dirs at a scratch of its own, once per test

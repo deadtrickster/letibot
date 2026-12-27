@@ -134,13 +134,12 @@ fn a_bridge_reads_the_seat_its_session_already_settled() {
     let root = scratch("handle");
     let data = root.join("data");
     std::fs::create_dir_all(&data).unwrap();
-    // SAFETY: the only test of this file that touches the environment, and it sets it before any
-    // bridge cell is read.
-    unsafe {
-        std::env::set_var("XDG_DATA_HOME", &data);
-        std::env::set_var(rooms::SESSION_ENV, SESSION);
-        std::env::set_var(rooms::NAME_ENV, "cc@my-own-folder");
-    }
+    // The fixture's own data root and seat, held under the one env lock for the test's run so
+    // the sibling tests of this binary never read them half-set; the guard puts them back on drop.
+    let mut env = letibot_testenv::EnvGuard::lock();
+    env.set("XDG_DATA_HOME", &data)
+        .set(rooms::SESSION_ENV, SESSION)
+        .set(rooms::NAME_ENV, "cc@my-own-folder");
     rooms::remember_session(&data.join("letibot"), SESSION, "cc@letibot", "")
         .expect("the seat is kept");
     assert_eq!(

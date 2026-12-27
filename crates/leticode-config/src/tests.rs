@@ -3001,8 +3001,10 @@ fn an_mcp_json_value_expands_a_variable_and_a_default_or_is_refused_by_name() {
 #[test]
 fn an_mcp_json_expands_its_variables_and_the_pin_is_the_raw_bytes() {
     let dir = project_dir("mcp_expand");
-    // SAFETY (Rust 2024's `unsafe` on `set_var`): the name is this test's own, read by nothing else.
-    unsafe { std::env::set_var("LETIBOT_MCP_TEST_TOKEN", "t0k") };
+    // The expansion reads the variable out of the process, so this test moves it under the one
+    // env lock and holds it to the end: no parallel test reads the environment while it is set.
+    let mut env = letibot_testenv::EnvGuard::lock();
+    env.set("LETIBOT_MCP_TEST_TOKEN", "t0k");
     // A raw string: the `${...}` is the file's text, and nothing here formats it away.
     let text = r#"{"mcpServers": {
             "fs": {"command": "${LETIBOT_MCP_TEST_TOKEN}",

@@ -809,12 +809,12 @@ fn a_gate_in_firecode_runs_the_hosts_steps_through_its_firecode() {
     let rig = Rig::new("fc-green", FAKE_SSH);
     let fc = rig.host_program("firecode", FAKE_FIRECODE);
     let log = rig.dir.join("firecode.log");
-    // SAFETY: one rig at a time, set before the gate starts.
-    unsafe {
-        std::env::set_var("FIRECODE_BIN", &fc);
-        std::env::set_var("FAKE_FIRECODE_LOG", &log);
-        std::env::set_var("FAKE_DOCTOR", "0");
-    }
+    // The fake `firecode` and what it answers to, under the one env lock for the test's whole
+    // run: the gate reads them when it spawns the host's steps.
+    let mut env = letibot_testenv::EnvGuard::lock();
+    env.set("FIRECODE_BIN", &fc)
+        .set("FAKE_FIRECODE_LOG", &log)
+        .set("FAKE_DOCTOR", "0");
     let run = rig.gate_in_firecode(&["cat README"], 120);
     assert_eq!(run.verdict, GateVerdict::Passed, "{run:#?}");
     assert!(run.steps[0].output.contains("the first commit"), "{run:#?}");
@@ -830,12 +830,11 @@ fn a_host_whose_firecode_fails_its_doctor_is_unjudged_and_runs_nothing_bare() {
     let fc = rig.host_program("firecode", FAKE_FIRECODE);
     let log = rig.dir.join("firecode.log");
     let marker = rig.dir.join("ran-bare");
-    // SAFETY: as above.
-    unsafe {
-        std::env::set_var("FIRECODE_BIN", &fc);
-        std::env::set_var("FAKE_FIRECODE_LOG", &log);
-        std::env::set_var("FAKE_DOCTOR", "1");
-    }
+    // As above: the fixture's `firecode`, its log and its doctor answer under the env lock.
+    let mut env = letibot_testenv::EnvGuard::lock();
+    env.set("FIRECODE_BIN", &fc)
+        .set("FAKE_FIRECODE_LOG", &log)
+        .set("FAKE_DOCTOR", "1");
     let step = format!("touch '{}'", marker.display());
     let run = rig.gate_in_firecode(&[step.as_str()], 120);
     let GateVerdict::Infra(why) = &run.verdict else {

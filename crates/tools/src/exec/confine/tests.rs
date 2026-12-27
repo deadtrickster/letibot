@@ -1673,16 +1673,17 @@ fn an_agent_socket_is_forwardable_and_a_key_file_is_not() {
     let key = dir.join("id_rsa");
     std::fs::write(&key, "-----BEGIN OPENSSH PRIVATE KEY-----\n").expect("fixture key");
 
-    // Not a socket: refused, with the mechanism named.
-    // SAFETY: single-threaded test scope; the variable is restored below.
-    unsafe { std::env::set_var("SSH_AUTH_SOCK", &key) };
+    // Not a socket: refused, with the mechanism named. The variable is this test's for its whole
+    // run, under the one env lock, so no parallel test of this binary reads it half-set.
+    let mut env = letibot_testenv::EnvGuard::lock();
+    env.set("SSH_AUTH_SOCK", &key);
     let e = Grant::agent_from_env("authorised ssh").unwrap_err();
     let m = format!("{e}");
     assert!(m.contains("not a socket"), "{m}");
     assert!(m.contains("Nothing was bound"), "{m}");
 
     // Absent: refused, and the refusal names ssh-agent rather than a bind.
-    unsafe { std::env::remove_var("SSH_AUTH_SOCK") };
+    env.remove("SSH_AUTH_SOCK");
     let e = Grant::agent_from_env("authorised ssh").unwrap_err();
     let m = format!("{e}");
     assert!(m.contains("ssh-add"), "{m}");
@@ -1699,13 +1700,13 @@ fn an_agent_socket_is_forwardable_and_a_key_file_is_not() {
     let sock = dir.join("agent.sock");
     let _ = std::fs::remove_file(&sock);
     let l = std::os::unix::net::UnixListener::bind(&sock).expect("bind agent socket");
-    unsafe { std::env::set_var("SSH_AUTH_SOCK", &sock) };
+    env.set("SSH_AUTH_SOCK", &sock);
     let g = Grant::agent_from_env("the operator said `ssh build-box`").expect("socket");
     assert!(matches!(g, Grant::AgentSocket { .. }));
     assert!(g.line().contains("NOT readable"), "{}", g.line());
     assert!(g.line().contains(AGENT_SOCKET), "{}", g.line());
     drop(l);
-    unsafe { std::env::remove_var("SSH_AUTH_SOCK") };
+    // The guard puts `SSH_AUTH_SOCK` back when it drops.
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -2086,10 +2087,10 @@ fn a_readback_that_matches_the_harness_is_not_a_boundary() {
 fn a_missing_helper_is_a_refusal_that_names_the_kernel_policy_too() {
     // The refusal has to be actionable: the interesting half is not "install bubblewrap"
     // but why a direct unshare is not the answer.
-    // SAFETY: single-threaded test scope; restored below.
-    unsafe { std::env::set_var(BWRAP_ENV, "/nonexistent/bwrap") };
+    let mut env = letibot_testenv::EnvGuard::lock();
+    env.set(BWRAP_ENV, "/nonexistent/bwrap");
     let e = find_helper().unwrap_err();
-    unsafe { std::env::remove_var(BWRAP_ENV) };
+    env.remove(BWRAP_ENV);
     let m = format!("{e}");
     assert!(m.contains("/nonexistent/bwrap"), "{m}");
     assert!(m.contains("was NOT run"), "{m}");

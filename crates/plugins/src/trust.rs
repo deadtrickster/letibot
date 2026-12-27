@@ -1172,30 +1172,14 @@ mod tests {
     /// which is the file the daemon opens. Deriving it from the empty string gave a relative path.
     #[test]
     fn an_empty_xdg_config_home_is_the_boxes_book() {
-        static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _held = ENV.lock().unwrap_or_else(|e| e.into_inner());
         let home = tempdir("empty-xdg");
-        let before: Vec<(&str, Option<std::ffi::OsString>)> =
-            ["XDG_CONFIG_HOME", "HOME", "LETIBOT_PLUGIN_TRUST"]
-                .into_iter()
-                .map(|k| (k, std::env::var_os(k)))
-                .collect();
-        // SAFETY: this module's only test that touches the environment, under the lock above.
-        unsafe {
-            std::env::set_var("XDG_CONFIG_HOME", "");
-            std::env::set_var("HOME", &home);
-            std::env::remove_var("LETIBOT_PLUGIN_TRUST");
-        }
+        // The one env lock, held for the test's whole run: the three variables are put back when
+        // it drops, a panic included.
+        let mut env = letibot_testenv::EnvGuard::lock();
+        env.set("XDG_CONFIG_HOME", "")
+            .set("HOME", &home)
+            .remove("LETIBOT_PLUGIN_TRUST");
         let seen = Trust::default_path();
-        for (key, value) in before {
-            // SAFETY: the same lock, restored before anything else reads the environment.
-            unsafe {
-                match value {
-                    Some(value) => std::env::set_var(key, value),
-                    None => std::env::remove_var(key),
-                }
-            }
-        }
         assert_eq!(
             seen,
             Some(

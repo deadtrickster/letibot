@@ -1248,9 +1248,10 @@ fn an_unreachable_host_is_lost_and_the_next_pass_succeeds() {
 fn a_sessions_tmp_is_not_under_the_runtime_directory() {
     let f = Fixture::new("tmpdir");
     let runtime = f.at("run-user");
-    // SAFETY: this test's only reader of the variable is `session_dirs`, which does not read it;
-    // the value is here so the assertion can name what it must not be under.
-    unsafe { std::env::set_var("XDG_RUNTIME_DIR", &runtime) };
+    // The value is a trap for a `session_dirs` that reads the runtime directory, held under the
+    // one env lock for the test's run and put back when the guard drops.
+    let mut env = letibot_testenv::EnvGuard::lock();
+    env.set("XDG_RUNTIME_DIR", &runtime);
     let places = f.places();
     let (spill, session) = session_dirs(&places, "s-6").expect("the session's temp directories");
     for p in [&spill, &session] {
