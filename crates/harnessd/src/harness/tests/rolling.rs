@@ -463,6 +463,119 @@ fn a_turn_stops_a_piece_in_flight() {
     assert!(stored.is_empty(), "a stopped piece stores nothing");
 }
 
+/// A session past its soft line on a door the box's `leticode.toml` names. The door name is the
+/// test's: pieces and their measured rates are kept per door for the whole process.
+fn on_a_named_door(dir: &Scratch, id: &str, slow: bool) -> (Harness, Arc<Asked>, OwnBox) {
+    let own = OwnBox::new(
+        id,
+        &format!(
+            "[provider.{id}]\nprotocol = \"chat-completions\"\n\
+             url = \"http://127.0.0.1:1/v1/chat/completions\"\nmodel = \"m\"\n\
+             hosting = \"self\"\nwindow = 120000\n"
+        ),
+    );
+    let config = own.providers().parent().expect("the config dir");
+    std::fs::write(
+        config.join("leticode.toml"),
+        format!("[rolling_compaction]\ndoors = [\"{id}\"]\n"),
+    )
+    .expect("leticode.toml");
+    let (mut h, asked) = session(dir, id, slow);
+    // The file is newer than the session, as an edit under a running daemon is.
+    h.leticode_seen = Default::default();
+    talk(&mut h, 0, 24);
+    h.cfg.providers_file = Some(own.providers().to_path_buf());
+    h.cfg.context_window = Some(120_000);
+    h.cfg.provider = Some(crate::config::ProviderConfig {
+        name: id.into(),
+        model: Some("m".into()),
+        ..Default::default()
+    });
+    assert!(
+        h.rolling_compaction_now(),
+        "the file names this session's door"
+    );
+    (h, asked, own)
+}
+
+/// A wake with nothing to say, by the door the daemon takes it through.
+fn empty_wake(h: &mut Harness) {
+    let ran = crate::turn_tail::run_turn(
+        h,
+        &mut crate::turn_tail::Bare,
+        crate::turn_tail::Door::Wake,
+        |h| h.wake(),
+    );
+    assert!(ran.is_none(), "nothing was waiting, so no turn ran");
+}
+
+/// A seat in a room is woken every few seconds with nothing to say. None of those is a turn, so
+/// the pause goes on ageing and the configured door gets its record.
+#[test]
+fn an_empty_wake_does_not_restart_the_pause() {
+    let dir = Scratch::new("rc-empty-wake");
+    let (mut h, asked, _own) = on_a_named_door(&dir, "rc-empty-wake", false);
+    h.rolling_idle_for(Duration::from_secs(30));
+    empty_wake(&mut h);
+    assert!(h.rolling_due(), "the pause is still thirty seconds old");
+    letibot_provider::testing::wait_until("the piece is taken in", || {
+        h.rolling_collect();
+        !h.rolling_running()
+    });
+    assert_eq!(asked.chunk_requests.load(Ordering::SeqCst), 1);
+    let stored = h
+        .store()
+        .expect("a store")
+        .fold_chunks(h.transcript_id())
+        .expect("the rows read");
+    assert_eq!(stored.len(), 1, "one rolling record is stored");
+}
+
+/// Nor does it stop a piece in flight.
+#[test]
+fn an_empty_wake_does_not_stop_a_piece_in_flight() {
+    let dir = Scratch::new("rc-wake-piece");
+    let (mut h, _asked, _own) = on_a_named_door(&dir, "rc-wake-piece", true);
+    h.rolling_idle_for(Duration::from_secs(30));
+    assert!(h.rolling_due(), "a pause starts a piece");
+    empty_wake(&mut h);
+    assert!(h.rolling_running(), "no turn ran, so nothing stopped it");
+}
+
+/// A session with many one-minute pauses and a few of twenty minutes: a pause that has outlived
+/// the short ones is one of the long ones, and the piece goes then.
+#[test]
+fn a_pause_that_outlived_the_short_ones_is_judged_by_the_long_ones() {
+    let dir = Scratch::new("rc-long-pause");
+    let (mut h, _asked, _own) = on_a_named_door(&dir, "rc-long-pause", false);
+    h.rolling_paused_for(&[43, 60, 1214, 60, 1284, 60, 31, 60, 3088, 60, 74, 60]);
+    h.rolling_idle_for(Duration::from_secs(30));
+    assert!(!h.rolling_due(), "most pauses this old end within a minute");
+    h.rolling_idle_for(Duration::from_secs(100));
+    assert!(
+        h.rolling_due(),
+        "every pause this old lasted twenty minutes"
+    );
+}
+
+/// A session with no other clock is still looked at when its pause is long enough, and one with
+/// nothing to summarise asks for no look.
+#[test]
+fn a_pause_wakes_the_worker_by_itself() {
+    let dir = Scratch::new("rc-clock");
+    let (mut h, _asked, _own) = on_a_named_door(&dir, "rc-clock", false);
+    h.turn_taken();
+    h.begin_turn_clock(0);
+    h.end_turn_clock();
+    let at = h.rolling_next_at().expect("the turn's end asks for a look");
+    let left = at.saturating_duration_since(std::time::Instant::now());
+    assert!(left <= crate::harness::rolling::PAUSE, "{left:?}");
+    h.rolling_idle_for(Duration::from_secs(30));
+    h.cfg.context_window = Some(10_000_000);
+    assert!(!h.rolling_due(), "below the soft line");
+    assert!(h.rolling_next_at().is_none(), "nothing to look for");
+}
+
 /// A gap that survives the re-ask is patched in by the harness: the names later turns used are
 /// appended to the stored record, and the row says `patched`.
 #[test]

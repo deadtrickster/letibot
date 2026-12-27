@@ -3303,9 +3303,14 @@ impl<'a> Sessions<'a> {
         self.keep_warms.values().min().copied()
     }
 
+    /// The next look a session's rolling compaction asked for (`Harness::rolling_due`).
+    fn next_rolling_at(&self) -> Option<Instant> {
+        self.open.values().filter_map(|h| h.rolling_next_at()).min()
+    }
+
     /// Every clock [`Sessions::next_idle_at`] reads, by name, so a deadline that stays in the past
     /// can be named in the log instead of found with a profiler.
-    pub fn idle_clocks(&self) -> [(&'static str, Option<Instant>); 11] {
+    pub fn idle_clocks(&self) -> [(&'static str, Option<Instant>); 12] {
         [
             ("todo check or sweep", self.next_nag_at()),
             ("reviews", self.reviews_at),
@@ -3328,6 +3333,8 @@ impl<'a> Sessions<'a> {
             ("price window", self.next_price_at()),
             // And the next moment a door's cache would lapse with a session still waiting to wake.
             ("keep warm", self.next_keep_warm_at()),
+            // And the instant a session's pause is long enough for a chunk summary.
+            ("rolling", self.next_rolling_at()),
         ]
     }
 

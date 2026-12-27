@@ -454,6 +454,17 @@ impl Harness {
         self.rolling.idle_since = Instant::now().checked_sub(d);
     }
 
+    /// Give the session a history of pauses.
+    #[cfg(test)]
+    pub(crate) fn rolling_paused_for(&mut self, secs: &[u64]) {
+        self.rolling.gaps = secs.iter().map(|s| Duration::from_secs(*s)).collect();
+    }
+
+    /// When the worker must look at this session's pause again, or `None` when it owes no look.
+    pub(crate) fn rolling_next_at(&self) -> Option<Instant> {
+        None
+    }
+
     /// How many times the piece for the chunk starting at `from` was stopped by a turn.
     #[cfg(test)]
     pub(crate) fn rolling_preempted(&self, from: usize) -> u32 {
