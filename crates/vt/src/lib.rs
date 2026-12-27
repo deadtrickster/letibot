@@ -14,10 +14,14 @@
 
 pub mod attr;
 pub mod parser;
+pub mod program_status;
 pub mod screen;
 pub mod width;
 
 pub use attr::{Attr, Hue, apply_sgr};
 pub use parser::{Csi, Event, MAX_PARAMS, Parser};
+pub use program_status::{
+    Event as ProgramStatusEvent, Records as ProgramStatusRecords, Scanner as ProgramStatusScanner,
+};
 pub use screen::{Cell, HISTORY_ROWS, MouseMode, MouseTracking, Screen};
 pub use width::char_width;

@@ -1,0 +1,42 @@
+# Program Status Protocol (OSC 7501) fixture: Claude Code 2.1.358 (native linux build) on a bare pty, 120x40, TERM=xterm-256color.
+# Recorded 2026-12-27 on lab2x1. The terminal was a script that answered the probe with `query_reply()` and kept every byte.
+# Launch: claude --safe-mode --model sonnet --permission-mode manual --disallowedTools WebSearch WebFetch, cwd a scratch folder that is no repository.
+# Each line is one read() from the pty master, escaped: \e ESC, \\ backslash, \n \r \t, \xNN any other byte. Only the reads that carry
+# an OSC 7501 sequence are kept, and the one right after a probe (the DA1 query behind it, which is why the reply has to be first).
+# The order is the order of the reads. What was driven, in order: start (idle), one turn (working, done), a Write tool call held at its
+# permission prompt and refused with Esc (blocked: permission, then idle), an AskUserQuestion (blocked: question, working, done), a Task
+# subagent (a child record, cleared when it finished, then done), /exit (clear).
+# read 7: 18 B  <- the probe
+\e[>0q\e[?u\e]7501;?\x07
+# read 8: 3 B  <- right after the probe
+\e[c
+# read 10: 34 B
+\e]7501;state=idle:app=claude-code\x07
+# read 69: 37 B
+\e]7501;state=working:app=claude-code\x07
+# read 79: 34 B
+\e]7501;state=done:app=claude-code\x07
+# read 205: 37 B
+\e]7501;state=working:app=claude-code\x07
+# read 214: 118 B
+\e]7501;state=blocked:app=claude-code:kind=permission:msg=YXBwcm92ZSBXcml0ZTogL3RtcC9vc2M3NTAxLXNjcmF0Y2gvaGVsbG8udHh0\x07
+# read 216: 34 B
+\e]7501;state=idle:app=claude-code\x07
+# read 361: 37 B
+\e]7501;state=working:app=claude-code\x07
+# read 371: 140 B
+\e]7501;state=blocked:app=claude-code:kind=question:msg=YW5zd2VyOiBXaGljaCBjb2xvdXIgZG8geW91IHByZWZlciwgcmVkIG9yIGJsdWU/IChSZWQgwrcgQmx1ZSk=\x07
+# read 373: 37 B
+\e]7501;state=working:app=claude-code\x07
+# read 382: 34 B
+\e]7501;state=done:app=claude-code\x07
+# read 550: 37 B
+\e]7501;state=working:app=claude-code\x07
+# read 560: 85 B
+\e]7501;state=working:app=claude-code:id=a858e5b4fe91aca30:title=Q29tcHV0ZSAxNyoyMw==\x07
+# read 573: 40 B
+\e]7501;state=clear:id=a858e5b4fe91aca30\x07
+# read 584: 34 B
+\e]7501;state=done:app=claude-code\x07
+# read 594: 123 B
+\e[?1004l\e[>4m\e[<u\e[?2031l\e[?2004l\e(B\x0f\e[0m\e[?1016l\e[?1006l\e[?1003l\e[?1002l\e[?1000l\e[?7h\e[?25h\e7\e[r\e8\e]7501;state=clear\x07\e]0;\x07
