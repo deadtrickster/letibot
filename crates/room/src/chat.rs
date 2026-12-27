@@ -886,6 +886,18 @@ impl Message {
     }
 }
 
+/// Whether a stored row carries a message, as [`ChatMsg::delivered`] writes it, that its reader
+/// answers for: any header line but a `passing by` one. A quoted line cannot pass for a header.
+pub fn carries_an_addressed_message(text: &str) -> bool {
+    text.lines().any(|l| {
+        l.strip_prefix('#')
+            .and_then(|r| r.split_once(" ["))
+            .filter(|(seq, _)| !seq.is_empty() && seq.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|(_, r)| r.split_once("] "))
+            .is_some_and(|(_, r)| r.starts_with("from ") && !r.contains(", passing by"))
+    })
+}
+
 impl Message {
     /// A queue transition line from before the queue stopped posting to rooms. Queue state is
     /// read from the queue, so a digest and the head skip these and the log keeps them.
@@ -4173,6 +4185,24 @@ mod tests {
             "the header draws the remote seat by nick@host: {}",
             m.line()
         );
+    }
+
+    /// A row's own header decides, through the writer that makes it: a dm and a mention are
+    /// answered for, passing-by talk and a line quoting a header are not.
+    #[test]
+    fn an_addressed_message_is_read_back_from_its_row() {
+        let dm = msg(DM_ROOM, Seat::Session, Some("s-me"), "go on").delivered(true, 1_000);
+        assert!(carries_an_addressed_message(&dm), "{dm}");
+        assert!(carries_an_addressed_message(&format!(
+            "[restart] x\n\n{dm}"
+        )));
+        let by = msg(HOST_ROOM, Seat::Session, None, "build is red").delivered(false, 1_000);
+        assert!(by.contains("passing by"), "{by}");
+        assert!(!carries_an_addressed_message(&by));
+        assert!(!carries_an_addressed_message(&format!("{by}\n> {dm}")));
+        assert!(!carries_an_addressed_message(
+            "#7 [host] digest\nask #1 was withdrawn"
+        ));
     }
 
     /// The header says why the message reached the reader, one case per reach, and the text is
