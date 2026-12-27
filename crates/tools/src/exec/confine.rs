@@ -905,15 +905,7 @@ fn room_dir_to_cover(view: &ViewSpec, p: &Path) -> Option<PathBuf> {
 /// take the command's own work with it.
 fn room_dir_is_the_rooms_own(view: &ViewSpec, dir: &Path) -> bool {
     const SHARED: &[&str] = &[
-        "/",
-        "/tmp",
-        "/var/tmp",
-        "/run",
-        "/dev",
-        "/proc",
-        "/etc",
-        "/usr",
-        "/var",
+        "/", "/tmp", "/var/tmp", "/run", "/dev", "/proc", "/etc", "/usr", "/var",
     ];
     if SHARED.iter().any(|s| Path::new(s) == dir) {
         return false;

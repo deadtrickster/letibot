@@ -3050,7 +3050,8 @@ fn a_room_sockets_directory_is_one_mount_and_no_room_socket_is_named() {
     );
     // A socket directly in the temp directory's root: a shared directory is never emptied.
     if std::env::temp_dir() == Path::new("/tmp") {
-        let shared = Path::new("/tmp").join(format!("letibot-room-shared-{}.sock", std::process::id()));
+        let shared =
+            Path::new("/tmp").join(format!("letibot-room-shared-{}.sock", std::process::id()));
         std::fs::write(&shared, "").expect("a room name in the temp root");
         env.set("LETIBOT_ROOM_SOCKET", &shared);
         let joined = argv_of(&view, &project).join(" ");
