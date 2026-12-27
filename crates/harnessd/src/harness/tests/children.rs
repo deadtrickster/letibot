@@ -4934,7 +4934,7 @@ fn a_self_hosted_door(tag: &str) -> (PathBuf, PathBuf) {
         &file,
         "[provider.fleet]\nprotocol = \"chat-completions\"\n\
          url = \"http://127.0.0.1:9/v1/chat/completions\"\n\
-         model = \"fleet-180b\"\nwindow = 32768\nhosting = \"self\"\n",
+         model = \"fleet-180b\"\nwindow = 131072\nhosting = \"self\"\n",
     )
     .expect("the fixture's providers");
     (dir, file)
@@ -4974,7 +4974,7 @@ fn a_child_given_a_self_hosted_door_by_name_keeps_its_hosting() {
     assert_eq!(m.label, "fleet/fleet-180b");
     assert_eq!(
         m.window,
-        Some(32_768),
+        Some(131_072),
         "the entry's own window, which is the one the child plans a fold against"
     );
     assert!(
@@ -5019,7 +5019,7 @@ fn a_child_inherits_the_self_hosted_door_its_parent_is_on() {
     assert_eq!(pc.model.as_deref(), Some("fleet-180b"));
     assert_eq!(
         m.window,
-        Some(32_768),
+        Some(131_072),
         "the entry's window, read off the file the session names"
     );
     let child = a_childs_config(&parent, &file, m);
@@ -5180,6 +5180,12 @@ fn a_child_on_a_self_hosted_subagent_choice_keeps_its_door_across_a_reopen() {
         store.session(child_id).unwrap().unwrap().model_id,
         "fleet/fleet-180b"
     );
+    // Too small to be chosen now, which a session coming back to it is not asked.
+    let small = std::fs::read_to_string(&file)
+        .unwrap()
+        .replace("window = 131072", "window = 32768");
+    assert!(small.contains("window = 32768"));
+    std::fs::write(&file, small).unwrap();
     // The daemon's worker reopens it: the Config is the DAEMON's (`provider: None`, its own model).
     let mut reopened = parent_cfg;
     reopened.session_id = child_id.into();

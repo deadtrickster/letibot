@@ -4,14 +4,18 @@ What a session sends before its first message: the system sections, every built-
 the late tier. The head is one fixed text per letibot version (`head_stable.rs` pins it), so every
 session pays for all of it, and no fold makes it smaller.
 
-Rendered with Qwen3.8's vocabulary the head is 29545 tokens, 31668 with the late tier.
+Rendered with Qwen3.8's vocabulary the head is 28330 tokens, 30453 with the late tier.
 
     letibot prompt-head --vocab MODEL.gguf [--dir PROJECT] [--subagent]
 
-prints the first and last columns; the vocabulary needs a build with `local`, and without `--vocab` the counts
-are four bytes a token. `--json` prints each part's text, which is how the DeepSeek column was
+prints the Qwen and byte columns. The vocabulary needs a build with `local`; without `--vocab`
+the counts are four bytes a token. `--json` prints each part's text, which is how the DeepSeek column was
 counted with that model's `tokenizer.json`. The late tier is the project's: this one is letibot's
 own checkout, with no notes. `AGENTS.md` is there as an index because its text is over the budget.
+
+A child's first turn, and a switch to another model, is refused when the window is smaller than the
+head, its late tier and `[sessions] min_work_tokens` together
+([leticode.toml](config/leticode.toml.md)). A session going back to its own door is not.
 
 | part | Qwen3.8 | DeepSeek V4.1 | bytes |
 |---|---:|---:|---:|
@@ -24,23 +28,22 @@ own checkout, with no notes. `AGENTS.md` is there as an index because its text i
 | language | 18 | 18 | 93 |
 | identity | 15 | 15 | 86 |
 | tone | 11 | 12 | 55 |
-| **tools** (66) | **28631** | **29209** | **110119** |
-| todo_write | 2253 | 2289 | 8158 |
-| task | 1313 | 1354 | 5134 |
-| task_start | 1297 | 1329 | 5037 |
-| monitor | 1289 | 1314 | 4701 |
+| **tools** (66) | **27416** | **27944** | **105510** |
+| todo_write | 1982 | 2012 | 7122 |
+| task | 1203 | 1237 | 4720 |
 | room | 1109 | 1134 | 3539 |
-| bash | 1065 | 1093 | 4202 |
-| flowy | 732 | 751 | 2603 |
+| monitor | 1108 | 1128 | 4083 |
+| bash | 991 | 1012 | 3911 |
+| task_start | 965 | 980 | 3638 |
 | screen | 720 | 726 | 2388 |
 | scenario | 690 | 726 | 2486 |
+| flowy | 609 | 621 | 2229 |
 | config | 567 | 593 | 2195 |
-| fanout | 561 | 579 | 2219 |
 | plugin | 560 | 582 | 2147 |
-| queue | 558 | 578 | 2215 |
 | review_verdict | 545 | 554 | 2226 |
 | room_watch | 519 | 529 | 1848 |
 | decisions | 516 | 522 | 2023 |
+| queue | 512 | 532 | 2045 |
 | host_changelog | 511 | 518 | 1879 |
 | notes | 507 | 517 | 2003 |
 | ask_user_question | 505 | 506 | 2002 |
@@ -48,6 +51,7 @@ own checkout, with no notes. `AGENTS.md` is there as an index because its text i
 | transcript | 504 | 510 | 2035 |
 | read | 491 | 494 | 1866 |
 | edit | 488 | 497 | 2015 |
+| fanout | 483 | 500 | 1912 |
 | job_list | 479 | 486 | 2109 |
 | digest | 473 | 477 | 1934 |
 | task_model | 461 | 463 | 1799 |

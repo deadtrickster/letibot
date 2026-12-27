@@ -456,14 +456,10 @@ pub const LETICODE: File = File {
             path: "sessions",
             note: "",
             needs: "",
-            keys: &[k(
-                "auto_reseat",
-                "bool",
-                "true",
-                PW,
-                "daemon-run sessions move to the current prompt, notes and skill pins included, before a turn; false asks",
-                "false",
-            )],
+            keys: &[
+                k("auto_reseat", "bool", "true", PW, "daemon-run sessions move to the current prompt, notes and skill pins included, before a turn; false asks", "false"),
+                k("min_work_tokens", "tokens", "16384", PW, "room a door's window must have beside the prompt head for a child to start on it or a session to switch to it; 0 asks only that the head fits", "8192"),
+            ],
         },
         Table {
             path: "seat",

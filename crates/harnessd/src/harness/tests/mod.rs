@@ -230,6 +230,7 @@ mod follow_providers;
 mod fork_carry;
 // A giant tool result (16 MB measured) neither walls the session nor makes a fold refuse.
 mod giant_tool_result;
+mod head_budget;
 mod head_stable;
 mod import_rows;
 mod intent;

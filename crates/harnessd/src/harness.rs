@@ -3544,6 +3544,7 @@ mod error;
 mod door_limits;
 pub use door_limits::forget_daemon_wide_limits;
 pub(crate) mod guidance;
+mod head_budget;
 mod head_slash;
 mod hub_io;
 // The harness's half of `pending_intent`: which rows deliver an intent, and the mark each carries.

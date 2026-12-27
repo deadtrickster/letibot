@@ -3524,7 +3524,12 @@ pub struct UiKeys {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SessionKeys {
     pub auto_reseat: Option<bool>,
+    /// See [`LeticodeConfig::min_work_tokens`].
+    pub min_work_tokens: Option<u64>,
 }
+
+/// The room a door's window must have beside the prompt head when no file says.
+pub const DEFAULT_MIN_WORK_TOKENS: u64 = 16_384;
 
 /// `[rolling_compaction]` in the user's `leticode.toml`: the doors whose sessions summarise chunks
 /// in their pauses and fold from those records at the wall. Off unless a key says on. A table of
@@ -3784,7 +3789,8 @@ fn session_keys(
     text: &str,
     user: bool,
 ) -> Result<SessionKeys, String> {
-    let keys = "the key is `auto_reseat` (true or false)";
+    let keys = "the keys are `auto_reseat` (true or false) and `min_work_tokens` (the tokens a \
+                door's window must have left beside the prompt head)";
     let table = table_at(value, path, text, "sessions", keys)?;
     let mut out = SessionKeys::default();
     for (key, v) in table {
@@ -3797,6 +3803,18 @@ fn session_keys(
                         kind_of(v)
                     )
                 })?);
+            }
+            "min_work_tokens" => {
+                out.min_work_tokens = Some(
+                    v.as_integer()
+                        .and_then(|n| u64::try_from(n).ok())
+                        .ok_or_else(|| {
+                            format!(
+                                "{from}: [sessions] min_work_tokens is a whole number of tokens, \
+                                 0 or more, not {v}"
+                            )
+                        })?,
+                );
             }
             other => return Err(format!("{from}: [sessions] `{other}` is not a key; {keys}")),
         }
@@ -5045,6 +5063,10 @@ impl LeticodeConfig {
             },
             sessions: SessionKeys {
                 auto_reseat: other.sessions.auto_reseat.or(self.sessions.auto_reseat),
+                min_work_tokens: other
+                    .sessions
+                    .min_work_tokens
+                    .or(self.sessions.min_work_tokens),
             },
             // The project's word wins: a repository whose seats are the ones being placed is
             // the one that knows whether a VM suits it.
@@ -5109,6 +5131,14 @@ impl LeticodeConfig {
     /// on by default.
     pub fn auto_reseat(&self) -> bool {
         self.sessions.auto_reseat.unwrap_or(true)
+    }
+
+    /// `[sessions] min_work_tokens`: the room a door's window must have beside the prompt head for
+    /// a child to start on it or a session to move to it. 0 asks only that the head fits.
+    pub fn min_work_tokens(&self) -> u64 {
+        self.sessions
+            .min_work_tokens
+            .unwrap_or(DEFAULT_MIN_WORK_TOKENS)
     }
 
     /// Whether this daemon keeps the catalogue's cache fresh by itself: `[catalogue] refresh`, on

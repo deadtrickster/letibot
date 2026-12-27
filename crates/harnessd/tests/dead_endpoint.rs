@@ -218,7 +218,7 @@ fn a_dead_endpoint_moves_to_the_fallback_and_says_so() {
              model = \"m\"\nwindow = 32768\nhosting = \"self\"\n\
              url = \"http://127.0.0.1:{dead}/v1/chat/completions\"\n\n\
              [provider.spare]\nprotocol = \"chat-completions\"\nkey = \"sk-test\"\n\
-             model = \"m2\"\nwindow = 32768\n\
+             model = \"m2\"\nwindow = 131072\n\
              url = \"http://127.0.0.1:{live}/v1/chat/completions\"\n"
         ),
     )

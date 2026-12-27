@@ -2245,6 +2245,24 @@ fn the_ui_table_reads_rooms_sidebar() {
     assert!(err.contains("not a key"), "{err}");
 }
 
+/// `[sessions] min_work_tokens`: the default, the project's over the user's, 0 kept as 0, and a
+/// value that is no token count refused by name.
+#[test]
+fn the_working_budget_is_a_token_count_the_project_can_set() {
+    let dir = project_dir("min_work_tokens");
+    let load = |name: &str, text: &str| LeticodeConfig::load(&write_file(&sub(&dir, name), text));
+    assert_eq!(load("mw-none", "").unwrap().min_work_tokens(), 16_384);
+    let user = load("mw-user", "[sessions]\nmin_work_tokens = 9000\n").unwrap();
+    let project = load("mw-project", "[sessions]\nmin_work_tokens = 0\n").unwrap();
+    assert_eq!(user.overridden_by(&project).min_work_tokens(), 0);
+    let quiet = load("mw-quiet", "[sessions]\nauto_reseat = false\n").unwrap();
+    assert_eq!(user.overridden_by(&quiet).min_work_tokens(), 9000);
+    for bad in ["-1", "\"8k\"", "true"] {
+        let err = load("mw-bad", &format!("[sessions]\nmin_work_tokens = {bad}\n")).unwrap_err();
+        assert!(err.contains("min_work_tokens"), "{err}");
+    }
+}
+
 /// `[subagents]`: the defaults, a project's `max_running` over the user's, the daemon cap
 /// refused in a project file, and a zero cap refused because it cannot be switched off.
 #[test]

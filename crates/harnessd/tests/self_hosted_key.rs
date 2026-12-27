@@ -255,7 +255,7 @@ fn providers_file(scratch: &std::path::Path, door: &str, url: &str) {
             "# Written by crates/harnessd/tests/self_hosted_key.rs. Nothing here is the \
              operator's file.\n\
              [provider.{door}]\nprotocol = \"chat-completions\"\nkey = \"sk-not-used\"\n\
-             model = \"m\"\nwindow = 32768\nhosting = \"self\"\nurl = \"{url}\"\n"
+             model = \"m\"\nwindow = 131072\nhosting = \"self\"\nurl = \"{url}\"\n"
         ),
     )
     .expect("providers.toml");

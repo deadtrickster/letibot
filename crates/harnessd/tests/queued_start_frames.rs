@@ -277,7 +277,7 @@ fn a_start_queued_before_the_session_is_open_lands_in_order() {
     let one = |name: &str, port: u16| {
         format!(
             "[provider.{name}]\nprotocol = \"chat-completions\"\nmodel = \"{name}-preset\"\n\
-             url = \"http://127.0.0.1:{port}/v1/chat/completions\"\nkey = \"sk-test\"\nwindow = 32768\n"
+             url = \"http://127.0.0.1:{port}/v1/chat/completions\"\nkey = \"sk-test\"\nwindow = 131072\n"
         )
     };
     std::fs::write(

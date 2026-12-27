@@ -111,16 +111,23 @@ fn a_fallback_name_whose_fold_already_failed_is_skipped_with_its_numbers() {
 /// A switch no door can fold for is refused with the two numbers, and nothing changes.
 #[test]
 fn a_switch_to_a_smaller_window_no_door_can_fold_for_is_refused_with_its_numbers() {
-    let (mut h, _bx) = opened_on_wide("s-r705-switch", "r705-switch");
+    let (mut h, bx) = opened_on_wide("s-r705-switch", "r705-switch");
+    // Room for the head and nothing else, so the refusal is the fold's and not the head's.
+    let window = h.head_tokens() + 1;
+    let narrow = DOORS.replace("window = 2048", &format!("window = {window}"));
+    std::fs::write(bx.providers(), narrow).unwrap();
+    let file = bx.workspace().join("leticode.toml");
+    std::fs::write(&file, "[sessions]\nmin_work_tokens = 0\n").unwrap();
+    h.cfg.leticode = crate::leticode_config::LeticodeConfig::load(&file).unwrap();
     match h.set_provider(Some(on("narrow", "narrow-model"))) {
         Ok(line) => panic!(
-            "this conversation outgrows the narrow door's 2048-token window and no door answers \
-             a fold; the switch was taken anyway: {line}"
+            "this conversation outgrows the narrow door's {window}-token window and no door \
+             answers a fold; the switch was taken anyway: {line}"
         ),
         Err(e) => {
             let said = e.to_string();
             assert!(
-                said.contains("window is 2048") && said.contains("holds about"),
+                said.contains(&format!("window is {window}")) && said.contains("holds about"),
                 "the refusal names both numbers: {said}"
             );
         }

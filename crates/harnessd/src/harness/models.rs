@@ -297,6 +297,15 @@ impl Harness {
         &mut self,
         m: &letibot_provider::keys::LocalModel,
     ) -> Result<String, HarnessError> {
+        self.seat_local_model(m, false)
+    }
+
+    /// `returning` is a session restored to the model it was on, whose window is not judged again.
+    fn seat_local_model(
+        &mut self,
+        m: &letibot_provider::keys::LocalModel,
+        returning: bool,
+    ) -> Result<String, HarnessError> {
         let want = parse_local_url(&m.url)
             .map_err(|e| HarnessError::Setup(format!("[model.\"{}\"] {e}", m.name)))?;
         // One `/props` probe decides the whole switch, before anything moves, so a refusal leaves
@@ -308,6 +317,14 @@ impl Harness {
         let family = self.cfg.vocab_gguf.is_some().then_some(self.cfg.dialect);
         let switch = local_switch_decision(&want, m, self.cfg.vocab_gguf.as_deref(), family)
             .map_err(HarnessError::Setup)?;
+
+        if !returning {
+            let window = m
+                .profile
+                .window
+                .or_else(|| letibot_turn::serving::served_ctx(&want));
+            self.refuse_a_move_with_no_room(&m.name, window)?;
+        }
 
         // Off any metered provider first, and by its own door, so the ledger scale and the restored window are handled
         // where that is understood. Its report is discarded, since it describes a move to the daemon's own server, a
@@ -757,6 +774,16 @@ impl Harness {
     /// transcript, ledger and tools are untouched. In flight the request is PENDING, since a mid-round switch re-issues
     /// the round carrying the rest of the old turn. A provider built for the model already on is a rebuild, not a switch.
     pub fn set_provider(
+        &mut self,
+        choice: Option<crate::config::ProviderConfig>,
+    ) -> Result<String, HarnessError> {
+        self.refuse_a_small_door(&choice)?;
+        self.return_to_door(choice)
+    }
+
+    /// [`Self::set_provider`] for a door the session was already on - a restart, or the way home
+    /// after a fallback. Nobody is choosing it, so its window is not judged again.
+    pub(crate) fn return_to_door(
         &mut self,
         choice: Option<crate::config::ProviderConfig>,
     ) -> Result<String, HarnessError> {
@@ -1265,7 +1292,9 @@ impl Harness {
         let back = TurnModelBack {
             provider: self.cfg.provider.clone(),
         };
-        self.set_provider_now(target).map_err(|e| e.to_string())?;
+        self.refuse_a_small_door(&target)
+            .and_then(|()| self.set_provider_now(target))
+            .map_err(|e| e.to_string())?;
         Ok(Some(back))
     }
 
@@ -1875,6 +1904,35 @@ impl Harness {
         Ok(())
     }
 
+    /// The refusal of a chosen door whose window has no room beside the head. The model already on
+    /// is no move, and a byte session's `local` has its own refusal.
+    pub(crate) fn refuse_a_small_door(
+        &self,
+        choice: &Option<crate::config::ProviderConfig>,
+    ) -> Result<(), HarnessError> {
+        let target = model_name_of(choice);
+        if target == self.model_name() {
+            return Ok(());
+        }
+        let window = match choice {
+            Some(pc) => self.window_of(pc),
+            None if self.engine.vocab().is_bytes() => None,
+            // Remembered on the way out to the first provider.
+            None => self.local_window.flatten(),
+        };
+        self.refuse_a_move_with_no_room(&target, window)
+    }
+
+    /// The window of the door `pc`: the catalogue's, else the door's `window =`.
+    fn window_of(&self, pc: &crate::config::ProviderConfig) -> Option<u64> {
+        letibot_provider::registry::lookup(&pc.name, self.cfg.providers_file.as_deref())
+            .ok()?
+            .window(
+                pc.model.as_deref(),
+                &letibot_provider::catalogue::Catalogue::load(),
+            )
+    }
+
     /// Why the door `pc` cannot hold this conversation as it stands: the resident count and the
     /// target's window (catalogue, else the door's `window =`), which a move folds to fit first. A
     /// door with no named window is left alone, and so is the model already on.
@@ -1885,13 +1943,7 @@ impl Harness {
         if model_name_of(&Some(pc.clone())) == self.model_name() {
             return None;
         }
-        let preset =
-            letibot_provider::registry::lookup(&pc.name, self.cfg.providers_file.as_deref())
-                .ok()?;
-        let window = preset.window(
-            pc.model.as_deref(),
-            &letibot_provider::catalogue::Catalogue::load(),
-        )?;
+        let window = self.window_of(pc)?;
         let resident = self.measure_resident().tokens;
         (resident + crate::config::headroom_of(window) > window).then_some((resident, window))
     }
@@ -2305,7 +2357,7 @@ impl Harness {
         }
         if stored == "local" {
             self.cfg.provider.as_ref()?;
-            return match self.set_provider(None) {
+            return match self.return_to_door(None) {
                 Ok(_) => Some("restored to the local server".into()),
                 Err(e) => Some(format!("could not restore the local server: {e}")),
             };
@@ -2333,7 +2385,7 @@ impl Harness {
             self.cfg.providers_file.as_deref(),
         ) {
             Ok((crate::slash::ModelChoice::Metered(choice), _)) => {
-                match self.set_provider(Some(choice)) {
+                match self.return_to_door(Some(choice)) {
                     Ok(_) => Some(format!("restored to {stored}")),
                     Err(e) => Some(format!("could not restore {stored}: {e}")),
                 }
@@ -2341,7 +2393,7 @@ impl Harness {
             // A fleet model is restored through its own door, which re-checks the vocabulary: the daemon being resumed
             // INTO may have been started on different weights, and skipping that check is the one path into the
             // corruption `set_local_model` exists to refuse.
-            Ok((crate::slash::ModelChoice::Local(m), _)) => match self.set_local_model(&m) {
+            Ok((crate::slash::ModelChoice::Local(m), _)) => match self.seat_local_model(&m, true) {
                 Ok(_) => Some(format!("restored to {stored}")),
                 Err(e) => Some(format!("could not restore {stored}: {e}")),
             },

@@ -409,6 +409,7 @@ Read by the head.
 | key | type | default | level | meaning |
 |---|---|---|---|---|
 | `auto_reseat` | bool | true | both, project wins | daemon-run sessions move to the current prompt, notes and skill pins included, before a turn; false asks |
+| `min_work_tokens` | tokens | 16384 | both, project wins | room a door's window must have beside the prompt head for a child to start on it or a session to switch to it; 0 asks only that the head fits |
 
 ## `[seat]`
 

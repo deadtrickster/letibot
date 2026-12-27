@@ -2320,6 +2320,7 @@ impl Harness {
         mut items: Vec<TranscriptItem>,
         opened: impl FnOnce(&mut Self),
     ) -> Result<Reply, HarnessError> {
+        self.refuse_a_start_with_no_room()?;
         // A prompt arrived: a warm-up on the old prompt would only queue ahead of this turn.
         self.cancel_warm_up();
         // A new turn's rows replace the failed request `/retry` would have re-asked.
@@ -5883,8 +5884,11 @@ impl Harness {
         // fallback is a switch nobody typed, so the sentence that matters is
         // `fallback_notice`'s, said by the caller with the provider's own refusal in it.
         let target = model_name_of(&Some(pc.clone()));
+        let choice = Some(pc);
+        self.refuse_a_small_door(&choice)
+            .map_err(|e| e.to_string())?;
         self.refused_door = Some(here.clone());
-        self.pend_switch(Some(pc), target.clone());
+        self.pend_switch(choice, target.clone());
         if let Some(p) = self.pending_switch.as_mut() {
             p.forced = true;
         }
