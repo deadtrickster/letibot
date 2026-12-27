@@ -88,7 +88,7 @@ words):
 
 | status | code | when |
 |---|---|---|
-| 400 | `invalid_request` | `vm` not a boolean; `package` or `repo` not a string; `repo` not one path segment; `package` with `engine: claude`; the body's other rules (`project` and `folder` together, ...) |
+| 400 | `invalid_request` | `vm` not a boolean; `package` or `repo` not a string; `package` without a letter or digit; `repo` not one path segment; `package` with `engine: claude`; the body's other rules (`project` and `folder` together, ...) |
 | 400 | `unknown_repo` | `repo` names no checkout under the folder on this box; the message lists what the folder holds |
 | 400 | `unknown_project`, `no_folder_on_host`, `unknown_host`, `unknown_folder` | as before |
 | 502 | `start_failed` | the start chain's own refusal: a checkout with no queue target, a mode or model this box cannot answer, a daemon that holds the folder at another placement (`vm` asked, a daemon already up there on the box) |

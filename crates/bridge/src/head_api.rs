@@ -6413,6 +6413,10 @@ fn start_want(body: &[u8]) -> Result<StartWant, (&'static str, String)> {
     let package = optional("package")?
         .map(|p| p.trim().to_string())
         .filter(|p| !p.is_empty());
+    if let Some(p) = package.as_deref() {
+        letibot_tools::lifecycle::package_dir(p)
+            .map_err(|why| ("invalid_request", format!("`package`: {why}")))?;
+    }
     let repo = optional("repo")?
         .map(|r| r.trim().to_string())
         .filter(|r| !r.is_empty());
@@ -6592,6 +6596,10 @@ mod start_tests {
             (
                 json!({"folder":"/w","host":"local","package":7}),
                 "`package` must be a string",
+            ),
+            (
+                json!({"folder":"/w","host":"local","package":"--"}),
+                "is not a name a directory can be made of",
             ),
             (
                 json!({"folder":"/w","host":"local","repo":["a"]}),
