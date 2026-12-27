@@ -123,13 +123,9 @@ impl Tool for Fanout {
             TOOL,
             "Run one command on MANY hosts at once (map), returning one row per host: exit status, \
              duration, output tail — or why it never ran (no such host, missing key, host down). \
-             `hosts` is a list of names from `hosts.toml`, or an object of name → command; \
-             `command` is the default for list hosts. `local` is this box. Work runs concurrently; \
-             an unanswered host is a row saying so, never a missing line. Every branch is a \
-             supervised job in the process table. `deadline_s` kills an overrunning branch, its \
-             row saying stopped: default 600 s blocking, none with `background: true`. \
-             `background: true` returns one handle at once; its settlement is the same table, \
-             delivered on its own.",
+             Work runs concurrently; an unanswered host is a row saying so, never a missing line. \
+             Every branch is a supervised job in the process table; one past `deadline_s` is \
+             killed and its row says stopped.",
             serde_json::json!({
                 "type": "object",
                 "properties": {

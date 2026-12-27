@@ -156,11 +156,9 @@ impl Tool for QueueTool {
         ToolSchema::new(
             TOOL,
             "The merge queue of this project, scoped to it. `explain` describes entries, rows, \
-             leases and verdicts. `enqueue` puts a pushed `branch` up for review onto `target` \
-             (default the project's), with `why` naming the work. `status` prints this \
-             session's repository (target, entries and why, leases, next step); `all: true` \
-             one line per repository; `repository: \"<path, tail or dir name>\"` one repository \
-             in full; the first line names the scope. Other verbs: `regate` re-gates the \
+             leases and verdicts. `enqueue` puts a pushed `branch` up for review. `status` prints this \
+             session's repository (target, entries and why, leases, next step); the first \
+             line names the scope. Other verbs: `regate` re-gates the \
              target's tip after a red or timed-out cause is gone; `restart` requeues your \
              parked review or landing; `withdraw` removes a stale row (history kept, branch \
              stays); `stop` stops this repo's gate (needs `why`; verdict `stopped`; its work \
