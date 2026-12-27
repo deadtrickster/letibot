@@ -13782,10 +13782,8 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
-/// The package's worktree is cut INSIDE the start, and the daemon serving it is the world's own -
-/// reached by the worktree's hash, a path that exists only once the folder does. Watch the gc
-/// root for a `wt/<package>` and link its socket to the world's, so the route finds the session
-/// live where production would: at its folder's own daemon.
+/// The start cuts the worktree itself, and its daemon is found by the folder's hash. Watch the gc
+/// root and link each new package's socket to the world's daemon.
 fn link_package_sockets(
     gc: &Path,
     rundir: &Path,
@@ -13822,12 +13820,8 @@ fn link_package_sockets(
     })
 }
 
-/// A chat starts a PACKAGE in a project whose folder is a PARENT of checkouts:
-/// `{\"project\",\"package\",\"repo\"?,\"vm\"?}`. The row's `repo` names the checkout a package is cut
-/// from when the body names none, and the start is `leticode_start`'s own chain: the owner row
-/// before the session, the worktree on `pk/<sid8>/<name>` cut from the checkout's queue target, the
-/// row's `package`, `branch` and `repo`, and the package's own row on its board - which is where
-/// the project board reads it (`docs/design/package-from-chat.md`).
+/// A chat starts a package in a project whose folder is a parent of checkouts: owner row, worktree
+/// and branch, the session row's keys, and the board row (`docs/design/package-from-chat.md`).
 #[test]
 fn a_package_is_started_from_the_chat_on_its_own_branch_and_on_the_board() {
     let _env = lock_env();
@@ -13865,7 +13859,7 @@ fn a_package_is_started_from_the_chat_on_its_own_branch_and_on_the_board() {
         (
             json!({"project": "knative", "package": "fix", "repo": "nope", "vm": false}),
             "unknown_repo",
-            "`eventing-rabbitmq'",
+            "`eventing-rabbitmq`",
         ),
         (
             json!({"project": "knative", "package": "fix", "vm": "yes"}),

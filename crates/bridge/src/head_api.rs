@@ -6199,7 +6199,7 @@ fn sessions_start_route(stream: &mut TcpStream, server: &Server, label: &str, bo
 fn unknown_repo(folder: &str, source: &Path) -> String {
     let names: Vec<String> = projects::checkouts_under(folder)
         .into_iter()
-        .map(|c| format!("`{}'", c.name))
+        .map(|c| format!("`{}`", c.name))
         .collect();
     format!(
         "`{}` is no checkout under `{}`, so there is nothing to start in: {}",
@@ -6212,17 +6212,15 @@ fn unknown_repo(folder: &str, source: &Path) -> String {
     )
 }
 
-/// What a start asks of the placement, from the body: `(host, vm)` as [`crate::tools::start_from_chat`]
-/// takes them. `local` is this box, which is a start's `vm: false` and no host - unless `vm` says
-/// otherwise, and a package there that said nothing about `vm` runs in a VM: a package has no head
-/// to answer a card, and its work belongs in the guest. Another box keeps its own `[seat] default`
-/// unless `vm` is named: `host` alone is that machine, and `host` with `vm: true` a guest on it.
-fn placement_ask<'a>(
+/// What a start asks of the placement: `(host, vm)` as [`crate::tools::start_from_chat`] takes them.
+/// On this box a package defaults to a VM, since no head answers its cards, and a chat to the box.
+/// Another box keeps its own `[seat] default` unless `vm` is named.
+fn placement_ask(
     own_box: bool,
-    host: &'a str,
+    host: &str,
     vm: Option<bool>,
     package: bool,
-) -> (Option<&'a str>, Option<bool>) {
+) -> (Option<&str>, Option<bool>) {
     match own_box {
         true => (None, Some(vm.unwrap_or(package))),
         false => (Some(host), vm),
@@ -6728,7 +6726,7 @@ mod start_tests {
             "{said}"
         );
         assert!(
-            said.contains("it holds `eventing-rabbitmq', `firecode'"),
+            said.contains("it holds `eventing-rabbitmq`, `firecode`"),
             "{said}"
         );
         let bare = unknown_repo(

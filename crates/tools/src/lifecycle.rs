@@ -467,10 +467,8 @@ pub const GATE_HARD_TTL_MS: i64 = 6 * 60 * 60 * 1000;
 /// The owner row an open writes: a new one, or the row this id already has with the operator's
 /// hold, the landing and the creation kept and its state `live` again - which is what a resume of
 /// a closed owner is (`docs/lifecycle.md` d.3). The TTLs come from the kind, so a session that
-/// becomes a package cannot keep a session's never. The other way round is refused: an open never
-/// DOWNGRADES the kind, because a package's cut writes its row first (d.2) and the daemon that
-/// opens the session may know no seat to say so - head-api's start hands none - so the row it finds
-/// is what this is, and a package must not turn into a session nothing closes for being quiet.
+/// becomes a package cannot keep a session's never. A row that is already more than a
+/// session keeps its kind: the daemon's own open may not know it is a package.
 pub fn owner_for_open(
     store: &Store,
     id: &str,

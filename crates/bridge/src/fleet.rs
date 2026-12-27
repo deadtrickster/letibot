@@ -289,11 +289,8 @@ fn host_of(record: &Option<String>) -> String {
         .unwrap_or_else(|| "local".to_string())
 }
 
-/// The package a session is, from its owner row: a row of kind `package` whose id is the session's,
-/// over a workspace shaped like one. The name is the worktree's own directory and the branch is
-/// spelled from the id and the name, the spelling it was cut by; the checkout is read from the
-/// worktree's own `.git` file, since the daemon's open rewrites the row's `repo` with the workspace.
-/// No row, no package: the proof is the store's and never the tree's (`lifecycle::worktree`).
+/// The package a session is. The proof is the store's owner row, never the tree. The checkout is
+/// read from the worktree's `.git` file: the daemon's open rewrites the row's `repo`.
 fn package_of(
     store: &letibot_tokencore::store::Store,
     s: &letibot_tokencore::store::StoredSession,

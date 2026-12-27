@@ -2547,12 +2547,9 @@ pub(crate) fn record_starter_in(
     }
 }
 
-/// A session started for a chat through head-api's `POST /v1/sessions`: `leticode_start`'s own
-/// chain with [`For::Chat`] - the session the operator's own (so a daemon this start opens is given
-/// no parent seat), the first prompt optional, and a `package` cutting a worktree and a branch the
-/// way `leticode_start` does, row first, with `store` the one the owner row is written to. Answers
-/// `leticode_start`'s own answer: the session's id under `session`, the cut under `base_sha` and
-/// `base_from`, and the placement's warnings.
+/// A session started for a chat through head-api's `POST /v1/sessions`: `leticode_start`'s chain and
+/// answer with [`For::Chat`]. The session is the operator's own, so no parent seat; `store` is where
+/// a `package`'s owner row goes.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn start_from_chat(
     worktree: &str,

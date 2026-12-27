@@ -73,8 +73,8 @@ and `prompt`:
 | `package` | a name: the session is a PACKAGE - a worktree `<gc root>/<box>/<sid>/wt/<package>` on branch `pk/<sid8>/<package>`, cut from the checkout's queue target (`origin/<target>` after a fetch, else the local `<target>`; `[queue] target`, else `main`/`master`) - the same cut `leticode_start` makes, owner row first | absent: a chat in the folder as it is |
 | `vm` | `true`: the session's tools run in a firecode VM; `false`: on the box | absent: `true` for a package, `false` for a chat (on this box); on another `host`, that box's `[seat] default` |
 
-- `package` is letters, digits, `-`, `_` and `.`; other characters become `-`, and a blank is
-  refused. The name is the worktree's directory and the branch's last segment.
+- `package` is letters, digits, `-`, `_` and `.`; other characters become `-`. A blank
+  one is no `package`: a plain chat. The name is the worktree's directory and the branch's last segment.
 - A package on this box with no `vm` runs in a VM: a package has no head to answer a card, and its
   work belongs in the guest. A VM this box cannot start falls back to this box, and the answer
   says so in `warnings` (`code: "seat_host"`).

@@ -640,10 +640,8 @@ fn logs_journals_and_captures_are_held_in_the_plan() {
     assert_eq!(plan.to_json()["bounded"][2]["kind"], "captures");
 }
 
-/// An open never DOWNGRADES a kind. A package's cut writes its row first (d.2), and the daemon
-/// that opens the session may know no seat to say it is a package - head-api's start hands none -
-/// so the row it finds is what this is: a package, with a package's TTLs, and not a session
-/// nothing closes. The other way round is the documented one: a session that becomes a package.
+/// A package's cut writes its row first, and the daemon's own open may know no seat to say it is a
+/// package: the row's kind and clocks are kept. A session may still become a package.
 #[test]
 fn an_open_keeps_the_kind_the_row_already_has() {
     let store = Store::open_in_memory().expect("an in-memory store");
