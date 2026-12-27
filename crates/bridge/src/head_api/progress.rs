@@ -80,6 +80,8 @@ struct DoorWait {
     since_ms: u64,
     /// How many requests the door says it is holding for a slot; `None` when it said none.
     queue: Option<u64>,
+    /// The door reports this request's own place, so a guessed frame says nothing.
+    placed: bool,
     frame: Option<PromptProgress>,
 }
 
@@ -257,11 +259,16 @@ impl Fold {
                 self.door = Some(DoorWait {
                     since_ms: ts,
                     queue: None,
+                    placed: false,
                     frame: None,
                 });
             }
-            SessionEvent::DoorQueue { queued, .. } => {
+            SessionEvent::DoorQueue { queued, place, .. } => {
                 if let Some(d) = self.door.as_mut() {
+                    d.placed = place.is_some();
+                    if d.placed || (*queued > 0 && d.frame.is_some_and(|f| f.estimated)) {
+                        d.frame = None;
+                    }
                     d.queue = (*queued > 0).then_some(*queued);
                 }
             }
@@ -273,8 +280,12 @@ impl Fold {
                 let d = self.door.get_or_insert(DoorWait {
                     since_ms: ts,
                     queue: None,
+                    placed: false,
                     frame: None,
                 });
+                if progress.estimated && d.placed {
+                    return;
+                }
                 d.frame = Some(*progress);
             }
             SessionEvent::TokensGenerated { .. } => {
@@ -451,6 +462,7 @@ impl Fold {
         fold.door = Some(DoorWait {
             since_ms: began,
             queue: None,
+            placed: false,
             frame: t.progress,
         });
         fold

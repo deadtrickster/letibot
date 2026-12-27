@@ -821,6 +821,9 @@ struct Inner {
     /// Without it a head arriving mid-series draws nothing and reads a failing endpoint as fine.
     /// `None` once the series has its ending.
     retry_now: Option<SessionEvent>,
+    /// The place a door last reported for the round's request, republished to a head that attaches
+    /// or resyncs: the door says it only when it changes. `None` once the wait is over.
+    place_now: Option<SessionEvent>,
     closed: bool,
     /// Why this hub closed, when the daemon that closed it has something to say beyond "shutting
     /// down": a session it was started for and could not open is the case, and the reason is the
@@ -1069,6 +1072,7 @@ impl Hub {
                 activity_now: None,
                 filling_now: None,
                 retry_now: None,
+                place_now: None,
                 closed: false,
                 closing_reason: None,
                 bell: None,
@@ -2053,6 +2057,10 @@ impl Hub {
             if let Some(retrying) = g.retry_now.clone() {
                 g.append_and_fan(retrying);
             }
+            // And the request's place in the door's queue, over any bar the snapshot carries.
+            if let Some(place) = g.place_now.clone() {
+                g.append_and_fan(place);
+            }
 
             Attached {
                 head_id,
@@ -2098,6 +2106,10 @@ impl Hub {
                 // And the running retry series, for the attach arm's fourth.
                 if let Some(retrying) = g.retry_now.clone() {
                     g.append_and_fan(retrying);
+                }
+                // And the request's place in the door's queue, for the attach arm's fifth.
+                if let Some(place) = g.place_now.clone() {
+                    g.append_and_fan(place);
                 }
                 return Delivery::Resync {
                     reason,
@@ -3485,6 +3497,19 @@ impl Inner {
         // settled or gone is not in flight, so a head attaching now is not sent one it cannot end.
         if let SessionEvent::ModelRetry { ended, gone, .. } = &event {
             self.retry_now = (ended.is_none() && !*gone).then(|| event.clone());
+        }
+        // And the request's place, until the seat, a new send, the answer or the turn's end.
+        match &event {
+            SessionEvent::DoorQueue { place, .. } => {
+                self.place_now = place.is_some().then(|| event.clone());
+            }
+            SessionEvent::TurnStarted { .. }
+            | SessionEvent::FirstByte { .. }
+            | SessionEvent::Delta { .. }
+            | SessionEvent::TokensGenerated { .. }
+            | SessionEvent::TurnFinished { .. }
+            | SessionEvent::TurnFailed { .. } => self.place_now = None,
+            _ => {}
         }
         self.tap.observe(self.log.session_id(), &event);
         let env = match at {

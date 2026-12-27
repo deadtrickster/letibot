@@ -221,6 +221,10 @@ impl App {
                 Disposition::Rendered
             }
             SessionEvent::PromptProgress { progress, .. } => {
+                // The door says where this request stands; the daemon's guess is older news.
+                if progress.estimated && matches!(self.door_queue, Some((_, _, Some(_)))) {
+                    return Disposition::Filtered;
+                }
                 if let Some(t) = self.turn.as_mut() {
                     // The window is fed the envelope's clock as well as the frame: the frame says
                     // how far the prompt got, the envelope when it arrived, and the wait before the
@@ -310,6 +314,14 @@ impl App {
                 host,
                 place,
             } => {
+                // A request in line has no prefill: a bar drawn before the door spoke was a guess,
+                // or, under a place of our own, another request's counters.
+                if let Some(t) = self.turn.as_mut()
+                    && (place.is_some() || (queued > 0 && t.prefill_estimated))
+                {
+                    t.progress = None;
+                    t.prefill_estimated = false;
+                }
                 self.door_queue = (queued > 0 || place.is_some()).then_some((queued, host, place));
                 Disposition::Rendered
             }
