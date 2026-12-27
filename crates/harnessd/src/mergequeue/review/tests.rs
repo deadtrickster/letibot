@@ -263,6 +263,7 @@ fn judge(
         slots: &Vec::new,
         claude: None,
         layers: None,
+        door: None,
     };
     for _ in 0..passes {
         serve(&pool).expect("a pass");
@@ -305,6 +306,7 @@ fn a_pass(
         slots: &Vec::new,
         claude: None,
         layers: None,
+        door: None,
     };
     serve(&pool).expect("a pass")
 }
@@ -1188,6 +1190,7 @@ fn judged_under(
         layers: layers
             .as_ref()
             .map(|l| l as &dyn crate::mergequeue::review::ReviewLayers),
+        door: None,
     };
     serve(&pool).expect("a pass");
     store.review_row(ID).unwrap().expect("the row").state
@@ -1408,6 +1411,7 @@ fn a_reject_against_a_tip_the_target_has_moved_past_opens_no_fix_branch() {
         slots: &Vec::new,
         claude: None,
         layers: None,
+        door: None,
     };
     serve(&pool).expect("a pass");
 
@@ -1557,6 +1561,7 @@ fn a_reviewer_on_this_machine_works_in_a_checkout_of_the_head_it_judges() {
         slots: &Vec::new,
         claude: None,
         layers: None,
+        door: None,
     };
     assert_eq!(
         serve(&pool).expect("a pass").started,
@@ -1725,6 +1730,7 @@ fn a_reviewer_whose_row_moved_under_its_start_is_killed() {
         slots: &Vec::new,
         claude: None,
         layers: None,
+        door: None,
     };
     let served = serve(&pool).expect("a pass");
 
@@ -1846,6 +1852,7 @@ fn a_project_that_asks_for_vms_gets_its_reviewer_placed_in_one() {
         machines: crate::mergequeue::review::hosts::ReviewHosts::new(),
         reviewer_hosts: Some(vec!["local".to_string()]),
         layers: None,
+        door: None,
     };
     assert_eq!(
         serve(&pool).expect("a pass").started,
@@ -1989,6 +1996,7 @@ fn a_clone_no_row_is_on_is_removed_and_a_live_rows_is_kept() {
         slots: &Vec::new,
         claude: None,
         layers: None,
+        door: None,
     };
     // One sweep, with the grace named as zero: the row rule is this test's subject, and the grace is
     // the next one's.
@@ -2128,6 +2136,7 @@ fn a_live_rows_trees_are_never_swept_and_a_dead_rows_go_once_they_are_old() {
         slots: &Vec::new,
         claude: None,
         layers: None,
+        door: None,
     };
     // The REAL grace, and every tree YOUNG. Nothing of the dead row's goes yet - a clone may still be
     // being written - and nothing of the live row's goes ever.
@@ -2276,6 +2285,7 @@ fn the_sweep_does_not_disturb_a_clone_it_meets() {
         slots: &Vec::new,
         claude: None,
         layers: None,
+        door: None,
     };
     let stem = clones.join("review-cloning");
     let clone = {
@@ -2421,6 +2431,7 @@ fn a_clone_that_fails_is_a_wait_and_the_next_pass_tries_again() {
         slots: &Vec::new,
         claude: None,
         layers: None,
+        door: None,
     };
     assert_eq!(serve(&pool).expect("a pass").started, 0, "no reviewer");
 
@@ -2556,6 +2567,7 @@ fn a_verdict_about_a_tree_that_went_away_is_a_wait_and_says_so() {
         slots: &Vec::new,
         claude: None,
         layers: None,
+        door: None,
     };
     assert_eq!(
         serve(&pool).expect("a pass").started,
@@ -2704,6 +2716,7 @@ fn judged_with(
         slots: &Vec::new,
         claude: None,
         layers: None,
+        door: None,
     };
     serve(&pool).expect("a pass");
     store.review_row(ID).unwrap().expect("the row").state
@@ -3216,5 +3229,170 @@ fn a_verdict_that_is_cleared_takes_its_base_with_it() {
     assert_eq!(
         r.reviewed_base, None,
         "and the base it was given went with it"
+    );
+}
+
+// ===== A branch a package owns: the refusal goes to its package =====
+
+/// A door whose one package is `s-pkg` and whose sessions are all closed: the queue reopens it.
+#[derive(Default)]
+struct PackageDoor {
+    told: Mutex<Vec<(String, String)>>,
+    reopened: Mutex<Vec<String>>,
+}
+
+impl crate::mergequeue::serve::QueueDoor for PackageDoor {
+    fn announce(&self, _event: SessionEvent) {}
+    fn ring_reviewers(&self) {}
+    fn ring_project(&self, session_id: &str) -> Result<String, String> {
+        Ok(format!("rang {session_id}"))
+    }
+    fn owning_package(
+        &self,
+        _branch: &str,
+        _session_id: &str,
+        _worktree: Option<&str>,
+    ) -> Option<String> {
+        Some("s-pkg".into())
+    }
+    fn reopen_session(&self, session_id: &str) -> Result<(), String> {
+        self.reopened.lock().unwrap().push(session_id.to_string());
+        Ok(())
+    }
+    fn deliver_session(&self, session_id: &str, text: &str) -> Result<String, String> {
+        self.told
+            .lock()
+            .unwrap()
+            .push((session_id.to_string(), text.to_string()));
+        Ok(format!("`{session_id}` was told"))
+    }
+    fn session_live(&self, _session_id: &str) -> bool {
+        false
+    }
+    fn sees_sessions(&self) -> bool {
+        true
+    }
+}
+
+/// A refusal on a branch a package owns is routed to that package - reopened first when it has
+/// ended - and the generic refusal is NOT sent beside it. A branch with no package keeps today's
+/// refusal, which is the tests above this one.
+#[test]
+fn a_refusal_on_a_package_branch_goes_to_the_package_and_not_twice() {
+    let (_dir, store) = the_queue("package-refusal");
+    assert!(
+        store
+            .move_review(
+                ID,
+                ReviewState::Waiting,
+                ReviewState::Reviewing,
+                &Move::new(ME, "claimed")
+                    .set("owner", ME)
+                    .set("reviewer", "s-gatekeeper-sub-1"),
+                2,
+            )
+            .unwrap()
+    );
+    let desk = ReviewDesk::new();
+    let tree = a_tree("package-refusal-tree");
+    desk.opened(
+        HOST,
+        "s-gatekeeper-sub-1",
+        ID,
+        ReviewRequest {
+            brief: "do the work".into(),
+            branch: BRANCH.into(),
+            base_sha: "base".into(),
+            cut_from: String::new(),
+            head_sha: HEAD.into(),
+            cwd: tree.0.display().to_string(),
+            test_changes: letibot_tools::gatekeeper::TestChanges::default(),
+        },
+    );
+    desk.submit(
+        "s-gatekeeper-sub-1",
+        Submission {
+            decision: Decision::Reject,
+            reasons: reasons(),
+            looked_at: LookedAt {
+                files: vec!["crates/x.rs".into()],
+                commands: vec!["git diff base...head-1".into()],
+            },
+            test_verdicts: Vec::new(),
+        },
+    )
+    .expect("the reviewer's verdict is taken at the desk");
+    let door = PackageDoor::default();
+    let heard = Arc::new(Heard::default());
+    let heard_door = heard.clone();
+    let heard_events = heard.clone();
+    let deliver = move |to: &str, text: &str| -> Result<String, String> {
+        heard_door
+            .sent
+            .lock()
+            .unwrap()
+            .push((to.to_string(), text.to_string()));
+        Ok(format!("`{to}` was told"))
+    };
+    let events = move |e: SessionEvent| {
+        if let SessionEvent::Warning { code, detail, .. } = e {
+            heard_events.raised.lock().unwrap().push((code, detail));
+        }
+    };
+    let settings = |_: &Path| Ok(QueueSettings::default());
+    let live = |_: &str| true;
+    let clones = TempDir::new("package-refusal-clones");
+    let pool = Pool {
+        reviewer_skills: &[],
+        machines: crate::mergequeue::review::hosts::ReviewHosts::new(),
+        reviewer_hosts: Some(vec!["local".to_string()]),
+        store: &store,
+        runner: &Reviewers,
+        desk: &desk,
+        host: HOST,
+        me: ME,
+        placement: ReviewerPlacement::Host,
+        events: &events,
+        warn: &|_: &str, e| events(e),
+        deliver: &deliver,
+        live: &live,
+        settings: &settings,
+        clones: clones.0.join(CLONES_DIR),
+        slots: &Vec::new,
+        claude: None,
+        layers: None,
+        door: Some(&door),
+    };
+    serve(&pool).expect("a pass");
+
+    let told = door.told.lock().unwrap().clone();
+    assert_eq!(told.len(), 1, "one message, to the package: {told:?}");
+    assert_eq!(told[0].0, "s-pkg");
+    let text = &told[0].1;
+    for asked in [
+        "REFUSED",
+        BRANCH,
+        HEAD,
+        reasons()[0].as_str(),
+        reasons()[1].as_str(),
+        "Fix on this branch",
+        "re-enqueue",
+        "round trip 1 of 3",
+    ] {
+        assert!(text.contains(asked), "`{asked}` is missing from: {text}");
+    }
+    assert_eq!(
+        door.reopened.lock().unwrap().as_slice(),
+        ["s-pkg"],
+        "the package was not live, so it was reopened before it was told"
+    );
+    assert!(
+        heard.sent().is_empty(),
+        "the generic refusal is not sent beside the package's: {:?}",
+        heard.sent()
+    );
+    assert_eq!(
+        store.review_row(ID).unwrap().unwrap().state,
+        ReviewState::Rejected
     );
 }

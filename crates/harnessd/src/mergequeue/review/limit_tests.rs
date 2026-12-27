@@ -251,6 +251,7 @@ impl World {
             slots: &|| Vec::new(),
             claude: None,
             layers: None,
+            door: None,
         };
         serve(&pool).unwrap();
     }

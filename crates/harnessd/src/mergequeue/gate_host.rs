@@ -1118,6 +1118,9 @@ impl Remote {
         super::gate::watch_step(&self.local, step, at.0, at.1, &log);
         let _running = super::gate::step_guard(&self.local);
         let end = self.run_step_into(n, step, own_scope, &log, ctl, subject);
+        if matches!(&end, StepEnd::Red(..)) {
+            let _ = super::gate::keep_failed_log(&self.local, at.0, &log);
+        }
         let _ = std::fs::remove_file(&log);
         let refused = match end {
             StepEnd::Red(..) => self.refusals(n),

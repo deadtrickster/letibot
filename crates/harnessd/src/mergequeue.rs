@@ -805,6 +805,39 @@ impl serve::QueueDoor for RegistryDoor {
     fn deliver_session(&self, session_id: &str, text: &str) -> Result<String, String> {
         self.deliver(session_id, text)
     }
+
+    /// The package that owns a branch, read from the store: the session that put the row up, the
+    /// owner directory of its worktree, or the session its `pk/<sid8>/<name>` branch names
+    /// (`mergequeue::package::owner_of_row`).
+    fn owning_package(
+        &self,
+        branch: &str,
+        session_id: &str,
+        worktree: Option<&str>,
+    ) -> Option<String> {
+        let store = Store::open(&self.store_path).ok()?;
+        package::owner_of_row(&store, branch, session_id, worktree)
+    }
+
+    /// A package session that ended but is in the store comes back for the queue's message: the
+    /// same create and ring a rung project session gets, so the message reaches a turn that starts.
+    fn reopen_session(&self, session_id: &str) -> Result<(), String> {
+        if self.registry.get(session_id).is_some() || self.registry.opening(session_id) {
+            return Ok(());
+        }
+        let Some(brief) = self.registry.resumable(session_id) else {
+            return Err(format!(
+                "`{session_id}` is in neither this daemon nor the store, so it cannot be reopened"
+            ));
+        };
+        self.registry
+            .create(session_id, &brief.title, brief.wiring)
+            .map_err(|e| format!("`{session_id}` could not be reopened: {e}"))?;
+        if !self.registry.bell().is_closed() {
+            self.registry.bell().ring_wake(session_id);
+        }
+        Ok(())
+    }
 }
 
 impl RegistryDoor {

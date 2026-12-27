@@ -47,6 +47,10 @@ pub struct Pool<'a> {
     pub warn: &'a dyn Fn(&str, SessionEvent),
     /// Send a refusal's complaints to a session (`TaskRunner::send`).
     pub deliver: &'a dyn Fn(&str, &str) -> Result<String, String>,
+    /// The queue's door, when this pool is served by one that has sessions: a refusal on a branch a
+    /// package owns is routed to that package (reopened when it has ended) and bounded per branch
+    /// (`mergequeue::package`). `None` is today's refusal for every branch.
+    pub door: Option<&'a dyn super::serve::QueueDoor>,
     /// Whether a session is live in this daemon now - [`super::serve::QueueDoor::session_live`]'s
     /// answer, asked when a refusal has nobody in its own tree to go to and a live session of the
     /// same workspace is looked for ([`live_session_in_workspace`]); nothing else here asks it.
@@ -132,7 +136,7 @@ impl Pool<'_> {
         });
     }
 
-    fn raise(&self, repository: &str, code: &str, detail: String) {
+    pub(super) fn raise(&self, repository: &str, code: &str, detail: String) {
         eprintln!("  review queue: {code}: {detail}");
         (self.warn)(repository, SessionEvent::warning(code, detail));
     }
@@ -1630,7 +1634,12 @@ fn verdict(
                 }
             );
             if p.mv(r, ReviewState::Rejected, judged("reject", why))? {
-                deliver_refusal(p, r, &said.reasons);
+                // A package-owned branch is told its own package first: it can be reopened, and
+                // its round trips are bounded per branch. A branch no package owns, a spent
+                // budget and a package nobody can reach all keep today's refusal.
+                if !super::package::route_review(p, r, &said.reasons).handled() {
+                    deliver_refusal(p, r, &said.reasons);
+                }
             }
         }
         (_, Decision::NeedsHuman) => {

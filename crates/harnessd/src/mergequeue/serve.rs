@@ -3735,7 +3735,46 @@ impl RepoQueue {
                 &why,
             );
         }
+        if ok && to == MergeState::Failed {
+            self.route_failed_to_package(&row.id)?;
+        }
         Ok(ok)
+    }
+
+    /// A branch's landing gate went red: the package that owns the branch is told, when one does
+    /// and its round trips are not spent (`mergequeue::package`). Today's notices - `merge_failed`
+    /// and the project's root - are raised beside this and are unchanged.
+    fn route_failed_to_package(&self, id: &str) -> Result<(), StoreError> {
+        let Some(row) = self.store.merge_row(id)? else {
+            return Ok(());
+        };
+        let review = self.store.review_row(&row.review_id)?;
+        let log = self.failed_log_of(&row);
+        let log_text = log.as_ref().and_then(|p| std::fs::read_to_string(p).ok());
+        let settings = (self.env.settings)(&self.repo).unwrap_or_default();
+        super::package::route_gate(
+            &self.store,
+            &*self.env.door,
+            &settings,
+            super::package::GateFailure {
+                row: &row,
+                review: review.as_ref(),
+                log: log.as_deref(),
+                log_text: log_text.as_deref(),
+            },
+            &|code, detail| self.raise(code, detail),
+        );
+        Ok(())
+    }
+
+    /// The log the gate kept for the step that failed (`gate::failed_log_path`), when it is there:
+    /// the landing tree is `<landing root>/<repo>-<hex>` and the log sits beside it.
+    fn failed_log_of(&self, row: &MergeRow) -> Option<PathBuf> {
+        let (n, _, _, _) = super::notices::failing_step(&row.gate_steps)?;
+        let root = (self.env.landing_root)(&self.repo).ok()?;
+        let wt = git::landing_dir_in(&root, &self.repo);
+        let path = gate::failed_log_path(&wt, n);
+        path.is_file().then_some(path)
     }
 
     /// The landing, in the dedicated worktree, with a compare-and-swap on the target.

@@ -152,6 +152,10 @@ pub(crate) struct Door {
     pub(crate) roots: Mutex<Vec<String>>,
     /// The models [`QueueDoor::limit_has_room`] answers `true` for - a usage limit that has lifted.
     pub(crate) room: Mutex<Vec<String>>,
+    /// The sessions [`QueueDoor::owning_package`] answers are packages: a branch one of them owns.
+    pub(crate) packages: Mutex<Vec<String>>,
+    /// The sessions [`QueueDoor::reopen_session`] was asked to bring back.
+    pub(crate) reopened: Mutex<Vec<String>>,
 }
 
 impl QueueDoor for Door {
@@ -200,6 +204,31 @@ impl QueueDoor for Door {
     }
     fn session_live(&self, session_id: &str) -> bool {
         self.live.lock().unwrap().iter().any(|s| s == session_id)
+    }
+    fn owning_package(
+        &self,
+        branch: &str,
+        session_id: &str,
+        worktree: Option<&str>,
+    ) -> Option<String> {
+        let packages = self.packages.lock().unwrap();
+        crate::mergequeue::package::owner_of(
+            branch,
+            session_id,
+            worktree,
+            &|id| packages.iter().any(|p| p == id),
+            &|sid8| {
+                packages
+                    .iter()
+                    .find(|id| letibot_tools::remote::short_branch_id(id) == sid8)
+                    .cloned()
+            },
+        )
+    }
+    fn reopen_session(&self, session_id: &str) -> Result<(), String> {
+        self.reopened.lock().unwrap().push(session_id.to_string());
+        self.live.lock().unwrap().push(session_id.to_string());
+        Ok(())
     }
     fn repository_roots(&self, _repository: &str) -> Vec<String> {
         self.roots.lock().unwrap().clone()
@@ -1152,6 +1181,106 @@ fn a_merge_row_that_conflicts_or_fails_its_gate_is_said() {
         MergeState::Failed
     );
     assert_eq!(w.door.warnings("merge_failed").len(), 1);
+}
+
+/// A branch a package owns whose landing gate goes red: the package session is told ONCE, with the
+/// failing tests grouped by the message they printed, the kept log's path, and the ask; a second
+/// pass sends nothing, and a branch no package owns gets nothing at all.
+#[test]
+fn a_red_gate_tells_the_package_that_owns_the_branch_once() {
+    // `broken` is on the branch only, so the target itself stays green: the gate fails on the
+    // branch, printing the failing run's output.
+    const PACKAGE_GATE: &str = "# agents\n\n## Merge gate\n\n```sh\n[ ! -f broken ] || { cat \
+                           test-output.txt; exit 1; }\n```\n";
+    let w = World::with_agents("package-red", PACKAGE_GATE);
+    // The row's session is a package: `World::enqueue` names the row's session `s-<branch>`.
+    w.door.packages.lock().unwrap().push("s-f".into());
+    let (wt, base, _) = branch(&w.repo, "f", "broken");
+    let head = commit(
+        &wt,
+        "test-output.txt",
+        "running 2 tests\ntest a::one ... FAILED\ntest a::two ... FAILED\n\nfailures:\n\n---- \
+         a::one stdout ----\nthread 'a::one' panicked at src/lib.rs:1:1:\nassertion `left == \
+         right` failed: 1 == 2\n\n---- a::two stdout ----\nthread 'a::two' panicked at \
+         src/lib.rs:2:1:\nassertion `left == right` failed: 1 == 2\n\ntest result: FAILED. 0 \
+         passed; 2 failed\n",
+        "the failing run's output",
+    );
+    w.enqueue("f", &wt, &base, &head);
+    let q = w.worker(Arc::new(LocalGate), "a");
+    run(&q, 1);
+    let m = w.accept("f", "test/a");
+    run(&q, 2);
+    assert_eq!(
+        w.store().merge_row(&m).unwrap().unwrap().state,
+        MergeState::Failed
+    );
+
+    let told = w.door.told.lock().unwrap().clone();
+    assert_eq!(told.len(), 1, "one message, to the package: {told:?}");
+    assert_eq!(told[0].0, "s-f", "the session that owns the branch");
+    let text = &told[0].1;
+    for asked in [
+        "agent/f",
+        "FAILED",
+        "2 tests",
+        "a::one",
+        "a::two",
+        "assertion `left == right` failed: 1 == 2",
+        "Fix on this branch",
+        "re-enqueue",
+        "round trip 1 of 3",
+    ] {
+        assert!(text.contains(asked), "`{asked}` is missing from: {text}");
+    }
+    // The gate kept the failing step's log beside the landing tree, and the message names it.
+    let logs = w.dir.0.join("landing").join("gate-logs");
+    let kept: Vec<PathBuf> = std::fs::read_dir(&logs)
+        .expect("the gate kept its failing log")
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.to_string_lossy().ends_with("-step1.log"))
+        .collect();
+    assert_eq!(kept.len(), 1, "one log for the step that failed: {kept:?}");
+    assert!(
+        text.contains(&kept[0].display().to_string()),
+        "the message names the log: {text}"
+    );
+    assert_eq!(
+        w.door.reopened.lock().unwrap().as_slice(),
+        ["s-f"],
+        "the package was not live, so it was reopened before it was told"
+    );
+
+    // A second pass over the same failed row is not news.
+    run(&q, 1);
+    assert_eq!(w.door.told.lock().unwrap().len(), 1, "told once");
+}
+
+/// A branch nobody's package owns keeps today's path: no package message, no round trip counted.
+#[test]
+fn a_red_gate_on_a_branch_no_package_owns_tells_no_package() {
+    let w = World::new("package-none");
+    let (wt, base, head) = branch(&w.repo, "f", "broken");
+    w.enqueue("f", &wt, &base, &head);
+    let q = w.worker(Arc::new(LocalGate), "a");
+    run(&q, 1);
+    let m = w.accept("f", "test/a");
+    run(&q, 2);
+    assert_eq!(
+        w.store().merge_row(&m).unwrap().unwrap().state,
+        MergeState::Failed
+    );
+    assert!(
+        w.door.told.lock().unwrap().is_empty(),
+        "no package owns `s-f`, so no message: {:?}",
+        w.door.told.lock().unwrap()
+    );
+    assert_eq!(
+        w.store().told_with_prefix("pkgrt:").unwrap().len(),
+        0,
+        "no round trip is counted for a branch no package owns"
+    );
 }
 
 /// A merge row landed by hand settles - even while the target cannot
@@ -3524,6 +3653,7 @@ fn served(store: &Store, desk: &ReviewDesk, me: &str) -> crate::mergequeue::revi
         slots: &Vec::new,
         claude: None,
         layers: None,
+        door: None,
     };
     crate::mergequeue::review::serve(&pool).expect("a pass of the reviewers' host")
 }

@@ -64,6 +64,9 @@
 //! auto_gate = true                # opt in: a daemon taking the queue gates `main`'s tip and
 //!                                 #   re-gates judged tips on its own. Default: false - a target
 //!                                 #   gates only for an enqueued branch or `/queue regate`.
+//! package_rounds = 3              # how many automatic round trips one branch gets back to the
+//!                                 #   package session that owns it: its landing gate went red
+//!                                 #   or its review refused it. `0` never routes one. Default: 3
 //! [queue.claude]                  # the reviewers are headless `claude -p` runs instead of
 //!                                 #   letibot children. The table absent is the letibot
 //!                                 #   reviewer.
@@ -256,6 +259,9 @@ pub struct QueueSettings {
     pub owner: Option<String>,
     /// The file they were read from, for the pane; `None` when there was none.
     pub path: Option<PathBuf>,
+    /// `[queue] package_rounds`: how many automatic round trips one branch gets back to the
+    /// package session that owns it (`mergequeue::package`). `0` never routes one.
+    pub package_rounds: u32,
 }
 
 impl Default for QueueSettings {
@@ -278,6 +284,7 @@ impl Default for QueueSettings {
             reviewers_run_suites: false,
             gate_deadline: None,
             gate_regates: GATE_REGATES,
+            package_rounds: PACKAGE_ROUNDS,
             auto_gate: false,
             grant_ttl_hours: GRANT_TTL_HOURS,
             gate_min_free: GATE_MIN_FREE,
@@ -344,6 +351,10 @@ struct QueueTable {
     gate_min_free: Option<String>,
     #[serde(default)]
     gate_regates: Option<i64>,
+    /// `[queue] package_rounds`: how many automatic round trips one branch gets back to the
+    /// package that owns it. `0` is the off switch, like `gate_regates`.
+    #[serde(default)]
+    package_rounds: Option<i64>,
     #[serde(default)]
     auto_gate: Option<bool>,
     /// `[queue] serve`: relative paths resolve against the daemon's workspace.
@@ -408,6 +419,10 @@ pub const GATE_MIN_FREE: u64 = 30 << 30;
 /// not set: two, so a machine that was loaded for one gate is not mistaken for a red branch, and a
 /// branch that is red stays red for a person rather than for a loop.
 pub const GATE_REGATES: u32 = 2;
+/// How many automatic round trips one branch gets back to the package that owns it when `[queue]
+/// package_rounds` is not set: three, so a package is given a few tries and then a person has the
+/// branch (`mergequeue::package`).
+pub const PACKAGE_ROUNDS: u32 = 3;
 
 /// The settings from the nearest `leticode.toml` at or above `repo`. No file or no `[queue]` is
 /// the defaults. A `[queue]` that does not parse or names an unknown key is an `Err`, never a default.
@@ -493,6 +508,18 @@ pub fn parse(path: &Path) -> Result<QueueSettings, String> {
                 "{}: [queue] gate_regates = {other} - it is how many times a daemon taking the \
                  queue may gate a red tip again on its own, so it is 0 or more (the default is \
                  {GATE_REGATES})",
+                path.display()
+            ));
+        }
+    };
+    let package_rounds = match q.package_rounds {
+        None => PACKAGE_ROUNDS,
+        Some(n) if n >= 0 => n as u32,
+        Some(other) => {
+            return Err(format!(
+                "{}: [queue] package_rounds = {other} - it is how many automatic round trips one \
+                 branch gets back to the package that owns it, so it is 0 (never route one) or \
+                 more (the default is {PACKAGE_ROUNDS})",
                 path.display()
             ));
         }
@@ -655,6 +682,7 @@ pub fn parse(path: &Path) -> Result<QueueSettings, String> {
         .filter(|o| !o.is_empty());
     Ok(QueueSettings {
         serve,
+        package_rounds,
         serve_subrepos: q.serve_subrepos.unwrap_or(false),
         owner,
         gate_carry,

@@ -267,6 +267,7 @@ impl<'a> Fixture<'a> {
             layers: layers
                 .as_ref()
                 .map(|l| l as &dyn crate::mergequeue::review::ReviewLayers),
+            door: None,
         };
         serve(&pool).expect("a pass")
     }

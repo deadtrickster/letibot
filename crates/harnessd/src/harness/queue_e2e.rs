@@ -1570,6 +1570,7 @@ fn refuse(fx: &Fixture, id: &str, reasons: &[&str]) {
         slots: &Vec::new,
         claude: None,
         layers: None,
+        door: None,
     };
     for _ in 0..3 {
         crate::mergequeue::review::serve(&pool).expect("a pass");

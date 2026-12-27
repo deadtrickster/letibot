@@ -700,6 +700,13 @@ impl Harness {
         );
         let registry = self.session_registry.clone();
         let runner = self.subagents.clone();
+        let door = self
+            .cfg
+            .store_at()
+            .map(|at| crate::mergequeue::RegistryDoor {
+                registry: self.session_registry.clone(),
+                store_path: at.path("merge_queue"),
+            });
         let deliver = move |to: &str, text: &str| {
             letibot_tools::builtins::task::TaskRunner::send(&*runner, to, text)
         };
@@ -751,6 +758,9 @@ impl Harness {
             layers: layers
                 .as_ref()
                 .map(|l| l as &dyn crate::mergequeue::review::ReviewLayers),
+            door: door
+                .as_ref()
+                .map(|d| d as &dyn crate::mergequeue::serve::QueueDoor),
         };
         let served = match crate::mergequeue::review::serve(&pool) {
             Ok(s) => s,

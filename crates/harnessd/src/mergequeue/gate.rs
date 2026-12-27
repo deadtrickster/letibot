@@ -1857,6 +1857,9 @@ fn run_step(
         }
         std::thread::sleep(Duration::from_millis(100));
     };
+    if matches!(&end, StepEnd::Red(..)) {
+        let _ = keep_failed_log(worktree, at.0, &log);
+    }
     let _ = std::fs::remove_file(&log);
     let _ = std::fs::remove_file(&joined);
     let _ = std::fs::remove_file(&beat);
@@ -2745,6 +2748,115 @@ pub fn excerpt(text: &str, cap: usize) -> String {
     } else {
         cut_to(&out, cap, "")
     }
+}
+
+/// One message a failing test printed, and the tests that printed it: what a package is told
+/// when its branch's gate goes red, grouped by the message and not by the test
+/// (`mergequeue::package`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailureGroup {
+    /// The first line the test printed after `panicked at` - the assertion, the io error.
+    pub message: String,
+    /// The first lines as the test printed them, the `panicked at` head first.
+    pub head: Vec<String>,
+    /// The failing tests that printed this message, in the order the run reported them.
+    pub tests: Vec<String>,
+}
+
+/// Every failing test in `text`, grouped by the message it printed. Read from the whole output,
+/// like [`excerpt`]: a `cargo test` run or nextest's summary and per-test blocks. Empty for output
+/// that names no failing test.
+pub fn failure_groups(text: &str) -> Vec<FailureGroup> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut out: Vec<FailureGroup> = Vec::new();
+    let mut add = |test: &str, panic: Vec<String>| {
+        let message = panic_message(&panic);
+        match out.iter_mut().find(|g| g.message == message) {
+            Some(g) => {
+                if !g.tests.iter().any(|t| same_test(t, test)) {
+                    g.tests.push(test.to_string());
+                }
+            }
+            None => out.push(FailureGroup {
+                message,
+                head: panic,
+                tests: vec![test.to_string()],
+            }),
+        }
+    };
+    // nextest says it in its own words and its blocks are one test each, as in [`failures`].
+    if lines.iter().any(|l| nextest_summary(l.trim()).is_some()) {
+        let mut seen: Vec<(String, String)> = Vec::new();
+        for (i, raw) in lines.iter().enumerate() {
+            let Some((binary, test)) = nextest_fail(raw.trim()) else {
+                continue;
+            };
+            if seen
+                .iter()
+                .any(|(b, t)| b == &binary && same_test(t, &test))
+            {
+                continue;
+            }
+            let mut block: Vec<&str> = Vec::new();
+            for line in &lines[i + 1..] {
+                if nextest_status_line(line.trim()) {
+                    break;
+                }
+                block.push(line);
+            }
+            seen.push((binary, test.clone()));
+            add(&test, evidence(&block, &test));
+        }
+        return out;
+    }
+    for seg in Segment::all(&lines) {
+        for name in failed_names(seg.lines) {
+            add(&name, evidence(seg.lines, &name));
+        }
+    }
+    out
+}
+
+/// The message one test's panic lines ([`evidence`]) printed: the line after `panicked at`, which
+/// is the assertion or the sentence - the `panicked at file:line` head differs per test and is not
+/// what groups two of them.
+fn panic_message(panic: &[String]) -> String {
+    let first = panic.first().map(String::as_str).unwrap_or_default();
+    if !first.contains("panicked at ") {
+        return "(it failed without a panic message)".to_string();
+    }
+    panic
+        .iter()
+        .skip(1)
+        .map(|l| l.trim())
+        .find(|l| !l.is_empty())
+        .map(|l| clip(l, QUOTED_WIDTH))
+        .unwrap_or_else(|| "(it printed no message)".to_string())
+}
+
+/// Where a red step's log is kept after the gate ends: `<landing root>/gate-logs/<the tree's
+/// name>-step<N>.log`. Beside the landing worktree and not inside it, so the tree the gate judged
+/// never carries the file.
+pub fn failed_log_path(worktree: &Path, step: usize) -> PathBuf {
+    let name = worktree
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "gate".into());
+    worktree
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("gate-logs")
+        .join(format!("{name}-step{step}.log"))
+}
+
+/// Keep the log of a step that ended red at [`failed_log_path`], so the package its branch's
+/// failure goes to can open it. `false` when it could not be written - the verdict and the row's
+/// excerpt are unchanged either way.
+pub fn keep_failed_log(worktree: &Path, step: usize, log: &Path) -> bool {
+    let to = failed_log_path(worktree, step);
+    to.parent()
+        .is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
+        && std::fs::copy(log, &to).is_ok()
 }
 
 /// Where a gate's steps build: `<worktree>/target`, absolute - or, when `[queue]

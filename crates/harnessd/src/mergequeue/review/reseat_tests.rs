@@ -131,6 +131,7 @@ fn pass(store: &Store, dir: &TempDir, runner: &Runner, desk: &ReviewDesk) -> Ser
         slots: &Vec::new,
         claude: None,
         layers: None,
+        door: None,
     };
     serve(&pool).expect("a pass")
 }

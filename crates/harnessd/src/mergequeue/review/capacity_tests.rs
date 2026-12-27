@@ -216,6 +216,7 @@ impl World {
             slots: &|| self.holders.clone(),
             claude: None,
             layers: None,
+            door: None,
         };
         serve(&pool).unwrap();
     }

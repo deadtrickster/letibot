@@ -68,9 +68,14 @@ never gets both.
   `pkgrt:<repository>:<branch>` counts round trips (`tell_again`), `pkgfail:…` and `pkgrev:…` mark
   one failure sent once, and `pkgspent:<repository>:<branch>` marks the operator warning.
 
-The door (`QueueDoor`) answers the two questions the queue cannot: `owning_package(row)` and
-`reopen_session(id)`. A door with no sessions answers `None` / `Err` by default, so every fixture
-that has no packages keeps today's path and nothing changes under it.
+The door (`QueueDoor`) answers the two questions the queue cannot:
+`owning_package(branch, session_id, worktree)` (`mergequeue::package::owner_of_row` over the
+store) and `reopen_session(id)`. A door with no sessions answers `None` / `Err` by default, so
+every fixture that has no packages keeps today's path and nothing changes under it.
+
+On a split store the door's store file is the shared one: `owner` rows are there and `session`
+rows are not, so the owner row is what names a package (and the branch tail is found by scanning
+`store.owners()`); the `session.origin` arm answers on a single file.
 
 ## Not changed
 
@@ -82,13 +87,18 @@ that has no packages keeps today's path and nothing changes under it.
 
 ## Tests
 
-- `package::tests`: owner resolution by session, worktree and branch tail; a non-package session is
-  nobody's owner; the budget spends only on delivery and stops at N; the gate message groups two
-  tests that printed one message and names the log; a review message quotes the reasons.
+- `package::tests`: owner resolution by session, worktree and branch tail (`owner_of`,
+  `is_package_session`); a non-package session is nobody's owner; a branch no package owns is
+  not routed and spends nothing; one failure is told once; a package that is not live is reopened
+  before it is told; one that cannot be reopened spends nothing; the budget spends only on
+  delivery and stops at N, the warning once; the gate message groups two tests that printed one
+  message and names the log, and quotes the row's excerpt when the log cannot be read; a review
+  message quotes the reasons.
 - `serve/tests.rs`: a landing gate goes red for a package branch → one message on the package
-  session, with the failing test and the log path; a second pass sends nothing; a branch whose
-  session is not a package gets nothing; after N round trips the message stops and the warning is
-  raised once.
-- `review/tests.rs`: a rejection on a package branch is delivered to the package (reopened when it
-  is not live) and `deliver_refusal` does not send a second one; a branch with no package keeps
-  today's refusal.
+  session, with the failing test and the log path, and the package reopened; a second pass sends
+  nothing; a branch no package owns gets nothing.
+- `review/tests.rs`: a rejection on a package branch goes to the package (reopened when it is not
+  live) and `deliver_refusal` does not send a second one.
+- Not yet covered by a test: the `package_rounds_spent` warning raised through `route_gate` and
+  `route_review`, and a rejection on a branch no package owns keeping `deliver_refusal` (the
+  `PackageDoor` fixture always owns).

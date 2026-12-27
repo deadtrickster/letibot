@@ -161,6 +161,7 @@ fn a_reviewer_on_a_declared_host_is_a_remote_child_at_the_head_it_judges() {
         slots: &Vec::new,
         claude: None,
         layers: None,
+        door: None,
     };
     assert_eq!(
         serve(&pool).expect("a pass").started,
@@ -292,6 +293,7 @@ fn the_per_host_cap_puts_the_second_reviewer_in_line_instead_of_on_the_same_box(
         slots: &Vec::new,
         claude: None,
         layers: None,
+        door: None,
     };
     let served = serve(&pool).expect("a pass");
     assert_eq!(served.started, 1, "one reviewer, on the one box with room");
@@ -354,6 +356,7 @@ fn a_verdict_frees_the_place_the_reviewer_held() {
         slots: &Vec::new,
         claude: None,
         layers: None,
+        door: None,
     };
     assert_eq!(serve(&pool).expect("a pass").started, 1);
     let child = "s-gatekeeper-sub-0";
@@ -447,6 +450,7 @@ fn a_host_that_refused_the_placement_is_left_out_and_the_review_runs_here() {
         slots: &Vec::new,
         claude: None,
         layers: None,
+        door: None,
     };
     // One pass does it: the host's reviewer fails at its open and the review starts again here
     // before the pass ends, so a down machine costs one pass and no attempt.
@@ -588,6 +592,7 @@ fn by_default_a_reviewer_stays_on_this_machine_whatever_hosts_are_declared() {
         slots: &Vec::new,
         claude: None,
         layers: None,
+        door: None,
     };
     assert_eq!(serve(&pool).expect("a pass").started, 1);
 
