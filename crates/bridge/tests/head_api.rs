@@ -978,6 +978,77 @@ fn the_sessions_list_shows_a_stopped_session_and_the_live_one() {
     );
 }
 
+/// `?archived=1` alone adds the archived rows that pass the panel's own test, and nothing else.
+#[test]
+fn archived_alone_adds_the_archived_panel_rows() {
+    let _env = lock_env();
+    let world = World::start("archlst", vec![Script::Text("ok".into())]);
+    expose(&world);
+    for (id, title) in [
+        ("s-head-open", "still listed"),
+        ("s-head-away", "put away"),
+        ("s-head-away-plain", "put away, never exposed"),
+    ] {
+        stored_session(&world, id, title);
+    }
+    let store = Store::open(&world.store_path).expect("the store");
+    store
+        .put_session(&SessionRecord {
+            id: "s-head-away-child".into(),
+            title: Some("an archived child".into()),
+            model_id: "glm".into(),
+            dialect_sha: String::new(),
+            workspace_root: world.worktree(),
+            owner: "operator".into(),
+            approvers: Vec::new(),
+            role: None,
+            parent_session_id: Some(world.session.clone()),
+        })
+        .expect("a subagent");
+    for id in ["s-head-open", "s-head-away", "s-head-away-child"] {
+        store.set_remote_control(id, true).expect("exposed");
+    }
+    for id in ["s-head-away", "s-head-away-plain", "s-head-away-child"] {
+        store.set_archived(id, true, None).expect("archived");
+    }
+    let addr = start_server(&world);
+    let list = |query: &str| -> Vec<Value> {
+        let path = format!("/v1/sessions{query}");
+        let (status, body) = call(addr, "GET", &path, Some(TOKEN_A), None);
+        assert_eq!(status, 200, "{path}: {body}");
+        let v: Value = serde_json::from_str(&body).unwrap();
+        v["sessions"].as_array().unwrap().clone()
+    };
+    let ids = |rows: &[Value]| -> std::collections::BTreeSet<String> {
+        rows.iter()
+            .map(|r| r["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+
+    let panel = ids(&list(""));
+    assert!(panel.contains("s-head-open"), "{panel:?}");
+    assert!(!panel.contains("s-head-away"), "{panel:?}");
+
+    let rows = list("?archived=1");
+    let mut want = panel.clone();
+    want.insert("s-head-away".into());
+    assert_eq!(ids(&rows), want, "the panel and its archived rows");
+    let away = rows.iter().find(|r| r["id"] == "s-head-away").unwrap();
+    assert_eq!(away["remote_control"], true, "{away}");
+    assert_eq!(away["state"], "stopped", "{away}");
+
+    // `?all=1` drops the panel's filter; the archived stay out until they are asked for.
+    let all = ids(&list("?all=1"));
+    assert!(!all.contains("s-head-away"), "{all:?}");
+    let rows = list("?all=1&archived=1");
+    let everything = ids(&rows);
+    assert!(everything.contains("s-head-away-plain"), "{everything:?}");
+    assert!(!everything.contains("s-head-away-child"), "{everything:?}");
+    let exposed = |id: &str| rows.iter().find(|r| r["id"] == id).unwrap()["remote_control"].clone();
+    assert_eq!(exposed("s-head-away"), true);
+    assert_eq!(exposed("s-head-away-plain"), false);
+}
+
 /// A session another live process holds says so in the list, with the holder: its box, its pid,
 /// when the claim was taken, and the holding daemon's folder when a runtime record places its
 /// pid. A dead claim is not held, and neither is a row its own daemon answers with: each is a
