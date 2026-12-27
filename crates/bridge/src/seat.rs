@@ -2153,6 +2153,49 @@ mod tests {
         );
     }
 
+    /// A package whose VM is still booting: its brief is queued and no turn has started, so its
+    /// head is idle with nothing open. A start answers in seconds and a guest boot takes minutes.
+    #[test]
+    fn a_package_whose_first_turn_has_not_started_is_still_a_child() {
+        let window = Duration::from_millis(50);
+        let t0 = Instant::now();
+        let mut waiting = row("fix the reattach", TodoStatus::InProgress);
+        waiting.needs = vec![TodoNeed::Child {
+            id: "s-booting".into(),
+        }];
+        let rows = vec![waiting];
+        let head = a_daemon_on(
+            "booting",
+            "s-booting",
+            letibot_sessionlog::protocol::PROTOCOL_VERSION,
+            vec![a_jobs_frame("s-booting")],
+        );
+        let state = the_jobs_read(&head);
+        assert!(matches!(state.turn, Turn::Idle), "nothing runs in it yet");
+
+        let mut working = HashMap::new();
+        let (children, jobs, _) = read_packages(std::slice::from_ref(&state), &mut working, t0);
+        let mut clock = TodoNagClock::with_window(window).keyed_by_plan();
+        let said = a_pass(&mut clock, &rows, &children, &jobs, true, t0, t0 + window);
+        assert!(
+            said.is_none(),
+            "a package that has not begun has not ended: {said:?}"
+        );
+    }
+
+    /// The head's state once its job list has landed, so an idle reading is a whole one.
+    fn the_jobs_read(head: &Head) -> State {
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            let state = head.snapshot();
+            if state.jobs_seen {
+                return state;
+            }
+            assert!(Instant::now() < until, "the job list never landed");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     /// A daemon on a socket that answers this bridge's attach with a `Hello` on `protocol` and then
     /// says `lines`: the frames a daemon of that build sends, spelled the way THIS build spells
     /// them, so they carry every field the current protocol adds. The head attaches the way the
