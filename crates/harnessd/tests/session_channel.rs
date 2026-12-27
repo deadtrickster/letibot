@@ -143,7 +143,7 @@ fn config(session_id: &str, endpoint: Endpoint, store: &Path) -> Config {
     cfg.seat = Seat::Leticode;
     cfg.endpoint = endpoint;
     cfg.http_retries = 0;
-    cfg.context_window = Some(32_768);
+    cfg.context_window = Some(131_072);
     cfg.store = Some(store.to_path_buf());
     cfg.session_id = session_id.to_string();
     // The operator's own `providers.toml` is not this test's business (`wired.rs`'s rule).

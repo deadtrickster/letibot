@@ -66,7 +66,7 @@ fn config(session_id: &str, endpoint: Endpoint, store: &Path) -> Config {
     // A window, because a child is planned against one. A spawn with no window is
     // refused by name (`nothing was spawned on `local`: nobody can name a window for it`)
     // and the refusal is right: a child with no window has nothing to compact it.
-    cfg.context_window = Some(32_768);
+    cfg.context_window = Some(131_072);
     cfg.store = Some(store.to_path_buf());
     cfg.session_id = session_id.to_string();
     // The operator's own `providers.toml` is not this test's business (`wired.rs`'s rule)
@@ -1160,6 +1160,7 @@ impl Drop for DrainOnDrop<'_, '_> {
     fn drop(&mut self) {
         // The daemon's own order, because the child only leaves on a closed hub.
         self.registry.close();
+        self.stub.cut();
         self.stub.release(usize::MAX);
         let gave_up = matches!(
             self.sessions.borrow().drain_subagents(PATIENCE),
@@ -1190,9 +1191,12 @@ fn the_daemons_exit_waits_for_a_child_and_gives_up_on_a_bound() {
 
     // The vocabulary first - the canned frames must speak the ids the child will send.
     let parts = parts_for(&config(id, Endpoint::new("127.0.0.1", 1), &path));
-    let held = a_plain_answer_turn(&parts.vocab, "working", "still here", 30);
-    // One request, HELD: the child is mid-call for as long as this test says.
-    let stub = Arc::new(Stub::held(vec![held], 1));
+    // Its progress frame is dropped: the first frame has to be a token. A stop abandons a call
+    // still in prefill, and only a call that has spoken waits for its next frame.
+    let mut held = a_plain_answer_turn(&parts.vocab, "working", "still here", 30);
+    held.retain(|f| !matches!(f, Frame::Progress { .. }));
+    // One request, held after that token: the child is mid-call for as long as this test says.
+    let stub = Arc::new(Stub::cutting(vec![held], 1, 0));
 
     let cfg = config(id, stub.endpoint.clone(), &path);
     let registry = Registry::new();
@@ -1229,6 +1233,13 @@ fn the_daemons_exit_waits_for_a_child_and_gives_up_on_a_bound() {
         stub.wait_for_requests(1),
         "`{handle}` never sent its first round"
     );
+    let child = registry.get(&handle).expect("the child has a hub");
+    wait_for(&child, |hub| {
+        hub.retained().iter().find_map(|e| match &e.event {
+            SessionEvent::Delta { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+    });
 
     // The daemon's quit, in its own order: every hub closed first, then the drain.
     registry.close();
@@ -1254,10 +1265,10 @@ fn the_daemons_exit_waits_for_a_child_and_gives_up_on_a_bound() {
         began.elapsed()
     );
 
-    // And with the child able to move, the same call is a clean exit. The release ends its
+    // And with the child able to move, the same call is a clean exit. The next frame ends its
     // turn, and with its hub already closed its thread leaves rather than parking - so the
     // second drain's bound is not spent.
-    stub.release(usize::MAX);
+    stub.cut();
     let began = Instant::now();
     let done = sessions.borrow().drain_subagents(GRACE);
     assert!(

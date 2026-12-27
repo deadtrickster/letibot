@@ -98,7 +98,7 @@ impl One {
         cfg.dialect = Dialect::Qwen;
         cfg.seat = Seat::Leticode;
         cfg.http_retries = 0;
-        cfg.context_window = Some(32_768);
+        cfg.context_window = Some(131_072);
         cfg.store = Some(dir.join("sessions.db"));
         cfg.session_id = id.to_string();
         cfg.web_search = None;

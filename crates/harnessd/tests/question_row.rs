@@ -51,7 +51,7 @@ fn config(session_id: &str, store: &std::path::Path) -> Config {
     // Nothing here should fail, and a failure that retried would spend the suite's time hiding
     // behind doubling waits.
     cfg.http_retries = 0;
-    cfg.context_window = Some(32_768);
+    cfg.context_window = Some(131_072);
     cfg.store = Some(store.to_path_buf());
     cfg.session_id = session_id.to_string();
     cfg.vocab_gguf = support::vocab::gguf();
