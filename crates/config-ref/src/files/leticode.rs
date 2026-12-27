@@ -652,5 +652,24 @@ pub const LETICODE: File = File {
                 k("pool_per_project", "integer", "2", U, "pooled VMs per project", "2"),
             ],
         },
+        Table {
+            path: "check",
+            note: "The `check` tool: the daemon runs this script for a session, with the key on its own side (docs/check-door.md). Called as `<script> <repo> <ip> <alias> \"<crates>\"`. Read at each call; refused in a project file, and when the session can write the script.",
+            needs: "",
+            keys: &[
+                k("script", "path (`~/` allowed)", "none", U, "the check script; required", "\"~/letibot-build/bin/rcheck-iso.sh\""),
+                k("jobs", "integer", "the script's", U, "RCHECK_JOBS handed to it", "8"),
+                k("nice", "integer", "the script's", U, "RCHECK_NICE handed to it", "10"),
+            ],
+        },
+        Table {
+            path: "check.box.<name>",
+            note: "One box a check may run on, by the name a call gives as `box`. At least one is required.",
+            needs: "",
+            keys: &[
+                k("ip", "host name or address", "none", U, "where the script connects; required", "\"192.168.1.145\""),
+                k("alias", "string", "the table's name", U, "the name its ssh host key is kept under", "\"lab1x1\""),
+            ],
+        },
     ],
 };

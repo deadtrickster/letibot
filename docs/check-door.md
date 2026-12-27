@@ -65,4 +65,5 @@ It is read on each call, so a change needs no restart.
 - `job_kill` ends the local half. The remote half ends when its ssh does, so it may run a little longer.
 - A daemon restart loses the handle, as with `fanout`.
 - "Fewest checks" counts this daemon's own. Other daemons' checks are not seen.
-- The panic lines are the ones the script prints. A script that prints none gives a verdict with none.
+- The panic lines are the ones the script prints: a `panics:` line, then each `panicked at` line with
+  the message after it. A script that prints none gives a verdict with none.

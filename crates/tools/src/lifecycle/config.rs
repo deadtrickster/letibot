@@ -295,7 +295,7 @@ impl FirecodePolicy {
 
 /// `~` at the front is the operator's home, because a file is written by a person and a box's
 /// `/build` is spelled absolutely. A relative path is refused by the caller that uses it.
-fn expand(s: &str) -> PathBuf {
+pub(crate) fn expand(s: &str) -> PathBuf {
     match s.strip_prefix("~/") {
         Some(rest) => match std::env::var_os("HOME") {
             Some(h) => PathBuf::from(h).join(rest),

@@ -44,6 +44,7 @@ pub mod units;
 pub mod work;
 mod worktree;
 pub use archive::{Kept, fetch_bundle, keep, namespace};
+pub(crate) use config::expand;
 pub use config::{FirecodePolicy, Settings, SharedTarget, bytes as size_bytes, config_file};
 pub use plan::{
     DETACHED_JOB, HoldingView, LANDED_GRACE_MS, OwnerView, Plan, SpillHolding, Stranger,

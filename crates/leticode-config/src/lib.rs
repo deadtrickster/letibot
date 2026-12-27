@@ -4490,6 +4490,13 @@ impl LeticodeConfig {
     /// words it would have used, and `path` is only ever a name in those words.
     pub fn parse_text(text: &str, path: &Path, level: Level) -> Result<LeticodeConfig, String> {
         let (file, skipped_sections) = read_file(text, path, level)?;
+        if file.check.is_some() && level != Level::User {
+            return Err(format!(
+                "{}: [check] is read from the user file only: it names a program the daemon runs \
+                 outside every session's boundary, and a session can write its project's file",
+                path.display()
+            ));
+        }
 
         let mut roles = BTreeMap::new();
         for (role, value) in &file.roles {
@@ -5561,6 +5568,10 @@ struct LeticodeConfigFile {
     #[serde(default)]
     #[allow(dead_code)]
     firecode: Option<toml::Value>,
+    /// `[check]`, read by `letibot_tools::builtins::check`; accepted for `[gc]`'s reason, in the
+    /// user's file alone ([`LeticodeConfig::parse_text`]).
+    #[serde(default)]
+    check: Option<toml::Value>,
     /// `[dotenv]`, read by `letibot_tools::dotenv::Settings`; accepted for `[gc]`'s reason, and
     /// because the host list a placement may carry `.env` files to is the operator's to give.
     #[serde(default)]
@@ -5631,6 +5642,7 @@ const TOP_LEVEL_FIELDS: &[&str] = &[
     "gc",
     "docker",
     "firecode",
+    "check",
     "dotenv",
     "notes",
     "browser",

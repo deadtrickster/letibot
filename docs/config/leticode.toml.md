@@ -564,3 +564,22 @@ Read from the user file, or $LETIBOT_GC_SETTINGS.
 | `budget` | size | "150G" | user only | what the hourly gc --state keeps state under |
 | `max_age_days` | integer | 14 | user only | state older than this goes |
 | `pool_per_project` | integer | 2 | user only | pooled VMs per project |
+
+## `[check]`
+
+The `check` tool: the daemon runs this script for a session, with the key on its own side (docs/check-door.md). Called as `<script> <repo> <ip> <alias> "<crates>"`. Read at each call; refused in a project file, and when the session can write the script.
+
+| key | type | default | level | meaning |
+|---|---|---|---|---|
+| `script` | path (`~/` allowed) | none | user only | the check script; required |
+| `jobs` | integer | the script's | user only | RCHECK_JOBS handed to it |
+| `nice` | integer | the script's | user only | RCHECK_NICE handed to it |
+
+## `[check.box.<name>]`
+
+One box a check may run on, by the name a call gives as `box`. At least one is required.
+
+| key | type | default | level | meaning |
+|---|---|---|---|---|
+| `ip` | host name or address | none | user only | where the script connects; required |
+| `alias` | string | the table's name | user only | the name its ssh host key is kept under |

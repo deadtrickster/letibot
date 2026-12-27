@@ -688,7 +688,7 @@ pub fn run_command_until(
 
 /// End everything one call started, by the process group it leads. `kill` rather than a libc call
 /// because this crate has no `libc` dependency.
-fn kill_group(pid: u32) {
+pub(crate) fn kill_group(pid: u32) {
     let _ = std::process::Command::new("kill")
         .args(["-KILL", &format!("-{pid}")])
         .stdin(std::process::Stdio::null())

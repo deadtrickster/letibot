@@ -6517,8 +6517,8 @@ pub(crate) fn base_role_for_seat(seat: Seat, cfg: &Config) -> Role {
         Seat::Leticode => {
             let mut r = roles::leticode();
             if !cfg.allow_bash {
-                // The whole exec surface is behind the flag: `bash` and the job verbs it feeds, `monitor`, and `fanout`
-                // and `scenario`, which start commands on other machines. A session with no shell has nothing to wait on and
+                // The whole exec surface is behind the flag: `bash` and the job verbs it feeds, `monitor`, and `fanout`,
+                // `scenario` and `check`, which start commands on other machines. A session with no shell has nothing to wait on and
                 // nothing it may start elsewhere either.
                 r.tools.retain(|t| {
                     !matches!(

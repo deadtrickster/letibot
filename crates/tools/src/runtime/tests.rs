@@ -1042,7 +1042,7 @@ fn the_leticode_seat_carries_ask_user_question() {
     // It took its own seat rather than trading for one: nothing left the list when it arrived,
     // which is what `max_tools` is declared for. The count is pinned so a tool added without a
     // decision fails here.
-    assert_eq!(seat.tools.len(), 43, "{:?}", seat.tools);
+    assert_eq!(seat.tools.len(), 44, "{:?}", seat.tools);
     assert!(
         seat.tools.len() <= seat.max_tools,
         "the seat is over its own ceiling: {} > {}",
