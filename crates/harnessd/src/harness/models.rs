@@ -1387,10 +1387,15 @@ impl Harness {
     ) -> crate::slash::SlashReply {
         // Claude Code is an engine, not a door: the switch moves who runs the turns, and for
         // subagents the word is kept as it is, since the provider resolver reads `claude` as the API.
-        let named = match model {
-            Some(m) => crate::claude_engine::Choice::parse(&format!("{provider}/{m}")),
-            None => crate::claude_engine::Choice::parse(provider),
+        let word = match model {
+            Some(m) => format!("{provider}/{m}"),
+            None => provider.to_string(),
         };
+        if let Some(why) = crate::claude_engine::Choice::refusal(&word) {
+            lines.push(why);
+            return crate::slash::SlashReply { lines, ok: false };
+        }
+        let named = crate::claude_engine::Choice::parse(&word);
         if let Some(choice) = named {
             if subagents {
                 return self.apply_subagents_model_choice(Some(choice.name()), when, lines);

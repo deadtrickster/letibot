@@ -1546,7 +1546,11 @@ pub fn resolved_model_name(spec: &str, file: Option<&std::path::Path>) -> Result
         Some((head, _)) => (head.trim_end(), Some(spec.to_string())),
         None => (spec.trim(), None),
     };
-    // Claude Code is an engine `/models` moves to, not the metered door `claude` names here.
+    // Claude Code is an engine `/models` moves to, not the metered door `claude` names here. A
+    // model Claude Code has not is refused by name before the resolver reads `claude` as the API.
+    if let Some(why) = crate::claude_engine::Choice::refusal(word) {
+        return Err(why);
+    }
     if let Some(choice) = crate::claude_engine::Choice::parse(word) {
         return Ok(choice.name());
     }

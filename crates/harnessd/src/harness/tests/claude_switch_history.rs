@@ -455,3 +455,27 @@ fn a_long_conversation_arrives_as_the_record_and_its_tail() {
     drop(h);
     drop(own);
 }
+
+/// `/models claude:opus5.5` is the colon form: the engine moves and Claude Code is given the id the
+/// friendly name spells, under the one word the picker lists. A model Claude Code has not is refused
+/// by name, with the names it takes, and the engine does not move.
+#[test]
+fn the_colon_form_switches_the_engine_and_an_unknown_model_is_refused_by_name() {
+    let (_own, _bin, cfg) = a_seat("colon-form");
+    let mut h = open(&cfg);
+
+    let reply = h.apply_models_line("claude:opus5.5", None, None, false, None, Vec::new());
+    assert!(reply.ok, "{:?}", reply.lines);
+    assert_eq!(h.config().engine, Engine::Claude);
+    assert_eq!(h.config().claude.model.as_deref(), Some("claude-opus-5-5"));
+    assert_eq!(h.config().claude.name(), "claude/opus5.5");
+
+    let refused = h.apply_models_line("claude", Some("gpt5"), None, false, None, Vec::new());
+    assert!(!refused.ok, "{:?}", refused.lines);
+    let said = refused.lines.join("\n");
+    assert!(
+        said.contains("`gpt5`") && said.contains("`claude/opus5.5`"),
+        "{said}"
+    );
+    assert_eq!(h.config().claude.name(), "claude/opus5.5", "nothing moved");
+}

@@ -205,6 +205,20 @@ fn a_session_id_maps_to_one_stable_claude_id() {
     );
 }
 
+/// Another door's model is not Claude Code's to refuse.
+#[test]
+fn only_claude_codes_own_words_are_refused_as_its_models() {
+    for word in [
+        "glm/glm-4.6",
+        "deepseek/deepseek-flash",
+        "local",
+        "claude/opus5.5",
+    ] {
+        assert_eq!(Choice::refusal(word), None, "{word}");
+    }
+    assert!(Choice::refusal("claude:gpt5").is_some());
+}
+
 /// `/models claude`, a model, and a terminal session handed over by its own id.
 #[test]
 fn a_choice_names_the_model_and_the_session_it_resumes() {
@@ -219,6 +233,109 @@ fn a_choice_names_the_model_and_the_session_it_resumes() {
     assert_eq!(Choice::parse("deepseek/flash"), None);
     assert_eq!(Choice::parse("claude#../etc"), None);
     assert_eq!(Choice::parse("claudette"), None);
+}
+
+/// `/models claude:opus5.5` is the colon form, a friendly name is Claude Code's own id, and the
+/// bare aliases and a full id go through as they are. The stored spelling is the friendly one, so
+/// a picker's row and the session's `now` are one word.
+#[test]
+fn the_colon_form_and_friendly_names_resolve_to_claude_codes_ids() {
+    let c = Choice::parse("claude:opus5.5").expect("the colon form");
+    assert_eq!(c.model.as_deref(), Some("claude-opus-5-5"));
+    assert_eq!(c.name(), "claude/opus5.5");
+    assert_eq!(
+        Choice::parse(&c.name()),
+        Some(c),
+        "the slash form is the same choice"
+    );
+    for (typed, id) in [
+        ("opus5.6", "claude-opus-5-6"),
+        ("opus5.5", "claude-opus-5-5"),
+        ("sonnet5.6", "claude-sonnet-5-6"),
+        ("haiku5.5", "claude-haiku-5-5"),
+        ("fable5.2", "claude-fable-5-2"),
+        ("opus-4-1", "claude-opus-4-1"),
+        ("opus", "opus"),
+        ("sonnet", "sonnet"),
+        ("haiku", "haiku"),
+        ("fable", "fable"),
+        ("sonnet[1m]", "sonnet[1m]"),
+        ("claude-opus-4-1-20250805", "claude-opus-4-1-20250805"),
+    ] {
+        let c =
+            Choice::parse(&format!("claude:{typed}")).unwrap_or_else(|| panic!("claude:{typed}"));
+        assert_eq!(c.model.as_deref(), Some(id), "claude:{typed}");
+        assert_eq!(
+            Choice::parse(&format!("claude/{typed}")),
+            Some(c.clone()),
+            "the slash form still works"
+        );
+    }
+    // A version the list lacks still resolves by its rule, and the full id spells the same model.
+    assert_eq!(
+        Choice::parse("claude/claude-opus-5-5").unwrap().name(),
+        "claude/opus5.5"
+    );
+    let handed = Choice::parse("claude:opus5.5#053AD213-08E0-49AE-9DBA-CC3FE46A282F").unwrap();
+    assert_eq!(handed.model.as_deref(), Some("claude-opus-5-5"));
+    assert_eq!(
+        handed.session.as_deref(),
+        Some("053ad213-08e0-49ae-9dba-cc3fe46a282f")
+    );
+}
+
+/// A model nobody knows is refused by name, with the names that are taken; any other word is left
+/// to the provider resolver, as before.
+#[test]
+fn an_unknown_claude_model_is_refused_by_name_with_the_list() {
+    assert_eq!(Choice::parse("claude/gpt5"), None);
+    let why = Choice::refusal("claude:gpt5").expect("the refusal");
+    assert!(why.contains("`gpt5`"), "{why}");
+    for name in [
+        "claude/opus5.6",
+        "claude/opus5.5",
+        "claude/sonnet5.6",
+        "claude/haiku5.5",
+        "claude/fable5.2",
+        "`opus`",
+        "`claude-opus-5-5`",
+    ] {
+        assert!(why.contains(name), "{name} missing from: {why}");
+    }
+    assert_eq!(Choice::refusal("claude"), None);
+    assert_eq!(Choice::refusal("claude/opus"), None);
+    assert_eq!(Choice::refusal("claude#../etc"), None);
+    assert_eq!(Choice::refusal("deepseek/flash"), None);
+    assert_eq!(Choice::refusal("claudette"), None);
+}
+
+/// The picker's entries: Claude Code itself, then one per friendly name, each labelled and described.
+#[test]
+fn the_picker_entries_are_claude_and_one_per_friendly_name() {
+    let entries = listed();
+    let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "claude",
+            "claude/opus5.6",
+            "claude/opus5.5",
+            "claude/sonnet5.6",
+            "claude/haiku5.5",
+            "claude/fable5.2"
+        ]
+    );
+    assert_eq!(entries[0].label, "Claude Code");
+    assert_eq!(entries[1].label, "Claude Code · opus5.6");
+    assert!(entries.iter().all(|e| e.facts == FACTS));
+    for e in &entries {
+        assert_eq!(
+            Choice::parse(&e.name).map(|c| c.name()),
+            Some(e.name.clone()),
+            "{}",
+            e.name
+        );
+    }
 }
 
 fn ask(tool: &str, input: Value) -> Ask {
