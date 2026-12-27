@@ -8,6 +8,8 @@
 
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use letibot_harnessd::config::{Config, ProviderConfig, Seat};
@@ -402,5 +404,75 @@ fn a_cloud_door_that_refuses_still_fails_fast() {
     assert!(
         took < Duration::from_secs(3),
         "a cloud door sat {took:?} on a refused connection: {said:?}"
+    );
+}
+
+/// The router in front of the door restarts while a request stands still in its queue: the queued
+/// stream is closed, the port refuses for a while, and the same port answers again. The place in
+/// line is gone, so the round is sent again rather than reported as a stalled queue.
+#[test]
+fn a_router_restart_under_a_queued_request_is_waited_out_and_sent_again() {
+    let scratch = letibot_sessionlog::testing::scratch("letibot-self-door-queued");
+    let dir = scratch.join("letibot");
+    std::fs::create_dir_all(&dir).expect("config dir");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("an ephemeral port");
+    let port = listener.local_addr().unwrap().port();
+    std::fs::write(
+        dir.join("providers.toml"),
+        format!(
+            "# Written by self_door_waits.rs. Nothing here is the operator's file.\n\
+             [provider.selfy]\nprotocol = \"chat-completions\"\nkey = \"sk-test\"\n\
+             model = \"m\"\nwindow = 32768\nhosting = \"self\"\n\
+             url = \"http://127.0.0.1:{port}/v1/chat/completions\"\n"
+        ),
+    )
+    .expect("providers.toml");
+    let queued = Arc::new(AtomicU64::new(0));
+    let seen = queued.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut s) = stream else { continue };
+            let (line, _) = read_request(s.try_clone().expect("clone"));
+            if !line.starts_with("POST ") {
+                let _ = answer_probe(s);
+                continue;
+            }
+            seen.fetch_add(1, Ordering::SeqCst);
+            let _ = write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+                 Content-Length: 100000\r\nX-Llama-Queue-Position: 7\r\n\
+                 X-Llama-Queue-Depth: 21\r\nConnection: close\r\n\r\n"
+            );
+            for _ in 0..8 {
+                let _ = writeln!(s, ": queued 7/21");
+                let _ = s.flush();
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            break;
+        }
+        // The listener and the queued connection are both gone here.
+        drop(listener);
+        std::thread::sleep(Duration::from_secs(5));
+        serve_on(port);
+    });
+
+    let cfg = config(&scratch, "queued", "selfy");
+    let parts = Parts::load(&cfg).expect("parts load");
+    let hub = Hub::new(cfg.session_id.clone());
+    let mut h = Harness::open(&parts, cfg, hub.clone()).expect("session opens");
+    let out = run_turn(&mut h, &mut Bare, Door::Prompt, |h| {
+        h.submit_operator(PROMPT).map(Some)
+    })
+    .expect("a turn runs");
+    let said = warnings(&hub);
+    assert_eq!(queued.load(Ordering::SeqCst), 1, "it was queued: {said:?}");
+    assert!(
+        out.is_ok(),
+        "a router restart ended the queued turn: {out:?}; warnings: {said:?}"
+    );
+    assert!(
+        !said.iter().any(|s| s.starts_with("door_queue_stalled:")),
+        "a closed connection is not a stalled queue: {said:?}"
     );
 }
