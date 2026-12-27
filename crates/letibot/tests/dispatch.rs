@@ -98,6 +98,7 @@ fn the_help_lists_every_verb_and_keeps_its_descriptions_indented() {
     assert_eq!(code, Some(0), "`--help` is not a failure: {stderr}");
     for verb in [
         "stats [VERB]",
+        "usage [--since 24h]",
         "fb --session",
         "migrate",
         "attach github",
@@ -187,12 +188,13 @@ fn the_github_seat_answers_help_instead_of_polling_it() {
     }
 }
 
-/// Every verb answers for itself, and `stats` and `fb` show one example each - an example is
-/// what a person copies, and neither usage block had one.
+/// Every verb answers for itself, and `stats`, `usage` and `fb` show one example each - an
+/// example is what a person copies, and neither usage block had one.
 #[test]
 fn the_metrics_help_gives_an_example_for_each_verb() {
     for (args, verb) in [
         (vec!["stats", "--help"], "stats"),
+        (vec!["usage", "--help"], "usage"),
         (vec!["fb", "--help"], "fb"),
     ] {
         let (code, stdout, stderr) = run(&args);
@@ -210,6 +212,7 @@ fn the_metrics_help_gives_an_example_for_each_verb() {
 fn a_metrics_mistake_is_two_lines_and_names_the_verb_to_ask() {
     for (args, what) in [
         (vec!["stats", "turn"], "unknown verb"),
+        (vec!["usage", "--by", "agent"], "is not a grouping"),
         (vec!["fb"], "--session"),
     ] {
         let (code, _, stderr) = run(&args);

@@ -70,6 +70,7 @@ mod session;
 mod stats;
 mod store;
 mod targets;
+mod usage;
 mod whereis;
 
 /// What this invocation is being asked to be. No catch-all variant: an unknown name is an
@@ -292,6 +293,7 @@ pub const VERB_WORDS: &[&str] = &[
     "shadow",
     "stats",
     "ui",
+    "usage",
     "where",
 ];
 
@@ -516,6 +518,9 @@ fn main() -> ExitCode {
                 };
                 if word == "stats" {
                     stats::run_stats(&tail())
+                } else if word == "usage" {
+                    // Token use by model, folder, session or day: the metrics file's rounds summed.
+                    usage::run(&tail())
                 } else if word == "--verbs" || word == "verbs" {
                     // The list a launcher reads before it treats a word as a prompt: one copy of
                     // "what letibot answers", so a verb cannot become a billed turn by omission.
@@ -650,6 +655,9 @@ ROLES
 VERBS
   stats [VERB]                read metrics.db: today, waits, deliveries, tools, models,
                               turns, feedback, session ID, sql
+  usage [--since 24h] [--by   token use from metrics.db by model, folder, session or day:
+          model|folder|       input, cached, re-prefill and output tokens, cache hit, cost
+          session|day]        where priced, rounds unpriced
   boundary [--mode NAME]      what a command gets: paths, network, env, hidden
   notes path|push             the notes checkout, and the one step that pushes it
   shadow replay SESSION|DIR   score a shadow job against logged sessions, read-only;

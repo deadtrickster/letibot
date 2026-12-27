@@ -298,6 +298,36 @@ letibot stats [VERB] [--since 1d] [--session S] [--db PATH]
 The bare verb is `today`, so `letibot stats` is the one command to remember, and `stats sql` is the door for a
 question this table has no verb for.
 
+### 3.3 `letibot usage` - token use by model, folder, session or day
+
+The same file, one question: what did the box's model rounds cost in tokens, and how much of each prompt did the
+cache serve. `crates/metrics/src/usage.rs` is the one reader; the shell verb, the head API's `GET /v1/usage` and
+the TUI's `/usage` all answer from it, so no two of them can count a token differently.
+
+```
+letibot usage [--since 24h] [--by model|folder|session|day] [--db PATH] [--sessions PATH]
+
+  input        prompt tokens as the provider counted them, cached included
+  cached       the part of input the prefix cache served
+  re-prefill   input - cached: what was prefilled again
+  output       generated tokens
+  cache_hit_%  cached / input
+  cost_usd     over the rounds that carried a price; blank where none did
+  unpriced     rounds that carried no price - a local door's, or a model nobody prices
+```
+
+Only `round` rows are summed: a `turn.end` row carries the same tokens over its rounds, and a reader that took both
+would double every turn. `--by folder` joins the sessions index (`shared.db`, or `sessions.db` on a store never
+split, attached read-only as `s`) for a session's `workspace_root`; `--by session` reads its title from there too. A
+round whose session the index has no row for is filed under `(none)` and never under another folder. Raw rows are
+kept `[metrics] keep_days`; the title says how far back the file's rounds go, and `daily` has no session or folder to
+group by, so a span older than that answers from the raw rows alone.
+
+A Claude Code turn is one round too: its `result` usage is written as a `round` row named for the Claude model,
+with `input_tokens + cache_read + cache_creation` as input, `cache_read` as cached and `total_cost_usd`'s delta as
+the price (`crates/harnessd/src/harness/claude_turn.rs`), so children running on Claude Code count where the
+letibot-engine ones do.
+
 ## 4. Instrumentation points
 
 Every site in the daemon calls **one function in `crates/harnessd/src/instruments.rs`**, on one line, so a merge
