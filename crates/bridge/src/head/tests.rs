@@ -1743,3 +1743,25 @@ fn a_card_from_a_sibling_session_is_known_by_its_id() {
     assert!(!a_siblings_card(me, "cc-abc-1", false));
     assert!(!a_siblings_card("", "adj-s-1-0001", false));
 }
+
+/// A follow-up sent to a session that ran before is owed a turn until that turn starts: its worker
+/// may be opening again, and until then the head reads idle.
+#[test]
+fn a_sent_prompt_is_owed_a_turn_until_one_starts() {
+    let mut s = State::of("s");
+    assert!(!s.owes_a_turn(), "between turns with nothing sent");
+    s.prompt_owed = true;
+    assert!(s.owes_a_turn(), "sent, and no turn took it yet");
+    let env = |seq, event| Envelope {
+        session_id: "s".into(),
+        seq,
+        ts: 1,
+        event,
+    };
+    s.event(env(1, letibot_sessionlog::testing::turn_started("t2")));
+    assert!(!s.owes_a_turn(), "the turn took it");
+    assert!(
+        State::default().owes_a_turn(),
+        "a session that never ran one"
+    );
+}

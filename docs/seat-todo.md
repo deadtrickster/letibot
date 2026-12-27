@@ -159,7 +159,9 @@ is what makes its parent's `Child` need met. The seat's snapshot is the held hea
 its head changed, or it had a job of its own running. A package stays a child between turns while
 it has an open job, an ask, or anything the daemon's own `waiting_on` names - the last is not the
 same as an open job, because `waiting_on` is the job watcher's answer and `jobs_open` the process
-host's. The room to breathe (`CHILD_ROOM_TO_BREATHE`, thirty minutes) is
+host's. It is a child, too, while a turn is still to come: none has ever run in it, or a prompt this
+bridge sent has started none (`State::owes_a_turn`). A start on a VM or another host answers at once
+with the brief queued, and the head reads idle until the worker opens. The room to breathe (`CHILD_ROOM_TO_BREATHE`, thirty minutes) is
 measured from `quiet_for`, not `age`, so an hour-long package that is still moving keeps the row
 quiet, and one quiet for thirty minutes is the *stuck* case the notice steers to, exactly as a
 subagent is (`when_a_young_child_grows_up` arms that deadline).

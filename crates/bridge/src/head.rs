@@ -609,6 +609,9 @@ pub struct State {
     /// head watched. `wait` needs it to tell *a session between turns* from *a session that
     /// has never run one* - and only the first of those is a turn that ended.
     pub turned: bool,
+    /// A prompt this head sent that no turn has started on: the daemon says nothing about it while
+    /// the session's worker is still opening.
+    prompt_owed: bool,
     /// The compact progress `leticode_events` answers from.
     pub events: Ring,
     /// The rows the last `Peek { shape: Rows }` answered with, and the session they are
@@ -700,6 +703,7 @@ impl State {
             // fact rather than a list not yet fetched. A caller that means "this head has not read the
             // job list yet" says so with [`Self::blind_to_jobs`].
             jobs_seen: true,
+            turned: true,
             ..State::default()
         }
     }
@@ -710,6 +714,12 @@ impl State {
     pub fn blind_to_jobs(mut self) -> State {
         self.jobs_seen = false;
         self
+    }
+
+    /// Whether a turn is still to come here: none has ever run, or a sent prompt has started none.
+    /// A session whose VM or host is still opening reads idle for minutes with its brief queued.
+    pub(crate) fn owes_a_turn(&self) -> bool {
+        !self.turned || self.prompt_owed
     }
 
     /// Whether a quiet reading of this head ends a `wait`. `armed` says the wait saw a turn, call,
@@ -1196,11 +1206,16 @@ impl State {
                 ViewTurnState::Failed { error, .. } => Turn::Failed(error.clone()),
             },
         };
-        self.turn_id = snap
+        let turn_id = snap
             .turn
             .as_ref()
             .map(|t| t.turn_id.clone())
             .unwrap_or_default();
+        // A turn this head did not see start is one that took what it sent.
+        if !turn_id.is_empty() && turn_id != self.turn_id {
+            self.prompt_owed = false;
+        }
+        self.turn_id = turn_id;
         // What answers this session, as the daemon last sent a round there. A head that attaches
         // between turns has no `TurnStarted` to read it from, and `leticode_status.model` would be
         // empty on exactly the session an orchestrator picks up cold.
@@ -1335,6 +1350,7 @@ impl State {
             SessionEvent::TurnStarted { turn_id, model, .. } => {
                 self.turn = Turn::Running;
                 self.turned = true;
+                self.prompt_owed = false;
                 self.turn_id = turn_id;
                 // The model this round was actually sent to, which is the only evidence a head has
                 // about where the session's turns go: `leticode_status` answers it.
@@ -1404,6 +1420,7 @@ impl State {
             SessionEvent::TurnFailed { error, .. } => {
                 self.turn = Turn::Failed(error.clone());
                 self.turned = true;
+                self.prompt_owed = false;
                 self.streaming.clear();
                 self.events.push(
                     Entry::of("failure", "failed")
@@ -2064,6 +2081,7 @@ impl Head {
             jobs_seen: g.jobs_seen,
             activity: g.activity.clone(),
             turned: g.turned,
+            prompt_owed: g.prompt_owed,
             events: g.events.clone(),
             // Not carried across: the peeked rows and the mode answers are read by the two
             // verbs that ask for them ([`Head::rows`], [`Head::ask_mode`]), and a transcript
@@ -2307,19 +2325,30 @@ impl Head {
                 letibot_sessionlog::QUEUE_PROMPT_SINCE
             ));
         }
-        let mut c = self.said_client()?;
+        // Before the send: the turn it starts may be folded before this call returns.
+        let owe = |owed: bool| {
+            let mut g = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::replace(&mut g.prompt_owed, owed)
+        };
+        let owed_before = owe(true);
         // `expected_seq = 0` is what the protocol reads as *I am not claiming a position*,
         // and `Hub::submit` accepts a prompt on a stale seq anyway. A bridge is a second
         // head on a session a person may be typing into, so it must never drop what it was told.
-        c.prompt_delivered(
-            0,
-            text,
-            attachments,
-            context,
-            self.speaks_as.clone(),
-            delivery,
-        )
-        .map_err(|e| e.to_string())
+        let sent = self.said_client().and_then(|mut c| {
+            c.prompt_delivered(
+                0,
+                text,
+                attachments,
+                context,
+                self.speaks_as.clone(),
+                delivery,
+            )
+            .map_err(|e| e.to_string())
+        });
+        if sent.is_err() {
+            owe(owed_before);
+        }
+        sent
     }
 
     /// Answer a card, by an option the card itself offered. The check is the bridge's as

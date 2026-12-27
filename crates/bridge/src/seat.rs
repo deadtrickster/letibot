@@ -936,11 +936,12 @@ fn read_packages(
         // the moment the head can answer for its jobs is the moment a row waiting on one may be asked
         // about again.
         signature.push_str(&format!(
-            "|{}:{running}:{}:{:?}:{older_daemon:?}:{}",
+            "|{}:{running}:{}:{:?}:{older_daemon:?}:{}:{}",
             state.session,
             state.is_readable(),
             state.jobs_open,
             state.jobs_seen,
+            state.owes_a_turn(),
         ));
         for handle in &state.jobs_open {
             jobs = jobs
@@ -963,6 +964,7 @@ fn read_packages(
                 &state.jobs_open,
                 state.asks.len(),
                 !state.activity.waiting_on().is_empty(),
+                state.owes_a_turn(),
             )
         {
             continue;
@@ -1352,15 +1354,17 @@ fn render(rows: &[TodoItem]) -> String {
 }
 
 /// A package is still the seat's child while its turn runs, it waits on its own job, holds an ask,
-/// or the DAEMON says it waits on anything. `waiting_on` is the job watcher's answer and
+/// the DAEMON says it waits on anything, or a turn is still to come (its worker is opening and the
+/// brief is queued). `waiting_on` is the job watcher's answer and
 /// `jobs_open` the process host's, and a job whose completion is queued is not running.
 fn still_a_child(
     running: bool,
     jobs_open: &std::collections::BTreeSet<String>,
     asks: usize,
     waiting: bool,
+    owed: bool,
 ) -> bool {
-    running || !jobs_open.is_empty() || asks > 0 || waiting
+    running || !jobs_open.is_empty() || asks > 0 || waiting || owed
 }
 
 #[cfg(test)]
@@ -1461,17 +1465,20 @@ mod tests {
         let jobs: std::collections::BTreeSet<String> = ["j84628".to_string()].into();
         let none = std::collections::BTreeSet::new();
         assert!(
-            still_a_child(false, &jobs, 0, false),
+            still_a_child(false, &jobs, 0, false, false),
             "idle on a job of its own"
         );
-        assert!(still_a_child(false, &none, 1, false), "idle on an ask");
         assert!(
-            still_a_child(false, &none, 0, true),
+            still_a_child(false, &none, 1, false, false),
+            "idle on an ask"
+        );
+        assert!(
+            still_a_child(false, &none, 0, true, false),
             "the worker sitting on something IS the fact"
         );
-        assert!(still_a_child(true, &none, 0, false), "mid-turn");
+        assert!(still_a_child(true, &none, 0, false, false), "mid-turn");
         assert!(
-            !still_a_child(false, &none, 0, false),
+            !still_a_child(false, &none, 0, false, false),
             "idle with nothing open has ended"
         );
 
