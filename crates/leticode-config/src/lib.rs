@@ -554,6 +554,9 @@ pub struct LeticodeConfig {
     /// The `[daemon]` table: what a running daemon does about its own executable. See
     /// [`DaemonKeys`].
     pub daemon: DaemonKeys,
+    /// The `[rolling_compaction]` table: which doors fold from chunk records written in pauses.
+    /// See [`RollingKeys`].
+    pub rolling_compaction: RollingKeys,
     /// The `[subagents]` table: how many children run at once. See [`SubagentKeys`].
     pub subagents: SubagentKeys,
     /// The `[warnings]` table: what the head files and never draws. Read by the head, in
@@ -3475,6 +3478,29 @@ pub struct SessionKeys {
     pub auto_reseat: Option<bool>,
 }
 
+/// `[rolling_compaction]` in the user's `leticode.toml`: the doors whose sessions summarise chunks
+/// in their pauses and fold from those records at the wall. Off unless a key says on. A table of
+/// its own, so a daemon too old to know it skips it with a warning instead of refusing the file.
+/// `LETIBOT_ROLLING_COMPACTION` (1 or 0) in a daemon's environment wins over it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RollingKeys {
+    /// `default`: on for every door no other key names.
+    pub default: Option<bool>,
+    /// `doors`: the doors (preset names) it is on for.
+    pub doors: Option<Vec<String>>,
+}
+
+impl RollingKeys {
+    /// Whether rolling compaction is on for `door` by this table. Off when nothing says so.
+    pub fn on_for(&self, door: &str) -> bool {
+        let named = self
+            .doors
+            .as_ref()
+            .is_some_and(|d| d.iter().any(|n| n.eq_ignore_ascii_case(door.trim())));
+        named || self.default.unwrap_or(false)
+    }
+}
+
 /// `[daemon]` in the user's `leticode.toml`. `reexec_on_update: None` is `idle`: a daemon whose
 /// executable now holds another build re-executes itself onto it at the first idle moment.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -3793,6 +3819,60 @@ fn daemon_keys(
                 }
             },
             other => return Err(format!("{from}: [daemon] `{other}` is not a key; {keys}")),
+        }
+    }
+    Ok(out)
+}
+
+/// `[rolling_compaction]` in the user's `leticode.toml`: which doors fold from chunk records.
+fn rolling_keys(
+    value: &toml::Value,
+    path: &Path,
+    text: &str,
+    user: bool,
+) -> Result<RollingKeys, String> {
+    let keys = "the keys are `default` (true or false: on for every door) and `doors` (a list of \
+                door names it is on for, like [\"darwin\"])";
+    let table = table_at(value, path, text, "rolling_compaction", keys)?;
+    let mut out = RollingKeys::default();
+    for (key, v) in table {
+        let from = at(path, text, key, user);
+        if !user {
+            return Err(format!(
+                "{from}: [rolling_compaction] is the box's and is read from the user file only"
+            ));
+        }
+        match key.as_str() {
+            "default" => {
+                out.default = Some(v.as_bool().ok_or_else(|| {
+                    format!(
+                        "{from}: [rolling_compaction] default is true or false, not {}",
+                        kind_of(v)
+                    )
+                })?);
+            }
+            "doors" => {
+                let names = v
+                    .as_array()
+                    .and_then(|a| {
+                        a.iter()
+                            .map(|n| n.as_str().map(|s| s.trim().to_string()))
+                            .collect::<Option<Vec<String>>>()
+                    })
+                    .filter(|l| l.iter().all(|n| !n.is_empty()))
+                    .ok_or_else(|| {
+                        format!(
+                            "{from}: [rolling_compaction] doors is a list of door names, like \
+                             [\"darwin\"]"
+                        )
+                    })?;
+                out.doors = Some(names);
+            }
+            other => {
+                return Err(format!(
+                    "{from}: [rolling_compaction] `{other}` is not a key; {keys}"
+                ));
+            }
         }
     }
     Ok(out)
@@ -4519,6 +4599,10 @@ impl LeticodeConfig {
                 Some(v) => daemon_keys(v, path, text, level == Level::User)?,
                 None => DaemonKeys::default(),
             },
+            rolling_compaction: match &file.rolling_compaction {
+                Some(v) => rolling_keys(v, path, text, level == Level::User)?,
+                None => RollingKeys::default(),
+            },
             queue: match &file.queue {
                 Some(v) => queue_keys(v, path, text, level == Level::User)?,
                 None => QueueKeys::default(),
@@ -4922,6 +5006,7 @@ impl LeticodeConfig {
                     .clone()
                     .or_else(|| other.daemon.reexec_on_update.clone()),
             },
+            rolling_compaction: self.rolling_compaction.clone(),
             subagents: SubagentKeys {
                 max_running: other.subagents.max_running.or(self.subagents.max_running),
                 daemon_max_running: other
@@ -5356,6 +5441,9 @@ struct LeticodeConfigFile {
     /// The `[daemon]` table, see [`DaemonKeys`].
     #[serde(default)]
     daemon: Option<toml::Value>,
+    /// The `[rolling_compaction]` table, see [`RollingKeys`].
+    #[serde(default)]
+    rolling_compaction: Option<toml::Value>,
     /// The `[peering]` table, see [`PeeringKeys`].
     #[serde(default)]
     peering: Option<toml::Value>,
@@ -5499,6 +5587,7 @@ const TOP_LEVEL_FIELDS: &[&str] = &[
     "room",
     "catalogue",
     "daemon",
+    "rolling_compaction",
     "peering",
     "ui",
     "sessions",

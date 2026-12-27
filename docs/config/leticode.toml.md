@@ -424,6 +424,15 @@ A running daemon looks at its executable about once a minute. When the file ther
 |---|---|---|---|---|
 | `reexec_on_update` | "idle" \| "never" | "idle" | user only | re-execute onto a replaced executable's new build when idle, or keep running the old one |
 
+## `[rolling_compaction]`
+
+Rolling compaction: a session on a named door summarises chunks of its history in its pauses, at batch priority, and folds from those records at the wall with no summary turn; on a door with `delta_turns` a shadow lineage keeps the compacted prefix warm. Read live, so an edit applies at the session's next pause. `LETIBOT_ROLLING_COMPACTION=1` or `0` in a daemon's environment wins over this table. A table of its own, so an older daemon skips it with one warning.
+
+| key | type | default | level | meaning |
+|---|---|---|---|---|
+| `default` | bool | false | user only | on for every door the session may use |
+| `doors` | [string] | [] | user only | the doors (preset names) it is on for |
+
 ## `[subagents]`
 
 A spawn over a cap waits for a running child to answer, or is refused. A spawn with the objective of a running child is refused, naming it. Review-queue reviewers are outside these caps.
