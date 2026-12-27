@@ -7,6 +7,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::lifecycle;
+
 /// One git command in `dir`: stdout on success, git's own words (stderr, else stdout) on failure.
 pub fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     let out = Command::new("git")
@@ -373,6 +375,10 @@ pub fn remove_worktree(repo: &Path, wt: &Path, branch: &str) -> Result<(), Strin
             repo.display()
         ));
     }
+    if let Some(owner) = lifecycle::package_owner(wt) {
+        lifecycle::prove_worktree(wt, &owner)
+            .map_err(|why| format!("{} and `{branch}` are kept - {why}", wt.display()))?;
+    }
     let dirty = uncommitted_work(wt)?;
     if !dirty.is_empty() {
         return Err(format!(
@@ -397,6 +403,18 @@ pub fn delete_branch(repo: &Path, branch: &str) -> Result<(), String> {
         return Ok(());
     }
     git(repo, &["branch", "-D", branch]).map(|_| ())
+}
+
+/// [`delete_branch`] for the branch a worktree was on. A package's tree can have any branch checked
+/// out, so there only one letibot created goes; `wt` may be gone already.
+pub fn delete_branch_of(repo: &Path, wt: Option<&Path>, branch: &str) -> Result<(), String> {
+    if let Some(owner) = wt.and_then(lifecycle::package_owner)
+        && branch_head(repo, branch).is_some()
+        && !lifecycle::created_branch(repo, branch, &owner)
+    {
+        return Err(lifecycle::branch_unproven(branch));
+    }
+    delete_branch(repo, branch)
 }
 
 #[cfg(test)]

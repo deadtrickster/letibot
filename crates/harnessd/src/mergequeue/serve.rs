@@ -2393,7 +2393,7 @@ impl RepoQueue {
             }
         }
         if git::branch_head(&self.repo, held.branch).is_some() {
-            match git::delete_branch(&self.repo, held.branch) {
+            match git::delete_branch_of(&self.repo, Some(wt), held.branch) {
                 Ok(()) => found.released.push(format!("the branch `{}`", held.branch)),
                 Err(why) => found.kept = Some(("branch", why)),
             }

@@ -11,9 +11,9 @@ use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 
 pub use letibot_tools::git::{
-    Proof, branch_head, commit_on, commit_proof, commits_over, daemon_leftover, delete_branch, git,
-    head_of, is_ancestor, is_worktree_of, ref_proof, remove_worktree, repo_of_worktree, rev_parse,
-    uncommitted_work, words,
+    Proof, branch_head, commit_on, commit_proof, commits_over, daemon_leftover, delete_branch_of,
+    git, head_of, is_ancestor, is_worktree_of, ref_proof, remove_worktree, repo_of_worktree,
+    rev_parse, uncommitted_work, words,
 };
 
 /// The change a head carries over `onto`, as one patch id - what tells *the branch was rebased*
@@ -1018,7 +1018,7 @@ pub fn retire_branch(repo: &Path, branch: &str, worktree: Option<&str>) -> Resul
     if let Some(wt) = worktree {
         remove_worktree(repo, Path::new(wt), branch)?;
     }
-    delete_branch(repo, branch)
+    delete_branch_of(repo, worktree.map(Path::new), branch)
 }
 
 /// Remove a superseded branch's worktree and the branch, but only when there is nothing in
