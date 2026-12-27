@@ -3731,7 +3731,7 @@ impl Tool for TodoWriteTool {
              a queue row, another board's row (`todo`) or the operator's answer (`needs`); a \
              top-level `wait_on` is for a row already on the board. An operator wait is a card: \
              the person chooses, answers, or abstains — an abstention is an answer: proceed and \
-             state your assumption. `wait_on`'s `ask` asks another session in a room.\n\n\
+             state the assumption you proceed on. `wait_on`'s `ask` asks another session in a room.\n\n\
              A row whose work is still open is NOT marked `completed`: the call is refused, \
              naming the blockers; `force: true` with a `reason` takes it and records why.",
             json!({
@@ -3902,6 +3902,138 @@ impl Tool for TodoReadTool {
 
     fn invoke(&self, _ctx: &mut InvokeCtx<'_>, _args: &Value) -> Invocation {
         Invocation::ok(render_reading(&self.board.snapshot()))
+    }
+}
+
+/// What one call moves, as the close guard reads it: the list's rows, the `update` and `operator`
+/// moves, and the rows the list renames.
+struct Closing<'a> {
+    rows: &'a [(String, TodoStatus, Vec<TodoNeed>)],
+    moves: &'a [&'a [(String, TodoStatus)]],
+    renames: &'a [(String, String)],
+}
+
+impl TodoWriteTool {
+    /// The forced closes of this call, or the refusal: a row newly marked done while the runtime's
+    /// guard says its work is still open is taken only with `force`'s reason.
+    #[allow(clippy::result_large_err)] // Invocation is the failed row the caller shows; boxing it reshapes the tool API
+    fn guard_closes(
+        &self,
+        before: &[TodoItem],
+        closing: &Closing<'_>,
+        force: Option<&str>,
+        jobs: Option<&dyn JobTable>,
+    ) -> Result<Vec<TodoForced>, Invocation> {
+        let Some(guard) = &self.close_guard else {
+            return Ok(Vec::new());
+        };
+        let same = |a: &str, b: &str| a.trim() == b.trim();
+        // The board as this call leaves it, so a `row` edge this same call completes is met.
+        let mut after = before.to_vec();
+        for (old, new) in closing.renames {
+            if let Some(row) = after.iter_mut().find(|t| same(&t.content, old)) {
+                row.content = new.clone();
+            }
+        }
+        let was_done: Vec<String> = after
+            .iter()
+            .filter(|t| t.status == TodoStatus::Completed)
+            .map(|t| t.content.trim().to_string())
+            .collect();
+        let mut named: Vec<&str> = Vec::new();
+        for (content, status, needs) in closing.rows {
+            named.push(content);
+            match after.iter_mut().find(|t| same(&t.content, content)) {
+                Some(row) => {
+                    row.status = *status;
+                    // A restated row that leaves its waits out still had them: dropping the edge in
+                    // the call that closes the row must not hide the work behind it.
+                    for need in needs {
+                        if !row.needs.contains(need) {
+                            row.needs.push(need.clone());
+                        }
+                    }
+                }
+                None => after.push(TodoItem {
+                    content: content.clone(),
+                    status: *status,
+                    by: TodoBy::Model,
+                    when: None,
+                    needs: needs.clone(),
+                }),
+            }
+        }
+        for (content, status) in closing.moves.iter().copied().flatten() {
+            named.push(content);
+            if let Some(row) = after.iter_mut().find(|t| same(&t.content, content)) {
+                row.status = *status;
+            }
+        }
+        let mut forced: Vec<TodoForced> = Vec::new();
+        let mut refused: Vec<String> = Vec::new();
+        for row in &after {
+            let content = row.content.trim();
+            if row.status != TodoStatus::Completed
+                || was_done.iter().any(|c| c == content)
+                || !named.iter().any(|n| n.trim() == content)
+            {
+                continue;
+            }
+            let blockers = guard.blockers(row, &after, jobs, self.children.as_deref());
+            if blockers.is_empty() {
+                continue;
+            }
+            match force {
+                Some(reason) => forced.push(TodoForced {
+                    content: content.to_string(),
+                    reason: reason.to_string(),
+                }),
+                None => refused.push(format!("`{content}`: {}", blockers.join("; "))),
+            }
+        }
+        if refused.is_empty() {
+            return Ok(forced);
+        }
+        let said = refused.join("; ");
+        Err(Invocation::failed(
+            format!("nothing was written: the row is not done - {said}"),
+            format!(
+                "nothing was written. Marking a row done is refused while its work is still open: \
+                 {said}. Finish the work first, take a wait that is over off the row with `wait_on` \
+                 and `detach: true`, or, if it really is done, send `force: true` with a `reason`, \
+                 which is recorded."
+            ),
+        ))
+    }
+}
+
+/// The `force`/`reason` pair: the reason when the call forces a close, `None` when it does not.
+#[allow(clippy::result_large_err)] // Invocation is the failed row the caller shows; boxing it reshapes the tool API
+fn close_force(args: &Value) -> Result<Option<&str>, Invocation> {
+    let force = match args.get("force") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => {
+            return Err(Invocation::failed(
+                "`force` is a boolean".to_string(),
+                "nothing was written. Send `force: true` beside a non-empty `reason` to mark a row \
+                 done while its work is still open."
+                    .to_string(),
+            ));
+        }
+    };
+    if !force {
+        return Ok(None);
+    }
+    match args.get("reason").and_then(Value::as_str).map(str::trim) {
+        Some(reason) if !reason.is_empty() => Ok(Some(reason)),
+        _ => Err(Invocation::failed(
+            "`force` needs a `reason`: say why the row is done while its work is still open"
+                .to_string(),
+            "nothing was written. `force: true` is only taken with a non-empty `reason`, and the \
+             reason is recorded with the forced close."
+                .to_string(),
+        )),
     }
 }
 
@@ -4144,117 +4276,23 @@ impl TodoWriteTool {
             Ok(v) => v,
             Err(inv) => return inv,
         };
-        // THE CLOSE GUARD: a row marked done while its work is still open is refused, unless the
-        // call forces it with a reason. The guard is the runtime's - this tool cannot see sessions,
-        // jobs or the queue - and a door without one refuses nothing.
-        let force = match args.get("force") {
-            None => false,
-            Some(v) => match v.as_bool() {
-                Some(b) => b,
-                None => {
-                    return Invocation::failed(
-                        "`force` is a boolean".to_string(),
-                        "nothing was written. Send `force: true` beside a non-empty `reason` to mark \
-                         a row done while its work is still open."
-                            .to_string(),
-                    );
-                }
-            },
+        let force = match close_force(args) {
+            Ok(v) => v,
+            Err(inv) => return inv,
         };
-        let reason = args
-            .get("reason")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .unwrap_or("");
-        if force && reason.is_empty() {
-            return Invocation::failed(
-                "`force` needs a `reason`: say in your own words why the row is done while its \
-                 work is still open"
-                    .to_string(),
-                "nothing was written. `force: true` is only taken with a non-empty `reason`, and \
-                 the reason is recorded with the forced close."
-                    .to_string(),
-            );
-        }
-        let mut forced_now: Vec<TodoForced> = Vec::new();
-        if let Some(guard) = &self.close_guard {
-            // The board as this call leaves it, so a `row` edge this same call completes is met.
-            let mut after = before_all.clone();
-            for (content, status) in updates.iter().chain(ops.iter()) {
-                if let Some(row) = after.iter_mut().find(|t| t.content.trim() == content.trim()) {
-                    row.status = *status;
-                }
-            }
-            for (content, status, needs) in &rows {
-                match after.iter_mut().find(|t| t.content.trim() == content.trim()) {
-                    Some(row) => {
-                        row.status = *status;
-                        row.needs = needs.clone();
-                    }
-                    None => after.push(TodoItem {
-                        content: content.clone(),
-                        status: *status,
-                        by: TodoBy::Model,
-                        when: None,
-                        needs: needs.clone(),
-                    }),
-                }
-            }
-            // Every row this call newly marks done, in the order the call names them.
-            let mut closed: Vec<TodoItem> = Vec::new();
-            let mut close = |content: &str| {
-                let was = before_all.iter().any(|t| {
-                    t.content.trim() == content.trim() && t.status == TodoStatus::Completed
-                });
-                if !was
-                    && let Some(row) = after.iter().find(|t| t.content.trim() == content.trim())
-                    && !closed.iter().any(|c| c.content == row.content)
-                {
-                    closed.push(row.clone());
-                }
-            };
-            for (content, status, _) in &rows {
-                if *status == TodoStatus::Completed {
-                    close(content);
-                }
-            }
-            for (content, status) in updates.iter().chain(ops.iter()) {
-                if *status == TodoStatus::Completed {
-                    close(content);
-                }
-            }
-            let mut refused: Vec<String> = Vec::new();
-            for row in &closed {
-                let blockers = guard.blockers(row, &after, jobs, self.children.as_deref());
-                if blockers.is_empty() {
-                    continue;
-                }
-                if force {
-                    self.board.record_forced(row.content.trim(), reason);
-                    forced_now.push(TodoForced {
-                        content: row.content.trim().to_string(),
-                        reason: reason.to_string(),
-                    });
-                } else {
-                    refused.push(format!(
-                        "`{}`: {}",
-                        row.content.trim(),
-                        blockers.join("; ")
-                    ));
-                }
-            }
-            if !refused.is_empty() {
-                let said = refused.join("; ");
-                return Invocation::failed(
-                    format!("nothing was written: the row is not done — {said}"),
-                    format!(
-                        "nothing was written. Marking a row done is refused while its work is still \
-                         open: {said}. Finish or drop the work first, or — if it really is done — \
-                         send `force: true` with a `reason`, which is recorded."
-                    ),
-                );
-            }
-        }
+        let forced_now = match self.guard_closes(
+            &before_all,
+            &Closing {
+                rows: &rows,
+                moves: &[&updates, &ops],
+                renames: &renames,
+            },
+            force,
+            jobs,
+        ) {
+            Ok(v) => v,
+            Err(inv) => return inv,
+        };
         // The waits are resolved - handles, children, other boards, room asks - before anything is
         // written, so a call that carries both halves is refused whole when either half cannot be.
         // The list is the top-level one PLUS every `wait_on` written inside its own entry, so both
@@ -4436,6 +4474,7 @@ impl TodoWriteTool {
             .collect();
         let mut out = render_answer(&board, &changed);
         for forced in &forced_now {
+            self.board.record_forced(&forced.content, &forced.reason);
             out.push_str(&format!(
                 "\n`{}` was marked done with `force`: {}\n",
                 forced.content, forced.reason

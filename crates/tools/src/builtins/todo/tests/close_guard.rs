@@ -39,7 +39,10 @@ impl CloseGuard for Blocked {
     }
 }
 
-fn tool_with(guard: Arc<dyn CloseGuard>, initial: Vec<TodoItem>) -> (TodoWriteTool, Arc<TodoBoard>) {
+fn tool_with(
+    guard: Arc<dyn CloseGuard>,
+    initial: Vec<TodoItem>,
+) -> (TodoWriteTool, Arc<TodoBoard>) {
     let board = Arc::new(TodoBoard::new(initial));
     let tool = TodoWriteTool::new(board.clone()).with_close_guard(guard);
     (tool, board)
@@ -68,7 +71,11 @@ fn a_row_marked_done_while_its_work_is_open_is_refused() {
         None,
     );
     assert_ne!(r.outcome, ToolOutcome::Ok, "{}", r.payload);
-    assert!(r.payload.contains("child s-1 is still running"), "{}", r.payload);
+    assert!(
+        r.payload.contains("child s-1 is still running"),
+        "{}",
+        r.payload
+    );
     assert_eq!(
         board
             .snapshot()
@@ -163,7 +170,11 @@ fn a_new_row_added_completed_is_checked() {
         None,
     );
     assert_ne!(r.outcome, ToolOutcome::Ok, "{}", r.payload);
-    assert!(r.payload.contains("job j1 is still running"), "{}", r.payload);
+    assert!(
+        r.payload.contains("job j1 is still running"),
+        "{}",
+        r.payload
+    );
 }
 
 #[test]
@@ -178,11 +189,72 @@ fn a_row_completed_in_the_operator_list_is_checked() {
         None,
     );
     assert_ne!(r.outcome, ToolOutcome::Ok, "{}", r.payload);
-    assert!(
-        r.payload.contains("the operator's answer"),
-        "{}",
-        r.payload
+    assert!(r.payload.contains("the operator's answer"), "{}", r.payload);
+}
+
+/// The whole-list spelling: the row is restated `completed` with its waits left out. The guard must
+/// still be handed the edges the row had, or the commonest close walks past it.
+#[test]
+fn a_row_restated_done_without_its_waits_is_checked_with_the_waits_it_had() {
+    struct ByEdge;
+    impl CloseGuard for ByEdge {
+        fn blockers(
+            &self,
+            row: &TodoItem,
+            _board: &[TodoItem],
+            _jobs: Option<&dyn JobTable>,
+            _children: Option<&dyn ChildTodos>,
+        ) -> Vec<String> {
+            row.needs
+                .iter()
+                .filter_map(|n| match n {
+                    TodoNeed::Queue { id } => Some(format!("waits on queue {id}")),
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+    let (tool, board) = tool_with(
+        Arc::new(ByEdge),
+        vec![TodoItem {
+            needs: vec![TodoNeed::Queue { id: "m-1".into() }],
+            ..row("land the port", TodoStatus::InProgress, TodoBy::Model)
+        }],
     );
+    let r = tool.write(
+        &json!({"todos": [{"content": "land the port", "status": "completed"}]}),
+        None,
+    );
+    assert_ne!(r.outcome, ToolOutcome::Ok, "{}", r.payload);
+    assert!(r.payload.contains("waits on queue m-1"), "{}", r.payload);
+    assert_eq!(board.snapshot()[0].status, TodoStatus::InProgress);
+    assert!(
+        board.take_forced().is_empty(),
+        "a refused close records nothing"
+    );
+}
+
+/// A forced call refused further down wrote nothing, so no forced close is recorded for it.
+#[test]
+fn a_forced_call_that_is_refused_records_no_forced_close() {
+    let guard = Blocked::new("the work", "child s-1 is still running");
+    let (tool, board) = tool_with(
+        guard,
+        vec![row("the work", TodoStatus::InProgress, TodoBy::Model)],
+    );
+    let r = tool.write(
+        &json!({
+            "update": [
+                {"content": "the work", "status": "completed"},
+                {"content": "no such row", "status": "completed"}
+            ],
+            "force": true,
+            "reason": "dropped"
+        }),
+        None,
+    );
+    assert_ne!(r.outcome, ToolOutcome::Ok, "{}", r.payload);
+    assert!(board.take_forced().is_empty());
 }
 
 #[test]
