@@ -557,7 +557,7 @@ fn down_span(stop: &Stopped, back_ms: u64) -> String {
 /// a turn is open from the row that starts it until the answer that ends it, and rows filed
 /// between turns say nothing about it.
 ///
-/// A prompt or a peer's line starts a turn; an `Assistant` with no call ends it; anything the
+/// A prompt, a peer's line or a delivered room message starts a turn; an `Assistant` with no call ends it; anything the
 /// model produced or was handed inside one leaves it open. A `Notice`, a `System` boundary and a
 /// `User` row in this session's own voice change nothing, or every restart would wake a session
 /// for work it had already done.
@@ -650,6 +650,8 @@ pub fn open_turn_began(items: &[TranscriptItem]) -> Option<usize> {
                 // closes it. Every other harness row is said between turns.
                 Speaker::Agent if a_parks_resume(item) => true,
                 Speaker::Agent if ends_a_park(item) => false,
+                // Stored only by the turn that reads it, so with nothing after it that turn was cut.
+                Speaker::Agent if carries_a_message(item) => true,
                 Speaker::Agent => open,
             },
             TranscriptItem::Assistant { tool_calls, .. } => !tool_calls.is_empty(),
@@ -662,6 +664,17 @@ pub fn open_turn_began(items: &[TranscriptItem]) -> Option<usize> {
         }
     }
     open.then_some(began).flatten()
+}
+
+/// Whether a row hands the session a room message or a dm it answers for.
+fn carries_a_message(item: &TranscriptItem) -> bool {
+    let TranscriptItem::User { parts, .. } = item else {
+        return false;
+    };
+    parts.iter().any(|p| {
+        matches!(p, letibot_transcript::UserPart::Text { text }
+            if letibot_room::chat::carries_an_addressed_message(text))
+    })
 }
 
 /// Whether a row is the harness's own sentence ending the turn a park left parked - the operator's

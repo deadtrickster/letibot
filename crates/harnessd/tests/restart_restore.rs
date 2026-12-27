@@ -2609,13 +2609,43 @@ fn a_restored_session_with_an_open_todo_row_is_woken_and_its_turn_carries_the_re
 /// result.
 #[test]
 fn a_restored_session_that_was_mid_turn_is_woken() {
+    woken_after_a_turn_cut_at(
+        "restart-owed-midturn",
+        TranscriptItem::Assistant {
+            text: String::new(),
+            tool_calls: vec![ToolCall {
+                id: "call_restart".into(),
+                name: "bash".into(),
+                arguments: r#"{"command":"letibot --stop"}"#.into(),
+            }],
+            truncated: false,
+        },
+    );
+}
+
+/// So is one cut in its first request: the message is stored and nothing answered it.
+#[test]
+fn a_restored_session_cut_in_its_first_request_is_woken() {
+    woken_after_a_turn_cut_at(
+        "restart-owed-first-request",
+        TranscriptItem::User {
+            speaker: letibot_transcript::Speaker::Agent,
+            parts: vec![letibot_transcript::UserPart::Text {
+                text: "#8992 [dm] from cc@peer (external) to dm\n> continue".into(),
+            }],
+        },
+    );
+}
+
+/// A session whose stored rows end on `last` is rung and takes its turn with nothing said to it.
+fn woken_after_a_turn_cut_at(tag: &str, last: TranscriptItem) {
     let Some(_) = letibot_harnessd::vocab_gguf() else {
         return;
     };
     let Some(_) = room::room_for("eighteen daemons and their children in parallel", 1024) else {
         return;
     };
-    let dir = Scratch::new("restart-owed-midturn");
+    let dir = Scratch::new(tag);
     let parts = parts_for(&config(
         &dir.repo(),
         &dir.store(),
@@ -2626,8 +2656,7 @@ fn a_restored_session_that_was_mid_turn_is_woken() {
     seed_session(&parts, &cfg);
     let store = Store::open(&dir.store()).unwrap();
     old_daemon_stopped(&store, Duration::from_secs(1));
-    // The last row the dying daemon left: a call was issued and its result never written. The
-    // transcript is the one the seeded daemon's own open made, so the prefix and the anchor are
+    // The last row the dying daemon left. The transcript is the one the seeded daemon's own open made, so the prefix and the anchor are
     // its own and only the row is the fixture's.
     let transcript = store
         .current_transcript_id(PARENT)
@@ -2643,15 +2672,7 @@ fn a_restored_session_that_was_mid_turn_is_woken() {
         .append_item(
             &transcript,
             0,
-            &TranscriptItem::Assistant {
-                text: String::new(),
-                tool_calls: vec![ToolCall {
-                    id: "call_restart".into(),
-                    name: "bash".into(),
-                    arguments: r#"{"command":"letibot --stop"}"#.into(),
-                }],
-                truncated: false,
-            },
+            &last,
             &letibot_tokencore::LedgerRow {
                 item_id: format!("{transcript}.0"),
                 tok_offset: prefix_tokens.len() as u32,
