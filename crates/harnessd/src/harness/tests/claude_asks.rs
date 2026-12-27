@@ -197,3 +197,40 @@ fn a_subagents_ask_is_its_card_and_the_answer_reaches_claude_code() {
         "an answered card is closed"
     );
 }
+
+/// A process that dies under the turn fails it with its last stderr lines in the sentence (a bad
+/// flag, a lost login: the real CLI says them nowhere else), without any line shaped like a key,
+/// and the same words are said on the session.
+#[test]
+fn a_process_that_dies_under_the_turn_fails_it_with_what_it_said_on_stderr() {
+    let (_own, _bin, cfg) = a_seat("die");
+    let (mut h, hub) = open(&cfg);
+    h.session
+        .append_items(
+            &h.engine,
+            &[TranscriptItem::User {
+                speaker: letibot_transcript::Speaker::Operator,
+                parts: vec![UserPart::Text {
+                    text: "FAKE-DIE".into(),
+                }],
+            }],
+            &mut letibot_turn::events::NullSink,
+        )
+        .expect("the words append");
+    let err = h.claude_rounds().expect_err("the fake died under the turn");
+    let failure = err.to_string();
+    assert!(
+        failure.contains("`claude -p` exited in the middle of the turn"),
+        "{failure}"
+    );
+    assert!(
+        failure.contains("Error: unknown option '--fake-die'"),
+        "{failure}"
+    );
+    assert!(!failure.contains("sk-ant"), "no key-shaped line: {failure}");
+    let warned = said(&hub).into_iter().find_map(|e| match e {
+        SessionEvent::Warning { code, detail, .. } if code == "claude_exit" => Some(detail),
+        _ => None,
+    });
+    assert_eq!(warned.as_deref(), Some(failure.as_str()));
+}

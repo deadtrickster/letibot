@@ -349,6 +349,16 @@ saying "Claude Code withdrew the ask", and nothing is ever answered for a withdr
 (or `decision_reason_type`, the real CLI's spelling on a piped command: `subcommandResults`) and
 `blocked_path` are on the card's detail, so a routine ask is told from an auto-mode pause.
 
+### What the child says on stderr
+
+Claude Code says a bad flag, a failed `apiKeyHelper` and a dying background task on stderr, and nowhere else.
+The child's stderr is kept as its last 40 lines, and a line that may hold a credential is dropped and never
+shown (a word that names one, or a 40-character key-shaped run). They go into the failure of a turn the
+process died under (`claude -p` exited in the middle of the turn; its last lines on stderr: …`) and onto the
+session as the `claude_exit` warning. A lost login is not on stderr at all, measured on 2.1.358 with an empty
+config directory: the CLI ends the turn with `is_error` and `api_error: "no_credential"`, in the words
+"Not logged in · Please run /login".
+
 ## The queue, from the orchestrator's side (B5)
 
 - **A package's worker never touches the queue** (Q1): its job ends at a commit on its branch.

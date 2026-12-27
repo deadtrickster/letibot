@@ -577,9 +577,12 @@ impl Harness {
                 }
                 Err(RecvTimeoutError::Disconnected) => {
                     self.claude_close_cards(&mut open, "Claude Code's process ended");
-                    return Err(HarnessError::Setup(
-                        "`claude -p` exited in the middle of the turn".into(),
-                    ));
+                    // Its last words on stderr go with the failure, and to the session: Claude Code
+                    // says a bad flag or a lost login nowhere else.
+                    proc.wait_exit(Duration::from_secs(2));
+                    let said = crate::claude_engine::mid_turn_exit(&proc.stderr_tail());
+                    self.hub.warn("claude_exit", said.clone());
+                    return Err(HarnessError::Setup(said));
                 }
             }
         };
