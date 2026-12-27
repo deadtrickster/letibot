@@ -574,6 +574,11 @@ fn session_fallback(cfg: &mut Config) {
     if let Some(n) = cfg.leticode.length_continuations {
         cfg.length_continuations = n;
     }
+    // And Claude Code's turn cap: absent in both files leaves no cap, whatever this session's own
+    // `/models` line may set later.
+    if let Some(n) = cfg.leticode.claude.max_turns {
+        cfg.claude_max_turns = Some(n);
+    }
     // And what a usage limit does. The file's own word, else switch when a list exists and wait
     // without one: a limit with a known reset never fails a session.
     cfg.on_limit = cfg.leticode.limit_policy();

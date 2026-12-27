@@ -309,7 +309,7 @@ fn a_switch_whose_moment_is_a_fold_is_applied_by_the_fold_and_by_no_turn() {
         None,
         false,
         Some(models::SwitchWhen::OnCompaction),
-        Vec::new(),
+        None,
     );
     assert!(reply.ok, "{:?}", reply.lines);
     assert!(
@@ -387,7 +387,7 @@ fn a_fold_bound_switch_waits_across_a_restart_for_a_fold() {
             None,
             false,
             Some(models::SwitchWhen::OnCompaction),
-            Vec::new(),
+            None,
         );
         let (open, _, _) = switches(&store, &cfg.session_id);
         assert_eq!(open, 1, "the fold-bound switch is in the store too");

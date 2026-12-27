@@ -6170,6 +6170,7 @@ fn sessions_start_route(stream: &mut TcpStream, server: &Server, label: &str, bo
         host,
         vm,
         want.prompt.as_deref(),
+        want.max_turns,
         &identity,
     ) {
         Ok(id) => id,
@@ -6190,6 +6191,8 @@ struct StartWant {
     model: Option<String>,
     mode: Option<String>,
     prompt: Option<String>,
+    /// The Claude Code turn cap, given only with that engine.
+    max_turns: Option<u32>,
 }
 
 impl StartWant {
@@ -6290,6 +6293,28 @@ fn start_want(body: &[u8]) -> Result<StartWant, (&'static str, String)> {
         optional("engine")?,
         optional("claude_session")?,
     )?;
+    let on_claude = model
+        .as_deref()
+        .is_some_and(letibot_harnessd::claude_engine::Choice::names);
+    let max_turns = match v.get("max_turns") {
+        None | Some(Value::Null) => None,
+        Some(n) => match n.as_u64().and_then(|n| u32::try_from(n).ok()) {
+            Some(n) if n > 0 && on_claude => Some(n),
+            Some(n) if n > 0 => {
+                return Err((
+                    "invalid_request",
+                    "`max_turns` caps Claude Code's turns: send it with `\"engine\":\"claude\"`"
+                        .into(),
+                ));
+            }
+            _ => {
+                return Err((
+                    "invalid_request",
+                    "`max_turns` must be a whole number of turns, at least 1".into(),
+                ));
+            }
+        },
+    };
     let mode = optional("mode")?.filter(|m| !m.trim().is_empty());
     let prompt = optional("prompt")?.filter(|p| !p.trim().is_empty());
     Ok(StartWant {
@@ -6299,6 +6324,7 @@ fn start_want(body: &[u8]) -> Result<StartWant, (&'static str, String)> {
         model,
         mode,
         prompt,
+        max_turns,
     })
 }
 
@@ -6410,6 +6436,20 @@ mod claude_start_tests {
             want.model.as_deref(),
             Some("claude#053ad213-08e0-49ae-9dba-cc3fe46a282f")
         );
+        assert_eq!(want.max_turns, None);
+        let start = |rest: &str| {
+            start_want(format!(r#"{{"folder":"/w","host":"local",{rest}}}"#).as_bytes())
+                .map(|w| w.max_turns)
+                .map_err(|(code, _)| code)
+        };
+        assert_eq!(start(r#""engine":"claude","max_turns":40"#), Ok(Some(40)));
+        for bad in [
+            r#""max_turns":40"#,
+            r#""engine":"claude","max_turns":0"#,
+            r#""engine":"claude","max_turns":"40""#,
+        ] {
+            assert_eq!(start(bad), Err("invalid_request"), "{bad}");
+        }
     }
 }
 

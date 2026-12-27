@@ -192,6 +192,7 @@ fn carry_row(cfg: &Config) -> Option<i64> {
 fn switch(h: &mut Harness) -> Vec<String> {
     let reply = h.run_on_claude(
         Choice::parse("claude").expect("`claude` is a choice"),
+        None,
         Vec::new(),
     );
     assert!(reply.ok, "{:?}", reply.lines);
@@ -466,13 +467,13 @@ fn the_colon_form_switches_the_engine_and_an_unknown_model_is_refused_by_name() 
     let (_own, _bin, cfg) = a_seat("colon-form");
     let mut h = open(&cfg);
 
-    let reply = h.apply_models_line("claude:opus5.5", None, None, false, None, Vec::new());
+    let reply = h.apply_models_line("claude:opus5.5", None, None, false, None, None);
     assert!(reply.ok, "{:?}", reply.lines);
     assert_eq!(h.config().engine, Engine::Claude);
     assert_eq!(h.config().claude.model.as_deref(), Some("claude-opus-5-5"));
     assert_eq!(h.config().claude.name(), "claude/opus5.5");
 
-    let refused = h.apply_models_line("claude", Some("gpt5"), None, false, None, Vec::new());
+    let refused = h.apply_models_line("claude", Some("gpt5"), None, false, None, None);
     assert!(!refused.ok, "{:?}", refused.lines);
     let said = refused.lines.join("\n");
     assert!(
@@ -480,4 +481,44 @@ fn the_colon_form_switches_the_engine_and_an_unknown_model_is_refused_by_name() 
         "{said}"
     );
     assert_eq!(h.config().claude.name(), "claude/opus5.5", "nothing moved");
+}
+
+/// `max_turns=` is this session's cap: it reaches `claude -p`, survives a restart, ends a turn with
+/// the row that names it, and `/retry` then goes on with a prompt of its own.
+#[test]
+fn a_turn_cap_reaches_claude_survives_a_restart_and_retry_continues() {
+    let (own, bin, cfg) = a_seat("turn-cap");
+    let mut h = open(&cfg);
+    let reply = h.apply_a_models_line("models claude:opus5.5 max_turns=7");
+    assert!(reply.ok, "{:?}", reply.lines);
+    drop(h);
+
+    let mut h = open(&cfg);
+    h.restore_provider_choice();
+    assert_eq!(h.config().claude_max_turns, Some(7));
+
+    h.submit_operator("FAKE-CAP please")
+        .expect("a capped turn is a turn");
+    let argv = std::fs::read_to_string(bin.join("argv")).expect("the fake logged its argv");
+    assert!(argv.contains("--max-turns 7"), "{argv}");
+    let rows = h.hub.warnings();
+    assert!(
+        rows.iter()
+            .any(|w| w.detail == "Claude Code stopped at its turn cap (7); /retry continues"),
+        "{rows:?}"
+    );
+    assert!(h.has_failed_turn(), "`/retry` is offered");
+    h.retry_failed_turn().expect("the turn goes on");
+    let told = std::fs::read_to_string(bin.join("stdin")).expect("the fake logged its stdin");
+    assert!(told.contains(crate::harness::claude_turn::GO_ON), "{told}");
+    assert!(
+        !h.has_failed_turn(),
+        "a finished turn leaves nothing to retry"
+    );
+
+    let lifted = h.apply_a_models_line("models claude max_turns=none");
+    assert!(lifted.ok, "{:?}", lifted.lines);
+    assert_eq!(h.config().claude_max_turns, None);
+    drop(h);
+    drop(own);
 }

@@ -381,6 +381,7 @@ fn the_handshake_is_the_first_line_a_process_reads() {
         session: "s-handshake".into(),
         room_name: None,
         home: None,
+        max_turns: None,
     };
     let ring: Ring = Arc::new(|| {});
     let say: Say = Arc::new(|_| {});
@@ -447,6 +448,7 @@ fn a_session_id_maps_to_one_stable_claude_id() {
         session: "s-1796771920593962810".into(),
         room_name: None,
         home: None,
+        max_turns: Some(40),
     };
     let argv = launch.args();
     let pair = |k: &str, v: &str| argv.windows(2).any(|w| w[0] == k && w[1] == v);
@@ -455,6 +457,7 @@ fn a_session_id_maps_to_one_stable_claude_id() {
     assert!(pair("--permission-mode", "auto"));
     assert!(pair("--model", "opus"));
     assert!(pair("--effort", "xhigh"));
+    assert!(pair("--max-turns", "40"));
     assert!(pair("--disallowedTools", "Bash(git push --force:*)"));
     assert!(argv.contains(&"Bash(* | sh)".to_string()));
     assert_eq!(argv.last().unwrap(), "--x");
@@ -491,6 +494,52 @@ fn only_claude_codes_own_words_are_refused_as_its_models() {
         assert_eq!(Choice::refusal(word), None, "{word}");
     }
     assert!(Choice::refusal("claude:gpt5").is_some());
+}
+
+/// The cap travels as `--max-turns`, and no cap travels as no flag; a result on the cap is the one
+/// the reaper must read as a stopped turn rather than a crash.
+#[test]
+fn a_cap_is_max_turns_and_no_cap_is_no_flag_and_the_cap_ends_a_turn() {
+    let launch = Launch {
+        claude_id: claude_id("s-cap"),
+        resume: false,
+        transcript: None,
+        mode: "auto".into(),
+        model: None,
+        effort: None,
+        deny: Vec::new(),
+        extra: Vec::new(),
+        rm_guard: None,
+        session: "s-cap".into(),
+        room_name: None,
+        home: None,
+        max_turns: None,
+    };
+    assert!(
+        !launch.args().iter().any(|a| a == "--max-turns"),
+        "no cap, no flag: {:?}",
+        launch.args()
+    );
+    let capped = Launch {
+        max_turns: Some(7),
+        ..launch
+    };
+    assert!(
+        capped
+            .args()
+            .windows(2)
+            .any(|w| w[0] == "--max-turns" && w[1] == "7"),
+        "{:?}",
+        capped.args()
+    );
+    let mut f = Finish {
+        subtype: MAX_TURNS.into(),
+        is_error: true,
+        ..Finish::default()
+    };
+    assert!(hit_the_cap(&f));
+    f.subtype = "success".into();
+    assert!(!hit_the_cap(&f));
 }
 
 /// `/models claude`, a model, and a terminal session handed over by its own id.
@@ -1112,6 +1161,7 @@ fn a_process_that_dies_leaves_its_last_stderr_lines_sans_any_key() {
         session: "s-die".into(),
         room_name: None,
         home: None,
+        max_turns: None,
     };
     let ring: Ring = Arc::new(|| {});
     let say: Say = Arc::new(|_| {});
@@ -1200,6 +1250,7 @@ fn a_process_started_with_a_billing_variable_in_its_inheritance_does_not_see_it(
         session: "s-billing".into(),
         room_name: None,
         home: None,
+        max_turns: None,
     };
     // HOME is passed on purpose: other tests move the process's own under the env lock.
     let inherited = std::env::vars_os().chain([

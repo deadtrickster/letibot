@@ -493,6 +493,15 @@ pub struct Ask {
     pub answered: Vec<Option<String>>,
 }
 
+/// The `result` subtype Claude Code ends a prompt on when `--max-turns` was reached: the turn is
+/// over where it stood, and nothing is wrong with the process.
+pub const MAX_TURNS: &str = "error_max_turns";
+
+/// Whether a turn ended on the turn cap rather than on Claude Code's own stop.
+pub fn hit_the_cap(f: &Finish) -> bool {
+    f.subtype == MAX_TURNS
+}
+
 /// The `result` line: how the turn ended and what it cost, in Claude Code's own counts.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Finish {
@@ -1468,6 +1477,8 @@ pub struct Launch {
     /// The config directory the process runs in and its files there; `None` is a test's process,
     /// which inherits.
     pub home: Option<home::Projected>,
+    /// The most agentic turns one prompt may take (`--max-turns`); `None` is no cap.
+    pub max_turns: Option<u32>,
 }
 
 /// The variable that tells the bridge inside `claude -p` which letibot session's seat it speaks as.
@@ -1513,6 +1524,10 @@ impl Launch {
         if let Some(e) = &self.effort {
             a.push("--effort".into());
             a.push(e.clone());
+        }
+        if let Some(n) = self.max_turns {
+            a.push("--max-turns".into());
+            a.push(n.to_string());
         }
         if !self.deny.is_empty() {
             a.push("--disallowedTools".into());

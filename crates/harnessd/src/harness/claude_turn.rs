@@ -84,6 +84,9 @@ const WAKE_PATIENCE: Duration = Duration::from_secs(3);
 /// background agent keeps it from idle, and the turn does not wait for that.
 const IDLE_PATIENCE: Duration = Duration::from_millis(500);
 const STOP_CARD: &str = "cc-stop";
+/// What `/retry` says to Claude Code after its turn cap.
+pub(crate) const GO_ON: &str =
+    "You stopped at the turn cap, not at the end of the work. Continue from where you stopped.";
 
 /// One card this engine raised, and every screen it is on.
 struct Shown {
@@ -260,10 +263,12 @@ struct Drawn {
 }
 
 impl Harness {
-    /// `/models claude[/model][#id]`: this session's turns move to Claude Code.
+    /// `/models claude[/model][#id]`: this session's turns move to Claude Code. `max_turns=` on the
+    /// line is this session's cap from here on, over the file's.
     pub(crate) fn run_on_claude(
         &mut self,
         choice: crate::claude_engine::Choice,
+        max_turns: Option<crate::slash::TurnCap>,
         mut lines: Vec<String>,
     ) -> crate::slash::SlashReply {
         if let Some(why) = crate::claude_engine::seat_refusal(self.claude_seat()) {
@@ -273,6 +278,15 @@ impl Harness {
         release(&self.cfg.session_id);
         self.cfg.engine = Engine::Claude;
         self.cfg.claude = choice;
+        if let Some(cap) = max_turns {
+            self.cfg.claude_max_turns = cap.turns();
+            if let Some(store) = &self.store
+                && let Err(why) =
+                    store.set_claude_max_turns(&self.cfg.session_id, Some(cap.turns().unwrap_or(0)))
+            {
+                lines.push(format!("the turn cap holds until a restart: {why}"));
+            }
+        }
         self.claude_window = None;
         if let Some(store) = &self.store {
             let _ = store.set_window(&self.cfg.session_id, None);
@@ -288,9 +302,13 @@ impl Harness {
             lines.push(said.into());
         }
         self.publish_settings();
+        let cap = match self.cfg.claude_max_turns {
+            Some(n) => format!(", --max-turns {n}"),
+            None => String::new(),
+        };
         lines.push(format!(
-            "turns now run on Claude Code (`claude -p`, permission mode {}): it runs its own \
-             tools; letibot keeps the rows, the cards and Stop",
+            "turns now run on Claude Code (`claude -p`, permission mode {}{cap}): it runs its \
+             own tools; letibot keeps the rows, the cards and Stop",
             self.cfg.claude_permission_mode()
         ));
         crate::slash::SlashReply { lines, ok: true }
@@ -556,6 +574,7 @@ impl Harness {
             session: self.cfg.session_id.clone(),
             room_name: self.cfg.claude_room_name.clone(),
             home: Some(projected),
+            max_turns: self.cfg.claude_max_turns,
         })
     }
 
@@ -870,6 +889,7 @@ impl Harness {
         self.reconcile(&mut events, &drawn.appended);
         self.persist()?;
         self.claude_limit(&finish);
+        self.claude_turn_cap(&finish);
         let metrics = self.claude_finish_metrics(&turn_id, &finish, stopped, began);
         events.emit(TurnEvent::TurnFinished {
             turn_id,
@@ -1225,6 +1245,49 @@ impl Harness {
             count: count.max(1),
             switched_to: None,
         });
+    }
+
+    /// A turn Claude Code stopped on `--max-turns`: the work is not done, so the row says where it
+    /// stopped and `/retry` is armed to go on.
+    fn claude_turn_cap(&mut self, f: &Finish) {
+        self.claude_cap_hit = crate::claude_engine::hit_the_cap(f);
+        if !self.claude_cap_hit {
+            return;
+        }
+        let cap = match self.cfg.claude_max_turns {
+            Some(n) => format!(" ({n})"),
+            None => String::new(),
+        };
+        self.hub.warn(
+            "claude_turn_cap",
+            format!("Claude Code stopped at its turn cap{cap}; /retry continues"),
+        );
+    }
+
+    /// Whether the last turn ended on the cap and this session is still on Claude Code.
+    pub(crate) fn claude_capped(&self) -> bool {
+        self.claude_cap_hit && self.cfg.engine == Engine::Claude
+    }
+
+    /// `/retry` after the cap: one more prompt, with a cap of its own.
+    pub(crate) fn claude_go_on(&mut self) -> Result<Reply, HarnessError> {
+        let row = TranscriptItem::User {
+            speaker: letibot_transcript::Speaker::Agent,
+            parts: vec![letibot_transcript::UserPart::Text { text: GO_ON.into() }],
+        };
+        self.submit_items_then(vec![row], |_| {})
+    }
+
+    /// This session's own cap, from its row; a row with none leaves the file's.
+    pub(crate) fn restore_claude_turn_cap(&mut self) {
+        let own = self
+            .store
+            .as_ref()
+            .and_then(|s| s.claude_max_turns(&self.cfg.session_id).ok())
+            .flatten();
+        if let Some(n) = own {
+            self.cfg.claude_max_turns = (n > 0).then_some(n);
+        }
     }
 
     /// A turn Claude Code ended on its usage limit is a notice with the reset, the same object a

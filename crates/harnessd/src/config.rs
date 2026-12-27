@@ -953,6 +953,10 @@ pub struct Config {
     /// The label a claude-engine session's seat is drawn by; `None` is the resumed Claude Code
     /// session's own title or nick. A handed-over terminal session keeps its old address this way.
     pub claude_room_name: Option<String>,
+    /// The most agentic turns one prompt may take on Claude Code (`--max-turns`): the file's
+    /// `[claude] max_turns`, or what this session's own `/models … max_turns=` last set. `None` is
+    /// no cap.
+    pub claude_max_turns: Option<u32>,
     /// How long a metered provider may take to answer AT ALL - its response headers - before the
     /// round fails as a timeout. `None` is the provider's own ten minutes, which is right for a box
     /// that has no opinion; an operator who must react to a model API timeout sets its own patience.
@@ -2589,6 +2593,7 @@ impl Config {
                 .collect(),
             claude_args: Vec::new(),
             claude_room_name: None,
+            claude_max_turns: None,
             // The provider's own ten minutes: a box that has an opinion sets it, and a fixture that
             // must measure a timeout sets a short one.
             provider_timeout: None,

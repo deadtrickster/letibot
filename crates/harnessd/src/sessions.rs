@@ -2089,6 +2089,7 @@ impl<'a> Sessions<'a> {
                 // lost to this door. `Ask` is the exception: it IS the question, posed between turns.
                 when,
                 subagents,
+                max_turns,
             } => {
                 // Open the session if nothing has, the way a prompt does:
                 // `leticode_start` queues this line ahead of the brief, and a queue that
@@ -2148,7 +2149,7 @@ impl<'a> Sessions<'a> {
                     key.as_deref(),
                     subagents,
                     moment,
-                    Vec::new(),
+                    max_turns,
                 )
             }
             // `models cancel`, the status row's shortcut for a switch waiting on a fold and the same

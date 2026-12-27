@@ -814,12 +814,18 @@ impl Bridge {
         let placed = placement.is_vm() || placement.host().is_some();
         let mut queued: Vec<&str> = Vec::new();
         if let Some(m) = model {
+            let words = match who {
+                For::Chat {
+                    max_turns: Some(n), ..
+                } => format!("{m} max_turns={n}"),
+                _ => m.to_string(),
+            };
             // A session that has answered nothing yet has no turn to end, so the moment is the next
             // request whatever word is spelled; `turn-end` is the word the tool itself defaults to.
             let set = if placed {
-                h.queue_model(m, ModelWhen::TurnEnd)
+                h.queue_model(&words, ModelWhen::TurnEnd)
             } else {
-                h.set_model(m, ModelWhen::TurnEnd).map(|said| {
+                h.set_model(&words, ModelWhen::TurnEnd).map(|said| {
                     answer["model_said"] = json!(said);
                 })
             };
@@ -2517,7 +2523,11 @@ pub(crate) enum For<'a> {
     Bridge(&'a Bridge),
     /// head-api: the operator's own session, a root opened under `librechat:<label>` and held by
     /// nobody, because it must outlive the request that opened it.
-    Chat { identity: &'a str },
+    /// `max_turns` is the chat's own Claude Code turn cap.
+    Chat {
+        identity: &'a str,
+        max_turns: Option<u32>,
+    },
 }
 
 impl For<'_> {
@@ -2526,7 +2536,7 @@ impl For<'_> {
     fn identity(&self) -> &str {
         match self {
             For::Bridge(_) => crate::daemon::IDENTITY,
-            For::Chat { identity } => identity,
+            For::Chat { identity, .. } => identity,
         }
     }
 
@@ -2534,7 +2544,7 @@ impl For<'_> {
     fn starter(&self) -> String {
         match self {
             For::Bridge(b) => b.seat_id(),
-            For::Chat { identity } => identity.to_string(),
+            For::Chat { identity, .. } => identity.to_string(),
         }
     }
 
@@ -2603,6 +2613,7 @@ pub(crate) fn start_from_chat(
     host: Option<&str>,
     vm: Option<bool>,
     prompt: Option<&str>,
+    max_turns: Option<u32>,
     identity: &str,
 ) -> Result<String, String> {
     crate::exe_stamp::refuse_if_replaced()?;
@@ -2619,7 +2630,10 @@ pub(crate) fn start_from_chat(
     let (skipped, config_fallbacks) = config_notes(Path::new(worktree));
     // Past here a failure is the daemon's doing when it has ended in the meantime.
     let answer = Bridge::start_on(
-        &For::Chat { identity },
+        &For::Chat {
+            identity,
+            max_turns,
+        },
         &d,
         None,
         worktree,
