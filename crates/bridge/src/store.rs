@@ -97,6 +97,15 @@ pub fn open_read(store: &Path, table: &str, folder: Option<&Path>) -> Result<Sto
     Store::open_set_reader(store, &key).map_err(|e| format!("{}: {e}", store.display()))
 }
 
+/// The metrics file the daemons serving this store write: `$LETIBOT_METRICS_DB`, else `metrics.db`
+/// beside the file holding the `session` table - the daemon's own rule (`instruments::start_writer`),
+/// so `GET /v1/usage` reads what was written and not the box's default.
+pub fn metrics_beside(store: &Path) -> Result<PathBuf, String> {
+    Ok(letibot_metrics::store::path_beside(&file_for(
+        store, "session", None,
+    )?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,6 +173,38 @@ mod tests {
         Store::open(&d.db()).unwrap();
         assert_eq!(file_for(&d.db(), "session", None).unwrap(), d.db());
         assert!(exists(&d.db()));
+    }
+
+    /// The metrics file is beside the session index in every store shape: the daemon writes it
+    /// there, so the usage route reads it from there.
+    #[test]
+    fn the_metrics_file_is_beside_the_session_index_whatever_the_store_shape() {
+        let _env = letibot_testenv::EnvGuard::lock();
+        let d = TempDir::new("metrics");
+        let dir = split_dir(&d);
+        assert_eq!(
+            metrics_beside(&dir).unwrap(),
+            d.0.join("metrics.db"),
+            "a split directory"
+        );
+        let stale = dir.join(split::LEGACY_FILE);
+        assert_eq!(
+            metrics_beside(&stale).unwrap(),
+            d.0.join("metrics.db"),
+            "a sessions.db handed before the split"
+        );
+        let one = TempDir::new("metrics-one");
+        Store::open(&one.db()).unwrap();
+        assert_eq!(
+            metrics_beside(&one.db()).unwrap(),
+            one.0.join("metrics.db"),
+            "one file"
+        );
+        assert_eq!(
+            metrics_beside(&one.0).unwrap(),
+            one.0.join("metrics.db"),
+            "an unsplit directory"
+        );
     }
 
     #[test]

@@ -328,6 +328,14 @@ with `input_tokens + cache_read + cache_creation` as input, `cache_read` as cach
 the price (`crates/harnessd/src/harness/claude_turn.rs`), so children running on Claude Code count where the
 letibot-engine ones do.
 
+The head API answers the same reading at `GET /v1/usage?since=24h&by=model` (owner-only, route name `usage.list`):
+`{"box","by","since_ms","oldest_ms","rows":[…],"total":{…}}`, a row being `{"key","title"?,"rounds","input",
+"cached","output","cost_micros_usd","priced_rounds"}` - the report struct as it serialises, so a chat derives
+re-prefill and the hit rate the way the shell does. The file is the one beside the server's store
+(`crates/bridge/src/store.rs` `metrics_beside`), the daemon's own rule for where it writes; none there is `404
+no_metrics`, never an empty table. The TUI's `/usage` asks the daemon for the same report over the head wire
+(`ClientFrame::Usage`, `ServerFrame::Usage`).
+
 ## 4. Instrumentation points
 
 Every site in the daemon calls **one function in `crates/harnessd/src/instruments.rs`**, on one line, so a merge

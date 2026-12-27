@@ -9493,6 +9493,7 @@ fn the_marks_and_attention_routes_are_owner_only() {
         ("GET", "/v1/rooms/read", None),
         ("POST", "/v1/rooms/read", Some(r#"{"marks":{"host":1}}"#)),
         ("GET", "/v1/attention", None),
+        ("GET", "/v1/usage", None),
         (
             "POST",
             "/v1/attention/answer",
@@ -9502,6 +9503,127 @@ fn the_marks_and_attention_routes_are_owner_only() {
         let (status, body) = call(addr, method, path, Some(TOKEN_B), body);
         assert_eq!(status, 403, "{method} {path}: {body}");
     }
+}
+
+/// `GET /v1/usage` is `letibot usage` over the file the daemons beside this store write: the rows
+/// and their total, by model or by session, with the box beside them. A box that has written no
+/// metrics file yet says `404 no_metrics` rather than an empty table; a grouping nobody knows is a
+/// query mistake; the route is the owner's alone and answers GET alone.
+#[test]
+fn the_usage_route_sums_the_rounds_beside_the_store_for_the_owner_alone() {
+    let _env = lock_env();
+    let world = World::start("usage", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("usage");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+
+    let (status, body) = call(addr, "GET", "/v1/usage", Some(TOKEN_A), None);
+    assert_eq!(status, 404, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["error"]["code"], "no_metrics", "{body}");
+
+    let db = world.dir.path().join("metrics.db");
+    let mut w = letibot_metrics::store::Writer::new(
+        letibot_metrics::store::open(&db).expect("the metrics file"),
+        letibot_metrics::store::Identity {
+            daemon: "box/1/0".into(),
+            build: "b".into(),
+        },
+        letibot_metrics::store::Settings::default(),
+    );
+    let round = |session: &str, model: &str, n: [u64; 3], cost: Option<u64>| {
+        let e = letibot_metrics::Event::new(letibot_metrics::kind::ROUND)
+            .session(session)
+            .turn("t#1", Some(0))
+            .name(model)
+            .n1(n[0])
+            .n2(n[1])
+            .n3(n[2]);
+        match cost {
+            Some(c) => e.attr("cost_micros_usd", c),
+            None => e,
+        }
+    };
+    let session = world.session.clone();
+    w.write_batch(&[
+        round(&session, "glm/glm-5", [1000, 900, 50], Some(1500)),
+        round(&session, "glm/glm-5", [2000, 1000, 10], Some(2500)),
+        round("s-8", "qwen-3.8-27b", [400, 100, 20], None),
+    ])
+    .unwrap();
+    drop(w);
+
+    let (status, body) = call(
+        addr,
+        "GET",
+        "/v1/usage?by=model&since=all",
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["box"], HOST, "{body}");
+    assert_eq!(v["by"], "model", "{body}");
+    let rows = v["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{body}");
+    assert_eq!(rows[0]["key"], "glm/glm-5");
+    assert_eq!(
+        (
+            rows[0]["rounds"].as_u64(),
+            rows[0]["input"].as_u64(),
+            rows[0]["cached"].as_u64(),
+            rows[0]["output"].as_u64(),
+            rows[0]["cost_micros_usd"].as_u64(),
+            rows[0]["priced_rounds"].as_u64(),
+        ),
+        (
+            Some(2),
+            Some(3000),
+            Some(1900),
+            Some(60),
+            Some(4000),
+            Some(2)
+        ),
+        "the biggest input first, priced"
+    );
+    assert_eq!(rows[1]["key"], "qwen-3.8-27b");
+    assert_eq!(rows[1]["priced_rounds"], 0, "a local door carries no price");
+    assert_eq!(v["total"]["rounds"], 3, "{body}");
+    assert_eq!(v["total"]["input"], 3400, "{body}");
+    assert!(
+        v["oldest_ms"].as_u64().unwrap() > 1_000_000_000_000,
+        "{body}"
+    );
+
+    let (status, body) = call(
+        addr,
+        "GET",
+        "/v1/usage?by=session&since=all",
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["by"], "session", "{body}");
+    assert_eq!(v["rows"][0]["key"], session, "the store's own session");
+    assert_eq!(v["rows"][0]["rounds"], 2, "{body}");
+
+    let (status, body) = call(addr, "GET", "/v1/usage?by=agent", Some(TOKEN_A), None);
+    assert_eq!(status, 400, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["error"]["code"], "invalid_query", "{body}");
+    let (status, body) = call(addr, "GET", "/v1/usage?since=soon", Some(TOKEN_A), None);
+    assert_eq!(status, 400, "{body}");
+    assert!(body.contains("soon"), "{body}");
+    let (status, body) = call(addr, "POST", "/v1/usage", Some(TOKEN_A), Some("{}"));
+    assert_eq!(status, 405, "{body}");
+    let (status, _) = call(
+        addr,
+        "GET",
+        "/v1/usage",
+        Some("tok-nobody-not-a-real-one"),
+        None,
+    );
+    assert_eq!(status, 401);
 }
 
 /// A mark stored by one request counts the next list's unread, moves only forward, and is the

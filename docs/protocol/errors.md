@@ -53,6 +53,7 @@ IS. "Shape" is the one the code arrives in. "Golden" is the pinned file under
 | `invalid_answer` | api | a seat board's answer the question's options refuse (`choice` out of range, a note with no choice, two answers in one body); the question stays open | `head_api/seats.rs` `answer_of`, `answer_live`, `settle_rows` | - |
 | `not_websocket` | api | `GET /v1/term` without the websocket upgrade headers | `head_api/term.rs` `prepare` | - |
 | `invalid_query` | api | `GET /v1/term` with a `target` other than `byobu`/`tui`, a bad `name` or `session`, or a non-numeric `rows`/`cols` | `head_api/term.rs` `parse_query` | - |
+| `invalid_query` | api | `GET /v1/usage` with a `since` that is not a span (`2d`, `12h`, `30m`, `all`) or a `by` outside `model`, `folder`, `session`, `day` | `head_api/usage.rs` `usage_route` | - |
 | `unknown_delivery` | openai+code | a `delivery` word outside `steer` and `queue`; nothing is sent | `head_api.rs:5981` | - |
 | `delivery_needs_prompt` | openai+code | `delivery` on a follow completion, which sends no prompt | `head_api.rs:5970-5976` | - |
 | `follow_needs_stream` | openai+code | `letibot.follow` with `stream` false | `head_api.rs:5962-5968` | - |
@@ -78,6 +79,7 @@ IS. "Shape" is the one the code arrives in. "Golden" is the pinned file under
 | 404 | `no_row` | api | a board `PATCH` for words no row carries: words that are not a row are not an invitation to add one; the seat board's `answer` says it too | `head_api.rs:6916-6924`, `head_api/seats.rs` `no_row_said` | - |
 | 404 | `term_off` | api | `GET /v1/term` on a head-api started without `--term`; answered to any valid token, before the owner check | `head_api.rs` `term_route` | - |
 | 404 | `not_queued` | api | a queue take-back after the row's turn started, after it was taken back, or for a row never queued here | `head_api.rs:4162` | `queue-withdraw-404.json` |
+| 404 | `no_metrics` | api | `GET /v1/usage` on a box whose daemons have written no metrics file beside the store (or no sessions index for `by folder`): an empty table would read as zero tokens spent | `head_api/usage.rs` `usage_route` | - |
 | 404 | `stale` | card | `POST /v1/cards/secret` on a card that is no longer open | `head_api.rs:7398-7400` | `cards-secret-404-stale.json` |
 | 404 | `unknown_chat_room` | api | a room no derivation would have written (the room's own code, passed through) | `head_api/rooms.rs:58-64` | `rooms-read-404.json` |
 | 404 | `not_your_room` | api | a project room of another box (the room's own code) | `head_api/rooms.rs:58-64` | - |

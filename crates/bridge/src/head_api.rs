@@ -246,6 +246,8 @@ pub const PATH_ROOMS_READ: &str = "/v1/rooms/read";
 pub const PATH_ROOMS_BLOBS: &str = "/v1/rooms/blobs";
 /// Everything on this box waiting on the operator, in one list.
 pub const PATH_ATTENTION: &str = "/v1/attention";
+/// Token use over this box's model rounds, by model, folder, session or day (`head_api/usage.rs`).
+pub const PATH_USAGE: &str = "/v1/usage";
 /// `PATH_ROOMS/<room>/` + this tail. A room id holds a `/` (`project/<key>`), so the room is
 /// whatever stands between the two, percent-encoded or not.
 pub const ROOM_MESSAGES_TAIL: &str = "/messages";
@@ -311,6 +313,7 @@ pub mod reply;
 pub mod rooms;
 pub mod seats;
 pub mod term;
+mod usage;
 
 /// Device-code pairing: a LibreChat account links itself to a token without copying one across.
 /// The client-facing half needs no bearer (the device secret is the credential); the operator half
@@ -3928,6 +3931,7 @@ fn handle(stream: &mut TcpStream, server: &Server, pre_auth: &mut Option<Slot>) 
         || path.starts_with(PATH_ROOMS)
         || path.starts_with("/v1/seats/")
         || path.starts_with(PATH_ATTENTION)
+        || path == PATH_USAGE
         || path.starts_with(claude_code::PATH_CLAUDE_CODE_SESSIONS);
     if owner_path && !require_owner(stream, owner) {
         return;
@@ -3990,6 +3994,12 @@ fn handle(stream: &mut TcpStream, server: &Server, pre_auth: &mut Option<Slot>) 
     if path == PATH_ATTENTION {
         return match req.method.as_str() {
             "GET" => attention::attention_route(stream, server),
+            _ => openai_error(stream, 405, "wrong method"),
+        };
+    }
+    if path == PATH_USAGE {
+        return match req.method.as_str() {
+            "GET" => usage::usage_route(stream, server, &req.path),
             _ => openai_error(stream, 405, "wrong method"),
         };
     }

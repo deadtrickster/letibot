@@ -93,6 +93,9 @@ rano.workspace = true
 # as a session's is.
 letibot-harnessd = { workspace = true, default-features = false }
 letibot-placement.workspace = true
+# `GET /v1/usage`: the metrics file's reader, the one `letibot usage` and the TUI's `/usage` answer
+# from too, over the file the daemons serving this bridge's store write (`store::metrics_beside`).
+letibot-metrics = { workspace = true, features = ["store"] }
 
 [dev-dependencies]
 letibot-testenv.workspace = true

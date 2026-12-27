@@ -68,6 +68,7 @@
     "claudecode.events",
     "rooms.marks",
     "attention.list",
+    "usage.list",
     "pair.start",
     "pair.poll",
     "pair.cancel",

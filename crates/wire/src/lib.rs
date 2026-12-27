@@ -73,6 +73,7 @@ pub const ROUTE_NAMES: &[&str] = &[
     "claudecode.events",
     "rooms.marks",
     "attention.list",
+    "usage.list",
     "pair.start",
     "pair.poll",
     "pair.cancel",

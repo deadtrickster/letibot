@@ -1690,6 +1690,7 @@ dependencies = [
  "letibot-dash",
  "letibot-harnessd",
  "letibot-http",
+ "letibot-metrics",
  "letibot-paths",
  "letibot-placement",
  "letibot-plugin",
