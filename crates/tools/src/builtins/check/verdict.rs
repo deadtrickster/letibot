@@ -134,15 +134,19 @@ pub fn read(out: &str, asked: &[String]) -> Verdict {
         Some(l) if formatted(l) => say(true, "fmt: ok".into()),
         said => say(false, format!("fmt: {}", clip(said.unwrap_or("no answer")))),
     }
-    match (clippy_ran, clippy.is_empty()) {
-        (true, true) => say(true, "clippy: clean".into()),
-        (true, false) => {
-            say(false, "clippy:".into());
-            for l in clippy.iter().take(MAX_NAMES) {
-                say(false, format!("  {}", clip(l)));
-            }
-        }
+    // `<count> <line>`. Lints are errors under `-D warnings`; a warning left is cargo's own.
+    let lints = clippy.iter().any(|l| {
+        !l.split_whitespace()
+            .nth(1)
+            .is_some_and(|w| w.starts_with("warning"))
+    });
+    match (clippy_ran, lints) {
+        (true, false) => say(true, "clippy: clean".into()),
+        (true, true) => say(false, "clippy: NOT clean".into()),
         (false, _) => say(false, "clippy: no answer".into()),
+    }
+    for l in clippy.iter().take(MAX_NAMES) {
+        say(true, format!("  {}", clip(l)));
     }
     if !done {
         say(false, "the script did not reach its last line".into());

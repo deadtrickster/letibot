@@ -179,6 +179,7 @@ ok
 ### fmt
 check-fmt: all 1 file(s) this change touches are formatted
 ### clippy
+      1 warning: unused dependency `letibot-llama`
 ### test
 -- letibot-tools: passed 2100 failed 0 40 targets
 -- letibot-tools: NEW failures: 0

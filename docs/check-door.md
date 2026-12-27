@@ -26,8 +26,8 @@ check {crates: ["letibot-tools", "letibot-harnessd"], box: "lab1x1"}
    carries the verdict: counts per crate, NEW failing test names, fmt, lock, clippy and the first panic
    lines.
 
-The job exits 0 only when every crate asked for reported a count with no NEW failure, fmt, lock and
-clippy are clean, and the script reached its last line. A missing answer is a failure.
+The job exits 0 only when every crate asked for reported a count with no NEW failure, fmt and lock
+are clean, clippy has no error (cargo's own warnings are shown and do not count), and the script reached its last line. A missing answer is a failure.
 
 Only commits are checked. A dirty tree is named in the answer and not sent.
 
