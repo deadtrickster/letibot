@@ -975,6 +975,9 @@ pub fn kv_release(session: &str, end: &str, r: &letibot_provider::release::Relea
                 .n3(f.disk_records)
                 .attr("ram_entries", f.ram_entries)
                 .attr("lineage", f.lineage)
+                .attr("cells", f.cells)
+                .attr("backends", f.backends)
+                .attr("backends_failed", f.backends_failed)
                 .attr("deferred", f.deferred);
         }
         Outcome::Unsupported(status) => e = e.attr("status", u64::from(*status)),

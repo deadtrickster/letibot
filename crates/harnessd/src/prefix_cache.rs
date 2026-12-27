@@ -257,8 +257,13 @@ impl Local {
         let mut ep = self.endpoint.clone();
         ep.connect_timeout = CONNECT_TIMEOUT;
         ep.read_timeout = READ_TIMEOUT;
-        let _ = &self.session;
-        match letibot_http::post_json(&ep, PROBE_PATH, &body) {
+        let named = [("X-Session-Id", self.session.as_str())];
+        let headers = if self.session.is_empty() {
+            &named[..0]
+        } else {
+            &named[..]
+        };
+        match letibot_http::post_json_with(&ep, PROBE_PATH, &body, headers) {
             Ok(b) => match b.read_to_string() {
                 Ok(text) => verdict(&text),
                 Err(e) => unknown(format!("the answer did not arrive: {e}")),
