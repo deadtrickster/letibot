@@ -171,6 +171,7 @@ fn styled(row: &str) -> String {
     let mut out = String::with_capacity(row.len() + 32);
     let mut st = Sgr::default();
     let mut open: Option<String> = None;
+    let mut linked = false;
     let mut text = String::new();
     let mut chars = row.chars().peekable();
 
@@ -210,12 +211,18 @@ fn styled(row: &str) -> String {
                 }
                 // OSC 8 is a link: `8;;URL` opens one, `8;;` with an empty URL closes it.
                 if let Some(rest) = osc.strip_prefix("8;;") {
-                    flush(&st, &mut String::new(), &mut open, &mut out);
+                    if open.take().is_some() {
+                        out.push_str("</span>");
+                    }
+                    if std::mem::take(&mut linked) {
+                        out.push_str("</a>");
+                    }
                     if !rest.is_empty() && rest != "none" {
                         out.push_str(&format!(
                             "<a href=\"{}\">",
                             escape(&rest.replace('"', "&quot;"))
                         ));
+                        linked = true;
                     }
                 }
             }
@@ -363,4 +370,11 @@ fn the_converter_keeps_the_columns_and_the_colours() {
         })
         .collect::<String>();
     assert_eq!(back, "FAILED plain added");
+}
+
+/// A link ends where the row ends it, so what is after one is not drawn as part of it.
+#[test]
+fn the_converter_closes_a_link() {
+    let html = styled("a \u{1b}]8;;https://x.example\u{1b}\\b\u{1b}]8;;\u{1b}\\ c");
+    assert_eq!(html, "a <a href=\"https://x.example\">b</a> c");
 }
