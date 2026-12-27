@@ -680,6 +680,8 @@ least). The table of stamps:
 | VM | `runs/<run>/project` is under letibot's cache and named for the owner (today's `owner_of`), plus a new `runs/<run>/owner` file written at `up`; firecracker's `--id <run>` rechecked before each signal | the run directory is firecode's own record |
 | directory (worktree, target, tmp, home, copy-out) | it is inside the owner root, which carries `owner.json` with this box's id; path canonicalised, no symlink followed, one filesystem | only letibot makes owner roots |
 | worktree | `<gitdir>/worktrees/<name>/letibot-owner` holding the owner id, and the path is in the owner root | the admin directory is outside the tree the agent works in |
+| worktree, for its removal | the same file's record: how it came to be (`creation` or `adopted`), the inode of the tree's `.git` file, the git directory it names (never the device, which changes across reboots) | another folder at the same path has another inode or names another git directory |
+| branch, for its deletion | `branch.<name>.letibot-created` in the repository's config, set only when letibot creates it | `git branch -D` drops the key with the branch, and adoption does not write it |
 | branch | `branch.<name>.letibot-owner` in the repository's config, set when letibot creates it; or the branch's creating reflog entry is inside the owner's life and the branch appears in that worktree's own `logs/HEAD` | a branch somebody else made never appears in this worktree's HEAD log |
 | docker object | labels `letibot.owner`, `letibot.box`, put on by the API proxy | the proxy is the only path to the socket from a seat |
 | remote resources | same directory rule under the host's `root`, and the host's own `owner.json` | same |
@@ -696,6 +698,9 @@ Rules:
    configured pattern matches, with its size. The only way it is ever reaped is
    `letibot gc --adopt PATTERN`, which writes holdings under an owner `legacy-<date>` in
    state `closed`, shows the list, and from there the normal plan and `--now` apply.
+   Adoption records the tree's identity, not a creation: its branch is never deleted.
+   A package whose record is missing or does not match (`worktree::prove`) is listed as
+   `unproven` and kept by `letibot gc` and by the merge queue; so is a symlinked `.git`.
 5. **The never-touch list is checked first** (`Supervisor::may_touch`, already there for
    processes), for every kind.
 6. **A reaper never reaps the owner it runs under**, nor that owner's ancestors.

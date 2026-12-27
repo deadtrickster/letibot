@@ -76,7 +76,9 @@ letibot gc [OWNER] [--folder DIR] [--json] [--log | --now [--json]]
                    `--now`, let them go (never run by the timer)
   --older D        with `--drop-archive`: only the archives older than this (`90d`)
   --adopt PATTERN  take worktrees of this folder's repository whose path matches PATTERN under an
-                   owner `legacy-<date>`, stamped as letibot's; nothing is removed without `--now`
+                   owner `legacy-<date>`, stamped as letibot's; nothing is removed without `--now`.
+                   It is the way to take a package the plan lists as `unproven`. The branches stay:
+                   letibot deletes only a branch it created
   --archive-settled
                    the sessions whose work is over (a reviewer's verdict delivered or superseded,
                    a one-shot ended, a subagent's result collected, a package landed or

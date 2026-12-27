@@ -62,9 +62,10 @@ pub use remote::{
 };
 pub use systemd::{NoManager, Systemd, UnitManager, UnitTable};
 pub use worktree::{
-    Archived, OWNER_FILE, Place, Restored, STAMP_KEY, WIP_MAX_BYTES, archive_and_remove, archives,
-    branch_name, drop_archive, is_package_worktree, is_worktree_path, make as make_worktree,
-    make_from as make_worktree_from, package_dir, proved as worktree_proved, refs_under,
+    Archived, CREATED_KEY, OWNER_FILE, Origin, Place, Restored, STAMP_KEY, WIP_MAX_BYTES,
+    archive_and_remove, archives, branch_name, branch_unproven, created_branch, drop_archive,
+    is_package_worktree, is_worktree_path, make as make_worktree, make_from as make_worktree_from,
+    package_dir, package_owner, prove as prove_worktree, proved as worktree_proved, refs_under,
     restore as restore_worktree, restore_path, stamp as stamp_worktree, stamped_owner,
     under as worktrees_under,
 };

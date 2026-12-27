@@ -428,8 +428,8 @@ fn adopting_worktrees_nothing_recorded_plans_them_and_removes_nothing() {
     );
 
     // Settling them: `--now` alone waits out the design's grace (an adopted owner is `closed` and
-    // unlanded, so 24 h), and `--settle` is the door that skips it. Both end in the archive, and
-    // the target branch is not touched.
+    // unlanded, so 24 h), and `--settle` is the door that skips it. Both end in the archive. The
+    // branches stay, because letibot did not create them.
     let (ok, out, err) = run(&["gc", "--settle", &owner]);
     assert!(
         out.contains("refs/letibot/archive/"),
@@ -450,8 +450,8 @@ fn adopting_worktrees_nothing_recorded_plans_them_and_removes_nothing() {
             "the branch `{branch}` is in {ns}:\n{refs}"
         );
         assert!(
-            !git(&repo, &["branch", "--list", &branch]).contains(&branch),
-            "the branch `{branch}` is gone from the branch list"
+            git(&repo, &["branch", "--list", &branch]).contains(&branch),
+            "the branch `{branch}` was not letibot's to delete"
         );
     }
     assert!(

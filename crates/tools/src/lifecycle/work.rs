@@ -197,6 +197,12 @@ fn settle_worktree(
         ));
         return Ok(false);
     };
+    if let Err(why) = worktree::prove(&path, &owner.id) {
+        report
+            .kept
+            .push(format!("{} {}: {why}", owner.id, found.handle));
+        return Ok(false);
+    }
     let here = super::autoarchive::Here {
         host: super::box_id(),
         pid: std::process::id(),
@@ -219,6 +225,27 @@ fn settle_worktree(
         owner.id
     );
     write_gone(store, found, row, &ns, &said, now)?;
+    // A branch that is not letibot's is not held either: its row would keep the owner settling.
+    if let Some(b) = &kept.branch_not_ours {
+        let held = Found {
+            kind: BRANCH.to_string(),
+            handle: b.clone(),
+            bytes: None,
+            ..found.clone()
+        };
+        let row = store
+            .holdings_of(&owner.id)?
+            .into_iter()
+            .find(|r| r.kind == BRANCH && r.handle == *b);
+        write_gone(
+            store,
+            &held,
+            &row,
+            &ns,
+            "letibot did not create this branch, so it stays and is not held",
+            now,
+        )?;
+    }
     report.acts.push(journal(
         store,
         ops,
@@ -254,12 +281,26 @@ fn settle_branch(
     if git::branch_head(&repo, branch).is_none() {
         return Ok(true);
     }
-    if worktree::proved(&repo, &repo, Some(branch), &owner.id).is_none()
-        && worktree::stamped_owner(&repo).as_deref() != Some(&owner.id)
+    // Let go a moment ago with its worktree, in this same pass.
+    if store
+        .holdings_of(&owner.id)?
+        .iter()
+        .any(|r| r.kind == BRANCH && r.handle == *branch && r.state == HoldingState::Gone)
     {
+        return Ok(true);
+    }
+    if !worktree::created_branch(&repo, branch, &owner.id) {
         report.kept.push(format!(
-            "{} {branch}: nothing proves this branch is the owner's (no \
-             `branch.{branch}.letibot-owner` key), so it stays",
+            "{} {branch}: {}",
+            owner.id,
+            worktree::branch_unproven(branch)
+        ));
+        return Ok(false);
+    }
+    // Its worktree was kept, or somebody else has it out: git refuses the deletion either way.
+    if let Some(at) = worktree::checked_out_at(&repo, branch) {
+        report.kept.push(format!(
+            "{} {branch}: it is checked out at {at}, so it stays with that tree",
             owner.id
         ));
         return Ok(false);

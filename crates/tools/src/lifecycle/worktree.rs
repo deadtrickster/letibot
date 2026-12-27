@@ -13,12 +13,17 @@ use std::path::{Path, PathBuf};
 use super::{Places, archive, now_ms};
 use crate::git::{self, git};
 
-/// The file a worktree's git directory carries: the owner id, this box, and when it was stamped.
+/// The file a worktree's git directory carries: the owner id, this box, when it was stamped, and
+/// what [`prove`] reads - how the record came to be, the `.git` file's inode, the git directory.
 /// Beside git's own `gitdir` and `HEAD`, which is the one place an agent's tree cannot reach.
 pub const OWNER_FILE: &str = "letibot-owner";
 
 /// The repository-config key a branch letibot made carries: `branch.<name>.letibot-owner`.
 pub const STAMP_KEY: &str = "letibot-owner";
+
+/// The repository-config key of a branch letibot CREATED: `branch.<name>.letibot-created`. The
+/// owner key above is also written on adoption, and `git branch -D` drops both with the branch.
+pub const CREATED_KEY: &str = "letibot-created";
 
 /// What a dirty tree may write into the object store before the TREE is kept instead (d.8 step 4):
 /// a build output dropped into a tree by mistake must not become history.
@@ -188,7 +193,11 @@ pub fn make_from(
         ],
     )
     .map_err(|e| format!("the worktree could not be cut from `{base_from}`: {e}"))?;
-    if let Err(why) = stamp(repo, &path, &branch, owner) {
+    let stamped = record(repo, &path, &branch, owner, Origin::Creation).and_then(|()| {
+        let key = format!("branch.{branch}.{CREATED_KEY}");
+        git(repo, &["config", &key, owner]).map(|_| ())
+    });
+    if let Err(why) = stamped {
         // A worktree with no stamp is one the next pass cannot prove: take it back rather than
         // leave a resource nobody can attribute.
         let _ = git(
@@ -201,14 +210,45 @@ pub fn make_from(
     Ok(Place { path, branch })
 }
 
-/// Write the two stamps that prove this worktree and this branch are `owner`'s (d.4): the file in
-/// the worktree's own git directory, and `branch.<name>.letibot-owner` in the repository's config.
-/// Adopting a worktree that already exists is this call and nothing else.
+/// How a worktree's record came to be: letibot cut the tree, or a person handed it over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    Creation,
+    Adopted,
+}
+
+impl Origin {
+    fn word(self) -> &'static str {
+        match self {
+            Origin::Creation => "creation",
+            Origin::Adopted => "adopted",
+        }
+    }
+
+    fn from_word(word: &str) -> Option<Origin> {
+        [Origin::Creation, Origin::Adopted]
+            .into_iter()
+            .find(|o| o.word() == word)
+    }
+}
+
+/// Take a worktree that already exists under `owner`, by a person's word. Its tree is then
+/// removable like a package's; its branch is not, because letibot did not create it.
 pub fn stamp(repo: &Path, wt: &Path, branch: &str, owner: &str) -> Result<(), String> {
-    let admin = git_admin_dir(wt)?;
-    std::fs::create_dir_all(&admin)
-        .map_err(|e| format!("could not make {}: {e}", admin.display()))?;
-    let said = format!("{owner}\t{}\t{}", super::box_id(), now_ms());
+    record(repo, wt, branch, owner, Origin::Adopted)
+}
+
+/// Write the stamps that name `owner` (d.4) and the identity [`prove`] compares later: the file in
+/// the worktree's own git directory, and `branch.<name>.letibot-owner` in the repository's config.
+fn record(repo: &Path, wt: &Path, branch: &str, owner: &str, origin: Origin) -> Result<(), String> {
+    let (admin, inode) = identity(wt)?;
+    let said = format!(
+        "{owner}\t{}\t{}\t{}\t{inode}\t{}",
+        super::box_id(),
+        now_ms(),
+        origin.word(),
+        admin.display()
+    );
     std::fs::write(admin.join(OWNER_FILE), said)
         .map_err(|e| format!("could not write {}: {e}", admin.join(OWNER_FILE).display()))?;
     git(
@@ -216,6 +256,123 @@ pub fn stamp(repo: &Path, wt: &Path, branch: &str, owner: &str) -> Result<(), St
         &["config", &format!("branch.{branch}.{STAMP_KEY}"), owner],
     )?;
     Ok(())
+}
+
+/// What tells one checkout from another at the same path: the git directory its `.git` file names,
+/// and that file's inode. Never the device, which changes across reboots, and never `git
+/// rev-parse`, which answers for a parent repository when the folder has no `.git`.
+fn identity(wt: &Path) -> Result<(PathBuf, u64), String> {
+    use std::os::unix::fs::MetadataExt;
+    let is_link = |p: &Path| {
+        std::fs::symlink_metadata(p)
+            .map(|m| (m.file_type().is_symlink(), m))
+            .map_err(|e| format!("{} cannot be read: {e}", p.display()))
+    };
+    if is_link(wt)?.0 {
+        return Err(format!("{} is a symlink", wt.display()));
+    }
+    let dot = wt.join(".git");
+    let (link, meta) = is_link(&dot)?;
+    if link {
+        return Err(format!("{} is a symlink", dot.display()));
+    }
+    if !meta.is_file() {
+        return Err(format!("{} is not a worktree's `.git` file", dot.display()));
+    }
+    let named = git::linked_gitdir(wt)
+        .ok_or_else(|| format!("{} names no git directory", dot.display()))?;
+    // `join` keeps an absolute path as it is; git can write a relative one.
+    let admin = std::fs::canonicalize(wt.join(&named))
+        .map_err(|e| format!("the git directory {} is not there: {e}", named.display()))?;
+    Ok((admin, meta.ino()))
+}
+
+/// Whether the tree at `wt` is the one recorded as `owner`'s. `Err` is why it is unproven, with
+/// what a person can do; every removal of a package's tree asks this first.
+pub fn prove(wt: &Path, owner: &str) -> Result<Origin, String> {
+    let unproven = |why: String| {
+        format!(
+            "unproven: {why}, so letibot does not remove it. Look at it, then `git worktree \
+             remove {}` by hand",
+            wt.display()
+        )
+    };
+    let (admin, inode) = identity(wt).map_err(&unproven)?;
+    let text = std::fs::read_to_string(admin.join(OWNER_FILE)).unwrap_or_default();
+    let mut fields = text.trim_end_matches('\n').splitn(6, '\t');
+    let named = fields.next().unwrap_or_default();
+    let mut fields = fields.skip(2);
+    let recorded = (|| {
+        let origin = Origin::from_word(fields.next()?)?;
+        let inode: u64 = fields.next()?.parse().ok()?;
+        Some((origin, inode, PathBuf::from(fields.next()?)))
+    })();
+    let Some((origin, at_inode, at_admin)) = recorded else {
+        return Err(format!(
+            "unproven: no record says letibot made this worktree, so it is never removed on its \
+             own. `letibot gc --adopt '{}'` in its repository takes it by hand",
+            wt.display()
+        ));
+    };
+    if named != owner {
+        return Err(unproven(format!(
+            "its record names `{named}`, not `{owner}`"
+        )));
+    }
+    if at_admin != admin {
+        return Err(unproven(format!(
+            "its record is about the git directory {}, and its `.git` names {}",
+            at_admin.display(),
+            admin.display()
+        )));
+    }
+    if at_inode != inode {
+        return Err(unproven(format!(
+            "its `.git` file is inode {inode} and the recorded one was {at_inode}, so another \
+             folder is at this path"
+        )));
+    }
+    Ok(origin)
+}
+
+/// Whether letibot created `branch` for `owner`: what a branch's deletion rests on.
+pub fn created_branch(repo: &Path, branch: &str, owner: &str) -> bool {
+    git(
+        repo,
+        &["config", "--get", &format!("branch.{branch}.{CREATED_KEY}")],
+    )
+    .is_ok_and(|v| v.trim() == owner)
+}
+
+/// Why a branch letibot did not create stays, for the plan, the pass and the queue.
+pub fn branch_unproven(branch: &str) -> String {
+    format!(
+        "unproven: nothing records that letibot created `{branch}`, so it is not deleted. \
+         `git branch -D {branch}` is a person's to run"
+    )
+}
+
+/// The owner whose package `wt` is by its place, `<owner root>/wt/<package>`. The path decides
+/// only that a proof is due: a folder swapped in there has the same path.
+pub fn package_owner(wt: &Path) -> Option<String> {
+    let dir = wt.parent()?;
+    if dir.file_name()? != "wt" {
+        return None;
+    }
+    let owner = dir.parent()?.file_name()?.to_str()?;
+    owner.starts_with("s-").then(|| owner.to_string())
+}
+
+/// The worktree of `repo` that has `branch` checked out, if one is there and does.
+pub fn checked_out_at(repo: &Path, branch: &str) -> Option<String> {
+    let listed = git(repo, &["worktree", "list", "--porcelain"]).ok()?;
+    let head = format!("branch refs/heads/{branch}");
+    listed
+        .split("\n\n")
+        .find(|block| block.lines().any(|l| l == head))
+        .and_then(|block| block.lines().find_map(|l| l.strip_prefix("worktree ")))
+        .filter(|at| Path::new(at).exists())
+        .map(str::to_string)
 }
 
 /// The owner a worktree's own stamp file names, when it is there and readable.
@@ -294,6 +451,8 @@ pub struct Archived {
     pub trash: Option<PathBuf>,
     /// The branch that stayed because another worktree has it checked out - said, not failed.
     pub branch_left: Option<String>,
+    /// The branch that stayed because letibot did not create it.
+    pub branch_not_ours: Option<String>,
 }
 
 impl Archived {
@@ -315,6 +474,11 @@ impl Archived {
             out.push_str(&format!(
                 "; `{b}` is checked out in another worktree, so the branch stays and its commits \
                  are in the archive"
+            ));
+        }
+        if let Some(b) = &self.branch_not_ours {
+            out.push_str(&format!(
+                "; letibot did not create `{b}`, so the branch stays"
             ));
         }
         out
@@ -340,6 +504,7 @@ pub fn archive_and_remove(
             repo.display()
         ));
     }
+    prove(wt, owner)?;
     let ns = archive::namespace(owner, "wt");
     let mut kept = Archived::default();
     let mut wrote: Vec<(String, String)> = Vec::new();
@@ -355,6 +520,7 @@ pub fn archive_and_remove(
     // 3./4. The uncommitted work - or, over the guard, the whole tree into the trash.
     if untracked_bytes(wt)? > WIP_MAX_BYTES {
         let trash = trash_dir(places).join(format!("{owner}-{}", now_ms().div_euclid(1_000)));
+        prove(wt, owner)?;
         move_to_trash(repo, wt, &trash)?;
         kept.trash = Some(trash);
         read_back(repo, &wrote)?;
@@ -369,11 +535,15 @@ pub fn archive_and_remove(
     }
     read_back(repo, &wrote)?;
     // 5. Only now the tree, and the branch.
+    // Asked again: the archive took time, and a folder can be swapped in while it ran.
+    prove(wt, owner)?;
     remove_now(repo, wt)?;
-    if let Some(b) = branch
-        && git::delete_branch(repo, b).is_err()
-    {
-        kept.branch_left = Some(b.to_string());
+    if let Some(b) = branch {
+        if !created_branch(repo, b, owner) {
+            kept.branch_not_ours = Some(b.to_string());
+        } else if git::delete_branch(repo, b).is_err() {
+            kept.branch_left = Some(b.to_string());
+        }
     }
     Ok(kept)
 }

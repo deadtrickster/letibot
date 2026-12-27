@@ -12,7 +12,8 @@ use letibot_tokencore::store::{
 };
 
 use super::autoarchive::Here;
-use super::{Found, Places, discover_all, human_bytes, human_millis, unowned};
+use super::work::BRANCH;
+use super::{Found, Places, WORKTREE, discover_all, human_bytes, human_millis, unowned, worktree};
 use crate::exec::scope::ScopeUse;
 
 /// How long a closed owner's work is kept once the queue proved it landed (`docs/lifecycle.md`
@@ -894,6 +895,29 @@ impl InUse<'_> {
     }
 }
 
+/// Why the settle step would refuse this worktree or branch: nothing proves letibot made it.
+fn unproven(owner: &OwnerRow, h: &HoldingView, places: &Places) -> Option<String> {
+    if h.kind == WORKTREE {
+        let path = Path::new(&h.handle);
+        // The empty `wt/` directory itself is a holding too, and no worktree.
+        if path == places.owner_root(&owner.id).join("wt") {
+            return None;
+        }
+        return worktree::prove(path, &owner.id).err();
+    }
+    let repo = Path::new(owner.repo.as_deref()?);
+    if h.kind != BRANCH {
+        return None;
+    }
+    if !worktree::created_branch(repo, &h.handle, &owner.id) {
+        return Some(worktree::branch_unproven(&h.handle));
+    }
+    let at = worktree::checked_out_at(repo, &h.handle)?;
+    worktree::prove(Path::new(&at), &owner.id)
+        .is_err()
+        .then(|| format!("it is checked out at {at}, so it stays with that tree"))
+}
+
 /// Whether one holding would be reaped, and why. Pure in its owner-state half, so every case is
 /// asserted without a disk; the `in_use` witness, when one is handed in, is the executor's own
 /// keep, checked first so the two can never disagree.
@@ -972,6 +996,10 @@ pub fn judge(
                     owner.state.word()
                 )),
                 HoldingClass::Work => {
+                    // Asked with the other disk witness: without one the verdict is the state's.
+                    if let Some(why) = in_use.and_then(|_| unproven(owner, h, places)) {
+                        return Verdict::Keep(why);
+                    }
                     let base = owner.closed_at().unwrap_or(now_ms);
                     let (grace, why) = match &owner.landed_sha {
                         Some(sha) => (
