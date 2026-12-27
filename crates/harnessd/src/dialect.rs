@@ -167,6 +167,7 @@ pub(crate) const CORE_TOOLS: &[&str] = &[
     "screen",
     "fanout",
     "scenario",
+    "check",
     "room",
     "harness",
     "host_changelog",

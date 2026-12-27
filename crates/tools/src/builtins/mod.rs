@@ -4,6 +4,8 @@
 
 pub mod bash;
 pub mod changelog;
+/// `check`: the operator's check script on another box, run by the daemon.
+pub mod check;
 /// `config`: letibot's own configuration, read back redacted and proposed to the operator.
 pub mod config;
 pub mod decisions;

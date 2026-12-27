@@ -53,6 +53,7 @@ fn build_schemas() -> Vec<ToolSchema> {
         Box::new(builtins::screen::ScreenTool::new()),
         Box::new(builtins::fanout::Fanout::new()),
         Box::new(builtins::scenario::Scenario::new()),
+        Box::new(builtins::check::Check::new()),
     ] {
         reg.register(tool).expect("an exec tool registers once");
     }

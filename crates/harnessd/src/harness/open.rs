@@ -3351,6 +3351,7 @@ impl Harness {
                 }
                 registry.register(Box::new(tool))
             })
+            .and_then(|_| registry.register(Box::new(letibot_tools::builtins::check::Check::new())))
             .map_err(|e| HarnessError::Setup(format!("registering the fleet tools: {e}")))?;
         let mut registry = letibot_tools::external_tools(registry, &external).map_err(|e| {
             HarnessError::Setup(format!("registering the outside-world tools: {e}"))
@@ -6535,6 +6536,7 @@ pub(crate) fn base_role_for_seat(seat: Seat, cfg: &Config) -> Role {
                             | "screen"
                             | "fanout"
                             | "scenario"
+                            | "check"
                     )
                 });
             }

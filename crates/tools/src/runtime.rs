@@ -1622,6 +1622,9 @@ pub mod roles {
                 // hand-rolls `ssh ... &` and a `ps` poll.
                 "fanout",
                 "scenario",
+                // `check`: the operator's check script on another box, with the key on the daemon's
+                // side. Seated with the shell, because it runs this session's code.
+                "check",
                 // `room`: the host's tagged queues. Every top-level session on this box shares
                 // one room, and it is the only place two sessions that are not parent and child
                 // can talk. The two seats that carry it are this one and [`m1_orchestrator`].
@@ -1672,7 +1675,7 @@ pub mod roles {
         // The declared ceiling is this list's own count and not DEFAULT_MAX_TOOLS: the number is
         // written down where somebody deciding can read it, and a ceiling quietly raised for
         // everybody is not a ceiling.
-        r.max_tools = 43;
+        r.max_tools = 44;
         r
     }
 

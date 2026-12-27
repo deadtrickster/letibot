@@ -3674,3 +3674,23 @@ fn the_project_level_keeps_its_last_good_too() {
     assert_eq!(fresh.config.main_model.as_deref(), Some("project-one"));
     assert_eq!(fresh.config.seat.default, Some(SeatDefault::Host));
 }
+
+/// `[check]` names a program the daemon runs outside every boundary, and a project's file is writable
+/// by its sessions, so only the user's may carry it.
+#[test]
+fn a_check_table_is_the_users_and_refused_in_a_project() {
+    let dir = project_dir("check");
+    let text = "main_model = \"glm-5.3-flash\"\n\
+                [check]\nscript = \"~/bin/rcheck.sh\"\n\
+                [check.box.lab1x1]\nip = \"192.0.2.1\"\n";
+    let path = write_file(&dir, text);
+    let cfg = LeticodeConfig::load_as(&path, Level::User).expect("the user's file carries it");
+    assert_eq!(cfg.main_model.as_deref(), Some("glm-5.3-flash"));
+    assert!(
+        cfg.skipped_sections.is_empty(),
+        "{:?}",
+        cfg.skipped_sections
+    );
+    let err = LeticodeConfig::load_as(&path, Level::Project).expect_err("a project's is refused");
+    assert!(err.contains("[check]") && err.contains("user"), "{err}");
+}
