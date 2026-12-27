@@ -222,6 +222,30 @@ fn an_owner_is_read_off_the_store() {
     );
 }
 
+/// A paused child is resumed where it stopped, so its VM stays while its owner row is live. Once the
+/// owner is closed the pause holds nothing.
+#[test]
+fn a_paused_childs_vm_stays_while_its_owner_is_live() {
+    use letibot_tokencore::store::{OwnerKind, OwnerRow, OwnerState};
+    let store = Store::open_in_memory().unwrap();
+    let now = letibot_sessionlog::registry::now_ms();
+    store
+        .put_subagent_run(&run("s-p-sub-1", "s-p", "paused", "d-1-1-0"))
+        .unwrap();
+    let row = OwnerRow::live("s-p-sub-1", OwnerKind::Subagent, None, now as i64);
+    store.put_owner(&row).unwrap();
+    // Hours past the grace a finished owner's VM gets.
+    let later = now + 5 * 60 * MIN;
+    let (o, _) = owner(&store, Some("s-p-sub-1".into()), "d-1-1-0", later);
+    assert!(!judge(&o, later).reaps(), "{o:?}");
+
+    store
+        .set_owner_state("s-p-sub-1", OwnerState::Closed, "test", now as i64)
+        .unwrap();
+    let (o, _) = owner(&store, Some("s-p-sub-1".into()), "d-1-1-0", later);
+    assert!(judge(&o, later).reaps(), "{o:?}");
+}
+
 /// A gone daemon's running child under a finished parent is settled `abandoned`, because only the
 /// parent's open reads it. A child whose parent is still running, or paused, is left to that
 /// parent's restart pass.

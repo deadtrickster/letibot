@@ -1461,6 +1461,48 @@ fn a_root_past_its_idle_ttl_is_not_closed_while_its_child_turns() {
     d.registry.close();
 }
 
+/// A session parked on a usage limit is waiting for the reset, not idle: a close would take its VM
+/// and the work in it before the reset comes.
+#[test]
+fn a_root_parked_on_a_limit_is_not_closed_for_idleness() {
+    let _one = serial();
+    let d = a_daemon_with_no_model("harnessd-reap-parked");
+    let _sessions = Sessions::open_first(&d.parts, d.cfg.clone(), d.registry.clone())
+        .expect("the daemon opens");
+    let store_path = d.cfg.store.clone().expect("a store");
+    let store = letibot_tokencore::store::Store::open(&store_path).expect("a second reader");
+    let now = letibot_metrics::now_ms() as i64;
+    let ttl = 10 * 60 * 1000;
+    an_idle_package(&store, ROOT, ttl, now - ttl - 60_000);
+    let hub = d.registry.get(ROOT).expect("the root's hub");
+    hub.publish(SessionEvent::TurnStarted {
+        turn_id: "t-parked".into(),
+        model: "test-model".into(),
+        ledger_head: "0000".into(),
+        began_ms: Some(now as u64),
+    });
+    hub.publish(SessionEvent::TurnInterrupted {
+        turn_id: "t-parked".into(),
+        reason: "the usage limit".into(),
+        partial_kept: false,
+        park: Some(letibot_sessionlog::TurnPark {
+            model: "p/test-model".into(),
+            until_ms: now as u64 + 3 * 60 * 60 * 1000,
+            retry_at_ms: None,
+        }),
+    });
+
+    let acts = letibot_harnessd::reap_pass::pass(&store, Some(&d.registry), "daemon test");
+    let held = store.owner(ROOT).unwrap().unwrap();
+    assert_eq!(
+        held.state,
+        letibot_tokencore::store::OwnerState::Live,
+        "a session waiting for its limit to reset was closed for idleness: {acts:?}"
+    );
+    assert!(held.lease_ms >= now, "the park renews the lease: {acts:?}");
+    d.registry.close();
+}
+
 /// The same fact across daemons: a child this daemon does not serve - no hub in this registry -
 /// holding an open job still holds its parent. The renewal may not ask a daemon anything, but the
 /// job is a store row, and it is the same `busy` the closer asks before it fires.
