@@ -1003,7 +1003,7 @@ fn queued_line(
             with(&[size.clone(), attempt.clone(), clock.clone()]),
             with(&[size.clone(), clock.clone()]),
             with(&[attempt.clone(), clock.clone()]),
-            with(&[clock.clone()]),
+            with(std::slice::from_ref(&clock)),
             join(&[Some(short.clone()), seats.clone(), clock.clone()]),
         ]);
     }

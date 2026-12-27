@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use letibot_provider::queue_position::Place;
 use letibot_sessionlog::hub::Hub;
-use letibot_sessionlog::{DoorSeats, PromptProgress, SessionEvent};
+use letibot_sessionlog::{DoorSeats, Envelope, PromptProgress, SessionEvent};
 
 use super::prefill_estimate::{self, Estimate};
 
@@ -67,7 +67,7 @@ fn placed() -> &'static Mutex<BTreeMap<(String, String), Placed>> {
 
 /// Publish the door's word for this request's place, with the seats last read for it. Published
 /// under the lock, so a seat reading cannot put a place back after the request is seated.
-pub(crate) fn door_said_its_place(hub: &Hub, place: Place) {
+pub(crate) fn door_said_its_place(hub: &Hub, place: Place) -> Envelope {
     use letibot_provider::queue_position::Seen;
     let in_line = matches!(place.seen, Seen::Queued { .. } | Seen::Restoring { .. });
     let mut placed = placed().lock().unwrap_or_else(|e| e.into_inner());
@@ -80,7 +80,7 @@ pub(crate) fn door_said_its_place(hub: &Hub, place: Place) {
             seats,
         },
     );
-    hub.publish(super::open::door_queue_event(place, seats));
+    hub.publish(super::open::door_queue_event(place, seats))
 }
 
 pub(crate) fn door_place_over(session: &str, door: &str) {
