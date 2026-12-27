@@ -118,6 +118,41 @@ fn browser_keys_are_read_checked_and_taken_from_the_user_file_only() {
     assert!(e.contains("[browser]"), "{e}");
 }
 
+/// `[claude] max_turns` is read at both levels and the project's wins; `0` and a key the table
+/// does not know are refused by name. A user file's `[claude]` is a table this build knows, so it
+/// is read and not skipped as a newer build's.
+#[test]
+fn claude_max_turns_is_read_at_both_levels_and_the_project_wins() {
+    let u = project_dir("claude_user");
+    let p = project_dir("claude_project");
+    let user = LeticodeConfig::load_as(&write_file(&u, "[claude]\nmax_turns = 60\n"), Level::User)
+        .expect("the user file parses");
+    assert_eq!(user.claude.max_turns, Some(60));
+    assert!(
+        user.skipped_sections.is_empty(),
+        "{:?}",
+        user.skipped_sections
+    );
+    let project = LeticodeConfig::load_as(
+        &write_file(&p, "[claude]\nmax_turns = 40\n"),
+        Level::Project,
+    )
+    .expect("the project file parses");
+    assert_eq!(user.overridden_by(&project).claude.max_turns, Some(40));
+    let quiet = LeticodeConfig::load_as(&write_file(&p, "[claude]\n"), Level::Project)
+        .expect("an empty table is no cap");
+    assert_eq!(user.overridden_by(&quiet).claude.max_turns, Some(60));
+    let zero = write_file(&p, "[claude]\nmax_turns = 0\n");
+    let e = LeticodeConfig::load_as(&zero, Level::User).expect_err("zero is not a cap");
+    assert!(e.contains("max_turns") && e.contains("1"), "{e}");
+    let other = write_file(&p, "[claude]\nmax_truns = 40\n");
+    let e = LeticodeConfig::load_as(&other, Level::Project).expect_err("no such key");
+    assert!(e.contains("[claude]") && e.contains("max_truns"), "{e}");
+    let text = write_file(&p, "[claude]\nmax_turns = \"40\"\n");
+    let e = LeticodeConfig::load_as(&text, Level::User).expect_err("a string is not a count");
+    assert!(e.contains("max_turns"), "{e}");
+}
+
 /// The user level is the same file at a fixed path, read by the same call, so the two
 /// levels cannot disagree about what a key means and the user level is not a second
 /// grammar to learn.

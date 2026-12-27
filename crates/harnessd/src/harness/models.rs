@@ -1383,8 +1383,9 @@ impl Harness {
         key: Option<&str>,
         subagents: bool,
         when: Option<SwitchWhen>,
-        mut lines: Vec<String>,
+        max_turns: Option<crate::slash::TurnCap>,
     ) -> crate::slash::SlashReply {
+        let mut lines = Vec::new();
         // Claude Code is an engine, not a door: the switch moves who runs the turns, and for
         // subagents the word is kept as it is, since the provider resolver reads `claude` as the API.
         let word = match model {
@@ -1400,7 +1401,7 @@ impl Harness {
             if subagents {
                 return self.apply_subagents_model_choice(Some(choice.name()), when, lines);
             }
-            return self.run_on_claude(choice, lines);
+            return self.run_on_claude(choice, max_turns, lines);
         }
         if !subagents && self.cfg.engine == crate::claude_engine::Engine::Claude {
             self.cfg.engine = crate::claude_engine::Engine::Letibot;
@@ -1491,6 +1492,7 @@ impl Harness {
                 key,
                 when,
                 subagents,
+                max_turns,
             } => {
                 // Of the moments, only the fold's survives a door with no call in flight, and for
                 // the same reason the daemon's door gives: every other one is the next call, which
@@ -1507,7 +1509,7 @@ impl Harness {
                     key.as_deref(),
                     subagents,
                     moment,
-                    Vec::new(),
+                    max_turns,
                 )
             }
             other => crate::slash::SlashReply {
@@ -2290,6 +2292,7 @@ impl Harness {
         if let Some(choice) = crate::claude_engine::Choice::parse(&stored) {
             self.cfg.engine = crate::claude_engine::Engine::Claude;
             self.cfg.claude = choice;
+            self.restore_claude_turn_cap();
             // The window is Claude Code's to report on the first turn; until then the header has none.
             self.claude_window = None;
             self.publish_settings();

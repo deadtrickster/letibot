@@ -242,6 +242,19 @@ pub const LETICODE: File = File {
             ],
         },
         Table {
+            path: "claude",
+            note: "The Claude Code engine (`/models claude`). A cap ends the turn where Claude Code stops, with a row saying so; `/retry` continues it. A session's own `/models claude:MODEL max_turns=N` overrides the file for that session, where `max_turns=none` lifts it. A daemon older than this table refuses a PROJECT file that has it, and a daemon older than v0.7.2 refuses the user file too; from v0.7.2 an unknown section in the user file is skipped with a warning. Write it in the project file only when every daemon that opens the project knows it.",
+            needs: "",
+            keys: &[k(
+                "max_turns",
+                "int >= 1",
+                "none",
+                PW,
+                "most agentic turns one prompt may take on Claude Code (`claude --max-turns`); absent is no cap",
+                "40",
+            )],
+        },
+        Table {
             path: "web_fetch",
             note: "The fallback is a network call to DeepSeek's Fetch API under the same `web_fetch` gate. The DeepSeek key is the provider's own; without one only curl runs and the tool says so once. The solver is a service of the operator's own, asked only when a site answers a bot check. Signing (Web Bot Auth) identifies the agent to sites that allow signed agents, such as Cloudflare's; it gets past no check that does not, and the solver stays the fallback.",
             needs: "",

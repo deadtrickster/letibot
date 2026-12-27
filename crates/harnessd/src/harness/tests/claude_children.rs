@@ -253,7 +253,7 @@ fn models_claude_for_subagents_keeps_the_engine_word() {
     let hub = registry.new_hub(cfg.session_id.clone());
     let mut h = Harness::open_with_registry(&parts, cfg, hub, None, None, registry)
         .expect("the session opens");
-    let said = h.apply_models_line("claude", Some("opus"), None, true, None, Vec::new());
+    let said = h.apply_models_line("claude", Some("opus"), None, true, None, None);
     assert!(said.ok, "{:?}", said.lines);
     assert_eq!(
         h.subagent_choice

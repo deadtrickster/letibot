@@ -2315,6 +2315,7 @@ impl Harness {
         self.cancel_warm_up();
         // A new turn's rows replace the failed request `/retry` would have re-asked.
         self.retry_request = None;
+        self.claude_cap_hit = false;
         // Between turns, before the clock: the reseat forks the conversation the rows go into. The clock
         // then starts before the rows, since the append publishes and a waiting head should read `turn`.
         // Idempotent: a wall-continuation arrives with the clock running.
@@ -2527,12 +2528,18 @@ impl Harness {
 
     /// Whether the last turn ended on a provider failure whose request `/retry` kept.
     pub(crate) fn has_failed_turn(&self) -> bool {
-        self.retry_request.is_some()
+        self.retry_request.is_some() || self.claude_capped()
     }
 
     /// Continue the failed turn by asking its last request again as it stood - no user
     /// row, notice row or steering text - on the session's current model.
+    ///
+    /// A Claude Code turn stopped at its cap has no request to repeat: Claude Code holds the
+    /// conversation, so it is told to go on, in a row that says so.
     pub fn retry_failed_turn(&mut self) -> Result<Reply, HarnessError> {
+        if self.claude_capped() {
+            return self.claude_go_on();
+        }
         let Some(req) = self.retry_request.clone() else {
             return Err(HarnessError::Setup(
                 "there is no failed turn to retry: the last turn did not end on a provider \
@@ -5291,13 +5298,14 @@ impl Harness {
                     key,
                     when,
                     subagents,
+                    max_turns,
                 } => self.apply_models_line(
                     &provider,
                     model.as_deref(),
                     key.as_deref(),
                     subagents,
                     SwitchWhen::of_line(when),
-                    Vec::new(),
+                    max_turns,
                 ),
                 // The picker only says yes to a model switch, so this is a bug in the predicate rather than a verb.
                 // Answered rather than dropped: the command has been taken out of the queue, and a command that

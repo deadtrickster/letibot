@@ -5067,6 +5067,7 @@ impl Harness {
             queue_stall_ending: None,
             connect_ending: None,
             retry_request: None,
+            claude_cap_hit: false,
             provider_down: None,
             provider_troubles: parts.provider_troubles.clone(),
             retry_round: None,

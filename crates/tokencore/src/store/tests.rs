@@ -2000,6 +2000,28 @@ fn a_v55_store_gains_the_limit_state_column() {
     let _ = std::fs::remove_file(&path);
 }
 
+/// A session written before v80 has no turn cap of its own, and one it is given comes back.
+#[test]
+fn a_v79_store_gains_the_claude_turn_cap_column() {
+    let dir = letibot_testenv::TempDir::new("letibot-migrate-v79");
+    let path = dir.join("store.db");
+    {
+        let s = Store::open(&path).unwrap();
+        let _ = seeded(&s);
+        s.connection()
+            .execute_batch(
+                "ALTER TABLE session DROP COLUMN claude_max_turns;
+                 UPDATE schema_version SET version = 79;",
+            )
+            .unwrap();
+    }
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.claude_max_turns("sess-1").unwrap(), None);
+    s.set_claude_max_turns("sess-1", Some(40)).unwrap();
+    assert_eq!(s.claude_max_turns("sess-1").unwrap(), Some(40));
+    assert!(s.set_claude_max_turns("no-such", Some(1)).is_err());
+}
+
 /// A session written before v77 reads as nothing owed to Claude Code, and the switch's mark then
 /// round-trips: the fact exists precisely so that a restart between the switch and the turn that
 /// pays for it does not lose it, and does not pay for it twice.

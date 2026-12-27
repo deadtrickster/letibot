@@ -165,6 +165,48 @@ pub enum LoginChatVerb {
     Deny { code: String },
 }
 
+/// `/models NAME max_turns=N|none`: this session's Claude Code turn cap, over the file's `[claude]
+/// max_turns`. `none` is no cap. Only a switch onto Claude Code reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnCap {
+    Turns(u32),
+    None,
+}
+
+impl TurnCap {
+    /// The cap as a number of turns; `None` is no cap.
+    pub fn turns(self) -> Option<u32> {
+        match self {
+            TurnCap::Turns(n) => Some(n),
+            TurnCap::None => None,
+        }
+    }
+
+    /// The word's value, or the sentence refusing it. `None` for a word that is not a cap's.
+    fn of_word(word: &str) -> Result<Option<TurnCap>, String> {
+        let Some(value) = word
+            .strip_prefix("max_turns=")
+            .or_else(|| word.strip_prefix("max-turns="))
+        else {
+            return Ok(None);
+        };
+        let value = value.trim();
+        if let Ok(n) = value.parse::<u32>() {
+            return match n {
+                0 => Err("a cap is at least one turn, and `max_turns=none` lifts it".into()),
+                n => Ok(Some(TurnCap::Turns(n))),
+            };
+        }
+        match value {
+            "none" | "off" => Ok(Some(TurnCap::None)),
+            other => Err(format!(
+                "`max_turns={other}` is neither a number of turns nor `none`; write \
+                 `max_turns=40` or `max_turns=none`"
+            )),
+        }
+    }
+}
+
 /// What `/subagents` asks for: the number in force, a new one for this session's tree, or the
 /// config's number back. Only the operator's line reaches any of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -256,6 +298,9 @@ pub enum Slash {
         /// conversation. Running children are told the line; children spawned later start on it.
         /// The name, the key and the moment mean the same thing either way.
         subagents: bool,
+        /// `max_turns=N|none`: this session's Claude Code turn cap, read by a switch onto Claude
+        /// Code and refused beside any other target or `--subagents`.
+        max_turns: Option<TurnCap>,
     },
     /// `/models cancel`: call off the switch that is waiting for its moment. The status row's
     /// shortcut for a switch waiting on a compaction, which is the one wait with no bound on it - a
@@ -764,12 +809,36 @@ impl Slash {
                             .filter(|(i, _)| Some(*i) != key_at.map(|k| k + 1))
                             .find_map(|(_, w)| ModelsWhen::of_word(w))
                             .unwrap_or(ModelsWhen::Unasked);
+                        // The cap is one `max_turns=` word after the name, never the key's value.
+                        let mut max_turns = None;
+                        for (i, w) in argv.iter().enumerate().skip(1) {
+                            if Some(i) == key_at.map(|k| k + 1) {
+                                continue;
+                            }
+                            match TurnCap::of_word(w) {
+                                Ok(None) => {}
+                                Ok(Some(cap))
+                                    if !subagents && crate::claude_engine::Choice::names(spec) =>
+                                {
+                                    max_turns = Some(cap)
+                                }
+                                Ok(Some(_)) => {
+                                    return Slash::Help(format!(
+                                        "/models {spec}: `max_turns=` caps this session's own turns \
+                                         on Claude Code (`/models claude/opus5.5 max_turns=40`), and \
+                                         this line does not move it there. Nothing changed"
+                                    ));
+                                }
+                                Err(why) => return Slash::Help(format!("/models {spec}: {why}")),
+                            }
+                        }
                         Slash::ModelsSet {
                             provider,
                             model,
                             key,
                             when,
                             subagents,
+                            max_turns,
                         }
                     }
                 }
@@ -1318,6 +1387,13 @@ pub fn models_listing(current: &str) -> Vec<String> {
     // Claude Code, above the metered providers for the same reason: it needs no key from this box.
     for e in crate::claude_engine::entries() {
         lines.push(format!("  {:<22} {}   /models {}", e.name, e.facts, e.name));
+    }
+    if crate::claude_engine::available() {
+        lines.push(
+            "  a Claude Code line takes `max_turns=N`, this session's cap on one prompt's turns \
+             (`max_turns=none` lifts it)"
+                .into(),
+        );
     }
     for p in letibot_provider::registry::all(None) {
         let auth = match letibot_provider::keys::resolve(p, None, None) {
@@ -2336,6 +2412,7 @@ mod tests {
                 key,
                 when,
                 subagents,
+                ..
             } => {
                 assert_eq!(provider, "deepseek");
                 assert_eq!(model.as_deref(), Some("deepseek-reasoner"));
@@ -2530,6 +2607,7 @@ mod tests {
                 key,
                 when,
                 subagents,
+                ..
             } => {
                 assert_eq!(provider, "deepseek");
                 assert_eq!(model.as_deref(), Some("deepseek-flash"));
@@ -2750,6 +2828,33 @@ mod tests {
                 "`{}` is missing from: {unknown}",
                 p.name
             );
+        }
+    }
+
+    /// The cap rides a line that moves this session onto Claude Code, and any other line is refused
+    /// rather than read without it.
+    #[test]
+    fn a_turn_cap_is_read_on_a_claude_line_and_refused_elsewhere() {
+        let cap = |line: &str| match Slash::parse(line) {
+            Slash::ModelsSet { max_turns, .. } => max_turns,
+            other => panic!("{line}: {other:?}"),
+        };
+        assert_eq!(
+            cap("models claude:opus5.5 max_turns=40"),
+            Some(TurnCap::Turns(40))
+        );
+        assert_eq!(
+            cap("models claude max_turns=none turn-end"),
+            Some(TurnCap::None)
+        );
+        assert_eq!(cap("models claude/opus5.5"), None);
+        for line in [
+            "models claude max_turns=0",
+            "models claude max_turns=many",
+            "models deepseek/deepseek-flash max_turns=40",
+            "models claude max_turns=40 --subagents",
+        ] {
+            assert!(matches!(Slash::parse(line), Slash::Help(_)), "{line}");
         }
     }
 

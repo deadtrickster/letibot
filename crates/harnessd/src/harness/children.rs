@@ -5638,6 +5638,7 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
                 key,
                 when,
                 subagents,
+                ..
             } => (provider, model, key, when, subagents),
             // `models` with no name is the listing. Answered at the child it prints a card the
             // parent asked for and cannot read, so the ask is refused rather than forwarded.

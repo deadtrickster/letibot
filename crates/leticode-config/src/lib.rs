@@ -501,6 +501,8 @@ pub struct LeticodeConfig {
     pub length_continuations: Option<u32>,
     /// The `[notes]` table: where the notes checkout is and the remote it pushes to.
     pub notes: NotesKeys,
+    /// The `[claude]` table: the Claude Code engine's turn cap. See [`ClaudeKeys`].
+    pub claude: ClaudeKeys,
     /// The `[browser]` table: the port and extension `letibot browser` serves.
     pub browser: BrowserKeys,
     /// The `[web_fetch]` table: whether curl failures fall back to DeepSeek's Fetch API, and
@@ -2466,6 +2468,39 @@ fn notes_keys(value: &toml::Value) -> Result<NotesKeys, String> {
         repo: t.repo.as_deref().and_then(non_empty),
         remote: t.remote.as_deref().and_then(non_empty),
     })
+}
+
+/// `[claude]` in a `leticode.toml`: the Claude Code engine's own numbers. `max_turns` caps the
+/// agentic turns one prompt may take (`claude --max-turns`); absent is no cap, which is what a
+/// session had before the key existed.
+///
+/// ```toml
+/// [claude]
+/// max_turns = 40
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ClaudeKeys {
+    pub max_turns: Option<u32>,
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClaudeTable {
+    #[serde(default)]
+    max_turns: Option<u32>,
+}
+
+fn claude_keys(value: &toml::Value) -> Result<ClaudeKeys, String> {
+    let t: ClaudeTable = value.clone().try_into().map_err(|e| {
+        format!("[claude]: {e}; the key is `max_turns` (a whole number of turns, at least 1)")
+    })?;
+    match t.max_turns {
+        Some(0) => Err(
+            "[claude] max_turns = 0, and a cap is at least one turn; leave the key out for no cap"
+                .to_string(),
+        ),
+        n => Ok(ClaudeKeys { max_turns: n }),
+    }
 }
 
 /// `[browser]` in a `leticode.toml`: where `letibot browser` listens and which extension it
@@ -4560,6 +4595,10 @@ impl LeticodeConfig {
                 Some(v) => notes_keys(v).map_err(|why| format!("{}: {why}", path.display()))?,
                 None => NotesKeys::default(),
             },
+            claude: match &file.claude {
+                Some(v) => claude_keys(v).map_err(|why| format!("{}: {why}", path.display()))?,
+                None => ClaudeKeys::default(),
+            },
             browser: match &file.browser {
                 Some(v) => browser_keys(v).map_err(|why| format!("{}: {why}", path.display()))?,
                 None => BrowserKeys::default(),
@@ -4848,6 +4887,9 @@ impl LeticodeConfig {
                     .disk_watch
                     .clone()
                     .or_else(|| self.exec.disk_watch.clone()),
+            },
+            claude: ClaudeKeys {
+                max_turns: other.claude.max_turns.or(self.claude.max_turns),
             },
             // The user's only: see [`BrowserKeys`].
             browser: if other.level == Level::User {
@@ -5569,6 +5611,9 @@ struct LeticodeConfigFile {
     /// The `[notes]` table, see [`NotesKeys`].
     #[serde(default)]
     notes: Option<toml::Value>,
+    /// The `[claude]` table, see [`ClaudeKeys`].
+    #[serde(default)]
+    claude: Option<toml::Value>,
     /// The `[browser]` table, see [`BrowserKeys`].
     #[serde(default)]
     browser: Option<toml::Value>,
@@ -5633,6 +5678,7 @@ const TOP_LEVEL_FIELDS: &[&str] = &[
     "firecode",
     "dotenv",
     "notes",
+    "claude",
     "browser",
     "web_fetch",
     "web_search",

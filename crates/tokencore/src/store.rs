@@ -285,7 +285,7 @@ pub struct ShapelessAdmit {
 /// The schema version: what the FILE holds. [`floor`] says what a reader must know, and the
 /// two are separate on purpose: a migration that only adds leaves the floor alone, and one
 /// that rewrites what an older reader reads declares itself in [`READER_ARMS`].
-pub const SCHEMA_VERSION: i64 = 79;
+pub const SCHEMA_VERSION: i64 = 80;
 
 /// A session's plan-check pause as its row holds it: `until` is `0` for until resumed, else the
 /// unix ms it ends at. `at_ms` and `by` are `None` on a row written before v51.
@@ -474,6 +474,8 @@ CREATE TABLE IF NOT EXISTS session (
     -- is free — and it is NOT last on purpose: SQLite's `DROP COLUMN` on the last column of this
     -- table is what the store's own fixtures trip over.
     claude_carry_at INTEGER,
+    claude_max_turns INTEGER,        -- v80; this session's own cap on Claude Code's turns per
+                                     -- prompt. NULL = the file's; 0 = the operator lifted it.
     late_tool_notes TEXT             -- v73; the seat's tool-policy block as this session was
                                      -- seated with it (its bash policy and the roles, doors,
                                      -- reach and room it was given). NULL = seated before the
@@ -3454,6 +3456,18 @@ impl Store {
             // history, so a set's shared file is never given it.
             self.batch_for(file, chunks::FOLD_CHUNK_SQL)?;
         }
+        if from < 80 {
+            // v80: a session's own Claude Code turn cap. Additive: NULL reads as the file's.
+            let table = self
+                .probe("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session'")?;
+            let have = self.probe(
+                "SELECT 1 FROM pragma_table_info('session') WHERE name = 'claude_max_turns'",
+            )?;
+            if table && !have {
+                self.conn()
+                    .execute_batch("ALTER TABLE session ADD COLUMN claude_max_turns INTEGER")?;
+            }
+        }
         Ok(())
     }
 
@@ -3895,6 +3909,7 @@ impl Store {
         }
         self.set_provider_choice(new_id, src.provider_choice.as_deref())?;
         self.set_window(new_id, src.context_window)?;
+        self.set_claude_max_turns(new_id, self.claude_max_turns(source)?)?;
         // A fork continues the conversation, so it continues a park too: without this it comes back
         // unlimited on the model the source is waiting for, and re-spends the refusal.
         let limit = self.limit_state(source)?;
@@ -5121,6 +5136,31 @@ impl Store {
         let n = self.exec(
             "UPDATE session SET claude_carry_at = ?2 WHERE id = ?1",
             params![id, at],
+        )?;
+        if n == 0 {
+            return Err(StoreError::NotFound(format!("session {id}")));
+        }
+        Ok(())
+    }
+
+    /// This session's own cap on Claude Code's turns per prompt: `None` is the file's, `Some(0)` a
+    /// cap the operator lifted.
+    pub fn claude_max_turns(&self, id: &str) -> Result<Option<u32>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT claude_max_turns FROM session WHERE id = ?1",
+                params![id],
+                |r| r.get::<_, Option<u32>>(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
+    pub fn set_claude_max_turns(&self, id: &str, cap: Option<u32>) -> Result<()> {
+        let n = self.exec(
+            "UPDATE session SET claude_max_turns = ?2 WHERE id = ?1",
+            params![id, cap],
         )?;
         if n == 0 {
             return Err(StoreError::NotFound(format!("session {id}")));

@@ -595,6 +595,8 @@ pub struct Harness {
     /// The last failed turn's request, kept for `/retry`. Cleared when the next turn
     /// succeeds or a new prompt starts.
     retry_request: Option<RetryRequest>,
+    /// The last turn ended on Claude Code's `--max-turns`, which `/retry` continues.
+    claude_cap_hit: bool,
     /// The self-hosted door that is out: while the turn waits it out, and after the window ran
     /// out the after-turn watch that offers `/retry` when the door answers again.
     provider_down: Option<comeback::Down>,
