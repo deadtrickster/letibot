@@ -1608,6 +1608,9 @@ impl Harness {
     /// measured scale kept, since the model is the same. A local dialect renders effort into the
     /// prefix, so there it is refused rather than forking the conversation.
     pub fn set_effort(&mut self, want: Option<&str>) -> crate::slash::SlashReply {
+        if self.cfg.engine == crate::claude_engine::Engine::Claude {
+            return self.set_claude_effort(want);
+        }
         let now = self.cfg.effort.clone().unwrap_or_else(|| "default".into());
         let Some(want) = want else {
             return crate::slash::SlashReply {

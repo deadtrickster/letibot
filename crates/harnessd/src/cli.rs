@@ -1034,7 +1034,11 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
                 cli_binding = Some(m);
             }
             "--vocab" => cfg.vocab_gguf = Some(PathBuf::from(next()?)),
-            "--effort" => cfg.effort = Some(effort_flag(&next()?)?),
+            "--effort" => {
+                let word = next()?;
+                cfg.effort = Some(effort_flag(&word)?);
+                cfg.claude_effort = crate::claude_engine::effort(&word).unwrap_or(None);
+            }
             // A role profile by name (`explore`, `coder`), a seat's name, or a seat's alias (`m1`).
             // Resolved after the loop: a profile is a file in the workspace, and `--workspace` may
             // come later on the line.
@@ -1477,6 +1481,17 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
         cli_binding = None;
         model_resolved = said;
         model_given = cfg.provider.as_ref().and_then(|p| p.model.clone());
+    }
+
+    // Before a model's profile fills `effort`: here it is only ever the flag.
+    if cfg.engine == crate::claude_engine::Engine::Claude
+        && cfg.claude_effort.is_none()
+        && let Some(word) = &cfg.effort
+    {
+        return Err(format!(
+            "--effort {word}: Claude Code takes {}",
+            crate::claude_engine::EFFORTS.join(", ")
+        ));
     }
 
     if let Some(p) = cfg.provider.as_mut() {

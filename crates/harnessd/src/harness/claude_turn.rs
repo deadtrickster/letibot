@@ -293,6 +293,36 @@ impl Harness {
         crate::slash::SlashReply { lines, ok: true }
     }
 
+    /// `/effort` on this engine: Claude Code's own level, from its next process.
+    pub(crate) fn set_claude_effort(&mut self, want: Option<&str>) -> crate::slash::SlashReply {
+        let word = |e: &Option<String>| e.clone().unwrap_or_else(|| "default".into());
+        let now = word(&self.cfg.claude_effort);
+        let (line, ok) = match want.map(crate::claude_engine::effort) {
+            None => (
+                format!(
+                    "effort {now}; Claude Code takes default, {}",
+                    crate::claude_engine::EFFORTS.join(", ")
+                ),
+                true,
+            ),
+            Some(Err(why)) => (why, false),
+            Some(Ok(level)) => {
+                self.cfg.claude_effort = level;
+                self.publish_settings();
+                let line = format!(
+                    "effort {now} -> {} from the next turn; background work running now is let \
+                     finish first",
+                    word(&self.cfg.claude_effort)
+                );
+                (line, true)
+            }
+        };
+        crate::slash::SlashReply {
+            lines: vec![line],
+            ok,
+        }
+    }
+
     /// This session as the engine's refusal reads it.
     pub(crate) fn claude_seat(&self) -> crate::claude_engine::Seat<'_> {
         crate::claude_engine::Seat {
@@ -514,6 +544,7 @@ impl Harness {
             },
             mode: self.cfg.claude_permission_mode(),
             model: self.cfg.claude.model.clone(),
+            effort: self.cfg.claude_effort.clone(),
             deny: self.cfg.claude_deny.clone(),
             extra: self.cfg.claude_args.clone(),
             rm_guard: std::env::current_exe()
@@ -540,7 +571,13 @@ impl Harness {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&session);
-        if let Some(p) = held.filter(Proc::usable) {
+        // Another effort needs another process, which resumes this one's transcript. Background work
+        // and lines nobody has read would go with the old one, so they are waited out.
+        let keeps = |p: &Proc| {
+            p.usable()
+                && (p.effort == self.cfg.claude_effort || p.open_tasks() > 0 || p.has_unread())
+        };
+        if let Some(p) = held.filter(keeps) {
             return Ok(p);
         }
         let launch = self.claude_launch()?;

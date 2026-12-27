@@ -374,6 +374,7 @@ fn the_handshake_is_the_first_line_a_process_reads() {
         transcript: None,
         mode: "default".into(),
         model: None,
+        effort: None,
         deny: Vec::new(),
         extra: Vec::new(),
         rm_guard: None,
@@ -439,6 +440,7 @@ fn a_session_id_maps_to_one_stable_claude_id() {
         transcript: None,
         mode: "auto".into(),
         model: Some("opus".into()),
+        effort: Some("xhigh".into()),
         deny: DENY.iter().map(|s| s.to_string()).collect(),
         extra: vec!["--x".into()],
         rm_guard: Some("/bin/harnessd --claude-rm-guard".into()),
@@ -452,6 +454,7 @@ fn a_session_id_maps_to_one_stable_claude_id() {
     assert!(pair("--permission-prompt-tool", "stdio"));
     assert!(pair("--permission-mode", "auto"));
     assert!(pair("--model", "opus"));
+    assert!(pair("--effort", "xhigh"));
     assert!(pair("--disallowedTools", "Bash(git push --force:*)"));
     assert!(argv.contains(&"Bash(* | sh)".to_string()));
     assert_eq!(argv.last().unwrap(), "--x");
@@ -985,6 +988,7 @@ fn a_process_that_dies_leaves_its_last_stderr_lines_sans_any_key() {
         transcript: None,
         mode: "default".into(),
         model: None,
+        effort: None,
         deny: Vec::new(),
         extra: Vec::new(),
         rm_guard: None,
@@ -1072,6 +1076,7 @@ fn a_process_started_with_a_billing_variable_in_its_inheritance_does_not_see_it(
         transcript: None,
         mode: "default".into(),
         model: None,
+        effort: None,
         deny: Vec::new(),
         extra: Vec::new(),
         rm_guard: None,

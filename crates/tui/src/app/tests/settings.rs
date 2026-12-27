@@ -2035,6 +2035,40 @@ fn the_config_pane_toggles_the_nags_row() {
     assert!(a.nags_paused.is_none());
 }
 
+/// The `effort` row steps through the levels the daemon sent with it, and round to the first; a row
+/// with none, on an engine whose level is fixed at the start, sends nothing.
+#[test]
+fn the_config_pane_steps_the_effort_through_the_daemons_levels() {
+    use letibot_sessionlog::protocol::SettingRow;
+    let step = |value: &str, choices: &[&str], editable: &str| {
+        let mut a = app();
+        a.apply(ServerFrame::Settings {
+            rows: vec![SettingRow {
+                key: "effort".into(),
+                value: value.into(),
+                source: String::new(),
+                editable: editable.into(),
+                choices: choices.iter().map(|c| c.to_string()).collect(),
+                tools: Vec::new(),
+            }],
+        });
+        a.config_sel = a
+            .config_rows()
+            .iter()
+            .position(|r| r.key == "effort")
+            .expect("the effort row");
+        match a.config_change() {
+            Some(Action::Slash { line }) => Some(line),
+            _ => None,
+        }
+    };
+    let levels = ["default", "high", "xhigh"];
+    let to = |value| step(value, &levels, "/effort LEVEL");
+    assert_eq!(to("high").as_deref(), Some("effort xhigh"));
+    assert_eq!(to("xhigh").as_deref(), Some("effort default"));
+    assert_eq!(step("low", &[], ""), None);
+}
+
 /// The todos pane's `d` is a row here too - every switch this head keeps is on `/config`, and
 /// the row and the pane's bar read the same flag, so the two cannot disagree about which way it
 /// stands. Enter goes through the pane's own toggle, which is what writes the file.

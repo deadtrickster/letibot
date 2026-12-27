@@ -715,6 +715,15 @@ impl App {
                         self.say(&format!("mode → {next} (asking the daemon)"));
                         self.mode_action(next)
                     }
+                    // The levels are the engine's, on the row; it sends none where a level is
+                    // fixed at the session's start.
+                    "effort" if !row.choices.is_empty() => {
+                        let at = row.choices.iter().position(|c| *c == row.value);
+                        let next = &row.choices[at.map_or(0, |i| i + 1) % row.choices.len()];
+                        let line = format!("effort {next}");
+                        self.say(&format!("/{line} (asking the daemon)"));
+                        Some(Action::Slash { line })
+                    }
                     // `on` is the one value of a running clock; anything else is a pause.
                     "nags" => {
                         let line = if row.value.trim() == "on" {
