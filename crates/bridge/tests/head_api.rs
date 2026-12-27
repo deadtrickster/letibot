@@ -10484,6 +10484,77 @@ fn board(world: &World) -> Vec<TodoItem> {
         .expect("the session's board")
 }
 
+/// `GET /v1/links`: the rows of this box's boards that carry a link, for a page that says what it
+/// is linked from. The narrow `links:read` line reads it; a line that names no scope does not.
+#[test]
+fn the_links_route_answers_the_rows_that_link_to_an_artifact() {
+    const VIEWER: &str = "tok-viewer-not-a-real-one";
+    let _env = lock_env();
+    let world = World::start("rowlinks", vec![Script::Text("ok".into())]);
+    expose(&world);
+    let linked = |content: &str, status: &str, id: &str| -> TodoItem {
+        serde_json::from_value(json!({
+            "content": content, "status": status,
+            "links": [{"kind": "artifact", "id": id, "url": format!("https://x.example/a/{id}")}],
+        }))
+        .expect("a stored row")
+    };
+    put_board(
+        &world,
+        &[
+            linked(
+                "audit the tui \u{2014} every pane, both widths",
+                "completed",
+                "tui-audit",
+            ),
+            linked("something else", "pending", "other"),
+        ],
+    );
+    Store::open(&world.store_path)
+        .expect("the store")
+        .put_seat_todos(SEAT, &[linked("read the audit", "pending", "tui-audit")])
+        .expect("the seat's board");
+    let addr = start_server_tokens(
+        &world,
+        None,
+        None,
+        None,
+        &format!("alice {TOKEN_A} owner\nphone {TOKEN_B}\nviewer {VIEWER} scope=links:read\n"),
+    );
+    let path = "/v1/links?kind=artifact&id=tui-audit";
+    let (status, body) = call(addr, "GET", path, Some(TOKEN_B), None);
+    assert_eq!(status, 403, "a line with no scope and no owner: {body}");
+    for token in [TOKEN_A, VIEWER] {
+        let (status, v) = json_call(addr, "GET", path, Some(token), None);
+        assert_eq!(status, 200, "{v}");
+        let mut said: Vec<(String, String)> = v["rows"]
+            .as_array()
+            .unwrap_or_else(|| panic!("rows: {v}"))
+            .iter()
+            .map(|r| {
+                (
+                    r["content"].as_str().unwrap_or("").to_string(),
+                    r["status"].as_str().unwrap_or("").to_string(),
+                )
+            })
+            .collect();
+        said.sort();
+        assert_eq!(
+            said,
+            [
+                ("audit the tui".to_string(), "completed".to_string()),
+                ("read the audit".to_string(), "pending".to_string()),
+            ],
+            "the title of each row that links to it, and no other row: {v}"
+        );
+    }
+    // The narrow line reads links and nothing of an owner's.
+    let (status, body) = call(addr, "GET", "/v1/seats", Some(VIEWER), None);
+    assert_eq!(status, 403, "{body}");
+    let (status, body) = call(addr, "GET", "/v1/links?kind=artifact", Some(TOKEN_A), None);
+    assert_eq!(status, 400, "{body}");
+}
+
 /// The children a session spawned, as the subagent pane lists them - the same session list
 /// the pane folds, so the two cannot disagree about who is a child.
 #[test]

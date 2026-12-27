@@ -1,2 +1,2 @@
 HTTP/1.1 200
-{"todos":[{"content":"Draft the route","status":"in_progress","by":"model","needs":[{"kind":"row","content":"Write the golden"}]},{"content":"Write the golden","status":"pending","by":"operator","needs":[]}]}
+{"todos":[{"content":"Draft the route","status":"in_progress","by":"model","needs":[{"kind":"row","content":"Write the golden"}],"row_id":"r-de05a5c9c9"},{"content":"Write the golden","status":"pending","by":"operator","needs":[],"row_id":"r-6914bdec6e"}]}

@@ -1002,3 +1002,26 @@ fn a_seat_may_wait_on_a_monitor() {
         "the monitor is the edge the row carries"
     );
 }
+
+/// A seat's row carries its links to the store and back, and says the id a publish names it by.
+#[test]
+fn a_seats_row_says_its_links_and_the_id_a_publish_names_it_by() {
+    seat_handle();
+    let (_dir, store, folder) = scratch("links");
+    let link = json!({"kind": "artifact", "id": "tui-audit",
+                      "url": "https://chat.example.com/artifacts/a/tui-audit"});
+    let one = bridge(&store, &folder);
+    call(
+        &one,
+        "todo_write",
+        json!({"todos": [{"content": "audit the tui", "status": "pending", "links": [link.clone()]}]}),
+    )
+    .expect("the row is written");
+    // A second bridge over the same store: what it reads is what was stored.
+    let again = bridge(&store, &folder);
+    let answer = call(&again, "todos", json!({})).expect("the board reads");
+    let row = &answer["rows"][0];
+    assert_eq!(row["links"], json!([link]), "{answer}");
+    // SHA-256 of `audit the tui`, its first ten hex digits.
+    assert_eq!(row["row_id"], "r-f809ea141d", "{answer}");
+}

@@ -1616,6 +1616,7 @@ mod thinkindent;
 mod thinkpreview;
 mod thinkrail;
 mod todo_layer;
+mod todo_links;
 mod todos;
 mod tools;
 mod toolspanel;

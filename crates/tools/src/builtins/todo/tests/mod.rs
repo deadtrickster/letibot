@@ -326,6 +326,7 @@ mod external;
 mod free_heads;
 mod inner_wait;
 mod job_ends;
+mod links;
 mod nag;
 mod near_dup;
 mod need_kinds;
