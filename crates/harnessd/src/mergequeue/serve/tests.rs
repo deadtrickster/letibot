@@ -2610,6 +2610,41 @@ fn a_gate_past_its_deadline_is_ended_and_reported_timed_out_even_when_its_runner
     assert!(h.evidence.contains("deadline"), "{}", h.evidence);
 }
 
+/// A runner that says `stopped` though nobody stopped it, and counts its runs.
+struct StopsItself(Arc<std::sync::atomic::AtomicUsize>);
+
+impl GateRunner for StopsItself {
+    fn run(&self, wt: &Path, steps: &[String], ctl: &GateControl) -> GateRun {
+        // Past a few runs the test has failed: a green ends a regression instead of hanging it.
+        if self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed) > 3 {
+            return GreenGate.run(wt, steps, ctl);
+        }
+        GateRun {
+            steps: vec![],
+            verdict: GateVerdict::Stopped("the daemon is stopping".into()),
+        }
+    }
+
+    fn name(&self) -> String {
+        "local".into()
+    }
+}
+
+/// A gate that ends as `stopped` with no stop asked for is unjudged and waits out the retry
+/// window: gated again at once, it would be re-gated for ever.
+#[test]
+fn a_gate_that_stops_itself_is_unjudged_and_not_gated_again_at_once() {
+    let w = World::new("stops-itself");
+    let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let q = w.auto_worker(Arc::new(StopsItself(runs.clone())), "a");
+    run(&q, 3);
+    assert_eq!(runs.load(std::sync::atomic::Ordering::Relaxed), 1);
+    let h = w.store().target_health(&w.key(), "main").unwrap().unwrap();
+    assert_eq!(h.state, HealthState::Gating, "{h:?}");
+    assert!(h.evidence.contains("UNJUDGED"), "{}", h.evidence);
+    assert!(h.evidence.contains("nobody stopped it"), "{}", h.evidence);
+}
+
 /// A published gate row with no run behind it is cleared by the daemon holding the lease - it is
 /// what a head draws `6866m32s so far` from, and the counter has to be the run's, not a dead one's.
 #[test]

@@ -5,7 +5,7 @@
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use letibot_tokencore::store::{MergeGateOutcome, MergeGateStep};
@@ -1063,9 +1063,9 @@ pub struct GateControl<'a> {
     /// budget is the STEPS', and the setup before them - scratch, cgroup, io budget, spawn - is
     /// bounded by its own cap and eats none of it (R748).
     deadline: Cell<Instant>,
-    /// Whether the first step's command has started: the deadline is armed once, so a second
-    /// step or a re-launch is not handed a fresh budget.
-    armed: Cell<bool>,
+    /// When the first step's command started, in Unix ms, 0 before it: the deadline is armed once.
+    /// Shared with the queue's worker, so both clocks run from the one instant.
+    armed_ms: Arc<AtomicU64>,
     /// How much time the deadline is - `deadline` is the instant it falls on, and a sentence about a
     /// timeout has to name the BUDGET rather than leave a reader guessing which clock ran out: a poll
     /// on a declared host is bounded by seconds, and the step is bounded by this.
@@ -1078,9 +1078,20 @@ impl<'a> GateControl<'a> {
     /// A control whose budget starts now. A runner with a setup phase re-arms it at the first
     /// step's command ([`Self::arm_at_step`]); a runner without one keeps this deadline.
     pub fn new(budget: Duration, stop: &'a AtomicBool, alive: &'a dyn Fn() -> bool) -> Self {
+        Self::shared(budget, stop, alive, Arc::default())
+    }
+
+    /// [`Self::new`] for a run somebody else minds: `armed_ms` is where they read that the budget
+    /// has started. It must be 0.
+    pub fn shared(
+        budget: Duration,
+        stop: &'a AtomicBool,
+        alive: &'a dyn Fn() -> bool,
+        armed_ms: Arc<AtomicU64>,
+    ) -> Self {
         GateControl {
             deadline: Cell::new(Instant::now() + budget),
-            armed: Cell::new(false),
+            armed_ms,
             budget,
             stop,
             alive,
@@ -1096,8 +1107,9 @@ impl<'a> GateControl<'a> {
     /// [`Self::arm_at_step`] on a clock the caller names: the seam a test proves the budget runs
     /// from the STEP and not from the making of the control without waiting for wall time.
     pub fn arm_at_step_at(&self, now: Instant) {
-        if !self.armed.replace(true) {
+        if self.armed_ms.load(Ordering::Relaxed) == 0 {
             self.deadline.set(now + self.budget);
+            self.armed_ms.store(now_ms(), Ordering::Relaxed);
         }
     }
 
@@ -1895,12 +1907,11 @@ fn run_step(
         }
     };
     let pgid = child.id() as i32;
-    // R748: the command is running NOW, and both clocks of the run start here: the deadline is
-    // armed with the run's whole budget once (the first step's spawn), and the watch records the
-    // step's start, which is what the worker measures the same budget from. Everything before
-    // this line - the scratch, the cgroup, the io budget, the spawn - is the gate's setup, and
-    // the setup has its own bound ([`GATE_SETUP_DEADLINE`]) so that a loaded box's slow scope
-    // cannot time a step out before its first line.
+    // R748: the command is running NOW, and both clocks of the run start here: arming the control
+    // is also what the worker measures the same budget from. Everything before this line - the
+    // scratch, the cgroup, the io budget, the spawn - is the gate's setup, and the setup has its
+    // own bound ([`GATE_SETUP_DEADLINE`]) so that a loaded box's slow scope cannot time a step out
+    // before its first line.
     if at.0 == 1 {
         ctl.arm_at_step();
     }

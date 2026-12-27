@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -370,7 +370,7 @@ struct InFlight {
     /// copy has gone - a run that published nothing is measured from its predecessor's start.
     row: letibot_tokencore::store::LiveGate,
     /// How long the steps may have, in the store's clock. The budget is the STEPS': it runs from
-    /// `step_started_ms`; the setup before it has its own bound
+    /// `armed_ms`; the setup before it has its own bound
     /// ([`QueueEnv::gate_setup_deadline`]), measured from `begun_ms` (R748).
     budget: Duration,
     /// When the gate's thread took the run up - the box's lock held - as the watch recorded it:
@@ -378,9 +378,10 @@ struct InFlight {
     /// deadline, so the setup's bound is measured from this and not from the pass that published
     /// the run.
     begun_ms: u64,
-    /// When the first step's command started, as the watch recorded it - the same instant the
-    /// runner armed the deadline at. 0 before it does.
-    step_started_ms: u64,
+    /// When the first step's command started, 0 before it: written by the runner's
+    /// [`gate::GateControl::arm_at_step`]. Not read from the watch, which forgets a step that
+    /// ended between two passes.
+    armed_ms: Arc<AtomicU64>,
     /// Which of the run's bounds the worker's clock passed, if any. Its verdict is `timed_out`
     /// (the steps' budget) or unjudged (the setup's), whatever the runner's own last words were.
     late: Late,
@@ -1259,6 +1260,8 @@ impl RepoQueue {
             .clone()
             .filter(|_| host.starts_with("local"));
         let stop = cancel.clone();
+        let armed_ms = Arc::new(AtomicU64::new(0));
+        let armed = armed_ms.clone();
         // What the guard's refusal names in the log: the repository the key is, moved into the
         // thread because `self` is not `'static`.
         let self_key = self.key.clone();
@@ -1284,7 +1287,7 @@ impl RepoQueue {
                 // The budget is armed by the runner at the first step's command
                 // ([`gate::GateControl::arm_at_step`]); this deadline is the fallback for a runner
                 // that has no step of its own to arm it.
-                let ctl = GateControl::new(budget, &stop, &alive);
+                let ctl = GateControl::shared(budget, &stop, &alive, armed);
                 // The disk before the code: a gate that cannot build is not a verdict about the
                 // branch. A gate on a declared host is checked there, on the filesystem its target
                 // is on.
@@ -1360,7 +1363,7 @@ impl RepoQueue {
             row,
             budget,
             begun_ms: 0,
-            step_started_ms: 0,
+            armed_ms,
             late: Late::No,
             cancel,
             stop: None,
@@ -1391,23 +1394,16 @@ impl RepoQueue {
         };
         let worked = false;
         // The step, from the runner's own record - both machines write it as they start a step, so a
-        // local gate and a host gate publish the same fact. R748: the same read gives the worker's
-        // own two instants - when the thread took the run up and when the first step's command
-        // started - and each is kept once seen: a step that ends leaves the table, and the budget
-        // still runs from where the first step started.
+        // local gate and a host gate publish the same fact. When the thread took the run up is kept
+        // once seen: the setup's bound runs from it.
         let begun = gate::begun_ms(&self.key);
         let step = gate::running(&self.key);
         {
             let mut slot = self.slot();
-            if let Some(g) = slot.as_mut() {
-                if g.begun_ms == 0 {
-                    g.begun_ms = begun;
-                }
-                if g.step_started_ms == 0
-                    && let Some(s) = step.as_ref()
-                {
-                    g.step_started_ms = s.started_ms;
-                }
+            if let Some(g) = slot.as_mut()
+                && g.begun_ms == 0
+            {
+                g.begun_ms = begun;
             }
         }
         if let Some(step) = step {
@@ -1493,7 +1489,7 @@ impl RepoQueue {
         let late = late_at(
             gate::now_ms(),
             g.begun_ms,
-            g.step_started_ms,
+            g.armed_ms.load(Ordering::Relaxed),
             self.env.gate_setup_deadline,
             g.budget,
         );
@@ -1571,7 +1567,11 @@ impl RepoQueue {
         // steps all finished inside the budget came back green or red, and a worker's clock that
         // fired a heartbeat later does not un-judge it (R748).
         let run = match g.late {
-            Late::No => run,
+            Late::No => {
+                let asked =
+                    g.cancel.load(Ordering::Relaxed) || !self.lease_ok.load(Ordering::Relaxed);
+                with_unasked_stop(run, asked)
+            }
             Late::Run => match run.verdict {
                 GateVerdict::TimedOut(_) | GateVerdict::Passed | GateVerdict::Failed(_) => run,
                 _ => with_deadline(run, g.budget),
@@ -5156,6 +5156,20 @@ fn with_setup_deadline(run: GateRun, bound: Duration) -> GateRun {
              step's command started, and it was ended; nothing is judged about this tip",
             gate::clause_of(bound)
         )),
+    }
+}
+
+/// A `stopped` run is gated again at once, which is right only when somebody stopped it. One that
+/// ended itself is unjudged, so its retry waits out a window instead of spinning.
+fn with_unasked_stop(run: GateRun, asked: bool) -> GateRun {
+    match run.verdict {
+        GateVerdict::Stopped(w) if !asked => GateRun {
+            steps: run.steps,
+            verdict: GateVerdict::Infra(format!(
+                "the gate ended itself and nobody stopped it: {w}"
+            )),
+        },
+        _ => run,
     }
 }
 

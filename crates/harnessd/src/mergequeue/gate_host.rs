@@ -1191,9 +1191,9 @@ impl Remote {
             return StepEnd::Infra(why);
         }
         // R748: the command is running on the host now, and both clocks of the run start here -
-        // the budget is armed once, at the first step's launch, and the watch records the step's
-        // start, which is the same instant the worker measures the budget from. The transfer of
-        // the tree and the launcher before this line are the setup, bounded by their own cap.
+        // the budget is armed once, at the first step's launch, and the worker measures it from
+        // the same instant. The transfer of the tree and the launcher before this line are the
+        // setup, bounded by their own cap.
         if at.0 == 1 {
             ctl.arm_at_step();
         }

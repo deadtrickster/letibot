@@ -276,7 +276,8 @@ each green 30 of 30 alone and in 5-15 whole-binary runs:
   `with_deadline` named the run `timed_out` over a step that was `killed`. The steps' budget is now
   armed when the first step's command starts (the local spawn, the host's launch) and the setup has
   its own bound (`GATE_SETUP_DEADLINE`, ten minutes) from when the gate's thread takes the run up,
-  after the lock; the worker measures the same two instants from the gate's watch table. A run the
+  after the lock; the worker reads the first from the control the runner arms and the second from
+  the gate's watch table. A run the
   worker ends at the setup's bound is unjudged (`Infra`), not `timed_out`. The arithmetic is proved
   on named clocks in `mergequeue::gate::tests::the_deadline_is_armed_at_the_first_steps_command_not_when_the_control_is_made`
   and `mergequeue::serve::tests::the_workers_clock_is_the_steps_budget_from_the_step_and_the_setups_own_before_it`;
