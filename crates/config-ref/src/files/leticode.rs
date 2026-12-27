@@ -483,6 +483,15 @@ pub const LETICODE: File = File {
             )],
         },
         Table {
+            path: "rolling_compaction",
+            note: "Rolling compaction: a session on a named door summarises chunks of its history in its pauses, at batch priority, and folds from those records at the wall with no summary turn; on a door with `delta_turns` a shadow lineage keeps the compacted prefix warm. Read live, so an edit applies at the session's next pause. `LETIBOT_ROLLING_COMPACTION=1` or `0` in a daemon's environment wins over this table. A table of its own, so an older daemon skips it with one warning.",
+            needs: "",
+            keys: &[
+                k("default", "bool", "false", U, "on for every door the session may use", "true"),
+                k("doors", "[string]", "[]", U, "the doors (preset names) it is on for", "[\"darwin\"]"),
+            ],
+        },
+        Table {
             path: "subagents",
             note: "A spawn over a cap waits for a running child to answer, or is refused. A spawn with the objective of a running child is refused, naming it. Review-queue reviewers are outside these caps.",
             needs: "",
