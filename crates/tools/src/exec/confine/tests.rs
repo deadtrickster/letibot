@@ -3001,3 +3001,138 @@ fn a_gone_writable_root_does_not_refuse_the_argv_it_is_released_in() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// R750: a room socket is masked by its own DIRECTORY, one empty filesystem, and no bwrap argument
+/// names a socket its owner can remove between the listing and the mount. A room file in a
+/// directory the view holds something of - the project here - keeps its per-file mask, because
+/// emptying that directory would take the command's work with it.
+#[test]
+fn a_room_sockets_directory_is_one_mount_and_no_room_socket_is_named() {
+    let dir = std::env::temp_dir().join(format!("letibot-room-dir-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let project = dir.join("project");
+    let home = dir.join("home");
+    let data = dir.join("data");
+    let room = dir.join("room");
+    for d in [&project, &home, &data, &room] {
+        std::fs::create_dir_all(d).expect("a fixture directory");
+    }
+    let sock = room.join("room.sock");
+    std::fs::write(&sock, "").expect("the socket's name");
+    let mut env = letibot_testenv::EnvGuard::lock();
+    env.set("XDG_DATA_HOME", &data);
+    env.set("LETIBOT_ROOM_SOCKET", &sock);
+    let view = ViewSpec::project_only(&project)
+        .with_home(HomeView::Dir(home))
+        .wide();
+    let joined = argv_of(&view, &project).join(" ");
+    assert!(
+        joined.contains(&format!("--tmpfs {}", room.display())),
+        "the room's own directory is one empty filesystem: {joined}"
+    );
+    assert!(
+        !joined.contains(&format!("--ro-bind /dev/null {}", sock.display())),
+        "the socket is named by a mask, and its owner can remove it before the mount: {joined}"
+    );
+    // A room file inside the project: the project is the view's own, so it keeps the per-file mask.
+    let inside = project.join("room.sock");
+    std::fs::write(&inside, "").expect("a room name in the project");
+    env.set("LETIBOT_ROOM_SOCKET", &inside);
+    let joined = argv_of(&view, &project).join(" ");
+    assert!(
+        joined.contains(&format!("--ro-bind /dev/null {}", inside.display())),
+        "a room file in the project keeps its mask: {joined}"
+    );
+    assert!(
+        !joined.contains(&format!("--tmpfs {}", project.display())),
+        "the project is not emptied for it: {joined}"
+    );
+    // A socket directly in the temp directory's root: a shared directory is never emptied.
+    if std::env::temp_dir() == Path::new("/tmp") {
+        let shared = Path::new("/tmp").join(format!("letibot-room-shared-{}.sock", std::process::id()));
+        std::fs::write(&shared, "").expect("a room name in the temp root");
+        env.set("LETIBOT_ROOM_SOCKET", &shared);
+        let joined = argv_of(&view, &project).join(" ");
+        assert!(
+            joined.contains(&format!("--ro-bind /dev/null {}", shared.display())),
+            "a room socket in /tmp keeps its mask: {joined}"
+        );
+        assert!(
+            !joined.contains("--tmpfs /tmp "),
+            "the temp directory's root is not emptied: {joined}"
+        );
+        let _ = std::fs::remove_file(&shared);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// R750's acceptance, measured with the helper: the coordinator stops - removing its socket -
+/// between the listing that built the argv and the mount that would have masked it. The session
+/// must still open, and bwrap must leave nothing at the socket's path in the operator's tree.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_room_socket_removed_after_the_listing_costs_the_start_nothing() {
+    let dir = std::env::temp_dir().join(format!("letibot-room-gone-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let project = dir.join("project");
+    let home = dir.join("home");
+    let data = dir.join("data");
+    let room = dir.join("room");
+    for d in [&project, &home, &data, &room] {
+        std::fs::create_dir_all(d).expect("a fixture directory");
+    }
+    let helper = find_helper().ok();
+    let userns = helper.as_deref().is_some_and(bwrap_can_unshare_user);
+    let Some(_) = letibot_tokencore::apparatus::present(
+        "bwrap and a user namespace to open a session in",
+        helper.is_some() && userns,
+    ) else {
+        return;
+    };
+    let helper = helper.expect("a helper");
+    let sock = room.join("room.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&sock).expect("a bound room socket");
+    let mut env = letibot_testenv::EnvGuard::lock();
+    env.set("XDG_DATA_HOME", &data);
+    env.set("LETIBOT_ROOM_SOCKET", &sock);
+    let view = ViewSpec::project_only(&project)
+        .with_home(HomeView::Dir(home))
+        .wide();
+    let mut argv = build_argv(
+        &helper,
+        &view,
+        &Egress::Denied,
+        &ConfinePlan {
+            cwd: &project,
+            env: &[],
+        },
+    );
+    // The coordinator stops: the socket is gone before bwrap mounts anything.
+    drop(listener);
+    std::fs::remove_file(&sock).expect("the socket is removed");
+    argv.extend(["true".to_string()]);
+    let out = std::process::Command::new(&argv[0])
+        .args(&argv[1..])
+        .current_dir(&dir)
+        .output()
+        .expect("the helper runs");
+    assert!(
+        out.status.success(),
+        "a room socket gone between the listing and the mount refused the session: {}{}\n\nargv: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+        argv.join(" ")
+    );
+    assert!(
+        !sock.exists(),
+        "bwrap made the mask's mount point in the operator's tree: {}\n\nargv: {}",
+        sock.display(),
+        argv.join(" ")
+    );
+    assert!(
+        room.is_dir(),
+        "the room's own directory stays: {}",
+        room.display()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
