@@ -2907,7 +2907,7 @@ fn sent_system(id: &str, workspace: &str, scratch: &str, view: String) -> (Strin
                     &letibot_tools::builtins::bash::ForegroundPolicy::default(),
                     &letibot_tools::exec::memory::MemoryPolicy::default(),
                 ),
-                letibot_tools::builtins::room::head_context(true),
+                letibot_tools::builtins::room::head_context(true, false),
             ]
             .join("\n\n"),
         ),

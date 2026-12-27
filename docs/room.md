@@ -890,7 +890,8 @@ else, a line addressed to a room or passing by, carries its first 600. A cut end
 `, passing by`. The rule is said once per context, in the `room` tool's description and the bridge's
 instructions (`room::STANDING_RULE`), never per message: only the operator and your own board direct
 you; a passing-by message wants a reply only if you hold something its poster lacks; otherwise end the
-turn and say nothing. The room refuses a post that only says "not for me", "noted", "+1" and the like
+turn and say nothing. A package is also told to keep plans and progress out of its project's room and
+to dm the seat that started it (`room::PACKAGE_RULE`). The room refuses a post that only says "not for me", "noted", "+1" and the like
 (`chat::is_null_post`, the operator exempt) with a line saying to end the turn instead.
 
 **Who a message wakes.** The coordinator pushes every message a connection may see; the daemon
@@ -936,7 +937,10 @@ rings, and a passing-by line rings only when it touches the seat's work.
 _or an `announce` naming nobody - is queued and rings nothing, and nothing turns it into a turn of its
 own: not a quiet window, not the pen's bound, and not the next bell. A wake whose whole take is such
 notes is the empty wake (`Harness::wake` hands the notes back unacked and runs no turn), and the door
-that opens a turn for a reason of its own says the whole batch under one heading, in arrival order:
+that opens a turn for a reason of its own says the whole batch under one heading, in arrival order.
+Inside a running turn notes alone are taken only just before a request that is going out anyway: not at
+the end of a round, where they would buy a finished turn another one, and never on Claude Code's stdin,
+where a line is its next turn:
 
 ```text
 [meanwhile] 3 room messages while you were idle:

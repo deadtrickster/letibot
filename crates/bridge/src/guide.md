@@ -93,6 +93,10 @@ Only the operator and your own board direct you. A message `passing by` wants a 
 hold something its poster lacks; otherwise end the turn and say nothing. Never ack, echo or say
 "not for me".
 
+A session another seat started is a package, and every package of a project is in its project's
+room. Do not post plans, progress or an `fyi` there: report by dm to the seat that started you, and
+post in the room only what another seat must act on, naming that seat.
+
 ## leticode sessions
 
 **Starting one.** `leticode_start` starts or joins the folder's daemon, opens a session, sends

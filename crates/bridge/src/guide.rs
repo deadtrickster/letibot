@@ -140,6 +140,10 @@ mod tests {
             "a passing-by message is not for you",
             "A message `passing by` wants a reply only if you",
         ),
+        (
+            "a package keeps its plans out of the project room",
+            "Do not post plans, progress or an `fyi` there",
+        ),
         ("the channel is the wake", "`<channel>` events"),
         (
             "the waiter is the wake without the channel",

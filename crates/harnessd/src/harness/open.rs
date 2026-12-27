@@ -4606,7 +4606,8 @@ impl Harness {
                 );
                 let room_beats =
                     letibot_tools::builtins::room::RoomLink::beats_on_my_behalf(room_late.as_ref());
-                let room_note = letibot_tools::builtins::room::head_context(room_beats);
+                let package = !top_level && seat_parent.is_some();
+                let room_note = letibot_tools::builtins::room::head_context(room_beats, package);
                 let tool_notes: Vec<String> = [bash_note, task_note, reach_note, room_note]
                     .into_iter()
                     .filter(|s| !s.trim().is_empty())
