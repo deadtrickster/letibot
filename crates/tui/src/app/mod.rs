@@ -2347,6 +2347,7 @@ mod asks;
 mod attachments;
 mod attention;
 mod background;
+mod board_lanes;
 pub(crate) mod cards_plugin;
 pub(crate) mod chat_adapter;
 pub(crate) mod chat_input;

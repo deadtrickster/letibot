@@ -675,6 +675,10 @@ pub fn todos_route(stream: &mut TcpStream, server: &Server, id: &str, path_and_q
     };
     let facts = JobFacts::read(server, kind, &key);
     add_wait_states(&mut rows_out, &rows, &facts, procs::alive_edge);
+    let children = super::lanes::children_of_items(&rows);
+    let lane_facts = super::lanes::Facts::read(server, &children);
+    let lf = lane_facts.facts();
+    super::lanes::add_item_lanes(&mut rows_out, &rows, &lf);
     let updated = board_updated(kind, &row, &boards, true);
     let live = row["connected"].as_bool().unwrap_or(false);
     reply::json(

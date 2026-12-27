@@ -301,6 +301,7 @@ mod earlier_names;
 pub mod folder_check;
 pub mod hub;
 pub mod known_issues;
+mod lanes;
 pub mod marks;
 pub mod notices;
 pub mod pair;
@@ -8986,7 +8987,11 @@ fn board_read_route(stream: &mut TcpStream, server: &Server, model: &str, label:
     live.detach();
     match answer {
         Ok(rows) => {
-            let todos: Vec<Value> = rows.iter().map(board_row_json).collect();
+            let children = lanes::children_of_wire(&rows);
+            let facts = lanes::Facts::read(server, &children);
+            let lf = facts.facts();
+            let mut todos = Value::Array(rows.iter().map(board_row_json).collect());
+            lanes::add_wire_lanes(&mut todos, &rows, &lf);
             reply::json(stream, 200, None, &json!({ "todos": todos }));
         }
         Err(why) => api_error(stream, 502, "no_daemon", &why),

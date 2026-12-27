@@ -44,6 +44,7 @@ impl App {
         let mut group_after: Option<usize> = None;
         let mut group_done = 0usize;
         let mut lines: Vec<TodoLine> = Vec::with_capacity(plan.len());
+        let facts = self.lane_facts();
         for line in &plan {
             let i = match *line {
                 BoardLine::Row(i) => i,
@@ -56,6 +57,17 @@ impl App {
             let t = &self.todos[i];
             let mine = t.by == TodoBy::Operator;
             drawn.push(i);
+            // The lane a row tied to a package or a queue row reads from the facts: appended to the
+            // row's words, never written back to its status.
+            let words = match t.status {
+                // rano's mark for it is the postponed one, so the word is what tells them apart.
+                TodoStatus::Cancelled => format!("{} (cancelled)", t.content),
+                _ => t.content.clone(),
+            };
+            let words = match self.row_lane(t, &facts) {
+                Some(lane) => format!("{words} · {}", lane.label()),
+                None => words,
+            };
             // A board row has no BODY of its own: rano's `TodoLine` has no field for a detail, so it
             // rides in `content` after the separator and is cut to the pane's width at draw time. A
             // spliced extra line would put every stop below it a row out.
@@ -70,11 +82,7 @@ impl App {
                     // The row's words, author, place and the header's count are still right.
                     TodoStatus::Cancelled => TodoMark::Postponed,
                 },
-                content: match t.status {
-                    // rano's mark for it is the postponed one, so the word is what tells them apart.
-                    TodoStatus::Cancelled => format!("{} (cancelled)", t.content),
-                    _ => t.content.clone(),
-                },
+                content: words,
                 mine,
                 // The board's number, and not the row's place in what is drawn - see `numbers`
                 // above: a done row that moved down into its group kept the number `/todo` takes.
@@ -346,6 +354,10 @@ impl App {
             let label = self.wait_label(&WaitOn::Job(handle.clone()));
             s.push_str(&format!(" · waits on {}", clean_line(&label)));
         }
+        let facts = self.lane_facts();
+        if let Some(lane) = self.row_lane(t, &facts) {
+            s.push_str(&format!(" · lane {}", lane.label()));
+        }
         s
     }
 
@@ -385,6 +397,7 @@ impl App {
             .and_then(|at| crate::app::model_card::ago(at, self.now_ms, 60_000))
             .map(|a| format!(", read {a}"))
             .unwrap_or_default();
+        let facts = self.lane_facts();
         for (i, board) in self.seat_boards.iter().enumerate() {
             let (open, postponed) = todo_counts(&board.todos);
             let done = board.todos.len().saturating_sub(open + postponed);
@@ -412,7 +425,7 @@ impl App {
                 if folded && matches!(t.status, TodoStatus::Completed | TodoStatus::Cancelled) {
                     continue;
                 }
-                out.push(self.seat_row(t));
+                out.push(self.seat_row(t, &facts));
             }
             // The seat's finished rows are counted, not listed, while folded - and said, so the
             // block does not read as a board with nothing in it.
@@ -432,7 +445,7 @@ impl App {
     /// One seat's row in the shape rano draws a session's: the same margin, mark, author and wait.
     /// Built here from rano's pieces because `TodoLine` has no fifth state, no author but
     /// `you`/`model`, and a seat's row is neither numbered nor the cursor's.
-    fn seat_row(&self, t: &TodoEntry) -> Line {
+    fn seat_row(&self, t: &TodoEntry, facts: &letibot_sessionlog::lane::LaneFacts<'_>) -> Line {
         let mark = match t.status {
             TodoStatus::Pending => TodoMark::Open,
             TodoStatus::InProgress => TodoMark::Doing,
@@ -442,6 +455,10 @@ impl App {
         let words = match t.status {
             TodoStatus::Cancelled => format!("{} (cancelled)", t.content),
             _ => t.content.clone(),
+        };
+        let words = match self.row_lane(t, facts) {
+            Some(lane) => format!("{words} · {}", lane.label()),
+            None => words,
         };
         let who = if t.by == TodoBy::Operator {
             "you"
