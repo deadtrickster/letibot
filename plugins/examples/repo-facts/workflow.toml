@@ -1,0 +1,6 @@
+name = "repo-facts"
+purpose = "What a checkout is at: its commit, how many commits it has, and whether it is clean."
+
+# What the workflow may ask for. A step that names another program is refused, not run.
+[grant]
+exec = ["git"]
