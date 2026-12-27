@@ -1913,11 +1913,12 @@ fn held_live_and_unsettled_owners_keep_their_remote_dirs() {
     store.put_owner(&row).unwrap();
     let closed = remote_fixture(&f, &store, "s-10", OwnerState::Closed);
     let live = remote_fixture(&f, &store, "s-11", OwnerState::Settled);
-    let mut child = std::process::Command::new("sleep")
-        .arg("30")
+    // It reads a pipe this test holds open, so it lives until the pass is over however long that is.
+    let mut child = std::process::Command::new("cat")
+        .stdin(std::process::Stdio::piped())
         .env(crate::remote::SESSION_MARK, "s-11")
         .spawn()
-        .expect("sleep");
+        .expect("cat");
 
     let hands = Arc::new(StubHands::new(|_| Err("no firecode".into())));
     let report = pass(&store, &places, &hands, now_ms(), None).expect("a pass");
