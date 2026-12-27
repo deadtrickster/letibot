@@ -1943,6 +1943,19 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("sessions.db");
         let store = Store::open(&path).expect("the store");
+        store
+            .put_session(&letibot_tokencore::store::SessionRecord {
+                id: "s-1".into(),
+                title: None,
+                model_id: "claude".into(),
+                dialect_sha: String::new(),
+                workspace_root: dir.display().to_string(),
+                owner: "t".into(),
+                approvers: Vec::new(),
+                role: None,
+                parent_session_id: None,
+            })
+            .expect("the session");
         let task = |state: &str| {
             store
                 .put_job(

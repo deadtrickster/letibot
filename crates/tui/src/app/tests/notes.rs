@@ -2236,7 +2236,8 @@ fn the_fault_on_the_edge_names_the_fault() {
     assert_eq!(a.failed, 1, "a failure the model was not told");
     let screen = a.screen(120, 24).join("\n");
     assert!(
-        screen.contains("⚠ failed: this daemon's resident memory has grown on … · /status"),
+        screen
+            .contains("⚠ failed: this daemon's resident memory has grown on 3 readings · /status"),
         "the edge points at a fault without naming it:\n{screen}"
     );
 
