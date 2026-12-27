@@ -166,8 +166,8 @@ fn a_parent_row_is_nag_worthy_by_construction() {
         "and the advice is the parent's, not the operator's and not the model's own: {nag}"
     );
     assert!(
-        nag.contains("they retire the row"),
-        "the child is told who disposes of the row: {nag}"
+        nag.contains("mark it done with `todo_write`'s `update` field"),
+        "the child is told how it closes the row: {nag}"
     );
 
     // And the queue serves the child's own open work first - the model's rows precede the
@@ -388,4 +388,95 @@ fn a_drivers_write_orders_its_own_rows_and_leaves_the_rest() {
         b.upsert_driver(&[(" ".into(), TodoStatus::Pending)], &driver)
             .is_err()
     );
+}
+
+/// A board whose rows are all somebody else's, one per author.
+fn seeded() -> Vec<TodoItem> {
+    [
+        ("land the parity row", TodoBy::parent_of("s-17894")),
+        ("push the branch", TodoBy::Peer("cc@rano".into())),
+        ("say it landed", TodoBy::Operator),
+    ]
+    .into_iter()
+    .map(|(content, by)| TodoItem {
+        content: content.into(),
+        status: TodoStatus::Pending,
+        by,
+        when: None,
+        needs: Vec::new(),
+    })
+    .collect()
+}
+
+/// A seeded row the session cannot close is asked about at every check for ever.
+#[test]
+fn a_seeded_row_the_session_marks_done_leaves_the_next_check_silent() {
+    let (rt, board) = runtime_with(seeded());
+    let mut sink = RecordingToolSink::new();
+    assert!(nag_for(&board.snapshot()).is_some(), "open work is asked");
+    let r = rt.invoke(
+        "t1",
+        &call(
+            r#"{"update": [{"content": "land the parity row", "status": "completed"},
+                {"content": "push the branch", "status": "completed"},
+                {"content": "say it landed", "status": "completed"}]}"#,
+        ),
+        &mut sink,
+    );
+    assert_eq!(r.outcome, ToolOutcome::Ok, "{}", r.payload);
+    assert!(r.payload.contains("land the parity row"), "{}", r.payload);
+    let mut want = seeded();
+    for row in &mut want {
+        row.status = TodoStatus::Completed;
+    }
+    assert_eq!(board.snapshot(), want, "the status moved and nothing else");
+    assert_eq!(board.version(), 1, "one call is one write");
+    assert_eq!(nag_for(&board.snapshot()), None);
+}
+
+/// The whole-list form names a seeded row by its words: that row moves, and no copy is added.
+#[test]
+fn a_whole_list_that_names_a_seeded_row_moves_it_and_adds_no_copy() {
+    let (rt, board) = runtime_with(seeded()[..1].to_vec());
+    let mut sink = RecordingToolSink::new();
+    let r = rt.invoke(
+        "t1",
+        &call(
+            r#"{"todos": [{"content": "land the parity row", "status": "completed"},
+                {"content": "my own step", "status": "completed"}]}"#,
+        ),
+        &mut sink,
+    );
+    assert_eq!(r.outcome, ToolOutcome::Ok, "{}", r.payload);
+    let all = board.snapshot();
+    assert_eq!(all.len(), 2, "{all:?}");
+    assert_eq!(board.parent_snapshot()[0].status, TodoStatus::Completed);
+    assert_eq!(nag_for(&all), None);
+}
+
+/// The queue's rows are a view of the store, so a status written on one would not hold.
+#[test]
+fn the_merge_queues_row_is_refused_by_name_and_nothing_moves() {
+    let mut rows = seeded();
+    rows.truncate(1);
+    rows.push(TodoItem {
+        by: TodoBy::Queue,
+        content: "review ik/topic".into(),
+        ..rows[0].clone()
+    });
+    let (rt, board) = runtime_with(rows);
+    let before = board.snapshot();
+    let mut sink = RecordingToolSink::new();
+    let r = rt.invoke(
+        "t1",
+        &call(
+            r#"{"update": [{"content": "land the parity row", "status": "completed"},
+                {"content": "review ik/topic", "status": "completed"}]}"#,
+        ),
+        &mut sink,
+    );
+    let said = format!("{} {:?}", r.payload, r.outcome);
+    assert!(matches!(r.outcome, ToolOutcome::Failed { .. }), "{said}");
+    assert!(said.contains("merge queue's row"), "{said}");
+    assert_eq!(board.snapshot(), before);
 }

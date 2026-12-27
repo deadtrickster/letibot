@@ -203,6 +203,7 @@ mod children;
 mod children_announced;
 mod citations;
 mod claude_asks;
+mod claude_board;
 mod claude_children;
 mod claude_continue;
 mod claude_gaps;

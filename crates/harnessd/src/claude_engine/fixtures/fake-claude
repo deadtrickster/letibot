@@ -17,6 +17,8 @@
 # A line with FAKE-TASK starts the background shell `bfake1`, which ends on a stop_task or once the
 # file `task-done` is beside the fake.
 # A line with FAKE-AGENT starts the background subagent `afake1`, which runs until a stop_task.
+# A line with FAKE-TODO-DONE first marks `the planned row` completed through the plugin's
+# `todo_write`; FAKE-TODO-REFUSED has it refused.
 dir=$(dirname "$0")
 printf '%s\n' "$*" >>"$dir/argv"
 printf '%s\n' "${CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS:-}" >>"$dir/state-events"
@@ -168,6 +170,15 @@ while IFS= read -r line; do
 		while [ ! -e "$dir/release" ]; do sleep 0.1; done
 		;;
 	esac
+	todo_error=
+	case $line in
+	*FAKE-TODO-DONE*) todo_error=false ;;
+	*FAKE-TODO-REFUSED*) todo_error=true ;;
+	esac
+	if [ -n "$todo_error" ]; then
+		printf '{"type":"assistant","message":{"model":"claude-fake","id":"msg_todo%s","type":"message","role":"assistant","content":[{"type":"tool_use","id":"toolu_todo%s","name":"mcp__plugin_leticode_leticode__todo_write","input":{"update":[{"content":"the planned row","status":"completed"}]}}],"usage":{"input_tokens":3,"output_tokens":2}},"parent_tool_use_id":null,"session_id":"%s","uuid":"6b16bd96-0bac-44cc-b3da-000000011%03d"}\n' "$n" "$n" "$sid" "$n"
+		printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_todo%s","is_error":%s,"content":"FAKE-TODO-ANSWER"}]},"parent_tool_use_id":null,"session_id":"%s","uuid":"6b16bd96-0bac-44cc-b3da-000000012%03d"}\n' "$n" "$todo_error" "$sid" "$n"
+	fi
 	printf '{"type":"system","subtype":"init","session_id":"%s","model":"claude-fake","permissionMode":"auto","cwd":"%s"}\n' "$sid" "$PWD"
 	printf '{"type":"assistant","message":{"model":"claude-fake","id":"msg_fake%s","type":"message","role":"assistant","content":[{"type":"text","text":"FAKE-CLAUDE-ANSWER"}],"usage":{"input_tokens":3,"output_tokens":2}},"parent_tool_use_id":null,"session_id":"%s","uuid":"6b16bd96-0bac-44cc-b3da-00000000a%03d"}\n' "$n" "$sid" "$n"
 	case $line in

@@ -320,7 +320,8 @@ fn a_plan_check_names_the_rows_owner() {
         ),
         (
             "[todo check] Not done:\n  - the retry budget — Parent s-9\nYour parent asked \
-             for it: do it and say so in your reply; they retire the row.",
+             for it: do it, then mark it done with `todo_write`'s `update` field (quote it \
+             exactly) and say so in your reply.",
             "todo · the retry budget · parent's",
         ),
         (
