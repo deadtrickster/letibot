@@ -113,6 +113,55 @@ pub(crate) fn rows_asked(items: &[SnapshotItem], at: usize) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Whether a tool's payload is what a command printed: letibot's `bash` and the claude engine's
+/// `Bash`, and the tools of each that read a background job's output.
+fn prints_a_command(tool: &str) -> bool {
+    matches!(
+        tool,
+        "bash" | "Bash" | "job_output" | "job_wait" | "BashOutput" | "TaskOutput"
+    )
+}
+
+/// The command line behind a bash result row, whole and alone: a display target joins the call's
+/// other arguments to it. Off the assistant row that proposed the call, or the person's `!` line.
+pub(crate) fn command_run(items: &[SnapshotItem], at: usize) -> Option<String> {
+    let Some(TranscriptItem::ToolResult {
+        name,
+        call_id,
+        origin,
+        ..
+    }) = items.get(at).and_then(|it| it.item.as_ref())
+    else {
+        return None;
+    };
+    if !prints_a_command(name) {
+        return None;
+    }
+    if matches!(
+        origin,
+        Some(letibot_transcript::CallOrigin::Operator { .. })
+    ) {
+        let Some(TranscriptItem::User { parts, .. }) = items[..at].last()?.item.as_ref() else {
+            return None;
+        };
+        let [letibot_transcript::UserPart::Text { text }] = parts.as_slice() else {
+            return None;
+        };
+        return text.strip_prefix('!').map(|c| c.trim().to_string());
+    }
+    let calls = items[..at]
+        .iter()
+        .rev()
+        .take(ASKED_LOOKBACK_ROWS)
+        .find_map(|it| match it.item.as_ref() {
+            Some(TranscriptItem::Assistant { tool_calls, .. }) => Some(tool_calls),
+            _ => None,
+        })?;
+    let call = calls.iter().find(|c| &c.id == call_id)?;
+    let arguments: serde_json::Value = serde_json::from_str(&call.arguments).ok()?;
+    Some(arguments.get("command")?.as_str()?.to_string())
+}
+
 /// The lists of rows in a call's arguments, as the card's lines: any top-level array whose elements
 /// are objects that say what they are (`content`). That is `todo_write`'s `todos`, `update`,
 /// `operator` and `postponed`, and it is almost nothing else the head runs - `pids`, `hosts` and
@@ -202,6 +251,7 @@ pub(crate) fn tool_result_row_lines(
         cfg,
         tools,
         targets,
+        command,
         elapsed_ms,
         edits: live_edits,
         decision,
@@ -294,8 +344,15 @@ pub(crate) fn tool_result_row_lines(
     };
     // The command the call ran, or the file it read: this row draws what that produced, so the
     // call's own target is the one place its language is stated rather than guessed.
-    let named = targets.get(call_id).map(String::as_str);
-    let colour = !unchanged && cfg.color;
+    // A command's output is code only when it is one file's text; its own shape is no evidence.
+    let shell = prints_a_command(name);
+    let named = if shell {
+        command
+    } else {
+        targets.get(call_id).map(String::as_str)
+    };
+    let code = !shell || command.and_then(payload_code::command_lang).is_some();
+    let colour = !unchanged && cfg.color && code;
     // A call that did not succeed answers in the tool's prose; only what follows its `looked for:`
     // line is the target's text, so only that is drawn in the target's language.
     let failed = !matches!(display_outcome(outcome), rano::agent::outcome::Outcome::Ok);

@@ -239,6 +239,7 @@ impl App {
             // The same rule as the transcript's own walk: a child's card that refused its call's
             // argument lists the rows the call carried.
             let asked = crate::ui::transcript::tool_result::rows_asked(items, i);
+            let command = crate::ui::transcript::tool_result::command_run(items, i);
             let ctx = ItemCtx {
                 // A child's rows are drawn with the head's own readers: this head does not hold the
                 // child's stack, and a peeked child's cards are not its session's to ask.
@@ -263,6 +264,7 @@ impl App {
                 tools: Fold::Folded,
                 raw: false,
                 targets: &targets,
+                command: command.as_deref(),
                 asked: &asked,
                 // And no clause naming a call's whole text: both doors onto it - the click pass and
                 // `alt-t` - read THIS head's conversation rows, so a clause here would promise a way

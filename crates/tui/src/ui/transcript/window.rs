@@ -1240,6 +1240,8 @@ impl App {
                     // The rows this row's call asked for, when it refused its own argument.
                     // Empty unless the row is a call that did not succeed with a list of rows above it.
                     let asked = crate::ui::transcript::tool_result::rows_asked(items, *hist_upto);
+                    let command =
+                        crate::ui::transcript::tool_result::command_run(items, *hist_upto);
                     // And the whole of its call when the header cannot show it: the clause under a
                     // `task` row, whose last line the click pass claims (`App::brief_rows_in`).
                     let call_brief =
@@ -1263,6 +1265,7 @@ impl App {
                             tools: if open_run { *run_tools } else { tool },
                             raw,
                             targets: call_targets,
+                            command: command.as_deref(),
                             asked: &asked,
                             call_brief: call_brief.as_ref(),
                             answered: &answered,

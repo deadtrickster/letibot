@@ -379,6 +379,7 @@ impl App {
                 // The same rows the drawing walk hands the card, so a card that shows what its call
                 // asked for is as many rows here as it is there.
                 let asked = crate::ui::transcript::tool_result::rows_asked(&self.items, k);
+                let command = crate::ui::transcript::tool_result::command_run(&self.items, k);
                 // And the clause a `task` row draws under its card: this walk measures the rows the
                 // drawing walk draws, so it counts that row too.
                 let call_brief = crate::ui::transcript::tool_result::call_brief(&self.items, k);
@@ -401,6 +402,7 @@ impl App {
                         tools: tool,
                         raw,
                         targets: &targets,
+                        command: command.as_deref(),
                         asked: &asked,
                         call_brief: call_brief.as_ref(),
                         answered: &answered,
