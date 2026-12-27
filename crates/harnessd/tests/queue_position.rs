@@ -1,9 +1,10 @@
 //! A door that reports the request's place in its own queue. Under saturation darwin sent nothing
 //! until a seat freed, the first-byte deadline closed the connection mid-queue, and the ladder sent
 //! the prompt again from the start. With the place on the wire the daemon waits while the line
-//! moves, and a line that stops is said as a stall and not sent again.
+//! moves, and a line that stops is said as a stall and not sent again. A request the door loses
+//! while it is queued is sent again.
 //!
-//! One test, two scenarios in sequence: `XDG_CONFIG_HOME` is process-global.
+//! One test, three scenarios in sequence: `XDG_CONFIG_HOME` is process-global.
 
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
@@ -30,6 +31,8 @@ enum Act {
     Moving,
     /// `: queued 3/8` every 200 ms for 10 s: a line that never moves.
     Frozen,
+    /// Queued at #3 of 3 and cut inside the promised body, then the next request is `Moving`.
+    CutOnce,
 }
 
 #[derive(Clone)]
@@ -55,7 +58,14 @@ impl Fake {
                     continue;
                 }
                 requests.fetch_add(1, Ordering::SeqCst);
-                let act = *a.lock().unwrap_or_else(|e| e.into_inner());
+                let act = {
+                    let mut now = a.lock().unwrap_or_else(|e| e.into_inner());
+                    let act = *now;
+                    if matches!(act, Act::CutOnce) {
+                        *now = Act::Moving;
+                    }
+                    act
+                };
                 std::thread::spawn(move || play(&mut s, act));
             }
         });
@@ -76,9 +86,13 @@ impl Fake {
 }
 
 fn play(s: &mut TcpStream, act: Act) {
+    let length = match act {
+        Act::CutOnce => "Content-Length: 100000\r\n",
+        _ => "",
+    };
     let _ = write!(
         s,
-        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n{length}\
          X-Llama-Queue-Position: 8\r\nX-Llama-Queue-Depth: 8\r\nConnection: close\r\n\r\n"
     );
     let mut say = |l: &str| {
@@ -95,6 +109,10 @@ fn play(s: &mut TcpStream, act: Act) {
             say("data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n");
             say("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n");
             say("data: [DONE]\n");
+        }
+        Act::CutOnce => {
+            say(": queued 3/3");
+            std::thread::sleep(Duration::from_millis(200));
         }
         Act::Frozen => {
             for _ in 0..50 {
@@ -217,7 +235,7 @@ where
 }
 
 #[test]
-fn a_moving_queue_is_waited_out_and_a_frozen_one_is_said_once_and_not_resent() {
+fn a_moving_queue_is_waited_out_a_frozen_one_is_not_resent_and_a_cut_one_is() {
     let scratch = letibot_sessionlog::testing::scratch("letibot-queue-position");
     std::fs::create_dir_all(scratch.join("letibot")).expect("the scratch config dir");
     // SAFETY: this binary has one test, and everything below runs in sequence on this thread or on
@@ -309,4 +327,23 @@ fn a_moving_queue_is_waited_out_and_a_frozen_one_is_said_once_and_not_resent() {
     );
     let ending = &rec.failed[0];
     assert!(ending.contains("nothing moved"), "{ending}");
+
+    // Scenario 3: the backend restarts under a queued request. Not a stall: sent again, answered.
+    fake.set(Act::CutOnce);
+    let before = fake.requests();
+    let rec = drive(&parts, config(&scratch, "cut"), |client, rx| {
+        client
+            .prompt(0, "say hello")
+            .expect("the prompt is accepted");
+        let mut rec = Rec::default();
+        watch(rx, &mut rec, |rec| rec.ended >= 1);
+        rec
+    });
+    assert_eq!(rec.failed, Vec::<String>::new(), "warnings: {:?}", rec.said);
+    assert_eq!(fake.requests() - before, 2, "warnings: {:?}", rec.said);
+    assert!(
+        !rec.said.iter().any(|s| s.starts_with("door_queue_stalled")),
+        "{:?}",
+        rec.said
+    );
 }

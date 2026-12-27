@@ -377,3 +377,188 @@ fn an_error_event_after_the_early_head_is_the_refusal_the_status_would_have_been
     }
     assert_eq!(d.requests.load(Ordering::SeqCst), 1);
 }
+
+/// How a door loses a request it had queued.
+#[derive(Clone, Copy, Debug)]
+enum Cut {
+    /// A FIN with the stream's ending missing.
+    Eof,
+    /// A FIN inside a body whose length was promised.
+    Truncated,
+    /// A RST.
+    Reset,
+    /// An error event carrying a 5xx and no words.
+    Event502,
+    /// The status line itself, with an empty body.
+    Status502,
+}
+
+/// A door that queues every request at #2 of 3 and then loses it.
+fn cutting_door(cut: Cut) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("an ephemeral port");
+    let url = format!(
+        "http://{}/v1/chat/completions",
+        listener.local_addr().unwrap()
+    );
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(mut conn) = conn else { continue };
+            if matches!(cut, Cut::Reset) {
+                // Request bytes left unread make the close a RST.
+                let _ = std::io::Read::read(&mut conn, &mut [0u8; 16]);
+            } else if common::read_request(&mut conn).is_err() {
+                continue;
+            }
+            if matches!(cut, Cut::Status502) {
+                let _ = write!(
+                    conn,
+                    "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                common::finish(conn);
+                continue;
+            }
+            let length = match cut {
+                Cut::Truncated => "Content-Length: 100000\r\n",
+                _ => "",
+            };
+            let _ = write!(
+                conn,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n{length}\
+                 X-Llama-Queue-Position: 2\r\nX-Llama-Queue-Depth: 3\r\n\
+                 Connection: close\r\n\r\n: queued 2/3\n"
+            );
+            let _ = conn.flush();
+            // The client reads the place before the connection goes.
+            std::thread::sleep(Duration::from_millis(200));
+            if matches!(cut, Cut::Event502) {
+                let _ = write!(
+                    conn,
+                    "event: error\ndata: {{\"error\":{{\"code\":502}}}}\n\n"
+                );
+            }
+            if !matches!(cut, Cut::Reset) {
+                common::finish(conn);
+            }
+        }
+    });
+    url
+}
+
+#[test]
+fn a_connection_cut_while_queued_is_a_failure_to_retry_and_not_a_stall() {
+    for cut in [Cut::Eof, Cut::Truncated, Cut::Reset] {
+        let said = Said::default();
+        let (done, _) = round(&provider(&cutting_door(cut), &said));
+        let err = done.expect_err("a cut request has no answer");
+        match &err {
+            BackendError::Unreachable { kind, message } => {
+                assert!(!kind.is_some_and(qp::is_stall), "{cut:?}: {err:?}");
+                assert!(!message.contains("nothing moved"), "{cut:?}: {message}");
+                assert!(
+                    message.contains("cut while the request was queued #2 of 3"),
+                    "{cut:?}: {message}"
+                );
+            }
+            other => panic!("{cut:?}: a cut is a transport failure: {other:?}"),
+        }
+        assert!(!err.timed_out(), "{cut:?}: {err:?}");
+        assert_eq!(report(&said).outcome, "failed", "{cut:?}");
+    }
+}
+
+#[test]
+fn a_5xx_with_no_words_for_a_queued_request_keeps_its_status() {
+    for cut in [Cut::Event502, Cut::Status502] {
+        let (done, _) = round(&provider(&cutting_door(cut), &Said::default()));
+        match done {
+            Err(BackendError::Refused { status, .. }) => assert_eq!(status, 502, "{cut:?}"),
+            other => panic!("{cut:?}: the ladder re-sends a 502 by its status: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_stall_bound_below_the_first_byte_is_raised_to_it() {
+    // Still for 1.2 s: past the 300 ms stall bound, inside the 2.5 s first byte.
+    let d = door(
+        ADMITTED,
+        vec![
+            Step::Frozen {
+                line: ": queued 1/18",
+                times: 12,
+                every: 100,
+            },
+            Step::Line(": seated"),
+        ],
+        ANSWER,
+    );
+    let said = Said::default();
+    let p = provider(&d.url, &said)
+        .with_first_byte(Duration::from_millis(2_500))
+        .with_response_timeout(Duration::from_millis(5_000))
+        .with_queue_stall(Duration::from_millis(300));
+    let (done, took) = round(&p);
+    assert_eq!(
+        done.expect("a queue head waits for its slot"),
+        "hello",
+        "after {took:?}"
+    );
+    assert_eq!(d.requests.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_queued_socket_with_no_bytes_is_held_to_the_stall_bound_and_not_the_streams_silence() {
+    let quiet = |ms| vec![Step::Line(": queued 21/21"), Step::Sleep(ms)];
+    let with = |url: &str, said: &Said| {
+        provider(url, said)
+            .with_stream_silence(Duration::from_millis(300))
+            .with_queue_stall(Duration::from_millis(1_500))
+    };
+    // Quiet for 900 ms, three silences: answered once the seat comes.
+    let mut script = quiet(900);
+    script.push(Step::Line(": seated"));
+    let d = door(ADMITTED, script, ANSWER);
+    let (done, took) = round(&with(&d.url, &Said::default()));
+    assert_eq!(
+        done.expect("a quiet queue is waited for"),
+        "hello",
+        "{took:?}"
+    );
+    // Quiet past the stall bound: a stall, at the bound.
+    let d = door(ADMITTED, quiet(6_000), ANSWER);
+    let said = Said::default();
+    let (done, took) = round(&with(&d.url, &said));
+    match done {
+        Err(BackendError::Unreachable { kind: Some(k), .. }) if qp::is_stall(k) => {}
+        other => panic!("a queue still past its bound is a stall: {other:?}"),
+    }
+    assert!(took >= Duration::from_millis(1_500), "{took:?}");
+    assert!(took < Duration::from_secs(4), "{took:?}");
+    assert_eq!(report(&said).outcome, "stalled");
+}
+
+#[test]
+fn a_stall_counts_from_the_last_movement() {
+    let d = door(
+        ADMITTED,
+        vec![
+            Step::Moving {
+                from: 6,
+                depth: 6,
+                every: 300,
+            },
+            Step::Frozen {
+                line: ": queued 1/6",
+                times: 60,
+                every: 100,
+            },
+        ],
+        ANSWER,
+    );
+    let p = provider(&d.url, &Said::default()).with_queue_stall(Duration::from_millis(1_200));
+    let (done, took) = round(&p);
+    let err = done.expect_err("the line stopped at #1").to_string();
+    // #1 is reached at 1.5 s, so the stall comes at 2.7 s and counts only the last 1.2 s.
+    assert!(took >= Duration::from_millis(2_600), "{took:?}");
+    assert!(err.contains("nothing moved for 1s"), "{err}");
+}
