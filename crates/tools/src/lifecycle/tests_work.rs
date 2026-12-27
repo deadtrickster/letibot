@@ -569,3 +569,156 @@ fn a_package_cut_from_a_worktree_with_no_head_is_refused_by_name() {
         "and it names the base it would have used instead: {why}"
     );
 }
+
+/// A settling owner with one package worktree, `pkg`.
+fn settling(f: &Fixture, store: &Store, id: &str) -> (Places, PathBuf, OwnerRow, Place, i64) {
+    let places = f.places();
+    let repo = f.repo();
+    let now = now_ms();
+    let row = owner(store, &places, id, &repo, OwnerState::Settling, now);
+    let made = make_worktree(&places, &row.id, &repo, "pkg", &repo).expect("the worktree");
+    (places, repo, row, made, now)
+}
+
+/// A folder put at a package's path is not the package, even when its `.git` file says the same
+/// words: the inode is what tells them apart.
+#[test]
+fn a_folder_swapped_in_at_the_packages_path_is_refused() {
+    let f = Fixture::new("swapped");
+    let store = f.store();
+    let (places, repo, owner, made, now) = settling(&f, &store, "s-10");
+    let aside = f.0.join("aside");
+    std::fs::rename(&made.path, &aside).unwrap();
+    std::fs::create_dir_all(&made.path).unwrap();
+    std::fs::copy(aside.join(".git"), made.path.join(".git")).unwrap();
+    std::fs::write(made.path.join("theirs"), "the only copy\n").unwrap();
+
+    let ops = Ops::here("test");
+    let pass = lifecycle_pass(&store, &places, &ops, Some(&owner.id), now + 1000);
+    assert!(
+        made.path.join("theirs").exists(),
+        "a folder letibot did not make is kept: {pass:?}"
+    );
+    assert!(
+        crate::git::branch_head(&repo, &made.branch).is_some(),
+        "and so is the branch: {pass:?}"
+    );
+    let said = pass.kept.join("\n");
+    assert!(
+        said.contains("unproven") && said.contains("inode"),
+        "the refusal says why: {said}"
+    );
+    assert!(
+        held(&store, &owner.id, WORKTREE)
+            .iter()
+            .chain(held(&store, &owner.id, work::BRANCH).iter())
+            .all(|r| r.state != HoldingState::Stuck),
+        "a refusal is a keep, not a failed step"
+    );
+}
+
+/// A branch that was there before the package is not letibot's to delete, whatever tree it is
+/// checked out in.
+#[test]
+fn a_pre_existing_branch_checked_out_in_a_package_survives_it() {
+    let f = Fixture::new("preexisting");
+    let store = f.store();
+    let (places, repo, owner, made, now) = settling(&f, &store, "s-11");
+    git(&repo, &["branch", "topic"]);
+    let topic = crate::git::branch_head(&repo, "topic");
+    git(&made.path, &["checkout", "-q", "topic"]);
+
+    let ops = Ops::here("test");
+    let pass = lifecycle_pass(&store, &places, &ops, Some(&owner.id), now + 1000);
+    assert!(!made.path.exists(), "the package's tree goes: {pass:?}");
+    assert_eq!(
+        crate::git::branch_head(&repo, "topic"),
+        topic,
+        "a branch letibot did not create stays: {pass:?}"
+    );
+    assert_eq!(
+        store.owner(&owner.id).unwrap().expect("the owner").state,
+        OwnerState::Settled,
+        "a branch that is not the owner's does not hold it open: {pass:?}"
+    );
+}
+
+/// A `.git` behind a symlink names somebody else's checkout as easily as this one.
+#[test]
+fn a_worktree_whose_git_file_is_a_symlink_is_refused() {
+    let f = Fixture::new("symlinked");
+    let store = f.store();
+    let (places, _repo, owner, made, now) = settling(&f, &store, "s-12");
+    let real = f.0.join("git-file");
+    std::fs::rename(made.path.join(".git"), &real).unwrap();
+    std::os::unix::fs::symlink(&real, made.path.join(".git")).unwrap();
+
+    let ops = Ops::here("test");
+    let pass = lifecycle_pass(&store, &places, &ops, Some(&owner.id), now + 1000);
+    assert!(made.path.exists(), "kept: {pass:?}");
+    let said = pass.kept.join("\n");
+    assert!(
+        said.contains("unproven") && said.contains("symlink"),
+        "{said}"
+    );
+}
+
+/// A package from before the record existed carries the owner stamp and no proof of creation: no
+/// pass removes it, and the plan lists it with the way to take it by hand.
+#[test]
+fn a_package_with_no_creation_record_is_listed_unproven_and_kept() {
+    let f = Fixture::new("legacy");
+    let store = f.store();
+    let (places, repo, owner, made, now) = settling(&f, &store, "s-13");
+    let admin = git(&made.path, &["rev-parse", "--absolute-git-dir"]);
+    std::fs::write(
+        Path::new(admin.trim()).join(OWNER_FILE),
+        format!("{}\tlab2x1\t{now}", owner.id),
+    )
+    .unwrap();
+
+    let plan = plan(&store, &places, Some(&owner.id), now + 1000).expect("the plan");
+    let line = plan.owners[0]
+        .holds
+        .iter()
+        .find(|h| h.kind == WORKTREE)
+        .expect("the worktree's row")
+        .line();
+    assert!(
+        line.contains("keep") && line.contains("unproven") && line.contains("--adopt"),
+        "the plan lists it with a hint: {line}"
+    );
+
+    let ops = Ops::here("test");
+    let pass = lifecycle_pass(&store, &places, &ops, Some(&owner.id), now + 1000);
+    assert!(made.path.exists(), "nothing proves it: {pass:?}");
+    assert!(
+        crate::git::branch_head(&repo, &made.branch).is_some(),
+        "its branch stays with it: {pass:?}"
+    );
+    assert!(pass.kept.join("\n").contains("unproven"), "{pass:?}");
+}
+
+/// Proof of creation is not permission while something works in the tree, and the branch of a tree
+/// that stays is not a failed step.
+#[test]
+fn a_proven_package_with_a_live_process_in_it_is_kept() {
+    let f = Fixture::new("live");
+    let store = f.store();
+    let (places, repo, owner, made, now) = settling(&f, &store, "s-14");
+    let pid = places.proc_root.join("4242");
+    std::fs::create_dir_all(&pid).unwrap();
+    std::os::unix::fs::symlink(&made.path, pid.join("cwd")).unwrap();
+
+    let ops = Ops::here("test");
+    let pass = lifecycle_pass(&store, &places, &ops, Some(&owner.id), now + 1000);
+    assert!(made.path.exists(), "in use: {pass:?}");
+    assert!(crate::git::branch_head(&repo, &made.branch).is_some());
+    assert!(pass.kept.join("\n").contains("in use"), "{pass:?}");
+    assert!(
+        held(&store, &owner.id, work::BRANCH)
+            .iter()
+            .all(|r| r.attempts == 0),
+        "the branch was not tried under a tree that stays: {pass:?}"
+    );
+}

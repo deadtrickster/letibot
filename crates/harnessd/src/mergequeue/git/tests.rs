@@ -1228,3 +1228,66 @@ fn a_named_target_is_answered_without_reading_the_repository() {
         "with no name in the file, the repository's own default still answers"
     );
 }
+
+/// A package's worktree, made the way `leticode_start` makes one.
+fn package(dir: &TempDir, repo: &Path, owner: &str) -> letibot_tools::lifecycle::Place {
+    let places = letibot_tools::lifecycle::Places {
+        gc_root: dir.0.join("gc"),
+        box_id: "lab2x1".into(),
+        settings: Default::default(),
+        data_dir: dir.0.join("data"),
+        rundir: dir.0.join("run"),
+        daemon_logs: dir.0.join("logs"),
+        firecode_runs: None,
+        firecode_cache: None,
+        proc_root: dir.0.join("proc"),
+        cgroup_fs: dir.0.join("cg"),
+        docker_engine: None,
+    };
+    letibot_tools::lifecycle::make_worktree(&places, owner, repo, "pkg", repo)
+        .expect("the package's worktree")
+}
+
+/// The queue's teardown asks a package for the same proof `letibot gc` does: a copy at the
+/// package's path is refused, clean or not.
+#[test]
+fn the_queue_does_not_remove_a_folder_swapped_in_for_a_package() {
+    let dir = TempDir::new("package-swapped");
+    let repo = repo(&dir.0);
+    let made = package(&dir, &repo, "s-21");
+    let aside = dir.0.join("aside");
+    std::fs::rename(&made.path, &aside).unwrap();
+    let copied = std::process::Command::new("cp")
+        .arg("-a")
+        .arg(&aside)
+        .arg(&made.path)
+        .status()
+        .expect("cp runs");
+    assert!(copied.success());
+
+    let kept = retire_branch(&repo, &made.branch, Some(&made.path.to_string_lossy()))
+        .expect_err("a swapped folder is not the package");
+    assert!(kept.contains("unproven"), "{kept}");
+    assert!(made.path.exists(), "and nothing was removed from it");
+    assert!(branch_head(&repo, &made.branch).is_some());
+}
+
+/// Landing a branch a package had checked out takes the package's tree, and the branch only when
+/// letibot created it.
+#[test]
+fn the_queue_keeps_a_pre_existing_branch_a_package_worked_on() {
+    let dir = TempDir::new("package-branch");
+    let repo = repo(&dir.0);
+    let made = package(&dir, &repo, "s-22");
+    let wt = made.path.to_string_lossy().into_owned();
+    sh(&repo, &["branch", "topic"]);
+    sh(&made.path, &["checkout", "-q", "topic"]);
+    let kept = retire_branch(&repo, "topic", Some(&wt)).expect_err("the branch is not ours");
+    assert!(kept.contains("topic"), "{kept}");
+    assert!(!made.path.exists(), "the package's own tree goes");
+    assert!(branch_head(&repo, "topic").is_some());
+
+    // The branch letibot cut for that package goes, with its tree already gone.
+    retire_branch(&repo, &made.branch, Some(&wt)).expect("its own branch");
+    assert!(branch_head(&repo, &made.branch).is_none());
+}
