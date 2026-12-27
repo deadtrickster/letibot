@@ -24,7 +24,7 @@ pub(super) fn a_box_with_claude(tag: &str) -> (OwnBox, std::path::PathBuf) {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut dirs = vec![bin.clone()];
     dirs.extend(std::env::split_paths(&path));
-    own._env.set(
+    own.env().set(
         "PATH",
         std::env::join_paths(dirs).expect("a PATH from the fixture's directories"),
     );
