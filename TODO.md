@@ -50,11 +50,9 @@ Review residue, fix-only, do now:
 - R321 run the previous tag's head and bridge against this harnessd.
 - R325 the operator rules per masked credential store; shadow key heuristics outside the table.
 - R326 store a spawn's composed perimeter (needs the widening ruling); child-mode fixtures return without a vocab.
-- R328 a parked child's park is restored at its open and lifted by nothing.
 - R330 I85 rest (refusal strings, `set_var` lint, GGUF fallback); I88 reflog after an undone landing.
 - R331 the launcher's awk providers.toml reader.
 - R332 a pre-carve daemon handle still writes `sessions.db`.
-- R334 MCP servers through the exec sandbox, the pin flow, `/mcp pin`.
 - R335 rano header estimate mark (cc@rano); esc closing a pane (operator).
 - R336 lead 37; a daemon-side lease so a SIGKILLed bridge leaves no session open.
 - R337 revoke reaching running commands (I16); I17 (f) replay numbers.
@@ -67,7 +65,6 @@ Review residue, fix-only, do now:
 - R345a ctrl-p body hold, pane repaint after a dropped frame, R319's delivery grace.
 - R347 I90 queue doors, I91 queue structure.
 - R349 I102 flowy cleartext, I103 provider error classes, I97 plugin-call deadline, I101, I105.
-- R351 the reviewer checklist question.
 - R357 rano protocol compare; plugin `letibot-mcp` skew.
 
 Flake hunt 2026-12-26, found and not fixed (record: [docs/review/flake-hunt-1226.md](docs/review/flake-hunt-1226.md)):
@@ -98,12 +95,12 @@ Older backlog:
 - R180, R185, R204, R206, R210 rooms residue.
 - R183, R186, R188, R202, R203, R205, R208, R211, R213, R214, R217, R219, R289, R297, R303 TUI residue.
 - R215, R55 rano and leticl readers; R181 opencode 2.x import; R239 plugin-pane findings.
-- R196, R200, R201, R223, R227, R228, R230, R281, R285 disk, lifecycle and store residue.
+- R196, R200, R201, R223, R227, R228, R230, R285 disk, lifecycle and store residue.
 - R233, R277, R280, R382 limits and providers.
 - R243, R245, R246, R257, R261, R299, R300, R314, R352, R355, R356 shadow, queue and grant residue.
 - R182, R240, R121, R271, R292 CLI and config.
-- R190 recall; R252, R256, R263, R268, R278, R279, R282, R283, R284, R286, R290, R291, R298, R301, R302, R309, R312, R315, R359, R383 tool and session residue.
-- R251, R260, R276, R287, R288, R262, R255, R258, R74, R117 other residue.
+- R190 recall; R252, R268, R278, R282, R283, R284, R286, R290, R298, R301, R302, R309, R312, R315, R359, R383 tool and session residue.
+- R251, R260, R287, R288, R262, R255, R258, R74, R117 other residue.
 - R137, R138 cross-project and cross-host designs; R84a parked layout branch; R149, R172 not started.
 - T6, T16, T18 workstream notes.
 - R520 thirteen `letibot-harnessd` reds under `--features local`: seven fixtures stood on another box's numbers, two product defects (a view path spelled through a link; a `/reseat` that rode and then ran a turn) sat behind five of them, and the landing gate never passes the feature set that would have run any of it.
@@ -137,16 +134,11 @@ Older backlog:
 | id | title | group | status |
 |---|---|---|---|
 | R321 | B1b skew measured: round-trip tests use the current types at both ends | Code work | built (e16e31958); left: run the previous tag's head and bridge binaries against this harnessd |
-| R324 | B4 gate rules: approved shapes admit any body, seed rows admit write and exec flags, own-config by substring, Absent never refused | Code work | built (5268f43ce); left: nothing this row names — `sort -o` is in layer A's table, the point's move is the shape revoke, egress is re-probed at open (all in-tree, with `a_read_only_name_writes_through_its_flag`, `set_mode_to_always_ask_forgets_approved_shapes`, `a_move_that_seats_the_network_probes_the_view_again`) |
 | R325 | B5 fence and secrets: the file tools' fence renders the seat from a different source than the shell view | Code work | built (6162feec4); left: operator rules per masked store (rclone, sops, psql, vault, s3cmd), the shadow's key heuristics outside the secret table |
 | R326 | B6 modes: a reopened child is its own ceiling, the decider is unranked, two of five mode doors persist wrongly | Code work | built (ba05f3f1f); left: a spawn's composed perimeter is not stored, and storing it needs the widening ruling in the section; the child-mode fixtures run without a vocab (I35 closed) |
-| R327 | B7 durability: acks come before the journal and the store hold the work | Code work | built (d53f5ad19); left: nothing this row names — an idle pass stores what a stopped turn left (`an_idle_pass_stores_the_rows_a_stopped_turn_left`), and a close spends one grace for every hub (`a_close_waits_one_deadline_for_every_hub`) |
-| R328 | B8 limit state: a restart after a refused probe drops the owed turn | Code work | built (c1bf16b6e, 34f27c5e); left: `resume_due_limits` drives no child (children are not in `Sessions`), so a child's park is restored at its open and never lifted by itself |
 | R330 | B10 merge queue: gate steps inherit the daemon's env, a skip passes, a seat approves its own branch, no fetch | Code work | built (98e4da337); left: I85 rest (per-mechanism refusal strings, `set_var` lint, GGUF fallback), an undone landing leaves its commit in the reflog (I88) |
 | R331 | B11 launcher: verbs become billed prompts, a second providers.toml, a store that ignores XDG | Code work | built (88512064f); left: the launcher's awk providers.toml reader (`letibot-multi --verbs` and one `data_dir()` are in-tree, the verb list read by `tests/launcher.sh`) |
 | R332 | B12 store carve: rows committed after the claim check are deleted uncopied | Code work | built (8d2984d01); left: a daemon whose handle predates the carve still writes `sessions.db`, `--project` needs the daemon stopped |
-| R333 | B13 rooms: gap replay drops rows below a live push and acks over them | Code work | built (23b492860); left: nothing this row names — `a_redial_owes_its_gap_before_anything_is_acked` and `a_row_the_model_has_not_taken_stays_in_the_inbox_until_it_is_seen` (a real `Server`) pass; an older coordinator still ignores `after` |
-| R334 | B14 plugins and MCP: unpinned layers decide, MCP servers inherit the env, `.mcp.json` trusted by prefix | Code work | built (23415904e); left: MCP servers through the exec sandbox (decision 8b), the pin flow (9b), `/mcp pin`, `new_session` limit answers unrestricted |
 | R335 | B15 header facts: header ctx survives a clear, a reseat and a re-ingest | Code work | built (51cad4204); left: rano header has no estimate mark (cc@rano), esc on the composer closing a pane needs the operator |
 | R336 | B16 workflow stability: the orchestration layer fails silently | Code work | built (a4ddd78c7); left: lead 37, and a daemon-side lease keyed on the head's peer pid, so a SIGKILLed bridge leaves no session open (the restart record and the `--model` wording are in-tree) |
 | R337 | the shadow as the real `AuthorisationOracle`: the view-read trail, `allow_once` on a view, hygiene, one grant model | Code work | built (6128c544a); left: a revoke does not reach a running command (I16), I17 (f) replay numbers, `shadow replay --job permission` asks the rule question |
@@ -160,11 +152,7 @@ Older backlog:
 | R345a | R345 remainder: ctrl-p holds only the body, a lost side frame resyncs, R319's freed-at-delivery grace | Code work | open: ctrl-p holds only the body (F14), a dropped pane frame asks a repaint (F11), R319's freed-at-delivery grace |
 | R347 | gate-at, queue doors, queue structure, tests reading live state | Code work | built (14d156132); left: I90 queue doors, I91 queue structure |
 | R349 | extensions and policy remainder: queue briefing, flowy cleartext, provider error classes, rano heredoc edits | Code work | open: I102 flowy cleartext, I103 provider error classes, I97 plugin-call wall deadline (cc@rano), I101 needs decision 21, I105 |
-| R347b | the queue release sweep reads the live process table in tests | Code work | built; left: nothing this row names — `RepoQueue::with_proc_root` hands the worker a fixture table (`the_queues_process_table_is_the_one_the_worker_was_handed`) |
 | R350 | design follow-ups after the stability phase: the facts frame, TUI structure | Code work | open: I76 facts frame, I77 TUI structure, launcher shim, `RoomLink` on the room client, carve cut, `letibot-gc.timer`, host-side reaper; after the stability bar |
-| R351 | process rules from the review | Code work | built (8a30bbb9b); left: the reviewer checklist's "what else does this job" question |
-| wait-sweep | anything a session waits on wakes it when it STOPS, not only when it succeeds (leads 49, 51, R319's rule) | Code work | built (0c2eaa285); left: nothing this row names — `procs::alive_edge` reads a `start = 0` edge as live (`a_pid_edge_with_no_start_time_is_not_read_as_ended`), and the queue-row wait landed as `wait-on-landing` |
-| wait-on-landing | a landing that succeeds wakes nobody, and a session cannot wait on a queue row | Code work | built (30141198); left: nothing — `TodoNeed::Queue` completes the row when the branch lands and frees it with the reason when it stops |
 | R208 | rano marks: what a reply cited and what a call changed are marks in the editor pane | Code work | built (ab7d556c1); left: a buffer closed in rano keeps its marks until a switch |
 | R206 | Rooms have no archive: a project room cannot be put away and kept | Code work | built (3c0f14396); left: no head key archives or unarchives a room, a room whose last session was already dead is not archived |
 | R205 | The session list is drawn twice and the two drawings drift | Code work | built (077523e08); left: a layer whose VIEW is refused draws `UNANSWERED`, no Stack door asks the next layer |
@@ -187,11 +175,9 @@ Older backlog:
 | R245 | The review queue's sessions are not reseated after a daemon restart, and their asks reach nobody | Code work | built (eb53ddce5); left: a reviewer's `ask_user_question` has no head path, a lost reviewer counts as an attempt |
 | R252 | Foreground bash does not stop on interrupt, and its schema text describes a kill that never happens | Code work | built (be3e09ea4); left: `job_wait` ends only on promote, non-host backends never see the interrupt |
 | R255 | The multicall binary and the launcher are both named `letibot`, so an install copies the ELF over the command a person types | Code work | built (43c9c6093); left: stale `target/release/letibot` ELFs and the units installed from them (merged from R346) |
-| R256 | Long lines end to end: `read` cannot reach past 32 KiB of a line, and the tool window cuts every line at the screen edge | Code work | built (867b27f31); left: the `/t` row cuts lines at the edge, which is rano's side |
 | R261 | Skill offers under control: the shadow picks them, children get none, a skill can be hidden from the model | Code work | built (c7202e553); left: note offers for children, a replay score for the acting pick |
 | R246 | A seat's and a session's wait is untyped, so a permission ask cannot be told from a question | Code work | built (c423ca1ea); left: the bridge's fleet rows say asking and carry no kind |
 | R288 | Setup flows: secrets typed on the line, untyped slash replies, raw errors, silent cancels | Code work | built (01e577978); left: the four sentences carry their Rust detail in parentheses rather than behind a click |
-| R263 | The generic output cap is off by default and its head/tail seam is unmarked | Code work | built (2dd9f2617); left: nothing this row names — the line cap is `[output] inline_lines` or `--spill-lines` (built, `bounds-left`) |
 | R262 | Daemon-run sessions stay on a stale prompt: nobody answers their card | Code work | built (1810daa0); left: a profile cannot state its own `on_stale` |
 | R275 | A GLM coding-plan limit parked rano for 5h on a window that lifted 3 minutes later | Code work | built (358919fea); left: whether a probe re-runs the ladder or one call, a live z.ai limit check |
 | R277 | One effort scale across both CLIs and every door, and provider quirks as config keys | Code work | built (132875320); left: effort on the compatible Messages doors is unmeasured, `/effort` on the local server is refused |
@@ -199,13 +185,9 @@ Older backlog:
 | R309 | The edge says `1 stuck` and the queue pane it opens is empty | Code work | built (e9c9eafc5); left: conflict evidence reads git's stderr, `CONFLICT` lines are on stdout |
 | R287 | A re-paged row loses its duration and approval, facts match by position, and the hover lights another unit than the click | Code work | built (651a41063); left: a subagent's own row carries no decision — its card settles on the hub that has the head, so the child's `stamp_decision` finds nothing |
 | R265 | A usage-limit park cannot be ended or moved: Esc does nothing and `/models` leaves the turn parked on the old model's reset | Code work | built (d8c99cfb7); left: live check |
-| R276 | Auto-archive at settle: reviewers, one-shots, collected subagents and settled packages stay in the list | Code work | built (eb60eceb5); left: nothing this row names — a turn takes an archived session back into the list, the reviewer kill is a stop with a queue-level test, and a `claude -p` reviewer has no session row to archive |
 | R290 | A prompt typed mid-turn can only steer: no lane that waits for the turn to end | Code work | built (6f538d24a, lanes in the bridge and ACP); left: rano does not send the field yet - what it must send is in the section |
 | R271 | `letibot doctor`: what the box gives letibot, measured, with the fix for each warn or FAIL | Code work | built (3a0393fac); left: the checks in its "not checked" footer |
 | R282 | No MCP client: `mcp.rs` is a seam and a mounting rule (plan 2.11) | Code work | built (ac775763c); `${VAR}`, the start-failure retry, server requests and the GET stream landed 2026-11-26 (fac432f7e, e4e8d3443, 493e5585f); left: OAuth, an `Exec` class for stdio tools |
-| R281 | Daemon logs, job captures and store journals grow without bound | Code work | built (eb5ba6607, `bounds-left`); left: nothing this row names — a session's record streams age out `[gc.logs] age_days` after its archive and `~/logs/harnessd.log` rotates; R227 and R228 are rows of their own |
-| R279 | grep and glob ignore `.gitignore`; `@` in the composer completes handles only | Code work | built (db5b2f93e); left: nothing this row names — the chip (rows-tui) and git's exclude files (grep-fast) are built, and the composer's own walk reads them too since 2026-11-25 (46dc9cb08); `.ignore`/`.rgignore` are deliberately not read |
-| R385 | Plan 2.10: ship `terminal`, `dark` and `light`, a user file of the same name overrides one, the picker lists both | Code work | built (6ff4debfa); left: nothing this row names |
 | R283 | Markdown command files: `.letibot/commands/*.md` and the user's become `/name args` | Code work | built (3107cc7a6); left: no one-turn fleet model switch, non-bash patterns ignored, a new file shows after the next settings refresh |
 | R292 | One concept has several spellings: the stored-session verbs are six launcher flags | Code work | built (747b98cc1); left: drop the aliases next release, `session export`, old spellings printed by bridge, sessionlog and tui |
 | R289 | One verb table for list panes: the same key does the same thing in every pane | Code work | built (6c94d7c47); left: `/` narrows five panes (standing, skills, jobs, monitors, settings) - subagents, todos, the queue, a plugin pane and a command's listing are not wired, and the session list keeps its typed line as its filter |
@@ -277,7 +259,6 @@ Older backlog:
 | T6 | Workstreams not started, from `docs/workstreams.md` | Needs the operator | open: rewrite from `docs/workstreams.md` section 1 (W14 `ExplainPlan`, W15 server-track wire) |
 | R84a | Worktrees and landing trees beside the checkout (`wt/`, `landing/`) | Parked | design: branch `parked/layout-wt-landing` (e7f4e55); after the operator's three rulings |
 | R297 | A limit's model switch was a transient line that vanished | Code work | built (6e31b27f7); left: `limit_hook` and `limit_new_session` are not in `LIMIT_NOTICES`, the 5h window is not named |
-| R291 | No user-facing fork at a message | Code work | built (11601e36e, and the three items it left 2026-11-25); nothing left |
 | R315 | A confined seat's own job spill is outside its view, and reading it raises a card | Code work | built (eff5ff752); left: no test renders the seatbelt children rule |
 | R352 | A subagent's role is a profile, in a file | Code work | built (6ea755cf0); left: status and the subagent pane read the role off the `Subagent` event, `/config` does not re-read `access:` |
 | R355 | The shadow session is invisible to the operator | Code work | built (1bd57245e); left: the brief moves at each tend, the short-screen composer draws no marker |
@@ -296,7 +277,6 @@ Older backlog:
 | R381 | Heads and rano: the box pane, flow rows, a usage age | Parked | design: `docs/design/box-daemon-and-orchestration.md` section 8; after R375, R373 |
 | R382 | The model picker hides which providers have headroom | Code work | built (c48ad2861); left: no `balance $X`, a door's refusal or limit is forgotten at restart |
 | R383 | A VCS command drew as nine hand edits | Code work | built (2e2734609); left: `jj` global flags with a value hide the verb, a background job gets no git line |
-| R384 | A dm to a peer in another project goes through only with the operator's consent | Design work | open: rules from the operator, for the LAN-wide rooms work; see the section |
 | R386 | Session names: one rule for every path, and the file enforces it | Code work | built; left: a package's title arriving over the bridge is refused rather than dashed (the frame's rule), and a build older than 62 leaves a row with no name key until the next open repairs it |
 | R387 | Conversation search in the head: `ctrl-f` over the open conversation, and over the project's sessions | Code work | built; left: a hit inside a folded run is counted and its own window is opened, the run's fold is not; the sessions scope pages one page of hits |
 | R388 | Three gate asks that should never have reached the operator: the checkout's own paths, a read-only grep, and a value a reader produced | Code work | built (see the section); left: a read naming the real path is still `host_other`, `bash_segments` still refuses a line with a substitution |
@@ -304,11 +284,8 @@ Older backlog:
 | R390 | A GLM refusal said `1210` and named no parameter: the body was never kept | Code work | built (5aa1855b9..6ff147276); left: the other three protocols' converters read no picture budget |
 | R391 | A parked plan was nagged as stuck, and a seat's operator question was not a card | Code work | built (4dbbb7d52, 34cf6888c, 09f9113d5); left: a seat's board written between the answer and its adopt re-asks, and a wait on a seat's BOARD is still refused |
 | R392 | A restart woke a finished session at every restart, and the monitor's notice about an old action was always the last row | Code work | built (see the section); left: a notice-only wake is not an owed turn, the monitor's digest still starts at the last operator prompt, a model's finding is keyed by its evidence line |
-| R393 | The todo check fired every 30 minutes into a session the provider was refusing, twenty calls that could not land | Code work | done |
-| R394 | A seat cannot ask to be woken by room messages nobody addressed to it: watches by pattern, regex or meaning | Code work | done |
-| R395 | ssh fails in the wide seat's view, and a channel seat's waiter cannot widen | Code work | done |
-| R396 | A project folder that holds its checkout one level down (`letibot/letibot`) has no repository identity, so peering introduces none of its seats | Code work | done |
-| R397 | `gc_plan` answers over 16 MB on a busy box and Claude Code drops the whole leticode MCP connection | Code work | done |
+| R394 | A seat cannot ask to be woken by room messages nobody addressed to it: watches by pattern, regex or meaning | Code work | open: built on `agent/r394-room-watches`; left: the pane never gets the watches (`RoomSnapshot` carries `members`, not the roster's `Presence`), `rooms::reach` still reads a watched line as `passing`, and `Chat::inbox` scores the cheap matchers only so an away seat misses a meaning match |
+| R395 | ssh fails in the wide seat's view, and a channel seat's waiter cannot widen | Code work | open: built on `agent/r395-wide-view-ssh-and-room-wait`; left: `letibot doctor`'s room-waiter row needs the folder's channel marker as a second reason, a mark keyed by attention orphans each seat's old mark once, and part 1's Linux acceptance test is unrun |
 | R398 | A review's refusal outlives the head it judged: a force-pushed branch's author is woken to answer a review of commits no longer on it | Code work | filed |
 | R196 | Built-in guests go stale in a target shared between worktrees | Code work | built (de95bbc5d); left: the `[env]` fix, blocked while `.cargo/config.toml` is gitignored |
 | R200 | The package VM image lacks what the workspace needs | Code work | built (99166493d); left: firecode's package image: wasm32 target, a warmed cargo cache, shfmt and shellcheck, guest memory in the brief |
@@ -385,40 +362,6 @@ Decisions 5-23 are open. Each batch builds on the recommendation in INTEGRATION 
 
 **Findings.** I67, verbatim in `docs/review/2026-11-16/INTEGRATION.md`.
 
-## R324 - B4 gate rules: approved shapes admit any body, seed rows admit write and exec flags, own-config by substring, Absent never refused
-
-**Status:** built, on main at `5268f43ce`; left: the residue below. Filed from the review at `9e9312b06`. Batch B4 of `docs/review/2026-11-16-letibot.md` section 7. Findings: I18, I20, I21, I22, I23. Record: `docs/review/2026-11-16/INTEGRATION.md`. left: the full gate and the landing; the residue below.
-
-**2026-11-20:** nothing this row names is left. `sort -o` is a write in layer A's table, the shape revoke is the point's own move, and egress is re-probed at open; each has its test (listed under Proving tests).
-
-**What was built.**
-- I20: `write_or_exec_flag` knows `rg --pre/--pre-glob/--hostname-bin`, `ugrep --filter/--save-config/--pager/--view`, `less -o/-O/-k/+cmd/--log-file/--lesskey-*`, `file -C`, `date -s`, `tree -R`, the `uniq` and `xxd` output operand, `git branch` writes (`-v newname` creates, `-v -D` deletes), `git remote -v add`, and `--output` on every git verb that parses diff options (`blame`, `rev-list`, `shortlog`, `stash list/show`, `reflog show` all wrote the file when tried). One-word seed rows are `prog *`, so `less*` no longer admits `lesskey`. `the_seed_admits_no_write_or_exec_flag` carries a fixture per seed row and fails on a row without one.
-- I21: `subcommand_that_runs_code` adds cargo `doc`, `rustdoc`, `rustc`, `fix`; `ctest`, `npx`, `bunx`; `npm/pnpm/yarn/bun exec|x|dlx`; `go run`, `go generate`. `every_seeded_runner_row_is_judged` walks the seed's runner rows. Gate test `no_boundary_cargo_doc_asks`.
-- I22: write operands and output redirects are joined to the `cd` cwd, `~`-expanded and collapsed; any write under `~/.config/letibot` asks `changes_its_own_rules`, and the `letibot/<file>` tail match stays for a moved `$XDG_CONFIG_HOME`.
-- I23: gate step 1.4 refuses (NotRun, `gate:mode`) a call whose declared access the point leaves Absent, before the permission rules.
-- I18, decision 2: a shape is recorded only from AllowSession at a `GrantScope::Session` point, never for Destroy or ExecuteCode (a holed `-c` body, sed script or script path) or a command no rule can match; the lookup re-checks the same and the point's scope; `set_mode` clears the shapes. Only a remembered shape's corpus row carries `shape_class`, so the warm start reads exactly those, bounded to 14 days and 256 shapes. The backfill fills `shape` only: an old row cannot say whether it was answered once.
-- I33 f, lead 14: `git cherry` joins the read-only git list; `merge-base`, `rev-list`, `ls-tree`, `cat-file -p`, `for-each-ref` were there, and `git_cherry_is_inspect` pins all six.
-
-**Tightened rules and their callers.** `evaluate_bash` (gate step 1.5, `the_rule_that_admits`) and `permission::seed()` (harnessd `config.rs` fresh box, `install_seed`, gatekeeper review-prompt test, adjudicate `outcomes.rs`/`card.rs`, tui `permission_card.rs`); `runs_project_code` (the gate's step 1.5, shape, session-grant and recording arms, `offer_for`, `corpus_replay.rs`); `Baseline::of_command`/`of_paths` own-config tier; `AdjudicatedGate::admit` step 1.4; the shape arm, `seed_shapes`, `Store::approved_shapes`, `backfill_shape`, harnessd `open.rs` warm start and its note. Tests that relied on the broad shapes moved to `sort -u /etc/hosts` at writes-allowed with `allow_session` (`a_shape_the_operator_approved_is_not_asked_twice`, `a_shape_approved_in_an_earlier_session_is_not_asked_again`, `a_shape_holds_across_a_different_number_of_operands`, harnessd `a_shape_approved_before_a_restart_survives_it`) and assert `gate:shape`; `a_durable_shape_does_not_settle_a_test_runner_without_a_boundary` contrasts with `mkdir` instead of `cargo fmt`, which is ExecuteCode.
-
-**Residue.**
-- I18 found in passing, closed: `sort -o` is a write in layer A's table now. `permission::READS_UNTIL_A_FLAG` is the one list: `write_or_exec_flag` says which spelling writes a file and which runs a command, layer A's `intents_of` takes that intent, and `the_seed_admits_no_write_or_exec_flag` walks the same list, so a program in one reader and not the other fails. `date -s` is in the fixtures and not the list: moving the clock is neither a write nor a run.
-- I18, the revoke: `Store::approved_shapes` is bounded by the project point's own `set_at`, so a shape approved before the point moved is not seeded again after a restart. The revoke is the point's last move (`/mode`), which is what a narrowing already does; there is no `/permissions forget shapes`, because a second path for one job is what I36 refuses until somebody rules on it.
-- I18: the bound is an instant, not a direction, so a widening forgets too — the safe direction, and one rule rather than two.
-- I18: the ExecuteCode exclusion is coarse: `cargo fmt` shapes are no longer remembered.
-- I23, egress: closed for the next command. `boundary::egress_for` is the one answer to what a seat's network is, `Harness::reseat_network` asks it before a move lands, and `ExecBackend::reseat_egress` probes the view again and replaces the boundary — the argv is built at probe time, so the record and the invocation move together. A command already running keeps the namespace it started in: that half is R337's.
-- I23: the re-probe only happens where the backend has a view of its own; a VM, a remote checkout and an unconfined host answer `None`, which is where there is no boundary to re-decide.
-- I29: the session-grant recording branch still ignores `mode.grants` (R339). Shapes now respect it.
-- An installed `~/.config/letibot/permission.json` keeps its `prog*` rows; the flag table applies to them, the prefix bleed does not go away until the operator edits the file.
-
-**Proving tests.** the extended `the_seed_admits_no_write_or_exec_flag` (`permission.rs:994`), `cargo_doc_ctest_npx_run_project_code`, `cd_then_relative_write_to_own_config_asks`, `an_inline_program_approval_admits_a_different_body`, `set_mode_to_always_ask_forgets_approved_shapes`, `permission_allow_outlives_a_move_to_read_only` (inverted), and a `git cherry` intent test. Each fails on the snapshot. The residue above: `a_read_only_name_writes_through_its_flag` (layer A), `a_session_grant_over_a_read_does_not_cover_its_write_flag` (the ladder), `a_shape_approved_before_the_point_moved_is_not_warm_started` (tokencore, the warm start), `a_move_that_seats_the_network_probes_the_view_again` and `a_narrowing_takes_the_network_away_from_the_argv` (`tools/tests/egress_after_a_move.rs`, a fake helper so the argv is a fact of the test).
-
-**Done when:** every proving test above is green on main through one full gate, and each finding named under Findings is closed or moved to a named row.
-
-**Folded rows.** R305 ("always allow" over-generalised, 61eecc538) is folded here. Its left was approved shapes (I18) and seed rows that run project code: `make test*`, `npm test*`, `pytest*` are in the project-code table now, and the real gaps are I20 and I21.
-
-**Findings.** I18, I20, I21, I22, I23, verbatim in `docs/review/2026-11-16/INTEGRATION.md`.
-
 ## R325 - B5 fence and secrets: the file tools' fence renders the seat from a different source than the shell view
 
 **Status:** built, on main at `6162feec4`; left: the residue below. Filed from the review at `9e9312b06`. Batch B5 of `docs/review/2026-11-16-letibot.md` section 7. Findings: I19, I37, I38. Record: `docs/review/2026-11-16/INTEGRATION.md`. left: the full gate and the landing; the residue below.
@@ -468,74 +411,6 @@ Decisions 5-23 are open. Each batch builds on the recommendation in INTEGRATION 
 **Done when:** every proving test above is green on main through one full gate, and each finding named under Findings is closed or moved to a named row.
 
 **Findings.** I24, I25, I26, I27, verbatim in `docs/review/2026-11-16/INTEGRATION.md`.
-
-## R327 - B7 durability: acks come before the journal and the store hold the work
-
-**Status:** built, on main at `d53f5ad19`; left: the residue below. Filed from the review at `9e9312b06`. Batch B7 of `docs/review/2026-11-16-letibot.md` section 7. Findings: I42, I43, I44, I45, I47. Record: `docs/review/2026-11-16/INTEGRATION.md`. Left: the full gate and the landing; the residue below.
-
-**2026-11-20:** both halves of the residue are in the tree and green: `an_idle_pass_stores_the_rows_a_stopped_turn_left` and `a_close_waits_one_deadline_for_every_hub`.
-
-**What was built.**
-- I47: `JournaledPrompt` carries `from` and `delivery`; `queued_prompt` gains `from_who` and `delivery` (v53, defaulted, so an older row reads as the operator's steer).
-- I42: the hub keeps a taken prompt in `CommandQueue::taken`, journaled ahead of the queue, until `Harness::persist_rows` finishes a full write and calls `Hub::prompts_stored`. Restore drops duplicate request ids. A prompt taken before the journal attached is saved at attach.
-- I45: `SteeringMessage.prompts` names the request ids a message carries (merged on coalesce). `persist_rows` releases every taken prompt except those in `handed_back`. Not INTEGRATION's requeue to the hub's front: the worker would pop a requeued steer as a new turn, which a limit-parked session must not run.
-- I43: `Hub::submit` waits up to 1 s on `journal_settled` for a prompt; past that the `Accepted` note and a `prompt_not_saved` warning say it is not saved. `Hub::close` waits up to 2 s for the last save.
-- I44: `BusyWait::Leave` in `persist_rows` returns a Store error, takes the interrupt it spent and marks the turn stopped, so `opened` (`Deliveries::stored`, the room `ack_through`) never runs on unwritten rows. The rows stay in the ledger for the next persist.
-
-**Where the tests are.** `a_taken_prompt_survives_a_kill_before_persist` and `a_queued_prompt_keeps_its_lane_and_sender_across_restart` (harnessd/src/restart.rs `journal_tests`), `a_prompt_accepted_during_a_failing_save_is_not_lost_at_close` (sessionlog/src/hub.rs), `esc_during_busy_store_wait_does_not_mark_batch_stored` and `a_steer_taken_by_a_refused_round_survives_a_restart` (harnessd/src/harness/tests/store_writes.rs), plus `a_v51_store_gains_the_prompt_sender_and_lane_columns` (tokencore store tests).
-
-**Residue.**
-- At-least-once, not exactly-once: a kill after a row is stored and before the journal's release lands replays that prompt. Transcript rows carry no request id, so restore cannot dedupe against them.
-- The release is per persist, not per row: a persist between the worker's take and the prompt's append (an auto-reseat fork) releases it early. A steer still inside the engine's `Pending` at a persist is assumed absent; persist runs between rounds.
-- I44: the owed rows are driven by an idle pass - `Sessions::persist_owed` on the daemon's idle arm and the session's own thread (`Harness::persist_owed`), fixed in `an idle pass stores what a stopped turn left`. `an_idle_pass_stores_the_rows_a_stopped_turn_left` holds it: a stopped turn's rows are on disk after the pass, and a second pass writes nothing. The batch the stopped turn carried is still handed back and said a second time by the next turn.
-- I44's test checks `watch.held_count()`, not the room `ack_through`; both run only inside `opened`.
-- I43: `Registry::close` waits ONE deadline for every hub (`Hub::close_within`, `hub::CLOSE_SAVE_WAIT`), fixed in `a daemon's close spends one grace, not one per session`: three hubs whose journal is not answering spend 2 s, not 6. The submit wait still blocks that head's connection thread for up to 1 s.
-
-**Follow-ups, built on `b7-followup`, 2026-11-16** (leads 39 and 42 of `docs/review/2026-11-16/LEADS-2026-11-16.md`). One commit each. Each test fails on main bf72aa1d9 and passes on the branch.
-- Lead 39 (`say a backlog of old job endings as one row at restart`): `restore_after_restart` splits the gone daemon's undelivered job endings at the start of the session's last finished turn (`Harness::last_finished_turn_began_ms`: the newest `User` row with an `Assistant` row after it, its `created_at`). Older endings are one row (`restart::backlog_jobs_line`: handle, exit, age, the file to read or "output gone with the old daemon") and do not count as restored. Newer ones keep `settled_job_line`. All go to `restart_owed`, so all are marked delivered when the notice's row is stored. Test: `a_backlog_of_old_job_endings_is_said_as_one_compact_row` (harnessd/tests/restart_restore.rs).
-- Lead 42 (`journal a queued skill load and show it as queued`): schema v54 adds `queued_prompt.skill`. `JournaledPrompt.skill` carries a queued or taken `LoadSkill` (text = the words after the name), and `Hub::journal_prompts` restores it as a `LoadSkill`. The skill-shadow collapse is kept and applies to a restored load. The head pushes the row's words (`/skills NAME`, or the words after it) onto `pending_prompts`, drawn as `queued: NAME` (`App::skill_echoes`); alt-up does not take it back, and a `slash_refused` warning naming the skill retires it. Tests: `a_queued_skill_load_survives_a_killed_daemon` (harnessd/src/restart.rs `journal_tests`), `a_skill_loaded_mid_turn_shows_as_queued_until_its_row_lands` (tui/src/app/tests/skills.rs), `a_v53_store_gains_the_queued_skill_column` (tokencore store tests).
-- Residue. Lead 39: the cut is the last finished turn's start, read from the current transcript, so after a fork with no finished turn every ending is news again. The job's end is `job_context.started_ms + elapsed_ms`. The backlog row rides the restart notice, which is said at the next wake like any ending. Lead 42: with words after the name the echo shows those words, not `/skills NAME`, because they are what the row carries. The refusal match is by `` `NAME` `` in the warning's detail. A taken load whose run fails before any persist stays journaled until the next one, so a restart in between loads it again. Another head's skill load is not drawn (the echo is per head, as for prompts).
-
-**Proving tests.** `a_taken_prompt_survives_a_kill_before_persist`, `a_prompt_accepted_during_a_failing_save_is_not_lost_at_close`, `esc_during_busy_store_wait_does_not_mark_batch_stored`, `a_steer_taken_by_a_refused_round_survives_a_restart`, `a_queued_prompt_keeps_its_lane_and_sender_across_restart`. Each fails on the snapshot.
-
-**Done when:** every proving test above is green on main through one full gate, and each finding named under Findings is closed or moved to a named row.
-
-**Findings.** I42, I43, I44, I45, I47, verbatim in `docs/review/2026-11-16/INTEGRATION.md`.
-
-## R328 - B8 limit state: a restart after a refused probe drops the owed turn
-
-**Status:** built, on main at `c1bf16b6e`; left: the residue below.
-
-**2026-11-20 (`34f27c5e`):** a child's open now restores its park and its provider choice (`a_childs_open_puts_back_the_park_and_the_model_its_row_holds`), and a fork's limit state is carried by `fork_session` and pinned in `a fork continues the park it was forked in`'s test. Left: no driver ever lifts a child's park, since children are not in `Sessions::resume_due_limits`.
-
-**Built (branch `b8-limit`, on `ccc95d272`), waiting for the full gate.** One commit, `0674d3907`. The proving test was run on the base and failed (the re-try's `[limit]` row read as not mid-turn), then passed with the fix. With the fix in and the restore call or the notice reuse disabled, it fails at the park coming back and the notice count.
-- I46 (`tokencore`, `harnessd`): schema 56 (additive, reader floor unchanged) adds `session.limit_state`, one JSON `LimitState` (park `{until_ms, reset_ms, model, said}`, probing `{refused, asked}`, return, limited). `Harness::save_limit_state` writes it on every change, deduped against the last write. `Harness::restore_limit_state` runs at both `Sessions` open paths after `restore_provider_choice`, puts the park back with its status row and seat, and says `limit_park_restored`. `restart::mid_turn` reads past a park's resume notice; the Esc ending (`restart::PARK_INTERRUPTED`) still ends the turn. `owed_after_a_restart` does not count the turn as owed while a restored park holds it, so the restart wakes no turn into a refusal. A re-try refused again sends its standing notice instead of appending another (A1-F8). Tests: `a_restart_after_a_refused_probe_still_owes_the_turn` (`harnessd/tests/limits.rs`: park, refused re-try, new daemon, same park and step, the third step and the answer), the notice count in `a_park_re_tries_on_its_steps_and_the_first_answer_lifts_it`, `a_parks_resume_notice_is_read_past_and_its_interrupt_is_not` (`restart.rs`), `a_v55_store_gains_the_limit_state_column` (`tokencore`).
-
-**Residue.**
-- Hook episodes stay in the daemon's own state file (`limit_hook.rs` `STATE_FILE`), keyed by model, not in `LimitState`. They were already durable; folding them in moves a per-daemon fact onto each session row.
-- A subagent's harness does not restore its limit state: children are reopened by `children.rs`, which restores no provider choice either, and their parks are not driven by `Sessions::resume_due_limits`. A parked child across a restart is still lost.
-- A session forked by `Store::fork_session` carries the limit state, fixed in `a fork continues the park it was forked in`: the fork's row gets the source's, so the conversation does not continue on the model the source is waiting for. `a_forked_session_holds_the_rows_up_to_the_point_and_the_source_is_untouched` asserts it.
-- The v51 `nags_paused_by` comment lost its commas: sqlite's `DROP COLUMN` of a last column cuts at the last comma before it, and a comma inside that comment left an unparsable table.
-
-**Scope.** `harnessd/src/harness/limit.rs`, `restart.rs` `mid_turn`, `open.rs` restore. One persisted `LimitState` (C17).
-Carried from R339/I36: a `new_session` fork does not take the original session's queued prompts or `handed_back` with it, and the hook is not yet idempotent per episode - `sessionlog::Hub` has no seam to drain a queue, so this needs a new door there, not a fix in the hook.
-
-**Proving tests.** `a_restart_after_a_refused_probe_still_owes_the_turn`. Each fails on the snapshot.
-
-**Size.** M. **After:** B6 (R326).
-
-**Done when:** every proving test above is green on main through one full gate, and each finding below is closed or moved to a named row.
-
-**Findings, verbatim from the record.**
-
-### I46. A restart after a refused limit probe drops the owed turn
-- Status: VERIFIED. Severity: high.
-- Where: `harnessd/src/restart.rs:491-509,596-603`; `harnessd/src/harness/open.rs:3606,3737-3740`; `harnessd/src/harness/limit.rs:227-257,276,355-393,466-506`; `harnessd/src/harness/turns.rs:1711-1713,3594`; `harnessd/src/harness/models.rs:1135-1175`; `leticode-config/src/lib.rs:537`.
-- Claim: `limit_park` is None at open, and nothing rebuilds it. Each due probe stores a `User{Agent}` `[limit]` notice, which a re-park never removes. `mid_turn` returns false on that row, a rule the Esc path relies on. Limit state is split: park, probing, `limit_return` and `limited` are memory-only, while the forward fallback switch and the hook episode file are durable (A1-F5, A1-F7). Each refused probe appends another permanent notice row (A1-F8).
-- Scenario: GLM's weekly limit parks the session. The 2-minute probe is refused and the daemon restarts. No park and no wake: a boardless session's turn and its prompt are never answered. Under `on_limit=Switch` a restarted session also never returns from the fallback and can fall back onto a model that is still limited.
-- Change: one `LimitState` (park `{model, until_ms, reset_ms}`, probing, return, limited, hook episodes) persisted on the session row and restored at open. Make `mid_turn` read past `[limit]` harness rows. Replace the previous notice instead of appending.
-- Sources: A1-F1, A1-F5, A1-F7, A1-F8. A1 all positions, DeepSeek (supplementary). A1-F5 as a separate defect was disputed by A1 r2 fable. It is treated here as the vehicle, not a separate bug.
-- Test: `a_restart_after_a_refused_probe_still_owes_the_turn` in `tests/limits.rs`. Fails today, because the last row is `User{Agent}`.
 
 ## R330 - B10 merge queue: gate steps inherit the daemon's env, a skip passes, a seat approves its own branch, no fetch
 
@@ -622,63 +497,6 @@ Carried from R339/I36: a `new_session` fork does not take the original session's
 - Change: `BEGIN IMMEDIATE` on `from` before staging, held to commit. Re-check the claims and per-transcript `MAX(seq)` inside, and refuse if either moved. Make `open_transition` refuse a key whose carve is in progress. Apply `pragmas(&from)`. Keep the carve mode and lock it now. Revisit cutting it after this lands (A5-F12, decision 18).
 - Sources: A5-F1, A5-F11, A5-F12. A5 r1 opus, A5 r2 fable, A5 r2 GLM, A5 r2 Kimi, DeepSeek (supplementary, the `open_transition` gap), A5 r1 sonnet (cut).
 - Test: `rows_appended_after_the_claim_check_are_not_deleted_uncopied` in `harnessd/tests/store_split_carve.rs`, with a hook between `write_project` and `carve_into`. Fails today.
-
-## R333 - B13 rooms: gap replay drops rows below a live push and acks over them
-
-**Status:** built, on main at `23b492860`; left: the residue below.
-
-**Built, 2026-11-16 (branch `b13-rooms`).** `bridge/src/rooms.rs`: `delivered` is a set of the seqs handed over above `acked` plus their top, so a replayed row older than the open push is handed over and not dropped as a repeat. A join digest carries the coordinator's next unused seq, so it is delivered outside that bookkeeping - on the snapshot it also marked that seq, and the first live row after a reconnect was dropped. `replay_the_gap` pages with the new `Request::Inbox { after }` until a short page, and stops when a coordinator that ignores `after` answers the same page again. `ack_delivered` acks nothing until the live generation's gap is fully replayed and every row since was taken (`gap_closed`); a row the stream did not take reopens the gap. The ack ceiling is still the first unseen pending row.
-
-**Tests.** `bridge/tests/room_gap.rs` `gap_rows_older_than_the_open_cap_are_not_acked_away`: a real `Server`, a bridge that leaves, 300 rows naming it, a new bridge. On the base 236 of 300 never reach the stream (rows 1-236: the open push gave the newest 64 and the replay dropped the rest as repeats). With the set but one page only, rows 201-236 are missing. With the fix all 300 arrive, the inbox still holds the 200 oldest after two supervisor passes, and they are acked once seen. `letibot-room` and `letibot-bridge` tests green (536), fmt and clippy `-D warnings` clean.
-
-**Residue.**
-- The race path has its tests, 2026-11-17: `a_redial_owes_its_gap_before_anything_is_acked` (`bridge/src/rooms.rs`) pins the predicate - a connection whose gap was not replayed owes it, and a row the stream refused reopens it - and fails with `gap_closed` forced true. `a_row_the_model_has_not_taken_stays_in_the_inbox_until_it_is_seen` (`bridge/tests/room_ack.rs`) is ack and pending against a real `Server`: an untaken row stays in the seat's cursor across two supervisor passes (`left: []`, the ack ceiling removed), and once taken and seen the cursor moves past it.
-- An older coordinator ignores `after`: the replay then reads one page, as before.
-- Lead 13 (I101, a queue seat cannot be messaged from another project) is placed in R349 by INTEGRATION and waits on decision 21. Not built here.
-
-**Scope.** `bridge/src/rooms.rs` replay and ack. A seen-set above `acked`, ack only the highest contiguous seq, page until a short page.
-
-**Proving tests.** `gap_rows_older_than_the_open_cap_are_not_acked_away` against a real Server. Each fails on the snapshot.
-
-**Size.** S. **After:** -.
-
-**Done when:** every proving test above is green on main through one full gate, and each finding below is closed or moved to a named row.
-
-**Findings, verbatim from the record.**
-
-### I98. Room gap replay drops rows below a live push and then acks over them
-- Status: VERIFIED for the more-than-64 path. The race path is weak. Severity: high.
-- Where: `bridge/src/rooms.rs:993-1027,1146,1174-1208`; `room/src/server.rs:1529-1580,2858-2866`.
-- Claim: `delivered` is a high-water mark. `open` pushes only the newest 64 addressed rows plus a note, which raises `delivered` to head. `replay_the_gap` then rejects every older row, and `ack_delivered` moves the cursor past them, so `room inbox` no longer has the rows the note pointed to. One 200-row page is read, and then the generation is marked replayed (A8-F2).
-- Scenario: the coordinator is down while 70 dms accumulate for a seat. After reconnect the 6 oldest are never shown or raised, and they leave the inbox.
-- Change: dedup replay with a seen-set above `acked`, or buffer live pushes until the gap is replayed. Ack only the highest contiguous seen seq. Page until a short page.
-- Sources: A8-F1, A8-F2. A8 r1 fable, A8 r2 opus, A8 r2 DeepSeek (MAX_PENDING path), A8 r2 sonnet.
-- Test: `gap_rows_older_than_the_open_cap_are_not_acked_away` against a real `Server`. Fails today.
-
-## R334 - B14 plugins and MCP: unpinned layers decide, MCP servers inherit the env, `.mcp.json` trusted by prefix
-
-**Status:** built, on main at `23415904e`; left: the residue below. Filed 2026-11-16 from the review at `9e9312b06` (line numbers at the snapshot; none of the 5 commits on main since closes these). Batch B14 of `docs/review/2026-11-16-letibot.md` section 7. Findings: I93, I94, I95. Record: `docs/review/2026-11-16/INTEGRATION.md`.
-
-**Built.** One commit per finding, no store schema change.
-- I93: `Layer::may_answer` in `plugins/src/stack.rs` refuses an unpinned layer for the `DECIDES` prefixes (`limit_`, `steer_`, `compact_`), in `Stack::run` and in `PluginHost::answering`/`ask`. An unpinned answer falls through to the built-in ladder. A limit `switch` outside `input.candidates` falls back (`limit_hook.rs`). Tests: `plugins::tests::an_unpinned_layers_limit_decide_answer_is_ignored` (failed on base: "an unpinned layer answers `limit_decide`"), `limits::a_limit_hook_switch_outside_the_candidates_falls_back` (failed on base: the switch ran), `plugins::tests::a_limit_call_cycle_ends_at_the_chain_bound` (coverage, passes on base too). `with_limit_hook` in `limits.rs` and `steering_host` in `steer_door.rs` now pin their layer.
-- I94: `crates/mcp/src/wire.rs` clears the env and keeps `KEPT_ENV` (PATH, HOME, USER, LOGNAME, SHELL, TERM, LANG, LC_ALL, LC_CTYPE, TMPDIR) plus the spec's env. The server leads its own process group and drop `killpg`s it. Test `stdio_env::stdio_spawn_does_not_leak_env_or_orphan` failed on base on both halves (the key leaked; with env fixed only, the grandchild outlived drop).
-- I95: `[mcp_projects.pinned]` maps an exact `.mcp.json` path to a sha256. `mcp_json` returns `McpJson { path, sha256, servers }` hashed from the bytes it parses, `mcp_pin` answers Held, Moved or Unpinned. A moved pin starts nothing and the warning gives both hashes and the re-pin line. `trusted` starts nothing alone. Tests: `mcp::tests::an_edited_mcp_json_under_a_trusted_dir_is_not_started` (failed on base: the edited server started), `an_mcp_json_pin_holds_for_its_exact_path_and_bytes_only`. Reference and `docs/config/leticode.toml.md` regenerated.
-- I65 MCP part: `bounded_line` caps stdio lines and SSE lines and events at 8 MiB, a JSON body too, and the stdio read-ahead is a 16-line `sync_channel`. Past the cap the server is Gone and restarted on backoff. Test `fake_server::an_mcp_server_endless_line_is_dropped` failed on base (waited the 10 s timeout).
-
-**Residue.**
-- Decision 9 (b), built 2026-11-17: `Stack::unpinned_deciders(hook)` names the layers that would have decided a hook and may not, and `PluginHost` says each once, on the session's log (`plugin_untrusted`) with `Layer::untrusted_sentence` - the pin line. It is said at both places a deciding hook comes back unanswered: `ask`'s "nothing here answers" and `limit`'s ladder. Test `an_unpinned_layers_limit_decide_answer_is_ignored` gained the assertion; with `say_unpinned` removed the sentence list is empty.
-- Decision 8 (b), built 2026-11-26 (`3787ec79b`): `letibot_tools::exec::spawn` is the seam. `Spawn` answers `launch(&Want) -> Launch` - the argv, the pairs it is handed, the directory, and the pairs a boundary sealed - and `key()` names the boundary, so two sessions with different views never share a server (the pool is keyed by spec and key). `Literal` is a session that asked for no boundary; `Bound` holds a session's `HostProcesses` weakly and reads the confinement at each launch, so a grant answered since the open is in the argv. `crates/mcp` takes it in `wire::open`, keeps I94's cleared env, its own process group and the `killpg` on drop, and hands a sealed pair over on the descriptor bwrap's argv names. `harnessd` hands `HostProcesses::spawner()` at open (`Live::open_with`), so the sandbox mode decides: allow-all is `Unconfined`, whose empty argv is the literal one, and `NoConfinement` refuses the start rather than running beside the boundary. Tests `a_sandboxed_stdio_server_cannot_write_outside_its_view` (a measured `Bwrap` view: a write inside the project lands, one outside is `is_error` and the file is not there; it skips with the refusal in its stderr where bwrap cannot nest, as in this box's seat) and `a_session_with_no_boundary_starts_literally_and_one_that_wanted_one_refuses` (red without the change: `confined()` swallowing the refusal left the failure list empty).
-- A10's GLM position also named `command_` as a deciding prefix; INTEGRATION's change does not, so it is not in `DECIDES`.
-- No `/mcp pin` verb, built 2026-11-26 (`33cad47c4`): `/mcp pin [PATH]` writes `[mcp_projects.pinned] "<path>" = "<sha256>"` through `ConfigDesk::propose`/`write`, so the file's own reader judges it and no TOML is hand-built; `pinned`'s keys are paths, so a dotted key path may quote a segment (`config-ref::edit::quote_segment`). It says the path and the hash and starts the servers at once, and refuses a file that changed since the warning was read. A layer stays `/plugin trust NAME`, which the refusal names. Tests `a_pin_writes_the_line_the_warning_printed_and_starts_the_servers`, `a_pin_refuses_a_file_that_changed_since_the_warning` (red with the sha check skipped), `a_pin_of_a_named_file_reads_it_first`, `a_quoted_key_that_holds_a_dot_is_one_key`.
-- A `new_session` limit answer is restricted to the candidates, built 2026-11-26 (`e1927c33b`): `off_the_list` is the one rule `switch` and `new_session` both pass, checked before the fork. `limits::a_limit_hooks_new_session_outside_the_candidates_falls_back` is written but gated on the box's vocabulary (`vocab_gguf`), so it is vacuous where the GGUF is absent - as its `switch` sibling is; `harness::limit_hook::tests::a_target_off_the_candidates_is_refused_by_name` pins the rule and runs everywhere (red when the helper is neutered).
-- Left of decision 8 (b): a remote (ssh) or VM placement hands no spawner, so a server named there starts literally as it always did - the boundary it would need is on the other machine.
-- Left of the `Exec` class (R282, `cdbfdc6fd`): `mcp_call` declares `Network` and answers the named server's class per call through `access_for`, whose "may only narrow" filter now also takes `Exec` over `Network`; the gate call carries that judged class (it carried the schema's before, which is why the test that reads the gate's request failed until it was fixed).
-
-**Proving tests.** `an_unpinned_layers_limit_decide_answer_is_ignored`, `stdio_spawn_does_not_leak_env_or_orphan`, `an_edited_mcp_json_under_a_trusted_dir_is_not_started`, `an_mcp_server_endless_line_is_dropped`. Each fails on the snapshot. The residue's own: `a_sandboxed_stdio_server_cannot_write_outside_its_view`, `a_session_with_no_boundary_starts_literally_and_one_that_wanted_one_refuses`, `a_pin_refuses_a_file_that_changed_since_the_warning`, `a_target_off_the_candidates_is_refused_by_name`.
-
-**Done when:** every proving test above is green on main through one full gate, and each finding named under Findings is closed or moved to a named row.
-
-**Findings.** I93, I94, I95, verbatim in `docs/review/2026-11-16/INTEGRATION.md`.
 
 ## R335 - B15 header facts: header ctx survives a clear, a reseat and a re-ingest
 
@@ -1179,48 +997,6 @@ Carried from R339/I36: a `new_session` fork does not take the original session's
 - Sources: P6-F3, P6-F8, P6-F11, L12, L34. P6 all positions, DeepSeek (supplementary).
 - Test: the lint itself, plus `ps` tests over a fixture table.
 
-## wait-sweep - anything a session waits on wakes it when it stops, not only when it succeeds
-
-**Status:** built, on main at `0c2eaa285`; left: the residue below.
-
-**2026-11-20:** nothing this row names is left. `procs::alive_edge` is one rule for a session's own reading and a bridge seat's, and a `start = 0` edge is looked up by pid alone (`a_pid_edge_with_no_start_time_is_not_read_as_ended`). The queue-row wait this row filed as `wait-on-landing` landed as `30141198`.
-
-**Scope.** Lead 51 and the rule behind leads 49 and 51 and R319: every wait kind, checked for what wakes the session on success, failure, timeout, cancel and give-up. Lead 49 itself is `ce6952213` on `w4-base`.
-
-**Enumeration.**
-
-| Wait kind | Success wake | Failure, timeout, cancel, give-up wake | Test |
-|---|---|---|---|
-| Job (`bash background`) | settlement delivered at the job's end (R319, `deliver_job`) | killed, failed and non-zero exits are the same settlement with their state; `resolve_ended_job_waits` frees rows whose settlement never came; lost at restart is owed until its notice is stored (I49 `352d753b`). A session never reopened keeps `delivered = 0`: R341's residue | R319 and I49 proving tests |
-| Child (`task`) | the child's end, through the job watcher | `failed`, `killed` (vm_reap stall), `abandoned` settle the run and read as `Failed`; a young child's deadline arms the nag | existing `subagent_record` and `vm_reap` tests |
-| Monitor | a firing wakes the session (`Monitors::wake`) | `Fired::Expired`, retire and error are endings of their own and settle the same way; a `Monitor` need is met once the name stops watching | existing `exec::monitor` tests |
-| Pid (`TodoNeed::Pid`) | none: nothing reports an exit | BUILT `6942d7ab7`: `Harness::running_jobs` never read `/proc`, so a session's pid wait was met at once; once every row waited, `TodoNagClock::rearm` armed nothing, so a pid exit woke nobody. Now read from `procs::alive` and re-read every `PID_POLL` | `a_wait_on_a_running_process_arms_the_clock_for_its_next_read`, `a_sessions_wait_on_a_live_process_reads_the_process_table` |
-| Landing row (merge queue) | `Landed`: no wake. Filed as `wait-on-landing` | `landed_local`, `conflict`, `failed`, `timed_out`, `blocked` ring the enqueuing tree's root once per entry and say row, evidence and next step (lead 49, `ce6952213`) | `a_landing_that_stops_rings_the_session_that_enqueued_it_once`, `a_stuck_landing_is_told_to_its_root_session_once_with_the_next_step` |
-| Review row | `Approved` hands the row to the landing queue | `Rejected` goes to the branch's session (`deliver_refusal`); `blocked` and `cannot_decide` ring the root of the tree once; a superseded fix is withdrawn and only its fixer's tree is affected | `a_red_target_and_a_blocked_review_ring_the_project_once_each` |
-| Target (red, timed out, unjudged) | green again is said and rings the repository's roots | BUILT `d166ffbe1`: the project's roots were rung, but a row's own session elsewhere, or muted, heard nothing, and the rows never move. Now every tree with a queued landing, a waiting review or the landing that turned the target red is rung and told once per tip: the target, the failing step's last line, the fix's state, its rows, the next step | `a_red_target_and_its_rejected_fix_wake_every_session_waiting_behind_it_once_each`, `a_row_behind_a_red_target_is_told_to_its_root_session_once_with_the_cause` |
-| Fix of a red target | the fix lands and the target goes green | BUILT `d166ffbe1`: each stop wakes the waiters once more - the red tip's review blocked or undecided, no fixer opened, the fixer's branch rejected, undecided, blocked or withdrawn, its landing stopped, or the fixer ended with no branch in review after `FIXER_GRACE_MS` | the two tests above, `a_fixer_that_ends_without_a_branch_is_a_stop_after_its_grace` |
-| Operator ask or card (`TodoNeed::Operator`) | the answer settles the edge (`Answered`) | none by design: only a person ends it, and the board's `waiting on you` mark is the record | - |
-| Limit park | the park's `until_ms` owes the turn again | a park bounded by `reset::LONGEST` asks again instead of lifting; a model switch moves back at `LimitReturn` | existing `limit` tests |
-| Room ask (`TodoNeed::Ask`) | `Answered` settles the row and rings the bell once per pass | `Declined`, `Down`, `Withdrawn` settle the same way; a peer gone past the grace raises an operator card | `room::asks` tests |
-| Room item (`TodoNeed::Room`) | the holder clears its own wait | - (the holder's own work) | - |
-| External (`TodoNeed::External`) | none: nothing here can see it end | the quiet window lapses after `EXTERNAL_QUIET` (2 h) and the clock is armed for the lapse | `an_external_wait_is_quiet_for_its_window_and_asked_about_after_it` |
-| Package session (`leticode_start`) | the session's end is a channel event | failures, asks, provider trouble and a daemon that goes away are pushed | bridge `push_bye`, `push_stop`, `provider_trouble` |
-| MCP call | the answer | a per-call deadline (60 s default) sends `notifications/cancelled`; calls left by a gone executor are swept as `NotRun` | `mcp` tests, `sweep_abandoned_calls` |
-
-**Tests.** `letibot-harnessd`: `mergequeue`, `harness::queue_e2e`, `restart_notice`, `idle_nag`, `nags`; `letibot-tools`: `todo`. fmt and `clippy -D warnings` clean on both. Four `mergequeue::serve` tests failed once under load 36 and pass alone (`a_dirty_tree_is_kept_and_says_why`, `a_withdrawn_row_gives_back_its_tree_and_branch_and_keeps_its_record`, `a_target_that_cannot_be_named_keeps_the_branch_and_says_why`, `a_tree_whose_own_head_is_not_on_the_target_is_kept_and_says_so`); none of them reaches a red target or a pid wait.
-
-**Residue.**
-- A landing that succeeds wakes nobody, and a session cannot attach a wait to a queue row: filed as `wait-on-landing`, since it needs a new `TodoNeed` kind.
-- A red target is told once per tip and fix stop. A daemon that never held the waiting session cannot resume it if the store has no resumable brief (`ring_project`'s own refusal, logged).
-
-**Built, 2026-11-17 (residue).** A pid edge written with `start = 0` read as ended in a seat: `bridge::seat`'s pid reading asked `procs::alive`, which needs the exact start time, while a session's own reading matched on the pid alone. The rule is one function now, `procs::alive_edge`, called by `bridge::seat`'s `pid_readings` and by `Harness::running_jobs` and the wait sweep in `harness/nags.rs`. Test: `a_pid_edge_with_no_start_time_is_not_read_as_ended` (`bridge/src/seat.rs`), which fails on the old predicate (`left: [((293, 0), false)]`), plus the start-0 arm of `a_sessions_wait_on_a_live_process_reads_the_process_table`.
-
-## wait-on-landing - a landing that succeeds wakes nobody
-
-**Status:** open, filed 2026-11-16 from `wait-sweep`. Lead 49 asks that "a session that says once it lands I'll ... gets a wait on the row". Today `RepoQueue::landed` writes `landed_sha` and rings nobody, and no `TodoNeed` kind names a queue row, so a session that waits for its landing is woken only when it stops (lead 49, `ce6952213`). Change: a `TodoNeed::Landing { review }` edge, met when the row reaches `landed` and woken by the same ring as a stop. Needs a wire number above 79 and a schema check. Not a fix-phase change.
-
-**Done, `30141198` (todos: a queue row is a wait, and landing closes it).** The edge is `TodoNeed::Queue { id }`, not a new wire number: the id is the one `queue enqueue` answered, so the todo tool reads the queue's own store for it. A row that lands completes the todo and says so once (including a landing found on origin after a failed push); a row that ends without landing - failed, timed out, conflict, withdrawn - frees the wait and leaves the todo open with the reason. Tests: `a wait on a queue row` cases in `crates/tools/src/builtins/todo/tests/needs.rs` and the queue's ring.
-
 ## R349 - extensions and policy remainder: queue briefing, flowy cleartext, provider error classes, rano heredoc edits
 
 **Status:** part built 2026-11-17 (I102, I103's money words); the rest is open below. Filed 2026-11-16 from the review at `9e9312b06` (line numbers at the snapshot; none of the 5 commits on main since closes these). Theme row of `docs/review/2026-11-16-letibot.md` section 7. Findings: I101, I102, I103, I105, and I97's plugin deadline. Lead 47 (a provider whose account cannot serve is refused at start) is closed on `r349-leftovers` and recorded in `LEADS-2026-11-16.md`. Record: `docs/review/2026-11-16/INTEGRATION.md`.
@@ -1322,28 +1098,6 @@ Carried from R339/I36: a `new_session` fork does not take the original session's
 - Change: as each panel proposed. Give dismissible lines their own fit field (rano commit plus pin bump). Build `ALL` from an exhaustive match. Add `rano` to `[workspace.dependencies]`. On reattach, drop retry rows the snapshot cannot vouch for. Items (g) and (h) are follow-ups.
 - Sources: A9 as listed.
 - Test: `a_short_pane_keeps_the_card_options_over_a_limit_notice`, and `every_surface_fits_at_every_rung`.
-
-## R351 - process rules from the review
-
-**Status:** built, on main at `8a30bbb9b`; left: the residue below.
-
-**Scope.** Recorded in `AGENTS.md` ("Rules from the 2026-11-16 review"): callers listed for a tightened rule (I104, decision 23), the I36 one-mechanism rule, the env guard, apply-or-refuse. Left: the wire-enum bump test that refuses a new variant without a `since` row (lands with I66 in R320), the env-guard lint (built in R347, `letibot-testenv`), the reviewer checklist's "what else does this job" question.
-
-**Proving tests.** none for I104 itself. Each fails on the snapshot.
-
-**Size.** S. **After:** -.
-
-**Done when:** every proving test above is green on main through one full gate, and each finding below is closed or moved to a named row.
-
-**Findings, verbatim from the record.**
-
-### I104. A rule tightened in one place breaks a caller elsewhere
-- Status: VERIFIED as a pattern by its instances: `6ea755cf0` and `digest` (L7, fixed in `ab4951287`), R304 and the R300 probe test. Severity: process.
-- Where: commit practice.
-- Claim: lead L15. No test crosses the seam between the rule and its callers.
-- Change: a commit that tightens a rule lists its callers, and each caller gets a test (decision 23).
-- Sources: L15, L7.
-- Test: none. This is a process rule.
 
 ## R233 - Rate-limit decisions as config values or a fuel-capped wasm call
 
@@ -2012,23 +1766,6 @@ Fix: the multicall ships under its own name; `install.sh`, `make-dist.sh`, the r
 **Left.** A box's own `target/release` holds no `letibot-multi` until its next release build (`install-gate-build.sh`), and until then the launcher's verbs (`stats`, `rooms`, `where`, `migrate`) say so. A stale `target/release/letibot` ELF is not deleted: socket-activated units installed from it (`letibot rooms install`, `letibot browser install`) still name it, and need reinstalling. A published release carries no `letibot-multi` until the next tag. Plan 1.27's verb group is J16.
 
 **Done when:** `cargo build --release --bins` leaves no ELF named `letibot`, `sh scripts/check-dist-names.sh` exits 0 and is a gate step, and an install from an archive or a checkout puts the script at `letibot` and the multicall at its own name with `letibot-askpass` beside it.
-## R256 - Long lines end to end: `read` cannot reach past 32 KiB of a line, and the tool window cuts every line at the screen edge
-
-**Status:** built, 2026-11-15. left: the unfolded (`/t`) row still cuts each line at the edge (the plan asks only for the window). `grep`'s half landed with this: a hit on a long line shows a 400-character window centred on the match, says `characters a-b of L`, names the `read` with `column_offset` that continues it, and marks that piece in the shown-lines ledger so an `edit` inside it is allowed (`FileLedger::mark_line_part`, `grep::long_line_tests::a_hit_on_a_very_long_line_shows_its_window_and_that_window_can_be_edited`).
-
-Audit package H6 (`STATUS-fable-5.2-2026-11-15.md`), plan item 1.14, and R242's remainder.
-
-- Data side (R242's remainder): a line over 32 KiB is clipped even in a window `read` bounds with `limit`, and `edit` refuses any hit in it as never shown. kimi's `read` takes a `column_offset` and names the next one when a line continues (`maps/kimi-code.md:202`).
-- Display side (1.14): rano cuts every payload line to the screen width, in the opened window too (`rano: src/agent/tool_row.rs`), and drops envelope marker lines from the payload and its count without saying so.
-
-**Built.**
-- `read` takes `column_offset` (zero-based characters into line `offset`) and `columns` (at most 32768, the default), as kimi does. The call reads that one line, says `line N, characters a-b of L` and names the `column_offset` that continues it. A window clipped at 32 KiB names that `column_offset` too. `ranges` with a column is refused.
-- The shown-lines ledger (`tools/src/files.rs`) keeps byte ranges of a line shown in part, a clipped prefix or a column piece, with the line's fingerprint. `edit`'s gate checks a match's columns against them (`Seen::check_span`, `hit_span`), pieces move with the session's own edits, and a line shown whole piece by piece joins the table. A refusal for a long line names the `read` with `column_offset` that shows the match.
-- rano `c07e8ea` (`src/agent/tool_row.rs`): the open window pages over wrapped rows, the seams count payload lines, and the header says `N marker lines hidden` when envelope lines were dropped. letibot pins it.
-- Tests: `a_line_over_the_budget_is_read_in_pieces_and_edited_inside_one`, `an_edit_inside_the_shown_prefix_of_a_clipped_line_lands`, `a_column_read_past_the_line_or_with_ranges_is_refused_by_name`, `a_part_shown_covers_a_change_inside_it_and_moves_with_an_edit_above`; rano `a_line_wider_than_the_screen_is_read_whole_in_the_window`, `hidden_marker_lines_are_counted_on_the_header`.
-
-**Done when:** a line over 32 KiB is read in pieces with `column_offset` and `columns`, and an edit whose match lies inside a shown piece lands; a 400-column line is fully readable in the window at 80 columns; the header's count plus the stated hidden marker lines equals the payload's lines.
-
 ## R284 - Tool calls of one message run one at a time
 
 **Status:** built, 2026-11-15. Package J11, plan item 1.2; switch, stop and harness-level tests 2026-11-23. left (sweep 2026-11-16): landed 7f79499b4; left: `runs_pooled` keys on the declared access (`tools/src/runtime.rs:2196`), so a Write tool that narrows to Read runs alone.
@@ -2302,23 +2039,6 @@ Depth was capped at 3 and concurrency was not (`crates/harnessd/src/config.rs`, 
 
 **Tests.** `tui` `asks::a_key_typed_on_the_line_goes_through_the_masked_card_and_nowhere_else` (typed key absent from history, notice and screen; the card's Enter sends the switch; bare `--key` opens the card), `asks::a_flowy_token_is_typed_into_the_masked_card_and_sent_as_the_login_verb` (the token nowhere, the seat carried, the card's own words, Enter sending `flowy login my-seat --token …`, and Esc's cancel), `cardkeys::each_setup_card_names_what_its_cancel_did_not_do` (the three silent cards), `todos::a_seed_runs_once_per_project` (the missing template's sentence and its action), `commands::a_slash_reply_renders_as_its_typed_row`, `commands::models_with_an_argument_still_goes_straight_to_the_daemon`. `harnessd` `slash::tests::a_reply_is_typed_by_its_verb_and_its_echo_masks_the_key`. `sessionlog` `redact_tests` (token), the warning census.
 
-## R263 - The generic output cap is off by default and its head/tail seam is unmarked
-
-**Status:** built, 2026-11-15. J2 of the status audit, plan item 1.3 (`/build/oss-harnesses/PLAN-fable-5.2.md`). left (sweep 2026-11-16): nothing this row names — `--spill-lines` sets the line cap (built 2026-11-23, `bounds-left`) and spills are durable since R268, 2dd9f2617.
-
-The daemon's default was `SpillPolicy::Unset`, so only a tool that capped itself was bounded and a new or plugin tool could put any amount into the context. When the Spiller did run, head and tail were joined by a bare newline and the only marker was a notice at the end.
-
-**Change:** default on at 50 KiB / 2000 lines (opencode's numbers). The middle is replaced by one seam line naming the dropped bytes, the dropped lines and the `read_spill` hash, offset and length (dsh's shape). Per-tool caps stay as tighter limits. `[output] inline_bytes` / `inline_lines` in `leticode.toml` control it, `--spill-inline` overrides the byte cap, `0` turns it off. The TUI draws the seam short and in its own role.
-
-**Done when:** a tool with no cap of its own returning 200 KiB yields at most 50 KiB inline with one seam line naming the spill id, `read_spill` returns the middle, and a per-tool cap under 50 KiB still wins.
-
-**Built.** `tools::spill::OutputCap` (default 51200 bytes / 2000 lines, `job_output` and `recall` exempt because they page themselves) is the daemon's budget unless `--spill-inline` says otherwise; `0` turns it off and the startup disclosure says `spill: OFF`. `Spiller::apply` keeps head and tail on line boundaries and puts one `letibot_transcript::seam::Seam` line between them: `[... N bytes, L lines omitted; read_spill hash=H offset=O length=N returns them ...]`. `read_spill` now pages under the same cap instead of spilling its own answer behind the same hash. `[output] inline_bytes` / `inline_lines` in `leticode.toml` (`leticode_config::output_cap`, project over user) are in `crates/config-ref` and `docs/config/leticode.toml.md`. The TUI draws the seam as `··· 148.8 KB · 3011 lines not shown · read_spill H ···` in the Info role (`tui/src/ui/transcript/tool_result.rs`).
-
-**Tests.** `tools/tests/output_cap.rs`: an uncapped tool returning 200 KiB keeps at most 50 KiB with one seam naming the hash, `read_spill` windows reassemble the middle exactly; 5000 short lines hit the line cap; `bash`'s own 30 KB cap wins. `harnessd` `config::tests`: the default, the whole cap off, and a project `[output]` table with each flag over it. `transcript::seam` round trip, `tui` `seam_tests`.
-
-**Leftover built (2026-11-23, `bounds-left`).** `--spill-lines LINES` is the line cap's own flag, as `--spill-inline BYTES` is the byte cap's. `SpillPolicy` is now `{ bytes, lines }`, each `None` (no flag, the files decide) or `Some(n)` (`0` = that cap off), so a flag that names one cap leaves the other as `[output]` set it; `--spill-inline 0` is still the whole cap off, which is what it always meant and what the `spill: OFF` disclosure's sentence now names both flags for. The flag's body is `cli::apply_spill_flag`, its help row is in the table (`cli/help.rs`), and `Config::output_cap` applies each half. Config-ref and `docs/config/leticode.toml.md` name it beside `--spill-inline`.
-
-**Tests.** `harnessd` `config::tests::the_project_output_table_moves_the_cap_and_the_flag_moves_it_again` (each cap alone and both, over `inline_bytes = 8000` / `inline_lines = 0`), `cli::tests::spill_lines_sets_the_line_cap_and_leaves_the_byte_cap_alone` (the flag, both caps, `0` on either, a value that is not a number refused naming the flag).
 ## R290 - A prompt typed mid-turn can only steer: no lane that waits for the turn to end
 
 **Status:** built, 2026-11-15; the lanes reach every head 2026-11-26 (bridge and ACP done, rano parked). J14 of the status audit, plan item 2.6 (`/build/oss-harnesses/PLAN-fable-5.2.md`). left: rano does not send the field yet - a rano head's prompt still steers, and what it must send is written out in "What rano must send" below; and the ACP adapter answers its oldest prompt on ANY turn end, so a prompt queued behind a turn this adapter did not start (a person typing in the TUI) is answered at that turn's end rather than at its own, though the text still runs in its own turn. The journal residue this row used to carry is gone: `queued_prompt.delivery` keeps the lane across a restart (`harnessd/src/restart.rs`), so a restored queued prompt still waits for its own turn.
@@ -2515,36 +2235,6 @@ A single spill is already bounded: a command's capture is an 8 MiB tail ring (`D
 - `evicted.jsonl` is compacted under the write lock past `TOMBSTONE_CAP` (1 MiB): one line per hash, the newest, and none for a hash stored again. If that is still over half the cap, the oldest lines go, and a read of those hashes answers `NotFound`.
 
 **Tests.** `spill::durable::tests::an_older_daemons_per_session_spill_is_read`, `the_tombstone_file_is_compacted_past_its_cap`, `a_spill_root_is_recorded_once_and_the_default_never`. `lifecycle::tests::a_recorded_spill_root_is_held_too`. `harnessd` `config::tests::a_spill_dir_daemon_reads_the_older_layout_and_records_its_root`. All on temp directories.
-
-## R281 - Daemon logs, job captures and store journals grow without bound
-
-**Status:** built, 2026-11-15, branch `j18-logs` (plan 1.7, package J18). left: R227 and R228, which are rows of their own; the session logs and the shared start log are built (below).
-
-`~/logs/harnessd-<key>.log` and `~/logs/room-*.log` had no rotation; rano's daemon log was over 330k lines. A job with no deadline spilled its whole output to `<owner>/tmp/spill/job-<id>.out` with no bound. `wal_checkpoint(TRUNCATE)` ran only in the split migrator (`crates/tokencore/src/migrate_split.rs`), so a 346 MB journal never shrank.
-
-**Built.**
-- `[gc.logs]` in `leticode.toml`: `max` (default `32M`), `keep` (default `3`), `capture_max` (default `1G`). In `crates/config-ref` and `docs/config/leticode.toml.md`. Unknown keys are refused by name.
-- `tools::lifecycle::logs`: `rotate` / `rotate_if_over` (`x.log` to `x.log.1`, older ones shifted, the oldest dropped), `trim_rotated`, and `rotate_stdio`, which moves the daemon's own stdout file aside and `dup2`s a fresh file of the same name onto fds 1 and 2. The writer rotates because the launcher opens the log with `>>`, so only the daemon can reopen its descriptor. The daemon starts a `log-rotate` thread after it binds its socket (`harnessd/src/cli.rs`) and checks every 60 s. A daemon of an older build does not rotate until it is restarted.
-- Job captures: `Capture`'s spill file stops at `capture_max` (`exec::jobs::set_capture_max`, set at daemon start) with a `problem` naming the bound. The window and the byte counts go on. Captures sit in the owner's `tmp`, a cache, so they go when the owner closes.
-- `Store::checkpoint_truncate` runs `wal_checkpoint(TRUNCATE)` on each file of a handle and reports busy per file. The daemon runs it at its idle exit (`daemon.rs`, `Sessions::checkpoint_store`) and logs one line per file. A file another process still reads answers busy and keeps its journal.
-- Holdings: `Plan::bounded` (`lifecycle::bounded_holdings`) lists each daemon/room log with its rotated files, each `*.db-wal` under the data dir and `projects/`, and one `captures` row for every `job-*` file in the box's owner roots. Printed by `letibot holds`, `letibot gc`, in their `--json`, and so in the bridge's `holds` and `gc_plan`. `Places::daemon_logs` is `$LETIBOT_DAEMON_LOGS`, else `~/logs`.
-- `letibot gc --now` removes rotated logs past `keep` and prints how many.
-
-**Tests.** `lifecycle::logs::tests`: rotation at size with keep 3 over four rounds, trim past a lowered keep, a descriptor over the bound reopened on a fresh file, journals and captures listed. `lifecycle::tests::logs_journals_and_captures_are_held_in_the_plan`. `lifecycle::config::tests::the_log_bounds_are_read_and_default` and the reference test for `[gc.logs]`. `exec::jobs::tests::a_capture_file_stops_at_its_bound`. `tokencore` `store::tests::a_truncating_checkpoint_shrinks_the_wal` (a 3 MB journal to 0 bytes, rows kept). All on temp dirs.
-
-**Left.**
-- R227 (target dirs, gate free-space check) and R228 (remote homes, jobs ledgers, fanout dirs) are separate passes and are not in this branch.
-
-**Leftovers built (2026-11-23, `bounds-left`).**
-- A session's own record streams - the `*.jsonl` the daemon appends per event under `<logs root>/<session id>/` - now have the same `[gc.logs]` size bound and plan 1.7's age: `tools::lifecycle::logs::session_logs` / `rotate_session_logs` / `session_log_holding`, `[gc.logs] age_days` (default 30), and `lifecycle::session_ages` reading the store (an archived session's stamp, and whether its owner root is still open). `letibot gc --now` rotates a stream past `max` (the appenders open the file per line, so a rename is safe) and removes what the plan listed: every stream of a session archived `age_days` ago and not held open, plus the rotated files past `keep`. The per-file rule the row asked for is `is_record_stream`: a `*.jsonl` is a debug log, `room-notes.jsonl` (the session's record, kept at close) and `limit-hook.json` (its park state) are not. A session still in the list, one the store holds open, and a directory the store does not name are never aged.
-- `~/logs/harnessd.log` (`SHARED_LOG`, one line per start) is rotated by the daemon's own `log-rotate` thread (`logs::rotate_shared_log`), by name, because its writer is the launcher's `>>` and holds no descriptor. Two daemons racing is not an error: a rename that finds the file already moved is the rotation having happened. `spawn_stdio_rotation` became `spawn_rotation` and takes the log directory.
-- `letibot gc --now` prints what it rotated and what it removed, and its `--json` carries `logs_rotated` beside `logs_trimmed`.
-
-**Tests.** `lifecycle::logs::tests::an_archived_sessions_record_streams_age_out_and_its_kept_records_do_not` (29 days keeps them, 31 removes the three streams and neither the room notes nor the state file), `a_live_session_or_one_in_the_list_is_never_aged_out`, `a_record_stream_rotates_at_its_size_and_its_rotated_files_are_reaped`, `the_shared_start_log_rotates_by_name_and_a_race_is_not_a_failure`. `lifecycle::config::tests::the_log_bounds_are_read_and_default` reads `age_days` and its default. `harnessd/tests/recall_offer.rs::a_session_archived_a_month_ago_is_still_recalled_after_its_logs_are_reaped` is the plan's own recall clause: the store's rows, and the recall offer over them, outlive the reap.
-
-**Still open?** `ls -la ~/logs/harnessd-*.log*` on a box running this build: no live file past `[gc.logs] max` for more than a minute.
-
-**Done when:** the left items above are settled or filed on their own.
 
 ## R277 - One effort scale across both CLIs and every door, and provider quirks as config keys
 
@@ -3393,24 +3083,6 @@ not writing at that moment, which is why it has not been seen. A wait on a seat'
 refused (`docs/cross-project-todo.md`), which is a different edge from this one. `/nag pause` still
 has no seat spelling.
 
-## R384 - A dm to a peer in another project goes through only with the operator's consent
-
-**Status:** open, 2026-11-19. The rules are the operator's; the design belongs with the LAN-wide rooms work (lab2x1), which changes the same code.
-
-**What happened.** A Claude Code seat (`cc@letibot`) on the Mac had to reach `fuzz-findings`, another project's session. `room_dm` to the handle was refused (`HandleInAnotherProject`, `crates/room/src/room.rs:612`), and the same dm by session id went through with no question. `room_ask` to it was refused (`AskNotASession`): a seat with no board cannot ask.
-
-**The rules (operator, 2026-11-19).**
-- Every seat joins `host` and its own project's room by default, and posts in both freely. Later roles may not join `host` by default, so nothing below may depend on `host` membership.
-- A dm between peers in the same project is allowed by default.
-- A dm to a peer outside the sender's project needs the operator's consent, for every kind of seat (a leticode session, a Claude Code seat, a future role): once, or for the session, the usual pair. Session consent is persistent for that sender and peer until the sender's session ends.
-- By handle or by session id alike: today a session id crosses projects unasked, which is the hole.
-
-**Where it sits.** In the coordinator, not in a chat room: every dm passes through it whatever rooms a peer joined, and it already knows each connected seat's project. A peer with no project counts as its own project, so its dm across asks too. With LAN-wide rooms the same rule has to hold for a peer on another box.
-
-**A shape that needs no new UI first.** The coordinator holds the dm and dms the operator: who wants to reach whom, and the first line. The operator answers in that thread with `once`, `session` or `no`. A card in the head can come on the same held state later.
-
-**Pointers.** `server.rs` `resolve_name` and `resolve_handle` (`Reach::Host`, `Miss::Elsewhere`); the dm handler at `Request::Dm`; the existing consent pattern for a cross-project prompt (`PromptNeedsOperator`, `because` citing the operator's message); the decision card's once/session ladder (`crates/tui/src/ui/cards/decision.rs`, `OptionKind::AllowOnce`).
-
 ## R387 - Conversation search: `ctrl-f` over the open conversation, and over the project's sessions
 
 **Status:** built, 2026-11-26. Left: a hit inside a folded RUN is counted and jumped to, and the tool
@@ -3620,14 +3292,6 @@ empty reply, kept); `transcript::tests::a_no_reply_placeholder_says_nothing_and_
 and `restart_notice::the_rano_restart_loop_does_not_repeat`, the sequence as one fixture: three
 restarts over the rows above, no turn spent, one monitor row, no placeholder.
 
-## R393 - The todo check kept firing into a session the provider refused
-
-**Status:** done, 2026-11-26. A turn the provider refuses holds the plan-check (`refused_hold`, `harness/nags.rs`): 1h after the last refusal, doubling to 8h; the check due at its end is the probe, and a landed round clears it. Test: `tests/limits.rs` `a_refused_turn_holds_the_plan_check_until_a_round_lands`.
-
-**What happened.** On the Mac, the leticode-website session's calls were refused by GLM with 1210 (intermittent on GLM's side: 9 failures, one good nag at 03:50 with two turns, then 11 more failures; 57 stored screens, all valid PNG, message order valid, so not the image count). The seat's todo check still fired every 30 minutes and each firing started a turn the provider refused: twenty dead calls, reported by the Mac seat (dm #2364).
-
-**What to build.** The check reads the session's last calls before it fires. While they fail with a provider refusal it backs off (doubling, capped) or holds until a call lands, and says once that it is holding and why. A landed call resets it. Test: a session whose last N calls were refused gets no check turn; one good call and the next due check fires.
-
 ## R394 - Room watches: a seat asks to be woken by messages nobody addressed to it
 
 **Status:** built on `agent/r394-room-watches`, 2026-11-29 (operator's direction).
@@ -3679,24 +3343,6 @@ Two smaller ones. A layer that silences `passing` channel lines silences a watch
 **Tests.** `tests/room_wait_marks.rs::a_to_me_waiter_does_not_move_the_all_waiters_mark` - red on the base with `the `all` waiter was handed the unaddressed row too: ""`, green here; `tests/room_wait_channel.rs::a_waiter_steps_aside_when_the_channel_is_live` - red on the base with `left: Some(0)`, `right: Some(40)`, green here; `tests/room_wait_name.rs` follows the new signature (and its `scratch` plus `room_wait_once`'s now take `/tmp`, without which both died at the fake room's bind with `path must be shorter than SUN_LEN` on this Mac); `confine::tests::a_drop_in_directory_is_emptied_only_when_it_holds_only_systemds` and `the_argv_carries_the_drop_in_mount_the_decision_chose` are green here, and `ssh_g_parses_in_the_wide_views_argv` is the Linux acceptance test - it runs `bwrap <the wide argv> ssh -G example.invalid` and skips through `apparatus::present` where bwrap or a user namespace is absent, which is every box this was written on, so it is **unrun**; `tests/claude-plugin.sh` fails both new notes on the old loop and passes them on this one.
 
 **Left.** A channel seat now shows `letibot doctor`'s `room waiter per Claude folder` as Warn while the loop sleeps: that row counts a `room-wait` process, so it needs the folder's channel marker as a second reason to call a folder covered (`rooms` has no folder-to-handle name to ask with yet). And keying a mark by attention orphans every existing seat's mark on upgrade: the first waiter of each seat replays up to 200 rows once, the same shape the instance check already tolerates.
-
-## R396 - A parent-folder project has no repository identity, so peering never introduces it
-
-**Status:** filed, 2026-11-28.
-
-**What happened.** The operator's projects are laid out `<org>/<repo>` with worktrees beside the checkout: `~/Projects/letibot/letibot`, `~/Projects/stroppy-io/stroppy`, `~/Projects/serenedb/serenedb`, `~/Projects/rano/rano`. Sessions and cc seats open in the parent (`~/Projects/letibot`, key `42ce9f1aae08` = sha256 of that path), so the project root is the parent. `room::peering::identity_of` (`crates/harnessd/src/room/peering.rs:135`) runs `git -C <root> rev-list --max-parents=0 HEAD` there, which is not a checkout, so the identity is empty, every seat publishes `(no branch)`, and a Mac seat on the same repository is matched with nobody: the project room on lab2x1 holds only `cc@letibot-d5d` and the operator, and a letibot session the operator started on the Mac could not be reached.
-
-**What to build.** When the root is not a checkout, find the repository it holds: the child named like the folder (`letibot/letibot`), else the only child that is a git checkout (worktrees of one repository count as one, by common dir). Use its identity for the project and its branch for the seat when the seat's own folder says nothing better. Two different repositories under one parent stay unidentified, said once. The same rule wherever a project's repository is asked for (the queue, the seat cell's branch, notes).
-
-Test: a parent holding `repo/` and two worktrees of it gets repo's identity; a parent with two unrelated repos gets none; a root that is itself a checkout is unchanged.
-
-## R397 - `gc_plan` answers over 16 MB and Claude Code drops the leticode MCP connection
-
-**Status:** filed, 2026-11-28.
-
-**What happened.** The serenedb cc seat (`cc@serenedb-review`, session `e879e166`) lost the leticode MCP server twice, at 14:18:59 and 14:33:36. Both times Claude Code logged `wrote >16MB to stdout without a JSON-RPC message boundary ... Disconnecting to prevent unbounded memory growth` and `Closing transport (stdout overflow)`, and both times the one call in flight that was not a pane poll was `gc_plan` (failed after 52 s and 55 s). Every pending `todos` and `leticode_list` the panes poll every 5 s then failed with `Connection closed`, so the seat lost its board, its packages pane, rooms and the channel until the reconnect. `bridge::holds::gc_plan` (`crates/bridge/src/holds.rs:66`) returns the whole plan as JSON plus `plan.render()` of the same plan, unbounded; on lab2x1 (516 sessions in one daemon, /build at 99% with thousands of target and worktree dirs) that is past 16 MB.
-
-**What to build.** Every bridge tool answer is bounded below the client's line cap, by one rule in the server's writer rather than per tool: an answer over the bound is cut to a summary that says what was cut and how to ask for the rest. `gc_plan` gets a real summary (totals by class and owner, the top N by size) with `owner`/`class`/`limit` to page into detail, and sends the rendered plan or the JSON, not both. A test: a plan of 20,000 rows answers under the bound and names the rows it left out.
 
 ## R398 - A review's refusal outlives the head it judged
 
@@ -6171,65 +5817,6 @@ A session's identity is stable on its host only. Answer waits (R136) assume a st
 
 On 2026-11-07 four packages on lubuntu1, each with subagents running cargo at full width, drove its load to 254 on 32 cores. Remote writes then timed out (`remote_call_slow`, then a failed `edit`), and R139's turn was stopped by the progress check. The fix was a message asking each package for `CARGO_BUILD_JOBS=6`. A placement should set it instead: the daemon placing a session on a host knows the host's cores (`hosts.toml` `reserve` holds some back for the owner) and the packages already placed there, so it hands each session `CARGO_BUILD_JOBS` and a test-thread count from the free share, and a session's subagents divide their parent's share rather than each taking the whole box. The placement's status should say the share.
 
-## R276 - Auto-archive at settle: reviewers, one-shots, collected subagents and settled packages stay in the list
-
-**Status:** built, 2026-11-15; the three Left items closed 2026-11-23. Audit package H9 (`/build/oss-harnesses/STATUS-fable-5.2-2026-11-15.md`), the remainder of plan 1.6 (`/build/oss-harnesses/PLAN-fable-5.2.md`), after H1 (R266).
-
-A session whose work is over stays in every listing: 160 review queue reviewers under `s-gatekeeper-*` (4 archived), 20 one-shots (none), every collected subagent. The operator's rule is never lose a conversation, so the answer is the archive flag (R184), not a delete.
-
-**Built.**
-1. One rule set, `letibot_tools::lifecycle::autoarchive`, read from the store alone. Each rule writes `archived_ms` and `archived_reason`:
-   - a reviewer (child of `s-gatekeeper-*`) that moved its row (a transition `by` = `reviewer:<id>`, or `verdict_by`): `verdict delivered`;
-   - a reviewer after whose own start another reviewer was started on the same row: `superseded by <id>`. The row is read from the reviewer's tree name (`review-<row>-<pid>-<n>`), so a reviewer the queue never recorded as started is still matched to its row;
-   - a reviewer with no verdict and no successor whose row is no longer reviewing with it, 10 min after its birth: `review abandoned`;
-   - a session of origin `one_shot`: `one-shot ended`;
-   - a child whose `subagent_run` is delivered and not running: `result collected`;
-   - a package owner `settled` or `swept`: `landed <sha8>` or `abandoned`.
-2. Guards, any one keeps a session in the list: the operator's own top-level session (no parent, origin `operator` or none, no owner row of an automatic kind); a head attached, a turn in flight or an open card in the daemon's own hub (`reap_pass::live_hold`); a `session_writer` claim held by another live process, or by another host; an open `process` row in any project file; a board ask (`sessions_waiting_on_operator`) in any project file.
-3. Where it runs: the daemon's reaper pass (`reap_pass::auto_archive`) every minute, on facts newer than the daemon's start, writing only the row so an idle session it serves stays served (a parent can still send to a collected child, and the open that follows takes it back into the list). A one-shot archives its own session after its steps, before shutdown, while its hub can still answer the guards. `lifecycle::work::settled` goes through the same rules, so a settled `session`-kind owner is no longer archived there.
-4. The backfill: `letibot gc --archive-settled` lists every session the rules pick with its reason or the guard that keeps it, and writes nothing; `--now` archives them. Not run against the live store. A dry run on a copy of lab2x1's `shared.db` alone (no project files, so no subagent rule and no job guard) listed 164: 111 `verdict delivered`, 16 `superseded by`, 16 `review abandoned`, 21 `one-shot ended`, and kept 4 held by a live writer. The 19:15 orphan below reads `superseded by s-gatekeeper-c74d1fd17483-sub-1794766816325294642`.
-5. `docs/lifecycle.md` d.3 has the rule table and the guards.
-
-**The review storm on rano, 2026-11-15.** 13 children of `s-gatekeeper-c74d1fd17483` were made that day. Ten are ten distinct `red-master-*` rows, one reviewer each, each a red tip of `master` reviewed first. The 19:15, 19:20 and 19:31 reviewers (`-sub-1794766528038305236`, `-sub-1794766816325294642`, `-sub-1794767466169567666`) are three reviews of ONE row, `agent-layout-split-f7c17316`; the 19:24 one is `red-master-4518e5cca577`. From `queue_transition`:
-- 19:15:26.498 the new daemon took the lease and `regate_at_start` moved red `master` to `gating`; 19:15:26.512 the branch row was claimed, because the claim halts only on `red`; 19:15:27.895 the gate came back red and the row was held back to `waiting`; 19:15:28.185 the reviewer's session was created anyway. It never got a `reviewer … started` move; the kill sent when that move failed appears to have reached no turn (Left 1), and it ran a whole review (133 transcript rows) whose `review_verdict` was refused.
-- 19:20:14.976 the author's session asked for a re-gate of the same red tip; 19:20:15.454 the row was claimed again inside the gating window and a second reviewer started; it approved at 19:23:57; at 19:24:26 the gate was red and the approval was spent ("a red target halts both queues").
-- 19:31:03.959 another re-gate, 19:31:04.836 claimed again, a third reviewer approved at 19:35:27 and the approval was spent again.
-So it is a retry storm of one row, caused by re-gates: a target `gating` its red tip was not treated as halting, and every re-gate opened a window for a claim whose approval the same red spent.
-
-Fixed: `serve::halts_reviews` - a target halts its review queue while red AND while gating a tip that was red. Both re-gate doors (`verbs::regate`, `verbs::regate_at_start`) write `STILL_HALTED` into the gating row when the tip was red, the gate's own `gating` row and an unjudged retry carry it on, and `red_targets` reads it. Tests: `a_red_tip_being_gated_again_still_holds_its_branch_reviews` (with and without the mark), `both_regate_doors_keep_a_red_tip_halting`.
-
-**Tests.** `crates/tools/src/lifecycle/tests_autoarchive.rs`: each rule with its reason in one split store; a head, a turn, a job in another project file and a live writer each keep a session; the operator's own settled session is not archived; an archived row stays, is listed under archived and comes back; the dry run lists exactly the rule set and writes nothing; the orphan grace; the daemon window. `harness/tests/store_writes.rs::an_auto_archived_reviewer_is_opened_again_by_id`. `tests/session_lifecycle.rs::a_settled_package_is_archived_by_the_daemon_once_its_head_goes` (a real daemon with no model: kept while a head is attached, archived once it goes, rows unchanged). `crates/letibot/tests/gc.rs::archive_settled_lists_first_and_archives_only_with_now`.
-
-**Left, all closed 2026-11-23.**
-1. The reviewer kill race was fixed before this seat (`b87ad17a`, "harness: a kill of a child still opening stops it before its first turn", with `f8909f43`'s `Registry::opening`): `Children::kill` on a handle whose hub does not exist yet but whose spawn is announced records the stop on the slot, and the spawn reads it before its first turn (`STOPPED_BEFORE_ITS_TURN`). What was missing was the queue's own half, and it has a test now: `a_reviewer_whose_row_moved_under_its_start_is_killed` moves the row during the reviewer's `start`, so the `reviewer … started` move fails, and asserts the child is killed, nothing is counted as started, and the person's move stands.
-2. A turn given to a session this daemon already holds is a door that never OPENS it, so the row is cleared there: `harness::open::unarchive_on_turn` runs at the top of `Sessions::turn` (which every door of the daemon goes through - an operator prompt, a message from a session, a wake) and says on the session's log what brought it back and why it was away. Test: `a_turn_given_to_an_archived_session_takes_it_back_into_the_list`.
-3. A `claude -p` reviewer is not covered and cannot be by this rule set: it is a PROCESS (`mergequeue::review::claude`), with no `session` row at all, and these rules read the session list. There is nothing in the list to archive, and its run ends with the row's own stop. Said at `is_reviewer` in `crates/tools/src/lifecycle/autoarchive.rs`.
-## R279 - grep and glob ignore `.gitignore`; `@` in the composer completes handles only
-
-**Status:** built, 2026-11-15, branch `j10-ignore` (audit J10, plan 1.4 then 2.9); the chip on 2026-11-23 (97163bb4); the files after the handles, walked behind the frame, on 2026-11-25 (46dc9cb08). left: nothing this row names.
-
-Plan 1.4. `grep` and `glob` walked a fixed skip list (`.git target node_modules .venv __pycache__ .cache`) and listed gitignored trees. `backend::walk_ignoring` now applies `.gitignore` rules through the `ignore` crate's `gitignore` matcher, as ripgrep does: nested files apply below their directory, `!` re-includes, the walk root's ancestors' files apply too, and hidden files are still listed. The rules are applied after the walk with every `.gitignore` read in one `read_many`, because the ssh and firecode backends walk in one round trip and a per-directory read would cost one each. A named path bypasses the rules and the fixed skip list: grep's `path`, glob's `path` and the literal directory of glob's pattern (`gen/*.rs`), and their ancestors. A miss (grep's abstention and its zero-files failure, glob's miss) says `N file(s) ignored by .gitignore were not searched (under ...)`, with up to three ignored paths. The tool schemas say so.
-
-Plan 2.9. In the room composer, an `@` fragment that is path-like (starts with `.` or `~`, or holds a `/`) completes files under the session's workspace with the same `.gitignore` rules (`ignore::WalkBuilder`, `.gitignore` files only, `.git` skipped, 20,000 entries at most). A directory part that exists is walked itself, so a named ignored directory is offered. Ranking: file name prefix, path prefix, substring, letters in order; six candidates, the row's size. Any other fragment completed handles as before. This pass did not append files after handles, as the plan asked: the built-in chat layer answers `@` from the roster, and the parity test holds its answer equal to the native one - and the fall-through that claim leaned on was not there (see the 2026-11-25 paragraph).
-
-Left (2026-11-15). Not read: `.ignore`/`.rgignore`, in both halves - this walk applies git's rules and no other tool's.
-
-**A chosen file is a chip (2026-11-23).** The plan's last clause, and the one the first pass deferred: choosing a file used to insert `@path` text, which tells a model nothing it cannot already open, and answered no chip. Enter on an `@` word is now the choice - `App::rooms_attach_at_word` (the completion's own `at_fragment` and `pathish`, so the word that offered files is the word that becomes one) takes the row's first file candidate, and if it is a file it goes through `attachment_of` and `chip_in`, the same door a paste uses and the same chip (`letibot_sessionlog::protocol::Attachment`, which `harnessd::attachments` reads on the way out) - and the typed `@…` leaves the line. A handle is untouched: `@cc` is a name in the room, Tab still inserts it and Enter still sends the line. A room `say` carries no attachment, so `rooms_outgoing` names such a chip by the FILE'S PATH as the line goes out, where the chip's own words would be a placeholder nobody there could resolve.
-
-**Files after the names, walked behind the frame (2026-11-25, 46dc9cb08).** The plan's "top 20, after the handles" clause, and the two things the earlier passes left. `@` now answers with the room's names first and the workspace's files after them, for any word with something in it - a bare `@` is still the roster, who is in the room. `chat_input::files` keeps one walk per folder: it starts on its own thread, a read answers with the list a walk has already landed, a list older than two seconds asks for another behind the frame, and the walk stops at 20,000 names - so a Tab ranks what is cached and never walks itself. `RoomComplete::files_for` takes the plan's top twenty of that list and the row draws its own six. The rules are the tools': `.gitignore`, `.git/info/exclude`, the global excludes file and the fixed skip set, through the `ignore` crate's own `git_exclude` and `git_global` - `letibot-tools` is a dev-dependency of this crate, so the tools' `walk_ignoring` itself is not callable here, and this closes the exclude-file gap the 2026-11-15 pass left. The head's loop warms the workspace each pass (`App::warm_at_files`), so the first `@` of a session already has files. Both doors were also wrong: Tab asks the chat layer's `complete_chat` first, and a word the layer could not answer fell to `complete_slash`, which knows only `/` lines - so the file completion was unreachable from a keyboard while green in tests, which call `rooms_complete` directly. It now returns `self.rooms_complete()` there, and `App::at_files_after` appends the host's files to a LAYER's answer too, which is what keeps the parity test true. And Enter's chip door takes the file list alone (`RoomComplete::files_at`), so a handle that happens to match the word cannot be attached in place of the file.
-
-Tests: `backend::tests::walk_ignoring_applies_nested_rules_and_bypasses_named_paths`, `backend::tests::the_exclude_files_are_read_and_a_named_path_still_bypasses_them`, `grep::tests::gitignored_files_are_skipped_counted_and_reachable_by_path`, `glob::tests::a_gitignored_tree_is_skipped_unless_the_pattern_names_it`, `grep::pushdown_tests::*` in `crates/tools`; `rooms_compose::at_a_path_completes_files_and_a_handle_stays_a_handle` in `crates/tui`.
-The 2026-11-25 tests: `chat_input::files::a_walk_keeps_at_most_its_cap`, `chat_input::files::a_walk_applies_gitignore_and_gits_exclude_file`, `chat_input::files::a_read_answers_from_the_cache_and_a_stale_one_asks_for_another_walk`, `rooms_compose::at_lists_the_workspaces_files_after_the_handles`, `rooms_compose::at_files_collect_the_top_twenty_and_the_row_draws_six`, `chat_plugin::tab_on_a_path_the_layer_cannot_answer_reaches_the_files`, and the parity test `chat_plugin::the_builtin_chat_layer_completes_what_the_native_completion_completes` still holding with files in both answers. The whole of `cargo nextest run -p letibot-tui --lib` (1877) passes.
-More tests: `backend::tests::walk_ignoring_applies_nested_rules_and_bypasses_named_paths`, `grep::tests::gitignored_files_are_skipped_counted_and_reachable_by_path`, `glob::tests::a_gitignored_tree_is_skipped_unless_the_pattern_names_it` in `crates/tools`; `rooms_compose::at_a_path_completes_files_and_a_handle_stays_a_handle`, `rooms_compose::an_at_file_chosen_with_enter_becomes_a_chip`, `rooms_compose::at_handle_still_completes_and_sends_as_a_handle` in `crates/tui`.
-
-## R385 - Plan 2.10: the three shipped themes, and the row that says so
-
-**Status:** built before this row was filed - `6ff4debfa` (2026-11-23, "themes: ship terminal, dark and light, and auto by the terminal's background"). Found built on 2026-11-25 while taking plan 2.10 after 2.9, so nothing was written for it: this row is the record, not the work. Left: nothing this row names.
-
-Plan 2.10 asked for `terminal`, `dark` and `light` as theme files compiled into the head, each defining every role, a user file of the same name overriding a shipped one, and the picker listing both. In `crates/tui`: `themes/{terminal,dark,light}.toml` are `include_str!`ed by `theme::BUILTIN`; `theme::load` reads `themes/NAME.toml` beside `head.toml` first and the shipped text after it, so a reader's `dark` wins on the lines it names while the shipped file's other roles still answer; `theme::listing` keeps a user file that shadows a built-in in the built-in's own place and says the bytes are the reader's, then appends the reader's other files by name; `/theme` draws exactly that listing (`commands::theme_lines`), so the picker is `auto`, the three shipped, and the reader's own. `terminal` names no role on purpose: it is the terminal's own palette, which is rano's default table.
-
-Done when: `crates/tui/src/theme/tests.rs::every_shipped_theme_answers_for_every_role` - each shipped theme parses, and every role resolves, `Info` included, with the five severities distinct where a palette paints them. The rest of that file: `a_user_file_overrides_a_built_in_of_the_same_name` (the override), `a_name_nothing_has_is_said_and_the_head_keeps_the_terminal` (a typo is said, not drawn), `auto_is_the_terminal_background_and_a_terminal_that_says_nothing_keeps_its_own` (the `auto` rule), `every_text_role_reads_on_the_page_it_is_drawn_on` (the contrast both palettes keep), `colour_lines_ride_on_top_of_a_shipped_theme`. The picker half: `app::tests::commands::the_theme_verb_lists_sets_and_refuses` lists `auto`, `terminal`, `dark`, `light` and the reader's own `mine`, marks the one in force, and writes one line of `head.toml`.
-
 ## R286 - Live session search: the session list filters as you type
 
 **Status:** built, 2026-11-15; its tiers 2026-11-25. Audit package J4, plan item 1.18 (`/build/oss-harnesses/PLAN-fable-5.2.md`). left: the rows are not highlighted, and only the session list and the panes R289 names are narrowed by a line.
@@ -6266,23 +5853,6 @@ The card rano's head showed for a reviewer's `clippy-driver --version` named the
 **Tests.** `harnessd` `answers/escalate_tests.rs`: `a_relayed_card_names_the_reviewer_and_offers_no_box_wide_rule`, `a_session_grant_from_a_relayed_ask_lands_on_the_reviewers_gate`. `queue_asks/tests.rs`: `the_queue_sessions_are_named_by_role_and_work`. `tui` `app/tests/subagents.rs`: `a_relayed_reviewer_card_names_the_reviewer_and_drops_the_debug_lines`, `a_known_reading_and_an_oracle_mode_keep_their_lines`, `the_waiting_line_does_not_repeat_the_card_on_screen`.
 
 **Left.** A queue-scoped durable rule, if reviewers keep asking for the same command. A plain subagent card (not relayed) still shows the id and task.
-## R291 - No user-facing fork at a message
-
-**Status:** built, 2026-11-15. Audit package J15 (`/build/oss-harnesses/PLAN-fable-5.2.md` 2.5, `/build/oss-harnesses/STATUS-fable-5.2-2026-11-15.md` P2 table). The three items it left were built 2026-11-25; nothing is left.
-
-Forks were internal only (compaction, `/prune`, `/reseat`, `/clear`). opencode, pi, grok and dsh all let the operator fork a session at a message into a new session. Done when: forking at message 3 of 10 gives a session that replays 3 messages with the chain verified while the original still has 10.
-
-**Built.**
-1. `Store::fork_session(source, new_id, keep)` (`crates/tokencore/src/store.rs`): a new session row with the source's workspace, model, dialect, owner, approvers, role, prefix fingerprint, provider choice and window, origin `operator`, no parent session. Its `#t0` transcript is a fork of the source's current transcript (`parent_transcript_id` the source's, `forked_at_seq` the rows carried) and holds the first `keep` rows verbatim, so the ledger chain verifies under the same prefix. The source is only read. Test: `a_forked_session_holds_the_rows_up_to_the_point_and_the_source_is_untouched`.
-2. `/fork [N]`, a daemon verb (`crates/harnessd/src/slash.rs`, `harness/fork.rs`). Bare lists the messages (user rows from the operator or a peer, numbered from 1, first line each). `/fork N` persists, then forks keeping every row before message N+1, so message N's whole exchange is carried; agent-appended rows stay in the exchange they land in. The reply names the new id and `/resume ID`. Tests: `the_fork_point_ends_before_the_next_message`, `fork_takes_a_message_number`.
-3. A resume's ancestor tail stops at a transcript of another session (`harness/open.rs` `ancestor_tail`), so a fork does not draw the source's later rows above its own. Test: `a_fork_resumes_with_the_rows_up_to_the_point_and_the_original_still_resumes` (`harnessd/tests/resume.rs`): 10 messages, `/fork 3`, the fork resumes with 6 rows and draws 6, the original resumes with 20.
-4. A fork at a message from BEFORE a compaction (`harness/fork.rs` `history`, `Store::transcript_chain` and `Store::fork_session_at`). The messages are the session's whole stored chain, oldest transcript first, each transcript contributing the rows its parent did not already carry (`carried`: `fork_onto` writes `[note] + tail`, so a summarising fork's note and the copied tail are not listed twice). A fork at one of those carries THAT transcript's rows, so the summary a compaction wrote never enters the new session. `/fork <transcript>.<row>` names a row a head drew - the door such a message needs, because a head holds what it was sent and cannot number it. A transcript that is empty while a later one holds rows refuses with a sentence naming it, rather than carrying a summary of a beginning that is gone. Tests: `a_fork_before_a_compaction_carries_the_uncompacted_rows`, `a_fork_at_rows_the_store_no_longer_holds_refuses_and_says_why` (`harnessd/tests/resume.rs`).
-5. The session list nests a fork under its source, marked `⑂` (`SessionBrief::forked_from`, read by `Store::forked_from` and joined to a `fork_of` edge in the `sessions` layer). `parent_session_id` stays the SUBAGENT edge, so the reaper and the queue do not read a fork as a child. Put out of sight, the source keeps its place: the head emits a dim, unnumbered line for it in the fork's own project (`sessions.under.archived_source`) and the fork hangs under that, so archiving a source does not orphan its forks. Test: `a_fork_hangs_under_its_source_and_survives_the_source_being_archived` (`plugins/builtin/sessions`).
-6. A head picker: bare `/fork` opens the card over the conversation's operator turns - the time and the first line of each (`app/fork_card.rs`, `Pick::Fork`) - and Enter forks at the row under the cursor, named by the id the head holds, because two turns can read alike and a label cannot be parsed back into a place. `/fork N` still reaches the daemon. Tests: `the_fork_card_lists_the_operators_turns_and_enter_forks_at_the_row_it_names`, `a_typed_message_number_is_still_the_daemons_and_an_empty_conversation_says_so` (`crates/tui/src/app/tests/fork_card.rs`).
-
-**Left.** None. Two spellings of one act remain by design: the card names a row id, `/fork N` counts the daemon's own list of the stored history, and both fork at the same place.
-
-
 ## R312 - `letibot --restart` says its steps; a resume keeps each row's own time
 
 **Status:** built, 2026-11-16, branch `restart-ux`. left (sweep 2026-11-16): landed fccb8e110; left: the restart row does not say who restarted the daemon (`daemon_life` has no stop-reason column). Stop order is I57 (R329).
@@ -9287,6 +8857,26 @@ Rows fully built, merged or dropped. Commit messages carry what closed each; rev
 | R354 | A skill handed to a session names no folder, so its scripts are not found | e3b6a8d14 |
 | R358 | A credential belongs to its program, not to the session: the credential broker | dropped: superseded by R362-R369 (`docs/design/automode-and-broker.md`) |
 | R294 | A box-wide build placement service: given a folder and a build command, it places the build | dropped: superseded by R377 (placement in the box daemon) |
+| R324 | B4 gate rules: approved shapes, seed rows, own-config by substring, Absent refused | 376ac1eb5 - the three tests the row names are in tree |
+| R327 | B7 durability: acks come before the journal, the store holds the work | 36c17fea9, 15ed61dd3 |
+| R328 | B8 limit state: a restart after a refused probe drops the owed turn | 7a9f53a46 (the clock is the child's own), 78067de6b (the park rides a fork) |
+| R333 | B13 rooms: gap replay drops rows below a live push and acks over them | f9801ee75 - both named tests in tree |
+| R334 | B14 plugins and MCP: unpinned layers decide, MCP servers inherit the env | 396a02fd5 (stdio inside the boundary), cd2a24c46 (`/mcp pin`), 19984bc84 (`new_session` candidates) |
+| R347b | the queue release sweep reads the live process table in tests | 9baf72a3b - `RepoQueue::with_proc_root` |
+| R351 | process rules from the review | a7b5bc753 - AGENTS.md carries the reviewer's "what else does this job" |
+| R256 | Long lines end to end: `read` past 32 KiB, the tool window's edge cut | rano pin ef5af82 wraps the open row (`Cargo.toml:224`) |
+| R263 | The generic output cap's head/tail seam is unmarked | 28cc0aa02 (`--spill-lines`) |
+| R276 | Auto-archive at settle: reviewers, one-shots and settled packages stay in the list | eb60eceb5 - both left items in tree with tests |
+| R279 | grep and glob ignore `.gitignore`; `@` completes handles only | db5b2f93e, 324aa5689, d7394cbff |
+| R281 | Daemon logs, job captures and store journals grow without bound | eb5ba6607 (`[gc.logs] age_days`) |
+| R385 | Ship `terminal`, `dark` and `light`, a user file overrides one, the picker lists both | 6ff4debfa |
+| R291 | No user-facing fork at a message | c6fc67c12, 11601e36e |
+| R384 | A dm to a peer in another project goes through only with the operator's consent | 35996caa3 |
+| R393 | The todo check fired every 30 minutes into a session the provider was refusing | 7e859c9bd (`refused_hold`) |
+| R396 | A parent-folder project has no repository identity, so peering introduces none of its seats | 1bc8fe0f0, 6cea57fa7, d7f26fa50 |
+| R397 | `gc_plan` answers over 16 MB and Claude Code drops the leticode MCP connection | a5df0c297 - the answer is counts, paged by `owner`/`class`/`limit` |
+| wait-sweep | anything a session waits on wakes it when it STOPS, not only when it succeeds | 001850c3f (`procs::alive_edge`), 30141198 |
+| wait-on-landing | a landing that succeeds wakes nobody, and a session cannot wait on a queue row | 30141198 (`TodoNeed::Queue`) |
 
 ## R521 - A restart kept the root's host jobs and killed a CHILD's, and the notice called the restart's own kill an ending that came before it
 
