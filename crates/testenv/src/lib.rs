@@ -87,10 +87,43 @@ impl EnvGuard {
     /// and changes nothing. Readers are never exclusive; a writer waits for all of them to drop.
     /// Not reentrant and not upgradable: a holder must not take [`EnvGuard::lock`] or call
     /// [`isolate`] or [`isolate_data`], which do.
+    ///
+    /// On Linux the standard lock is write-preferring: a reader that arrives while a writer WAITS
+    /// blocks behind it (the standard library promises no policy, so assume this one everywhere).
+    /// A test that holds the read side across a wait of its own must therefore be the lock's only
+    /// user meanwhile - a sibling test's writer would pin that reader, and through it the test
+    /// waiting on the reader (this is how `env.rs` hung on lab1x1). Hold a serial mutex for the
+    /// file while it does, and take the side through [`Self::read_within`] so a regression fails
+    /// instead of hanging.
     pub fn read() -> EnvRead {
         EnvRead {
             _lock: ENV.read().unwrap_or_else(|e| e.into_inner()),
         }
+    }
+
+    /// [`EnvGuard::lock`] that gives up after `within` and answers `None`: for a test whose failure
+    /// mode is a deadlock, so it fails in seconds naming the lock instead of hanging until the
+    /// harness kills the binary. [`Self::read_within`] is the read side's.
+    pub fn lock_within(within: std::time::Duration) -> Option<EnvGuard> {
+        try_until(within, || match ENV.try_write() {
+            Ok(held) => Some(held),
+            Err(std::sync::TryLockError::Poisoned(p)) => Some(p.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => None,
+        })
+        .map(|_lock| EnvGuard {
+            saved: Vec::new(),
+            _lock,
+        })
+    }
+
+    /// [`EnvGuard::read`] that gives up after `within` and answers `None`. As [`Self::lock_within`].
+    pub fn read_within(within: std::time::Duration) -> Option<EnvRead> {
+        try_until(within, || match ENV.try_read() {
+            Ok(held) => Some(held),
+            Err(std::sync::TryLockError::Poisoned(p)) => Some(p.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => None,
+        })
+        .map(|_lock| EnvRead { _lock })
     }
 
     fn save(&mut self, key: &OsStr) {
@@ -132,6 +165,22 @@ impl Drop for EnvGuard {
 /// reader is done. Takes and restores nothing — reading moves nothing. See [`EnvGuard::read`].
 pub struct EnvRead {
     _lock: RwLockReadGuard<'static, ()>,
+}
+
+/// Ask `attempt` every couple of milliseconds until it answers `Some`, or `within` has passed. The
+/// bounded shape of [`EnvGuard::lock`] and [`EnvGuard::read`]; a lock that is never free is a
+/// deadlock, and `None` says so where a blocking call would hang.
+fn try_until<T>(within: std::time::Duration, mut attempt: impl FnMut() -> Option<T>) -> Option<T> {
+    let deadline = std::time::Instant::now() + within;
+    loop {
+        if let Some(held) = attempt() {
+            return Some(held);
+        }
+        if std::time::Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
 }
 
 /// Take the doors off this process and point its XDG dirs at a scratch of its own, once per test
