@@ -17,8 +17,8 @@ use letibot_turn::{EventSink, FinishReason, SteeringSource, TurnEvent, TurnMetri
 
 use super::*;
 use crate::claude_engine::{
-    Ask, AskKind, Engine, Finish, Launch, Out, Proc, Spend, card_id, claude_id, has_transcript,
-    user_message,
+    Ask, AskKind, Engine, Finish, Launch, Out, Proc, Spend, Transcript, card_id, claude_id, home,
+    transcript, user_message,
 };
 use crate::harness::turns::CapturingSink;
 
@@ -309,7 +309,7 @@ impl Harness {
             .session
             .clone()
             .unwrap_or_else(|| claude_id(&self.cfg.session_id));
-        has_transcript(&id) || self.cfg.claude_args.iter().any(|a| a == "--fork-session")
+        transcript(&id).is_some() || self.cfg.claude_args.iter().any(|a| a == "--fork-session")
     }
 
     /// The wake under this engine: Claude Code spoke while no turn was open (a background agent
@@ -335,19 +335,45 @@ impl Harness {
             .session
             .clone()
             .unwrap_or_else(|| claude_id(&self.cfg.session_id));
-        let resume = has_transcript(&id);
+        let setup = |why: String| HarnessError::Setup(format!("Claude Code cannot start: {why}"));
+        let home = home::Home::of_this_box()
+            .ok_or_else(|| setup("no $HOME, so no directory to give it".into()))?;
+        let held = transcript(&id);
+        let resume = held.is_some();
         let forks = self.cfg.claude_args.iter().any(|a| a == "--fork-session");
         // Two writers fork the transcript into competing branches: never resume one held elsewhere.
         // A fork writes under a new id, so the session it copies may stay held.
-        if resume && !forks && letibot_claude::live::sessions().contains(&id) {
+        let config = matches!(held, Some(Transcript::Ours)).then(|| home.dir());
+        if resume && !forks && letibot_claude::live::sessions(config).contains(&id) {
             return Err(HarnessError::Setup(format!(
                 "Claude Code session `{id}` is held by another process on this box (a terminal, or \
                  another daemon); end it there first, or start a fresh one"
             )));
         }
+        let (servers, _) = crate::mcp::specs(&crate::mcp::servers(&self.cfg).0);
+        let projected = home
+            .project(
+                &self.cfg.session_id,
+                &servers,
+                self.claude_instructions().as_deref(),
+            )
+            .map_err(|e| setup(format!("{}: {e}", home.dir().display())))?;
+        if !projected.left_out.is_empty() {
+            self.hub.warn(
+                "claude_mcp_left_out",
+                format!(
+                    "Claude Code runs this session without {}",
+                    projected.left_out.join("; ")
+                ),
+            );
+        }
         Ok(Launch {
             claude_id: id.clone(),
             resume,
+            transcript: match held {
+                Some(Transcript::Operators(path)) => Some(path),
+                _ => None,
+            },
             mode: self.cfg.claude_permission_mode(),
             model: self.cfg.claude.model.clone(),
             deny: self.cfg.claude_deny.clone(),
@@ -357,7 +383,16 @@ impl Harness {
                 .map(|exe| format!("{} {}", exe.display(), crate::claude_engine::RM_GUARD_FLAG)),
             session: self.cfg.session_id.clone(),
             room_name: self.cfg.claude_room_name.clone(),
+            home: Some(projected),
         })
+    }
+
+    /// The instruction files any model of this session reads, whole: Claude Code loads neither the
+    /// checkout's nor the operator's by itself in letibot's config directory.
+    fn claude_instructions(&self) -> Option<String> {
+        let files = crate::standing_notes::Reader::new(&*self.runtime.backend, &self.cfg.workspace)
+            .with_guidance(open::role_guidance(&self.cfg));
+        crate::standing_notes::instructions_whole(&files, &self.cfg.box_dirs)
     }
 
     /// Take the session's process out of the map, starting one when there is none to write to.
@@ -383,6 +418,10 @@ impl Harness {
             }
         });
         let proc = Proc::spawn(&self.cfg.workspace, &launch, ring, say).map_err(|e| {
+            // No process will take its files away: the servers' may hold a token.
+            if let Some(home) = &launch.home {
+                home.clear();
+            }
             HarnessError::Setup(format!("could not start `claude -p` for this session: {e}"))
         })?;
         self.claude_take_room_name();

@@ -315,6 +315,33 @@ of that day; the behaviour each one gave this code is noted beside it below.
 - **An unanswered card:** park it, no deny-on-timeout.
 - **The recording:** one real `claude -p` run to record the `can_use_tool` round trip is fine.
 
+- **Its own config directory:** each child runs with a letibot-owned `CLAUDE_CONFIG_DIR`, keeps its
+  transcripts there and resumes from there. `--setting-sources` and `--strict-mcp-config` stay as a
+  second guard.
+
+### The child's config directory
+
+`<data dir>/claude-home` (`claude_engine::home`), measured on 2.1.358:
+
+- **Settings:** `settings.json` is generated, the same for every session. Model, permission mode, deny rules and
+  the rm guard are flags, since those are a session's. `--setting-sources user` means this file; a checkout's
+  `.claude/settings.json` and `.mcp.json` are not read.
+- **MCP servers:** the session's `[mcp]` tables, with `letibot-mcp` beside them as `leticode`, in a 0600 file
+  that goes when the process does. The leticode plugin is not loaded, so its tools are `mcp__leticode__*` and its
+  channel, skills and monitors are not there. A server with a `ca_file` is left out and said
+  (`claude_mcp_left_out`): Claude Code cannot pin one server's certificate.
+- **Instructions:** the files any model of the session reads, by `--append-system-prompt-file`. Claude Code finds
+  no `CLAUDE.md` of the checkout by itself here.
+- **The login is not a symlink.** The CLI replaced a symlinked `.credentials.json` with a file of its own on the
+  first write and left the target as it was, so a refresh would strand the operator's login.
+  `CLAUDE_SECURESTORAGE_CONFIG_DIR=~/.claude` names the login's directory apart from the config: read and
+  written in place, never copied. Not measured on macOS, where the login is in the keychain.
+- **Resume:** a transcript in this directory is resumed by its id. One the operator's own Claude Code wrote
+  (`--continue claude-<id>`, or a session from before this directory) is resumed by its path, and the
+  conversation goes on in that file.
+
+The queue's reviewers and the GitHub panel start `claude -p` by themselves and are not on this directory yet.
+
 ### The round trip is a recording
 
 `crates/harnessd/src/claude_engine/fixtures/can-use-tool.jsonl` is the real CLI (2.1.358), recorded

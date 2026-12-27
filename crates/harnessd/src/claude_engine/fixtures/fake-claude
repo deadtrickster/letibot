@@ -5,6 +5,7 @@
 # the turn's rows, and the words after it say how: +HOLD, the turn's rows wait for letibot's answer,
 # as Claude Code waits on its host; +AGENT, the ask is a subagent's; +CANCEL, the ask is taken back at
 # once (FAKE-ASK+HOLD+AGENT). A line with FAKE-RETRY says an api_retry that waits out a limit.
+# A line with FAKE-TRANSCRIPT writes the session's transcript under $CLAUDE_CONFIG_DIR.
 # A line with FAKE-DIE says two lines on stderr (one shaped like a key) and exits 1. A line with
 # FAKE-SLOW streams a delta and waits for the file `release` beside the fake before it answers.
 # A line with FAKE-ROOM-REPLY, when $FAKE_CLAUDE_MCP names letibot-mcp, first calls its `room_dm` to $FAKE_CLAUDE_REPLY_TO the
@@ -24,12 +25,14 @@ printf '%s\n' "$$" >>"$dir/pids"
 	done
 	printf 'HOME=%s\n' "${HOME:-}"
 	printf 'CLAUDE_CONFIG_DIR=%s\n' "${CLAUDE_CONFIG_DIR:-}"
+	printf 'CLAUDE_SECURESTORAGE_CONFIG_DIR=%s\n' "${CLAUDE_SECURESTORAGE_CONFIG_DIR:-}"
 } >"$dir/env"
 sid=00000000-0000-0000-0000-000000000000
 while [ $# -gt 0 ]; do
 	case $1 in
 	--session-id | --resume)
-		sid=$2
+		# A transcript resumed by its path keeps its own id.
+		sid=$(basename "$2" .jsonl)
 		shift
 		;;
 	esac
@@ -77,6 +80,13 @@ while IFS= read -r line; do
 				done
 			} | CLAUDE_CODE_SESSION_ID=$sid "$FAKE_CLAUDE_MCP" >"$out" 2>>"$dir/mcp.err"
 		fi
+		;;
+	esac
+	case $line in
+	*FAKE-TRANSCRIPT*)
+		# The session's transcript, where the real CLI keeps it.
+		mkdir -p "$CLAUDE_CONFIG_DIR/projects/-fake"
+		printf '{"type":"user","sessionId":"%s"}\n' "$sid" >>"$CLAUDE_CONFIG_DIR/projects/-fake/$sid.jsonl"
 		;;
 	esac
 	case $line in
