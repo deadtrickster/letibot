@@ -49,6 +49,7 @@ fn metrics_carry_claude_codes_counts_and_cost() {
     };
     let m = metrics_of(
         "t1",
+        "claude/claude-opus-5",
         &f,
         false,
         Instant::now(),
@@ -62,9 +63,77 @@ fn metrics_carry_claude_codes_counts_and_cost() {
     assert_eq!(m.lifetime_cost_micros_usd, Some(900_000));
     assert_eq!(m.finish_reason, FinishReason::Eos);
     assert_eq!(
-        metrics_of("t1", &f, true, Instant::now(), None, None).finish_reason,
+        m.model, "claude/claude-opus-5",
+        "named for the door the session runs on, as TurnStarted names it"
+    );
+    assert_eq!(
+        metrics_of("t1", "claude", &f, true, Instant::now(), None, None).finish_reason,
         FinishReason::Aborted
     );
+}
+
+/// A Claude Code result is one `round` row, so `letibot usage` sums it beside every other
+/// door's: input counts the cache write and the cache read, cached is the read, the price is this
+/// daemon's delta of Claude Code's lifetime total, and the provider names the engine. Before this
+/// the turn wrote a `turn.end` row with an empty model and no tokens, and a Claude Code session
+/// was invisible in every usage reading.
+#[test]
+fn a_claude_code_result_is_one_round_row_a_usage_report_can_sum() {
+    let f = Finish {
+        subtype: "success".into(),
+        input_tokens: 4,
+        cache_read: 100,
+        cache_write: 20,
+        output_tokens: 7,
+        cost_usd: Some(0.25),
+        ..Default::default()
+    };
+    let m = metrics_of(
+        "s-1#t3",
+        "claude/claude-opus-5",
+        &f,
+        false,
+        Instant::now(),
+        Some(250_000),
+        Some(900_000),
+    );
+    let mut meter = crate::instruments::TurnMeter::default();
+    let ((), got) = letibot_metrics::capture(|| {
+        meter.begin("s-1", "prompt", 0, None);
+        meter_claude_round(&mut meter, "s-1", "s-1#t0", &m);
+    });
+    let round = got
+        .iter()
+        .find(|e| e.kind == letibot_metrics::kind::ROUND)
+        .expect("the result's round row");
+    assert_eq!(round.name.as_deref(), Some("claude/claude-opus-5"));
+    assert_eq!(round.session_id.as_deref(), Some("s-1"));
+    assert_eq!(round.n, [Some(124), Some(100), Some(7)]);
+    assert_eq!(round.get("cost_micros_usd"), Some(&250_000u64.into()));
+    assert_eq!(round.get("provider"), Some(&"claude-code".into()));
+    assert_eq!(round.get("ledger_tokens"), Some(&0u64.into()), "no ledger");
+    // The turn's own end carries what its round did, instead of an empty model and zeros.
+    let ((), got) = letibot_metrics::capture(|| {
+        meter.end(
+            "s-1",
+            "s-1#t0",
+            Some(&Ok(Reply {
+                text: String::new(),
+                metrics: vec![m.clone()],
+                rounds: 1,
+                tool_calls: 0,
+                truncated: false,
+            })),
+            |_| None,
+        );
+    });
+    let end = got
+        .iter()
+        .find(|e| e.kind == letibot_metrics::kind::TURN_END)
+        .expect("the turn's end");
+    assert_eq!(end.name.as_deref(), Some("claude/claude-opus-5"));
+    assert_eq!(end.n, [Some(124), Some(100), Some(7)]);
+    assert_eq!(end.get("cost_micros_usd"), Some(&250_000u64.into()));
 }
 
 #[test]

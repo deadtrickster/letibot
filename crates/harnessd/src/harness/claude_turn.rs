@@ -592,6 +592,7 @@ impl Harness {
         self.persist()?;
         self.claude_limit(&finish);
         let metrics = self.claude_finish_metrics(&turn_id, &finish, stopped, began);
+        self.claude_meter_round(&metrics);
         events.emit(TurnEvent::TurnFinished {
             turn_id,
             finish_reason: metrics.finish_reason,
@@ -640,7 +641,27 @@ impl Harness {
             }
             None => (None, None),
         };
-        metrics_of(turn_id, f, stopped, began, cost_micros, lifetime_micros)
+        metrics_of(
+            turn_id,
+            &self.cfg.claude.name(),
+            f,
+            stopped,
+            began,
+            cost_micros,
+            lifetime_micros,
+        )
+    }
+
+    /// One result as a `round` row, the unit a usage report sums (`letibot_metrics::usage`): see
+    /// [`meter_claude_round`]. The turn's own `turn.end` row then carries the same numbers instead
+    /// of an empty model and zeros.
+    fn claude_meter_round(&mut self, m: &TurnMetrics) {
+        meter_claude_round(
+            &mut self.meter,
+            &self.cfg.session_id,
+            &self.session.transcript_id,
+            m,
+        );
     }
 
     /// A subagent's row, kept as a letibot child session of this one: `<session>-agent-<call>`,
@@ -1051,10 +1072,23 @@ fn trailing_start(items: &[TranscriptItem]) -> usize {
         .map_or(0, |i| i + 1)
 }
 
-/// Claude Code's own counts and cost. No ledger and no prefix check: neither means anything for a
-/// prompt this daemon never builds.
+/// Claude Code's own counts and cost as one `round` row: named for the door the session runs on,
+/// `claude-code` as the provider, and no ledger because this daemon never builds the prompt. It is
+/// what `letibot usage` sums for a Claude Code turn, children on Claude Code included.
+fn meter_claude_round(
+    meter: &mut crate::instruments::TurnMeter,
+    session: &str,
+    transcript: &str,
+    m: &TurnMetrics,
+) {
+    meter.round(session, transcript, m, 0, Some("claude-code"));
+}
+
+/// Claude Code's own counts and cost, named for the door the session runs on (`claude[/model]`).
+/// No ledger and no prefix check: neither means anything for a prompt this daemon never builds.
 fn metrics_of(
     turn_id: &str,
+    model: &str,
     f: &Finish,
     stopped: bool,
     began: Instant,
@@ -1065,7 +1099,7 @@ fn metrics_of(
     let prompt = f.input_tokens + f.cache_read + f.cache_write;
     TurnMetrics {
         turn_id: turn_id.to_string(),
-        model: "claude-code".into(),
+        model: model.to_string(),
         dialect_template_sha: String::new(),
         ledger_head_sent: String::new(),
         prompt_tokens: prompt,

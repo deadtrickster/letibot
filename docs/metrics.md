@@ -98,7 +98,7 @@ not in `n1/n2/n3` is in `attrs`.
 |---|---|---|---|---|
 | `turn.start` | the door: `prompt`, `message`, `wake`, `nag`, `census`, `bang`, `reseat`, `fallback` | - | fill tokens / window / rounds | model, cause |
 | `turn.end` | model | `eos`, `length`, `aborted`, `wall`, `stalled`, `loop-bound`, `failed` | prompt / cached / output, summed over rounds | door, rounds, tool_calls, tool_errors, ttfb_ms, cost_micros_usd |
-| `round` | model | finish reason | prompt / cached / output | ttfb_ms, prompt_ms, predicted_ms, ledger_tokens, server_prompt_tokens, id_slot, provider |
+| `round` | model | finish reason | prompt / cached / output | ttfb_ms, prompt_ms, predicted_ms, ledger_tokens, server_prompt_tokens, id_slot, provider, cost_micros_usd. A Claude Code result is one row too: `claude[/model]` named, provider `claude-code`, no ledger (§3.3) |
 | `warm` | model | `warm`, `cancelled`, `failed` | prompt / cached / output | door, cost_micros_usd |
 | `tool.call` | tool | the outcome's own tag: `ok`, `abstained`, `backgrounded`, … | inline bytes / full bytes / peak KiB | cap_kib, oom_kills, repairs, edit, spilled |
 | `web_fetch.fallback` | `deepseek` | `ok`, `failed` | 1 call / - / - | status, cost_micros_usd |
