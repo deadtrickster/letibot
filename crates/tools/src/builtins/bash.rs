@@ -727,13 +727,9 @@ pub fn head_context(foreground: &ForegroundPolicy, memory: &MemoryPolicy) -> Str
 /// and the head's fixed text so every session on every box shares the bytes.
 fn description_with(foreground: &str, memory: &str) -> String {
     format!(
-        "Run a shell command in the session's workspace and return its output. Give `command`; \
-         optional `cwd` (relative to workspace), `timeout_ms`, `slug`, `background: true`, \
-         `wake`, `scope`, `memory`. {foreground} Every run is a job id: output is capped \
+        "Run a shell command in the session's workspace and return its output. {foreground} Every run is a job id: output is capped \
          inline, rest via `job_output`. A background job's completion is not waited for: \
-         {} **Give `slug`** when a person should recognise the job (`release-build`): it labels \
-         the transcript and jobs pane and is accepted by `job_output`, `job_kill` and \
-         `job_wait`; never restate the command, and omit it for none. **Do not build your own \
+         {} **Give `slug`** when a person should recognise the job. **Do not build your own \
          clock:** no `sleep`, `tail -f` or `until …; do sleep …` wait loop — the completion \
          arrives anyway, and a loop cannot end early or fail cleanly. Stop a job with \
          `job_kill`. Every process is in a cgroup scope: foreground dies with the turn, \
