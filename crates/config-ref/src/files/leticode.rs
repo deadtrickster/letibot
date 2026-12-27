@@ -48,7 +48,7 @@ pub const LETICODE: File = File {
             note: "Usage limits and model API deadlines. A plugin layer answering `limit_decide` decides a limit in place of `on_limit`, `wait_if_within` and the fallback lists.",
             needs: "",
             keys: &[
-                k("on_limit", "\"wait\" | \"switch\"", "switch with a fallback, else wait", PW, "on a usage limit: park until the reset, or move to the next fallback", "\"switch\""),
+                k("on_limit", "\"wait\" | \"switch\"", "switch with a fallback, else wait", PW, "on a usage limit: park until the reset, or move to the next fallback; with every fallback full (`max_concurrent`), park until the first of them has a seat or the reset comes", "\"switch\""),
                 k("wait_if_within", "span (45m, 1h30m, 90s, 2d, 0)", "45m", PW, "with switch: a reset this close is waited for anyway; 0 never waits", "\"45m\""),
                 k("limit_probe", "list of spans", "[2m, 5m, 15m, 30m, 1h]", PW, "a park re-tries the refused request on these steps before its reset, the last repeating; [] never", "[\"2m\", \"5m\", \"15m\"]"),
                 k("offline_budget", "span (1h, 30m, 90s)", "1h", PW, "how long a turn keeps retrying while the box has no network (name resolution, no route) before it ends saying so; those waits spend no retry, and 0 or a negative span is refused", "\"1h\""),

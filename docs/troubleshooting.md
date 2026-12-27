@@ -72,8 +72,10 @@ status row names the reset. Read `on_limit`, `wait_if_within` and `[fallback]` i
 
 **Fix.** Add a `[fallback]` entry for the model, for example
 `"kimi-code-global/*" = ["deepseek/deepseek-v4-flash"]`, and keep `on_limit = "switch"` (the
-default when a fallback exists). A reset within `wait_if_within` (45m) is waited for. To move a
-parked turn now, press Esc to end it, or switch the model with `/models`, which retries it there.
+default when a fallback exists). A reset within `wait_if_within` (45m) is waited for. When every
+name in the list is full (`max_concurrent` in `providers.toml`), the status row adds `or until a
+seat frees on ...` and the session moves to the first that frees. A longer list waits less. To move
+a parked turn now, press Esc to end it, or switch the model with `/models`, which retries it there.
 
 ## Stale prompt card on shadow sessions
 

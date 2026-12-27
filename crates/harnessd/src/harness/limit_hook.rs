@@ -162,7 +162,7 @@ impl Harness {
                 };
                 // A hook that named an instant stated it; one that leaned on the refusal's own
                 // reset inherits only what the refusal said, which may be nothing.
-                let said = self.park_until(at, None, e, out.when.is_some());
+                let said = self.park_until(at, None, e, out.when.is_some(), Vec::new());
                 Some(AfterTheLadder::Parked { said })
             }
             limit::Do::Switch { provider, model } => {

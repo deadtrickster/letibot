@@ -4017,6 +4017,11 @@ impl Harness {
         // and the prompt is already a row the reset's turn answers. A session moved off the parked model
         // owes nothing to its clock, so this round continues the parked turn and the park is lifted.
         let unparked = self.unpark_after_a_switch().is_some();
+        // A seat that freed since the last idle pass takes this turn; the new door's window may be
+        // the smaller one.
+        if !unparked && self.move_to_a_freed_seat().is_some() {
+            self.stop_the_turn_at_the_wall(round)?;
+        }
         if !unparked
             && let Some(park) = self.limit_park.clone()
             && park.until_ms > self.limit_now_ms()
@@ -5689,62 +5694,13 @@ impl Harness {
             return None;
         }
         for name in list {
-            // Once each, never the model that just refused. Skipped: a spent name, the one answering (a
-            // no-op switch), and one the provider has put a time on - a limited fallback is no fallback.
+            // Once each, never the model that just refused. A name skipped below is not marked
+            // tried: what stands in its way may lift.
             if tried.contains(&name) || name == here {
                 continue;
             }
-            if self.limited_until(&name).is_some() {
-                self.fallback_skip(
-                    &name,
-                    "the provider has already put a time on this model's own limit, so a switch \
-                     there would meet the same refusal",
-                );
-                continue;
-            }
-            // And one behind a key that cannot pay. A `402` is the ACCOUNT's: the operator's
-            // `deepseek-flash` answered it, the list went on to `deepseek-v4-flash`, and that is
-            // the same empty account. Every preset that routes to it is out, daemon-wide, until a
-            // call on it succeeds.
-            if let Some(why) = self.account_out_of(&name) {
-                self.fallback_skip(&name, &why);
-                continue;
-            }
-            // And a door already marked out of balance in its own name: the account is the wider
-            // fact, and a `providers.toml` door is not in `presets::ALL`, so this is the half the
-            // account rule cannot see.
-            if let Some(why) = self.door_out_of_balance(&name) {
-                self.fallback_skip(&name, &why);
-                continue;
-            }
-            // A smaller window is taken with a fold at the move, unless that fold already
-            // failed for this session: then it would fail again every turn.
-            if self.move_fold_failed
-                && let Some((resident, window)) = self.too_small_for_it_by_name(&name)
-            {
-                self.fallback_skip(
-                    &name,
-                    &format!(
-                        "this conversation holds about {resident} tokens and that door's window \
-                         is {window}, and a fold to fit a smaller window already failed for this \
-                         session"
-                    ),
-                );
-                continue;
-            }
-            // And one whose server says every seat is working. A fallback exists to escape a
-            // door that cannot answer, and a seat this box cannot get is that same wait wearing a
-            // new name — with the count read at the server, so the sessions other hosts are running
-            // there are in it. `switch_on_a_refusal` would refuse it anyway; saying it here is what
-            // puts the numbers in the skip line instead of in a build failure.
-            if let Some((busy, capacity)) = self.no_seat_for_by_name(&name) {
-                self.fallback_skip(
-                    &name,
-                    &format!(
-                        "all {capacity} of its seats are working ({busy}/{capacity} busy on the \
-                         server), so a round moved there would queue inside it"
-                    ),
-                );
+            if let Some(skip) = self.not_a_fallback_now(&name) {
+                self.fallback_skip(&name, skip.why());
                 continue;
             }
             tried.push(name.clone());
@@ -5754,6 +5710,66 @@ impl Harness {
             }
         }
         None
+    }
+
+    /// Why a session cannot move to `name` now, or `None` when it can: the one rule the walk of the
+    /// list and the queue for a seat share.
+    pub(super) fn not_a_fallback_now(&mut self, name: &str) -> Option<FallbackSkip> {
+        if self.limited_until(name).is_some() {
+            return Some(FallbackSkip::Refused(
+                "the provider has already put a time on this model's own limit, so a switch \
+                 there would meet the same refusal"
+                    .into(),
+            ));
+        }
+        // A `402` is the ACCOUNT's: every preset that routes to it is out, daemon-wide, until a call
+        // on it succeeds. The door's own mark is asked too, since a `providers.toml` door is not in
+        // `presets::ALL` and the account rule cannot see it.
+        if let Some(why) = self
+            .account_out_of(name)
+            .or_else(|| self.door_out_of_balance(name))
+        {
+            return Some(FallbackSkip::Refused(why));
+        }
+        // A smaller window is taken with a fold at the move, unless that fold already
+        // failed for this session: then it would fail again every turn.
+        if self.move_fold_failed
+            && let Some((resident, window)) = self.too_small_for_it_by_name(name)
+        {
+            return Some(FallbackSkip::Refused(format!(
+                "this conversation holds about {resident} tokens and that door's window is \
+                 {window}, and a fold to fit a smaller window already failed for this session"
+            )));
+        }
+        // Last, because it is the one reason that lifts by itself in minutes. The count is the
+        // server's, so the sessions other hosts are running there are in it.
+        self.no_seat_for_by_name(name).map(|(busy, capacity)| {
+            FallbackSkip::Full(format!(
+                "all {capacity} of its seats are working ({busy}/{capacity} busy on the \
+                 server), so a round moved there would queue inside it"
+            ))
+        })
+    }
+
+    /// The `[fallback]` names a limited session may still move to once a seat frees, in list order:
+    /// every name but the ones `tried` and the ones refused for a reason a free seat does not lift.
+    pub(super) fn fallbacks_worth_queueing_for(&mut self, tried: &[String]) -> Vec<String> {
+        if self.chosen_switch_waiting().is_some() {
+            return Vec::new();
+        }
+        let here = self.model_name();
+        let mut names =
+            crate::leticode_config::fallback_for(&self.cfg.fallback_for, &self.cfg.fallback, &here)
+                .to_vec();
+        names.retain(|name| {
+            *name != here
+                && !tried.contains(name)
+                && !matches!(
+                    self.not_a_fallback_now(name),
+                    Some(FallbackSkip::Refused(_))
+                )
+        });
+        names
     }
 
     /// The account behind a switch name - `deepseek` of `deepseek/deepseek-v4-flash`, then
@@ -5840,10 +5856,37 @@ impl Harness {
         e: &letibot_turn::HttpError,
     ) -> Result<String, String> {
         let here = self.model_name();
+        let target = self.pend_a_forced_move(name)?;
+        // A move made for MONEY leaves the way home open: the door it left is out of the way the
+        // moment a call on its account succeeds, and the next turn is decided again
+        // (`reconsider_the_fallback_home`). Other refusals have no such fact to wait on, so their
+        // move stands until a person or another refusal moves it.
+        if letibot_http::retry::Policy::is_out_of_money(e) {
+            self.fallback_home = Some(here.clone());
+        }
+        // The work goes on: `run_turn` opens this turn after the refused one ends, with the notice as
+        // its user item. Not when this turn is already a continuation, or a fallback chain would
+        // ping-pong between two names for ever.
+        if !self.in_fallback_continuation() {
+            // The sentence goes through the one door HERE, where the two models it names are in
+            // hand: `continue_after_fallback` says what this decided, and the turn opens with it.
+            let said = fallback_continuation_notice(&here, &target, e);
+            let facts = Facts::Fallback {
+                was: here.clone(),
+                now: target.clone(),
+            };
+            self.fallback_continuation = Some(self.say_kept(&facts, said));
+        }
+        Ok(target)
+    }
+
+    /// Record a move to `name` that nobody typed, for [`Harness::take_the_fallbacks_move_now`] or
+    /// the turn's end to make. `Err` is why `name` cannot be taken; nothing has changed then.
+    pub(super) fn pend_a_forced_move(&mut self, name: &str) -> Result<String, String> {
+        let here = self.model_name();
         let (provider, model) = crate::slash::split_model_name(name);
-        // The resolver's own notes are dropped on the success arm, deliberately: a
-        // fallback is a switch nobody typed, so the sentence that has to be right is
-        // `fallback_notice`'s, said by the caller with the provider's refusal in it.
+        // The resolver's notes are dropped: the sentence that has to be right is the caller's, with
+        // the refusal that forced the move in it.
         let (choice, _notes) = match crate::slash::models_choice(
             &provider,
             model.as_deref(),
@@ -5862,43 +5905,20 @@ impl Harness {
                     .into(),
             );
         };
-        // The note the `models_choice` resolver came back with is not carried: a
-        // fallback is a switch nobody typed, so the sentence that matters is
-        // `fallback_notice`'s, said by the caller with the provider's own refusal in it.
         let target = model_name_of(&Some(pc.clone()));
-        self.refused_door = Some(here.clone());
+        self.refused_door = Some(here);
         self.pend_switch(Some(pc), target.clone());
         if let Some(p) = self.pending_switch.as_mut() {
             p.forced = true;
         }
-        // A move made for MONEY leaves the way home open: the door it left is out of the way the
-        // moment a call on its account succeeds, and the next turn is decided again
-        // (`reconsider_the_fallback_home`). Other refusals have no such fact to wait on, so their
-        // move stands until a person or another refusal moves it.
-        if letibot_http::retry::Policy::is_out_of_money(e) {
-            self.fallback_home = Some(here.clone());
-        }
         // Nobody chose this one, so a pick the limit's way back held no longer says what answers.
         self.a_forced_switch_leaves_the_pick();
-        // The work goes on: `run_turn` opens this turn after the refused one ends, with the notice as
-        // its user item. Not when this turn is already a continuation, or a fallback chain would
-        // ping-pong between two names for ever.
-        if !self.in_fallback_continuation() {
-            // The sentence goes through the one door HERE, where the two models it names are in
-            // hand: `continue_after_fallback` says what this decided, and the turn opens with it.
-            let said = fallback_continuation_notice(&here, &target, e);
-            let facts = Facts::Fallback {
-                was: here.clone(),
-                now: target.clone(),
-            };
-            self.fallback_continuation = Some(self.say_kept(&facts, said));
-        }
         Ok(target)
     }
 
     /// A fallback name that could not be taken, said. Its own code and not the spent ladder's: the
     /// round is still being taken again, and what this adds is why it is not going *there*.
-    fn fallback_skip(&self, name: &str, why: &str) {
+    pub(super) fn fallback_skip(&self, name: &str, why: &str) {
         self.hub.warn(
             "model_fallback_skip",
             format!(
@@ -7358,6 +7378,21 @@ fn outage_span(ms: u64) -> String {
 /// second copy of this rule looks like.
 fn attempts_word(n: u32) -> &'static str {
     if n == 1 { "attempt" } else { "attempts" }
+}
+
+/// Why a `[fallback]` name is passed over. A full door is apart because a seat frees by itself: a
+/// limited session with nowhere else to go waits for one.
+pub(super) enum FallbackSkip {
+    Full(String),
+    Refused(String),
+}
+
+impl FallbackSkip {
+    fn why(&self) -> &str {
+        match self {
+            FallbackSkip::Full(why) | FallbackSkip::Refused(why) => why,
+        }
+    }
 }
 
 /// The retry notice for a session that moves because the model is OUT: what refused, what it said, where the

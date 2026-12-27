@@ -29,7 +29,24 @@ pub struct LimitPark {
     /// worded from this: a guessed instant has not arrived merely because the clock passed it.
     #[serde(default)]
     pub stated: bool,
+    /// The `[fallback]` doors this park waits for a seat on: every one was full when the limit hit.
+    /// `None` waits for the reset alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seats: Option<SeatQueue>,
 }
+
+/// A parked session's place behind full `[fallback]` doors: the first with a free seat takes it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SeatQueue {
+    /// The doors, in `/models` spelling and the list's order.
+    pub doors: Vec<String>,
+    /// When their servers are asked next, on the clock a park is measured by.
+    pub ask_ms: u64,
+}
+
+/// How often a parked session asks the full doors for a seat. Longer than a round's own beat: this
+/// lasts for hours, on the thread that serves other sessions.
+const SEAT_BEAT_MS: u64 = 10_000;
 
 impl LimitPark {
     /// The instant in a person's words - `21:02:27 UTC` - for the status row and every sentence
@@ -189,15 +206,19 @@ impl Harness {
         Some(if self.park_moved() {
             self.limit_now_ms()
         } else {
-            p.until_ms
+            p.seats
+                .as_ref()
+                .map_or(p.until_ms, |q| q.ask_ms.min(p.until_ms))
         })
     }
 
     /// Is the turn this park owes due, as of `now_ms`?
     pub fn limit_park_due(&self, now_ms: u64) -> bool {
-        self.limit_park
-            .as_ref()
-            .is_some_and(|p| p.until_ms <= now_ms || self.park_moved())
+        self.limit_park.as_ref().is_some_and(|p| {
+            p.until_ms <= now_ms
+                || p.seats.as_ref().is_some_and(|q| q.ask_ms <= now_ms)
+                || self.park_moved()
+        })
     }
 
     /// Has a switch moved this session off the model it is parked on?
@@ -466,13 +487,15 @@ impl Harness {
     /// session's own log, and the turn's ending. The park itself is bounded by
     /// [`letibot_http::reset::LONGEST`], so a weekly limit is asked again rather than slept through.
     /// `stated` is whether the provider said that instant itself; a park on a guessed one writes no
-    /// transcript row until a round is taken (see [`Harness::a_round_answered`]).
+    /// transcript row until a round is taken (see [`Harness::a_round_answered`]). `queue` is the
+    /// full `[fallback]` doors whose first free seat ends the park early; empty is none.
     pub(crate) fn park_until(
         &mut self,
         reset_ms: u64,
         words: Option<String>,
         e: &letibot_turn::HttpError,
         stated: bool,
+        queue: Vec<String>,
     ) -> String {
         let model = self.model_name();
         let said = said_one_line(&e.to_string(), 200);
@@ -504,8 +527,19 @@ impl Harness {
                 .map_or(u64::MAX, |at| at.saturating_add(jitter));
             reset_ms.min(bound).min(probe_ms)
         };
-        let words = words.unwrap_or_else(|| park_words(now, until_ms, reset_ms));
-        self.set_a_park(until_ms, reset_ms, &model, &said, stated, &words);
+        let park = LimitPark {
+            until_ms,
+            reset_ms,
+            model: model.clone(),
+            said: said.clone(),
+            stated,
+            seats: (!queue.is_empty()).then(|| SeatQueue {
+                doors: queue,
+                ask_ms: now.saturating_add(SEAT_BEAT_MS),
+            }),
+        };
+        let words = words.unwrap_or_else(|| park_words(now, &park));
+        self.set_a_park(park, &words);
         self.hub.warn(
             "limit_park",
             format!(
@@ -518,27 +552,91 @@ impl Harness {
     }
 
     /// Arm a park and put it everywhere it is read: the session row, the status row, the seat.
-    fn set_a_park(
-        &mut self,
-        until_ms: u64,
-        reset_ms: u64,
-        model: &str,
-        said: &str,
-        stated: bool,
-        words: &str,
-    ) {
-        self.limit_park = Some(LimitPark {
-            until_ms,
-            reset_ms,
-            model: model.to_string(),
-            said: said.to_string(),
-            stated,
-        });
-        self.limit_probing.stated = stated;
+    fn set_a_park(&mut self, park: LimitPark, words: &str) {
+        let row = parked_row(self.limit_now_ms(), &park);
+        let until_ms = park.until_ms;
+        self.limit_probing.stated = park.stated;
+        self.limit_park = Some(park);
         self.save_limit_state();
-        let now = self.limit_now_ms();
-        self.write_limit_row(Some(parked_row(model, now, until_ms, reset_ms)));
+        self.write_limit_row(Some(row));
         self.seat.limited(Some((until_ms, words.to_string())));
+    }
+
+    /// A park queued for a seat takes the first of its doors, in list order, that has one: the move
+    /// a limit makes, late. `Some` is the notice the turn goes on with; the park is lifted and the
+    /// way back is owed at the reset.
+    pub(crate) fn move_to_a_freed_seat(&mut self) -> Option<String> {
+        let park = self.limit_park.clone()?;
+        let queue = park.seats.clone()?;
+        // Past the reset the session's own model is the one to ask.
+        if self.park_moved()
+            || self.chosen_switch_waiting().is_some()
+            || park.reset_ms <= self.limit_now_ms()
+        {
+            return None;
+        }
+        let door = queue
+            .doors
+            .iter()
+            .find(|name| self.not_a_fallback_now(name).is_none())?;
+        let moved = match self.pend_a_forced_move(door) {
+            Ok(target) => self.take_the_fallbacks_move_now(&target),
+            Err(why) => {
+                self.fallback_skip(door, &why);
+                false
+            }
+        };
+        if !moved {
+            self.leave_the_queue_of(door);
+            return None;
+        }
+        self.lift_the_park();
+        self.limit_probing = Probing::default();
+        self.limit_record = None;
+        let next = self.model_name();
+        self.note_the_way_back_from_a_limit(&park.model, park.reset_ms, Some(next.clone()));
+        let why = switch_words(
+            &park.model,
+            self.limit_now_ms(),
+            park.reset_ms,
+            self.cfg.wait_if_within,
+            &next,
+        );
+        self.write_limit_row(Some(why.clone()));
+        // A watcher was told `limited` at the park; this is the same fact with where the work went.
+        self.hub.publish(SessionEvent::ProviderTrouble {
+            kind: letibot_http::retry::Trouble::RateLimit.name().to_string(),
+            model: park.model.clone(),
+            detail: park.said.clone(),
+            reset_ms: Some(park.reset_ms),
+            count: self.trouble_count.max(1),
+            switched_to: Some(next.clone()),
+        });
+        self.hub.warn(
+            "model_fallback",
+            format!("[fallback] {why}. A seat freed there, so the parked turn goes on there now."),
+        );
+        Some(moved_off_words(&park.model, &next))
+    }
+
+    /// A queued door that has a seat and still cannot be moved to is asked no more: the same refusal
+    /// every beat is a line nobody reads. One that filled in between keeps its place.
+    fn leave_the_queue_of(&mut self, door: &str) {
+        if matches!(
+            self.not_a_fallback_now(door),
+            Some(super::turns::FallbackSkip::Full(_))
+        ) {
+            return;
+        }
+        let Some(mut park) = self.limit_park.clone() else {
+            return;
+        };
+        if let Some(queue) = park.seats.as_mut() {
+            queue.doors.retain(|name| name != door);
+        }
+        park.seats = park.seats.filter(|q| !q.doors.is_empty());
+        let words = park_words(self.limit_now_ms(), &park);
+        self.set_a_park(park, &words);
     }
 
     /// The reset has come: clear the park, say it, and hand back the notice the resumed turn opens
@@ -551,6 +649,16 @@ impl Harness {
         }
         if self.park_moved() {
             return self.unpark_after_a_switch();
+        }
+        if let Some(notice) = self.move_to_a_freed_seat() {
+            return Some(notice);
+        }
+        let now = self.limit_now_ms();
+        if let Some(queue) = self.limit_park.as_mut().and_then(|p| p.seats.as_mut()) {
+            queue.ask_ms = now.saturating_add(SEAT_BEAT_MS);
+        }
+        if self.limit_park.as_ref().is_some_and(|p| p.until_ms > now) {
+            return None;
         }
         // The cheap question first, where the door answers it: the plan's report of its own windows
         // is one small GET, and one that still shows a window spent means the parked conversation
@@ -620,21 +728,20 @@ impl Harness {
     /// stays parked, to the earlier of the plan's instant and the next step of the backoff, and no
     /// request goes out. The step advances, so a plan that keeps saying `spent` is read again on a
     /// growing interval rather than every beat.
-    fn hold_the_park_for_the_plan(&mut self, parked: &LimitPark, at: u64) {
+    pub(crate) fn hold_the_park_for_the_plan(&mut self, parked: &LimitPark, at: u64) {
         let now = self.limit_now_ms();
         self.limit_probing.refused += 1;
         let jitter = self.limit_probing.jitter_ms();
         let reset_ms = at.saturating_add(jitter);
         let until_ms = reset_ms.min(self.step_from(now, jitter));
-        let words = park_words(now, until_ms, reset_ms);
-        self.set_a_park(
+        let park = LimitPark {
             until_ms,
             reset_ms,
-            &parked.model,
-            &parked.said,
-            true,
-            &words,
-        );
+            stated: true,
+            ..parked.clone()
+        };
+        let words = park_words(now, &park);
+        self.set_a_park(park, &words);
         self.hub.warn(
             "limit_park_held",
             format!(
@@ -672,12 +779,7 @@ impl Harness {
                 clock_words_from(now, park.reset_ms)
             ),
         );
-        Some(format!(
-            "[limit] this turn was parked on {}'s usage limit and the session has moved to {here}; \
-             nothing it did was lost. Pick the work up where it stopped and carry on; do not repeat \
-             what is already done.",
-            park.model
-        ))
+        Some(moved_off_words(&park.model, &here))
     }
 
     /// The turn a park owes, opened at the reset by a notice in the harness's voice: the same door
@@ -1053,13 +1155,8 @@ impl Harness {
         self.ask_a_restored_park_early(now);
         match self.limit_park.clone() {
             Some(park) => {
-                let words = park_words(now, park.until_ms, park.reset_ms);
-                self.write_limit_row(Some(parked_row(
-                    &park.model,
-                    now,
-                    park.until_ms,
-                    park.reset_ms,
-                )));
+                let words = park_words(now, &park);
+                self.write_limit_row(Some(parked_row(now, &park)));
                 self.seat.limited(Some((park.until_ms, words)));
                 self.hub.warn(
                     "limit_park_restored",
@@ -1157,7 +1254,7 @@ impl Harness {
                     if left < within {
                         let until = reset_ms.saturating_add(self.limit_probing.jitter_ms());
                         let words = wait_words(now, until, within);
-                        let said = self.park_until(reset_ms, Some(words), e, stated);
+                        let said = self.park_until(reset_ms, Some(words), e, stated, Vec::new());
                         return AfterTheLadder::Parked { said };
                     }
                     if let Some(next) = self.fall_back_from(e, tried) {
@@ -1171,9 +1268,13 @@ impl Harness {
                         return AfterTheLadder::Moved { next, why };
                     }
                 }
-                // No usable fallback - none named, or every one of them limited too - so waiting
-                // is the only answer left, and it is the one the operator ruled for anyway.
-                let said = self.park_until(reset_ms, None, e, stated);
+                // No usable fallback now, so the session waits: for the reset, or for the first seat
+                // on a fallback that is only full.
+                let queue = match self.cfg.on_limit {
+                    OnLimit::Switch => self.fallbacks_worth_queueing_for(tried),
+                    OnLimit::Wait => Vec::new(),
+                };
+                let said = self.park_until(reset_ms, None, e, stated, queue);
                 AfterTheLadder::Parked { said }
             }
             LimitAnswer::Retry => AfterTheLadder::Retry,
@@ -1327,29 +1428,54 @@ fn kept_words(limited: &str, pick: &Pick) -> String {
     )
 }
 
+/// The notice a parked turn goes on with once the session is on another model.
+fn moved_off_words(limited: &str, here: &str) -> String {
+    format!(
+        "[limit] this turn was parked on {limited}'s usage limit and the session has moved to \
+         {here}; nothing it did was lost. Pick the work up where it stopped and carry on; do not \
+         repeat what is already done."
+    )
+}
+
+/// What else ends the park: `, or until a seat frees on a/b or c/d`. Empty with no queue.
+fn queue_words(park: &LimitPark) -> String {
+    park.seats.as_ref().map_or_else(String::new, |q| {
+        format!(", or until a seat frees on {}", q.doors.join(" or "))
+    })
+}
+
 /// The status row while parked: the reset and the two ways out of the wait.
-fn parked_row(model: &str, now_ms: u64, until_ms: u64, reset_ms: u64) -> String {
-    let again = if until_ms < reset_ms {
-        format!(", asking again at {}", clock_words_from(now_ms, until_ms))
+fn parked_row(now_ms: u64, park: &LimitPark) -> String {
+    let again = if park.until_ms < park.reset_ms {
+        format!(
+            ", asking again at {}",
+            clock_words_from(now_ms, park.until_ms)
+        )
     } else {
         String::new()
     };
     format!(
-        "parked on {model}'s limit until {}{again} - esc ends the turn, /models switches",
-        clock_words_from(now_ms, reset_ms)
+        "parked on {}'s limit until {}{again}{} - esc ends the turn, /models switches",
+        park.model,
+        clock_words_from(now_ms, park.reset_ms),
+        queue_words(park)
     )
 }
 
 /// The park with no choice in it: `paused until 21:02:27 UTC`, or for a reset past the park's
 /// bound, `limited until Thu 14:00:00 UTC, asking again at 03:22:29 UTC`.
-fn park_words(now_ms: u64, until_ms: u64, reset_ms: u64) -> String {
-    if until_ms >= reset_ms {
-        return format!("paused until {}", clock_words_from(now_ms, until_ms));
+fn park_words(now_ms: u64, park: &LimitPark) -> String {
+    let queue = queue_words(park);
+    if park.until_ms >= park.reset_ms {
+        return format!(
+            "paused until {}{queue}",
+            clock_words_from(now_ms, park.until_ms)
+        );
     }
     format!(
-        "limited until {}, asking again at {}",
-        clock_words_from(now_ms, reset_ms),
-        clock_words_from(now_ms, until_ms)
+        "limited until {}, asking again at {}{queue}",
+        clock_words_from(now_ms, park.reset_ms),
+        clock_words_from(now_ms, park.until_ms)
     )
 }
 
@@ -1405,13 +1531,31 @@ mod tests {
             switch_words("glm", at - 3 * 86_400_000, at, m45, "deepseek"),
             "glm reset Sat 21:02:27 UTC is past wait_if_within 45m - on deepseek until then"
         );
+        let mut park = LimitPark {
+            until_ms: at,
+            reset_ms: at,
+            model: "glm".into(),
+            said: String::new(),
+            stated: true,
+            seats: None,
+        };
         assert_eq!(
-            park_words(at - 3_600_000, at, at),
+            park_words(at - 3_600_000, &park),
             "paused until 21:02:27 UTC"
         );
+        park.until_ms = at - 3 * 86_400_000 + 6 * 3_600_000;
         assert_eq!(
-            park_words(at - 3 * 86_400_000, at - 3 * 86_400_000 + 6 * 3_600_000, at),
+            park_words(at - 3 * 86_400_000, &park),
             "limited until Sat 21:02:27 UTC, asking again at 03:02:27 UTC"
+        );
+        park.until_ms = at;
+        park.seats = Some(SeatQueue {
+            doors: vec!["a/b".into(), "c/d".into()],
+            ask_ms: 0,
+        });
+        assert_eq!(
+            park_words(at - 3_600_000, &park),
+            "paused until 21:02:27 UTC, or until a seat frees on a/b or c/d"
         );
     }
 

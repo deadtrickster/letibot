@@ -761,3 +761,29 @@ fn a_parked_session_moves_to_a_freed_seat_before_its_next_turn() {
     assert_eq!(l.h.model_name(), "first/m-first");
     assert_eq!(l.limited.rounds(), 1);
 }
+
+/// A plan that still reports its window spent holds the park without a request, and that hold
+/// keeps the place in line: the reset is hours away and the seat may be seconds.
+#[test]
+fn a_park_the_plan_holds_keeps_its_place_in_the_queue() {
+    let mut l = on_a_limited_door("limit-plan-hold", 1, 1);
+    l.say("say hello").expect_err("parked");
+    let parked = l.h.limit_park().expect("parked").clone();
+    l.h.hold_the_park_for_the_plan(&parked, parked.reset_ms);
+    l.first.now_busy(0);
+    l.clock.store(T0 + 60_000, Ordering::SeqCst);
+    assert_eq!(idle_pass(&mut l.h), 1, "the freed seat took the turn");
+    assert_eq!(l.h.model_name(), "first/m-first");
+}
+
+/// Once the reset has come the parked model is asked, not a fallback that has a seat by then.
+#[test]
+fn a_queued_park_past_its_reset_asks_its_own_model() {
+    let mut l = on_a_limited_door("limit-queue-reset", 1, 1);
+    l.say("say hello").expect_err("parked");
+    let reset = l.h.limit_park().expect("parked").reset_ms;
+    l.first.now_busy(0);
+    l.clock.store(reset, Ordering::SeqCst);
+    idle_pass(&mut l.h);
+    assert_eq!((l.limited.rounds(), l.first.rounds()), (2, 1));
+}
