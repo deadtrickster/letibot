@@ -32,8 +32,15 @@ pub struct Grant {
 
 impl Manifest {
     pub fn parse(text: &str) -> Result<Manifest, String> {
-        let _ = text;
-        Err("not built yet".into())
+        let m: Manifest = toml::from_str(text).map_err(|e| format!("{FILE}: {e}"))?;
+        let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+        if m.name.is_empty() || m.name.len() > NAME_MAX || !m.name.chars().all(plain) {
+            return Err(format!(
+                "{FILE}: `name` is 1 to {NAME_MAX} of a-z, 0-9 and `-`, not {:?}",
+                m.name
+            ));
+        }
+        Ok(m)
     }
 }
 
