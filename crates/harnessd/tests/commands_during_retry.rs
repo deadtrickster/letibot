@@ -804,3 +804,40 @@ fn a_verb_that_must_wait_says_so_at_once_during_the_ladder() {
         rec.warnings
     );
 }
+
+/// `/retry` sent while a turn runs (a plan check's turn on an idle session is one) waits for the
+/// court and says so at once, in the reply shape a seat's wait reads. The turn must not take the
+/// line and drop it.
+#[test]
+fn a_retry_during_a_turn_is_queued_and_said() {
+    let _env = lock_env();
+    let ds = Fake502::serve();
+    let target = FakeOk::serve();
+    let (rec, _hub) = drive("retry-queued", &ds, &target, {
+        let ds = Fake502 {
+            url: ds.url.clone(),
+            seen: ds.seen.clone(),
+        };
+        move |client, rx, _hub, rec| {
+            client.prompt(0, PROMPT).expect("prompt accepted");
+            wait_for(Duration::from_secs(5), "the first 502", || ds.seen() >= 1);
+            client.slash(0, "retry").expect("slash accepted");
+            assert!(
+                pump_until(rx, rec, Duration::from_secs(4), |r| {
+                    r.warnings.iter().any(|(c, d)| {
+                        c == "slash" && d.starts_with("/retry\nqueued behind the running turn")
+                    })
+                }),
+                "`/retry` got no answer while the turn ran: {:?}",
+                rec.warnings
+            );
+        }
+    });
+    assert!(
+        rec.warnings
+            .iter()
+            .any(|(c, d)| c == "slash" && d.starts_with("/retry\nqueued behind the running turn")),
+        "{:?}",
+        rec.warnings
+    );
+}
