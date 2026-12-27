@@ -87,12 +87,7 @@ fn a_verb_the_session_has_not_answered_is_queued_at_once() {
         began.elapsed()
     );
     assert_eq!(retry["queued"], json!(true), "{retry}");
-    assert!(
-        retry["said"]
-            .as_str()
-            .is_some_and(|s| s.starts_with("queued; the session's worker is starting")),
-        "{retry}"
-    );
+    assert_eq!(retry["said"], json!(tools::QUEUED_SAID), "{retry}");
 
     let began = Instant::now();
     let model = tools::call(

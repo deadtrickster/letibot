@@ -1305,8 +1305,15 @@ impl Bridge {
                 "said": "queued until the daemon takes the line; `leticode_status` says what it did",
             }));
         }
-        let said = h.run_slash(line)?;
-        Ok(json!({ "session": session, "command": verb, "said": said }))
+        match h.run_slash_or_queued(line, head::ACK_PATIENCE)? {
+            Some(said) => Ok(json!({ "session": session, "command": verb, "said": said })),
+            None => Ok(json!({
+                "session": session,
+                "command": verb,
+                "queued": true,
+                "said": QUEUED_SAID,
+            })),
+        }
     }
 
     /// A prompt into a session another head drives, through its own daemon, stored as `from`'s line.
@@ -1726,7 +1733,15 @@ impl Bridge {
                          session's worker opens. `leticode_status` names the model it is on",
             }));
         }
-        let said = h.set_model(model, when)?;
+        let Some(said) = h.set_model_or_queued(model, when, head::ACK_PATIENCE)? else {
+            return Ok(json!({
+                "session": session,
+                "model": model,
+                "when": when.word(),
+                "queued": true,
+                "said": QUEUED_SAID,
+            }));
+        };
         Ok(json!({
             "session": session,
             "model": model,
@@ -1749,8 +1764,15 @@ impl Bridge {
         // find that seat - this call names itself and lets the daemon decide.
         let seat = Bridge::breaker_claim(self.known_seat().as_deref(), session)?;
         let h = self.head_or_child(session)?;
-        let said = h.reopen_breaker(&seat)?;
-        Ok(json!({ "session": session, "seat": seat, "said": said }))
+        match h.reopen_breaker_or_queued(&seat, head::ACK_PATIENCE)? {
+            Some(said) => Ok(json!({ "session": session, "seat": seat, "said": said })),
+            None => Ok(json!({
+                "session": session,
+                "seat": seat,
+                "queued": true,
+                "said": QUEUED_SAID,
+            })),
+        }
     }
 
     /// The seat a breaker request may carry: this bridge's own, or the reason it holds no claim on
@@ -3254,6 +3276,10 @@ enum SendLine<'a> {
     /// Not a command at all: the ordinary case, which includes a line opening with a path.
     Prompt,
 }
+
+/// A seat's verb the daemon took and has not answered within [`head::ACK_PATIENCE`]. It applies
+/// in arrival order; a later refusal is a warning on the session, which `leticode_status` shows.
+pub const QUEUED_SAID: &str = "queued; the session's worker is starting; it applies when it opens";
 
 /// What a refused verb says. The rest of the daemon's verbs are a person's own commands - a grant,
 /// a landing, a login, a `clear` - and the tree lets only a keystroke run one (`answers.rs` refuses

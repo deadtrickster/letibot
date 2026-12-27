@@ -94,6 +94,11 @@ pub const SLASH_PATIENCE: Duration = Duration::from_secs(20);
 /// other starts. One deadline, not a retry, because `/models` is applied once.
 pub const MODEL_PATIENCE: Duration = Duration::from_secs(120);
 
+/// How long a seat's verb waits for the daemon's answer before saying the line is queued. A line
+/// the session takes at once is answered well inside it; one behind an opening worker or a busy
+/// court applies in arrival order, and the seat is not held for that.
+pub const ACK_PATIENCE: Duration = Duration::from_secs(5);
+
 /// How long `stop` waits for the daemon to ack the close. The ack follows the session's removal,
 /// which is quick; a daemon busy past this is reported as not confirmed.
 pub const CLOSE_PATIENCE: Duration = Duration::from_secs(30);
@@ -2613,12 +2618,61 @@ impl Head {
             .map_err(|e| e.to_string())
     }
 
+    /// [`Head::set_model`] for a seat: the answer when it comes within `patience`, `None` when the
+    /// line was delivered and the session has not answered yet.
+    pub fn set_model_or_queued(
+        &self,
+        want: &str,
+        when: ModelWhen,
+        patience: Duration,
+    ) -> Result<Option<String>, String> {
+        self.may_write()?;
+        self.slash_said_or_queued(&model_line(want, when), patience)
+    }
+
+    /// [`Head::run_slash`] for a seat, answered as [`Head::set_model_or_queued`] is.
+    pub fn run_slash_or_queued(
+        &self,
+        line: &str,
+        patience: Duration,
+    ) -> Result<Option<String>, String> {
+        self.may_write()?;
+        self.slash_said_or_queued(line.trim(), patience)
+    }
+
+    /// [`Head::reopen_breaker`] for a seat, answered as [`Head::set_model_or_queued`] is.
+    pub fn reopen_breaker_or_queued(
+        &self,
+        seat: &str,
+        patience: Duration,
+    ) -> Result<Option<String>, String> {
+        self.may_write()?;
+        self.slash_said_or_queued(&format!("gate reopen {seat}"), patience)
+    }
+
     /// Send a slash verb and wait for the answer to THIS line, not to one typed earlier.
     ///
     /// A `/models <name> <when>` line asked of a running turn is answered by the round in flight
     /// ([`State::switch_said`]), which `slash_verdict` does not count, so that answer is waited on
     /// too; its sentence names the model asked for.
     fn slash_said(&self, line: &str, patience: Duration) -> Result<String, String> {
+        self.slash_said_or_queued(line, patience)?.ok_or_else(|| {
+            format!(
+                "the daemon is up and kept this connection, but its session did not answer \
+                 `/{line}` within {patience:?}: the session's worker was still opening (a \
+                 host placement's first open, or a busy box). The request was sent once and \
+                 may still apply; ask `leticode_status` before repeating it"
+            )
+        })
+    }
+
+    /// [`Head::slash_said`] with the silence as `Ok(None)`: the line was written to the daemon,
+    /// which queues it on the session, and nothing has answered it within `patience`.
+    fn slash_said_or_queued(
+        &self,
+        line: &str,
+        patience: Duration,
+    ) -> Result<Option<String>, String> {
         let target = switch_target(line);
         let (before, said_before) = {
             let g = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -2636,7 +2690,7 @@ impl Head {
                 && said.line == line
             {
                 return if said.ok {
-                    Ok(said.said)
+                    Ok(Some(said.said))
                 } else {
                     Err(said.said)
                 };
@@ -2645,19 +2699,14 @@ impl Head {
                 && let Some((ok, said)) = g.switch_said.clone()
                 && target.as_ref().is_some_and(|t| said.contains(t.as_str()))
             {
-                return if ok { Ok(said) } else { Err(said) };
+                return if ok { Ok(Some(said)) } else { Err(said) };
             }
             if let Some(why) = &g.closed {
                 return Err(format!("the daemon closed this connection: {why}"));
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return Err(format!(
-                    "the daemon is up and kept this connection, but its session did not answer \
-                     `/{line}` within {patience:?}: the session's worker was still opening (a \
-                     host placement's first open, or a busy box). The request was sent once and \
-                     may still apply; ask `leticode_status` before repeating it"
-                ));
+                return Ok(None);
             }
             let (next, _) = self
                 .shared

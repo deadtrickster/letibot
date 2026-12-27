@@ -21,6 +21,7 @@ impl Harness {
         !matches!(
             Slash::parse(line),
             Slash::ModelsSet { .. }
+                | Slash::Retry
                 | Slash::Unknown { .. }
                 | Slash::FlowyStatus
                 | Slash::FlowyLogin { .. }
@@ -307,7 +308,8 @@ pub(crate) fn announce_deferred_slashes(hub: &Hub) {
     let deferred: Vec<QueuedCommand> = hub.queued_commands_matching(|kind| match kind {
         CommandKind::Slash { line } => matches!(
             Slash::parse(line),
-            Slash::Unknown { .. }
+            Slash::Retry
+                | Slash::Unknown { .. }
                 | Slash::FlowyStatus
                 | Slash::FlowyLogin { .. }
                 | Slash::FlowyLogout
@@ -328,7 +330,7 @@ pub(crate) fn announce_deferred_slashes(hub: &Hub) {
             hub.warn(
                 "slash",
                 format!(
-                    "/{} — queued behind the running turn; it runs when this turn ends",
+                    "/{}\nqueued behind the running turn; it runs when this turn ends",
                     crate::slash::echo(line)
                 ),
             );
