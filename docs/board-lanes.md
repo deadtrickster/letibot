@@ -33,6 +33,11 @@ One closed set of words (`crates/sessionlog/src/lane.rs`, `LaneState`):
 | `landed` | the merge row is `landed` (the queue's word that the commit is on `origin/<target>`), or a `withdrawn` row whose evidence says it is already on the target | `<branch> on <target>` |
 | `stale` | a non-terminal lane whose fact has not moved for `LANE_STALE_MS` (2 h), or a package session idle that long | what stood still and how long (`queued 3h`) |
 
+A GitHub PR fact for the same repository and branch is one more source (`LanePr`, below): a merged
+PR is `landed`, a PR whose checks are red is `red` (the failing check's name), a closed PR is `red`
+(`closed without merging`), an approved open PR is `queued`, a draft PR is `building`, an open PR is
+`in review`.
+
 `landed_local` is NOT `landed`: the push to `origin` failed, so the branch is on the local target
 only. It reads `red` with `landed locally; push to origin failed`.
 
@@ -48,17 +53,38 @@ only. It reads `red` with `landed locally; push to origin failed`.
 ### Precedence
 
 For a `queue` edge the merge row's state is the lane, then the review row's when the merge row is
-`moved` or `withdrawn` without a landed note.
+`moved` or `withdrawn` without a landed note. A PR fact for the branch (matched through the merge
+row's or review row's `repository` and `branch`) competes with those: a terminal PR lane (`landed`,
+`red`) wins over the queue's, and an active PR lane (`in review`, `queued`, `building`) speaks only
+where the queue has no lane.
 
 For a `child` edge:
 
 1. A running `rcheck` job or a running session that is newer than the newest review/merge row's
    last move is `checking` / `building` (the package has moved on to new work).
-2. The newest review/merge row's lane (`landed`, `red`, `checking`, `in review`, `queued`).
+2. The newest review/merge row's lane (`landed`, `red`, `checking`, `in review`, `queued`), with
+   the PR fact for that review's branch competing as it does for a `queue` edge.
 3. A running `rcheck` job on an idle session is `checking`.
 4. A running session is `building`.
 5. A session whose last activity is older than `LANE_STALE_MS` is `stale`.
 6. Otherwise no lane.
+
+### The PR fact input
+
+`LanePr` (`crates/sessionlog/src/lane.rs`) is the forge's word for one branch:
+
+- `repository`, `branch`: the key. A PR is matched to a row through the merge row's or review row's
+  `repository` and `branch`, never by PR number alone.
+- `head_sha`: the commit the facts were read at, so a stale fact is known for a fact about another
+  commit.
+- `number`, `state` (`open` | `draft` | `merged` | `closed`), `checks` (`none` | `pending` | `green`
+  | `red`), `review` (`pending` | `approved` | `changes_requested`), `failing_check` (the red check's
+  name, when the watcher has one), `at_ms` (when the watcher read it).
+
+Where it comes from: a PR watcher (not built here) that reads `gh pr view` per repository and branch
+and feeds the facts to the heads. The heads fill `LaneFacts.prs`; until the watcher exists the slice
+is empty and no lane reads a PR. The same slice is what the close guard reads for an open PR, so a
+watcher is the only piece the guard waits on for that blocker.
 
 A non-terminal lane is replaced by `stale` when its own fact's clock (`state_ms`, the gate's
 `started_ms`, the session's last activity) is older than `LANE_STALE_MS`; `landed` and `red` are
@@ -77,6 +103,42 @@ row that waits on something outside the machine.
 No head runs git for a lane: `landed` is the queue's word (`landed`), and a branch the queue settled
 as already on its target is `landed` from that row's evidence. A branch no queue row knows about has
 no landed fact to read, and reads `building`/`stale` from its session alone.
+
+## Marking a row done: refused while work is open
+
+A row marked `completed` while its work is still live is the same lie as a stale lane, so the close
+is guarded by one rule beside the lane's (`close_blockers`, `crates/sessionlog/src/lane.rs`). A row
+already finished has no blockers; an open row has a blocker for each of:
+
+| blocker | when | the refusal's words |
+|---|---|---|
+| live worker | a `child` edge's session is running (`SessionBrief.status.running`), a `job` edge's job is running, or the row's `when` job is running | `child <id> is still running` / `job <handle> is still running` |
+| open PR | a PR fact for the row's branch is `open` or `draft` | `PR #<n> (open) is open` / `PR #<n> (draft) is open` |
+| active wait | the row waits on the operator, a peer's `ask`, a monitor, a room item that is working, another board's row (`todo`), an `external` wait, a `pid`, an unknown edge, another row on the board that is not done, or a merge-queue row that is `queued`/`gating`/`blocked` | `waits on <what>` |
+
+A met wait is no blocker: a finished child or job, a landed/withdrawn queue row, an `owed` or
+`answered` edge, a `room` item that is not working, and a `row` edge whose row is done. A door that
+cannot see a fact (`CloseFacts` returns `None`) does not block on it: the guard refuses only what it
+can prove is open, so a head without the queue, the job table or the forge facts never blocks a row
+it cannot see. `CloseFacts for LaneFacts` answers all four from the facts a head already has.
+
+Forcing it: the close is refused unless the caller passes `force: true` AND a non-empty `reason`.
+The forced close goes through, and the reason is recorded as a warning on the session's hub
+(`todo_forced_done`: the row's content and the reason) and in the tool result's text. The board
+itself stays the truth: nothing about the force is stored on the row.
+
+Doors (each calls `close_blockers` with the facts it holds, and refuses before the write):
+
+- `todo_write` (`crates/tools/src/builtins/todo.rs`): `force` and `reason` are top-level arguments;
+  a newly completed row (in `todos`, `update` or `operator`) is checked against a `CloseGuard`
+  callback the runtime supplies. The tool cannot depend on `sessionlog` (sessionlog's `tools`
+  feature depends on tools), so the rule is reached through that callback, implemented by the
+  daemon and the bridge over `sessionlog::lane::close_blockers`.
+- TUI `/todo done N` and the `x` toggle on an operator row: refused with the blockers, unless
+  `/todo done N force <reason>`; the reason rides `Action::SetOperatorTodos` to the daemon.
+- head-api `PATCH /v1/sessions/{model}/todos` and `POST /v1/seats/{id}/todos/move`: `409` with
+  `{"error":"open_work","blockers":[...]}` unless `force: true` and `reason` are in the body; the
+  forced close carries the reason in the `forced` field of `SetOperatorTodos`.
 
 ## How it is drawn
 
@@ -103,7 +165,12 @@ reader of the rules; every head calls it.
 - `sessionlog` `lane::tests::*`: each lane from a fact (a running package, a running gate, a red
   gate naming its failing test, a review, a queued row, a landed row, a stale row), `landed_local`
   red, a withdrawn row already on the target landed, a finished row with no lane, a package that
-  moved on after its branch landed, and a `QueueSnapshot` turned into facts.
+  moved on after its branch landed, and a `QueueSnapshot` turned into facts. For the added scope:
+  each PR lane (open, draft, red naming its check, approved, merged, closed), a PR for another
+  branch not matching, a terminal PR beating a gating/queued merge row, an active PR speaking where
+  the queue has no lane, and the close guard's blockers (a running child/job/`when` job, an open
+  queue row, an open PR, a wait by shape, an open board row, a done row's none, a door that cannot
+  see a fact, `close_edges` over a wire row's needs, `LaneFacts` answering the guard).
 - `tui` `app::tests::board_lanes::*`: the board pane draws the lane beside a row tied to a queue row
   and beside a seat's row tied to a package; a completed row draws none; the overlay names it.
 - `bridge` `tests/head_api.rs`: `GET /v1/sessions/{model}/todos` and `GET /v1/seats/{id}/todos`
@@ -116,3 +183,7 @@ reader of the rules; every head calls it.
 - No daemon pushes a board on a queue move: the TUI recomputes from the snapshot it already
   refreshes, and head-api computes per read. A head that never receives `Queues` has no queue facts
   to draw a queue lane from.
+- No PR watcher yet: `LaneFacts.prs` is empty at every head, so no lane and no close guard reads a
+  PR fact. The input is designed (`LanePr`) and the rules are tested; the watcher is what fills it.
+- The close guard's `CloseFacts` in the daemon and the bridge is wired to the facts each holds; a
+  door with no fact source (a bare tool in a test) does not block on what it cannot see.
