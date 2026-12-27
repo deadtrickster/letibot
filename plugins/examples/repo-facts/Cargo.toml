@@ -1,0 +1,27 @@
+[package]
+name = "repo-facts"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "the example workflow: what a checkout is at, from one git command and then two side by side"
+
+# Not a member of letibot's workspace: this is a guest module, built for wasm32-unknown-unknown
+# (the root manifest excludes `plugins`).
+[workspace]
+
+[lib]
+# `cdylib` is the module the host runs; `rlib` is for native tests of the workflow function.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# rano ABI v1 as a guest writes it, and the module's memory.
+letibot-guest-abi = { path = "../../builtin/abi" }
+# The workflow contract and SDK.
+letibot-workflow = { path = "../../../crates/workflow" }
+serde = { version = "1", features = ["derive"] }
+
+[profile.release]
+opt-level = "s"
+strip = true
+lto = true
+panic = "abort"

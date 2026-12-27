@@ -1622,6 +1622,7 @@ dependencies = [
  "letibot-harnessd",
  "letibot-metrics",
  "letibot-paths",
+ "letibot-plugins-rano",
  "letibot-provider",
  "letibot-room",
  "letibot-secret",
@@ -1631,6 +1632,8 @@ dependencies = [
  "letibot-tools",
  "letibot-transcript",
  "letibot-tui",
+ "letibot-workflow",
+ "letibot-workflow-host",
  "leticode-config",
  "libc",
  "rusqlite",
@@ -2195,6 +2198,30 @@ version = "0.7.2"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "letibot-workflow"
+version = "0.7.2"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "letibot-workflow-host"
+version = "0.7.2"
+dependencies = [
+ "letibot-plugins",
+ "letibot-testenv",
+ "letibot-tokencore",
+ "letibot-tools",
+ "letibot-workflow",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2",
+ "toml",
 ]
 
 [[package]]

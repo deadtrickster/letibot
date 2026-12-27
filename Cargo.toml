@@ -71,6 +71,10 @@ members = [
     # so a renamed field breaks a compilation rather than a sentence, the way
     # `crates/sessionlog/src/pane.rs` does for the pane.
     "crates/plugin-sdk",
+    # Workflows (docs/design/wasm-workflows.md): the contract and guest SDK, compiled into both
+    # sides, and the host's journal, driver and step runner.
+    "crates/workflow",
+    "crates/workflow-host",
     # The head-api contract: fence names and versions, route names, the fixture corpus every head
     # tests against, and the generator for letichat's TypeScript and JSON schema.
     "crates/wire",
@@ -210,6 +214,8 @@ letibot-code = { path = "crates/code" }
 letibot-plugins = { path = "crates/plugins" }
 letibot-plugins-rano = { path = "crates/plugins-rano" }
 letibot-plugin = { path = "crates/plugin-sdk" }
+letibot-workflow = { path = "crates/workflow" }
+letibot-workflow-host = { path = "crates/workflow-host" }
 letibot-wire = { path = "crates/wire" }
 letibot-builtins = { path = "crates/builtins" }
 # The seat's config layer: `leticode.toml` and the instruction files a leticode reads.

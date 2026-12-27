@@ -60,6 +60,17 @@ impl RanoLoader {
     }
 }
 
+/// Compile a workflow module: the plugin engine with the one export a workflow has. Not a
+/// [`Loader`], because a workflow is no layer - `workflow_` is not a hook prefix, so a plugin
+/// manifest that names it stays refused.
+pub fn load_workflow(name: &str, bytes: &[u8]) -> Result<Box<dyn Module>, String> {
+    let _ = (bytes, WORKFLOW_HOOK);
+    Err(format!("{name}: not built yet"))
+}
+
+/// The one export of a workflow module.
+const WORKFLOW_HOOK: &str = "workflow_run";
+
 /// How many modules this process has compiled. A `static` beside the cache because the cache is
 /// one: two hosts in one process cannot hold two answers about the same bytes.
 static COMPILES: AtomicUsize = AtomicUsize::new(0);
@@ -331,6 +342,15 @@ mod tests {
         };
         assert!(why.starts_with("built-in `nonsense`:"), "{why}");
         assert_eq!(compiles_here(), before, "a failure is not kept");
+    }
+
+    /// A plugin is not a workflow: the module has to export the one function a run calls.
+    #[test]
+    fn a_plugin_is_refused_as_a_workflow() {
+        let Err(why) = load_workflow("todo", builtin("todo")) else {
+            panic!("a plugin layer must not load as a workflow");
+        };
+        assert!(why.contains("workflow_run"), "{why}");
     }
 
     fn builtin(name: &str) -> &'static [u8] {
