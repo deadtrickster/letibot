@@ -481,6 +481,14 @@ On the Claude engine letibot never sends its copy of the conversation, so it nev
 wall compaction, `/compact`, rolling records or keep-warms on letibot's door. Claude Code compacts
 its own context.
 
+A Claude engine turn carries pictures as well as words (png, jpeg, gif and webp, up to 20 MiB each);
+one that cannot go is named in a row. Each question of an `AskUserQuestion` is a card of its own, one
+after another, and an edit's permission card shows its diff.
+
+`/effort default|low|medium|high|xhigh|max` sets Claude Code's own `--effort`, and so does the `effort`
+row in `/config`. It starts a new process on the same transcript at the next turn, once background work
+has ended, and does not outlive a daemon restart.
+
 `letibot --forget claude-<id>` (`cc-`, `oc-`, a unique prefix) removes the session an import made,
 with its rows, transcripts and fold records, so the next `--continue` imports the conversation
 again. The source transcript is never touched. It is refused while a daemon holds the session open,

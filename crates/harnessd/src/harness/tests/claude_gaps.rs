@@ -17,6 +17,7 @@ type Hub = std::sync::Arc<letibot_sessionlog::Hub>;
 struct Seat {
     h: Harness,
     hub: Hub,
+    registry: std::sync::Arc<letibot_sessionlog::registry::Registry>,
     bin: PathBuf,
     workspace: PathBuf,
     _own: OwnBox,
@@ -39,11 +40,12 @@ impl Seat {
             .create(cfg.session_id.clone(), "", crate::Sessions::wiring(&cfg))
             .expect("a fresh registry has no session by that name");
         let hub: Hub = registry.new_hub(cfg.session_id.clone());
-        let h = Harness::open_with_registry(&parts, cfg, hub.clone(), None, None, registry)
+        let h = Harness::open_with_registry(&parts, cfg, hub.clone(), None, None, registry.clone())
             .expect("the session opens");
         Seat {
             h,
             hub,
+            registry,
             bin,
             workspace: own.workspace().to_path_buf(),
             _own: own,
@@ -300,4 +302,42 @@ fn an_approved_plan_does_not_leave_a_read_only_session_writing() {
         .map(|v| v["request"]["mode"].clone())
         .collect();
     assert_eq!(modes, vec![json!("plan")]);
+}
+
+/// `/effort` on this engine takes Claude Code's own levels and reaches it as `--effort` on the next
+/// turn; the settings row offers the levels, and a word outside them changes nothing.
+#[test]
+fn the_effort_is_claude_codes_own_and_reaches_its_launch() {
+    let mut s = Seat::new("effort", Mode::ALLOW_ALL_HERE);
+    s.say("first");
+    let set = s.h.set_effort(Some("xhigh"));
+    assert!(set.ok, "{:?}", set.lines);
+    s.say("second");
+    s.say("third");
+    let argv = std::fs::read_to_string(s.bin.join("argv")).expect("the fake logged its argv");
+    let starts: Vec<&str> = argv
+        .lines()
+        .filter(|l| l.contains("--session-id"))
+        .collect();
+    assert_eq!(starts.len(), 2, "one restart, not one per turn: {argv}");
+    assert!(!starts[0].contains("--effort"), "{argv}");
+    assert!(starts[1].contains("--effort xhigh"), "{argv}");
+    let row = s
+        .registry
+        .settings(&s.h.cfg.session_id)
+        .into_iter()
+        .find(|r| r.key == "effort")
+        .expect("the effort row");
+    assert_eq!(row.value, "xhigh");
+    assert_eq!(
+        row.choices,
+        ["default", "low", "medium", "high", "xhigh", "max"]
+    );
+    let refused = s.h.set_effort(Some("off"));
+    assert!(!refused.ok, "{:?}", refused.lines);
+    assert!(refused.lines[0].contains("xhigh"), "{:?}", refused.lines);
+    assert!(s.h.set_effort(Some("default")).ok);
+    s.say("fourth");
+    let argv = std::fs::read_to_string(s.bin.join("argv")).expect("the fake logged its argv");
+    assert!(!argv.lines().last().unwrap_or("").contains("--effort"));
 }

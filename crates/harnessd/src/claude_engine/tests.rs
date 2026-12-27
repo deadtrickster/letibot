@@ -169,6 +169,7 @@ fn a_session_id_maps_to_one_stable_claude_id() {
         resume: false,
         mode: "auto".into(),
         model: Some("opus".into()),
+        effort: Some("xhigh".into()),
         deny: DENY.iter().map(|s| s.to_string()).collect(),
         extra: vec!["--x".into()],
         rm_guard: Some("/bin/harnessd --claude-rm-guard".into()),
@@ -181,6 +182,7 @@ fn a_session_id_maps_to_one_stable_claude_id() {
     assert!(pair("--permission-prompt-tool", "stdio"));
     assert!(pair("--permission-mode", "auto"));
     assert!(pair("--model", "opus"));
+    assert!(pair("--effort", "xhigh"));
     assert!(pair("--disallowedTools", "Bash(git push --force:*)"));
     assert!(argv.contains(&"Bash(* | sh)".to_string()));
     assert_eq!(argv.last().unwrap(), "--x");

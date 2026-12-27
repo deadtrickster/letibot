@@ -62,6 +62,23 @@ pub const DENY: &[&str] = &[
     "Bash(* | bash)",
 ];
 
+/// Claude Code's own `--effort` levels. Not letibot's scale: it has no `off`, and `xhigh` is a level
+/// of its own.
+pub const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+
+/// An effort word as `--effort` takes it; `default` is `None`, the model's own level.
+pub fn effort(word: &str) -> Result<Option<String>, String> {
+    let w = word.trim().to_ascii_lowercase();
+    match w.as_str() {
+        "default" => Ok(None),
+        w if EFFORTS.contains(&w) => Ok(Some(w.to_string())),
+        _ => Err(format!(
+            "`{word}` is not an effort Claude Code takes; they are default, {}",
+            EFFORTS.join(", ")
+        )),
+    }
+}
+
 /// Claude Code's `--permission-mode` for a letibot approval point. Asks become this session's
 /// cards. Bypass only where the point's boundary is structural (a VM); a consented allow-all on this
 /// box runs auto mode with the deny list, and an unknown point asks.
@@ -984,6 +1001,8 @@ pub struct Launch {
     pub resume: bool,
     pub mode: String,
     pub model: Option<String>,
+    /// One of [`EFFORTS`]; `None` passes no flag.
+    pub effort: Option<String>,
     pub deny: Vec<String>,
     /// Anything else the operator passes through (`--claude-arg`), such as the channel flag.
     pub extra: Vec<String>,
@@ -1030,6 +1049,10 @@ impl Launch {
         if let Some(m) = &self.model {
             a.push("--model".into());
             a.push(m.clone());
+        }
+        if let Some(e) = &self.effort {
+            a.push("--effort".into());
+            a.push(e.clone());
         }
         if !self.deny.is_empty() {
             a.push("--disallowedTools".into());
@@ -1206,6 +1229,8 @@ pub struct Proc {
     pub live: Arc<Mutex<Live>>,
     /// The `--permission-mode` the process runs at now.
     pub mode: String,
+    /// The `--effort` it was started with; only a new process runs at another.
+    pub effort: Option<String>,
     asks: u64,
 }
 
@@ -1320,6 +1345,7 @@ impl Proc {
             claude_id: launch.claude_id.clone(),
             live,
             mode: launch.mode.clone(),
+            effort: launch.effort.clone(),
             asks: 0,
         })
     }

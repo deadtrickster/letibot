@@ -942,6 +942,9 @@ pub struct Config {
     pub claude_mode: Option<String>,
     /// Claude Code's model and, for a handed-over terminal session, its own session id.
     pub claude: crate::claude_engine::Choice,
+    /// Claude Code's `--effort`, one of [`crate::claude_engine::EFFORTS`]; `None` is its default.
+    /// Apart from [`Self::effort`], which a local model's own profile may have filled.
+    pub claude_effort: Option<String>,
     /// `--disallowedTools` rules every claude process gets; [`crate::claude_engine::DENY`] unless
     /// `--claude-deny` names its own.
     pub claude_deny: Vec<String>,
@@ -2579,6 +2582,7 @@ impl Config {
             engine: crate::claude_engine::Engine::Letibot,
             claude_mode: None,
             claude: Default::default(),
+            claude_effort: None,
             claude_deny: crate::claude_engine::DENY
                 .iter()
                 .map(|s| s.to_string())
@@ -3540,12 +3544,27 @@ impl Config {
             "the wall controller (measured counts only)",
             "",
         ));
-        out.push(row(
-            "effort",
-            self.effort.clone().unwrap_or_else(|| "default".into()),
-            "--effort",
-            "",
-        ));
+        out.push(match self.engine {
+            crate::claude_engine::Engine::Letibot => row(
+                "effort",
+                self.effort.clone().unwrap_or_else(|| "default".into()),
+                "--effort",
+                "",
+            ),
+            crate::claude_engine::Engine::Claude => {
+                let levels = [&["default"][..], crate::claude_engine::EFFORTS].concat();
+                let now = self.claude_effort.as_deref().unwrap_or("default");
+                choices(
+                    row(
+                        "effort",
+                        now.to_string(),
+                        "Claude Code's --effort",
+                        "/effort LEVEL",
+                    ),
+                    &levels,
+                )
+            }
+        });
         if let Some(p) = &self.provider {
             out.push(row(
                 "provider",
