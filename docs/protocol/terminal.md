@@ -19,8 +19,10 @@ A websocket upgrade (RFC 6455, version 13) with the bearer token:
 The command is fixed by the server; the query never reaches argv except as the validated name or
 id. The child runs in `$HOME` with `TERM=xterm-256color`, in its own session and process group.
 
-Refusals: `404 term_off`, `403 not_owner`, `400 not_websocket`, `400 invalid_query`,
-`503 term_unavailable` (see `errors.md`).
+Refusals, in the order they are checked (`crates/bridge/src/head_api.rs::term_route`): `404 term_off`,
+`405` for a method that is not `GET` (no code), `403 not_owner`, `400 not_websocket` or
+`400 invalid_query`, `503 term_unavailable` when the command is not installed. A pty or a child that
+cannot be started is `500 term_unavailable`. See `errors.md`.
 
 ## Frames
 
