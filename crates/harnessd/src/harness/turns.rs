@@ -1470,6 +1470,14 @@ impl Harness {
             if job.state != "running" && job.state != crate::restart::STOPPED_WITH_THE_DAEMON {
                 continue;
             }
+            // A Claude Code task still running under a process this daemon holds is not a relic.
+            if self
+                .claude_tasks
+                .get(&job.handle)
+                .is_some_and(|t| t.running())
+            {
+                continue;
+            }
             // A subagent's handle is backgrounded through the same sink and has a `job` row too;
             // it is the child record's business, not a job's.
             if store.subagent_run(&job.handle).ok().flatten().is_some() {

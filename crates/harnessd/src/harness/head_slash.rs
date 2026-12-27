@@ -279,8 +279,18 @@ impl Harness {
         self.sync_immediate_modes();
         self.apply_queued_mode();
         self.apply_queued_model_in(true);
+        self.answer_queued_slashes(Self::handles_slash_while_busy);
+        announce_deferred_slashes(&self.hub);
+        if self.switch_ask.has_answer() {
+            let _ = self.read_the_asked_switch(super::switch_ask::ReadAs::Boundary);
+        }
+        self.model_name() != before
+    }
+
+    /// Answer the queued slash lines `take` accepts, in order.
+    pub(crate) fn answer_queued_slashes(&mut self, take: impl Fn(&str) -> bool) {
         while let Some(cmd) = self.hub.try_command_for_running_turn(|kind| match kind {
-            CommandKind::Slash { line } => Self::handles_slash_while_busy(line),
+            CommandKind::Slash { line } => take(line),
             _ => false,
         }) {
             let CommandKind::Slash { line } = &cmd.kind else {
@@ -294,11 +304,6 @@ impl Harness {
                 self.hub.warn(code, detail);
             }
         }
-        announce_deferred_slashes(&self.hub);
-        if self.switch_ask.has_answer() {
-            let _ = self.read_the_asked_switch(super::switch_ask::ReadAs::Boundary);
-        }
-        self.model_name() != before
     }
 }
 

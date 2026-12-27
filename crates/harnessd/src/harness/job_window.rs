@@ -191,6 +191,12 @@ impl Harness {
     /// honesty: only the process host can say a job runs now, and a stored `running` row is a fact about
     /// then. The record is the second look, because it is what survives a restart.
     pub fn job_fate(&self, handle: &str) -> JobFate {
+        if let Some(t) = self.claude_tasks.get(handle) {
+            return match t.running() {
+                true => JobFate::Running,
+                false => JobFate::Ended { state: t.state },
+            };
+        }
         // Two looks, and [`fate_of`] is the decision between them - the live table first,
         // because only the process host can say a job runs *now*, and the record second, because
         // it is what survives a restart.
@@ -224,6 +230,9 @@ impl Harness {
         offset: u64,
         limit: usize,
     ) -> Result<JobWindow, String> {
+        if let Some(t) = self.claude_tasks.get(job) {
+            return Ok(claude_task_window(&t, offset, limit));
+        }
         let Some(host) = self.runtime.backend.processes() else {
             return Err("this session has no process host, so it has no jobs".into());
         };
@@ -247,6 +256,45 @@ impl Harness {
             offset,
             limit,
         ))
+    }
+}
+
+/// A Claude Code task's window: what it is and how it ended, then its output file. Claude Code names
+/// the file when the task ends, so a running one has only the first half.
+pub(crate) fn claude_task_window(
+    task: &crate::claude_engine::tasks::TaskRow,
+    offset: u64,
+    limit: usize,
+) -> JobWindow {
+    let mut lines = Vec::new();
+    if offset == 0 {
+        lines.push(format!("{} · {} · {}", task.how(), task.state, task.what()));
+        if !task.summary.is_empty() && task.summary != task.description {
+            lines.extend(task.summary.lines().map(str::to_string));
+        }
+        if task.running() {
+            lines.push("its output file is named when it ends".into());
+        }
+    }
+    let file = task
+        .output
+        .as_deref()
+        .and_then(|path| tail_file(path, offset, limit));
+    let (from, to, produced) = file
+        .as_ref()
+        .map_or((0, 0, 0), |w| (w.from, w.to, w.produced));
+    if let Some(w) = &file {
+        lines.extend(progress_lines(&w.text));
+    }
+    JobWindow {
+        from,
+        to,
+        produced,
+        dropped: from,
+        state: task.state.clone(),
+        never_ran: false,
+        lines,
+        next: (to < produced).then_some(to),
     }
 }
 

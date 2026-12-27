@@ -12,7 +12,7 @@ use letibot_tools::mode::Mode;
 
 /// A session of its own, in a box whose first `claude` on PATH is the fake. The fake logs every
 /// line it is written beside itself, which is what "what Claude Code was told" is read from.
-fn a_seat(tag: &str) -> (OwnBox, std::path::PathBuf, Config) {
+pub(super) fn a_seat(tag: &str) -> (OwnBox, std::path::PathBuf, Config) {
     let (own, bin) = a_box_with_claude(tag);
     let mut cfg = Config::for_this_box(own.workspace());
     cfg.mode = Mode::ALLOW_ALL_HERE;
@@ -27,7 +27,7 @@ fn a_seat(tag: &str) -> (OwnBox, std::path::PathBuf, Config) {
 /// Open the session, or reopen it after a restart: the same store, the same id, a harness that has
 /// forgotten everything it held in memory. The previous one is dropped first: a session has one
 /// writer, and the store refuses a second open while the first still holds its claim.
-fn open(cfg: &Config) -> Harness {
+pub(super) fn open(cfg: &Config) -> Harness {
     let parts = Parts::load(cfg).expect("the byte vocabulary needs no file");
     Harness::open(
         &parts,
@@ -140,7 +140,7 @@ fn write_rows(cfg: &Config, items: &[TranscriptItem]) {
 }
 
 /// Say the words and let the fake answer one turn.
-fn turn(h: &mut Harness, words: &str) -> Reply {
+pub(super) fn turn(h: &mut Harness, words: &str) -> Reply {
     h.session
         .append_items(
             &h.engine,
@@ -189,7 +189,7 @@ fn carry_row(cfg: &Config) -> Option<i64> {
         .unwrap_or_else(|why| panic!("the carry is not readable for {}: {why}", cfg.session_id))
 }
 
-fn switch(h: &mut Harness) -> Vec<String> {
+pub(super) fn switch(h: &mut Harness) -> Vec<String> {
     let reply = h.run_on_claude(
         Choice::parse("claude").expect("`claude` is a choice"),
         None,

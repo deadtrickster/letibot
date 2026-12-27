@@ -4937,6 +4937,7 @@ impl Harness {
             );
             fg.auto_background.then_some(fg.threshold)
         };
+        let claude_tasks = crate::harness::claude_turn::task_table(&cfg, &hub);
         let mut h = Harness {
             mode_store: parts.mode_store.clone(),
             // The claim on this session's transcript, held for the harness's life - see
@@ -5069,6 +5070,7 @@ impl Harness {
             connect_ending: None,
             retry_request: None,
             claude_cap_hit: false,
+            claude_tasks,
             provider_down: None,
             provider_troubles: parts.provider_troubles.clone(),
             retry_round: None,

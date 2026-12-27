@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
@@ -30,6 +30,9 @@ use letibot_tools::edit_preview::preview;
 use letibot_transcript::{ToolEditExcerpt, TranscriptItem, UserPart, blob, media};
 use letibot_turn::DeltaTarget;
 use serde_json::{Value, json};
+
+pub mod tasks;
+use tasks::{Stdin, Tasks};
 
 /// Variables that would have a `claude -p` child bill, or run, as something other than the
 /// operator's own login. Under `-p` `ANTHROPIC_API_KEY` is used whenever it is present, ahead of
@@ -1820,7 +1823,7 @@ pub fn mid_turn_exit(tail: &[String]) -> String {
 /// One session's `claude -p`, its stdin, and its stdout as lines on a channel.
 pub struct Proc {
     child: Arc<Mutex<Child>>,
-    stdin: Arc<Mutex<Option<ChildStdin>>>,
+    stdin: Stdin,
     pub lines: Receiver<String>,
     pub mapper: Mapper,
     pub claude_id: String,
@@ -1839,7 +1842,13 @@ pub struct Proc {
 
 impl Proc {
     /// Start the session's `claude -p`, in this daemon's environment minus its billing variables.
-    pub fn spawn(cwd: &Path, launch: &Launch, ring: Ring, say: Say) -> std::io::Result<Proc> {
+    pub fn spawn(
+        cwd: &Path,
+        launch: &Launch,
+        ring: Ring,
+        say: Say,
+        tasks: Arc<Tasks>,
+    ) -> std::io::Result<Proc> {
         Self::start(
             Path::new("claude"),
             cwd,
@@ -1847,6 +1856,7 @@ impl Proc {
             std::env::vars_os(),
             ring,
             say,
+            tasks,
         )
     }
 
@@ -1860,6 +1870,7 @@ impl Proc {
         inherited: impl IntoIterator<Item = (OsString, OsString)>,
         ring: Ring,
         say: Say,
+        tasks: Arc<Tasks>,
     ) -> std::io::Result<Proc> {
         let mut cmd = Command::new(program);
         cmd.args(launch.args())
@@ -1892,6 +1903,8 @@ impl Proc {
             .stderr
             .take()
             .ok_or_else(|| std::io::Error::other("no stderr"))?;
+        let stdin: Stdin = Arc::new(Mutex::new(Some(stdin)));
+        let process = tasks.attach(stdin.clone());
         let live = Arc::new(Mutex::new(Live {
             in_turn: false,
             open_tasks: HashSet::new(),
@@ -1906,20 +1919,25 @@ impl Proc {
             .spawn(move || {
                 for line in BufReader::new(stdout).lines() {
                     let Ok(line) = line else { break };
+                    let v = serde_json::from_str::<Value>(&line).ok();
+                    let moved = v.as_ref().and_then(|v| tasks.see(process, v));
+                    let system = v.filter(|v| v["type"] == "system");
                     let idle = {
                         let mut l = reader_live.lock().unwrap_or_else(|e| e.into_inner());
                         l.last_line = Instant::now();
                         l.unread += 1;
-                        let system = serde_json::from_str::<Value>(&line)
-                            .ok()
-                            .filter(|v| v["type"] == "system");
                         if let Some(v) = &system
                             && v["subtype"] == "init"
                             && let Some(id) = v["session_id"].as_str()
                         {
                             l.session = Some(id.to_string());
                         }
-                        if let Some(Out::Task { id, open }) = system.as_ref().and_then(task) {
+                        // The table's word first: it also knows a call moved to the background.
+                        let told = match system.as_ref().and_then(task) {
+                            Some(Out::Task { id, open }) => Some((id, open)),
+                            _ => None,
+                        };
+                        if let Some((id, open)) = moved.or(told) {
                             if open {
                                 l.open_tasks.insert(id);
                             } else {
@@ -1935,6 +1953,7 @@ impl Proc {
                         ring();
                     }
                 }
+                tasks.process_ended(process);
             })?;
         let stderr = Arc::new(StderrTail::default());
         {
@@ -1950,7 +1969,6 @@ impl Proc {
                 })?;
         }
         let child = Arc::new(Mutex::new(child));
-        let stdin = Arc::new(Mutex::new(Some(stdin)));
         let (reap_child, reap_stdin, reap_live) = (child.clone(), stdin.clone(), live.clone());
         std::thread::Builder::new()
             .name("claude-reaper".into())

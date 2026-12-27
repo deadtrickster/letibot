@@ -201,6 +201,9 @@ impl Harness {
                 }
             }
         }
+        for t in self.claude_tasks.rows().iter().filter(|t| t.running()) {
+            jobs = jobs.about(t.id.clone(), t.what()).running(t.id.clone());
+        }
         for entry in self.tasks.snapshot() {
             if entry.parent == self.cfg.session_id
                 && matches!(entry.state.as_str(), "opening" | "running")

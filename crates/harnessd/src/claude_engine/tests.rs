@@ -385,8 +385,16 @@ fn the_handshake_is_the_first_line_a_process_reads() {
     };
     let ring: Ring = Arc::new(|| {});
     let say: Say = Arc::new(|_| {});
-    let proc = Proc::start(&program, &dir, &launch, std::env::vars_os(), ring, say)
-        .expect("the fake starts");
+    let proc = Proc::start(
+        &program,
+        &dir,
+        &launch,
+        std::env::vars_os(),
+        ring,
+        say,
+        Default::default(),
+    )
+    .expect("the fake starts");
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         match proc.lines.recv_timeout(Duration::from_millis(200)) {
@@ -1188,8 +1196,16 @@ fn a_process_that_dies_leaves_its_last_stderr_lines_sans_any_key() {
     };
     let ring: Ring = Arc::new(|| {});
     let say: Say = Arc::new(|_| {});
-    let mut proc = Proc::start(&program, &dir, &launch, std::env::vars_os(), ring, say)
-        .expect("the fake starts");
+    let mut proc = Proc::start(
+        &program,
+        &dir,
+        &launch,
+        std::env::vars_os(),
+        ring,
+        say,
+        Default::default(),
+    )
+    .expect("the fake starts");
     proc.write(&user_line("FAKE-DIE"))
         .expect("the words are written");
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -1283,7 +1299,16 @@ fn a_process_started_with_a_billing_variable_in_its_inheritance_does_not_see_it(
     ]);
     let ring: Ring = Arc::new(|| {});
     let say: Say = Arc::new(|_| {});
-    let proc = Proc::start(&program, &dir, &launch, inherited, ring, say).expect("the fake starts");
+    let proc = Proc::start(
+        &program,
+        &dir,
+        &launch,
+        inherited,
+        ring,
+        say,
+        Default::default(),
+    )
+    .expect("the fake starts");
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         match proc.lines.recv_timeout(Duration::from_millis(200)) {
