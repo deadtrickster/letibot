@@ -4058,7 +4058,9 @@ impl Harness {
         let mut steering = if self.retry_quiet {
             RoundSteering::None
         } else {
-            RoundSteering::Hub(self.steering())
+            let mut hub = self.steering();
+            hub.opening = true;
+            RoundSteering::Hub(hub)
         };
         // The ladder this turn walks, and the only thing that decides whether a round is taken again. It is
         // also what the turn's ending is said from, since the count and the waiting are nobody else's to
@@ -5972,6 +5974,7 @@ impl Harness {
             // identically.
             parent: self.cfg.parent_session_id.clone(),
             at_boundary: false,
+            opening: false,
             cheap: self.cheap_turn,
             switch_ask: Some(self.switch_ask.clone()),
             blobs: self.cfg.blob_dir(),

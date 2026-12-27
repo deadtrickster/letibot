@@ -157,6 +157,9 @@ pub struct HubSteering {
     /// Whether the next poll is a step boundary, which is the only poll that may read the
     /// session's results: see [`SteeringSource::at_a_step_boundary`].
     pub(crate) at_boundary: bool,
+    /// The next poll is the one before a round's request, the only poll that takes notes: there they
+    /// ride a request already owed. At a round's end one would buy a finished turn another round.
+    pub(crate) opening: bool,
     /// The turn is cheap: only a stop, a row's answer and passing-by room talk are taken, and
     /// the rest waits for a full turn after it.
     pub(crate) cheap: bool,
@@ -195,6 +198,7 @@ impl HubSteering {
             todos: None,
             parent: None,
             at_boundary: false,
+            opening: false,
             cheap: false,
             switch_ask: None,
             blobs: None,
@@ -564,8 +568,9 @@ impl SteeringSource for HubSteering {
         // before the line it follows. Room lines are taken at every boundary; results only at a step
         // boundary, and never into a cheap turn.
         let boundary = std::mem::take(&mut self.at_boundary);
+        let notes_ride = std::mem::take(&mut self.opening);
         if let Some(d) = &self.deliveries {
-            let now = d.at_round_boundary(boundary, self.cheap);
+            let now = d.at_round_boundary(boundary, self.cheap, notes_ride);
             if !now.is_empty() {
                 d.read(&now);
                 let mut said: Vec<String> = Vec::new();
@@ -592,7 +597,9 @@ impl SteeringSource for HubSteering {
         } else {
             // A session with no watcher set has nowhere to hold a result: the room's lines are
             // taken on their own, as they were before the door existed.
-            let room = if self.cheap {
+            let room = if !notes_ride && crate::room::wake::only_notes(&self.hub.session_id()) {
+                crate::room::wake::Taken::default()
+            } else if self.cheap {
                 crate::room::wake::take_if_cheap(&self.hub.session_id())
             } else {
                 crate::room::wake::hold(&self.hub.session_id())

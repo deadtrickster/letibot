@@ -130,6 +130,7 @@ fn steering(hub: &Arc<Hub>, d: Deliveries) -> HubSteering {
         // words a message `message from session `<id>`` - see `message_from_a_session`.
         parent: None,
         at_boundary: false,
+        opening: false,
         cheap: false,
         switch_ask: None,
         blobs: None,
@@ -1248,6 +1249,49 @@ fn a_room_line_alone_reaches_a_running_turn_without_waiting_for_a_boundary() {
         .try_next()
         .expect("a poll that is not a boundary still says the room");
     assert!(got.text.contains("#4 for you"), "{}", got.text);
+}
+
+/// Notes alone are taken only by the poll before a round's request, where they ride for free. A
+/// line that rang takes them along at any poll.
+#[test]
+fn notes_alone_ride_only_a_request_about_to_go() {
+    use letibot_room::chat::Reach;
+    let id = "s-notes-ride";
+    let dir = Scratch::new("notes-ride");
+    let hub = Hub::new(id);
+    let w = watchers(&hub, false);
+    let mut s = steering(
+        &hub,
+        room_deliveries(&w, &dir, Duration::from_secs(600), id),
+    );
+    let note = |seq: u64| {
+        crate::room::wake::push_chat_in(
+            id,
+            "project/aaaaaaaaaaaa",
+            seq,
+            Reach::Passing,
+            format!("#{seq} a note"),
+            true,
+        )
+    };
+
+    note(1);
+    assert!(s.try_next().is_none(), "a poll mid-round took a note");
+    assert!(boundary(&mut s).is_none(), "a round's end took a note");
+    assert_eq!(crate::room::wake::waiting(id), 1);
+    s.opening = true;
+    let got = boundary(&mut s).expect("the round about to be sent takes it");
+    assert!(got.text.contains("#1 a note"), "{}", got.text);
+    assert_eq!(crate::room::wake::waiting(id), 0);
+
+    note(2);
+    crate::room::wake::push_chat(id, 3, Reach::Addressed, "#3 for you".into());
+    let got = s.try_next().expect("an addressed line is read mid-turn");
+    assert!(
+        got.text.contains("#2 a note") && got.text.contains("#3 for you"),
+        "{}",
+        got.text
+    );
 }
 
 /// A line nothing rang for is a note, and a note is never a turn of its own: it holds in the pen,

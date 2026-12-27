@@ -244,7 +244,8 @@ fn digest(entry: &Queue) -> Option<RoomLine> {
         line: text,
         arrived: first,
         passing: true,
-        held: true,
+        // A folded line that rang still opens its turn: the digest stands in for it.
+        held: !entry.full,
     })
 }
 
@@ -386,6 +387,14 @@ pub fn take_if_cheap(session: &str) -> Taken {
         return Taken::default();
     };
     collect(entry)
+}
+
+/// Whether the pen holds notes and nothing else: lines nothing rang for, which are owed no turn.
+pub fn only_notes(session: &str) -> bool {
+    let q = queues().lock().unwrap_or_else(|e| e.into_inner());
+    q.map
+        .get(session)
+        .is_some_and(|entry| !entry.full && entry.lines.iter().all(|l| l.held))
 }
 
 /// The file a closing session's untaken notes are kept in, under the directory its other logs are
@@ -714,6 +723,26 @@ mod tests {
                 "the rule is said once, not per note"
             );
         }
+    }
+
+    /// Notes are owed no turn; a line that rang still is once later notes have folded it away.
+    #[test]
+    fn a_folded_line_that_rang_is_not_a_note() {
+        use letibot_room::chat::Reach;
+        let s = "s-folded-rang";
+        let note = |seq| push_chat_in(s, "project/a", seq, Reach::Passing, format!("#{seq}"), true);
+        note(1);
+        assert!(only_notes(s));
+        push_chat_in(s, "dm", 2, Reach::Dm, "#2 for you".into(), false);
+        assert!(!only_notes(s));
+        for seq in 3..=(HELD_ROOM_MAX as u64 + 3) {
+            note(seq);
+        }
+        assert!(!only_notes(s), "the dm was folded and still owes a turn");
+        let taken = hold(s);
+        assert!(taken.lines[0].line.contains("earlier room line"));
+        assert!(!taken.lines[0].held, "the digest stands in for the dm");
+        assert!(!only_notes(s), "an empty pen holds no notes");
     }
 
     /// A wake is cheap only when every line it takes was passing by: one addressed line, one

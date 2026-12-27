@@ -984,9 +984,18 @@ impl Deliveries {
 
     /// A poll inside a running turn: the room's lines are taken at every one (nothing else holds
     /// them), the results only at a step boundary - and, when the turn is cheap, only room lines
-    /// that are passing by.
-    pub(crate) fn at_round_boundary(&self, boundary: bool, cheap: bool) -> HeldNow {
-        let (room, ack) = self.take_room(cheap);
+    /// that are passing by. A pen of notes alone is left as it is unless `notes_ride`.
+    pub(crate) fn at_round_boundary(
+        &self,
+        boundary: bool,
+        cheap: bool,
+        notes_ride: bool,
+    ) -> HeldNow {
+        let (room, ack) = if !notes_ride && crate::room::wake::only_notes(&self.me) {
+            (Vec::new(), 0)
+        } else {
+            self.take_room(cheap)
+        };
         if cheap || !boundary {
             return self.owe(
                 room,
