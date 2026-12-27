@@ -7,15 +7,17 @@ pub(crate) mod carry;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use letibot_sessionlog::SessionEvent;
-use letibot_sessionlog::event::{Decider, DecisionOutcome};
+use letibot_sessionlog::event::{Decider, DecisionOutcome, SubagentAsk};
 use letibot_sessionlog::hub::{AnswerSink, Hub, Reply as HubReply};
+use letibot_sessionlog::pending_asks::RelayedCall;
 use letibot_turn::{EventSink, FinishReason, SteeringSource, TurnEvent, TurnMetrics};
 
 use super::*;
+use crate::answers::{CardRoute, effect_of};
 use crate::claude_engine::{
     Ask, AskKind, Engine, Finish, Launch, Out, Proc, Spend, Transcript, card_id, claude_id, home,
     transcript, user_message,
@@ -80,36 +82,144 @@ const POLL: Duration = Duration::from_millis(100);
 const WAKE_PATIENCE: Duration = Duration::from_secs(3);
 const STOP_CARD: &str = "cc-stop";
 
-/// Where a person's answer on one of this engine's cards goes: back to the turn that raised it.
+/// One card this engine raised, and every screen it is on.
+struct Shown {
+    /// The hub it was raised on: this session's, or its tree's root for a permission.
+    hub: Arc<Hub>,
+    card: SessionEvent,
+    /// The permission's routing. A question is this session's own.
+    route: Option<CardRoute>,
+}
+
+impl Shown {
+    fn close(&self, req_id: &str, closed: SessionEvent, effect: &str) {
+        if let Some(route) = &self.route {
+            route.close(req_id, &closed, effect);
+        }
+        self.hub.withdraw_relayed_with(req_id, closed);
+    }
+}
+
+/// Where an answer on one of this engine's cards goes: back to the turn that raised it. It holds the
+/// open cards, so the first answer takes a card off every screen and a second one is refused.
 struct CardSink {
     tx: Mutex<Sender<(String, HubReply)>>,
-    hub: Weak<Hub>,
+    shown: Mutex<HashMap<String, Shown>>,
+}
+
+impl CardSink {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Shown>> {
+        self.shown.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Show `card` on `hub` and wherever its route says. Kept before it is posted, so an answer that
+    /// arrives at once finds it.
+    fn post(
+        self: &Arc<Self>,
+        hub: Arc<Hub>,
+        card: SessionEvent,
+        route: Option<(CardRoute, RelayedCall)>,
+    ) {
+        let SessionEvent::DecisionRequested { req_id, .. } = &card else {
+            return;
+        };
+        let (route, call) = route.unzip();
+        let id = req_id.clone();
+        let shown = Shown {
+            hub: hub.clone(),
+            card: card.clone(),
+            route: None,
+        };
+        self.lock().insert(id.clone(), shown);
+        hub.post_relayed(card.clone(), self.clone());
+        if let Some(route) = route {
+            route.post(&card, self.clone(), None, call);
+            if let Some(s) = self.lock().get_mut(&id) {
+                s.route = Some(route);
+                return;
+            }
+            // Answered on the first screen while it was going up on the others.
+            route.close(
+                &id,
+                &withdrawn(&id, "answered while it was posted"),
+                "cancelled",
+            );
+        }
+    }
+
+    /// Offer the open permissions to sessions that gained a head since they went up.
+    fn look_again(self: &Arc<Self>) {
+        let sink: Arc<dyn AnswerSink> = self.clone();
+        for s in self.lock().values_mut() {
+            if let Some(route) = &mut s.route {
+                route.look_again(&s.card, &sink);
+            }
+        }
+    }
+
+    /// Take a card down everywhere, unanswered. Nothing when it was answered already.
+    fn withdraw(&self, req_id: &str, why: &str) {
+        let gone = self.lock().remove(req_id);
+        if let Some(s) = gone {
+            s.close(req_id, withdrawn(req_id, why), "cancelled");
+        }
+    }
+
+    fn withdraw_all(&self, why: &str) {
+        let ids: Vec<String> = self.lock().keys().cloned().collect();
+        for id in ids {
+            self.withdraw(&id, why);
+        }
+    }
+}
+
+/// A plain withdrawal, as the hub writes one.
+fn withdrawn(req_id: &str, why: &str) -> SessionEvent {
+    SessionEvent::DecisionAnswered {
+        req_id: req_id.to_string(),
+        outcome: DecisionOutcome::Cancelled,
+        by: Decider {
+            kind: "relay".into(),
+            identity: String::new(),
+        },
+        basis: why.to_string(),
+        late: false,
+    }
 }
 
 impl AnswerSink for CardSink {
     fn answer(&self, req_id: &str, identity: &str, reply: &HubReply) -> bool {
+        let Some(shown) = self.lock().remove(req_id) else {
+            return false;
+        };
         let sent = self
             .tx
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .send((req_id.to_string(), reply.clone()))
             .is_ok();
-        if sent && let Some(hub) = self.hub.upgrade() {
-            let option_id = match reply {
-                HubReply::Permission { option_id, .. } => option_id.clone(),
-                HubReply::Question(_) => "answered".into(),
-            };
-            hub.publish(SessionEvent::DecisionAnswered {
-                req_id: req_id.to_string(),
-                outcome: DecisionOutcome::Selected { option_id },
-                by: Decider {
-                    kind: "human".into(),
-                    identity: identity.to_string(),
-                },
-                basis: "answered on the card; sent to Claude Code".into(),
-                late: false,
-            });
-        }
+        let option_id = match reply {
+            HubReply::Permission { option_id, .. } => option_id.clone(),
+            HubReply::Question(_) => "answered".into(),
+        };
+        let kind = match letibot_sessionlog::is_agent_identity(identity) {
+            true => "agent",
+            false => "human",
+        };
+        let effect = effect_of(&letibot_tools::DecisionOutcome::Selected {
+            option_id: option_id.clone(),
+        });
+        let closed = SessionEvent::DecisionAnswered {
+            req_id: req_id.to_string(),
+            outcome: DecisionOutcome::Selected { option_id },
+            by: Decider {
+                kind: kind.into(),
+                identity: identity.to_string(),
+            },
+            basis: "answered on the card; sent to Claude Code".into(),
+            late: false,
+        };
+        shown.close(req_id, closed, effect);
         sent
     }
 
@@ -117,6 +227,16 @@ impl AnswerSink for CardSink {
 
     fn describe(&self) -> String {
         "the operator, for Claude Code's asks".into()
+    }
+}
+
+/// The turn's hold on its cards. A turn that ends on any path, an early error too, takes them off
+/// every screen: other sessions' heads show them.
+struct TurnCards(Arc<CardSink>);
+
+impl Drop for TurnCards {
+    fn drop(&mut self) {
+        self.0.withdraw_all("the turn ended before an answer");
     }
 }
 
@@ -502,10 +622,11 @@ impl Harness {
             })?;
         }
         let (tx, answers) = mpsc::channel::<(String, HubReply)>();
-        let sink: Arc<dyn AnswerSink> = Arc::new(CardSink {
+        let cards = TurnCards(Arc::new(CardSink {
             tx: Mutex::new(tx),
-            hub: Arc::downgrade(&self.hub),
-        });
+            shown: Mutex::new(HashMap::new()),
+        }));
+        let sink = &cards.0;
         let began = Instant::now();
         let turn_id = format!("t-{}", letibot_transcript::mint_call_id());
         let mut events = CapturingSink::new(self.hub.clone());
@@ -572,11 +693,11 @@ impl Harness {
                                     None,
                                 ));
                             }
-                            Out::Approval(ask) => self.claude_pose(proc, &mut open, &sink, ask),
+                            Out::Approval(ask) => self.claude_pose(&mut open, sink, ask),
                             // The asks a reconnect found pending are asked here again.
                             Out::Handshake { pending } => {
                                 for ask in pending {
-                                    self.claude_pose(proc, &mut open, &sink, ask);
+                                    self.claude_pose(&mut open, sink, ask);
                                 }
                             }
                             // Claude Code took the ask back (an interrupt, a subagent stopped): the
@@ -584,8 +705,7 @@ impl Harness {
                             Out::Withdrawn(request_id) => {
                                 let id = card_id(&request_id);
                                 if open.remove(&id).is_some() {
-                                    self.hub
-                                        .withdraw_relayed(&id, "Claude Code withdrew the ask");
+                                    sink.withdraw(&id, "Claude Code withdrew the ask");
                                 }
                             }
                             Out::Finished(f) => done = Some(f),
@@ -606,10 +726,11 @@ impl Harness {
                         return Ok(None);
                     }
                     self.claude_answers(proc, &answers, &mut open, &mut stopped);
-                    self.claude_expire(proc, &mut open);
+                    self.claude_expire(proc, &mut open, sink);
+                    sink.look_again();
                     while let Some(m) = steering.try_next() {
                         if m.urgent && self.stopped.load(Ordering::SeqCst) {
-                            self.claude_stop(proc, &mut open, &sink, &mut stopped);
+                            self.claude_stop(proc, &mut open, sink, &mut stopped);
                         } else if !m.text.trim().is_empty() {
                             // stdin streaming: words said mid-turn are Claude Code's next turn.
                             let _ = proc.write(&user_message(&[], &m.text));
@@ -617,7 +738,7 @@ impl Harness {
                     }
                 }
                 Err(RecvTimeoutError::Disconnected) => {
-                    self.claude_close_cards(&mut open, "Claude Code's process ended");
+                    sink.withdraw_all("Claude Code's process ended");
                     // Its last words on stderr go with the failure, and to the session: Claude Code
                     // says a bad flag or a lost login nowhere else.
                     proc.wait_exit(Duration::from_secs(2));
@@ -627,7 +748,7 @@ impl Harness {
                 }
             }
         };
-        self.claude_close_cards(&mut open, "the turn ended before an answer");
+        drop(cards);
         // A call with no result by the turn's end is not left drawn as running.
         for call_id in drawn.running.drain() {
             self.hub.publish(tool_finished(
@@ -662,27 +783,69 @@ impl Harness {
         }))
     }
 
-    /// One `can_use_tool` as this session's card: posted on the hub, and closed by the answer.
-    fn claude_pose(
-        &mut self,
-        proc: &mut Proc,
-        open: &mut HashMap<String, Open>,
-        sink: &Arc<dyn AnswerSink>,
-        ask: Ask,
-    ) {
+    /// One `can_use_tool` as a card. A permission goes where any session's or child's does; a
+    /// question and a plan are this session's own.
+    fn claude_pose(&mut self, open: &mut HashMap<String, Open>, sink: &Arc<CardSink>, ask: Ask) {
         let mut card = ask.card(letibot_sessionlog::event::now_ms());
-        // A subagent's card names the session it is posted to as its root.
-        if let SessionEvent::DecisionRequested {
-            subagent: Some(who),
-            ..
-        } = &mut card
-        {
-            who.root = self.cfg.session_id.clone();
+        let permission = ask.kind() == AskKind::Permission;
+        let (hub, asker) = match permission {
+            true => self.claude_ask_target(),
+            false => (self.hub.clone(), None),
+        };
+        let mut handle = self.cfg.session_id.clone();
+        if let SessionEvent::DecisionRequested { subagent, .. } = &mut card {
+            // Claude Code's own subagent keeps its name; the card's root is where it is posted.
+            match subagent {
+                Some(who) => who.root = hub.session_id(),
+                None => *subagent = asker,
+            }
+            if let Some(who) = subagent {
+                handle = who.handle.clone();
+            }
         }
-        if self.hub.post_relayed(card, sink.clone()) {
-            open.insert(ask.req_id(), Open::Ask(Box::new(ask), Instant::now()));
-        } else {
-            let _ = proc.write(&ask.timed_out_line());
+        let route = permission.then(|| {
+            let call = RelayedCall {
+                req_id: ask.req_id(),
+                asker: handle,
+                tool: ask.tool.clone(),
+                arguments: ask.input.clone(),
+                gate: Some(crate::shadow::permission::asker_gate(
+                    &self.cfg.permission,
+                    &self.cfg.workspace,
+                )),
+                ..RelayedCall::default()
+            };
+            (CardRoute::of(&hub), call)
+        });
+        open.insert(ask.req_id(), Open::Ask(Box::new(ask), Instant::now()));
+        sink.post(hub, card, route);
+    }
+
+    /// The hub this session's permissions are raised on, and the name it asks under: a child's go to
+    /// the root of its tree, as `subagent_ask_target` sends any child's.
+    fn claude_ask_target(&self) -> (Arc<Hub>, Option<SubagentAsk>) {
+        let me = &self.cfg.session_id;
+        let root = self
+            .job_watch
+            .as_ref()
+            .map(|w| w.tree_root().to_string())
+            .filter(|root| root != me)
+            .and_then(|root| self.session_registry.get(&root));
+        match root {
+            Some(hub) => {
+                let asker = SubagentAsk {
+                    handle: me.clone(),
+                    task: self
+                        .session_registry
+                        .brief(me)
+                        .map(|b| b.title)
+                        .unwrap_or_default(),
+                    root: hub.session_id(),
+                    ..SubagentAsk::default()
+                };
+                (hub, Some(asker))
+            }
+            None => (self.hub.clone(), None),
         }
     }
 
@@ -903,7 +1066,12 @@ impl Harness {
     }
 
     /// A permission nobody answered in time is denied; a question and a plan wait.
-    fn claude_expire(&mut self, proc: &mut Proc, open: &mut HashMap<String, Open>) {
+    fn claude_expire(
+        &mut self,
+        proc: &mut Proc,
+        open: &mut HashMap<String, Open>,
+        sink: &CardSink,
+    ) {
         let late: Vec<String> = open
             .iter()
             .filter_map(|(id, o)| match o {
@@ -919,8 +1087,7 @@ impl Harness {
         for id in late {
             if let Some(Open::Ask(ask, _)) = open.remove(&id) {
                 let _ = proc.write(&ask.timed_out_line());
-                self.hub
-                    .withdraw_relayed(&id, "denied: no answer from the operator in 10 minutes");
+                sink.withdraw(&id, "denied: no answer from the operator in 10 minutes");
             }
         }
     }
@@ -931,26 +1098,20 @@ impl Harness {
         &mut self,
         proc: &mut Proc,
         open: &mut HashMap<String, Open>,
-        sink: &Arc<dyn AnswerSink>,
+        sink: &Arc<CardSink>,
         stopped: &mut bool,
     ) {
         if *stopped || open.contains_key(STOP_CARD) {
             return;
         }
         let background = proc.open_tasks();
-        if background > 0 && self.hub.post_relayed(stop_card(background), sink.clone()) {
+        if background > 0 {
             open.insert(STOP_CARD.to_string(), Open::Stop);
+            sink.post(self.hub.clone(), stop_card(background), None);
             return;
         }
         *stopped = true;
         let _ = proc.interrupt();
-    }
-
-    /// Every card still open when the turn ends is taken down.
-    fn claude_close_cards(&mut self, open: &mut HashMap<String, Open>, why: &str) {
-        for (id, _) in open.drain() {
-            self.hub.withdraw_relayed(&id, why);
-        }
     }
 
     /// A failed request the CLI is about to send again: said on the session at once, so a turn

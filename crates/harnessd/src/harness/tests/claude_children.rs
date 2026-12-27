@@ -305,3 +305,57 @@ fn a_grandchild_is_not_moved_onto_claude_code() {
     drop(h);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A Claude Code child's permission is any child's: a card at the root of its tree, named by the
+/// child, and the answer given there reaches the child's Claude Code.
+#[test]
+fn a_claude_childs_permission_is_a_card_at_its_trees_root() {
+    let Some(_) = letibot_tokencore::apparatus::present(
+        "a process-lifetime tree (cgroup v2; process groups on macOS)",
+        letibot_tools::host_tree().is_ok(),
+    ) else {
+        return;
+    };
+    let (own, bin) = a_box_with_claude("claude-child-ask");
+    let (runner, hub) = a_runner(&own, Mode::ALLOW_ALL_HERE, 0);
+    let caps = letibot_sessionlog::protocol::Caps {
+        can_decide: true,
+        ..Default::default()
+    };
+    let head = hub.attach("tui", "operator", caps, 0).head_id;
+    let handle = runner
+        .start("FAKE-ASK+HOLD", &on("claude"))
+        .expect("the child starts");
+    assert!(
+        crate::testing::wait_until(crate::testing::PATIENCE, || {
+            !hub.snapshot().open_decisions.is_empty()
+        }),
+        "the root shows the child's card"
+    );
+    let card = hub.snapshot().open_decisions[0].clone();
+    let who = card.subagent.expect("the card says whose ask it is");
+    assert_eq!(who.handle, handle);
+    assert_eq!(who.root, "s-parent");
+    assert!(!who.task.is_empty(), "titled as the child is");
+    hub.submit(
+        &head,
+        "c1",
+        0,
+        letibot_sessionlog::hub::CommandKind::Answer {
+            req_id: card.req_id,
+            reply: letibot_sessionlog::hub::Reply::Permission {
+                option_id: "allow_once".into(),
+                pattern: None,
+                note: None,
+                bounded: false,
+            },
+        },
+    );
+    assert!(matches!(settled(&runner, &handle), TaskStatus::Done { .. }));
+    let stdin = std::fs::read_to_string(bin.join("stdin")).expect("the answer was written");
+    assert!(
+        stdin.contains(r#""response":{"behavior":"allow""#),
+        "{stdin}"
+    );
+    assert!(hub.snapshot().open_decisions.is_empty());
+}

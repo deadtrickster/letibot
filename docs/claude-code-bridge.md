@@ -376,6 +376,15 @@ saying "Claude Code withdrew the ask", and nothing is ever answered for a withdr
 (or `decision_reason_type`, the real CLI's spelling on a piped command: `subcommandResults`) and
 `blocked_path` are on the card's detail, so a routine ask is told from an auto-mode pause.
 
+### Who is shown a permission
+
+A Claude Code session's permission card takes the route any session's does (`answers::CardRoute`, one type
+for both engines). It is raised on the session's own hub; a subagent's is raised at the root of its tree,
+named by the subagent. With no deciding head there it goes to the daemon's main session through the pending
+set, or to every sibling session with somebody at it, and a head that attaches while the card waits is
+offered it. The first answer, wherever it is given, goes to Claude Code and takes the card off every screen;
+so does a withdrawal, and the end of the turn. A question and a plan stay on the session that asked.
+
 ### What the child says on stderr
 
 Claude Code says a bad flag, a failed `apiKeyHelper` and a dying background task on stderr, and nowhere else.
