@@ -3618,6 +3618,20 @@ fn wait_on_arguments() -> Value {
     })
 }
 
+/// A schema without its prose: names, types and enums stay, which is what constrains a call.
+fn drop_descriptions(schema: &mut Value) {
+    match schema {
+        Value::Object(map) => {
+            if map.get("description").is_some_and(Value::is_string) {
+                map.remove("description");
+            }
+            map.values_mut().for_each(drop_descriptions);
+        }
+        Value::Array(items) => items.iter_mut().for_each(drop_descriptions),
+        _ => {}
+    }
+}
+
 impl Tool for TodoWriteTool {
     fn open_plan(&self) -> Option<bool> {
         Some(
@@ -3641,6 +3655,10 @@ impl Tool for TodoWriteTool {
         if let Some(items) = entry_waits.get_mut("items").and_then(Value::as_object_mut) {
             // The entry IS its row, so it names no `content` of its own.
             items.remove("required");
+            // The keys are described once, on the top-level `wait_on` this one points at.
+            if let Some(keys) = items.get_mut("properties") {
+                drop_descriptions(keys);
+            }
         }
         ToolSchema::new(
             "todo_write",
