@@ -38,19 +38,22 @@ chmod 600 ~/.config/letibot/head-api.tokens
 letibot-mcp head-api --listen 192.168.1.163:8792 --token-file ~/.config/letibot/head-api.tokens
 ```
 
-`--listen ADDR:PORT` binds exactly the address given, and `--token-file PATH` is required. The
-file must be a regular file only you may read (mode 0600). Each line is `<label> <token>`, with an
-optional `YYYY-MM-DD` date third (`/login chat` writes it); blank lines and `#` comments are
-skipped, a malformed line is refused with its line number, and a token is never printed. A request
-without an `Authorization: Bearer <token>` header, or with an unknown token, is `401` before the
-route is looked at. The label becomes the identity this request attaches under
-(`librechat:<label>`), so the session's log says which LibreChat account spoke. The server re-reads
-the file whenever it changes on disk - no restart - so a line `/login chat` adds is accepted at
-once and a line `/logout chat` removes stops working at once; a malformed edit keeps the last good
-list. An empty file starts the server with no tokens at all (`/login chat` can link the first).
+`--listen ADDR:PORT` binds exactly the address given, and `--token-file PATH` is required. The file
+must be a regular file only you may read (mode 0600). Each line is `<label> <token>`, with an
+optional `YYYY-MM-DD` date (`/login chat` writes it), `owner`, `scope=a,b` and `sessions=a,b` after
+it ([docs/protocol/auth.md](protocol/auth.md)); blank lines and `#` comments are skipped, a
+malformed line is refused with its line number, and a token is never printed. A request without an
+`Authorization: Bearer <token>` header, or with an unknown token, is `401` before the route is
+looked at, except on the eleven paths [named
+below](#what-the-box-says-about-itself-without-a-token). The label becomes the identity this request
+attaches under (`librechat:<label>`), so the session's log says which LibreChat account spoke. The
+server re-reads the file whenever it changes on disk - no restart - so a line `/login chat` adds is
+accepted at once and a line `/logout chat` removes stops working at once; a malformed edit keeps the
+last good list. An empty file starts the server with no tokens at all (`/login chat` can link the
+first).
 
 On start the server writes `head-api.json` (mode 0600) into the letibot data directory
-(`~/.local/share/letibot/head-api.json`, `--state-file PATH` moves it): its listen address, the
+(`~/.local/share/letibot/head-api.json`, `--state-file PATH` moves it): its pid, its listen address, the
 token file and the operator secret the local `/login chat` and `/logout chat` verbs present to the
 operator routes. The secret is never printed.
 
@@ -64,11 +67,11 @@ itself with a short device code:
    The start route needs no bearer and is rate-limited per address (six a minute, sixteen waiting
    pairs at once); the code lives 300 s and is single-use.
 2. The operator types `/login chat K7Q-4FX` in a letibot head. The head asks first - a link can
-   drive every session exposed with `/remote-control` - and on `y`/enter the daemon asks the head
+   drive every session exposed with `/remote-control` - and on `y` the daemon asks the head
    API to look the code up and approve it. The server mints a random token and appends
    `<label> <token> <YYYY-MM-DD>` to the token file (0600) with label `librechat:<account_hint>`
    (or `librechat:<code>` when the client gave no hint). `n` declines the code so LibreChat hears
-   `denied` at once; Esc puts the card away and links nothing.
+   `denied` at once; any other key, Enter and Esc included, puts the card away and links nothing.
 3. LibreChat polls `POST /v1/pair/poll {device_secret}` (every `interval` s) and gets
    `{"state":"pending"}`, then `{state:"approved", token, label}` exactly once, or
    `{state:"expired"}` / `{state:"denied"}`. A second poll after approval is `denied`.
@@ -87,8 +90,7 @@ sessions, may answer their cards once or refuse them, and is pushed only their c
 
 ### One head-api for several boxes (the hub)
 
-With `~/.config/letibot/head-api-boxes.toml` present, head-api is the fleet's hub
-(`design/p27-fleet-head-api.md`):
+With `~/.config/letibot/head-api-boxes.toml` present, head-api is the fleet's hub:
 
 ```toml
 [box.arangodb1]
@@ -127,16 +129,19 @@ letibot-mcp head-api --listen 192.168.1.163:8792 --token-file ~/.config/letibot/
   answers it re-attaches as before).
 - With a completion request attached, that request's stream already carries the card: no POST.
 - Each decision is announced once. The POST is sent with `Authorization: Bearer <secret>` and
-  retried with backoff on a transport failure or a 5xx; a 4xx is not retried. The secret is never
-  printed (not in the startup line, not in an error).
-- The body is `{type: "card", label, session_id, model_id, title, decision_id, markdown, aliases}`:
-  `label` is the token label that last drove the session (which LibreChat account), `model_id` is
+  retried with backoff on a transport failure, a `408`, a `429` or a 5xx, five attempts in all; any
+  other 4xx is not retried. The secret is never printed (not in the startup line, not in an error).
+- The body is `{type: "card", label, session_id, model_id, title, decision_id, req_id, markdown,
+  aliases, owner}`, and a board card adds `seat`, `seat_id` and `board_row`. `req_id` is the same id as
+  `decision_id`. `label` is the token label the post is for: the account that last drove the session
+  when its line is an owner's, else one post to every owner line and one to that account while its line
+  still reaches the session. `model_id` is
   the current `/v1/models` id, `markdown` is exactly the card block a completion would stream,
   and `aliases` are the model ids the session has been named by (auto-title changes the id).
 - When the card is answered at another head (a TUI), head-api posts `{type: "resolved", label,
-  session_id, model_id, title, decision_id, note, aliases}` with `note: "answered in a terminal
-  head"` (or `"this card is no longer open"` for a timeout or a cancel). An answer from the very
-  LibreChat account the card was announced to sends no resolved notice.
+  session_id, model_id, title, decision_id, req_id, note, aliases, owner}` with `note: "answered in
+  a terminal head"` (or `"this card is no longer open"` for a timeout or a cancel). An answer from
+  the very LibreChat account the card was announced to sends no resolved notice.
 
 Head-api startup prints the notify URL and the secret file's path, never its contents. The watch
 runs only when notifications are configured; with no flags no extra head is attached.
@@ -150,20 +155,21 @@ store, the box, the protocol version and the oldest client it still answers - ne
 
 ### What the box says about itself, without a token
 
-Three routes answer before the bearer is read, because a client that has no token yet is the reader
-they are written for:
+Eleven paths answer before the bearer is read: the three `/v1/pair/*` routes, the five
+`/v1/operator/*` routes, which check their own secret, and these three, because a client that has no
+token yet is the reader they are written for:
 
 | route | answers |
 |---|---|
-| `GET /v1/info` | `{"protocol":"1","oldest_client":"1","build":"v0.7.2+<sha>","box":"lab1x2","fences":{…},"routes":["chat.completions",…],"scopes_supported":[],"auth":{"bearer":"opaque","authorization_servers":["http://<the address you asked>"]}}` |
-| `GET /.well-known/oauth-protected-resource` | RFC 9728 metadata: this box as the resource and as the authorization server, `bearer_methods_supported: ["header"]`, no scopes yet |
+| `GET /v1/info` | `{"protocol":"1","oldest_client":"1","build":"v0.7.2+<sha>","box":"lab1x2","fences":{…},"routes":["info",…],"scopes_supported":[],"auth":{"bearer":"opaque","authorization_servers":["http://<the address you asked>"]}}` |
+| `GET /.well-known/oauth-protected-resource` | RFC 9728 metadata: this box as the resource and as the authorization server, `bearer_methods_supported: ["header"]`, and an empty `scopes_supported` although the media and blob routes enforce `media:read` |
 | `GET /.well-known/oauth-authorization-server` | RFC 8414 metadata: this box as the issuer, and a `note` saying the token comes from `/v1/pair/start` or the token file. No `/authorize`, `/token` or `/revoke` is named: they do not exist yet |
 
-Every answer, including an error, carries `X-Letibot-Protocol: 1` and
-`X-Letibot-Build: v0.7.2+<sha>`, so a bug report says what the server was without a second round
-trip. A `401` also carries `WWW-Authenticate: Bearer resource_metadata="http://<host>/.well-known/
-oauth-protected-resource"`, which is how an OAuth-shaped client finds the documents above; its body
-is the one it has always answered with.
+Every answer, including an error, carries `X-Letibot-Protocol: 1` and `X-Letibot-Build:
+v0.7.2+<sha>`, so a bug report says what the server was without a second round trip. The one
+exception is the `101` that opens `/v1/term`. A `401` also carries `WWW-Authenticate: Bearer
+resource_metadata="http://<host>/.well-known/oauth-protected-resource"`, which is how an
+OAuth-shaped client finds the documents above; its body is the one it has always answered with.
 
 ### `GET /v1/models`
 
@@ -215,8 +221,9 @@ line is). `stream: true` answers OpenAI SSE; absent or `false` answers one `chat
 
 Each chunk has one of:
 
-- `delta.content` - the assistant's text, plus one compact markdown line per tool call and its
-  short result, e.g. `> bash: cargo test -p x - ok, 412 passed`, and the tool fence below it;
+- `delta.content` - the assistant's text, plus one tool fence per tool call and, after it between the
+  fallback markers, one compact markdown line with its short result, e.g.
+  `> bash: cargo test -p x - ok, 412 passed`;
 - `delta.reasoning_content` - the model's reasoning;
 - a final `delta: {}` with `finish_reason: "stop"`, then `data: [DONE]`.
 
@@ -288,7 +295,7 @@ turn up:
 
 ````markdown
 ```letibot-notice
-{"version":1,"level":"info","code":"turn_continues","text":"the session is still working; the rest of this turn arrives in the chat","model":"","since_ms":1800000,"follow":{"method":"POST","path":"/v1/chat/completions","body":{"stream":true,"letibot":{"follow":true}}}}
+{"version":1,"level":"info","code":"turn_continues","text":"the session is still working; the rest of this turn arrives in the chat","model":"","since_ms":1800000,"id":"turn_continues@1797947424000","follow":{"method":"POST","path":"/v1/chat/completions","body":{"stream":true,"letibot":{"follow":true}}}}
 ```
 ````
 
@@ -371,7 +378,7 @@ before the answer, and carries on as any completion does:
 
 ````markdown
 ```letibot-notice
-{"version":1,"level":"info","code":"session_woken","text":"this session was stopped; it was woken to answer this message, which is the first thing it has answered since","model":"","since_ms":4200}
+{"version":1,"level":"info","code":"session_woken","text":"this session was stopped; it was woken to answer this message, which is the first thing it has answered since","model":"","since_ms":4200,"id":"session_woken@1797947424000"}
 ```
 ````
 
@@ -394,7 +401,7 @@ A body may name the lane its prompt travels on: `"delivery": "steer"` or `"deliv
 An absent field - and `null` - is `queue`, what every completion before this field used. The two
 lanes mean different things, so a word outside them is refused by name: `400` with code
 `unknown_delivery`, nothing sent. `delivery` belongs to a prompt: on a follow completion, which
-sends none, it is `400` `delivery_needs_prompt`.
+sends none, any `delivery` key is `400` `delivery_needs_prompt`, `null` included.
 
 - `queue` (the default) waits behind the running turn and runs as a turn of its own, exactly as
   any head's line has always waited. The completion streams that own turn from its start.
@@ -458,11 +465,12 @@ The Stop button. `{model}` is what a chat addresses - the `<title>@<box>` id, pe
 not, or the session id - and every token that may chat with the session may call it; it is not an
 owner's alone. With a turn running it sends the same `Interrupt` frame a `/stop` message does and
 waits, as long as 60 s, for the turn to report its end: `202 {"interrupting":true,"turn_id":"…"}`.
-With nothing running it is `200 {"interrupting":false}`, a model no exposed session answers to
-is `404`, and a daemon that refuses the frame is `409 {"error":{"code":"refused",...}}`. A
-completion stream following the interrupted turn ends with one last `delta.content` of
-`\n\n_Stopped._`, then `finish_reason: "stop"` and `data: [DONE]`. Aborting the HTTP stream is
-still only a detach - the turn carries on - so a client's Stop button has to call this route.
+With nothing running it is `200 {"interrupting":false}`, a model no exposed session answers to is
+`404`, and a daemon that refuses the frame is `409 {"error":{"code":"refused",...}}`. A completion
+stream following the interrupted turn ends with one last `delta.content` of `_Stopped._`, with the
+newlines in front that put it on its own paragraph, then `finish_reason: "stop"` and `data: [DONE]`.
+Aborting the HTTP stream is still only a detach - the turn carries on - so a client's Stop button
+has to call this route.
 
 ### `POST /v1/sessions`: start a session from the chat
 
@@ -490,11 +498,11 @@ that is not a directory there is `400 unknown_folder`, a relative path `400 inva
 `"project": "<name>"` stands in for `folder` (both is `400 invalid_request`): the registered
 project's folder on `host`, and `host` may be left out for the project's first candidate box. The
 project's `model` and `mode` apply when the body names none. `400 unknown_project` for a name the
-registry does not hold, `400 no_folder_on_host` for a box the project has no folder on. `model`, `mode` and `prompt`
-are optional: `mode` defaults to `writes-allowed`, the point `leticode_start` opens at; `prompt`,
-when given, is sent as the session's first turn exactly as a completion sends one - the
-operator's own row, recorded under `librechat:<label>` - and without it the session opens idle.
-The session is the operator's own: a root of origin `operator`, never a seat's package, and no
+registry does not hold, `400 no_folder_on_host` for a box the project has no folder on. `model`,
+`mode` and `prompt` are optional: `mode` defaults to `writes-allowed`, the point `leticode_start`
+opens at; `prompt`, when given, is sent as the session's first turn exactly as a completion sends
+one - the operator's own row, recorded under `librechat:<label>` - and without it the session opens
+idle. The session is the operator's own: a root of origin `operator`, never a seat's package, and no
 head is held once the request ends. `/remote-control` is turned on, so `/v1/models` lists it at
 once.
 
@@ -524,15 +532,15 @@ model_id, llm, workspace, host, state, live, remote_control, last_activity_ms, o
 `state` is `asking` only while one of the session's OWN cards waits (a permission, a question, a
 value ask, a row on its own board that waits on the operator); `board_cards`, additive, counts the
 questions relayed onto the session from another seat's or session's board, which `open_cards`
-includes and the dock lists, and which never make the row `asking` (until 2026-12-26 they did, and a
-chat showed the main session blocked on another seat's question).
+includes and the dock lists, and which never make the row `asking`.
 "Top-level" is the one test `--continue` and the sidebar read
 (`letibot_sessionlog::is_operator_top_level`, applied to the store's row), so a session is not in
 the panel and out of the picker: a subagent, a shadow and the review queue's own work are not a
 conversation to return to, and a session nobody exposed is not remote control's business. A panel
 that listed every row of the box was a task manager. `?all=1` is the escape for a caller that wants
-every row the head can see (still no subagent - `head_rows` has never listed one); `?archived=1`
-adds the archived ones, which are still only the exposed top-level ones.
+every row the head can see (still no subagent - `head_rows` has never listed one); `?all=1&archived=1`
+adds the archived ones. `?archived=1` alone changes nothing: the panel's own filter reads the
+unarchived list.
 
 `held` is the additive key a client reads before it offers Wake. It is `null` on every row a wake
 can act on - live or stopped, held by nobody, or held by a claim whose process is gone. It is an
@@ -558,7 +566,7 @@ dialect and the recorded point come from the session's row, so a wake that names
 session back exactly as it was; an optional `{"model": "provider/model"}` body switches it for the
 next turn (an unreadable name is `400 invalid_model` before anything starts).
 
-- `200` answers the row `GET /v1/sessions` spells for it, live.
+- `200` answers `{"session":<row>}`, the row `GET /v1/sessions` spells for it, live, without `project`.
 - `202 {"waking":true,"session":"s-…","message":…}` when a daemon is answering and still working
   through the resume. **This is not a failure**: the session is coming, and
   `GET /v1/sessions/{id}/status` says when it has arrived. A chat that sends its message then is
@@ -573,16 +581,17 @@ in - or why it did not. The list says beforehand which rows would be refused: `h
 
 ### `GET /v1/sessions/{model}/verbs` and `POST /v1/sessions/{model}/verb`
 
-A verb is explicit, never parsed out of a chat message: a completion's text is always a prompt, so `/compact` typed into LibreChat reaches the model as words. These two owner-only routes
-are the separate door. `GET …/verbs` lists the verbs a chat may run, each as
-`{"verb":"effort","args":"[off|low|medium|high|max]","about":"one line"}`; `POST …/verb`
-with `{"line":"/effort low"}` runs one and answers
-`{"verb":"effort","ok":true,"text":"<what the daemon answered>"}` (`ok:false` when the daemon
-refused the line, with its sentence). A verb the daemon knows but a chat may not run - `/login`,
-`/gate`, `/supervise`, anything that moves another seat - is `400 verb_not_allowed`; a word nobody
-knows is `400 unknown_verb`. `/restart` is not on the list: it ends in a new daemon process and
-needs the launcher. `/compact`, `/rename`, `/archive` and `/close` are answered here with the same
-frames the TUI's keystrokes send, because the daemon has no slash reply for them.
+A verb is explicit, never parsed out of a chat message: a completion's text is always a prompt -
+`/stop` alone is the exception - so `/compact` typed into LibreChat reaches the model as words.
+These two owner-only routes are the separate door. `GET …/verbs` lists the verbs a chat may run,
+each as `{"verb":"effort","args":"[off|low|medium|high|max]","about":"one line"}`; `POST …/verb`
+with `{"line":"/effort low"}` runs one and answers `{"verb":"effort","ok":true,"text":"<what the
+daemon answered>"}` (`ok:false` when the daemon refused the line, with its sentence). A verb the
+daemon knows but a chat may not run - `/login`, `/gate`, `/supervise`, anything that moves another
+seat - is `400 verb_not_allowed`; a word nobody knows is `400 unknown_verb`. `/restart` is not on
+the list: it ends in a new daemon process and needs the launcher. `/compact`, `/rename`, `/archive`
+and `/close` are answered here with the same frames the TUI's keystrokes send, because the daemon
+has no slash reply for them.
 
 ### `GET /v1/sessions/{model}/status` and `GET /v1/sessions/{model}/modes`
 
@@ -610,25 +619,24 @@ one more for a chat's wait line:
 runs, `idle` with neither, and `stopped` when the store holds and exposes the session and no daemon
 answers with it. `board_cards` (additive) counts the board questions relayed onto the session from
 another seat's or session's board, which the dock lists here and which never make `state` `asking`.
-`llm` is what answers it - the model the last turn named, then what the daemon
-wired it to, then the store's own choice - and empty means *not known*, never a guess. `mode` is
-the point it stands at, in the three words the chat has. `ctx` is the session's last measurement:
-the prompt tokens of its last turn, the window it plans its compaction against, and what share of
-that prompt the provider served from cache; zeros are **not measured yet**, which a chip draws
-differently from a full window. `turn_id` is the running turn's, `null` while idle. `notice` is the
-line still standing - the same object a stream carries, and `null` when nothing does; `since_ms` in
-it is how long it has been standing, and `0` when the event carried no time. A note is in neither:
-it is said in the stream and leaves the standing line standing. `id` in it (`code@ts`) is the
-notice's own identity: it is the same on every poll while the event stands, so a client that
-dismissed the notice remembers that `id` and hides the notice until a different `id` arrives - a
-new line, or a recovery offer - and forgets it when `notice` answers `null`. The server keeps no
-dismissal state of its own: a dismissal is the client's, keyed on `id`. A session with
-`/remote-control` off is `404`, as every other route. `priority` is the session's `/priority` word: `set` is what the
-operator set - `interactive`, `background`, or `auto` when they set nothing - and `effective` is the
-word its next model request carries, `interactive` or `batch`, which this route can only state when
-the setting is explicit (the `background` setting is what the wire calls `batch`). Under `auto` it is
-`null`: the daemon holds that reading, and it turns on who is looking at that moment (see
-`POST …/visibility`).
+`llm` is what answers it - the model the last turn named, then what the daemon wired it to, then the
+store's own choice - and empty means *not known*, never a guess. `mode` is the point it stands at,
+in the three words the chat has. `ctx` is the session's last measurement: the prompt tokens of its
+last turn, the window it plans its compaction against, and what share of that prompt the provider
+served from cache; zeros are **not measured yet**, which a chip draws differently from a full
+window. `turn_id` is the running turn's, `null` while idle. `notice` is the line still standing -
+the same object a stream carries, and `null` when nothing does; `since_ms` in it is how long it has
+been standing, and `0` when the event carried no time. A note is in neither: it is said in the
+stream and leaves the standing line standing. `id` in it (`code@ts`) is the notice's own identity:
+it is the same on every poll while the event stands, so a client that dismissed the notice remembers
+that `id` and hides the notice until a different `id` arrives - a new line, or a recovery offer -
+and forgets it when `notice` answers `null`. The server keeps no dismissal state of its own: a
+dismissal is the client's, keyed on `id`. A session with `/remote-control` off is `404`, as every
+other route. `priority` is the session's `/priority` word: `set` is what the operator set -
+`interactive`, `background`, or `auto` when they set nothing - and `effective` is the word its next
+model request carries, `interactive` or `batch`, which this route can only state when the setting is
+explicit (the `background` setting is what the wire calls `batch`). Under `auto` it is `null`: the
+daemon holds that reading, and it turns on who is looking at that moment (see `POST …/visibility`).
 
 `progress` is what the turn in flight is doing, for a chat that polls while its reply is quiet, and
 `null` while no turn runs. `phase` is one of six words; `since_ms` is when that phase began, Unix
@@ -676,9 +684,9 @@ its short id while it has none. `state` is `running` while a turn generates, `do
 conversation ends on an answer, `stopped mid-turn` when it was cut and no daemon holds it, `idle`
 when a daemon holds it and nothing runs, and `stopped` when the store holds it and nothing answers
 for it. `last_message_preview` is the first line of its last answer, without the tool-call markup a
-server echoed as text - a whole DSML block or an opener still arriving - bounded to 200 characters,
-and empty while it has said none. A session the store holds with no daemon standing is `502`
-`no_daemon`: there is no list to read.
+server echoed as text - a whole DSML block or an opener still arriving - cut at 200 characters with
+`\n… truncated` after them, and empty while it has said none. A session the store holds with no
+daemon standing is `502` `no_daemon`: there is no list to read.
 
 `…/children/{child}/transcript` is read-only - a chat never prompts a subagent - and answers one
 page of the child's rows:
@@ -735,25 +743,29 @@ the five words is `400 bad_status`.
 
 Each tool call arrives in the assistant's content as a fenced JSON block (`letibot-tool`) followed
 by the plain-text line between comment markers, so a client that does not parse the fence still
-shows `> bash: cargo test -p x - ok, 412 passed`. The fence is a **preview**. Its `version` stays 1: a deployed client drops a fence whose version it does not know, and every key added since is one an older parser ignores, so new keys are added without a bump:
+shows `> bash: cargo test -p x - ok, 412 passed`. The fence is a **preview**. Its `version` stays 1:
+a deployed client drops a fence whose version it does not know, and every key added since is one an
+older parser ignores, so new keys are added without a bump:
 
 ```json
 {"version":1,"id":"call_…","name":"bash","target":"cargo test -p x","outcome":"ok",
  "summary":"412 passed","output":"…first 4000 characters…\n… truncated","output_bytes":18412,
  "output_truncated":true,"args":{"command":"cargo test -p x"},"args_bytes":26,
- "args_truncated":false,"spill":"0123456789abcdef"}
+ "args_truncated":false,"spill":"<64 hex>"}
 ```
 
 `args` is the object the model sent while the whole text is JSON and fits the 2000-character bound,
 and the bounded text as a string when it does not - a cut call is never shown as half an object.
 `output` is the first 4000 characters of what the session's row holds. `output_bytes` is what the
 whole output weighed, so `output_truncated` is true both when this fence cut the preview and when
-the row itself is a seam of a result the daemon spilled; `spill` then names the 16-hex locator, and
-is absent when nothing spilled. A call that changed a file carries `edits` too - the diff cards
-[The files a turn changed](#the-files-a-turn-changed) above describes - and leaves the key out when
-it changed none. Every v1 key keeps its meaning, and `version` says which shape a client is reading.
-`label` is the words a person reads for the tool and `server` the MCP server it was mounted from,
-both from the one table the TUI's tool row reads; `name` stays the raw id the fork parses.
+the row itself is a seam of a result the daemon spilled; `spill` then names the whole result - a
+64-hex blob id, 16 hex on a row written before the blob store - and is absent when nothing spilled.
+A call that changed a file carries `edits` too - the diff cards [The files a turn
+changed](#the-files-a-turn-changed) above describes - and leaves the key out when it changed none.
+Every v1 key keeps its meaning, and `version` says which shape a client is reading. `label` is the
+words a person reads for the tool and `server` the MCP server it was mounted from, left out for a
+tool of the daemon's own, both from the one table the TUI's tool row reads; `name` stays the raw id
+the fork parses.
 
 ### `GET /v1/sessions/{model}/tool/{call_id}`
 
@@ -763,13 +775,13 @@ and the whole output of one call, read from the session's own rows.
 ```json
 {"version":1,"id":"call_…","name":"bash","target":"cargo test -p x","outcome":"ok",
  "args":{"command":"cargo test -p x"},"args_bytes":26,"args_truncated":false,
- "output":"<the whole output>","output_bytes":18412,"full":true,"spill":"0123456789abcdef"}
+ "output":"<the whole output>","output_bytes":18412,"full":true,"spill":"<64 hex>"}
 ```
 
 Nothing is bounded here, and the fence's `edits` are not repeated: a card draws the diff from the
-fence alone. A result that spilled is read out of the project's spill directory - the
-one `read_spill` reads - by the 16-hex name the row's seam carries, which the store refuses unless it
-is 16 hex digits, so no payload can point out of that directory. `full` is the honest word about
+fence alone. A result that spilled is read by the name the row's seam carries: a
+64-hex id from the box's blob store, or a 16-hex one from the project's spill directory. Any other name
+is refused, so no payload can point out of either. `full` is the honest word about
 `output`: when the file is gone (evicted, or spilled on a box this bridge cannot see) the route
 answers with what the row kept and `full: false`, still naming the size the seam gives. `spill` is
 present only when the output spilled. A call id the session does not hold is `404` with code
@@ -822,7 +834,7 @@ oldest first:
   nothing, so a client knows how much is left.
 - `role` is one of `user`, `assistant`, `tool`, `notice`, `card`, and `text` is the markdown exactly
   as the live stream renders it: a tool row is the fence [The tool fence](#the-tool-fence) describes,
-  built by the same call on the same stored row, so its bytes - `version: 2`, `args`, `edits`,
+  built by the same call on the same stored row, so its bytes - `version: 1`, `args`, `edits`,
   `label` and all - are the ones the stream sent for that call; a card is the same `letibot-card`
   fence, with `settled: true` and what was answered in `note`.
 - A `notice` item also says what it is, in keys beside `text` that an older client can ignore.
@@ -852,8 +864,7 @@ oldest first:
   `[reseat]` notice - that follows a finished answer (an assistant row with text and no calls) or a
   restart or reseat row. That row's item also carries `wake: true`; nothing else does. A delivery
   that lands inside a running turn keeps the current turn. A chat groups rows into messages by
-  `turn_id`, and until 2026-12-26 every wake turn inherited the operator's, so several wakes merged
-  into one message. The rows just above a page are read to find it - up to 512 of them - so a turn
+  `turn_id`. The rows just above a page are read to find it - up to 512 of them - so a turn
   longer than that has no id on its oldest rows. An operator line typed to steer a running turn
   opens a turn of its own: the store keeps nothing finer.
 - Paging reads the session's **current** transcript, not the chain of transcripts a compaction
@@ -866,11 +877,13 @@ oldest first:
 
 A call that made something a person can look at - the picture a `read` or a `screen` returned, the
 STL a CAD server wrote, the clip one rendered - puts a second fence (`letibot-media`) right after
-the tool fence of the same call, with the plain-text line between the same comment markers:
+the tool fence of the same call, with the plain-text line between the same comment markers. It is
+opt-in: a request that lists `letibot-media` in `letibot.fences` gets the fence, and any other chat gets
+the plain-text line alone:
 
 ```json
 {"version":1,"call_id":"call_…","items":[{"id":"m-3f1a2b4c5d6e7f8091a2b3c4","kind":"image",
- "mime":"image/png","name":"shot.png","bytes":18412,"width":1024,"height":768}]}
+ "mime":"image/png","name":"shot.png","bytes":18412,"width":1024,"height":768,"available":true}]}
 ```
 
 The fence carries **no byte** of the media. A base64 picture written into a completion goes through
@@ -883,25 +896,31 @@ session's row already holds it once: the fence names the item and the route belo
   by every token that may chat, and the workspace layout is not a fact for it.
 * `bytes` is the file's size, and is absent when it could not be measured. Absent is not 0.
   `width`/`height` are a picture's pixels, and only a picture's - a model has none to claim.
+* `available` says whether the route can answer the bytes now. `blob` is the 64-hex blob id when the
+  bytes are one, and a video blob adds `poster` and `duration_ms`.
 * The fallback line says the same in one line: `> media: shot.png - image image/png, 1024×768, 17 KiB`.
 
-An item is made of one of two things, in this order: the bytes the call's row carries in its own
-`media` field - what `read`, `screen` and an attached file put there, a picture or a PDF - or, when
-the row carries none, the file the call's **arguments** name whose extension is one of the media
-kinds. A model or a video is never in the row's `media`: that field rides the model's multimodal
-payload, so a CAD server's STL reaches the session as a path and nothing else (the same rule the
-TUI's viewer follows, [docs/media-viewer.md](media-viewer.md)), and the path in the arguments is
-what the fence is drawn from. A name whose extension is none of them makes no item at all - the tool
-fence already names that file, and its diff.
+An item is made of one of three things, in this order: the bytes the call's row carries in its own
+`media` field - what `read`, `screen` and an attached file put there, a picture or a PDF - else the
+first blob the row names that is not text, else the file the call's **arguments** name whose
+extension is one of the media kinds. A model or a video is never in the row's `media`: that field
+rides the model's multimodal payload, so a CAD server's STL reaches the session as a blob, or as a
+path and nothing else ([docs/media-viewer.md](media-viewer.md)). A name whose extension is none of
+them makes no item at all - the tool fence already names that file, and its diff.
 
 `id` is `m-` and the front of a SHA-256 over the session id, the call id and the item's slot. It is
 not a path and carries none of one, and it is another string in every session.
 
 ### `GET /v1/sessions/{model}/media/{id}`
 
-The bytes one media fence names, owner-only like every route under `/v1/sessions/`: the answer is
-the file as it is, with the item's own `Content-Type`, a `Content-Length`, `Cache-Control: no-store`
-and an `inline` `Content-Disposition` carrying its name. A PNG comes back as a PNG.
+The bytes one media fence names, owner-only like every route under `/v1/sessions/`, and a line
+with `scope=` needs `media:read` in it (`403` `insufficient_scope`). The answer is the file as it is,
+with the item's own `Content-Type`, a `Content-Length` and an `inline` `Content-Disposition` carrying
+its name. A PNG comes back as a PNG.
+
+* A blob item is answered as `GET …/blobs/{id}` answers it: `ETag`, an immutable private cache,
+  `Range` (`206`, `416`), `304`, `HEAD`, and no size cap. One that was deleted is `404` `blob_gone`, one
+  still on another host `503` `blob_on_host`. Every other item is `Cache-Control: no-store` and whole.
 
 * A row's own media is answered out of the row, so it does not depend on the file still being there.
 * A file is read from the session's workspace. One that resolves outside it - an absolute path that
@@ -946,21 +965,23 @@ takes - `default`, `read-only`, `writes-allowed`, `automode`, `allow-all` - and 
 `200 {"mode":"always-ask"}` with the point as the daemon's `mode` row spells it, so `writes-allowed`
 answers `writes allowed`. A word that names no point is `400 unknown_mode`, and nothing is sent.
 
-`allow-all` is the one point this server will not grant on a program's word: it asks instead, and the daemon puts that card in front of a terminal's head only - never the
-program's. With a person's head attached the route answers `202 {"pending_card":"h5:h3-1"}` and
-nothing moves until somebody answers; with none it is `409 refused` in the daemon's words, naming
-the command that opens a head. The dock lists the open ask as this session's own card -
+`allow-all` is the one point this server will not grant on a program's word: it asks instead, and
+the daemon puts that card in front of a terminal's head only - never the program's. With a person's
+head attached the route answers `202 {"pending_card":"h5:h3-1"}` and nothing moves until somebody
+answers; with none it is `409 refused` in the daemon's words, naming the command that opens a head.
+The dock lists the open ask as this session's own card -
 `{"req_id":"…","kind":"mode","owner":"session",…}` from `GET /v1/cards`, kept by this server until
-the daemon settles the ask - and answering it from the dock is the daemon's refusal (409), because
-a `remote` head cannot give a person's consent. The card leaves the dock when the terminal answers.
+the daemon settles the ask - and answering it from the dock is the daemon's refusal (409), because a
+`remote` head cannot give a person's consent. The card leaves the dock when the terminal answers.
 
 ### `POST /v1/sessions/{model}/visibility`
 
 Owner-only, addressed the same way. Whether a person is looking at this conversation **right now**,
-which is what decides which of the box's two llama-server queues its next model request claims: `{"visible":true}` while the page is open and in front of somebody, `{"visible":false}` when
-it is hidden, minimised, or a tab behind another. The answer is `200 {"visible":<the word said>}`;
-a body with no boolean `visible` is `400 no_visible` and nothing is sent, and a daemon too old to
-take the frame is `502 daemon_too_old`.
+which is what decides which of the box's two llama-server queues its next model request claims:
+`{"visible":true}` while the page is open and in front of somebody, `{"visible":false}` when it is
+hidden, minimised, or a tab behind another. The answer is `200 {"visible":<the word said>}`; a body
+with no boolean `visible` is `400 no_visible` and nothing is sent, and a daemon too old to take the
+frame is `502 daemon_too_old`.
 
 The daemon holds the rule; this server only carries the word, on the head identity the page's own
 pings use, so the `true` a completion carries lands on the head the next completion attaches as.
@@ -980,19 +1001,21 @@ kept on the session's own row and is not inherited by a child.
 ### Cards
 
 A permission or question card raised during the turn is streamed as a markdown block with
-numbered options and the stream ends; the turn stays parked on the card. The next completion to
-that session answers it through the same frame a TUI head sends:
+numbered options and the stream ends; the turn stays parked on the card. A chat message never answers
+it: a completion's text is always a prompt. The answer is `POST /v1/cards/answer`, with the card's
+`req_id` from `GET /v1/cards`, and it goes through the same frame a TUI head sends:
 
-- a number (`1`, `2`, ...) or an exact label chooses an option; for a permission that sends
-  `Answer`, for a question `AnswerQuestion`;
-- any other text on a **question** is the head's `Reply…` row: the words go back as the
-  person's own answer, with no option index.
+- `{"model","req_id","choice":<1-based>}` chooses an option; for a permission that sends `Answer`, for
+  a question `AnswerQuestion`;
+- `{"model","req_id","text":"…"}` on a **question** is the head's `Reply…` row: the words go back as
+  the person's own answer, with no option index.
 
-A permission card lists its `allow_always` rung as a normal choice, carrying `"kind": "allow_always"`
-and the `"rule"` its label backticks (the default glob), and its fence option is enabled with that
-rule. Answering it sends the same `Answer` frame a TUI head sends, with `pattern` (trimmed; absent or
-empty takes the choice's `rule`) as the glob the durable rule writes. A `pattern` on any other choice
-is 400 `pattern_not_allowed`; a board card never offers the rung and keeps refusing it.
+A permission card lists its `allow_always` rung as a normal choice, carrying `"kind":
+"allow_always"` and the `"rule"` its label backticks (the default glob), and its fence option is
+enabled with that rule. Only an owner's token may choose it. Answering it sends the same `Answer`
+frame a TUI head sends, with `pattern` (trimmed; absent or empty takes the choice's `rule`) as the
+glob the durable rule writes. A `pattern` on any other choice is 400 `pattern_not_allowed`; a board
+card never offers the rung and keeps refusing it.
 
 ### The box's rooms
 
@@ -1005,12 +1028,14 @@ pane has it, and no body field can name another.
 
 | route | what it answers |
 |---|---|
-| `GET /v1/rooms` | `{"rooms":[{"room","members","last_seq","unread"}]}`: every room this seat may read - the host room, every project room, and any room the seat was invited into. `dm` is not on the list; it is read by name. |
+| `GET /v1/rooms?read=<room>:<seq>,…` | `{"rooms":[{"room","members","last_seq","unread","kind","project","label","last_ts","archived_ms"?,"unread_since_read"?,"read_seq"?}]}`: every room this seat may read - the host room, every project room, and any room the seat was invited into. `dm` is not on the list; it is read by name. A room with a read mark, from `read=` or the stored ones, adds `unread_since_read` and `read_seq`. |
+| `GET /v1/rooms/read`, `POST /v1/rooms/read` | `{"marks":{"<room or dm:peer>":<seq>}}`: this token label's read marks. The `POST` takes the same body and moves each mark forward, never back. |
+| `GET /v1/rooms/who` | `{"you","seats":[…]}`: every seat the coordinator knows. |
 | `GET /v1/rooms/{room}/messages?since=&last=&thread=` | `{"messages":[…],"last_seq"}`: the room's lines, oldest first, each `{"seq","ts","room","say","author","kind","to","thread","text"}`: `kind` is the author's seat, `say` the line's own kind word (`post` when it named none). `since` is the `seq` to read after (default 0), `last` the newest N, `thread` one thread by its root `seq`. |
 | `POST /v1/rooms/{room}/messages` | `{"text","to"?,"thread"?,"kind"?,"attachments"?}` in, `201 {"seq":<the line's seq>}` out. `kind` is `post` (default), `fyi`, `ask`, `blocker`, `decision` or `announce`. `attachments` is up to 4 blob ids, each a string or `{"id","name"}`; each is named in the text as `![name](blob:ID)`, and `text` may be empty when there are pictures. A line with pictures reads back with `"attachments":[{"id","mime","name","bytes","w"?,"h"?}]`. |
 | `POST /v1/rooms/blobs` | the raw bytes of one picture (png, jpeg, gif, webp; the type is read from the bytes) or one text file (`X-Filename` ending `.txt`, `.text` or `.log`, UTF-8 without NUL, stored as `text/plain`), `X-Filename` optional and percent-encoded, at most 8 MiB. `201 {"id","mime","name","bytes","w"?,"h"?}` out; `415 bad_mime`, `413 blob_too_large`. |
 | `GET /v1/rooms/blobs/{id}` | one blob's bytes from the coordinator's store under its own type, `ETag` the id, cached as immutable; `404 unknown_blob`. |
-| `GET /v1/rooms/events` | an SSE stream: one `message` event per line said in the operator's rooms, its `data` being one row of the shape above (its `room` says which room to file it in), a `mark` event (`{"room","seq","pinned","reactions"}`, `pinned` being `{"by","ms","author","ts","text","say"?}` or null) when a pin or a reaction moves on a line the operator may read - made here, in the TUI, by a seat or on a linked box, and a keepalive comment every 15 s. |
+| `GET /v1/rooms/events` | an SSE stream: one `message` event per line said in the operator's rooms, its `data` being one row of the shape above (its `room` says which room to file it in), a `mark` event (`{"room","seq","pinned","reactions"}`, `pinned` being `{"by","ms","author","ts","text"}` or null) when a pin or a reaction moves on a line the operator may read - made here, in the TUI, by a seat or on a linked box, and a keepalive comment every 15 s. |
 | `GET /v1/rooms/{room}/pins` | `{"pins":[{"seq","by","ms","author","ts","text","say"}]}`, newest pin first. A pin keeps the line's words, so the strip reads it after the ring has dropped the line. |
 | `POST /v1/rooms/{room}/pins` | `{"seq","on"?}` in (`on` defaults to true), `{"room","seq","pinned"}` out. |
 | `POST /v1/rooms/{room}/reactions` | `{"seq","emoji","on"?}` in, `{"room","seq","reactions"}` out. A reaction is a mark, not a line: it wakes nobody. `emoji` is one word of 1 to 16 bytes (`400 bad_emoji`). |
@@ -1026,7 +1051,7 @@ line the room no longer holds in its window is `404 no_message`.
 holds a `/` of its own, so the room is everything between `/v1/rooms/` and `/messages`,
 percent-encoded (`project%2Fa156c9c34c8e`) or not.
 
-The `kind` of a message row is the AUTHOR's seat - `operator`, `session`, `external`, `harness` -
+The `kind` of a message row is the AUTHOR's seat - `operator`, `session`, `external`, `system` -
 not the `kind` a post may name; a `fyi` line reads back with `kind: "session"` when a session said
 it.
 
@@ -1046,12 +1071,13 @@ there. A line posted through the API reaches every open stream too, the poster's
 room never pushes an author their own words back, and every stream here IS the author.
 
 ```json
-{"rooms":[{"room":"host","members":3,"last_seq":412,"unread":2}]}
+{"rooms":[{"room":"host","members":3,"last_seq":412,"unread":2,"kind":"host","project":"","label":"",
+"last_ts":1766412345}]}
 ```
 
 ```json
-{"messages":[{"seq":412,"ts":1766412345,"author":"cc@letibot","kind":"external",
-"to":null,"thread":null,"text":"the gate is green"}],"last_seq":412}
+{"messages":[{"seq":412,"ts":1766412345,"room":"host","say":"post","author":"cc@letibot","kind":"external",
+"to":null,"thread":null,"text":"the gate is green","refs":[]}],"last_seq":412}
 ```
 
 `POST /v1/rooms/host/messages` with `{"text":"the gate is green","kind":"decision"}` answers
@@ -1068,7 +1094,7 @@ box has no board here and its `open_rows` is `null` rather than an empty board i
 | route | what it answers |
 |---|---|
 | `GET /v1/seats?all=1` | `{"seats":[…]}`: every seat the coordinator knows, each `{"id","name","kind","box","live","who","open_rows","last_activity_ms"}` - the stable seat id, the printed `name@box` handle, `cc-seat` or `session`, the box it is on, whether the coordinator holds its connection, its `who` line, its open board rows (`null` off this box) and when it was last active. A Claude Code seat whose board is here adds `updated_ms`, when the board was last written. `?all=1` adds the local store's subagent sessions (`"subagent": true`, the parent named in `who`), which the coordinator's `who` never lists. |
-| `GET /v1/projects` | `{"projects":[…]}`, newest activity first: every project in `~/.config/letibot/projects.toml` (read on each request; missing file = none) and an auto-project for every other folder a session or seat is in, named by its folder label (`label@box` when a registry row has the label). A package clone (a git worktree under the cache, firecode copies included) is its origin repository's, read from its `.git` file on this box - also when the session is placed on another box, since its row keeps this box's workspace path and the host is only where its tools run. A seat is placed by the project key its own box sends in its roster row (`project`); only a box that sent none is placed by the repository label its roster line names. Each row `{"name","registered","folders":{box:path},"boxes":[{"box","folder","path","key","rank"}],"prefer","keys","default_box","model","mode","engine","members","sessions","live","seats","open_cards","open_rows","last_activity_ms"}`. `boxes` are candidates best first (`prefer`, then `default_box`, then by name); `default_box` is the first of them, a preference and not a home. A registry that does not parse is `500 registry_unreadable`; a dark coordinator adds `rooms_error` and counts no seats. |
+| `GET /v1/projects?all=1` | `{"projects":[…],"hidden"}`, newest activity first. An auto-project with no folder and nothing live is left out and counted in `hidden`; `?all=1` lists it. The list is every project in `~/.config/letibot/projects.toml` (read on each request; missing file = none) and an auto-project for every other folder a session or seat is in, named by its folder label (`label@box` when a registry row has the label). A package clone (a git worktree under the cache, firecode copies included) is its origin repository's, read from its `.git` file on this box - also when the session is placed on another box, since its row keeps this box's workspace path and the host is only where its tools run. A seat is placed by the project key its own box sends in its roster row (`project`); only a box that sent none is placed by the repository label its roster line names. Each row `{"name","registered","folders":{box:path},"boxes":[{"box","folder","path","key","rank"}],"prefer","keys","default_box","model","mode","engine","members","sessions","live","seats","open_cards","open_rows","last_activity_ms"}`. `boxes` are candidates best first (`prefer`, then `default_box`, then by name); `default_box` is the first of them, a preference and not a home. A registry that does not parse is `500 registry_unreadable`; a dark coordinator adds `rooms_error` and counts no seats. |
 | `GET /v1/projects/{name}` | The same row, with `sessions` (the `/v1/sessions` rows), `seats` (the `/v1/rooms/who` rows) and `board` (`[{"seat","name","rows"}]`, open rows of its seats and stopped sessions) as arrays, and `rooms` (`[{"room":"project/<key>","box"}]`, one room per box). `404 no_project` for a name neither the registry nor a folder has. |
 | `PUT /v1/projects/{name}` | Save as project: `{"folders":{box:path},"prefer"?,"model"?,"mode"?,"engine"?}` appends `[project.<name>]` to the registry (`members = ["operator"]`), comments, `[scheduler]` and schedule rows kept as written, through a temporary file and a rename. Each folder is checked on its box first (`local` is written as this box's name). `201` answers the `GET /v1/projects/{name}` body. `400 invalid_project` (name not 1-64 of `[A-Za-z0-9_-]`, no folders, `prefer` naming a box without one), `409 project_exists`, `400 unknown_folder`, `400 unknown_host`, `502 host_unreachable`, `500 registry_unwritable`. Rows are added, never replaced. |
 | `POST /v1/folders/check` | `{"host","folder"}` -> `{"host","box","folder","path","ok","dir","git","project","registered","why"}`: what the folder is on that box, asked over the start chain's ssh for another box (read only). `path` is resolved there (`~` is that box's home), `project` the registered or auto project it would be in. `400 invalid_request` for a relative path, `400 unknown_host`, `502 host_unreachable`. |
@@ -1122,9 +1148,10 @@ starts `claude`. Owner-only like every session route.
 `live` is true when a `claude` process holds the session right now: Claude Code's own registry
 (`claude agents --json --all`) names it with a live pid or unfinished background work, or a process
 of this uid carries `CLAUDE_CODE_SESSION_ID=<id>` and descends from `claude`. `last_activity_ms` is
-the file's mtime, which an idle CLI also moves, so it orders the list and says nothing about `live`. Thinking rows are left out, as in letibot
-history. Credential-shaped words (`sk-ant-…`, `ghp_…`, `Bearer …`, private key blocks) are served
-as `[redacted]`. An id that is not a uuid is `400 bad_id`, an unknown one `404 no_session`.
+the file's mtime, which an idle CLI also moves, so it orders the list and says nothing about `live`.
+Thinking rows are left out, as in letibot history. Credential-shaped words (`sk-ant-…`, `ghp_…`,
+`Bearer …`, private key blocks) are served as `[redacted]`. An id that is not a uuid is `400
+bad_id`, an unknown one `404 no_session`.
 
 ## The record
 
@@ -1167,8 +1194,8 @@ picker into the exposed-session picker: each `GET /v1/models` entry is one sessi
 `/remote-control on`. `titleConvo: false` and `summarize: false` keep LibreChat from making its
 own model calls against `/v1/chat/completions`; the session's title and history stay the
 session's. In the letibot LibreChat fork a card block also draws its numbered options as buttons
-under the message; a click sends the option's number as the next message, and an `allow_always`
-choice carries the rule it writes.
+under the message, and an `allow_always` choice carries the rule it writes. head-api takes the answer
+only at `POST /v1/cards/answer`.
 
 A session's waiting cards are posted by head-api to `POST /api/letibot/notify`, authenticated with
 the shared secret in `Authorization: Bearer $LETIBOT_NOTIFY_TOKEN`. LibreChat maps the token label
@@ -1179,36 +1206,36 @@ markdown is saved as an assistant message (the same block the completion stream 
 the buttons render), the conversation is stamped unread as for a real reply, and the message is
 published on the conversation's live events. A `resolved` notice edits that message to add
 `_(answered in a terminal head)_` (or `_(this card is no longer open)_`) and the client disables
-its buttons. The next message in the chat answers the card through the ordinary head-api path.
+its buttons. The card is answered at `POST /v1/cards/answer`, as any other.
 
 ## Tests
 
 - `crates/bridge/tests/head_api.rs`: wrong/missing token 401; `/v1/models` lists only
   `/remote-control on` sessions; a completion sends only the last user message and streams
-  text/reasoning/tool lines in order then `[DONE]`; a disconnect leaves the turn running;
-  `/stop` interrupts; `POST /v1/sessions/{model}/interrupt` stops the turn for any token that
-  may chat and the completion following it ends on `_Stopped._`; a card streams numbered
-  options and the next message answers it (a choice and the `Reply…` free row); `allow_always`
-  is listed with its rule and answered with an optional `pattern`; the `/remote-control` toggle
-  survives a daemon restart; `POST /v1/sessions` opens a session for an owner through the
-  `leticode_start` chain (idle or with its first prompt, exposed and addressable at once) and
-  refuses a folder or host off the lists, a non-owner, and what the chain refuses; pairing start/poll/approve/expire/reuse/deny/cancel, the live
-  token-file reload and revoke, the operator secret and the start rate limit; `GET
-  /v1/sessions/{model}/status` answers `state`/`llm`/`mode`/`ctx`/`turn_id`/`notice` for a live
-  session and says `stopped` for a stored one, `GET …/modes` lists the three points and says where
-  the session stands, both owner-only; a trouble published mid-turn rides the completion as one
-  `letibot-notice` fence without ending it and never reaches the model's next read, and a limit
-  park stands in `status` until its lift takes it down; a room message injected while a chat follows
-  rides the stream as one `event: row` notice item with `of: "room"` and its `messages`, the same
-  item `GET …/history` replays, and a prompt another head sends into the running turn rides it as a
-  `role: "user"` row (`a_notice_injected_while_a_client_follows_rides_the_stream_as_a_row`,
-  `a_prompt_another_head_sends_rides_the_stream_as_a_user_row`); `"delivery": "steer"` joins the running
-  turn (the marker rides its second round, no third turn opens) and opens the stream with one
-  `letibot-delivery` fence naming that turn, the default `queue` waits and runs as its own turn,
-  an idle steer writes no fence, `GET …/queue` lists a waiting row and `DELETE …/queue/{id}`
-  takes it back before its turn (and is `404` `not_queued` after it started), both owner-only,
-  and an unknown lane word or a lane on a follow is a `400` that sends nothing.
-  park stands in `status` until its lift takes it down.
+  text/reasoning/tool lines in order then `[DONE]`; a disconnect leaves the turn running; `/stop`
+  interrupts; `POST /v1/sessions/{model}/interrupt` stops the turn for any token that may chat and
+  the completion following it ends on `_Stopped._`; a card streams numbered options and `POST
+  /v1/cards/answer` answers it (a choice and the `Reply…` free row); `allow_always` is listed with
+  its rule and answered with an optional `pattern`; the `/remote-control` toggle survives a daemon
+  restart; `POST /v1/sessions` opens a session for an owner through the `leticode_start` chain (idle
+  or with its first prompt, exposed and addressable at once) and refuses a folder or host off the
+  lists, a non-owner, and what the chain refuses; pairing
+  start/poll/approve/expire/reuse/deny/cancel, the live token-file reload and revoke, the operator
+  secret and the start rate limit; `GET /v1/sessions/{model}/status` answers
+  `state`/`llm`/`mode`/`ctx`/`turn_id`/`notice` for a live session and says `stopped` for a stored
+  one, `GET …/modes` lists the three points and says where the session stands, both owner-only; a
+  trouble published mid-turn rides the completion as one `letibot-notice` fence without ending it
+  and never reaches the model's next read, and a limit park stands in `status` until its lift takes
+  it down; a room message injected while a chat follows rides the stream as one `event: row` notice
+  item with `of: "room"` and its `messages`, the same item `GET …/history` replays, and a prompt
+  another head sends into the running turn rides it as a `role: "user"` row
+  (`a_notice_injected_while_a_client_follows_rides_the_stream_as_a_row`,
+  `a_prompt_another_head_sends_rides_the_stream_as_a_user_row`); `"delivery": "steer"` joins the
+  running turn (the marker rides its second round, no third turn opens) and opens the stream with
+  one `letibot-delivery` fence naming that turn, the default `queue` waits and runs as its own turn,
+  an idle steer writes no fence, `GET …/queue` lists a waiting row and `DELETE …/queue/{id}` takes
+  it back before its turn (and is `404` `not_queued` after it started), both owner-only, and an
+  unknown lane word or a lane on a follow is a `400` that sends nothing.
 - the same file, against a room coordinator of its own on a temp socket (never the box's live
   room): `GET /v1/rooms` lists the host room with its `members`, `last_seq` and `unread`;
   `GET /v1/rooms/host/messages` reads the lines another seat said; `POST …/messages` says one as
@@ -1220,13 +1247,13 @@ its buttons. The next message in the chat answers the card through the ordinary 
 - the seats routes against the same coordinator: `GET /v1/seats` lists a session seat and a Claude
   Code seat with their printed handles, kinds, liveness and open rows, and `?all=1` adds a stored
   subagent with its parent named; `GET …/todos` reads the seat's board (finished rows only with
-  `?all=1`); `POST …/messages` reaches the seat's channel and the seat's own DM back is in the
-  same thread, which is the `dm` room filtered to the seat (`a_seats_dm_thread_and_the_dm_room_read_one_history`);
-  `POST …/todos/answer` answers the row's question by the act and never by chat text, through the
-  daemon on a session seat and in the store a cc seat's bridge adopts, idempotently;
-  `PATCH …/todos` completes the operator's own row and refuses a model's; `GET /v1/seats/events`
-  carries the DM and a board that moved; every seat route is
-  `403 not_owner`, an unknown seat `404 no_seat`, a seat whose board is on another box `404
+  `?all=1`); `POST …/messages` reaches the seat's channel and the seat's own DM back is in the same
+  thread, which is the `dm` room filtered to the seat
+  (`a_seats_dm_thread_and_the_dm_room_read_one_history`); `POST …/todos/answer` answers the row's
+  question by the act and never by chat text, through the daemon on a session seat and in the store
+  a cc seat's bridge adopts, idempotently; `PATCH …/todos` completes the operator's own row and
+  refuses a model's; `GET /v1/seats/events` carries the DM and a board that moved; every seat route
+  is `403 not_owner`, an unknown seat `404 no_seat`, a seat whose board is on another box `404
   no_board`, and a dark coordinator `503 room_unreachable`.
 - `crates/bridge/src/head_api/rooms.rs` unit tests: the `kind` word list and the refusal that
   names what fits, and which room refusal is a 404, which a 400 and which a 503.
@@ -1243,7 +1270,7 @@ its buttons. The next message in the chat answers the card through the ordinary 
 - `crates/bridge/tests/head_api_hub.rs`: a hub over a second in-process head-api merges lists,
   proxies a completion, history, stop, wake and a secret card, and serves a down box's last list
   as stopped and unreachable with prompts `503 box_unreachable`.
-- `crates/tui/src/app/tests/link_chat.rs`: the `/login chat CODE` confirmation card (y/enter,
-  n, esc) and the lines that travel to the daemon.
+- `crates/tui/src/app/tests/link_chat.rs`: the `/login chat CODE` confirmation card (`y`
+  links, `n` declines, Enter and Esc put it away) and the lines that travel to the daemon.
 - `crates/tui/src/app/tests/statusrow.rs`: `remote_control_on_draws_a_mark_on_the_status_row`.
 - `crates/tokencore/src/store/tests.rs`: the flag's row and its default off.
