@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 use letibot_tokencore::store::{JobRecord, Store, TodoItem, TodoNeed, TodoStatus};
 use letibot_tools::builtins::jobs::{Found, JobLookup, JobTable, SeatTasks, TASK_ID_SHAPE};
 use letibot_tools::builtins::todo::{
-    Board, Boards, ChildSessions, ChildTodos, RunningChild, RunningJobs, TodoBoard, TodoNagClock,
-    TodoWriteTool, board_of, check_names_no_act, job_ended_words, resolved_waits_note,
-    the_plan_as_checked, unfinished_plan, wait_ended,
+    Board, Boards, ChildSessions, ChildTodos, RowLinks, RunningChild, RunningJobs, TodoBoard,
+    TodoNagClock, TodoWriteTool, board_of, check_names_no_act, job_ended_words,
+    resolved_waits_note, the_plan_as_checked, unfinished_plan, wait_ended,
 };
 use letibot_tools::exec::procs;
 use letibot_tools::runtime::Invocation;
@@ -224,7 +224,7 @@ impl Seat {
     pub fn board_json(&self) -> Value {
         json!({
             "seat": self.id,
-            "rows": self.board.snapshot(),
+            "rows": crate::head_api::rows_with_ids(&self.board.snapshot()),
             "version": self.board.version(),
         })
     }
@@ -242,7 +242,7 @@ impl Seat {
             .collect();
         json!({
             "seat": self.id,
-            "rows": rows,
+            "rows": crate::head_api::rows_with_ids(&rows),
             "version": self.board.version(),
         })
     }
@@ -703,12 +703,7 @@ impl Seat {
     /// process's memory. The rows are NOT here: the write's reply names the rows the call
     /// changed, and `todos` is where the board is read.
     fn persisted(&self, mut answer: Value) -> Value {
-        let stored = opened(&self.store)
-            .and_then(|s| {
-                s.put_seat_todos(&self.id, &self.board.snapshot())
-                    .map_err(|e| e.to_string())
-            })
-            .err();
+        let stored = self.store_board().err();
         answer["version"] = json!(self.board.version());
         answer["stored"] = json!(stored.is_none());
         if let Some(why) = stored {
@@ -718,6 +713,12 @@ impl Seat {
         }
         self.touch();
         answer
+    }
+
+    fn store_board(&self) -> Result<(), String> {
+        opened(&self.store)?
+            .put_seat_todos(&self.id, &self.board.snapshot())
+            .map_err(|e| e.to_string())
     }
 
     /// The packages and their open jobs, the seat's OWN jobs, and the processes its rows wait on -
@@ -1150,6 +1151,16 @@ impl ChildTodos for Packages {
              belong to the package's session, which has its own `todo_write`. Send the row on your \
              own board and mark it waiting on `{target}` with `wait_on`"
         ))
+    }
+
+    /// The same refusal with links on the rows: the reason is the board, not the link.
+    fn upsert_child_linked(
+        &self,
+        target: &str,
+        rows: &[(String, TodoStatus, Vec<TodoNeed>)],
+        _links: &[RowLinks],
+    ) -> Result<Vec<TodoItem>, String> {
+        self.upsert_child(target, rows)
     }
 
     fn own_child(&self, asked: &str) -> Result<String, String> {

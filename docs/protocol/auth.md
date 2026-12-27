@@ -285,6 +285,7 @@ letibot must differ from a textbook OAuth deployment (see "Where letibot must di
 | `cards:answer` | `GET /v1/cards`, `POST /v1/cards/answer` | the ability any valid token has today to approve a permission card |
 | `secrets:write` | `POST /v1/cards/secret` | the same, for `sudo` passwords. Never granted by default, and never to a browser client |
 | `media:read` | `GET …/media/{id}` | today: the `owner` bit |
+| `links:read` | `GET /v1/links`: the titles of the board rows that link to one artifact | nothing: in force today, and the one scope that grants. A line without `owner` has the route only when it names it |
 | `rooms:read` / `rooms:say` | `GET /v1/rooms*` / `POST /v1/rooms/{room}/messages` and `…/events` | the `owner` bit over the rooms, plus the room identity question (`rooms.md` PROPOSED 1) |
 | `admin` | the five `/v1/operator/*` routes | the operator secret, which becomes an `admin` token issued to the operator's own head |
 

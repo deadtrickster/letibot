@@ -21,7 +21,7 @@ use letibot_sessionlog::event::{TodoEntry, TodoNeed as WireNeed};
 use letibot_sessionlog::protocol::ServerFrame;
 use letibot_sessionlog::question::QuestionAnswer;
 use letibot_tokencore::store::{
-    Archived, RowChanged, StoredSession, TodoBy, TodoItem, TodoNeed, TodoStatus,
+    Archived, RowChanged, StoredSession, TodoBy, TodoItem, TodoNeed, TodoStatus, row_id,
 };
 use letibot_tools::builtins::todo::TodoBoard;
 use letibot_tools::exec::procs;
@@ -262,13 +262,15 @@ pub(super) fn is_open(row: &TodoItem) -> bool {
     !matches!(row.status, TodoStatus::Completed | TodoStatus::Cancelled)
 }
 
-/// One row as the routes spell it: the stored row, plus `changed_ms` when its time is known.
+/// One row as the routes spell it: the stored row and its id, plus `changed_ms` when its time is
+/// known.
 fn row_json(row: &TodoItem, changed: Option<&RowChanged>) -> Value {
     let mut v = serde_json::to_value(row).unwrap_or(Value::Null);
-    if let Some(at) = changed.and_then(|c| c.get(&row.content))
-        && let Some(obj) = v.as_object_mut()
-    {
-        obj.insert("changed_ms".into(), json!(at));
+    if let Some(obj) = v.as_object_mut() {
+        obj.insert("row_id".into(), json!(row_id(&row.content)));
+        if let Some(at) = changed.and_then(|c| c.get(&row.content)) {
+            obj.insert("changed_ms".into(), json!(at));
+        }
     }
     v
 }

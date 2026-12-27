@@ -81,6 +81,7 @@ IS. "Shape" is the one the code arrives in. "Golden" is the pinned file under
 | 404 | `stale` | card | `POST /v1/cards/secret` on a card that is no longer open | `head_api.rs:7398-7400` | `cards-secret-404-stale.json` |
 | 404 | `unknown_chat_room` | api | a room no derivation would have written (the room's own code, passed through) | `head_api/rooms.rs:58-64` | `rooms-read-404.json` |
 | 404 | `not_your_room` | api | a project room of another box (the room's own code) | `head_api/rooms.rs:58-64` | - |
+| 400 | `no_id`, `bad_kind` | api | `GET /v1/links` without `id`, or with a `kind` that is not a link's | `head_api/links.rs` `route` | - |
 | 405 | *(none)* | openai | `wrong method` on any route, including the pairing routes | `head_api.rs:2948`, `:2985`, `:3016`, `:3023`, `:3030`, `:3041`, `:3062`, `:3070`, `:3092`, `:3105`, `:3119`, `:3134-3138` | - |
 | 409 | `stale`, `code: card_expired` | card | `POST /v1/cards/answer` on a card that is gone, already answered, or whose session is no longer exposed; a client locks the card and re-reads `GET /v1/cards` | `card_expired` | `cards-answer-409-stale.json` |
 | 409 | `window_too_small` | api, plus two extra keys | the door's window cannot hold the conversation and no door could fold it to fit; `resident` and `window` ride beside the message | `head_api.rs:5719-5732` | - |

@@ -66,6 +66,9 @@
 //!   `verb_not_allowed` for a verb the daemon knows and a chat may not run (`/login`, `/gate`), and
 //!   for `/restart`, which needs the launcher; 400 `unknown_verb` for a word nobody knows.
 //!
+//! * `GET /v1/links?kind=artifact&id=<id>` names the board rows that link to one thing, for the
+//!   artifact server's viewer: an owner's line, or one that says `scope=links:read`.
+//!
 //! A session's model and mode move from the chat too, under `/v1/sessions/{model}/…`, owner-only
 //! like the verb routes:
 //!
@@ -301,6 +304,7 @@ mod earlier_names;
 pub mod folder_check;
 pub mod hub;
 pub mod known_issues;
+pub mod links;
 pub mod marks;
 pub mod notices;
 pub mod pair;
@@ -441,6 +445,10 @@ pub struct Token {
 /// The scope a token needs for a session's media and blob bytes: a narrowing of reading the
 /// session, so a line with `scope=` and without it may read transcripts and not pictures.
 pub const SCOPE_MEDIA_READ: &str = "media:read";
+
+/// The scope that opens `GET /v1/links` to a line without `owner`. It grants and does not narrow:
+/// row titles are the operator's, so a line that says nothing about scopes does not have it.
+pub const SCOPE_LINKS_READ: &str = "links:read";
 
 /// Where `letibot-mcp head-api` binds and where its bearer tokens come from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -926,6 +934,15 @@ impl TokenBook {
                     .as_ref()
                     .is_none_or(|s| s.iter().any(|have| have == scope))
             })
+    }
+
+    /// Whether the token's line names `scope` itself.
+    fn names_scope(&self, given: &str, scope: &str) -> bool {
+        self.snapshot()
+            .iter()
+            .find(|t| crate::browser::same(given.as_bytes(), t.token.as_bytes()))
+            .and_then(|t| t.scopes.as_ref())
+            .is_some_and(|s| s.iter().any(|have| have == scope))
     }
 
     /// The tokens as the file reads now.
@@ -3920,6 +3937,15 @@ fn handle(stream: &mut TcpStream, server: &Server, pre_auth: &mut Option<Slot>) 
             return openai_error(stream, 405, "wrong method");
         }
         return interrupt_route(stream, server, &label, owner, &model);
+    }
+    if path == links::PATH_LINKS {
+        if req.method != "GET" {
+            return openai_error(stream, 405, "wrong method");
+        }
+        if !server.tokens.names_scope(given, SCOPE_LINKS_READ) && !require_owner(stream, owner) {
+            return;
+        }
+        return links::route(stream, server, &req.path);
     }
     let owner_path = matches!(path, PATH_SESSIONS | PATH_HOSTS | PATH_FOLDERS | PATH_SEATS)
         || path == folder_check::PATH_FOLDERS_CHECK
@@ -9097,12 +9123,22 @@ fn board_read_route(stream: &mut TcpStream, server: &Server, model: &str, label:
 /// One board row as the pane reads it. `when` - a head's own timer on a row - is not carried: a
 /// chat acts on a row's words and state, and `needs` is the edge that means something to it.
 fn board_row_json(e: &TodoEntry) -> Value {
-    json!({
+    let mut row = json!({
         "content": e.content,
         "status": e.status,
         "by": e.by,
         "needs": e.needs,
-    })
+        "row_id": letibot_tokencore::store::row_id(&e.content),
+    });
+    if !e.links.is_empty() {
+        row["links"] = json!(e.links);
+    }
+    row
+}
+
+/// Stored rows with the id each is named by outside its board.
+pub(crate) fn rows_with_ids(rows: &[letibot_tokencore::store::TodoItem]) -> Value {
+    seats::rows_json(rows, None)
 }
 
 /// `POST /v1/sessions/{model}/todos {"content","status"?}`: the person's own row on the session's

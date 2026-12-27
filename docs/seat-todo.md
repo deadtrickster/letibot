@@ -20,7 +20,7 @@ Three tools, registered with the others (`crates/bridge/src/tools.rs:1023`):
 | tool | answer |
 |---|---|
 | `todo_write` | the session's tool, the same schema and the same refusals: `todos`, `update`, `operator`, `wait_on` (`crates/tools/src/builtins/todo.rs:1799`, `1965`, `2205`). No `target`: a seat does not write onto a package's board (`ChildTodos::upsert_child` answers why). |
-| `todos` | the board as it stands - rows, their needs, the version - so a restarted bridge reads back what it wrote. |
+| `todos` | the board as it stands - rows, their needs, their links, the `row_id` a report is published for (`docs/design/board-links.md`), the version - so a restarted bridge reads back what it wrote. |
 | `todo_answer` | the operator's reply to a row's question, recorded by `TodoBoard::answer_operator` (`crates/tools/src/builtins/todo.rs:630`). |
 
 ## Where the board lives
