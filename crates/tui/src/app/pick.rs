@@ -481,8 +481,13 @@ impl App {
                 // A cloud row taken because the local model could not be reached becomes the
                 // default, and the message held for it follows the switch - `app::reach`. Not for a
                 // scope of children: that is not this conversation's default and holds no message.
+                // Not for a keyless row either, by its door as by its name: `claude/opus5.5` is one.
+                let door = name.split('/').next().unwrap_or(&name).trim().to_string();
                 if self.model_scope == ModelScope::Conversation
-                    && !self.keyless_choices().iter().any(|k| k == &name)
+                    && !self
+                        .keyless_choices()
+                        .iter()
+                        .any(|k| k == &name || *k == door)
                 {
                     self.took_cloud_row(&name);
                 }

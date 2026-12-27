@@ -181,9 +181,9 @@ use letibot_sessionlog::event::{
 };
 use letibot_sessionlog::protocol::{
     Ack, Caps, FEATURE_QUEUE_PROMPT, HEAD_VISIBILITY_SINCE, MODEL_DOWN_KEY, MODEL_FACTS_KEY,
-    MODEL_KEY, MODEL_KEYLESS_KEY, MODEL_KEYS_KEY, MODEL_SELF_KEY, MODELS_PENDING_KEY, PeekShape,
-    PromptDelivery, QUEUE_READ_SINCE, REJECT_HELD_ELSEWHERE, REJECT_NOT_IN_STORE, ServerFrame,
-    SettingRow,
+    MODEL_KEY, MODEL_KEYLESS_KEY, MODEL_KEYS_KEY, MODEL_LABELS_KEY, MODEL_SELF_KEY,
+    MODELS_PENDING_KEY, PeekShape, PromptDelivery, QUEUE_READ_SINCE, REJECT_HELD_ELSEWHERE,
+    REJECT_NOT_IN_STORE, ServerFrame, SettingRow,
 };
 use letibot_sessionlog::question::QuestionAnswer;
 use letibot_sessionlog::registry::{SessionBrief, StoredEnd};
@@ -4718,7 +4718,7 @@ fn box_models_json(server: &Server) -> Result<Value, String> {
         now_ms(),
     );
     let projector = projects::Projector::of_server(server);
-    let data: Vec<Value> = rows
+    let mut data: Vec<Value> = rows
         .iter()
         .map(|r| {
             let mut row = json!({
@@ -4737,7 +4737,30 @@ fn box_models_json(server: &Server) -> Result<Value, String> {
             row
         })
         .collect();
+    // Additive rows: the Claude Code models a chat may START a session on, after the sessions.
+    data.extend(claude_rows(&letibot_harnessd::claude_engine::entries()));
     Ok(json!({ "object": "list", "data": data }))
+}
+
+/// The Claude Code rows of `GET /v1/models`, one per entry the daemon's picker lists: the id a
+/// `POST /v1/sessions {"model": …}` starts a session on, the label a person reads, and no
+/// `session_id`, since a completion cannot speak to an engine. `created` is `0`, so the sessions
+/// sort above them.
+fn claude_rows(entries: &[letibot_harnessd::claude_engine::Entry]) -> Vec<Value> {
+    entries
+        .iter()
+        .map(|e| {
+            json!({
+                "id": e.name,
+                "object": "model",
+                "created": 0,
+                "owned_by": "letibot",
+                "engine": "claude-code",
+                "label": e.label,
+                "facts": e.facts,
+            })
+        })
+        .collect()
 }
 
 /// `GET /v1/sessions` - the operator's sessions panel: by default the top-level conversations with
@@ -7449,6 +7472,10 @@ fn models_json(rows: &[SettingRow]) -> Result<Value, String> {
     let keyless = doors_of(rows, MODEL_KEYLESS_KEY);
     let ours = doors_of(rows, MODEL_SELF_KEY);
     let down = doors_of(rows, MODEL_DOWN_KEY);
+    // One label per choice, where the daemon publishes one: `Claude Code · opus5.5` over `claude/opus5.5`.
+    let labels = settings_row(rows, MODEL_LABELS_KEY)
+        .map(|r| r.choices.as_slice())
+        .unwrap_or_default();
     let mut list: Vec<Value> = Vec::new();
     for (i, name) in model.choices.iter().enumerate() {
         let door = name.split('/').next().unwrap_or(name);
@@ -7459,16 +7486,27 @@ fn models_json(rows: &[SettingRow]) -> Result<Value, String> {
         // A down door keeps its row, said in the label too, so a client that reads only the
         // label still shows why the row will not answer.
         let available = !down.contains(door);
-        list.push(json!({
+        let label = labels
+            .get(i)
+            .map(String::as_str)
+            .filter(|l| !l.is_empty())
+            .unwrap_or(name);
+        let mut row = json!({
             "id": name,
-            "label": if available { name.clone() } else { format!("{name} (down)") },
+            "label": if available { label.to_string() } else { format!("{label} (down)") },
             "window": facts
                 .and_then(|f| f.choices.get(i))
                 .and_then(|line| window_of(line)),
             "hosting": if keyless_row || ours.contains(door) { "self" } else { "cloud" },
             "available": available,
             "current": name == &current,
-        }));
+        });
+        // Additive: a row that runs on Claude Code says which engine answers, so a chat can draw
+        // it apart from a door and start a session on it.
+        if letibot_harnessd::claude_engine::Choice::parse(name).is_some() {
+            row["engine"] = json!("claude-code");
+        }
+        list.push(row);
     }
     Ok(json!({ "current": current, "models": list }))
 }
@@ -10919,6 +10957,58 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(got, want, "{}", serde_json::to_string_pretty(&got).unwrap());
+    }
+
+    /// A Claude Code row keeps its label and says its engine; a door's row gains no key it did not
+    /// have, so a client that predates the rows reads the list as it always did.
+    #[test]
+    fn claude_code_rows_carry_their_label_and_engine() {
+        let rows = vec![
+            setting(
+                MODEL_KEY,
+                "claude/opus5.5",
+                &["local", "glm/glm-5.4", "claude", "claude/opus5.5"],
+            ),
+            setting(MODEL_KEYS_KEY, "glm", &[]),
+            setting(MODEL_KEYLESS_KEY, "local,claude", &[]),
+            setting(
+                MODEL_LABELS_KEY,
+                "",
+                &["", "", "Claude Code", "Claude Code · opus5.5"],
+            ),
+        ];
+        let got = models_json(&rows).unwrap();
+        let rows = got["models"].as_array().unwrap();
+        let by_id = |id: &str| {
+            rows.iter()
+                .find(|r| r["id"] == id)
+                .unwrap_or_else(|| panic!("{}", got))
+        };
+        assert_eq!(by_id("glm/glm-5.4")["label"], "glm/glm-5.4");
+        assert!(by_id("glm/glm-5.4").get("engine").is_none(), "{}", got);
+        assert_eq!(by_id("claude")["label"], "Claude Code");
+        assert_eq!(by_id("claude")["engine"], "claude-code");
+        assert_eq!(by_id("claude")["hosting"], "self");
+        let opus = by_id("claude/opus5.5");
+        assert_eq!(opus["label"], "Claude Code · opus5.5");
+        assert_eq!(opus["engine"], "claude-code");
+        assert_eq!(opus["current"], true);
+
+        // And the box listing's rows: additive, labelled, with no session to speak to.
+        let entries = letibot_harnessd::claude_engine::entries();
+        assert!(
+            entries.is_empty() || entries.len() == 6,
+            "{:?}",
+            entries.len()
+        );
+        let rows = claude_rows(entries.as_slice());
+        for (row, e) in rows.iter().zip(&entries) {
+            assert_eq!(row["id"], e.name);
+            assert_eq!(row["label"], e.label);
+            assert_eq!(row["engine"], "claude-code");
+            assert_eq!(row["object"], "model");
+            assert!(row.get("session_id").is_none(), "{row}");
+        }
     }
 
     /// One word meant two things - a seat's program and a person's browser tab - and the queue has

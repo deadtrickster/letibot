@@ -10,6 +10,8 @@ use super::*;
 pub(crate) struct Model {
     /// The switch name the daemon published, `door/model`, or a bare `local`/fleet name.
     pub(crate) name: String,
+    /// What the daemon says a person calls it (`Claude Code · opus5.5`), empty when that is the name.
+    pub(crate) label: String,
     /// The daemon's own line about it: the window and the two rates.
     pub(crate) facts: String,
     /// The door this name is spelled with, empty for a bare name.
@@ -118,6 +120,8 @@ pub(crate) enum Take {
     Model {
         /// The switch name, spelled with the provider's active door.
         name: String,
+        /// The daemon's label for the row, drawn in place of the name; empty is none.
+        label: String,
         facts: String,
         /// The characters of the name the query matched, for the highlight. Empty without one.
         at: Vec<usize>,
@@ -353,6 +357,25 @@ impl App {
             .unwrap_or_default()
     }
 
+    /// The daemon's labels for the `model` row's choices, in step with them; empty on a daemon
+    /// that publishes none or whose row is of another length, since a misaligned label would name
+    /// another model.
+    pub(crate) fn model_labels(&self) -> Vec<String> {
+        let Some(row) = self
+            .settings
+            .iter()
+            .find(|r| r.key == letibot_sessionlog::protocol::MODEL_KEY)
+        else {
+            return Vec::new();
+        };
+        self.settings
+            .iter()
+            .find(|r| r.key == letibot_sessionlog::protocol::MODEL_LABELS_KEY)
+            .filter(|l| l.choices.len() == row.choices.len())
+            .map(|l| l.choices.clone())
+            .unwrap_or_default()
+    }
+
     /// The card, gathered from the daemon's rows: one provider per catalogue, every model once, and
     /// the ready ones first - a row that works is worth more than one that asks for a key.
     pub(crate) fn model_card(&self) -> ModelCard {
@@ -363,9 +386,10 @@ impl App {
                 .find(|(d, _)| d == door)
                 .map(|(_, c)| c.clone())
         };
+        let labels = self.model_labels();
         let mut providers: Vec<Provider> = Vec::new();
         let down = self.down_doors();
-        for (name, facts) in self.model_choices() {
+        for (i, (name, facts)) in self.model_choices().into_iter().enumerate() {
             let (door, model) = match name.split_once('/') {
                 Some((d, m)) => (d.to_string(), m.to_string()),
                 None => (String::new(), name.clone()),
@@ -411,6 +435,7 @@ impl App {
             }
             p.models.push(Model {
                 name,
+                label: labels.get(i).cloned().unwrap_or_default(),
                 facts,
                 door,
                 model,
@@ -438,7 +463,11 @@ impl App {
                 p.usage = Some(words.clone());
                 p.usage_role = level_role(*level);
             }
-            p.keyless = p.doors.is_empty() && keyless.iter().any(|k| k == &p.label);
+            // Keyless is a fact about every door of a provider, or about its bare name.
+            p.keyless = match p.doors.is_empty() {
+                true => keyless.iter().any(|k| k == &p.label),
+                false => p.doors.iter().all(|d| keyless.contains(d)),
+            };
             p.ready = if p.doors.is_empty() {
                 self.choice_ready(&p.label)
             } else {
@@ -505,11 +534,12 @@ impl App {
             .unwrap_or(0)
     }
 
-    /// A model's switch name, spelled with the door its provider is on.
+    /// A model's switch name, spelled with the door its provider is on. One door spells it as the
+    /// daemon did, which is also how a bare name reaches here.
     pub(crate) fn model_switch(&self, p: &Provider, m: &Model) -> String {
-        match p.doors.is_empty() {
-            true => m.model.clone(),
-            false => format!("{}/{}", p.doors[self.model_door_at(p)], m.model),
+        match p.doors.len() > 1 {
+            false => m.name.clone(),
+            true => format!("{}/{}", p.doors[self.model_door_at(p)], m.model),
         }
     }
 
@@ -534,6 +564,7 @@ impl App {
                 lines.push(Line::Model(takes.len()));
                 takes.push(Take::Model {
                     name: self.model_switch(hit.provider, hit.model),
+                    label: hit.model.label.clone(),
                     facts: hit.model.facts.clone(),
                     at: hit.at,
                 });
@@ -567,6 +598,7 @@ impl App {
                 lines.push(Line::Model(takes.len()));
                 takes.push(Take::Model {
                     name: self.model_switch(p, m),
+                    label: m.label.clone(),
                     facts: m.facts.clone(),
                     at: Vec::new(),
                 });
@@ -593,6 +625,7 @@ impl App {
                 lines.push(Line::Model(takes.len()));
                 takes.push(Take::Model {
                     name: self.model_switch(p, m),
+                    label: m.label.clone(),
                     facts: m.facts.clone(),
                     at: Vec::new(),
                 });
@@ -772,6 +805,17 @@ pub(crate) struct ModelHit<'a> {
     pub(crate) at: Vec<usize>,
 }
 
+impl Model {
+    /// What a row is drawn by: the daemon's label, else its name. The search ranks and highlights
+    /// this, since it is what the reader reads.
+    pub(crate) fn shown(&self) -> &str {
+        match self.label.is_empty() {
+            true => self.name.as_str(),
+            false => self.label.as_str(),
+        }
+    }
+}
+
 /// The models a query matches, best first, each once. A hit's tier decides first, then whether the
 /// box can take it, then how short its name is: `pro` is `deepseek-v4-pro` before it is
 /// `lyria-3-pro-preview`, and never a scattering of letters above a name that contains the word.
@@ -779,11 +823,18 @@ fn ranked<'a>(card: &'a ModelCard, query: &str, a: &App) -> Vec<ModelHit<'a>> {
     let mut hits: Vec<(u8, bool, usize, &Provider, &Model)> = Vec::new();
     for p in &card.providers {
         for m in &p.models {
-            let Some(tier) = rank(&m.name, query) else {
+            let shown = m.shown();
+            // Ranked by the name and by what is drawn, best of the two: a typed switch name still
+            // hits its row exactly, and so does the label a reader sees.
+            let tier = match (rank(&m.name, query), rank(shown, query)) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            let Some(tier) = tier else {
                 continue;
             };
             let ready = p.ready && a.choice_ready(&a.model_switch(p, m));
-            hits.push((tier, !ready, m.name.chars().count(), p, m));
+            hits.push((tier, !ready, shown.chars().count(), p, m));
         }
     }
     // A scattered match is a fallback, never a companion: once one row contains what was typed, the
@@ -796,7 +847,7 @@ fn ranked<'a>(card: &'a ModelCard, query: &str, a: &App) -> Vec<ModelHit<'a>> {
         .map(|(_, _, _, provider, model)| ModelHit {
             provider,
             model,
-            at: matched(&model.name, query),
+            at: matched(model.shown(), query),
         })
         .collect()
 }

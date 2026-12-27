@@ -3238,6 +3238,8 @@ impl Config {
             let listed = model_rows(&doors, &keyed, &cat, &fleet, file);
             let mut names: Vec<String> = listed.iter().map(|(n, _)| n.clone()).collect();
             let mut facts: Vec<String> = listed.iter().map(|(_, f)| f.clone()).collect();
+            // One label per choice, empty where the name is the label.
+            let mut labels: Vec<String> = vec![String::new(); names.len()];
             let now = match &self.provider {
                 // The local alias is kept in the value, and named when it is a declared local
                 // model, so the picker shows the row the operator is on. Matched on the address
@@ -3263,11 +3265,16 @@ impl Config {
                     Err(_) => pc.name.clone(),
                 },
             };
-            // Claude Code is a choice on every box that has `claude`, and what answers when the
-            // session's engine is it.
-            if crate::claude_engine::available() && !names.iter().any(|n| n == "claude") {
-                names.push("claude".into());
-                facts.push(crate::claude_engine::FACTS.into());
+            // Claude Code is a choice on every box that has `claude`: the engine on its default
+            // model and one row per friendly model. Each is labelled beside the facts row, since
+            // `claude/opus5.5` is a word to switch by and not what a person reads.
+            let claude = crate::claude_engine::entries();
+            if !names.iter().any(|n| n == "claude") {
+                for e in &claude {
+                    names.push(e.name.clone());
+                    facts.push(e.facts.to_string());
+                    labels.push(e.label.clone());
+                }
             }
             let now = match self.engine {
                 crate::claude_engine::Engine::Claude => self.claude.name(),
@@ -3279,6 +3286,7 @@ impl Config {
             if !names.contains(&now) {
                 names.insert(1, now.clone());
                 facts.insert(1, named_model_facts(&self.provider, &cat, file));
+                labels.insert(1, String::new());
             }
             let source = if self.provider.is_none() {
                 "--model"
@@ -3286,7 +3294,7 @@ impl Config {
                 ""
             };
             let mut r = row("model", now, source, "/models PROVIDER/MODEL");
-            r.choices = names;
+            r.choices = names.clone();
             out.push(r);
             // The facts beside those choices, one line each and in the same order, so a reader
             // choosing between two models of one provider is not choosing blind. Its value is
@@ -3301,6 +3309,17 @@ impl Config {
                 ),
                 &facts.iter().map(String::as_str).collect::<Vec<_>>(),
             ));
+            if labels.iter().any(|l| !l.is_empty()) {
+                out.push(choices(
+                    row(
+                        letibot_sessionlog::protocol::MODEL_LABELS_KEY,
+                        "one label per model choice, empty where the name is the label".to_string(),
+                        "the engine a choice runs on",
+                        "",
+                    ),
+                    &labels.iter().map(String::as_str).collect::<Vec<_>>(),
+                ));
+            }
             // Which doors serve the same models, so a card does not list `deepseek`'s models again
             // under `deepseek-anthropic`. The daemon publishes the pairing because a catalogue id is a
             // fact of the preset table. A door with no catalogue is a group of its own.
@@ -3373,6 +3392,10 @@ impl Config {
             let mut keyless = vec!["local".to_string()];
             for m in &hosted.fleet {
                 keyless.push(m.name.clone());
+            }
+            // Claude Code runs on the operator's own `claude` login, so no key is held for it.
+            if crate::claude_engine::available() {
+                keyless.push("claude".to_string());
             }
             out.push(row(
                 letibot_sessionlog::protocol::MODEL_KEYLESS_KEY,

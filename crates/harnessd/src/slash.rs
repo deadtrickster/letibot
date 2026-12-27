@@ -1315,6 +1315,10 @@ pub fn models_listing(current: &str) -> Vec<String> {
             m.name, m.model, m.url, m.name
         ));
     }
+    // Claude Code, above the metered providers for the same reason: it needs no key from this box.
+    for e in crate::claude_engine::entries() {
+        lines.push(format!("  {:<22} {}   /models {}", e.name, e.facts, e.name));
+    }
     for p in letibot_provider::registry::all(None) {
         let auth = match letibot_provider::keys::resolve(p, None, None) {
             Ok(c) if !c.has_key() => "no key needed (hosting = \"self\")".to_string(),
@@ -2747,6 +2751,47 @@ mod tests {
                 p.name
             );
         }
+    }
+
+    /// A box with `claude` lists Claude Code and each of its models in bare `/models`, each with the
+    /// line that switches to it; with none on PATH the listing has no such line.
+    #[test]
+    fn the_models_listing_names_claude_code_and_its_models() {
+        let mut env = letibot_testenv::EnvGuard::lock();
+        let bin =
+            std::env::temp_dir().join(format!("letibot-claude-listing-{}", std::process::id()));
+        std::fs::create_dir_all(&bin).unwrap();
+        let fake = bin.join("claude");
+        std::fs::write(&fake, "#!/bin/sh\nexit 1\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let dirs = std::iter::once(bin.clone()).chain(std::env::split_paths(&path));
+        env.set("PATH", std::env::join_paths(dirs).expect("a PATH"));
+        let l = models_listing("local — x").join("\n");
+        let _ = std::fs::remove_dir_all(&bin);
+        for name in [
+            "claude",
+            "claude/opus5.6",
+            "claude/opus5.5",
+            "claude/sonnet5.6",
+            "claude/haiku5.5",
+            "claude/fable5.2",
+        ] {
+            assert!(l.contains(&format!("/models {name}")), "{name}: {l}");
+        }
+        assert!(l.contains(crate::claude_engine::FACTS), "{l}");
+        // No `claude` to run: none of it is offered.
+        let without =
+            std::env::temp_dir().join(format!("letibot-no-claude-{}", std::process::id()));
+        std::fs::create_dir_all(&without).unwrap();
+        env.set("PATH", &without);
+        let l = models_listing("local — x").join("\n");
+        let _ = std::fs::remove_dir_all(&without);
+        assert!(!l.contains("/models claude"), "{l}");
     }
 
     #[test]

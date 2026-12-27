@@ -188,6 +188,11 @@ pub const MODEL_DOWN_KEY: &str = "models.down";
 /// `choices` have to stay typeable and these are not things a person types.
 pub const MODEL_FACTS_KEY: &str = "models.facts";
 
+/// One label per [`MODEL_KEY`] choice, in the same order, empty where the choice is its own label:
+/// `Claude Code · opus5.5` for a `claude/opus5.5` row. A picker draws it in place of the name and
+/// switches by the name; absent on a daemon older than the row.
+pub const MODEL_LABELS_KEY: &str = "models.labels";
+
 /// One `<door> <catalogue>` per preset: two doors that serve one catalogue (`deepseek` and
 /// `deepseek-anthropic`) carry the same models, and a card that drew both would list each of them
 /// twice. Space-separated, one choice each, in the preset table's own order.
