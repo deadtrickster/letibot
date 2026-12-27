@@ -2636,15 +2636,17 @@ fn copy_tree(
 /// A worktree's `.git` is a FILE naming the source repository's `worktrees/<name>` entry, so a copy
 /// that keeps it is not an independent checkout: any git command in the copy reads and writes the
 /// REAL worktree's index, HEAD and refs while comparing against the copy's files. The fix is a
-/// bare clone that alternates on the source's objects (read-only) and keeps its own refs, moved
-/// into the copy's `.git`; then HEAD is the branch the worktree was on and the index is rebuilt
+/// bare clone with its own objects and refs, moved into the copy's `.git`; then HEAD is the branch the worktree was on and the index is rebuilt
 /// from it, so `git status` in the copy says what the source's did and a commit made there is the
 /// copy's alone.
 ///
-/// A copy of the main checkout has a `.git` DIRECTORY and is already its own repository, so this
-/// does nothing there - which is also what makes it safe to call on every copy.
+/// A copy of the main checkout has a `.git` DIRECTORY and is already its own repository, so only
+/// objects it borrows from another one are left to bring in ([`own_objects`]).
 fn own_git(copy: &Path, source: &Path) -> Result<(), BackendError> {
     let dot = copy.join(".git");
+    if dot.is_dir() {
+        return own_objects(&dot).map_err(BackendError::Io);
+    }
     if !dot.is_file() {
         return Ok(());
     }
@@ -2670,9 +2672,8 @@ fn own_git(copy: &Path, source: &Path) -> Result<(), BackendError> {
             .unwrap_or_else(|| "copy".into())
     ));
     let _ = std::fs::remove_dir_all(&staged);
-    // `--shared` alternates on the source's object database, so this costs no bytes and the copy's
-    // own commits land in its own objects directory.
-    if let Err(e) = git_out(
+    // `--shared` and then a repack: one pack of what the refs reach, not the source's whole store.
+    let cloned = git_out(
         None,
         &[
             "clone",
@@ -2682,7 +2683,9 @@ fn own_git(copy: &Path, source: &Path) -> Result<(), BackendError> {
             &source.to_string_lossy(),
             &staged.to_string_lossy(),
         ],
-    ) {
+    )
+    .and_then(|_| own_objects(&staged));
+    if let Err(e) = cloned {
         let _ = std::fs::remove_dir_all(&staged);
         return Err(BackendError::Io(format!(
             "{} is a worktree of {}, and the copy could not be given a repository of its own \
@@ -2755,6 +2758,20 @@ fn own_git(copy: &Path, source: &Path) -> Result<(), BackendError> {
             )))
         }
     }
+}
+
+/// Pack the objects a repository borrows through `objects/info/alternates` into it, and drop the
+/// link: the path it names is on the host, and in a guest every git command fails without it.
+fn own_objects(git_dir: &Path) -> Result<(), String> {
+    let alternates = git_dir.join("objects/info/alternates");
+    if !alternates.exists() {
+        return Ok(());
+    }
+    git_out(
+        Some(&git_dir.to_path_buf()),
+        &["repack", "-a", "-d", "--quiet"],
+    )?;
+    std::fs::remove_file(&alternates).map_err(|e| format!("{}: {e}", alternates.display()))
 }
 
 /// One `git` (with `-C dir` when there is one), its stdout - git's own words on failure.

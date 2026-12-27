@@ -1491,7 +1491,7 @@ fn a_rescue_reads_out_the_bundle_its_own_guest_staged() {
 /// file naming `<main>/.git/worktrees/<name>`, so a copy that keeps it is a second working tree
 /// attached to the same admin entry: `git add` in the copy writes the source's index and `git
 /// commit` moves the source's branch. The copy gets a repository of its own - a bare clone that
-/// alternates on the source's objects - and this asserts the source is not touched.
+/// holds its own objects - and this asserts the source is not touched.
 #[test]
 fn a_copied_worktree_gets_a_repository_of_its_own() {
     let root = tmp("own-git");
