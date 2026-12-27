@@ -10,8 +10,8 @@ pub const TOOL: &str = "leticode_door";
 pub fn definition() -> Value {
     json!({
         "name": TOOL,
-        "description": "Hold one model provider's door for every session on this box: their next \
-            round waits until `release` or the deadline, then they go oldest first.",
+        "description": "Hold a provider's door: every session's next round on this box queues until \
+            `release` or the deadline.",
         "inputSchema": {
             "type": "object",
             "properties": {

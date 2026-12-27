@@ -2856,8 +2856,7 @@ pub fn list() -> Value {
         tool(
             "leticode_send",
             "Send a line into a session as this seat's: steer the running turn, or `queue` it for \
-             a turn of its own after that one. A line starting with a slash runs as a command, \
-             never as a prompt.",
+             a turn of its own after that one. A line starting with a slash runs as a command.",
             json!({
                 "type": "object",
                 "properties": {
@@ -2920,7 +2919,7 @@ pub fn list() -> Value {
         ),
         tool(
             "leticode_asks",
-            "The asks this session is still owed an answer for, with the options each offers.",
+            "This session's open asks, with the options each offers.",
             json!({
                 "type": "object",
                 "properties": {
@@ -2975,8 +2974,7 @@ pub fn list() -> Value {
         tool(
             "leticode_mode",
             "Move ONE session's approval point, which `allow-all` makes the operator's to \
-             confirm. It writes that session's row only; the project's standing point is `/mode` \
-             in a head to record.",
+             confirm. That session only: the project's standing point is `/mode` in a head.",
             json!({
                 "type": "object",
                 "properties": {
@@ -3003,8 +3001,7 @@ pub fn list() -> Value {
         tool(
             "leticode_breaker",
             "Lift a session's refusal circuit breaker so its calls are asked again. Only the seat \
-             that started it may; another seat is refused, and the refusal names the seat that \
-             may.",
+             that started it may; a refusal names that seat.",
             json!({
                 "type": "object",
                 "properties": {
