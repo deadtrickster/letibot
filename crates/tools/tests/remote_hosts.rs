@@ -1560,7 +1560,7 @@ fn every_step_that_is_not_a_command_stops_at_its_bound() {
     let bound = Duration::from_secs(2);
     // The marker lives outside the fake's own directory so that `Drop` cannot race it, and it is
     // per-process so two runs of this suite cannot cross.
-    let silent = PathBuf::from(format!("/tmp/letibot-silent-{}.marker", std::process::id()));
+    let silent = letibot_testenv::temp_dir().join("letibot-silent.marker");
     let _ = std::fs::remove_file(&silent);
     let fake = Fake::new(
         "silent",
@@ -1663,8 +1663,8 @@ fn every_step_that_is_not_a_command_stops_at_its_bound() {
 #[test]
 fn a_wedged_master_fails_a_big_write_at_its_deadline_and_the_next_call_is_fresh() {
     let bound = Duration::from_secs(2);
-    let marker = PathBuf::from(format!("/tmp/letibot-wedge-{}.marker", std::process::id()));
-    let master_pid = PathBuf::from(format!("/tmp/letibot-wedge-{}.pid", std::process::id()));
+    let marker = letibot_testenv::temp_dir().join("letibot-wedge.marker");
+    let master_pid = letibot_testenv::temp_dir().join("letibot-wedge.pid");
     let _ = std::fs::remove_file(&marker);
     let _ = std::fs::remove_file(&master_pid);
     let fake = Fake::new(
@@ -1788,10 +1788,7 @@ fn a_timed_out_call_does_not_end_the_master_under_another_placements_live_call()
 #[test]
 fn a_jobs_output_and_kill_stop_at_their_bound() {
     let bound = Duration::from_secs(2);
-    let silent = PathBuf::from(format!(
-        "/tmp/letibot-silent-job-{}.marker",
-        std::process::id()
-    ));
+    let silent = letibot_testenv::temp_dir().join("letibot-silent-job.marker");
     let _ = std::fs::remove_file(&silent);
     let fake = Fake::new(
         "silentjob",
@@ -2784,10 +2781,7 @@ fn concurrent_calls_to_one_host_open_one_connection_in_a_private_directory() {
 #[test]
 fn a_wait_no_status_query_answered_does_not_claim_the_job_is_stuck() {
     let bound = Duration::from_secs(2);
-    let silent = PathBuf::from(format!(
-        "/tmp/letibot-silent-wait-{}.marker",
-        std::process::id()
-    ));
+    let silent = letibot_testenv::temp_dir().join("letibot-silent-wait.marker");
     let _ = std::fs::remove_file(&silent);
     let fake = Fake::new(
         "silentwait",

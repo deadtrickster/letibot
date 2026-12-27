@@ -220,7 +220,9 @@ covers the two tiers, the variables and gating by hand.
 - Tests do not read live box state. `letibot-testenv` (a dev-dependency) holds the rule:
   `command` spawns without the session's `LETIBOT_*` doors (apparatus paths kept), `isolate` takes
   them off the whole test process and moves its XDG dirs to a scratch, and `EnvGuard` is the one
-  lock a test holds to change the environment. A lint refuses a `tests/` file that names a letibot
+  lock a test holds to change the environment. A test's scratch goes under
+  `letibot_testenv::temp_dir()` (`sessionlog::testing::scratch_root()` is its short name), which
+  ends with the test process and takes what still runs in it along. A lint refuses a `tests/` file that names a letibot
   binary without it. A test that needs the box declares it as apparatus. A missing apparatus is
   Blocked, never a pass, never an early return.
 - An accepted flag or field applies or refuses. "Warn and continue" is not an outcome. A timeout

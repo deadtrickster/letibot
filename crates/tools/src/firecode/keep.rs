@@ -183,7 +183,11 @@ pub(crate) fn guest_stage_into(project: &str, base: Option<&str>, bundle: &str) 
 pub fn guest_bundle(project: &Path) -> String {
     let digest = Sha256::digest(project.as_os_str().as_encoded_bytes());
     let tag: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
-    format!("/tmp/letibot-rescue-{tag}.bundle")
+    let bundle = format!("/tmp/letibot-rescue-{tag}.bundle");
+    // A stub's guest is this host, so its `/tmp` outlives the copy.
+    #[cfg(test)]
+    letibot_testenv::scratch::also(&bundle);
+    bundle
 }
 
 /// Whether `bundle` names `head` as its ref: what was read out is the work that was staged.

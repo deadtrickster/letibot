@@ -446,9 +446,9 @@ fn a_session_tmp_spelled_through_a_symlink_is_writable() {
 #[test]
 fn a_command_inside_the_profile_cannot_connect_to_a_hidden_unix_socket() {
     // A listener stands in for the coordinator; the profile must refuse the connect even with
-    // egress on. It lives in /tmp because a macOS socket path is capped at 104 bytes.
+    // egress on. The short root, because a macOS socket path is capped at 104 bytes.
     let f = Fixture::new("hidden-socket");
-    let sock = std::path::PathBuf::from(format!("/tmp/lb-hs-{}.sock", std::process::id()));
+    let sock = letibot_testenv::scratch::short_dir().join("lb-hs.sock");
     let _ = std::fs::remove_file(&sock);
     let _listener = std::os::unix::net::UnixListener::bind(&sock).expect("a stand-in");
     let view = f.view().hiding(&sock);

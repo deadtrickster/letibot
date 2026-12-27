@@ -9,7 +9,7 @@ use std::fs::File;
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use crate::remove_tree;
@@ -50,6 +50,17 @@ pub fn temp_dir() -> PathBuf {
 /// The same directory by a name of at most [`SHORT_ROOT`] bytes, for a path that holds a socket.
 pub fn short_dir() -> PathBuf {
     root().short.clone()
+}
+
+/// Paths outside the root that end with it, for a name the product fixes in `/tmp`.
+static ALSO: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Remove the file `path` when this process's root ends.
+pub fn also(path: impl Into<PathBuf>) {
+    root();
+    ALSO.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(path.into());
 }
 
 /// Make a root of this process's own under `temp`, with a short name in `links` when `temp` is
@@ -104,6 +115,9 @@ extern "C" fn end() {
     // A forked child that exits is not the process this root belongs to.
     if root.owner == std::process::id() {
         finish(&root.dir, &root.short, Path::new("/tmp"));
+        for path in ALSO.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
+            let _ = std::fs::remove_file(path);
+        }
     }
 }
 
