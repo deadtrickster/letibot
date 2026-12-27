@@ -159,8 +159,8 @@ struct Entry {
     /// door the operator runs (`letibot_turn::SELF_HOSTED_TAIL_PER_MILLE`), because the fold's new
     /// base is prefilled cold and that prefill is their seconds.
     tail_share: Option<u64>,
-    /// `max_concurrent`: how many rounds this box lets run on the door at once. `None` is today's
-    /// behaviour — send whenever the round is ready. The busy count is the SERVER's (`/slots`), so
+    /// `max_concurrent`: how many rounds may run on the door before a batch round waits. `None` is
+    /// today's behaviour — send whenever the round is ready. The busy count is the SERVER's (`/slots`), so
     /// a session on another host holding a seat is counted here too.
     max_concurrent: Option<usize>,
     /// `cache_ttl_s`: how long the operator says this door holds a prompt-cache entry, in seconds,

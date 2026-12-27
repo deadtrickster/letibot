@@ -8,6 +8,10 @@
 //! door is skipped as a `[fallback]` candidate, and a round already on one waits, said, until a
 //! seat frees or the bound is spent.
 //!
+//! The limit is for BATCH rounds. A session whose next request claims `interactive`
+//! ([`crate::waiting`]) moves and sends as if the door stated none: the server parks a batch
+//! prefill for it, and only a request that arrived there can be let past.
+//!
 //! `Harness::open` is deliberately NOT guarded: that path is also the resume path, and refusing a
 //! resume would strand a stored session that nothing can move. A spawn onto a full box reaches the
 //! round wait instead, where the person driving the session can see why it has not started.
@@ -42,6 +46,12 @@ pub(crate) enum SeatWait {
 }
 
 impl Harness {
+    /// Whether the seat limit is this session's to wait on: its next request claims `batch`. The
+    /// same reading the request's own `X-Llama-Priority` takes, so the two cannot disagree.
+    fn waits_for_seats(&self) -> bool {
+        self.waiting.effective() == letibot_provider::priority::Priority::Batch
+    }
+
     /// The seat limit `pc`'s door states and the address to ask for it. `None` when the door states
     /// no limit — today's behaviour — or has no http address the server could be asked at.
     fn seat_limit_of(&self, pc: &crate::config::ProviderConfig) -> Option<(String, usize)> {
@@ -85,9 +95,12 @@ impl Harness {
 
     /// Why a MOVE onto `pc` would land on a full door, if it would. The door this session is already
     /// on is exempt — the rule for the same shape: that is a rebuild and not a move, and
-    /// refusing it would strand the session on the door it is already sitting in.
+    /// refusing it would strand the session on the door it is already sitting in. An interactive
+    /// session is exempt too, by the rule its rounds go by.
     pub(crate) fn no_seat_for(&self, pc: &crate::config::ProviderConfig) -> Option<(usize, usize)> {
-        if crate::harness::models::model_name_of(&Some(pc.clone())) == self.model_name() {
+        if !self.waits_for_seats()
+            || crate::harness::models::model_name_of(&Some(pc.clone())) == self.model_name()
+        {
             return None;
         }
         self.full_reading(pc)
@@ -124,6 +137,9 @@ impl Harness {
     /// seat is the SERVER's to hand out: this box's own count of its sessions would miss every
     /// other host driving the same machine, which is the whole reason the key exists.
     pub(crate) fn wait_for_a_seat(&mut self) -> Result<SeatWait, HarnessError> {
+        if !self.waits_for_seats() {
+            return Ok(SeatWait::Free);
+        }
         let Some(pc) = self.cfg.provider.clone() else {
             // The daemon's own server: this box is its only driver, and its queue is `queue_wait`.
             return Ok(SeatWait::Free);
@@ -159,6 +175,10 @@ impl Harness {
                 // and the round is asked again from the top rather than waiting out this bound.
                 Waited::Reask => return Ok(SeatWait::Reask),
                 Waited::Out => {}
+            }
+            // A person may have attached since the last beat.
+            if !self.waits_for_seats() {
+                return Ok(SeatWait::Free);
             }
             let reading = self.seat_reading(&url, &door, limit);
             if !reading.full_at(limit) {
