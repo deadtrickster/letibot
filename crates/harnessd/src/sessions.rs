@@ -94,6 +94,10 @@ pub const KEEP_WARM_MIN_GAP: Duration = Duration::from_secs(60);
 /// on, because the process is already on its way out.
 const SETTLE_PATIENCE: Duration = Duration::from_secs(30);
 
+/// `/retry`'s answer, said as the turn is taken. How the turn ends is the turn's own events.
+pub const RETRY_TAKEN: &str =
+    "the failed turn's last request is being asked again; the turn says how it ends";
+
 /// How long a `Sessions` being dropped waits for the threads that served its sessions.
 /// A court still freeing the vocabulary when
 /// the process runs its ELF finalizers is a SIGSEGV with no `panicked at` anywhere.
@@ -1347,6 +1351,32 @@ impl<'a> Sessions<'a> {
         self.slash_parsed(session_id, crate::slash::Slash::parse(line), by, line)
     }
 
+    /// Why `/retry` cannot run on this session now, or `None` when there is a failed turn to ask
+    /// again. Opens the session's harness, as the verb itself would.
+    fn retry_refusal(&mut self, session_id: &str) -> Option<crate::slash::SlashReply> {
+        if let Err(e) = self.harness(session_id) {
+            return Some(crate::slash::SlashReply {
+                lines: vec![e.to_string()],
+                ok: false,
+            });
+        }
+        if self
+            .open
+            .get(session_id)
+            .is_some_and(|h| h.has_failed_turn())
+        {
+            return None;
+        }
+        Some(crate::slash::SlashReply {
+            lines: vec![
+                "there is no failed turn to retry: the last turn did not end on a provider \
+                 failure, so nothing was kept to ask again"
+                    .into(),
+            ],
+            ok: false,
+        })
+    }
+
     /// The project root and the user config dir command files are read from.
     fn command_dirs(
         &mut self,
@@ -1528,25 +1558,8 @@ impl<'a> Sessions<'a> {
             }
             // Ask the failed turn's last request again as it stood, adding no user row.
             Slash::Retry => {
-                if let Err(e) = self.harness(session_id) {
-                    return SlashReply {
-                        lines: vec![e.to_string()],
-                        ok: false,
-                    };
-                }
-                if !self
-                    .open
-                    .get(session_id)
-                    .is_some_and(|h| h.has_failed_turn())
-                {
-                    return SlashReply {
-                        lines: vec![
-                            "there is no failed turn to retry: the last turn did not \
-                                     end on a provider failure, so nothing was kept to ask again"
-                                .into(),
-                        ],
-                        ok: false,
-                    };
+                if let Some(refused) = self.retry_refusal(session_id) {
+                    return refused;
                 }
                 match self.turn(session_id, crate::turn_tail::Door::Wake, |h| {
                     h.retry_failed_turn().map(Some)
@@ -5975,9 +5988,37 @@ impl<'a> Sessions<'a> {
                 {
                     return outcome;
                 }
+                // `/retry` runs a whole turn, so it is answered when the turn is taken, not when
+                // it ends: an asker waiting on the reply would otherwise wait out the turn.
+                let retry = matches!(
+                    crate::slash::Slash::parse(&line),
+                    crate::slash::Slash::Retry
+                );
+                if retry {
+                    if let Some(refused) = self.retry_refusal(session_id) {
+                        if let Some(hub) = &hub {
+                            let (code, detail) = refused.warning(&line);
+                            hub.warn(code, detail);
+                        }
+                        return Outcome::Failed(format!(
+                            "/{} was refused",
+                            crate::slash::echo(&line)
+                        ));
+                    }
+                    if let Some(hub) = &hub {
+                        let taken = crate::slash::SlashReply {
+                            lines: vec![RETRY_TAKEN.into()],
+                            ok: true,
+                        };
+                        let (code, detail) = taken.warning(&line);
+                        hub.warn(code, detail);
+                    }
+                }
                 let by = crate::nag_pause::NagBy::from_identity(&cmd.identity, session_id);
                 let reply = self.slash_as(session_id, &line, by);
-                if let Some(hub) = &hub {
+                if let Some(hub) = &hub
+                    && !(retry && reply.ok)
+                {
                     let (code, detail) = reply.warning(&line);
                     hub.warn(code, detail);
                 }
