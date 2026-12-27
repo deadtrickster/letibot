@@ -778,7 +778,10 @@ impl App {
             return None;
         }
         match (&self.term, &self.term_fact) {
-            (Some(p), _) => Some(p.line.clone()),
+            (Some(p), _) => Some(match p.status() {
+                Some(program) => format!("{} \u{b7} program {program}", p.line),
+                None => p.line.clone(),
+            }),
             (None, PaneFact::Running(list)) if list.len() == 1 => {
                 Some(format!("!term {}", list[0].command))
             }

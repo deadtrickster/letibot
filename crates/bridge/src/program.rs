@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use letibot_room::seat::{Pending, PendingKind};
-use letibot_vt::program_status::{Kind, Record, State};
+use letibot_tools::exec::program_pty::program_status::{Kind, Record, State};
 
 /// The file a program's proxy publishes to. The proxy writes it; this seat reads it.
 pub const STATUS_ENV: &str = letibot_tools::exec::program_pty::STATUS_ENV;

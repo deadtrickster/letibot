@@ -184,6 +184,10 @@ pub(crate) struct TermPane {
     /// Keys typed before the number arrived, sent in order the moment it does - see
     /// [`App::pane_input`].
     pub(crate) waiting: Vec<u8>,
+    /// The program's own word over OSC 7501, scanned from the same bytes the screen is fed. The
+    /// daemon's pane answers the probe; this head only reads what the program said there.
+    pub(crate) scanner: letibot_vt::program_status::Scanner,
+    pub(crate) records: letibot_vt::program_status::Records,
 }
 
 impl TermPane {
@@ -199,7 +203,18 @@ impl TermPane {
             held: Vec::new(),
             pane: None,
             waiting: Vec::new(),
+            scanner: letibot_vt::program_status::Scanner::new(),
+            records: letibot_vt::program_status::Records::new(),
         }
+    }
+
+    /// The program's own record when it has said one: `blocked: permission · approve Write: …`.
+    /// `clear` is a program that says nothing, so it is no line to draw.
+    pub(crate) fn status(&self) -> Option<String> {
+        self.records
+            .root()
+            .filter(|r| r.state != letibot_vt::program_status::State::Clear)
+            .map(|r| r.line())
     }
 
     /// The pane's rows for this frame - exactly `room` of them, which is the property the
@@ -309,6 +324,8 @@ impl TermPane {
     /// left it: rows pushed past the top while they read are counted into `back`, so the page
     /// stays put rather than sliding under them.
     pub(crate) fn feed(&mut self, bytes: &[u8]) {
+        let events = self.scanner.feed(bytes);
+        self.records.observe(&events);
         let before = self.screen.scrolled();
         self.screen.feed(bytes);
         if self.back > 0 {
@@ -409,6 +426,23 @@ mod encode_tests {
             y: 1,
             release,
         }
+    }
+
+    /// The pane reads the program's own record out of the same bytes the screen gets: the daemon
+    /// answered the probe, and this head only says what the program said.
+    #[test]
+    fn the_pane_keeps_the_programs_record_and_says_none_when_it_clears() {
+        let mut p = TermPane::new("!term claude", 80, 24);
+        assert_eq!(p.status(), None);
+        p.feed(b"\x1b]7501;state=working:app=claude-code\x07");
+        assert_eq!(p.status().as_deref(), Some("working"));
+        p.feed(b"\x1b]7501;state=blocked:kind=permission:msg=YXBwcm92ZSBXcml0ZTogYS5ycw==\x07");
+        assert_eq!(
+            p.status().as_deref(),
+            Some("blocked: permission \u{b7} approve Write: a.rs")
+        );
+        p.feed(b"\x1b]7501;state=clear\x07");
+        assert_eq!(p.status(), None);
     }
 
     #[test]

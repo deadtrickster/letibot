@@ -8,8 +8,9 @@
 //!
 //! * `0x01` output, server to client, at most [`OUT_CHUNK`] bytes of what the pty wrote.
 //! * `0x02` input, client to server, written to the pty as is.
-//! * `0x03` control JSON, both ways: the server's `hello` first, the client's `resize`, and the
-//!   server's `exited` (with `why`, never omitted) before its close frame.
+//! * `0x03` control JSON, both ways: the server's `hello` first, the client's `resize`, the
+//!   server's `status` when the program's OSC 7501 record changed, and the server's `exited` (with
+//!   `why`, never omitted) before its close frame.
 //!
 //! A client message over [`MAX_MESSAGE`] bytes (tag included) is closed with 1009, so a paste is
 //! sent in pieces.
@@ -30,6 +31,8 @@ use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 
 use crate::browser::http::Request;
+
+use letibot_tools::exec::program_pty::program_status as protocol;
 
 pub const PATH_TERM: &str = "/v1/term";
 
@@ -745,10 +748,47 @@ pub fn serve(stream: TcpStream, p: Prepared, label: &str, host: &str, cmd: Comma
             .spawn(move || {
                 let mut buf = vec![0u8; OUT_CHUNK];
                 let mut fell_behind = false;
+                // The program's own word over OSC 7501: this pty is its terminal, so the probe is
+                // answered here before the bytes behind it go on, and the record it says is sent
+                // as an additive `status` control frame.
+                let mut scanner = protocol::Scanner::new();
+                let mut records = protocol::Records::new();
+                let mut said = String::new();
+                let mut since_ms = 0u64;
                 loop {
                     match (&*master).read(&mut buf) {
                         Ok(0) => break,
                         Ok(n) => {
+                            let events = scanner.feed(&buf[..n]);
+                            if events.iter().any(|(_, e)| {
+                                matches!(e, protocol::Event::Message(protocol::Message::Query))
+                            }) {
+                                let _ = (&*master).write_all(protocol::query_reply());
+                            }
+                            if records.observe(&events) {
+                                let root =
+                                    records.root().filter(|r| r.state != protocol::State::Clear);
+                                let line = root.as_ref().map(|r| r.line()).unwrap_or_default();
+                                if line != said {
+                                    since_ms = super::now_ms();
+                                    said = line.clone();
+                                    let mut status = json!({
+                                        "type": "status",
+                                        "line": line,
+                                        "since_ms": since_ms,
+                                    });
+                                    if let Some(r) = root {
+                                        status["state"] = json!(r.state.word());
+                                        if let Some(kind) = r.kind {
+                                            status["kind"] = json!(kind.word());
+                                        }
+                                        if let Some(msg) = r.msg {
+                                            status["msg"] = json!(msg);
+                                        }
+                                    }
+                                    outbox.control(control(&status));
+                                }
+                            }
                             if !outbox.output(tagged(STREAM_OUT, &buf[..n])) {
                                 fell_behind = true;
                                 break;

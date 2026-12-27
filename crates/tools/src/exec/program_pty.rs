@@ -22,6 +22,10 @@ use super::shell::set_size;
 /// the program, and this is how it knows its own seat's program speaks.
 pub const STATUS_ENV: &str = "LETIBOT_PROGRAM_STATUS";
 
+/// The protocol itself, re-exported for a caller that holds no `letibot-vt` of its own: a bridge
+/// reads the snapshot and words it exactly as the pane does.
+pub use letibot_vt::program_status;
+
 /// Set by SIGWINCH: the outer terminal moved, so the pty moves with it.
 static WINCH: AtomicBool = AtomicBool::new(false);
 
