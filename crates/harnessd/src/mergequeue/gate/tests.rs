@@ -1996,6 +1996,8 @@ fn a_step_whose_owner_is_sigkilled_leaves_no_orphan() {
                 ])
                 .env(CHILD, "1")
                 .env(DIR, &dir)
+                // A killed owner removes nothing: what it leaves goes with this fixture.
+                .env("TMPDIR", &dir)
                 .stdout(Stdio::from(
                     std::fs::File::create(dir.join("owner.log")).expect("the owner's log"),
                 ))

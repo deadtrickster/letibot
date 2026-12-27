@@ -2892,8 +2892,8 @@ mod tests {
     #[test]
     fn the_models_listing_names_claude_code_and_its_models() {
         let mut env = letibot_testenv::EnvGuard::lock();
-        let bin =
-            std::env::temp_dir().join(format!("letibot-claude-listing-{}", std::process::id()));
+        let bin = letibot_testenv::temp_dir()
+            .join(format!("letibot-claude-listing-{}", std::process::id()));
         std::fs::create_dir_all(&bin).unwrap();
         let fake = bin.join("claude");
         std::fs::write(&fake, "#!/bin/sh\nexit 1\n").unwrap();

@@ -1042,7 +1042,7 @@ fn the_environment_is_cleared_so_a_token_is_absent_rather_than_filtered() {
 #[test]
 fn a_secret_crosses_the_boundary_without_being_on_the_command_line() {
     let _env = EnvGuard::lock();
-    let dir = std::env::temp_dir().join(format!("letibot-secret-fd-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-secret-fd-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("dir");
     let secret = (
         "LETIBOT_PROBE_TOKEN".to_string(),

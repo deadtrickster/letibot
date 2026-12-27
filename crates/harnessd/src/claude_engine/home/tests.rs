@@ -4,7 +4,7 @@ use std::time::Duration;
 use super::*;
 
 fn scratch(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("claude-home-{tag}-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("claude-home-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("the test's own directory");
     dir

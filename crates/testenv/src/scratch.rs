@@ -20,15 +20,23 @@ const PREFIX: &str = "lbt-";
 
 struct Root {
     dir: PathBuf,
-    short: PathBuf,
+    /// Made when first asked for: most tests hold no socket.
+    short: OnceLock<PathBuf>,
     owner: u32,
+}
+
+impl Root {
+    fn short_in(&self, links: &Path) -> &Path {
+        self.short
+            .get_or_init(|| short_name(&self.dir, links, self.owner))
+    }
 }
 
 static ROOT: OnceLock<Root> = OnceLock::new();
 
 fn root() -> &'static Root {
     ROOT.get_or_init(|| {
-        let root = make(&std::env::temp_dir(), Path::new("/tmp"));
+        let root = make(&std::env::temp_dir());
         letibot_paths::set_test_gc_root(root.dir.join("gc"));
         // SAFETY: `end` is an `extern "C" fn()` that lives as long as the program.
         unsafe { libc::atexit(end) };
@@ -43,7 +51,7 @@ pub fn temp_dir() -> PathBuf {
 
 /// The same directory by a name of at most [`SHORT_ROOT`] bytes, for a path that holds a socket.
 pub fn short_dir() -> PathBuf {
-    root().short.clone()
+    root().short_in(Path::new("/tmp")).to_path_buf()
 }
 
 /// Paths outside the root that end with it, for a name the product fixes in `/tmp`.
@@ -57,46 +65,56 @@ pub fn also(path: impl Into<PathBuf>) {
         .push(path.into());
 }
 
-/// Make a root of this process's own under `temp`, with a short name in `links` when `temp` is
-/// long. A name already there is somebody else's and is passed over.
-fn make(temp: &Path, links: &Path) -> Root {
+/// Make a root of this process's own under `temp`.
+fn make(temp: &Path) -> Root {
     std::fs::create_dir_all(temp).unwrap_or_else(|e| panic!("{}: {e}", temp.display()));
     let owner = std::process::id();
-    for n in 0.. {
-        // An earlier process of this pid, or another pid namespace's, may have left the name.
-        let name = match n {
-            0 => format!("{PREFIX}{owner}"),
-            n => format!("{PREFIX}{owner}x{n}"),
-        };
-        let dir = temp.join(&name);
-        match std::fs::create_dir(&dir) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => panic!("the test scratch root {}: {e}", dir.display()),
-        }
-        let short = if dir.as_os_str().len() <= SHORT_ROOT {
-            dir.clone()
-        } else {
-            let link = links.join(&name);
-            match std::os::unix::fs::symlink(&dir, &link) {
-                Ok(()) => link,
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    remove_tree(&dir);
-                    continue;
-                }
-                Err(_) => dir.clone(),
-            }
-        };
-        return Root { dir, short, owner };
+    let dir = fresh(temp, owner, |at| std::fs::create_dir(at))
+        .unwrap_or_else(|e| panic!("the test scratch root in {}: {e}", temp.display()));
+    Root {
+        dir,
+        short: OnceLock::new(),
+        owner,
     }
-    unreachable!("the names do not run out")
+}
+
+/// `dir` itself when it is short enough, else a link to it in `links` - or `dir` again when no link
+/// can be made there.
+fn short_name(dir: &Path, links: &Path, owner: u32) -> PathBuf {
+    if dir.as_os_str().len() <= SHORT_ROOT {
+        return dir.to_path_buf();
+    }
+    fresh(links, owner, |at| std::os::unix::fs::symlink(dir, at))
+        .unwrap_or_else(|_| dir.to_path_buf())
+}
+
+/// The first of this process's names in `parent` that `create` can make. A name already there is
+/// an earlier process's of this pid, or another pid namespace's, and is passed over.
+fn fresh(
+    parent: &Path,
+    owner: u32,
+    create: impl Fn(&Path) -> std::io::Result<()>,
+) -> std::io::Result<PathBuf> {
+    let mut at = parent.join(format!("{PREFIX}{owner}"));
+    let mut n = 0;
+    loop {
+        match create(&at) {
+            Ok(()) => return Ok(at),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                n += 1;
+                at = parent.join(format!("{PREFIX}{owner}x{n}"));
+            }
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 extern "C" fn end() {
     let Some(root) = ROOT.get() else { return };
     // A forked child that exits is not the process this root belongs to.
     if root.owner == std::process::id() {
-        finish(&root.dir, &root.short, Path::new("/tmp"));
+        let short = root.short.get().unwrap_or(&root.dir);
+        finish(&root.dir, short, Path::new("/tmp"));
         for path in ALSO.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
             let _ = std::fs::remove_file(path);
         }
@@ -209,13 +227,14 @@ mod tests {
         let temp = temp_dir().join("y".repeat(40));
         let links = temp_dir().join("links");
         std::fs::create_dir_all(&links).unwrap();
-        let root = make(&temp, &links);
-        assert_ne!(root.short, root.dir);
-        assert_eq!(std::fs::read_link(&root.short).unwrap(), root.dir);
-        std::fs::write(root.short.join("f"), "x").unwrap();
+        let root = make(&temp);
+        let short = root.short_in(&links);
+        assert_ne!(short, root.dir);
+        assert_eq!(std::fs::read_link(short).unwrap(), root.dir);
+        std::fs::write(short.join("f"), "x").unwrap();
         assert!(root.dir.join("f").is_file());
-        finish(&root.dir, &root.short, &links);
-        assert!(!root.dir.exists() && !root.short.is_symlink());
+        finish(&root.dir, short, &links);
+        assert!(!root.dir.exists() && !short.is_symlink());
     }
 
     /// The end takes the root's own processes and tmux bases, and leaves another run's alone.
@@ -267,9 +286,7 @@ mod tests {
         let taken = temp.join(format!("{PREFIX}{}", std::process::id()));
         std::fs::create_dir_all(&taken).unwrap();
         std::fs::write(taken.join("theirs"), "x").unwrap();
-        let links = temp.join("links");
-        std::fs::create_dir_all(&links).unwrap();
-        let root = make(&temp, &links);
+        let root = make(&temp);
         assert_ne!(root.dir, taken);
         assert!(taken.join("theirs").exists());
     }

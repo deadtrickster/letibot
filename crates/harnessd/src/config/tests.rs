@@ -273,7 +273,8 @@ fn the_model_row_offers_every_declared_local_model() {
 #[test]
 fn the_model_row_lists_claude_code_and_its_models_when_claude_is_on_the_path() {
     let mut env = letibot_testenv::EnvGuard::lock();
-    let bin = std::env::temp_dir().join(format!("letibot-claude-on-path-{}", std::process::id()));
+    let bin =
+        letibot_testenv::temp_dir().join(format!("letibot-claude-on-path-{}", std::process::id()));
     std::fs::create_dir_all(&bin).unwrap();
     let fake = bin.join("claude");
     std::fs::write(&fake, "#!/bin/sh\nexit 1\n").unwrap();

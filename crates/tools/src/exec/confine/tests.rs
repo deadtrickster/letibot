@@ -3021,7 +3021,7 @@ fn a_gone_writable_root_does_not_refuse_the_argv_it_is_released_in() {
 /// emptying that directory would take the command's work with it.
 #[test]
 fn a_room_sockets_directory_is_one_mount_and_no_room_socket_is_named() {
-    let dir = std::env::temp_dir().join(format!("letibot-room-dir-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-room-dir-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let project = dir.join("project");
     let home = dir.join("home");
@@ -3061,7 +3061,7 @@ fn a_room_sockets_directory_is_one_mount_and_no_room_socket_is_named() {
         "the project is not emptied for it: {joined}"
     );
     // A socket directly in the temp directory's root: a shared directory is never emptied.
-    if std::env::temp_dir() == Path::new("/tmp") {
+    if letibot_testenv::temp_dir() == Path::new("/tmp") {
         let shared =
             Path::new("/tmp").join(format!("letibot-room-shared-{}.sock", std::process::id()));
         std::fs::write(&shared, "").expect("a room name in the temp root");
@@ -3086,7 +3086,7 @@ fn a_room_sockets_directory_is_one_mount_and_no_room_socket_is_named() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_room_socket_removed_after_the_listing_costs_the_start_nothing() {
-    let dir = std::env::temp_dir().join(format!("letibot-room-gone-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-room-gone-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let project = dir.join("project");
     let home = dir.join("home");

@@ -353,7 +353,8 @@ fn the_handshakes_answer_is_read_and_its_pending_asks_are_asked_again() {
 /// the first line it logged is the `initialize`.
 #[test]
 fn the_handshake_is_the_first_line_a_process_reads() {
-    let dir = std::env::temp_dir().join(format!("claude-engine-handshake-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("claude-engine-handshake-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("the fake's directory");
     let program = dir.join("claude");
@@ -700,7 +701,7 @@ fn ask(tool: &str, input: Value) -> Ask {
 }
 
 fn scratch(tag: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("letibot-ce-{tag}-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-ce-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a scratch directory");
     dir
 }
@@ -1158,7 +1159,7 @@ fn the_mid_turn_exit_carries_the_childs_last_stderr_lines_and_never_a_secret() {
 /// and the line shaped like a key is not among them.
 #[test]
 fn a_process_that_dies_leaves_its_last_stderr_lines_sans_any_key() {
-    let dir = std::env::temp_dir().join(format!("claude-engine-die-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("claude-engine-die-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("the fake's directory");
     let program = dir.join("claude");
@@ -1255,7 +1256,8 @@ fn a_child_inherits_the_environment_minus_the_billing_variables() {
 /// the daemon's own environment goes through on its way to the child.
 #[test]
 fn a_process_started_with_a_billing_variable_in_its_inheritance_does_not_see_it() {
-    let dir = std::env::temp_dir().join(format!("claude-engine-billing-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("claude-engine-billing-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("the fake's directory");
     let program = dir.join("claude");
