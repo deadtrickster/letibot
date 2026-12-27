@@ -468,3 +468,141 @@ fn a_stop_ends_the_wait_for_a_seat_at_once() {
         at.elapsed()
     );
 }
+
+/// Hold `plain`, the door `opened_on` leaves its session at, in the fixture's own data directory.
+fn hold_plain(span: std::time::Duration) -> std::path::PathBuf {
+    let root = letibot_provider::door_hold::root().expect("the fixture names a data directory");
+    letibot_provider::door_hold::hold(&root, "plain", "cc@dead", "router restart", span)
+        .expect("the door is held");
+    root
+}
+
+const A_MINUTE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// A held door takes no round until the release, and the wait says who holds it and why.
+#[test]
+fn a_round_on_a_held_door_waits_for_the_release() {
+    let (url, _) = slots_server(200, &slot_list(3, 0));
+    let (mut h, _bx) = opened_on("door-held", &doors(&url, 3));
+    let root = hold_plain(A_MINUTE);
+    let at = std::time::Instant::now();
+    let releasing = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        letibot_provider::door_hold::release(&root, "plain").expect("released");
+    });
+    assert_eq!(
+        h.wait_for_a_seat().expect("the release ends the wait"),
+        crate::harness::seats::SeatWait::Free
+    );
+    assert!(
+        at.elapsed() >= std::time::Duration::from_millis(500),
+        "the round went out while the door was held: {:?}",
+        at.elapsed()
+    );
+    releasing.join().expect("the release");
+    let waits = said(&h, "model_seat_wait");
+    assert_eq!(waits.len(), 1, "the wait is said once: {waits:?}");
+    for word in ["plain", "cc@dead", "router restart"] {
+        assert!(waits[0].contains(word), "{word}: {waits:?}");
+    }
+}
+
+/// Nobody released it: the round goes at the deadline, and says so.
+#[test]
+fn a_hold_nobody_releases_ends_at_its_deadline_and_says_so() {
+    let (url, _) = slots_server(200, &slot_list(3, 0));
+    let (mut h, _bx) = opened_on("door-deadline", &doors(&url, 3));
+    let span = std::time::Duration::from_millis(600);
+    let at = std::time::Instant::now();
+    hold_plain(span);
+    assert_eq!(
+        h.wait_for_a_seat().expect("the deadline ends the wait"),
+        crate::harness::seats::SeatWait::Overran
+    );
+    assert!(at.elapsed() >= span, "{:?}", at.elapsed());
+    let over = said(&h, "model_seat_overrun");
+    assert_eq!(over.len(), 1, "{over:?}");
+    assert!(over[0].contains("plain"), "{over:?}");
+}
+
+/// The line is the box's: a round another daemon queued first leaves first.
+#[test]
+fn a_released_round_lets_the_one_queued_before_it_go_first() {
+    let (url, _) = slots_server(200, &slot_list(3, 0));
+    let (mut h, _bx) = opened_on("door-order", &doors(&url, 3));
+    let root = hold_plain(A_MINUTE);
+    let ahead = letibot_provider::door_hold::Place::take(&root, "plain").expect("a place");
+    let at = std::time::Instant::now();
+    let leaving = std::thread::spawn(move || {
+        letibot_provider::door_hold::release(&root, "plain").expect("released");
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        drop(ahead);
+    });
+    assert_eq!(
+        h.wait_for_a_seat().expect("its turn comes"),
+        crate::harness::seats::SeatWait::Free
+    );
+    assert!(
+        at.elapsed() >= std::time::Duration::from_millis(700),
+        "it left before the round ahead of it: {:?}",
+        at.elapsed()
+    );
+    leaving.join().expect("the round ahead");
+}
+
+/// The operator's stop ends the wait, and a hold on another door is not this round's.
+#[test]
+fn a_stop_ends_a_held_rounds_wait_and_another_doors_hold_starts_none() {
+    let (url, _) = slots_server(200, &slot_list(3, 0));
+    let (mut h, _bx) = opened_on("door-stop", &doors(&url, 3));
+    let root = letibot_provider::door_hold::root().expect("a data directory");
+    letibot_provider::door_hold::hold(&root, "spare", "cc@dead", "", A_MINUTE).expect("held");
+    assert_eq!(
+        h.wait_for_a_seat().expect("nothing to wait for"),
+        crate::harness::seats::SeatWait::Free
+    );
+    hold_plain(A_MINUTE);
+    h.hub.submit(
+        letibot_sessionlog::hub::DAEMON_SUBMITTER,
+        "stop-1",
+        0,
+        letibot_sessionlog::hub::CommandKind::Interrupt {
+            reason: "the operator stopped this turn".into(),
+            by: letibot_sessionlog::stop::StopCause::Person,
+        },
+    );
+    assert_eq!(
+        h.wait_for_a_seat().expect("the stop ends the wait"),
+        crate::harness::seats::SeatWait::Stopped
+    );
+    let (_, waiting) = letibot_provider::door_hold::list(&root)
+        .into_iter()
+        .find(|(hold, _)| hold.door == "plain")
+        .expect("the hold still stands");
+    assert_eq!(waiting, 0, "a stopped round leaves no place behind");
+}
+
+/// A fold before a round is a request to the same door, so it waits; the tail of a turn has nothing
+/// waiting on its fold and leaves it to the next round instead of holding the worker.
+#[test]
+fn a_fold_waits_out_the_hold_before_a_round() {
+    let (url, _) = slots_server(200, &slot_list(3, 0));
+    let (mut h, _bx) = opened_on("door-fold", &doors(&url, 3));
+    h.cfg.http_retries = 0;
+    h.cfg.auto_compact = true;
+    h.cfg.context_window = Some(1);
+    let root = hold_plain(A_MINUTE);
+    let at = std::time::Instant::now();
+    let releasing = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        letibot_provider::door_hold::release(&root, "plain").expect("released");
+    });
+    h.compact_if_at_the_wall();
+    assert!(
+        at.elapsed() >= std::time::Duration::from_millis(500),
+        "the fold went to a held door: {:?}",
+        at.elapsed()
+    );
+    releasing.join().expect("the release");
+    assert_eq!(said(&h, "model_seat_wait").len(), 1);
+}
