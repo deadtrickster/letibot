@@ -101,14 +101,16 @@ pub(crate) fn predicted_ms(door: &str, cap: u32) -> u64 {
     per_token.saturating_mul(u64::from(cap))
 }
 
-/// Whether a piece predicted to take `predicted` fits this session's pauses: at least half of its
-/// past pauses lasted longer. A session with fewer than four pauses on record is not judged.
-pub(crate) fn hideable(gaps: &[Duration], predicted: Duration) -> bool {
+/// Whether a piece predicted to take `predicted` fits a pause that has lasted `idle`: of the past
+/// pauses that got this far, at least half went on for the piece's length. Fewer than four pauses
+/// on record are not judged, and a pause longer than all of them is taken.
+pub(crate) fn hideable(gaps: &[Duration], idle: Duration, predicted: Duration) -> bool {
     if gaps.len() < 4 {
         return true;
     }
-    let longer = gaps.iter().filter(|g| **g > predicted).count();
-    longer * 2 >= gaps.len()
+    let got_here = gaps.iter().filter(|g| **g > idle).count();
+    let went_on = gaps.iter().filter(|g| **g > idle + predicted).count();
+    went_on * 2 >= got_here
 }
 
 /// The chunk items' fingerprint: a later fork that renumbers items cannot reuse a record.
@@ -678,7 +680,7 @@ impl Harness {
         let predicted = Duration::from_millis(job.predicted_ms);
         let gaps: Vec<Duration> = self.rolling.gaps.iter().copied().collect();
         // Stopped twice in a row: wait for a pause as long as the piece, not the floor.
-        if (job.preempted >= 2 && idle < predicted) || !hideable(&gaps, predicted) {
+        if (job.preempted >= 2 && idle < predicted) || !hideable(&gaps, idle, predicted) {
             self.rolling.reask = job.reask.is_some().then_some(job);
             return false;
         }
