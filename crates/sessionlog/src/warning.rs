@@ -2322,6 +2322,8 @@ mod the_register_census {
         // A command sent to a subagent that only its parent runs - the reader's
         // line, well formed, at a session that does not own the door it names.
         "child_door_refused",
+        // `/job kill` on a Claude Code task that Claude Code would not end.
+        "claude_task_stop_refused",
         "import_no_db",
         "import_no_session",
         "job_output_refused",
@@ -2365,14 +2367,14 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_153_routine_18_refused_and_145_failures() {
+    fn the_table_is_154_routine_19_refused_and_145_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 316, "the table's size");
-        // 153: housekeeping, a command's own answer, and a hiccup already being handled.
-        assert_eq!(count(Class::Routine), 153, "the limits are routine");
-        assert_eq!(count(Class::Refused), 18, "the eighteen in READER_INPUT");
-        // 145, and 153 + 18 + 145 is the 316 above: every row sits in exactly one register.
+        assert_eq!(TABLE.len(), 318, "the table's size");
+        // 154: housekeeping, a command's own answer, and a hiccup already being handled.
+        assert_eq!(count(Class::Routine), 154, "the limits are routine");
+        assert_eq!(count(Class::Refused), 19, "the nineteen in READER_INPUT");
+        // 145, and 154 + 19 + 145 is the 318 above: every row sits in exactly one register.
         assert_eq!(count(Class::Failure), 145);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);
