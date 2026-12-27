@@ -116,7 +116,8 @@ impl Harness {
         }
         self.board_notices.push(format!(
             "{from}, the agent driving this session, changed your todo board: {}. Its rows are \
-             work it asked for, not the operator's words; `todo_write` cannot change them.",
+             work it asked for, not the operator's words; mark one done with `todo_write`'s \
+             `update`, quoting it exactly.",
             said.join("; ")
         ));
         self.flush_todos_or_say("a driver's row");

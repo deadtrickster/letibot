@@ -134,7 +134,8 @@ commands at a head (`/gate`, `/queue`, `/note`, `/login`), and only a keystroke 
 merely starts with a path (`/home/dead/x is broken`) is an ordinary prompt and is not refused.
 `leticode_todo` writes rows on the board of a session this bridge drives, under this seat's handle
 and never as the operator's or the model's; a row named again takes the new status and the rows
-take the order given, and the model is told at its next turn.
+take the order given, and the model is told at its next turn. The session closes them itself: its
+`todo_write` `update` moves the status of any row on its board, never the words.
 
 **Reading one.** `leticode_status` is the state, the last assistant message, the todos, the
 pending asks, `last_trouble` (the last time the provider itself was stuck: a rate limit with its

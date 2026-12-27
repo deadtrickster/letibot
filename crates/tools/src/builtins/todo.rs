@@ -190,34 +190,60 @@ impl TodoBoard {
     /// the whole board at the next round boundary, so the store holds a whole board, never half a
     /// call. A call that carries asks has two writes by design - see [`TodoWriteTool::post_asks`].
     pub fn write(&self, ch: &Changes<'_>) -> Result<Moved, String> {
+        // `snapshot`'s lock order, or the two would deadlock against each other.
+        let queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
         let mut model = self.todos.lock().unwrap_or_else(|e| e.into_inner());
+        let mut told = self.parent.lock().unwrap_or_else(|e| e.into_inner());
         let mut operator = self.operator.lock().unwrap_or_else(|e| e.into_inner());
         // THE WHOLE CALL LANDS ON COPIES, and the halves are only replaced once every part of it has
         // resolved: the list may add a row, the states may move one, and a wait three arguments
         // later may refuse - a refusal must have nothing to undo.
         let mut next_model = model.clone();
+        let mut next_told = told.clone();
         let mut next_operator = operator.clone();
         // The states first and the list after, which is the order these two arguments had when they
         // were two calls: a row the list restates still wins over a state moved beside it.
-        let my_plan = resolve_plan(&next_model, ch.mine, "your own")?;
+        let plan = resolve_update(&next_model, &next_told, &next_operator, &queue, ch.mine)?;
         let their_plan = resolve_plan(&next_operator, ch.theirs, "the operator's")?;
-        let mine = apply_states(&mut next_model, my_plan);
-        let theirs = apply_states(&mut next_operator, their_plan);
+        let mine = apply_states(&mut next_model, plan.mine);
+        let mut seeded = apply_states(&mut next_told, plan.told);
+        let theirs = apply_states(&mut next_operator, plan.operator)
+            + apply_states(&mut next_operator, their_plan);
         let renamed = rename_in(&mut next_model, ch.renames);
-        let list = renamed + ch.list.map_or(0, |rows| upsert_into(&mut next_model, rows));
+        // A list entry that says a seeded row's words is that row's state, not a copy of it. One
+        // that carries a wait is the model's own row: a seeded row's edges are its author's.
+        let (restated, rows): (Vec<_>, Vec<_>) = ch
+            .list
+            .unwrap_or_default()
+            .iter()
+            .cloned()
+            .partition(|(content, _, needs)| {
+                let want = content.trim();
+                needs.is_empty()
+                    && !ch.waits.iter().any(|(row, _)| row.trim() == want)
+                    && !next_model.iter().any(|t| t.content.trim() == want)
+                    && next_told.iter().any(|t| t.content.trim() == want)
+            });
+        for (content, status, _) in restated {
+            let at = resolve(&next_told, &content, SEEDED)?;
+            seeded += apply_states(&mut next_told, vec![(at, status)]);
+        }
+        let list = renamed + upsert_into(&mut next_model, &rows);
         // And the waits against the board this call has just written, so a row the same call adds
         // can carry its wait in the same breath - which is the call the operator reported.
         let (waits_mine, waits_theirs) =
-            self.apply_waits(&mut next_model, &mut next_operator, ch.waits)?;
+            Self::apply_waits(&mut next_model, &mut next_operator, &told, &queue, ch.waits)?;
         let moved = Moved {
             list,
             mine,
+            seeded,
             theirs,
             waits_mine,
             waits_theirs,
         };
         if moved.any() {
             *model = next_model;
+            *told = next_told;
             *operator = next_operator;
             self.version.fetch_add(1, Ordering::SeqCst);
         }
@@ -329,16 +355,17 @@ impl TodoBoard {
     /// bad name moves nothing; an edge the row already carries is not a change, which is the
     /// compare-and-set that keeps a second attach from being a second announcement.
     fn apply_waits(
-        &self,
         model: &mut [TodoItem],
         operator: &mut [TodoItem],
+        told: &[TodoItem],
+        queue: &[TodoItem],
         plan: &[(String, Wait)],
     ) -> Result<(usize, usize), String> {
         // Resolve every quote BEFORE any row moves - see `set_states_on_both_halves` on ALL OR
         // NOTHING.
         let mut resolved: Vec<(bool, usize, &Wait)> = Vec::with_capacity(plan.len());
         for (asked, wait) in plan {
-            let (is_mine, at) = self.resolve_wait_row(model, operator, asked.trim())?;
+            let (is_mine, at) = Self::resolve_wait_row(model, operator, told, queue, asked.trim())?;
             resolved.push((is_mine, at, wait));
         }
         // A question the operator already answered on this row is not asked again. Checked
@@ -441,9 +468,10 @@ impl TodoBoard {
     /// counts. One rule, because [`TodoBoard::wait_lands`] has to answer before a question is asked
     /// in a room and [`TodoBoard::write`] has to answer before an edge is written.
     fn resolve_wait_row(
-        &self,
         model: &[TodoItem],
         operator: &[TodoItem],
+        told: &[TodoItem],
+        queue: &[TodoItem],
         want: &str,
     ) -> Result<(bool, usize), String> {
         let hits = |half: &[TodoItem]| -> Vec<usize> {
@@ -461,18 +489,13 @@ impl TodoBoard {
                 // Say WHY a row that is on the board is not reachable, when it is: a parent's or the
                 // queue's row is there, and *no such row* about it would send the model hunting for
                 // words it already quoted right.
-                let elsewhere = |half: &Mutex<Vec<TodoItem>>| {
-                    half.lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .iter()
-                        .any(|t| t.content.trim() == want)
-                };
-                if elsewhere(&self.parent) {
+                let elsewhere = |half: &[TodoItem]| half.iter().any(|t| t.content.trim() == want);
+                if elsewhere(told) {
                     return Err(format!(
                         "`{want}` is a row your PARENT wrote, and its edges are the parent's: it restates them on its next write, so a wait put on it here would vanish under you. Say in your reply what it is waiting on."
                     ));
                 }
-                if elsewhere(&self.queue) {
+                if elsewhere(queue) {
                     return Err(format!(
                         "`{want}` is the merge queue's row, written from the store on every pass — nothing on this board can make it wait."
                     ));
@@ -511,10 +534,11 @@ impl TodoBoard {
     /// and nothing of the call has to be taken back.
     pub fn wait_lands(&self, content: &str) -> Result<(), String> {
         // The same lock order `write` takes, or the two would deadlock against each other.
+        let queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
         let model = self.todos.lock().unwrap_or_else(|e| e.into_inner());
+        let told = self.parent.lock().unwrap_or_else(|e| e.into_inner());
         let operator = self.operator.lock().unwrap_or_else(|e| e.into_inner());
-        self.resolve_wait_row(&model, &operator, content.trim())
-            .map(|_| ())
+        Self::resolve_wait_row(&model, &operator, &told, &queue, content.trim()).map(|_| ())
     }
 
     /// The operator's half alone, for a caller that needs to tell the two apart.
@@ -525,9 +549,8 @@ impl TodoBoard {
             .clone()
     }
 
-    /// The rows a parent has put on this board, as a sibling reader sees them - the child
-    /// cannot act on them (no field of `todo_write` aims at this half), but the tests and the
-    /// daemon-side resolver both need to say what survived.
+    /// The rows a parent or a driver has put on this board. The session moves their status through
+    /// `update`; their words and edges stay the author's.
     pub fn parent_snapshot(&self) -> Vec<TodoItem> {
         self.parent
             .lock()
@@ -1336,7 +1359,7 @@ pub struct PendingAsk {
 pub struct Changes<'a> {
     /// `todos`: rows to add or restate on the model's own half.
     pub list: Option<&'a [(String, TodoStatus, Vec<TodoNeed>)]>,
-    /// `update`: state moves on the model's rows.
+    /// `update`: state moves on any row of the board, the model's own first ([`resolve_update`]).
     pub mine: &'a [(String, TodoStatus)],
     /// `operator`: state moves on the operator's rows.
     pub theirs: &'a [(String, TodoStatus)],
@@ -1352,6 +1375,8 @@ pub struct Changes<'a> {
 pub struct Moved {
     pub list: usize,
     pub mine: usize,
+    /// Rows a parent or a driver wrote.
+    pub seeded: usize,
     pub theirs: usize,
     pub waits_mine: usize,
     pub waits_theirs: usize,
@@ -1361,7 +1386,7 @@ impl Moved {
     /// Whether anything at all moved - the one test the version is bumped on, so a call that
     /// changed nothing is not an announcement.
     pub fn any(&self) -> bool {
-        self.list + self.mine + self.theirs + self.waits_mine + self.waits_theirs > 0
+        self.list + self.mine + self.seeded + self.theirs + self.waits_mine + self.waits_theirs > 0
     }
 }
 
@@ -1423,6 +1448,56 @@ fn resolve_plan(
     let mut plan = Vec::with_capacity(updates.len());
     for (asked, status) in updates {
         plan.push((resolve(half, asked, whose)?, *status));
+    }
+    Ok(plan)
+}
+
+/// Whose rows a parent's and a driver's are, in a refusal's words.
+const SEEDED: &str = "your parent's or driver's";
+
+/// `update`'s quotes, resolved to the half each one's row is on.
+#[derive(Default)]
+struct UpdatePlan {
+    mine: Vec<(usize, TodoStatus)>,
+    told: Vec<(usize, TodoStatus)>,
+    operator: Vec<(usize, TodoStatus)>,
+}
+
+/// Resolve `update` against the whole board: the model's own row wins, then a seeded one, then the
+/// operator's. A queue row is refused, because the next pass over the store would undo the move.
+fn resolve_update(
+    model: &[TodoItem],
+    told: &[TodoItem],
+    operator: &[TodoItem],
+    queue: &[TodoItem],
+    updates: &[(String, TodoStatus)],
+) -> Result<UpdatePlan, String> {
+    let mut plan = UpdatePlan::default();
+    for (asked, status) in updates {
+        let want = asked.trim();
+        let says = |t: &TodoItem| t.content.trim() == want;
+        let halves = [model, told, operator];
+        // The same words on two halves: the row the call would move, or the second one could never
+        // be closed.
+        let at = halves
+            .iter()
+            .position(|half| half.iter().any(|t| says(t) && t.status != *status))
+            .or_else(|| halves.iter().position(|half| half.iter().any(says)));
+        match at {
+            Some(1) => plan.told.push((resolve(told, asked, SEEDED)?, *status)),
+            Some(2) => plan
+                .operator
+                .push((resolve(operator, asked, "the operator's")?, *status)),
+            None if queue.iter().any(says) => {
+                return Err(format!(
+                    "`{want}` is the merge queue's row, written from the store on every pass - \
+                     the verdict takes it off, not a status."
+                ));
+            }
+            _ => plan
+                .mine
+                .push((resolve(model, asked, "your own")?, *status)),
+        }
     }
     Ok(plan)
 }
@@ -2330,8 +2405,7 @@ fn free_head_bullet(row: &TodoItem) -> String {
     }
 }
 
-/// What may be done with a row, by its author: the model may mark its own row done and may not do
-/// that to the operator's, and a parent's row no field of this tool disposes of.
+/// What may be done with a row, by its author, and the field that marks it done.
 fn free_head_advice(by: &TodoBy) -> &'static str {
     match by {
         TodoBy::Operator => {
@@ -2339,11 +2413,12 @@ fn free_head_advice(by: &TodoBy) -> &'static str {
              field (quote it exactly)."
         }
         TodoBy::Parent(_) => {
-            "Your parent asked for it: do it and say so in your reply; they retire the row."
+            "Your parent asked for it: do it, then mark it done with `todo_write`'s `update` field \
+             (quote it exactly) and say so in your reply."
         }
         TodoBy::Peer(_) => {
-            "The agent driving this session asked for it: do it and say so in your reply; it \
-             retires the row."
+            "The agent driving this session asked for it: do it, then mark it done with \
+             `todo_write`'s `update` field (quote it exactly) and say so in your reply."
         }
         // The queue's rows are the one kind whose disposal is not a tool call: the verdict takes
         // the row off, so the advice names the two acts that are left.
@@ -3683,7 +3758,8 @@ impl Tool for TodoWriteTool {
                     },
                     "update": {
                         "type": "array",
-                        "description": "ONE OR MORE OF YOUR OWN ROWS, by exact `content`. \
+                        "description": "ONE OR MORE ROWS OF YOUR BOARD, whoever wrote \
+                                        them, by exact `content`. \
                                         Status only; never adds or removes a row. Put \
                                         an edge on with `wait_on` beside it in the same \
                                         call.",
@@ -3838,7 +3914,7 @@ impl TodoWriteTool {
                     return Invocation::failed(
                         format!("`{key}` is not an argument of `todo_write`"),
                         "nothing was written. The arguments are `todos` (the whole list), \
-                         `update` (one of YOUR rows, quoted), `operator` (one of the OPERATOR's \
+                         `update` (a row of your board, quoted), `operator` (one of the OPERATOR's \
                          rows, quoted), `target` (a child's board), `wait_on` (rows already on \
                          the board, quoted, that wait on another row, a `job`, a `child`, a \
                          `monitor`, the `operator`'s answer, another session's answer through \
@@ -4096,7 +4172,7 @@ impl TodoWriteTool {
                 "this call names no rows — `todo_read` shows the board; to retire a row, mark it \
                  done",
                 "nothing was written: `todo_read` shows the board as it stands. `todos` is the \
-                 whole list, `update` moves one of YOUR rows by quoting it, `operator` moves one of \
+                 whole list, `update` moves a row of your board by quoting it, `operator` moves one of \
                  the operator's. Send one of the three — and to retire a row, mark it `completed` \
                  rather than leaving it out.",
             );
@@ -4209,7 +4285,7 @@ impl TodoWriteTool {
             }
         }
         for (content, status) in &updates {
-            if moved_vs(content, status, &before) {
+            if moved_vs(content, status, &before_all) {
                 mark(content, &mut changed_names);
             }
         }

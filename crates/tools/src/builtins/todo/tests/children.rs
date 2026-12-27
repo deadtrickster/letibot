@@ -480,3 +480,19 @@ fn the_merge_queues_row_is_refused_by_name_and_nothing_moves() {
     assert!(said.contains("merge queue's row"), "{said}");
     assert_eq!(board.snapshot(), before);
 }
+
+/// A plan that copied a seeded row's words holds two rows of one name, and both have to close.
+#[test]
+fn a_seeded_row_behind_a_finished_copy_of_its_words_still_closes() {
+    let mut rows = seeded()[..1].to_vec();
+    rows.push(item("land the parity row", TodoStatus::Completed));
+    let (rt, board) = runtime_with(rows);
+    let mut sink = RecordingToolSink::new();
+    let r = rt.invoke(
+        "t1",
+        &call(r#"{"update": [{"content": "land the parity row", "status": "completed"}]}"#),
+        &mut sink,
+    );
+    assert_eq!(r.outcome, ToolOutcome::Ok, "{}", r.payload);
+    assert_eq!(nag_for(&board.snapshot()), None);
+}
