@@ -155,7 +155,75 @@ pub fn query_reply() -> &'static [u8] {
 /// Parse the body between `OSC 7501 ;` and its terminator. `None` is "ignore": no state, a bad id,
 /// over a limit, text that would not decode. Unknown keys are skipped, which is how it is extended.
 pub fn parse_body(body: &[u8]) -> Option<Message> {
-    todo!("red: the implementation follows in the next commit")
+    if body.len() > MAX_BODY {
+        return None;
+    }
+    if body.trim_ascii() == b"?" {
+        return Some(Message::Query);
+    }
+    let mut pairs: Vec<(&[u8], &[u8])> = Vec::new();
+    let mut msg = None;
+    let mut title = None;
+    for pair in body.split(|&b| b == b':') {
+        let Some(eq) = pair.iter().position(|&b| b == b'=') else {
+            continue;
+        };
+        let (key, value) = (pair[..eq].trim_ascii(), pair[eq + 1..].trim_ascii());
+        // Why per occurrence and before the grammar skip: a broken cap voids the report, even when
+        // a well-formed duplicate follows it.
+        if key.len() > MAX_KEY
+            || (key == b"app" && value.len() > MAX_APP)
+            || (key == b"msg" && value.len() > MAX_MSG_ENCODED)
+            || (key == b"title" && value.len() > MAX_TITLE_ENCODED)
+            || (key == b"id" && !valid_id(value))
+        {
+            return None;
+        }
+        // A malformed pair is skipped; the rest of the report still applies.
+        if !is_key(key) || !is_value(value) {
+            continue;
+        }
+        if key == b"msg" || key == b"title" {
+            let text = decode_text(value, if key == b"msg" { MAX_MSG } else { MAX_TITLE })?;
+            if key == b"msg" {
+                msg = Some(text);
+            } else {
+                title = Some(text);
+            }
+            continue;
+        }
+        pairs.retain(|(k, _)| *k != key);
+        pairs.push((key, value));
+    }
+    let get = |key: &[u8]| pairs.iter().find(|(k, _)| *k == key).map(|(_, v)| *v);
+    let state = State::of(std::str::from_utf8(get(b"state")?).ok()?)?;
+    let mut report = Report {
+        id: get(b"id").map(|v| String::from_utf8_lossy(v).into_owned()),
+        state,
+        kind: None,
+        progress: None,
+        app: None,
+        title: None,
+        msg: None,
+    };
+    if state == State::Blocked
+        && let Some(kind) = get(b"kind")
+            .and_then(|v| std::str::from_utf8(v).ok())
+            .and_then(Kind::of)
+    {
+        report.kind = Some(kind);
+    }
+    if state.carries_progress()
+        && let Some(progress) = get(b"progress").and_then(progress_of)
+    {
+        report.progress = Some(progress);
+    }
+    if let Some(app) = get(b"app").filter(|a| is_app(a)) {
+        report.app = Some(String::from_utf8_lossy(app).into_owned());
+    }
+    report.msg = msg.filter(|m| !m.is_empty());
+    report.title = title.filter(|t| !t.is_empty());
+    Some(Message::Report(report))
 }
 
 fn is_key(key: &[u8]) -> bool {
@@ -278,7 +346,72 @@ impl Scanner {
     }
 
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<(usize, Event)> {
-        todo!("red: the implementation follows in the next commit")
+        if self.pending.is_empty() && !bytes.contains(&0x1b) {
+            return Vec::new();
+        }
+        let mut data = std::mem::take(&mut self.pending);
+        let carried = data.len();
+        data.extend_from_slice(bytes);
+        let mut events = Vec::new();
+        let mut cursor = 0;
+        while cursor < data.len() {
+            let Some(at) = data[cursor..].iter().position(|&b| b == 0x1b) else {
+                break;
+            };
+            let esc = cursor + at;
+            let rest = &data[esc..];
+            if rest.starts_with(FULL_RESET) {
+                cursor = esc + FULL_RESET.len();
+                events.push((past(cursor, carried), Event::FullReset));
+                continue;
+            }
+            if rest.starts_with(PROMPT_START) {
+                match prompt_start(&data, esc) {
+                    Found::Yes(end, aborted) => {
+                        cursor = end;
+                        if !aborted {
+                            events.push((past(cursor, carried), Event::PromptStart));
+                        }
+                    }
+                    Found::NotYet => {
+                        self.pending = rest.to_vec();
+                        break;
+                    }
+                    Found::No => cursor = esc + PROMPT_START.len(),
+                }
+                continue;
+            }
+            if !rest.starts_with(INTRO) {
+                if rest.len() < INTRO.len() && MARKERS.iter().any(|m| m.starts_with(rest)) {
+                    self.pending = rest.to_vec();
+                    break;
+                }
+                cursor = esc + 1;
+                continue;
+            }
+            let body_start = esc + INTRO.len();
+            match frame_end(&data, body_start, body_start + MAX_BODY + 1) {
+                None => {
+                    // Why the one extra byte: a trailing `ESC` may be the start of the `ST` of a
+                    // body already at the cap. Past that the frame is over the cap and discarded.
+                    let slack = usize::from(data.last() == Some(&0x1b));
+                    if data.len() - body_start <= MAX_BODY + slack {
+                        self.pending = rest.to_vec();
+                        break;
+                    }
+                    cursor = body_start;
+                }
+                Some(end) => {
+                    cursor = end.at + end.len;
+                    if !end.aborted
+                        && let Some(message) = parse_body(&data[body_start..end.at])
+                    {
+                        events.push((past(cursor, carried), Event::Message(message)));
+                    }
+                }
+            }
+        }
+        events
     }
 }
 
@@ -381,7 +514,16 @@ pub struct Record {
 impl Record {
     /// `blocked: permission · approve Write: src/lib.rs`, `working`, `done: 3 files changed`.
     pub fn line(&self) -> String {
-        todo!("red: the implementation follows in the next commit")
+        let mut line = String::from(self.state.word());
+        if let Some(kind) = self.kind.filter(|_| self.state == State::Blocked) {
+            line.push_str(": ");
+            line.push_str(kind.word());
+        }
+        if let Some(msg) = self.msg.as_deref().filter(|m| !m.trim().is_empty()) {
+            line.push_str(" \u{b7} ");
+            line.push_str(&one_line(msg, MAX_LINE_MSG));
+        }
+        line
     }
 }
 
@@ -402,7 +544,35 @@ impl Records {
 
     /// Apply a report. `true` when a record changed.
     pub fn apply(&mut self, report: &Report) -> bool {
-        todo!("red: the implementation follows in the next commit")
+        let key = report.id.clone().unwrap_or_default();
+        if report.state == State::Clear {
+            if report.id.is_none() {
+                return self.reset();
+            }
+            let before = self.rows.len();
+            self.rows
+                .retain(|r| r.key.is_empty() || !at_or_beneath(&r.key, &key));
+            return self.rows.len() != before;
+        }
+        // Each report replaces its record whole: a key missing here is missing afterwards.
+        self.rows.retain(|r| r.key != key);
+        if self.rows.len() >= MAX_RECORDS {
+            self.rows.remove(0);
+        }
+        self.rows.push(Row {
+            key,
+            record: Record {
+                id: report.id.clone(),
+                state: report.state,
+                kind: report.kind,
+                progress: report.progress,
+                app: None,
+                title: report.title.clone(),
+                msg: report.msg.clone(),
+            },
+            own_app: report.app.clone(),
+        });
+        true
     }
 
     /// The program ended (a new prompt, the pty closed): `done` and `error` stay for the user.
