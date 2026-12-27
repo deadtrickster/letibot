@@ -5,5 +5,6 @@ pub mod head;
 pub mod i18n;
 pub mod prefs;
 pub mod stream_pace;
+pub mod think_preview;
 pub mod theme;
 pub mod ui;
