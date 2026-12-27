@@ -1272,6 +1272,9 @@ pub struct Registry {
     /// The names of the subagents this daemon spawned, by session id - see
     /// [`Registry::set_slug`].
     slugs: Mutex<std::collections::HashMap<String, String>>,
+    /// Children another program runs - Claude Code's subagents - that are working now. They have
+    /// no hub here to say so.
+    foreign_children: Mutex<std::collections::HashSet<String>>,
     /// The sentence this daemon owes every head because its binary is older than the store it
     /// serves, or `None` - the ordinary case. A fact about the PROCESS, so it is set once at
     /// startup and said on every attach: a head that arrives later was not there for the once.
@@ -1445,6 +1448,7 @@ impl Registry {
             stop_begun_ms: std::sync::atomic::AtomicU64::new(0),
             restarting: std::sync::atomic::AtomicBool::new(false),
             slugs: Mutex::new(std::collections::HashMap::new()),
+            foreign_children: Mutex::new(std::collections::HashSet::new()),
             store_older: Mutex::new(None),
             selections: Mutex::new(HashMap::new()),
             skew_said: Mutex::new(std::collections::BTreeSet::new()),
@@ -1487,6 +1491,19 @@ impl Registry {
             g.remove(session_id);
         } else {
             g.insert(session_id.to_string(), slug.to_string());
+        }
+    }
+
+    /// Whether a child with no hub here, run inside another program, is working now.
+    pub fn set_child_running(&self, session_id: &str, running: bool) {
+        let mut g = self
+            .foreign_children
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if running {
+            g.insert(session_id.to_string());
+        } else {
+            g.remove(session_id);
         }
     }
 
@@ -3295,7 +3312,20 @@ impl Registry {
             if live_ids.contains(&d.session_id) {
                 continue;
             }
-            out.push(unheld(d));
+            let mut brief = unheld(d);
+            if self
+                .foreign_children
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(&brief.session_id)
+            {
+                brief.status.running = true;
+                brief.status.model = brief.wiring.model.clone();
+            }
+            if brief.slug.is_empty() {
+                brief.slug = self.slug(&brief.session_id).unwrap_or_default();
+            }
+            out.push(brief);
         }
         out
     }

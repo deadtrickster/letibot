@@ -9,7 +9,10 @@ use std::time::Instant;
 
 use letibot_sessionlog::protocol::JobEntry;
 use letibot_tokencore::store::JobRecord;
+use letibot_transcript::TranscriptItem;
 use serde_json::{Value, json};
+
+use super::agents::{AgentRow, Agents};
 
 /// A process's stdin, shared by the turn, the reaper and a stop asked for between turns.
 pub type Stdin = Arc<Mutex<Option<ChildStdin>>>;
@@ -146,6 +149,10 @@ pub enum News {
     Settled(TaskRow),
     /// Claude Code refused a stop: the task's id and its words.
     StopRefused(String, String),
+    /// A subagent started, moved or ended.
+    Agent(AgentRow),
+    /// A row of a subagent's own conversation.
+    AgentItem(AgentRow, Box<TranscriptItem>),
 }
 
 /// Told of every move, outside the table's lock.
@@ -157,6 +164,7 @@ struct Inner {
     /// Foreground tasks, which are no job unless Claude Code moves them to the background.
     foreground: HashMap<String, TaskRow>,
     calls: Vec<Call>,
+    agents: Agents,
     stdin: Option<Stdin>,
     process: u64,
     asks: u64,
@@ -197,15 +205,34 @@ impl Tasks {
         self.lock().rows.iter().find(|r| r.id == id).cloned()
     }
 
+    /// Claude Code's subagents, foreground ones too, oldest first.
+    pub fn agents(&self) -> Vec<AgentRow> {
+        self.lock().agents.rows().to_vec()
+    }
+
+    /// The subagent Claude Code names by this task id.
+    pub fn agent(&self, task: &str) -> Option<AgentRow> {
+        let g = self.lock();
+        g.agents
+            .rows()
+            .iter()
+            .find(|a| !task.is_empty() && a.task == task)
+            .cloned()
+    }
+
     /// One stream-json line of process `process`. Returns whether a task went to the background
     /// or ended, by id.
     pub fn see(&self, process: u64, v: &Value) -> Option<(String, bool)> {
+        let agents = self.lock().agents.see(process, v);
+        for news in &agents {
+            self.say(news);
+        }
         let news = self.read(process, v)?;
         self.say(&news);
         match news {
             News::Started(r) => Some((r.id, true)),
             News::Settled(r) => Some((r.id, false)),
-            News::StopRefused(..) => None,
+            News::StopRefused(..) | News::Agent(_) | News::AgentItem(..) => None,
         }
     }
 
@@ -267,22 +294,30 @@ impl Tasks {
         for row in gone {
             self.say(&News::Settled(row));
         }
+        let agents = self.lock().agents.process_ended(process);
+        for news in &agents {
+            self.say(news);
+        }
     }
 
-    /// Ask Claude Code to end one task. The row settles on the task's own notification.
+    /// Ask Claude Code to end one task, or one subagent whether or not it is in the background.
+    /// The row settles on the task's own notification.
     pub fn stop(&self, id: &str) -> Result<(), String> {
         let (stdin, ask) = {
             let mut g = self.lock();
             let live = g.process;
-            match g.rows.iter().find(|r| r.id == id) {
-                None => return Err(format!("no task `{id}` here")),
-                Some(r) if !r.running() => {
-                    return Err(format!("`{id}` is not running: {}", r.state));
-                }
-                Some(r) if r.process != live => {
-                    return Err(format!("the process that ran `{id}` is gone"));
-                }
-                Some(_) => {}
+            let task = g.rows.iter().find(|r| r.id == id);
+            let agent = g.agents.rows().iter().find(|a| a.task == id);
+            let (running, state, process) = match (task, agent) {
+                (Some(r), _) => (r.running(), &r.state, r.process),
+                (None, Some(a)) => (a.running(), &a.state, a.process),
+                (None, None) => return Err(format!("no task `{id}` here")),
+            };
+            if !running {
+                return Err(format!("`{id}` is not running: {state}"));
+            }
+            if process != live {
+                return Err(format!("the process that ran `{id}` is gone"));
             }
             g.asks += 1;
             (g.stdin.clone(), g.asks)

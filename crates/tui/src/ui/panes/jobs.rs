@@ -51,6 +51,7 @@ impl App {
         }
         let id = match s {
             Surface::JobOut => self.job_out.as_ref()?.job.clone(),
+            Surface::Subagents => return self.stop_selected_subagent(),
             _ => {
                 let stops = self.job_stops();
                 let JobStop::Job(i) =

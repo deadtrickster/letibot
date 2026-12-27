@@ -1310,3 +1310,26 @@ fn a_wake_wait_takes_its_own_session_and_leaves_the_rest() {
     // Taken, not repeated.
     assert!(!bell.wait_wake("s-queued", soon()));
 }
+
+/// A child another program runs has no hub here, and its row still says it is working, on what, and
+/// by which name, until it is said to have ended.
+#[test]
+fn a_child_run_by_another_program_is_listed_as_working() {
+    let r = reg();
+    let mut child = stored("s-1-agent-toolu1", Some("s-1"));
+    child.wiring.model = "claude/haiku5.5".into();
+    r.set_source(Arc::new(Keyed {
+        rows: vec![child],
+        lists: Default::default(),
+    }));
+    r.set_slug("s-1-agent-toolu1", "look-around");
+    r.set_child_running("s-1-agent-toolu1", true);
+    let row = r.list().remove(0);
+    assert!(row.status.running && !row.live, "{row:?}");
+    assert_eq!(
+        (row.status.model.as_str(), row.slug.as_str()),
+        ("claude/haiku5.5", "look-around")
+    );
+    r.set_child_running("s-1-agent-toolu1", false);
+    assert!(!r.list()[0].status.running);
+}
