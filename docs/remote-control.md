@@ -205,6 +205,12 @@ session's `/status`. The daemon re-executes onto the installed build at its next
 (`[daemon] reexec_on_update`, `docs/config/leticode.toml.md`). A path segment naming a session
 may encode the `@` as `%40`.
 
+After the sessions come the Claude Code models of a box that has `claude`, one row each, with
+`"engine": "claude-code"`, a `label` (`Claude Code · opus5.5`), `facts`, `created: 0` and no
+`session_id`. Such an id (`claude/opus5.5`) is what `POST /v1/sessions` takes as `model` to start a
+session. It is not one a completion can speak to, so a client keeps rows without a `session_id` out of
+its list of conversations.
+
 ### `POST /v1/chat/completions`
 
 `model` is one of the `/v1/models` ids. `messages` is LibreChat's history, and it is ignored
@@ -503,8 +509,10 @@ daemon, its tools on that daemon's box, so a `host` other than `local` is refuse
 it is then Claude Code's own `--model`, and `"claude_session": "<uuid>"`
 resumes that Claude Code session under its own id instead of a fresh one. An engine word other than
 `letibot` or `claude` is `400 unknown_engine`, and a `claude_session` that is not a uuid, or given
-without the engine, is `400 invalid_request`. Both keys are additive; a body without them starts the
-session as before.
+without the engine, is `400 invalid_request`. `"max_turns": N` (a whole number, at
+least 1) is the chat's own turn cap, as `/models claude max_turns=N` sets it, and is `400
+invalid_request` without the engine. The keys are additive; a body without them starts the session as
+before.
 
 `201` answers the row `GET /v1/sessions` spells for it, live: `{id, title, model_id, llm,
 workspace, host, state, live, remote_control, last_activity_ms, open_cards, held, project}` (`held` is

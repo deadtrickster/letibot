@@ -226,7 +226,7 @@ verb.subagents = "открыть или закрыть дерево потомк
 verb.peek = "ID — прочитать вывод одного потомка, не покидая сеанс"
 verb.resume = "ID — вернуть сеанс с диска и перейти в него"
 verb.promote = "увести выполняющуюся команду в фон (ctrl-o)"
-verb.models = "какая модель отвечает: /models — меню, /models PROVIDER/MODEL переключает (/models glm-coding --key открывает скрытую карточку для ключа)"
+verb.models = "какая модель отвечает: /models — меню, /models PROVIDER/MODEL переключает (/models claude:opus5.5 max_turns=40 — Claude Code с пределом ходов; /models glm-coding --key открывает скрытую карточку для ключа)"
 verb.resync = "выбросить состояние головы и взять свежий снимок"
 verb.cells = "MESSAGE — отправить вместе с копией этого экрана"
 verb.fb = "NOTE — отметить мгновение (fb+ хорошо, fb- плохо; #слова — теги; alt-g / alt-b без набора)"
