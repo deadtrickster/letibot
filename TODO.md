@@ -6388,13 +6388,13 @@ Done on the branch: `EnvGuard` is an `RwLock` (`lock()` is the write side, `read
 `scripts/check-tmp-leaks.sh <crate>` names what a crate's tests leave. Left after the hunt's hygiene commits:
 
 - room `dm`, `chat`, `redelivery`: the coordinator's connection threads write `chat.json.state` after the scratch is removed. Needs `Server` to stop and join its connection threads on drop, a product change.
-- harnessd lib: about 337 entries in TMPDIR plus 81+ `letibot-tmux-*` in `/tmp` per run: `shadow-*`, `s-floor-*.db*`, `restart-promise-*`, `switch-cost-*`, `letibot-r588-*`, `letibot-commands-ws`, `letibot-roster-cache`, `harnessd-recall-*`, `letibot-plugins-*`, and more.
-- `letibot-launcher-paths-*` (a 1.3 GB `letibot-multi` copy each; the test wants a symlink), `letibot-disks-*` (read-only Go module files), `letibot-work-trash-*`, `lb-sel-cache-*`.
-- testenv's own `isolate()` dir (`letibot-testenv-<pid>`) lives for the process and is never removed.
+- `letibot-launcher-paths-*` (a 1.3 GB `letibot-multi` copy each; the test wants a symlink) and tui's `lb-sel-cache-*`.
+- every crate but harnessd, tools, testenv and sessionlog: a fixture that calls `std::env::temp_dir()` itself. `letibot_testenv::temp_dir()` is the same call under a root that goes with the test process.
+- a test process killed outright leaves its `lbt-<pid>` root, since no run touches another run's.
 
-**Still open?** `scripts/check-tmp-leaks.sh letibot-room`, `scripts/check-tmp-leaks.sh letibot-harnessd --lib`, and the launcher crate's tests.
+**Still open?** `scripts/check-tmp-leaks.sh letibot-room` and the other crates.
 
-**Done when:** `scripts/check-tmp-leaks.sh` passes for room and harnessd, the launcher, disks, work-trash and sel-cache fixtures use `TempDir` or `remove_tree`, and the launcher-paths test links instead of copying.
+**Done when:** `scripts/check-tmp-leaks.sh` passes for every crate, and the launcher-paths test links instead of copying.
 
 
 # Needs the operator
