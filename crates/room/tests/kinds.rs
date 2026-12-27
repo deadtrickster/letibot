@@ -745,3 +745,39 @@ fn the_scorecard_counts_wakes_by_the_kind_that_rang_them() {
         row("blocker")
     );
 }
+
+/// A project room holds every package of the project, so an `fyi` to all is reported as waking
+/// none of them, each hears it as a line that does not name it, and a named one wakes one seat.
+#[test]
+fn an_fyi_to_all_wakes_no_seat_of_a_full_project_room() {
+    let dir = Scratch::new();
+    let server = Server::serve(&dir.0.join("room.sock"), Room::new()).expect("a coordinator");
+    let a = seat(&server, "s-a", Seat::Session);
+    let packages: Vec<Seated> = (0..5)
+        .map(|n| seat(&server, &format!("s-pk{n}"), Seat::Session))
+        .collect();
+    let woke = |r: Response| match r {
+        Response::Said { woke, .. } => woke,
+        other => panic!("expected the line to be said: {other:?}"),
+    };
+
+    assert_eq!(
+        woke(a.say("f", SayKind::Fyi, "my test plan", None)),
+        Vec::<String>::new(),
+        "an fyi that names nobody woke a seat"
+    );
+    for p in &packages {
+        let heard = p.heard();
+        let (m, names_you) = heard
+            .iter()
+            .find(|(m, _)| m.text == "my test plan")
+            .expect("the line is pushed as a note");
+        assert!(!names_you);
+        assert_eq!(m.reach(*names_you), chat::Reach::Passing);
+    }
+    assert_eq!(
+        woke(a.say("f2", SayKind::Fyi, "@s-pk3 your port moved", None)).len(),
+        1,
+        "a named fyi wakes the seat it names"
+    );
+}

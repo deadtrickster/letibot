@@ -246,6 +246,7 @@ mod model_switch_cancel;
 mod models_between_turns;
 mod monitor_once;
 mod note_accept;
+mod note_rides;
 mod notice_door;
 mod offer_row;
 mod operator_ask;
