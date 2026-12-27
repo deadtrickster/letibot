@@ -852,7 +852,11 @@ fn a_resend_full_in_any_form_sends_the_full_body_once_and_is_never_a_refusal() {
             assert!(rows[1].wasted_bytes > 0, "{form:?}");
             assert_eq!(rows[1].miss_reason.as_deref(), reason, "{form:?}");
         }
-        assert_eq!(heard.lock().unwrap().len(), 1, "{form:?}: said once");
+        // The queued forms also say their place in the queue.
+        let said = heard.lock().unwrap();
+        let paid = said.iter().filter(|(h, _)| *h == Heard::FullReprefill);
+        assert_eq!(paid.count(), 1, "{form:?}: said once");
+        drop(said);
         if outcome == "resend_full" {
             run(&p, &tools, &t[2]);
             assert_eq!(outcomes(&rows)[2], "hit", "{form:?}: the chain goes on");
