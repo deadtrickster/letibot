@@ -195,6 +195,18 @@ fn a_continued_claude_conversation_past_the_window_runs_its_turn_without_compact
     cfg.endpoint = letibot_turn::Endpoint::new("127.0.0.1", 1);
     cfg.context_window = Some(8_192);
     cfg.session_id = format!("claude-{ID}");
+    // The switch says on for every door, both ways it can: the engine still rolls nothing.
+    let letibot_dir = own
+        .providers()
+        .parent()
+        .expect("the config dir")
+        .to_path_buf();
+    std::fs::write(
+        letibot_dir.join("leticode.toml"),
+        "[rolling_compaction]\ndefault = true\n",
+    )
+    .expect("leticode.toml");
+    own.env().set("LETIBOT_ROLLING_COMPACTION", "1");
     let hub = letibot_sessionlog::Hub::new(&cfg.session_id);
     let parts = Parts::load(&cfg).expect("the byte vocabulary needs no file");
     let mut h = Harness::open(&parts, cfg.clone(), hub.clone()).expect("the session opens");
@@ -204,6 +216,10 @@ fn a_continued_claude_conversation_past_the_window_runs_its_turn_without_compact
 
     assert!(!h.compact_if_at_the_wall(), "no fold on the claude engine");
     assert!(h.compact().is_err(), "`/compact` is Claude Code's here");
+    assert!(
+        !h.rolling_compaction_now(),
+        "the switch is on and nothing rolls"
+    );
     h.rolling_force(true);
     assert!(!h.rolling_due(), "no rolling records either");
     assert!(matches!(
