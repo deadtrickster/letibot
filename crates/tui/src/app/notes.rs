@@ -774,6 +774,18 @@ pub(crate) fn note_key(n: &Note) -> String {
 
 /// Is this announcement already one this head holds? One identity for a disclosure, and it is [`note_key`]'s rather
 /// than a second rule, since the same announcement has to mean the same thing to the walk, the listing and the file.
+/// The rows a kept turn ending is filed at: each one closes a run of hidden rows, so a marker
+/// never counts two turns' work across a stop line.
+pub(crate) fn ended_seams(notes: &[(Placed, Note)]) -> Vec<usize> {
+    notes
+        .iter()
+        .filter_map(|(place, n)| match (place, n) {
+            (Placed::Seam(at), Note::Ended { .. }) => Some(*at),
+            _ => None,
+        })
+        .collect()
+}
+
 pub(crate) fn holds(notes: &[(Placed, Note)], n: &Note) -> bool {
     let k = note_key(n);
     notes.iter().any(|(_, o)| note_key(o) == k)

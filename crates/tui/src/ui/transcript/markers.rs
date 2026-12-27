@@ -135,6 +135,9 @@ impl<'a> RunIndex<'a> {
         bound: &std::collections::HashMap<String, String>,
         think: Fold,
         boundary: Option<usize>,
+        // Where a kept turn ending is filed: the stopped turn's run ends there, so the next turn's
+        // rows never join its marker and the ending line never moves inside one.
+        ended: &[usize],
     ) -> RunIndex<'a> {
         let hides = vis.hides_the_working();
         let folded_thought = think == Fold::Folded;
@@ -146,7 +149,7 @@ impl<'a> RunIndex<'a> {
             by_id.entry(it.item_id.as_str()).or_insert(r);
             // A new prompt's start closes the previous turn's run even before its own row
             // lands: live work and rows after it must not join a block above the prompt.
-            if boundary == Some(r) {
+            if boundary == Some(r) || ended.contains(&r) {
                 close_run(&mut open, &mut stretches, &mut of_row, r);
             }
             // A user row is a boundary whatever its body state: an unloaded prompt row still

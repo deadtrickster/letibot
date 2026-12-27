@@ -81,7 +81,7 @@ pub(crate) fn turn_footer(cfg: &RenderConfig, state: &TurnState) -> Vec<String> 
 
 /// Whether a reason or guard error is the engine's word for the operator stopping the turn - an
 /// explicit abort or an urgent steer, which `letibot_turn` names `steering_urgent`.
-fn is_stopped_by_you(why: &str) -> bool {
+pub(crate) fn is_stopped_by_you(why: &str) -> bool {
     why == "steering_urgent"
         || why.starts_with("steering_urgent:")
         || why.starts_with("steering_urgent ")

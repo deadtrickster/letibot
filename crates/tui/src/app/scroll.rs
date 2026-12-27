@@ -84,7 +84,14 @@ impl App {
             &self.bound_prompts,
             self.reasoning,
             self.run_boundary(),
+            &crate::app::ended_seams(&self.notes),
         )
+    }
+
+    /// Does a run ending at `end` reach the conversation's foot: nothing under it, not even a kept
+    /// turn ending filed there.
+    pub(crate) fn run_reaches_foot(&self, end: usize) -> bool {
+        end == self.items.len() && !crate::app::ended_seams(&self.notes).contains(&end)
     }
 
     /// The row a new prompt closed the previous block at: runs ending at or before it never
@@ -241,6 +248,7 @@ impl App {
             &self.bound_prompts,
             self.reasoning,
             self.run_boundary(),
+            &crate::app::ended_seams(&self.notes),
         );
         // The background runs, as the forward walk reads them: the index of the rows as they are
         // now, and whether this rung folds them (`ui::transcript::background`).
