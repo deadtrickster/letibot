@@ -51,6 +51,8 @@ pub mod cursor;
 pub mod event;
 pub mod fleet;
 pub mod hub;
+// A board row's lane, computed from facts on every read (`docs/board-lanes.md`).
+pub mod lane;
 pub mod log;
 pub mod metrics_tap;
 // What a head shows for a provider trouble, and when it stops: one model for the TUI and a chat.

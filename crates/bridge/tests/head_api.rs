@@ -28,7 +28,10 @@ use golden::{Volatile, assert_golden, normalise, pretty, reply};
 use letibot_bridge::head_api;
 use letibot_sessionlog::client::{HeadClient, Inbound, pump};
 use letibot_sessionlog::protocol::{Caps, ServerFrame};
-use letibot_tokencore::store::{SessionRecord, Store, TodoBy, TodoItem, TodoNeed, TodoStatus};
+use letibot_tokencore::store::{
+    Approval, MergePriority, MergeState, Move, NewReview, ReviewKind, ReviewState, SessionRecord,
+    Store, TodoBy, TodoItem, TodoNeed, TodoStatus,
+};
 use letibot_transcript::{TranscriptItem, UserPart};
 use serde_json::{Value, json};
 use world::{Gate, Script, World};
@@ -9338,6 +9341,75 @@ fn the_seats_events_stream_carries_a_dm_and_a_board_change() {
     assert!(seen.contains("event: message"), "{seen}");
 }
 
+/// A seat's board row tied to a merge-queue row carries the same additive lane keys as a session's
+/// row, and a row with no tied edge carries none of them.
+#[test]
+fn a_seats_todos_route_spells_the_lane_of_a_row_tied_to_a_queue_row() {
+    let _env = lock_env();
+    let world = World::start("seatlanes", vec![Script::Text("ok".into())]);
+    expose(&world);
+    let room = Coordinator::start("seatlanes");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    const SEAT: &str = "lab2x1/cc-2e4a9c1b-8f3d-4a11-9b2c-0123456789ab";
+    let _client = seated(
+        &room.socket(),
+        "cc",
+        letibot_room::Seat::External,
+        SEAT,
+        "cc-seat",
+    );
+    let now = 1_700_000_000_000u64;
+    seed_review_and_merge(&world, "s-child", "r-1", "m-1", now);
+    assert!(
+        Store::open(&world.store_path)
+            .expect("the store")
+            .move_merge(
+                "m-1",
+                MergeState::Queued,
+                MergeState::Landed,
+                &Move::new("test", "landed").set("landed_sha", "abc123"),
+                now + 2,
+            )
+            .expect("the landing")
+    );
+    Store::open(&world.store_path)
+        .expect("the store")
+        .put_seat_todos(
+            SEAT,
+            &[
+                TodoItem {
+                    needs: vec![TodoNeed::Queue { id: "m-1".into() }],
+                    ..board_row("land the port", TodoStatus::InProgress, TodoBy::Model)
+                },
+                board_row("review the routes", TodoStatus::Pending, TodoBy::Model),
+            ],
+        )
+        .expect("the seat's board");
+    let (status, body) = call(
+        addr,
+        "GET",
+        &format!("/v1/seats/{SEAT}/todos"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let rows = v["rows"].as_array().expect("rows");
+    assert_eq!(rows[0]["lane"], "landed", "{body}");
+    assert!(
+        rows[0]["lane_detail"]
+            .as_str()
+            .unwrap_or("")
+            .contains("agent/x on main"),
+        "{body}"
+    );
+    assert_eq!(rows[0]["lane_since_ms"], now + 2, "{body}");
+    assert!(
+        rows[1].get("lane").is_none(),
+        "a row with no tied edge carries no lane: {body}"
+    );
+}
+
 /// A dm the room files as a record reaches a head's live streams WHOLE. The pointer
 /// (`It is. The stills come from … [record #8125, 618 bytes: room read #8125]`) is for a model's
 /// wake; the operator's letichat drew it until the view reloaded from history.
@@ -10797,6 +10869,123 @@ fn the_todos_route_reads_the_boards_rows() {
         "todos-200.json",
         &normalise(&reply(status, &v.to_string()), &volatile(&world)),
     );
+}
+
+/// A review row and the merge row it approved, in the store the server reads: the queue fact a
+/// board row's lane is computed from.
+fn seed_review_and_merge(world: &World, session: &str, review_id: &str, merge_id: &str, now: u64) {
+    let store = Store::open(&world.store_path).expect("the store");
+    assert!(
+        store
+            .enqueue_review(
+                &NewReview {
+                    id: review_id.into(),
+                    repository: "/repo".into(),
+                    target: "main".into(),
+                    kind: ReviewKind::Branch,
+                    session_id: session.into(),
+                    branch: "agent/x".into(),
+                    worktree: None,
+                    base_sha: "base".into(),
+                    head_sha: "head".into(),
+                    brief: String::new(),
+                    priority: MergePriority::Subagent,
+                    fixes: None,
+                    evidence: "enqueued".into(),
+                },
+                "test",
+                now,
+            )
+            .expect("the review row")
+    );
+    assert!(
+        store
+            .approve_review(
+                review_id,
+                &Approval {
+                    expect: ReviewState::Waiting,
+                    expect_owner: None,
+                    reviewed_sha: "head".into(),
+                    reviewed_base: String::new(),
+                    by: "reviewer:r-1".into(),
+                    reasons: vec![],
+                    files: vec![],
+                    commands: vec![],
+                    why: "approved".into(),
+                    merge_id: merge_id.into(),
+                },
+                now + 1,
+            )
+            .expect("the merge row")
+    );
+}
+
+/// A board row tied to a merge-queue row carries its lane as additive keys: the state word, the
+/// failing test the gate named, and the fact's own clock.
+#[test]
+fn the_todos_route_spells_the_lane_of_a_row_tied_to_a_queue_row() {
+    let _env = lock_env();
+    let world = World::start("boardlane", vec![Script::Text("ok".into())]);
+    expose(&world);
+    let now = 1_700_000_000_000u64;
+    seed_review_and_merge(&world, "s-child", "r-1", "m-1", now);
+    let store = Store::open(&world.store_path).expect("the store");
+    let steps = json!([{
+        "command": "sh scripts/quick-tests.sh",
+        "outcome": "failed",
+        "output": "[gate excerpt: failing target `worker` — first failing test `worker::a_test`]",
+        "started_ms": now,
+        "elapsed_ms": 5
+    }]);
+    assert!(
+        store
+            .move_merge(
+                "m-1",
+                MergeState::Queued,
+                MergeState::Gating,
+                &Move::new("test", "gating"),
+                now + 2,
+            )
+            .expect("the gating move")
+    );
+    assert!(
+        store
+            .move_merge(
+                "m-1",
+                MergeState::Gating,
+                MergeState::Failed,
+                &Move::new("test", "gate failed").set("gate_steps_json", steps.to_string()),
+                now + 3,
+            )
+            .expect("the failed move")
+    );
+    put_board(
+        &world,
+        &[TodoItem {
+            needs: vec![TodoNeed::Queue { id: "m-1".into() }],
+            ..board_row("land the port", TodoStatus::InProgress, TodoBy::Model)
+        }],
+    );
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let (status, v) = json_call(
+        addr,
+        "GET",
+        &format!("/v1/sessions/{model}/todos"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{v}");
+    let row = &v["todos"][0];
+    assert_eq!(row["lane"], "red", "{v}");
+    assert!(
+        row["lane_detail"]
+            .as_str()
+            .unwrap_or("")
+            .contains("worker::a_test"),
+        "the failing test is named: {v}"
+    );
+    assert_eq!(row["lane_since_ms"], now + 3, "{v}");
 }
 
 /// A chat's own row is the operator's half of the board, and `PATCH` moves its state - the
