@@ -48,6 +48,8 @@ const ANSWER: &[Step] = &[
 struct Door {
     url: String,
     requests: Arc<AtomicU64>,
+    /// Each request's head and body, lower-cased head.
+    sent: Arc<Mutex<Vec<(String, String)>>>,
 }
 
 /// A loopback door that answers every request with `headers`, then plays `script`, then `tail`.
@@ -59,12 +61,18 @@ fn door(headers: &'static str, script: Vec<Step>, tail: &'static [Step]) -> Door
     );
     let requests = Arc::new(AtomicU64::new(0));
     let seen = requests.clone();
+    let sent: Arc<Mutex<Vec<(String, String)>>> = Default::default();
+    let log = sent.clone();
     std::thread::spawn(move || {
         for conn in listener.incoming() {
             let Ok(mut conn) = conn else { continue };
-            if common::read_request(&mut conn).is_err() {
+            let Ok(req) = common::read_request(&mut conn) else {
                 continue;
-            }
+            };
+            log.lock().unwrap().push((
+                req.head.to_ascii_lowercase(),
+                String::from_utf8_lossy(&req.body).into_owned(),
+            ));
             seen.fetch_add(1, Ordering::SeqCst);
             let script = script.clone();
             std::thread::spawn(move || {
@@ -100,7 +108,11 @@ fn door(headers: &'static str, script: Vec<Step>, tail: &'static [Step]) -> Door
             });
         }
     });
-    Door { url, requests }
+    Door {
+        url,
+        requests,
+        sent,
+    }
 }
 
 type Said = Arc<Mutex<Vec<Heard>>>;
@@ -197,6 +209,10 @@ fn a_long_queue_that_keeps_moving_is_waited_out_and_sent_once() {
     );
     assert!(took >= Duration::from_millis(2_500), "{took:?}");
     assert_eq!(d.requests.load(Ordering::SeqCst), 1, "never sent again");
+    // The server gives the early head and its comments only to a request that asks for SSE.
+    let (head, body) = d.sent.lock().unwrap()[0].clone();
+    assert!(head.contains("\r\naccept: text/event-stream\r\n"), "{head}");
+    assert!(body.contains("\"stream\":true"), "{body}");
     let l = lines(&said);
     assert_eq!(
         l.first().map(String::as_str),
@@ -334,4 +350,30 @@ fn a_door_that_says_nothing_of_its_queue_is_read_as_before() {
     assert!(err.timed_out(), "{err:?}");
     assert!(took < Duration::from_secs(3), "{took:?}");
     assert_eq!(quiet.requests.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn an_error_event_after_the_early_head_is_the_refusal_the_status_would_have_been() {
+    let d = door(
+        ADMITTED,
+        vec![
+            Step::Line(": queued 2/6"),
+            Step::Line("event: error"),
+            Step::Line(
+                "data: {\"error\":{\"code\":503,\"message\":\"Loading model\",\"type\":\"unavailable_error\"}}",
+            ),
+            Step::Line(""),
+        ],
+        &[],
+    );
+    let said = Said::default();
+    let (done, _) = round(&provider(&d.url, &said));
+    match done {
+        Err(BackendError::Refused { status, body, .. }) => {
+            assert_eq!(status, 503);
+            assert!(body.contains("Loading model"), "{body}");
+        }
+        other => panic!("an error event is the door's refusal: {other:?}"),
+    }
+    assert_eq!(d.requests.load(Ordering::SeqCst), 1);
 }

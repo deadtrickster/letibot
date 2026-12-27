@@ -1525,7 +1525,9 @@ impl OpenAiProvider {
                     dt::reprobe(p);
                 }
                 Some(Outcome::ResendFull)
-            } else if (200..300).contains(&status) && !honoured {
+            } else if (200..300).contains(&status) && !honoured && !early_queue(resp.headers()) {
+                // Early queue headers go out before the seat that decides the hit, so they
+                // cannot carry it; the stream's own `delta_state` does.
                 // An older server ignores `previous_response_id` and answers the tail as the
                 // whole conversation, so the stream is dropped unread.
                 if let Some(p) = &props {
@@ -1700,6 +1702,35 @@ impl OpenAiProvider {
             // The headers carried a 200 before this byte, so an `{"error":…}` chunk is the only
             // place a mid-stream refusal can arrive; dropped, it left a half answer standing.
             if let Some(refusal) = in_band_refusal(&chunk, status, retry_after) {
+                // After early queue headers the door's HTTP errors come as error events. Before
+                // any output they take the paths the status would have: a delta miss goes full,
+                // the rest is recorded and refused as a non-2xx answer.
+                let silent =
+                    acc.text.is_empty() && acc.reasoning.is_empty() && acc.calls.is_empty();
+                if let (true, true, BackendError::Refused { status: code, .. }) =
+                    (silent, queue.early(), &refusal)
+                {
+                    let code = *code;
+                    if outcome == Some(Outcome::Hit) && dt::is_resend_full(code, data) {
+                        if let Some(p) = &props {
+                            dt::reprobe(p);
+                        }
+                        if let Some(d) = delta {
+                            d.chain.forget();
+                        }
+                        drop(queue);
+                        return self.round(req, on_delta, senses, withheld, budget, thoughts);
+                    }
+                    let sent = sent_body.as_ref().unwrap_or(&body);
+                    return Err(self.refused(
+                        code,
+                        headers.clone(),
+                        data.to_string(),
+                        sent,
+                        sent_payload.len(),
+                        budget,
+                    ));
+                }
                 return Err(refusal);
             }
             let mut deltas = acc.absorb(&chunk);
@@ -1808,11 +1839,17 @@ impl OpenAiProvider {
     }
 }
 
+/// The door answered at admission with a queue position, before the seat.
+fn early_queue(headers: &ureq::http::HeaderMap) -> bool {
+    headers.contains_key(crate::queue_position::POSITION_HEADER)
+}
+
 /// One round's place in a door's queue, and the record it leaves however the round ends.
 struct Queue<'a> {
     wait: crate::queue_position::Wait,
     host: String,
     notes: Option<&'a Notes>,
+    early: bool,
     /// `answered` once the stream ended whole, `stalled` from [`Queue::stall`], else `failed`.
     outcome: &'static str,
 }
@@ -1831,6 +1868,7 @@ impl<'a> Queue<'a> {
             wait: qp::Wait::new(p.queue_stall, Instant::now()),
             host: p.authority(),
             notes: p.notes.as_ref(),
+            early: get(qp::POSITION_HEADER).is_some(),
             outcome: "failed",
         };
         if let Some(seen) = qp::from_headers(get(qp::POSITION_HEADER), get(qp::DEPTH_HEADER)) {
@@ -1852,6 +1890,11 @@ impl<'a> Queue<'a> {
                 said,
             );
         }
+    }
+
+    /// Whether the answer's head was the early one a queued request gets.
+    fn early(&self) -> bool {
+        self.early
     }
 
     fn stall(&mut self, now: Instant) -> BackendError {

@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-/// Response headers sent at admission, before the stream.
+/// Response headers sent at admission, before the stream. Position is 1-based in arrival order;
+/// 0 is a request that holds its seat and is restoring its cache.
 pub const POSITION_HEADER: &str = "x-llama-queue-position";
 pub const DEPTH_HEADER: &str = "x-llama-queue-depth";
 /// SSE comment words: `: queued N/M`, `: restoring <tier> <done>/<total> tokens`, `: seated`.
@@ -48,6 +49,7 @@ impl Seen {
                 depth: Some(d),
             } => format!("{QUEUED} #{position} of {d}"),
             Seen::Queued { position, .. } => format!("{QUEUED} #{position}"),
+            Seen::Restoring { total: 0, .. } => RESTORING.to_string(),
             Seen::Restoring { done, total, .. } => {
                 format!("{RESTORING} {}/{} {TOKENS}", short(*done), short(*total))
             }
@@ -75,6 +77,13 @@ pub struct Place {
 /// The admission headers, when the door sent a position.
 pub fn from_headers(position: Option<&str>, depth: Option<&str>) -> Option<Seen> {
     let position = position?.trim().parse().ok()?;
+    if position == 0 {
+        return Some(Seen::Restoring {
+            tier: String::new(),
+            done: 0,
+            total: 0,
+        });
+    }
     Some(Seen::Queued {
         position,
         depth: depth.and_then(|d| d.trim().parse().ok()),
@@ -341,6 +350,12 @@ mod tests {
             })
         );
         assert_eq!(from_headers(None, Some("9")), None);
+        assert_eq!(
+            from_headers(Some("0"), Some("3"))
+                .map(|s| s.said())
+                .as_deref(),
+            Some("restoring")
+        );
     }
 
     #[test]
