@@ -2505,10 +2505,10 @@ impl TaskStartTool {
                 "properties": {
                     "prompt": {"type": "string", "description": "The subtask for the subagent."},
                     "role": {"type": "string", "description": role},
-                    "access": {"type": "string", "description": "Narrow below your own permissions: `read-only` (no write, exec or network), or comma-separated `no-write`, `no-exec`, `no-network`. Omit to inherit; never widens. **`read-only` removes `bash`, so a reviewer cannot run `git status` or `git diff`; pass `no-write` instead** to keep the shell."},
-                    "where": {"type": "string", "description": "`host` (default: your own boundary), `firecode` (a VM copy of this workspace, permission checks off inside), or `host:NAME` (a declared machine: tools run over ssh, model stays here). Call `hosts` to list machines and `hosts {probe: true}` for load. Placement never changes permissions."},
-                    "verify": {"type": "string", "description": "With `where: firecode`: a shell command run in the child's project AFTER it finishes and before the VM stops; its exit status is the verdict, reported with its log. Refused otherwise."},
-                    "model": {"type": "string", "description": "Run the child on another model: `local`, `PROVIDER/MODEL`, or `claude[/MODEL]` (Claude Code runs the child and its own tools on this box; a root at automode or allow-all, no `access`, no VM). Unknown names refuse at spawn."},
+                    "access": {"type": "string", "description": "As `task`'s `access`."},
+                    "where": {"type": "string", "description": "As `task`'s `where`."},
+                    "verify": {"type": "string", "description": "As `task`'s `verify`."},
+                    "model": {"type": "string", "description": "As `task`'s `model`."},
                     "base": {"type": "string", "description": "Where the branch is cut from: `target` (default, the repository's queue target - `origin/<target>` after a fetch, else the local branch), `head` (the checkout's HEAD), or a ref."},
                     "slug": {"type": "string", "description": "Slug naming the worktree and branch; default derived from the prompt."},
                     "main_tree": {"type": "boolean", "description": "Work in the main checkout instead of a fresh worktree. The exception; off by default."},
@@ -2516,8 +2516,8 @@ impl TaskStartTool {
                     "branch": {"type": "string", "description": "Branch the created worktree is cut on; default `agent/<slug>`."},
                     "repo": {"type": "string", "description": "Repository to work in when it is not the one the session root is in (a session above its repositories names one); relative or absolute."},
                     "wake": {"type": "string", "enum": ["now", "later"], "description": WAKE_ARG},
-                    "skills": {"type": "array", "items": {"type": "string"}, "description": "Skills preloaded into this child's prompt in addition to the index; an unknown name refuses before the child starts."},
-                    "perimeter": {"type": "string", "description": "`[perimeter.<name>]` from `leticode.toml`; the child starts from YOUR perimeter and may only narrow it. Wider access needs `widen` (a card for the operator)."},
+                    "skills": {"type": "array", "items": {"type": "string"}, "description": "As `task`'s `skills`."},
+                    "perimeter": {"type": "string", "description": "As `task`'s `perimeter`."},
                     "widen": widen_arg()
                 },
                 "required": ["prompt"]
