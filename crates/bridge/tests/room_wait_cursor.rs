@@ -88,12 +88,12 @@ fn a_seat_read_by_a_waiter_stands_where_it_was_left() {
     }
     let store = dir.join("room.chat");
     let socket = dir.join("room.sock");
-    let mut server = Server::serve(&socket, Room::new())
-        .expect("a coordinator")
+    // The handle `serve` answered with owns the coordinator: a clone of it does not keep it up.
+    let server = Server::serve(&socket, Room::new()).expect("a coordinator");
+    server
         .with_chat_store(&store)
         // Eleven rows in one 30 s window is the point of the test, not a flood.
-        .with_budget(60)
-        .clone();
+        .with_budget(60);
     let speaker = Client::connect_as(
         server.path(),
         Speaker::top_level("s-a"),
@@ -180,10 +180,10 @@ fn a_seat_read_by_a_waiter_stands_where_it_was_left() {
     assert_eq!(cursor(&bridge), printed);
 
     server.stop();
-    server = Server::serve(&socket, Room::new())
-        .expect("a coordinator")
-        .with_chat_store(&store)
-        .clone();
+    // Dropped before the next one serves: its drop takes the socket path with it.
+    drop(server);
+    let server = Server::serve(&socket, Room::new()).expect("a coordinator");
+    server.with_chat_store(&store);
     let after = RoomLink::at(server.path());
     after.ensure().expect("the seat is known again");
     // A mark written before the restart is no place for a process that names another start; the
