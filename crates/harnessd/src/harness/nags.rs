@@ -588,7 +588,14 @@ impl Harness {
         // a batch waiting to ride in, and a stale-prompt sentence the model has not heard. The
         // test is on the words after the layer has had them, so a layer that turns either line
         // into an act gets its turn.
-        if riding.is_none() && self.stale_untold().is_none() && check_names_no_act(&text) {
+        // The take answers an empty batch rather than none, and held room notes open no turn.
+        let nothing_rides = riding
+            .as_ref()
+            .is_none_or(|now| now.is_empty() || now.notes_only());
+        if nothing_rides && self.stale_untold().is_none() && check_names_no_act(&text) {
+            if let (Some(now), Some(d)) = (riding, self.deliveries()) {
+                d.keep_held(now);
+            }
             self.nag_for_the_record = true;
             self.meter_nag_quiet();
             self.hub.warn(

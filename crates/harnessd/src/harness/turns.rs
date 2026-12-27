@@ -992,6 +992,23 @@ impl Harness {
                 }
             }
         }
+        // The rows whose condition just became met. The line carries the row and its fate, since
+        // neither half alone is one the model can act on. Asked before the parts below, because
+        // held notes ride only a turn something else opens.
+        let due = self.due_todo_rows();
+        let fired: Vec<String> = due.iter().map(|(_, handle, _)| handle.clone()).collect();
+        let due_said = if due.is_empty() {
+            None
+        } else {
+            let rows = due.iter().map(|(text, _, _)| text.clone()).collect();
+            self.say(&Facts::Todo { rows }, &due_notice(&due))
+        };
+        // A room line nothing rang for is a note: it rides a turn and never opens one. A take that is
+        // notes and nothing else is not said, and goes back to the pen unacked below.
+        let notes_only = kept > 0 || door.as_ref().is_some_and(|now| now.notes_only());
+        if notes_only && queue_n == 0 && firing_row.is_none() && due_said.is_none() {
+            parts.clear();
+        }
         // Said per source, through the same hook, so a layer may reword and may not delete: the
         // model is owed both facts.
         for part in &parts {
@@ -1008,24 +1025,8 @@ impl Harness {
             };
             notices.extend(self.say_all(&facts, vec![text]));
         }
-        // And the rows whose condition just became met: a firing is the same kind of fact as a job
-        // ending, and the line carries both halves, because an intent with no fate is a sentence the
-        // model cannot act on and a fate with no intent is a settlement it already has.
         let result_n = notices.len() - queue_n;
-        let due = self.due_todo_rows();
-        let fired: Vec<String> = due.iter().map(|(_, handle, _)| handle.clone()).collect();
-        if !due.is_empty() {
-            // the head said "{n} row you attached a condition to is due" for any n.
-            let due_line = due_notice(&due);
-            let rows = due.iter().map(|(text, _, _)| text.clone()).collect();
-            notices.extend(self.say(&Facts::Todo { rows }, &due_line));
-        }
-        // A room line nothing rang for is a note: it rides a turn and never opens one. A wake whose
-        // whole take is notes has nothing actionable - it is the empty wake, and the notes go back to
-        // the pen unacked until a turn opens for a reason of its own. MEASURED 2026-12-25: on a
-        // 425k session every held line was said by the next bell, five seconds later, as a turn that
-        // answered "Nothing pending."; the room rings a bell every few seconds on a busy box.
-        let notes_only = kept > 0 || door.as_ref().is_some_and(|now| now.notes_only());
+        notices.extend(due_said);
         let causes = [
             queue_n,
             monitor_n,
