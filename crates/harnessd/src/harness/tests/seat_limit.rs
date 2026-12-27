@@ -470,13 +470,13 @@ fn a_stop_ends_the_wait_for_a_seat_at_once() {
 }
 
 /// A person at a terminal on this session: what makes its next request claim `interactive`.
-fn a_person_attaches(h: &Harness) -> letibot_sessionlog::hub::Attached {
-    h.hub.attach(
+fn a_person_attaches(hub: &Hub) {
+    hub.attach(
         "tui",
         "seat-limit-tui",
         letibot_sessionlog::protocol::Caps::default(),
         0,
-    )
+    );
 }
 
 /// The cap is for batch rounds: with a person attached the round goes straight in, and nothing
@@ -484,7 +484,7 @@ fn a_person_attaches(h: &Harness) -> letibot_sessionlog::hub::Attached {
 #[test]
 fn an_interactive_round_does_not_wait_for_a_seat() {
     let (mut h, _bx, answer) = on_a_door_that_filled("seat-interactive");
-    let _head = a_person_attaches(&h);
+    a_person_attaches(&h.hub);
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_secs(4));
         answer.lock().unwrap().body = slot_list(3, 0);
@@ -503,17 +503,11 @@ fn an_interactive_round_does_not_wait_for_a_seat() {
 fn a_person_attaching_ends_the_wait_for_a_seat() {
     let (mut h, _bx, answer) = on_a_door_that_filled("seat-attach");
     let hub = h.hub.clone();
-    let _attaching = std::thread::spawn(move || {
+    std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(500));
-        let head = hub.attach(
-            "tui",
-            "seat-limit-tui",
-            letibot_sessionlog::protocol::Caps::default(),
-            0,
-        );
+        a_person_attaches(&hub);
         std::thread::sleep(std::time::Duration::from_secs(20));
         answer.lock().unwrap().body = slot_list(3, 0);
-        drop(head);
     });
     let at = std::time::Instant::now();
     assert_eq!(
@@ -533,8 +527,237 @@ fn a_person_attaching_ends_the_wait_for_a_seat() {
 fn an_interactive_session_moves_onto_a_full_door() {
     let (url, _) = slots_server(200, &slot_list(3, 3));
     let (mut h, _bx) = opened_on("seat-interactive-move", &doors(&url, 3));
-    let _head = a_person_attaches(&h);
+    a_person_attaches(&h.hub);
     h.set_provider(Some(on("capped")))
         .expect("the cap is not an interactive session's");
     assert!(h.model_name().starts_with("capped"));
+}
+
+/// The instant the limit scenarios start at, on a clock the test moves.
+const T0: u64 = 1_794_000_000_000;
+
+/// The reset the limited door names, past any `wait_if_within` below.
+const RESET_SECS: u64 = 5 * 3_600;
+
+/// A model server that takes rounds: its seats, and how many rounds it was sent.
+struct ModelServer {
+    url: String,
+    busy: Arc<Mutex<u64>>,
+    rounds: Arc<Mutex<usize>>,
+}
+
+impl ModelServer {
+    /// `limited` answers every round with a usage limit; otherwise each round gets one answer.
+    /// `GET /metrics` says `busy` requests are working.
+    fn start(limited: bool, busy: u64) -> ModelServer {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!(
+            "http://{}/v1/chat/completions",
+            listener.local_addr().unwrap()
+        );
+        let busy = Arc::new(Mutex::new(busy));
+        let rounds = Arc::new(Mutex::new(0));
+        let (working, taken) = (busy.clone(), rounds.clone());
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let Ok(mut conn) = conn else { continue };
+                let mut reader = BufReader::new(conn.try_clone().unwrap());
+                let mut first = String::new();
+                let mut length = 0usize;
+                let _ = reader.read_line(&mut first);
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+                        break;
+                    }
+                    if let Some((name, value)) = line.split_once(':')
+                        && name.eq_ignore_ascii_case("content-length")
+                    {
+                        length = value.trim().parse().unwrap_or(0);
+                    }
+                }
+                let mut body = vec![0; length];
+                let _ = std::io::Read::read_exact(&mut reader, &mut body);
+                let answer = if first.starts_with("GET /metrics ") {
+                    let body = gauges(*working.lock().unwrap(), 0);
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                } else if !first.starts_with("POST ") {
+                    "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_string()
+                } else {
+                    *taken.lock().unwrap() += 1;
+                    if limited {
+                        let body = r#"{"error":{"message":"Usage limit reached"}}"#;
+                        format!(
+                            "HTTP/1.1 429 Too Many Requests\r\nRetry-After: {RESET_SECS}\r\n\
+                             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                    } else {
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+                         Connection: close\r\n\r\n\
+                         data: {\"choices\":[{\"delta\":{\"content\":\"SEATED\"}}]}\n\n\
+                         data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n\
+                         data: {\"choices\":[],\"usage\":{\"prompt_tokens\":50,\"completion_tokens\":4}}\n\n\
+                         data: [DONE]\n\n"
+                            .to_string()
+                    }
+                };
+                let _ = conn.write_all(answer.as_bytes());
+                let _ = conn.flush();
+            }
+        });
+        ModelServer { url, busy, rounds }
+    }
+
+    fn rounds(&self) -> usize {
+        *self.rounds.lock().unwrap()
+    }
+
+    /// Say `busy` requests are working, and wait out the reading this process still holds.
+    fn now_busy(&self, busy: u64) {
+        *self.busy.lock().unwrap() = busy;
+        std::thread::sleep(std::time::Duration::from_millis(2200));
+    }
+}
+
+/// A batch session on a limited door whose `[fallback]` names `first` and then `second`, one seat
+/// each.
+struct Limited {
+    h: Harness,
+    _bx: OwnBox,
+    clock: Arc<std::sync::atomic::AtomicU64>,
+    limited: ModelServer,
+    first: ModelServer,
+    second: ModelServer,
+}
+
+impl Limited {
+    /// One turn on an agent's line: nobody is waiting, so its rounds claim `batch`.
+    fn say(&mut self, text: &str) -> Result<Reply, HarnessError> {
+        self.h
+            .submit_spoken(letibot_tools::authorise::Speaker::Agent, text)
+    }
+}
+
+fn on_a_limited_door(tag: &str, first_busy: u64, second_busy: u64) -> Limited {
+    let limited = ModelServer::start(true, 0);
+    let first = ModelServer::start(false, first_busy);
+    let second = ModelServer::start(false, second_busy);
+    let door = |name: &str, at: &ModelServer, more: &str| {
+        format!(
+            "[provider.{name}]\nprotocol = \"chat-completions\"\nurl = \"{}\"\nkey = \"k\"\n\
+             model = \"m-{name}\"\nwindow = 131072\n{more}\n",
+            at.url
+        )
+    };
+    let table = [
+        door("plain", &limited, ""),
+        door("first", &first, "max_concurrent = 1\n"),
+        door("second", &second, "max_concurrent = 1\n"),
+    ]
+    .concat();
+    let (mut h, bx) = opened_on(tag, &table);
+    let (clock, handle) = crate::config::LimitClock::fixed(T0);
+    h.cfg.limit_clock = clock;
+    h.cfg.on_limit = crate::leticode_config::OnLimit::Switch;
+    h.cfg.wait_if_within = std::time::Duration::ZERO;
+    h.cfg.fallback = vec!["first/m-first".into(), "second/m-second".into()];
+    h.cfg.fallback_for = Default::default();
+    h.cfg.http_retries = 0;
+    h.cfg.endpoint_waits = Vec::new();
+    h.cfg.limit_probe = Vec::new();
+    Limited {
+        h,
+        _bx: bx,
+        clock: handle,
+        limited,
+        first,
+        second,
+    }
+}
+
+/// The idle pass both serving threads make.
+fn idle_pass(h: &mut Harness) -> usize {
+    h.resume_due_limits_with(|h, notice| Some(h.resume_after_limit(notice)))
+}
+
+/// The first fallback is full and the second is not: the round that met the limit is answered on
+/// the second, in the same turn.
+#[test]
+fn a_limit_walks_past_a_full_fallback_to_the_next_name() {
+    let mut l = on_a_limited_door("limit-walk", 1, 0);
+    let out = l.say("say hello").expect("the second fallback took it");
+    assert!(out.text.contains("SEATED"), "{}", out.text);
+    assert_eq!(l.h.model_name(), "second/m-second");
+    assert_eq!((l.first.rounds(), l.second.rounds()), (0, 1));
+}
+
+/// Every fallback is full: the session parks saying which seats it waits for, and an idle pass
+/// moves it to the first that frees and takes the turn up there, long before the reset.
+#[test]
+fn a_limit_with_every_fallback_full_queues_for_the_first_seat_that_frees() {
+    let mut l = on_a_limited_door("limit-queue", 1, 1);
+    let said_so = l
+        .say("say hello")
+        .expect_err("nothing can take this turn yet")
+        .to_string();
+    assert!(
+        said_so.starts_with("paused until ")
+            && said_so.contains("a seat frees on")
+            && said_so.contains("first/m-first")
+            && said_so.contains("second/m-second"),
+        "the park says what it waits for: {said_so}"
+    );
+    let reset = l.h.limit_park().expect("parked").reset_ms;
+
+    l.clock.store(T0 + 60_000, Ordering::SeqCst);
+    assert!(l.h.limit_due(), "the seats are asked before the reset");
+    assert_eq!(idle_pass(&mut l.h), 0, "no seat, no turn");
+    assert!(l.h.limit_park().is_some());
+    assert!(
+        !l.h.limit_due(),
+        "the next ask is a beat away, or the idle loop spins"
+    );
+    assert_eq!(l.limited.rounds(), 1, "the limited door is not asked again");
+
+    l.second.now_busy(0);
+    l.clock.store(T0 + 120_000, Ordering::SeqCst);
+    assert_eq!(idle_pass(&mut l.h), 1, "the freed seat took the turn");
+    assert_eq!(l.h.model_name(), "second/m-second");
+    assert!(l.h.limit_park().is_none());
+    assert_eq!((l.first.rounds(), l.second.rounds()), (0, 1));
+    assert_eq!(l.limited.rounds(), 1);
+    assert_eq!(
+        l.h.limit_return_at(),
+        Some(reset),
+        "the way back is owed at the reset"
+    );
+    let moved = said(&l.h, "model_fallback");
+    assert!(
+        moved.len() == 1 && moved[0].contains("second/m-second"),
+        "the move is said once: {moved:?}"
+    );
+    let switched = l.h.hub.retained().iter().any(|e| {
+        matches!(&e.event,
+            letibot_sessionlog::event::SessionEvent::ProviderTrouble { switched_to: Some(to), .. }
+                if to == "second/m-second")
+    });
+    assert!(switched, "a watcher told `limited` is told `switched` too");
+}
+
+/// A line that reaches the parked session once a seat is free moves it before the turn, rather
+/// than waiting for the reset behind a door that is known to refuse.
+#[test]
+fn a_parked_session_moves_to_a_freed_seat_before_its_next_turn() {
+    let mut l = on_a_limited_door("limit-next-turn", 1, 1);
+    l.say("say hello").expect_err("parked");
+    l.first.now_busy(0);
+    let out = l.say("the check is green").expect("the seat is free");
+    assert!(out.text.contains("SEATED"), "{}", out.text);
+    assert_eq!(l.h.model_name(), "first/m-first");
+    assert_eq!(l.limited.rounds(), 1);
 }
