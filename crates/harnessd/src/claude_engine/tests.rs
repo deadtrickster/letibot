@@ -371,6 +371,7 @@ fn the_handshake_is_the_first_line_a_process_reads() {
     let launch = Launch {
         claude_id: "00000000-0000-0000-0000-000000000001".into(),
         resume: false,
+        transcript: None,
         mode: "default".into(),
         model: None,
         deny: Vec::new(),
@@ -378,6 +379,7 @@ fn the_handshake_is_the_first_line_a_process_reads() {
         rm_guard: None,
         session: "s-handshake".into(),
         room_name: None,
+        home: None,
     };
     let ring: Ring = Arc::new(|| {});
     let say: Say = Arc::new(|_| {});
@@ -434,6 +436,7 @@ fn a_session_id_maps_to_one_stable_claude_id() {
     let launch = Launch {
         claude_id: a.clone(),
         resume: false,
+        transcript: None,
         mode: "auto".into(),
         model: Some("opus".into()),
         deny: DENY.iter().map(|s| s.to_string()).collect(),
@@ -441,6 +444,7 @@ fn a_session_id_maps_to_one_stable_claude_id() {
         rm_guard: Some("/bin/harnessd --claude-rm-guard".into()),
         session: "s-1796771920593962810".into(),
         room_name: None,
+        home: None,
     };
     let argv = launch.args();
     let pair = |k: &str, v: &str| argv.windows(2).any(|w| w[0] == k && w[1] == v);
@@ -894,6 +898,7 @@ fn a_process_that_dies_leaves_its_last_stderr_lines_sans_any_key() {
     let launch = Launch {
         claude_id: "00000000-0000-0000-0000-000000000002".into(),
         resume: false,
+        transcript: None,
         mode: "default".into(),
         model: None,
         deny: Vec::new(),
@@ -901,6 +906,7 @@ fn a_process_that_dies_leaves_its_last_stderr_lines_sans_any_key() {
         rm_guard: None,
         session: "s-die".into(),
         room_name: None,
+        home: None,
     };
     let ring: Ring = Arc::new(|| {});
     let say: Say = Arc::new(|_| {});
@@ -979,6 +985,7 @@ fn a_process_started_with_a_billing_variable_in_its_inheritance_does_not_see_it(
     let launch = Launch {
         claude_id: "00000000-0000-0000-0000-000000000003".into(),
         resume: false,
+        transcript: None,
         mode: "default".into(),
         model: None,
         deny: Vec::new(),
@@ -986,6 +993,7 @@ fn a_process_started_with_a_billing_variable_in_its_inheritance_does_not_see_it(
         rm_guard: None,
         session: "s-billing".into(),
         room_name: None,
+        home: None,
     };
     // HOME is passed on purpose: other tests move the process's own under the env lock.
     let inherited = std::env::vars_os().chain([

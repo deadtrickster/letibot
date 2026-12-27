@@ -13,10 +13,11 @@ use crate::is_session_id;
 /// Session ids a Claude Code process holds right now on this box. Claude Code's own registry
 /// (`claude agents --json --all`) answers first; the environment scan catches a build without it:
 /// a process of this uid whose `CLAUDE_CODE_SESSION_ID` names the id and that descends from `claude`.
-pub fn sessions() -> HashSet<String> {
+/// The registry is one config directory's: `config`, or the operator's own when `None`.
+pub fn sessions(config: Option<&Path>) -> HashSet<String> {
     let proc_root = Path::new("/proc");
     let mut live = live_in(proc_root);
-    if let Some(agents) = claude_agents() {
+    if let Some(agents) = claude_agents(config) {
         live.extend(live_from_agents(&agents, |pid| {
             proc_root.join(pid.to_string()).exists()
         }));
@@ -27,9 +28,15 @@ pub fn sessions() -> HashSet<String> {
 const AGENTS_PATIENCE: Duration = Duration::from_secs(5);
 
 /// `claude agents --json --all`, or `None` when there is no `claude` here or it does not answer.
-fn claude_agents() -> Option<Value> {
+fn claude_agents(config: Option<&Path>) -> Option<Value> {
     use std::process::{Command, Stdio};
-    let mut child = Command::new("claude")
+    let mut cmd = Command::new("claude");
+    // A daemon started from inside a letibot child inherits that child's directory.
+    match config {
+        Some(dir) => cmd.env("CLAUDE_CONFIG_DIR", dir),
+        None => cmd.env_remove("CLAUDE_CONFIG_DIR"),
+    };
+    let mut child = cmd
         .args(["agents", "--json", "--all"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

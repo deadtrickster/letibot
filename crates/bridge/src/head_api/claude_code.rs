@@ -460,7 +460,7 @@ fn events_route(stream: &mut TcpStream, path: &Path, id: &str, path_and_query: &
 
 /// Session ids a Claude Code process holds right now on this box (`letibot_claude::live`).
 pub fn live_sessions() -> HashSet<String> {
-    letibot_claude::live::sessions()
+    letibot_claude::live::sessions(None)
 }
 
 /// Token shapes replaced in what is served: display only, the transcript is never written.

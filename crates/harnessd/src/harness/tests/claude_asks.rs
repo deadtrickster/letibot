@@ -313,3 +313,54 @@ fn a_retry_that_waits_out_a_limit_is_said_live_with_its_reset() {
         warned[0]
     );
 }
+
+/// A child runs in letibot's config directory on letibot's projection: the operator's settings are
+/// no source of it, the login is named where it is, the project's instructions are handed over, and
+/// the transcript it leaves is found by its id at the next start.
+#[test]
+fn a_child_runs_in_letibots_config_directory_and_resumes_from_it() {
+    let (own, bin, cfg) = a_seat("home");
+    std::fs::write(
+        own.workspace().join("AGENTS.md"),
+        "PROJECT-RULE: be brief\n",
+    )
+    .expect("the project's instructions");
+    let home = own.workspace().join("data/letibot/claude-home");
+    let files = home.join("letibot").join(&cfg.session_id);
+
+    let (mut h, _hub) = open(&cfg);
+    turn(&mut h, "FAKE-TRANSCRIPT");
+    let env = std::fs::read_to_string(bin.join("env")).expect("the fake logs what it saw");
+    for want in [
+        format!("CLAUDE_CONFIG_DIR={}\n", home.display()),
+        format!(
+            "CLAUDE_SECURESTORAGE_CONFIG_DIR={}\n",
+            own.workspace().join("home/.claude").display()
+        ),
+    ] {
+        assert!(env.contains(&want), "no `{want}` in {env}");
+    }
+    let argv = std::fs::read_to_string(bin.join("argv")).expect("claude ran");
+    for want in [
+        "--setting-sources user".to_string(),
+        "--strict-mcp-config".to_string(),
+        format!("--mcp-config {}", files.join("mcp.json").display()),
+    ] {
+        assert!(argv.contains(&want), "no `{want}` in {argv}");
+    }
+    let told = std::fs::read_to_string(files.join("instructions.md")).expect("the instructions");
+    assert!(told.contains("PROJECT-RULE: be brief"), "{told}");
+    drop(h);
+    crate::harness::claude_turn::release(&cfg.session_id);
+    assert!(!files.exists(), "the session's files go with its process");
+
+    let (mut h, _hub) = open(&cfg);
+    turn(&mut h, "still there?");
+    let argv = std::fs::read_to_string(bin.join("argv")).expect("claude ran");
+    let id = crate::claude_engine::claude_id(&cfg.session_id);
+    let last = argv.lines().last().expect("a second start");
+    assert!(last.contains(&format!("--resume {id} ")), "{argv}");
+    drop(h);
+    crate::harness::claude_turn::release(&cfg.session_id);
+    drop(own);
+}

@@ -8,6 +8,8 @@
 //! card builders turn a `can_use_tool` ask into this session's own card and an answer back. The
 //! wire shapes are proved against the real CLI by `fixtures/can-use-tool.jsonl`, a recording.
 
+pub mod home;
+
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
@@ -1056,6 +1058,9 @@ pub fn claude_id(session_id: &str) -> String {
 pub struct Launch {
     pub claude_id: String,
     pub resume: bool,
+    /// The transcript to resume by path: one Claude Code wrote outside letibot's [`home::Home`],
+    /// which its id does not find from there. It stays the file the conversation goes on in.
+    pub transcript: Option<std::path::PathBuf>,
     pub mode: String,
     pub model: Option<String>,
     pub deny: Vec<String>,
@@ -1069,6 +1074,9 @@ pub struct Launch {
     pub session: String,
     /// The label that seat is drawn by (`$LETIBOT_ROOM_NAME`), when the operator named one.
     pub room_name: Option<String>,
+    /// The config directory the process runs in and its files there; `None` is a test's process,
+    /// which inherits.
+    pub home: Option<home::Projected>,
 }
 
 /// The variable that tells the bridge inside `claude -p` which letibot session's seat it speaks as.
@@ -1100,7 +1108,13 @@ impl Launch {
             }
             .to_string(),
         );
-        a.push(self.claude_id.clone());
+        a.push(match &self.transcript {
+            Some(path) if self.resume => path.display().to_string(),
+            _ => self.claude_id.clone(),
+        });
+        if let Some(home) = &self.home {
+            a.extend(home.args());
+        }
         if let Some(m) = &self.model {
             a.push("--model".into());
             a.push(m.clone());
@@ -1221,11 +1235,29 @@ pub fn rm_guard_main() -> i32 {
     }
 }
 
-/// Whether Claude Code already holds a transcript under this id on this box.
-pub fn has_transcript(claude_id: &str) -> bool {
+/// Where Claude Code already holds a transcript under an id on this box.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Transcript {
+    /// In letibot's own [`home::Home`]: a child finds it by its id.
+    Ours,
+    /// In the operator's Claude Code: a terminal session handed over, or one from before
+    /// letibot's children had a directory of their own.
+    Operators(std::path::PathBuf),
+}
+
+/// The transcript Claude Code holds under this id, letibot's own first.
+pub fn transcript(claude_id: &str) -> Option<Transcript> {
+    let locate = |dir: std::path::PathBuf| {
+        letibot_claude::Source::open(&dir)
+            .and_then(|s| s.locate(claude_id))
+            .ok()
+    };
+    if home::Home::of_this_box().is_some_and(|h| locate(h.projects()).is_some()) {
+        return Some(Transcript::Ours);
+    }
     letibot_claude::default_projects_dir()
-        .and_then(|d| letibot_claude::Source::open(&d).ok())
-        .is_some_and(|s| s.locate(claude_id).is_ok())
+        .and_then(locate)
+        .map(Transcript::Operators)
 }
 
 /// How long a quiet process with nothing running is kept, and how long one with background work
@@ -1373,6 +1405,7 @@ pub struct Proc {
     /// The last lines its stderr carried.
     stderr: Arc<StderrTail>,
     asks: u64,
+    home: Option<home::Projected>,
 }
 
 impl Proc {
@@ -1407,6 +1440,9 @@ impl Proc {
             .env_remove("LETIBOT_ROOM_NAME");
         if let Some(name) = &launch.room_name {
             cmd.env("LETIBOT_ROOM_NAME", name);
+        }
+        if let Some(home) = &launch.home {
+            cmd.envs(home.env());
         }
         let mut child = cmd
             .current_dir(cwd)
@@ -1529,6 +1565,7 @@ impl Proc {
             mode: launch.mode.clone(),
             stderr,
             asks: 0,
+            home: launch.home.clone(),
         };
         // The SDK's handshake, first on stdin. Not waited for: the CLI answers it on its own
         // clock, and a process that cannot take it says so at the next write.
@@ -1657,6 +1694,9 @@ impl Drop for Proc {
         let mut c = self.child.lock().unwrap_or_else(|e| e.into_inner());
         let _ = c.kill();
         let _ = c.wait();
+        if let Some(home) = &self.home {
+            home.clear();
+        }
     }
 }
 

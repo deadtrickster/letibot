@@ -189,9 +189,19 @@ fn gather_parts(
     global: &Path,
     box_dirs: &leticode_config::BoxDirs,
 ) -> Gathered {
+    let mut notes = md_in(reader, global);
+    if let Some(dir) = &reader.notes {
+        notes.extend(md_in(reader, dir));
+    }
+    Gathered {
+        instructions: gather_instructions(reader, box_dirs),
+        notes,
+    }
+}
+
+fn gather_instructions(reader: &Reader<'_>, box_dirs: &leticode_config::BoxDirs) -> Vec<FileText> {
     let workspace = reader.root();
     let mut instructions = Vec::new();
-    let mut notes = Vec::new();
     if let Some((agents, text)) = ["AGENTS.md", "agents.md", "Agents.md"]
         .iter()
         .map(|name| workspace.join(name))
@@ -209,14 +219,20 @@ fn gather_parts(
             instructions.push((path, text));
         }
     }
-    notes.extend(md_in(reader, global));
-    if let Some(dir) = &reader.notes {
-        notes.extend(md_in(reader, dir));
-    }
-    Gathered {
-        instructions,
-        notes,
-    }
+    instructions
+}
+
+/// The instruction files alone, each whole under its path, for an engine that keeps its own
+/// notes and skills. `None` when there are none.
+pub fn instructions_whole(
+    reader: &Reader<'_>,
+    box_dirs: &leticode_config::BoxDirs,
+) -> Option<String> {
+    let whole: Vec<String> = gather_instructions(reader, box_dirs)
+        .iter()
+        .map(|(path, text)| whole_entry(path, text))
+        .collect();
+    (!whole.is_empty()).then(|| whole.join("\n\n"))
 }
 
 /// The prompt's standing material split by stability. `shared` is the instruction files and the

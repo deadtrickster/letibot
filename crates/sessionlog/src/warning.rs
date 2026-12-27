@@ -434,6 +434,8 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // prompt resumes a process the reaper closed.
     ("claude_limit", Class::Routine, Action::Nothing),
     ("claude_reaped", Class::Routine, Action::Nothing),
+    // A request Claude Code sends again by itself: the wait is the handling.
+    ("claude_retry", Class::Routine, Action::Nothing),
     ("provider_timeout", Class::Routine, Action::Nothing),
     ("provider_stall", Class::Routine, Action::Nothing),
     // The ladder is out and the session moved to the first name in `[fallback]` that answers: a
@@ -1153,6 +1155,23 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // Claude Code's own subagent file.
     ("claude_child_unstored", Class::Failure, Action::Developer),
     ("prefix_divergence", Class::Failure, Action::Developer),
+    // The process died under its turn, with its last stderr lines in the sentence.
+    (
+        "claude_exit",
+        Class::Failure,
+        Action::Do("prompt again: the next turn starts it anew"),
+    ),
+    (
+        "claude_login",
+        Class::Failure,
+        Action::Do("run `claude auth login` in a terminal"),
+    ),
+    // A configured MCP server Claude Code has no way to be given as configured.
+    (
+        "claude_mcp_left_out",
+        Class::Failure,
+        Action::Do("change its `[mcp]` table, or use another model"),
+    ),
     // The room would not give a Claude-engine seat its Claude Code name: a dm by that name misses
     // it until the bridge inside `claude -p` connects, and a dm by the session id still lands.
     (
@@ -1657,6 +1676,8 @@ pub const STATUS: &[&str] = &[
     // A self-hosted door the turn is waiting for, and the lift when it answers again.
     "self_door_waiting",
     "self_door_back",
+    // Claude Code waiting to send a refused request again.
+    "claude_retry",
     // A provider that had a trouble notice standing answered again: the notice comes down.
     "provider_answered",
     // The session's own switches, and the wall it is standing at.
@@ -2337,15 +2358,15 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_152_routine_18_refused_and_142_failures() {
+    fn the_table_is_153_routine_18_refused_and_145_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 312, "the table's size");
-        // 152: housekeeping, a command's own answer, and a hiccup already being handled.
-        assert_eq!(count(Class::Routine), 152, "the limits are routine");
+        assert_eq!(TABLE.len(), 316, "the table's size");
+        // 153: housekeeping, a command's own answer, and a hiccup already being handled.
+        assert_eq!(count(Class::Routine), 153, "the limits are routine");
         assert_eq!(count(Class::Refused), 18, "the eighteen in READER_INPUT");
-        // 142, and 152 + 18 + 142 is the 312 above: every row sits in exactly one register.
-        assert_eq!(count(Class::Failure), 142);
+        // 145, and 153 + 18 + 145 is the 316 above: every row sits in exactly one register.
+        assert_eq!(count(Class::Failure), 145);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);
         assert_eq!(class("memory_high"), Class::Failure);

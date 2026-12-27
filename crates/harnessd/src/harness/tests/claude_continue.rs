@@ -112,10 +112,12 @@ fn continuing_a_claude_code_conversation_resumes_it_on_the_claude_engine_and_reo
     assert_eq!(h.config().claude.session.as_deref(), Some(ID));
     turn(&mut h, "carry on from the mac");
     let argv = std::fs::read_to_string(bin.join("argv")).expect("claude ran");
-    assert!(
-        argv.contains(&format!("--resume {ID}")),
-        "the same id: {argv}"
+    // The operator's own transcript is resumed by its path: its id is not in letibot's directory.
+    let by_path = format!(
+        "--resume {}",
+        projects.join(format!("-mac-build/{ID}.jsonl")).display()
     );
+    assert!(argv.contains(&by_path), "the same conversation: {argv}");
     let stdin = std::fs::read_to_string(bin.join("stdin")).expect("claude was told");
     assert!(
         !stdin.contains("MAC-HISTORY-QUESTION"),
@@ -139,9 +141,7 @@ fn continuing_a_claude_code_conversation_resumes_it_on_the_claude_engine_and_reo
     turn(&mut h, "still there?");
     let argv = std::fs::read_to_string(bin.join("argv")).expect("claude ran");
     assert_eq!(
-        argv.lines()
-            .filter(|l| l.contains(&format!("--resume {ID}")))
-            .count(),
+        argv.lines().filter(|l| l.contains(&by_path)).count(),
         2,
         "{argv}"
     );
