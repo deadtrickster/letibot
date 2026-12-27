@@ -477,6 +477,13 @@ fn hold_plain(span: std::time::Duration) -> std::path::PathBuf {
     root
 }
 
+/// Return once `rounds` wait on `plain`: a release that lands before the round queues tests nothing.
+fn once_queued(root: &std::path::Path, rounds: usize) {
+    letibot_sessionlog::testing::wait_until("the round to queue", || {
+        letibot_provider::door_hold::waiting(root, "plain") == rounds
+    });
+}
+
 const A_MINUTE: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// A held door takes no round until the release, and the wait says who holds it and why.
@@ -487,6 +494,7 @@ fn a_round_on_a_held_door_waits_for_the_release() {
     let root = hold_plain(A_MINUTE);
     let at = std::time::Instant::now();
     let releasing = std::thread::spawn(move || {
+        once_queued(&root, 1);
         std::thread::sleep(std::time::Duration::from_millis(500));
         letibot_provider::door_hold::release(&root, "plain").expect("released");
     });
@@ -534,6 +542,7 @@ fn a_released_round_lets_the_one_queued_before_it_go_first() {
     let ahead = letibot_provider::door_hold::Place::take(&root, "plain").expect("a place");
     let at = std::time::Instant::now();
     let leaving = std::thread::spawn(move || {
+        once_queued(&root, 2);
         letibot_provider::door_hold::release(&root, "plain").expect("released");
         std::thread::sleep(std::time::Duration::from_millis(700));
         drop(ahead);
@@ -594,6 +603,7 @@ fn a_fold_waits_out_the_hold_before_a_round() {
     let root = hold_plain(A_MINUTE);
     let at = std::time::Instant::now();
     let releasing = std::thread::spawn(move || {
+        once_queued(&root, 1);
         std::thread::sleep(std::time::Duration::from_millis(500));
         letibot_provider::door_hold::release(&root, "plain").expect("released");
     });
