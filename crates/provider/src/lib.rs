@@ -10,6 +10,7 @@ pub mod cache_rules;
 pub mod catalogue;
 pub mod delta_turns;
 pub mod dialect;
+pub mod door_hold;
 pub mod doors;
 pub mod effort;
 pub mod gemini;
