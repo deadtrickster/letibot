@@ -1497,6 +1497,7 @@ mod models_tests {
 fn any_motion() -> rano::term::Options {
     rano::term::Options {
         mouse: rano::term::Mouse::Any,
+        paste_events: true,
         ..Default::default()
     }
 }
@@ -1511,6 +1512,9 @@ fn outside_the_frame(term: &Terminal, app: &mut App) {
     }
     if let Some(text) = app.take_clipboard() {
         term.copy(&text);
+    }
+    for read in app.take_clip_reads() {
+        term.read_clipboard(&read);
     }
     // The hand over what a click would act on, the default off it (OSC 22). A terminal that
     // does not speak it ignores it; the underline says the same thing everywhere.
@@ -1602,12 +1606,13 @@ pub(crate) fn cell_report(bytes: &[u8]) -> Option<(u32, u32)> {
     Some((w, h))
 }
 
-/// The tmux command that lets this head's own pane pass pictures while its window is hidden.
+/// The tmux command that lets this head's own pane pass pictures while its window is hidden, and
+/// take the paste mode back from a terminal that has just been switched to another window.
 /// `allow-passthrough on` drops a DCS from a pane no client shows, and an upload dropped there is
 /// never sent again: its card and viewer stay empty. `all` is set on this pane only.
-fn pane_passthrough_args(proto: rano::term::Proto, pane: Option<&str>) -> Option<Vec<String>> {
+fn pane_passthrough_args(f: rano::term::Features, pane: Option<&str>) -> Option<Vec<String>> {
     let pane = pane.filter(|p| !p.is_empty())?;
-    (proto == rano::term::Proto::KittyPassthrough).then(|| {
+    (f.proto == rano::term::Proto::KittyPassthrough || (f.tmux && f.paste)).then(|| {
         ["set-option", "-p", "-t", pane, "allow-passthrough", "all"]
             .map(String::from)
             .to_vec()
@@ -1650,7 +1655,7 @@ impl Drop for FocusReporting {
 /// upload. A tmux that does not answer leaves the pane as it was.
 fn set_features(app: &mut App, f: rano::term::Features) {
     let pane = std::env::var("TMUX_PANE").ok();
-    if let Some(args) = pane_passthrough_args(f.proto, pane.as_deref()) {
+    if let Some(args) = pane_passthrough_args(f, pane.as_deref()) {
         let child = std::process::Command::new("tmux")
             .args(&args)
             .stdin(std::process::Stdio::null())
@@ -1756,6 +1761,7 @@ fn read_routed(term: &Terminal, app: &mut App) -> (Vec<crate::app::Key>, Vec<u8>
     // Bytes rano read are not a `!term` pane's: `ctrl-\` is rano's replace, and a byte the editor consumed must not
     // reach the pane's way-out scan as though the terminal had sent it at a pane.
     let raw = if rano_took { Vec::new() } else { raw };
+    let raw = app.pane_bytes(raw);
     // rano's work between events, before the frame - rano's rule for a host.
     app.editor_tick(Instant::now());
     (keys, raw)
@@ -1857,7 +1863,28 @@ mod flag_tests {
 #[cfg(test)]
 mod passthrough_tests {
     use super::*;
-    use rano::term::Proto;
+    use rano::term::{Features, Proto};
+
+    fn with(proto: Proto) -> Features {
+        Features {
+            proto,
+            ..Features::default()
+        }
+    }
+
+    /// The paste mode is the whole terminal's: taken back only once tmux has hidden the pane, so a
+    /// pane that may not write while hidden would leave it on for every other window.
+    #[test]
+    fn behind_tmux_a_head_that_uses_paste_events_may_write_while_hidden() {
+        let f = Features {
+            tmux: true,
+            paste: true,
+            ..Features::default()
+        };
+        assert!(pane_passthrough_args(f, Some("%3")).is_some());
+        let direct = Features { tmux: false, ..f };
+        assert_eq!(pane_passthrough_args(direct, Some("%3")), None);
+    }
 
     /// tmux's `allow-passthrough on` forwards only from a pane in the window a client shows, so
     /// an upload made while the head's window is in the background never reaches the terminal and
@@ -1865,7 +1892,7 @@ mod passthrough_tests {
     #[test]
     fn behind_tmux_the_head_lets_its_own_pane_pass_pictures_while_hidden() {
         assert_eq!(
-            pane_passthrough_args(Proto::KittyPassthrough, Some("%3")),
+            pane_passthrough_args(with(Proto::KittyPassthrough), Some("%3")),
             Some(vec![
                 "set-option".to_string(),
                 "-p".into(),
@@ -1876,11 +1903,18 @@ mod passthrough_tests {
             ])
         );
         for proto in [Proto::None, Proto::Kitty, Proto::Iterm] {
-            assert_eq!(pane_passthrough_args(proto, Some("%3")), None, "{proto:?}");
+            assert_eq!(
+                pane_passthrough_args(with(proto), Some("%3")),
+                None,
+                "{proto:?}"
+            );
         }
-        assert_eq!(pane_passthrough_args(Proto::KittyPassthrough, None), None);
         assert_eq!(
-            pane_passthrough_args(Proto::KittyPassthrough, Some("")),
+            pane_passthrough_args(with(Proto::KittyPassthrough), None),
+            None
+        );
+        assert_eq!(
+            pane_passthrough_args(with(Proto::KittyPassthrough), Some("")),
             None
         );
     }

@@ -420,6 +420,8 @@ pub struct App {
         std::sync::mpsc::Receiver<crate::app::attachments::Answer>,
         crate::app::attachments::Ask,
     )>,
+    /// The terminal's own clipboard, where the terminal hands it over (`app::paste_events`).
+    pub(crate) paste_events: paste_events::PasteEvents,
     /// How many pictures this head has taken from the clipboard, so two pastes in one session get
     /// two files rather than one overwritten.
     pub(crate) pasted_images: u64,
@@ -1778,6 +1780,7 @@ impl App {
             attachments_dir: None,
             clipboard: crate::app::attachments::default_clipboard(),
             clipboard_job: None,
+            paste_events: paste_events::PasteEvents::default(),
             pasted_images: 0,
             bound_prompts: std::collections::HashMap::new(),
             fork_pending: Vec::new(),
@@ -2377,6 +2380,7 @@ pub(crate) mod mermaid;
 pub(crate) mod model_card;
 mod notes;
 mod panes;
+mod paste_events;
 pub(crate) mod pdf;
 mod pick;
 mod pictures;

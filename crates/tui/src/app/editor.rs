@@ -755,6 +755,7 @@ impl App {
     /// head's keys, in order, plus whether rano took anything - a read rano consumed is not one whose
     /// bytes a `!term` pane may scan for its way out. With a `!term` pane drawn nothing is routed.
     pub fn route(&mut self, events: Vec<Event>) -> (Vec<Key>, bool) {
+        let events = self.follow_paste_events(events, Instant::now());
         let mut keys = Vec::new();
         let mut took = false;
         for e in events {

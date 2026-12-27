@@ -79,7 +79,7 @@ impl Read {
     }
 
     /// The one sentence for a press that found this instead of a picture.
-    fn said(&self) -> Option<String> {
+    pub(crate) fn said(&self) -> Option<String> {
         Some(match self {
             Read::Png(_) => return None,
             Read::Text => "the clipboard holds text, not a picture — nothing was pasted".to_string(),
@@ -637,7 +637,11 @@ pub(crate) fn save_clipboard_image_under(
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
-    let path = dir.join(format!("{safe}-{n}.png"));
+    let ext = match letibot_transcript::media::sniff_mime("", png) {
+        Some("image/jpeg") => "jpg",
+        _ => "png",
+    };
+    let path = dir.join(format!("{safe}-{n}.{ext}"));
     std::fs::write(&path, png).map_err(|e| {
         format!(
             "the picture could not be written to {}: {e}",
@@ -873,36 +877,49 @@ impl crate::app::App {
     /// What one read came to: the chip, the reader's refusal, or - once - what the clipboard held.
     fn clipboard_answered(&mut self, answer: Answer, ask: Ask) {
         match answer {
-            Answer::Picture(png) => self.attach_png(&png),
-            Answer::Refused(why) => self.say(&why),
+            Answer::Picture(png) => self.attach_picture(&png, "image/png"),
+            Answer::Refused(why) => self.say(&format!("{why}{}", self.tmux_hint())),
             // The forwarded key keeps quiet about text: the terminal's own paste answers there.
             Answer::Nothing(Read::Text) if ask == Ask::Key => {}
             Answer::Nothing(found) => {
                 if let Some(said) = found.said() {
-                    self.say(&said);
+                    self.say(&format!("{said}{}", self.tmux_hint()));
                 }
             }
         }
     }
 
+    /// What to change when only tmux keeps this head from the clipboard of the machine the person
+    /// is at: the read above was of this box's.
+    fn tmux_hint(&self) -> &'static str {
+        if self.features.tmux_focus_off {
+            ". That is this box's clipboard; to paste from your terminal's: tmux set -s focus-events on, reattach, restart this head"
+        } else {
+            ""
+        }
+    }
+
     /// The bytes the clipboard handed over, as a chip in the composer.
-    fn attach_png(&mut self, png: &[u8]) {
+    pub(crate) fn attach_picture(&mut self, bytes: &[u8], mime: &str) {
         // What the clipboard hands over has to be a picture, not a claim of one: a header with no
         // body was sent and stored once, and a provider then refused every request carrying it for
         // ever. The check is the one `read` and the daemon make, at the one moment a person can re-paste.
-        if !letibot_transcript::media::complete_image("image/png", png) {
-            self.say(
-                "the clipboard's picture is not a complete PNG — nothing was attached. Copy it \
+        if !letibot_transcript::media::complete_image(mime, bytes) {
+            let kind = if mime == "image/jpeg" { "JPEG" } else { "PNG" };
+            self.say(&format!(
+                "the clipboard's picture is not a complete {kind} — nothing was attached. Copy it \
                  again, or save it and paste the file's path instead.",
-            );
+            ));
             return;
         }
         self.pasted_images += 1;
         let n = self.pasted_images;
         let session = self.session_id.clone();
         let path = match &self.attachments_dir {
-            Some(dir) => crate::app::attachments::save_clipboard_image_under(dir, &session, n, png),
-            None => crate::app::attachments::save_clipboard_image(&session, n, png),
+            Some(dir) => {
+                crate::app::attachments::save_clipboard_image_under(dir, &session, n, bytes)
+            }
+            None => crate::app::attachments::save_clipboard_image(&session, n, bytes),
         };
         let path = match path {
             Ok(p) => p,

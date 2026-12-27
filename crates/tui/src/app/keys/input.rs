@@ -14,6 +14,8 @@ pub fn key_of(e: Event) -> Option<Key> {
         Event::FocusGained => Some(Key::FocusIn),
         Event::FocusLost => Some(Key::FocusOut),
         Event::Background { light } => Some(Key::Background { light }),
+        // The clipboard's packets are read in `App::route`, and the reports are the terminal's.
+        Event::Clipboard(_) | Event::ModeReport { .. } | Event::StatusOk => None,
     }
 }
 
