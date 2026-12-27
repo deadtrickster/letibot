@@ -270,10 +270,19 @@ each green 30 of 30 alone and in 5-15 whole-binary runs:
 
 - `mergequeue::serve::tests::a_gate_past_its_deadline_is_killed_and_timed_out_is_its_own_outcome`
   (load run once on the final tip): the target's health said `TimedOut` but no step carried the
-  `TimedOut` outcome. The test's own comment names the risk: the 10 s gate deadline also has to
-  cover the gate's setup (scratch, cgroup), and on a loaded box the deadline can pass before the
-  step's first line. Making it deterministic needs the deadline to start at the step, or a gate
-  that can be told to expire; raising the 10 s is the kind of fix this hunt was told not to make.
+  `TimedOut` outcome. **Fixed 2026-12-27 as R748.** Two clocks started before the gate's own setup
+  did - the worker's at `start_gate`, the runner's after the lock - so on a loaded box the worker
+  could fire while the runner was still making its scratch, its cgroup or its spawn, and
+  `with_deadline` named the run `timed_out` over a step that was `killed`. The steps' budget is now
+  armed when the first step's command starts (the local spawn, the host's launch) and the setup has
+  its own bound (`GATE_SETUP_DEADLINE`, ten minutes) from when the gate's thread takes the run up,
+  after the lock; the worker measures the same two instants from the gate's watch table. A run the
+  worker ends at the setup's bound is unjudged (`Infra`), not `timed_out`. The arithmetic is proved
+  on named clocks in `mergequeue::gate::tests::the_deadline_is_armed_at_the_first_steps_command_not_when_the_control_is_made`
+  and `mergequeue::serve::tests::the_workers_clock_is_the_steps_budget_from_the_step_and_the_setups_own_before_it`;
+  `mergequeue::serve::tests::a_gate_that_never_reaches_its_first_step_is_ended_at_the_setups_bound_and_unjudged`
+  covers the setup bound, and the original test now asserts the step's own phase from the pid it
+  writes.
 
 - `mergequeue::serve::tests::a_train_whose_target_moved_lands_nothing_and_requeues_every_car`
   (load run once on the final tip, found at 06:55): the target's log ended at `work on two` where

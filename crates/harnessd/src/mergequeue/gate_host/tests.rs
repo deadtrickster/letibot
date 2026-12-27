@@ -477,12 +477,7 @@ fn an_undeclared_host_is_unjudged_with_a_sentence_that_names_the_file() {
     std::fs::create_dir_all(&wt).expect("a tree");
     let stop = std::sync::atomic::AtomicBool::new(false);
     let alive = || true;
-    let ctl = GateControl {
-        deadline: Instant::now() + Duration::from_secs(30),
-        budget: Duration::from_secs(30),
-        stop: &stop,
-        alive: &alive,
-    };
+    let ctl = GateControl::new(Duration::from_secs(30), &stop, &alive);
     let steps = vec!["echo hi".to_string(), "echo there".to_string()];
     let run = run_on_host("no-such-host-anywhere", &wt, &steps, &ctl, false);
     let GateVerdict::Infra(why) = &run.verdict else {
@@ -516,12 +511,7 @@ fn an_unset_host_runs_the_gate_here_and_a_set_one_does_not() {
     std::fs::create_dir_all(&wt).expect("a tree");
     let stop = std::sync::atomic::AtomicBool::new(false);
     let alive = || true;
-    let ctl = GateControl {
-        deadline: Instant::now() + Duration::from_secs(60),
-        budget: Duration::from_secs(60),
-        stop: &stop,
-        alive: &alive,
-    };
+    let ctl = GateControl::new(Duration::from_secs(60), &stop, &alive);
     let steps = vec!["echo here".to_string()];
     let local = run_gate(
         None,

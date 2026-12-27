@@ -232,12 +232,7 @@ impl Rig {
     fn gate_in_firecode(&self, steps: &[&str], seconds: u64) -> GateRun {
         let stop = std::sync::atomic::AtomicBool::new(false);
         let alive = || true;
-        let ctl = GateControl {
-            deadline: std::time::Instant::now() + std::time::Duration::from_secs(seconds),
-            budget: std::time::Duration::from_secs(seconds),
-            stop: &stop,
-            alive: &alive,
-        };
+        let ctl = GateControl::new(std::time::Duration::from_secs(seconds), &stop, &alive);
         let steps: Vec<String> = steps.iter().map(|s| s.to_string()).collect();
         letibot_harnessd::mergequeue::gate_host::run_on_host(
             "fake",
@@ -251,12 +246,7 @@ impl Rig {
     fn gate(&self, steps: &[&str], seconds: u64) -> GateRun {
         let stop = std::sync::atomic::AtomicBool::new(false);
         let alive = || true;
-        let ctl = GateControl {
-            deadline: std::time::Instant::now() + std::time::Duration::from_secs(seconds),
-            budget: std::time::Duration::from_secs(seconds),
-            stop: &stop,
-            alive: &alive,
-        };
+        let ctl = GateControl::new(std::time::Duration::from_secs(seconds), &stop, &alive);
         let steps: Vec<String> = steps.iter().map(|s| s.to_string()).collect();
         run_gate(Some("fake"), &self.landing(), &steps, &ctl, Ask::Uncapped)
     }

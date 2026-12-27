@@ -521,6 +521,15 @@ pub struct Files {
     pub tick: Tick,
 }
 
+/// One step the host runs: its number on the host, which step it is of how many (what the pane
+/// reads), its command, and whether it gets a cgroup of its own.
+struct StepOnHost<'a> {
+    n: usize,
+    at: (usize, usize),
+    step: &'a str,
+    own_scope: bool,
+}
+
 impl Remote {
     fn open(name: &str, worktree: &Path) -> Result<Remote, String> {
         let hosts = Hosts::load();
@@ -728,7 +737,7 @@ impl Remote {
     fn join(&self, waited: &Owner, steps: &[String], ctl: &GateControl) -> GateRun {
         let mut rng = letibot_http::retry::fresh_seed();
         while self.locked() {
-            if Instant::now() >= ctl.deadline {
+            if ctl.past() {
                 return timed_out_waiting(steps, waited, &self.name, ctl);
             }
             if ctl.stop.load(Ordering::Relaxed) {
@@ -1056,7 +1065,7 @@ impl Remote {
     /// The deadline, the daemon's stop flag and the lease, asked between the calls that arrange
     /// things - a stop must not wait out a `git fetch`.
     fn check(&self, ctl: &GateControl) -> Result<(), String> {
-        if Instant::now() >= ctl.deadline {
+        if ctl.past() {
             return Err("the gate's deadline passed before the tree was on the host".into());
         }
         if ctl.stop.load(Ordering::Relaxed) {
@@ -1114,10 +1123,16 @@ impl Remote {
             );
         }
         // The same tail as a local gate's: this box's copy of the log is what the polls append to, so a
-        // pane reads the running step of a gate on another machine here.
-        super::gate::watch_step(&self.local, step, at.0, at.1, &log);
+        // pane reads the running step of a gate on another machine here. The step is published at
+        // its launch ([`Self::run_step_into`]), when its command is the one running.
         let _running = super::gate::step_guard(&self.local);
-        let end = self.run_step_into(n, step, own_scope, &log, ctl, subject);
+        let job = StepOnHost {
+            n,
+            at,
+            step,
+            own_scope,
+        };
+        let end = self.run_step_into(job, &log, ctl, subject);
         let _ = std::fs::remove_file(&log);
         let refused = match end {
             StepEnd::Red(..) => self.refusals(n),
@@ -1145,13 +1160,17 @@ impl Remote {
 
     fn run_step_into(
         &self,
-        n: usize,
-        step: &str,
-        own_scope: bool,
+        s: StepOnHost<'_>,
         log: &Path,
         ctl: &GateControl,
         subject: &super::gate::GateSubject,
     ) -> StepEnd {
+        let StepOnHost {
+            n,
+            at,
+            step,
+            own_scope,
+        } = s;
         let files = self.files(n);
         let launcher =
             launcher_script_for(step, &self.tree, &self.target, &files, own_scope, subject);
@@ -1171,6 +1190,14 @@ impl Remote {
         ) {
             return StepEnd::Infra(why);
         }
+        // R748: the command is running on the host now, and both clocks of the run start here -
+        // the budget is armed once, at the first step's launch, and the watch records the step's
+        // start, which is the same instant the worker measures the budget from. The transfer of
+        // the tree and the launcher before this line are the setup, bounded by their own cap.
+        if at.0 == 1 {
+            ctl.arm_at_step();
+        }
+        super::gate::watch_step(&self.local, step, at.0, at.1, log);
         let mut offset: u64 = 0;
         // When this daemon last asked the repository's lease holder whether it is still one. The
         // step's own liveness is not this clock: that is the poke every tick, inside the poll.
@@ -1183,7 +1210,7 @@ impl Remote {
         // One seed for this gate's jitter: two daemons gating at once draw different waits.
         let mut rng = letibot_http::retry::fresh_seed();
         loop {
-            if Instant::now() >= ctl.deadline {
+            if ctl.past() {
                 self.kill(n);
                 return StepEnd::Deadline(said_with_misses(
                     read_excerpt(log),
@@ -1208,7 +1235,7 @@ impl Remote {
             }
             // A poll never outlives the gate: the last one before the deadline is bounded by what
             // is left of it, so the verdict arrives when the deadline says and not a bound later.
-            let within = POLL_BOUND.min(ctl.deadline.saturating_duration_since(Instant::now()));
+            let within = POLL_BOUND.min(ctl.deadline().saturating_duration_since(Instant::now()));
             last_within = within;
             let answered = match self.poll(n, offset, within) {
                 Ok(poll) => {

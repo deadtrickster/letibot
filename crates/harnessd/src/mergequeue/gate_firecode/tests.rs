@@ -1,6 +1,5 @@
 use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::AtomicBool;
-use std::time::Instant;
 
 use super::*;
 use crate::mergequeue::gate::{GateVerdict, LocalGate};
@@ -80,12 +79,7 @@ fn gate(ready: Result<PathBuf, String>) -> FirecodeGate {
 fn run(g: &FirecodeGate, wt: &Path, steps: &[&str], secs: u64) -> GateRun {
     let stop = AtomicBool::new(false);
     let alive = || true;
-    let ctl = GateControl {
-        deadline: Instant::now() + Duration::from_secs(secs),
-        budget: Duration::from_secs(secs),
-        stop: &stop,
-        alive: &alive,
-    };
+    let ctl = GateControl::new(Duration::from_secs(secs), &stop, &alive);
     let steps: Vec<String> = steps.iter().map(|s| s.to_string()).collect();
     g.run(wt, &steps, &ctl)
 }
@@ -189,12 +183,7 @@ fn a_runner_without_a_firecode_form_is_refused() {
     let r = runner_for(GateIn::Firecode, &ordinary);
     let stop = AtomicBool::new(false);
     let alive = || true;
-    let ctl = GateControl {
-        deadline: Instant::now() + Duration::from_secs(5),
-        budget: Duration::from_secs(5),
-        stop: &stop,
-        alive: &alive,
-    };
+    let ctl = GateControl::new(Duration::from_secs(5), &stop, &alive);
     let out = r.run(&f.wt(), &["true".to_string()], &ctl);
     assert!(matches!(out.verdict, GateVerdict::Infra(_)));
 }

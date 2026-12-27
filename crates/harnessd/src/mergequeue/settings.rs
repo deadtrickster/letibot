@@ -46,7 +46,8 @@
 //! reviewers_run_suites = true     # opt in: a reviewer's `bash` may run whole test suites.
 //!                                 #   Default: refused, a reviewer runs single named tests
 //! gate_deadline_minutes = 45      # the deadline of one whole gate run, counted from when the
-//!                                 #   box's gate lock is held. Default: 30
+//!                                 #   run's first step starts; the setup before it has its own
+//!                                 #   bound. Default: 30
 //! gate_cache_root = "/build/letibot-gate"  # where each gate's BUILD CACHE lives -
 //!                                 #   `<root>/<repo>-<hex>` on the box's build disk rather
 //!                                 #   than `<placement>/target` on whatever disk the placement

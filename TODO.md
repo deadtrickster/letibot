@@ -75,7 +75,6 @@ Flake hunt 2026-12-26, found and not fixed (record: [docs/review/flake-hunt-1226
 - R745 bridge `head_api` follow-completion: the second card's fence never reached the follow stream.
 - R746 bridge `permission_relay` unknown id: `timed out waiting`, and which wait is not said.
 - R747 bridge `no_spin`: a CPU budget test red under parallel load.
-- R748 the merge queue's gate deadline covers the gate's setup, so a loaded box times out before the step.
 - R749 `a_train_whose_target_moved_lands_nothing_and_requeues_every_car` red once under load, not looked into.
 - R751 the environment class: readers of `HOME`/`XDG_*` hold no lock; `citations` and `loglevel` write the env raw.
 - R752 the remaining temp leakers: room `Server` threads, harnessd lib, launcher-paths, disks, work-trash, sel-cache.
@@ -6354,13 +6353,11 @@ A rano review-queue reviewer (`s-gatekeeper-c74d1fd17483-sub-1794789410934096562
 
 ## R748 - The gate deadline also covers the gate's setup, so a loaded box times out before the step's first line
 
-**Status:** open, filed 2026-12-26 from the flake hunt on `ik/flake-hunt-1226`. Record: [docs/review/flake-hunt-1226.md](docs/review/flake-hunt-1226.md).
+**Status:** done, 2026-12-27. Filed 2026-12-26 from the flake hunt on `ik/flake-hunt-1226`. Record: [docs/review/flake-hunt-1226.md](docs/review/flake-hunt-1226.md).
 
-`mergequeue::serve::tests::a_gate_past_its_deadline_is_killed_and_timed_out_is_its_own_outcome` failed once under load on the hunt's final tip: the target's health said `TimedOut` but no step carried the `TimedOut` outcome. The test's 10 s gate deadline also has to cover the gate's setup (scratch, cgroup), and on a loaded box the deadline can pass before the step starts. Raising the 10 s is not the fix.
+`mergequeue::serve::tests::a_gate_past_its_deadline_is_killed_and_timed_out_is_its_own_outcome` failed once under load on the hunt's final tip: the target's health said `TimedOut` but no step carried the `TimedOut` outcome. Two clocks started before the gate's own setup did - the worker's at `start_gate`, the runner's after the lock - so on a loaded box the worker could fire while the runner was still making its scratch, its cgroup or its spawn, and `with_deadline` then named the run `timed_out` over a step that was `killed`.
 
-**Still open?** run harnessd `--lib` with 2-4 lib binaries beside it, as the record's `load.sh` does.
-
-**Done when:** the deadline starts at the step, or the test drives a gate that can be told to expire, and the outcome is deterministic under load.
+**What changed.** The steps' budget is armed when the first step's command starts, on both machines (the local spawn and the host's launch), and the setup before it has its own bound (`GATE_SETUP_DEADLINE`, ten minutes) measured from when the gate's thread takes the run up - after the box's lock, since the wait for the lock is the box's. The worker measures the same two instants from the gate's watch table, so its clock can no longer fire before the runner's: a run ended at the setup's bound is unjudged (`Infra`, the tip gated again), and a run that came back green or red inside its budget is not un-judged by a late heartbeat. Tests: `mergequeue::gate::tests::the_deadline_is_armed_at_the_first_steps_command_not_when_the_control_is_made` and `mergequeue::serve::tests::the_workers_clock_is_the_steps_budget_from_the_step_and_the_setups_own_before_it` (the arithmetic on named clocks, no wall time), `mergequeue::serve::tests::a_gate_that_never_reaches_its_first_step_is_ended_at_the_setups_bound_and_unjudged`, and the original test, which now asserts the step's own phase from the pid it writes.
 
 ## R749 - `a_train_whose_target_moved_lands_nothing_and_requeues_every_car` red once under load
 

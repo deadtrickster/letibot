@@ -33,12 +33,7 @@ fn a_running_steps_tail_grows_between_two_reads() {
         let run = s.spawn(|| {
             let stop = AtomicBool::new(false);
             let alive = || true;
-            let ctl = GateControl {
-                deadline: Instant::now() + Duration::from_secs(60),
-                budget: Duration::from_secs(60),
-                stop: &stop,
-                alive: &alive,
-            };
+            let ctl = GateControl::new(Duration::from_secs(60), &stop, &alive);
             run_with_memory(&wt, &steps, &ctl, Ask::Default)
         });
         let wait_for = |word: &str| -> RunningGate {
@@ -137,12 +132,7 @@ fn a_steps_row_says_what_its_memory_did_and_uncapped_when_there_is_no_tree() {
     std::fs::create_dir_all(&wt).unwrap();
     let stop = AtomicBool::new(false);
     let alive = || true;
-    let ctl = GateControl {
-        deadline: Instant::now() + Duration::from_secs(60),
-        budget: Duration::from_secs(60),
-        stop: &stop,
-        alive: &alive,
-    };
+    let ctl = GateControl::new(Duration::from_secs(60), &stop, &alive);
     let run = run_with_memory(&wt, &["echo hi".to_string()], &ctl, Ask::Default);
     assert_eq!(run.verdict, GateVerdict::Passed, "{run:#?}");
     let out = &run.steps[0].output;
@@ -556,12 +546,7 @@ fn a_step_that_refuses_writes_the_gates_refusals_file() {
     std::fs::create_dir_all(&wt).unwrap();
     let stop = AtomicBool::new(false);
     let alive = || true;
-    let ctl = GateControl {
-        deadline: Instant::now() + Duration::from_secs(60),
-        budget: Duration::from_secs(60),
-        stop: &stop,
-        alive: &alive,
-    };
+    let ctl = GateControl::new(Duration::from_secs(60), &stop, &alive);
     let step = "echo 'a cgroup v2 subtree' >> \"$LETIBOT_APPARATUS_REFUSALS\"; \
                 echo \"thread 't' (1) panicked at x.rs:1:1:\"; exit 101"
         .to_string();
@@ -619,12 +604,7 @@ fn a_step_killed_by_a_signal_is_unjudged_and_its_row_says_the_signal() {
     std::fs::create_dir_all(&wt).unwrap();
     let stop = AtomicBool::new(false);
     let alive = || true;
-    let ctl = GateControl {
-        deadline: Instant::now() + Duration::from_secs(60),
-        budget: Duration::from_secs(60),
-        stop: &stop,
-        alive: &alive,
-    };
+    let ctl = GateControl::new(Duration::from_secs(60), &stop, &alive);
     let steps = vec![
         "echo compiling; kill -9 $$".to_string(),
         "echo next".to_string(),
@@ -702,12 +682,7 @@ fn filesystem_of(path: &Path) -> Option<FileSystem> {
 fn run_a_scratch_step(wt: &Path) {
     let stop = AtomicBool::new(false);
     let alive = || true;
-    let ctl = GateControl {
-        deadline: Instant::now() + Duration::from_secs(60),
-        budget: Duration::from_secs(60),
-        stop: &stop,
-        alive: &alive,
-    };
+    let ctl = GateControl::new(Duration::from_secs(60), &stop, &alive);
     let run = run_with_memory(
         wt,
         &[
@@ -875,12 +850,7 @@ fn a_step_is_told_how_many_jobs_its_cap_pays_for() {
     std::fs::create_dir_all(&wt).unwrap();
     let stop = AtomicBool::new(false);
     let alive = || true;
-    let ctl = GateControl {
-        deadline: Instant::now() + Duration::from_secs(60),
-        budget: Duration::from_secs(60),
-        stop: &stop,
-        alive: &alive,
-    };
+    let ctl = GateControl::new(Duration::from_secs(60), &stop, &alive);
     let said = |ask: Ask| {
         let run = run_with_memory(
             &wt,
@@ -970,12 +940,7 @@ fn a_step_and_everything_it_forks_keep_no_core() {
     std::fs::create_dir_all(&wt).unwrap();
     let stop = AtomicBool::new(false);
     let alive = || true;
-    let ctl = GateControl {
-        deadline: Instant::now() + Duration::from_secs(60),
-        budget: Duration::from_secs(60),
-        stop: &stop,
-        alive: &alive,
-    };
+    let ctl = GateControl::new(Duration::from_secs(60), &stop, &alive);
     // The row's own case, then `true` so the step's exit is its own and not the killed `dd`'s: the
     // 8 MB write against a 1 KiB file limit ends `dd` with SIGXFSZ, and the step goes on.
     let steps = vec![
@@ -1027,12 +992,7 @@ fn a_step_gives_itself_a_deliberate_oom_score() {
     std::fs::create_dir_all(&wt).unwrap();
     let stop = AtomicBool::new(false);
     let alive = || true;
-    let ctl = GateControl {
-        deadline: Instant::now() + Duration::from_secs(60),
-        budget: Duration::from_secs(60),
-        stop: &stop,
-        alive: &alive,
-    };
+    let ctl = GateControl::new(Duration::from_secs(60), &stop, &alive);
     // The step's own process and a grandchild of it: the score survives `exec` and passes down
     // `fork`, so the one write in the spawn is what both of them report.
     let steps = vec![
@@ -1364,12 +1324,7 @@ fn a_failed_step_keeps_the_failure_that_was_hundreds_of_lines_above_its_end() {
     std::fs::create_dir_all(&wt).unwrap();
     let stop = AtomicBool::new(false);
     let alive = || true;
-    let ctl = GateControl {
-        deadline: Instant::now() + Duration::from_secs(120),
-        budget: Duration::from_secs(120),
-        stop: &stop,
-        alive: &alive,
-    };
+    let ctl = GateControl::new(Duration::from_secs(120), &stop, &alive);
     let step = r#"
 i=0
 while [ $i -lt 300 ]; do echo "test scene::tests::case_$i ... ok"; i=$((i+1)); done
@@ -1963,12 +1918,7 @@ fn gate_step_env_is_isolated() {
     std::fs::create_dir_all(&wt).unwrap();
     let stop = AtomicBool::new(false);
     let alive = || true;
-    let ctl = GateControl {
-        deadline: Instant::now() + Duration::from_secs(60),
-        budget: Duration::from_secs(60),
-        stop: &stop,
-        alive: &alive,
-    };
+    let ctl = GateControl::new(Duration::from_secs(60), &stop, &alive);
     let step = "echo \"home=$HOME|$LETIBOT_REQUIRE_APPARATUS|$LETIBOT_SOCKET|$OPENAI_API_KEY|\
                 $SSH_AUTH_SOCK|$XDG_CONFIG_HOME|tmp=$TMPDIR|data=$XDG_DATA_HOME\""
         .to_string();
@@ -2080,12 +2030,7 @@ fn a_step_whose_owner_is_sigkilled_leaves_no_orphan() {
     std::fs::create_dir_all(&wt).expect("the landing tree");
     let stop = AtomicBool::new(false);
     let alive = || true;
-    let ctl = GateControl {
-        deadline: Instant::now() + Duration::from_secs(600),
-        budget: Duration::from_secs(600),
-        stop: &stop,
-        alive: &alive,
-    };
+    let ctl = GateControl::new(Duration::from_secs(600), &stop, &alive);
     let pids = dir.join("step.pids");
     let step = format!(
         "echo $$ > '{}'; sleep 300 & echo $! >> '{}'; wait",
@@ -2127,12 +2072,7 @@ fn a_step_is_told_the_base_it_is_compared_against_and_what_changed() {
     };
     let stop = AtomicBool::new(false);
     let alive = || true;
-    let ctl = GateControl {
-        deadline: Instant::now() + Duration::from_secs(60),
-        budget: Duration::from_secs(60),
-        stop: &stop,
-        alive: &alive,
-    };
+    let ctl = GateControl::new(Duration::from_secs(60), &stop, &alive);
     let run = run_with_subject(&dir, &steps, &ctl, Ask::Default, &subject);
     assert_eq!(run.verdict, GateVerdict::Passed, "{:?}", run.verdict);
     assert_eq!(
@@ -2230,12 +2170,7 @@ fn a_local_step_demanding_absent_apparatus_is_not_started() {
     std::fs::create_dir_all(&wt).unwrap();
     let stop = AtomicBool::new(false);
     let alive = || true;
-    let ctl = GateControl {
-        deadline: Instant::now() + Duration::from_secs(60),
-        budget: Duration::from_secs(60),
-        stop: &stop,
-        alive: &alive,
-    };
+    let ctl = GateControl::new(Duration::from_secs(60), &stop, &alive);
     let ran = wt.join("ran");
     let step = format!("LETIBOT_REQUIRE_APPARATUS=1 touch {}", ran.display());
     let missing = local_apparatus(std::slice::from_ref(&step)).missing;
@@ -2263,12 +2198,7 @@ fn the_queues_gate_never_raises_the_build_jobs_above_the_default() {
     std::fs::create_dir_all(&wt).unwrap();
     let stop = AtomicBool::new(false);
     let alive = || true;
-    let ctl = GateControl {
-        deadline: Instant::now() + Duration::from_secs(60),
-        budget: Duration::from_secs(60),
-        stop: &stop,
-        alive: &alive,
-    };
+    let ctl = GateControl::new(Duration::from_secs(60), &stop, &alive);
     let step = "printf 'jobs=<%s>' \"$CARGO_BUILD_JOBS\"".to_string();
     let said = |ask: Ask| {
         let run = run_gate(None, &wt, std::slice::from_ref(&step), &ctl, ask);
@@ -2294,12 +2224,7 @@ fn a_gate_step_runs_at_nice_19_bounded_jobs_threads_and_io() {
     std::fs::create_dir_all(&wt).unwrap();
     let stop = AtomicBool::new(false);
     let alive = || true;
-    let ctl = GateControl {
-        deadline: Instant::now() + Duration::from_secs(60),
-        budget: Duration::from_secs(60),
-        stop: &stop,
-        alive: &alive,
-    };
+    let ctl = GateControl::new(Duration::from_secs(60), &stop, &alive);
     let step = r#"printf 'nice=%s jobs=%s nextest=%s rust=%s tmp=%s' \
         "$(ps -o ni= -p $$ | tr -d ' ')" "$CARGO_BUILD_JOBS" \
         "$NEXTEST_TEST_THREADS" "$RUST_TEST_THREADS" "$TMPDIR""#
@@ -2370,4 +2295,26 @@ fn a_run_name_another_process_holds_is_skipped_not_cleared() {
         Some("theirs\n"),
         "and what the other run wrote there is untouched"
     );
+}
+
+/// R748: the run's budget starts when its first step's command does, not when the control is
+/// made - so the gate's setup (scratch, cgroup, spawn) can take as long as its own bound allows
+/// without eating a second of the steps' time. Driven on a clock the test names, so nothing here
+/// waits on wall time.
+#[test]
+fn the_deadline_is_armed_at_the_first_steps_command_not_when_the_control_is_made() {
+    let stop = AtomicBool::new(false);
+    let alive = || true;
+    let budget = Duration::from_secs(30);
+    let ctl = GateControl::new(budget, &stop, &alive);
+    let made = ctl.deadline();
+    // The setup takes ten minutes - longer than the whole budget - and the command starts at `t0`.
+    let t0 = made + Duration::from_secs(600);
+    ctl.arm_at_step_at(t0);
+    assert_eq!(ctl.deadline(), t0 + budget, "the budget runs from the step");
+    assert!(!ctl.past_at(t0 + budget - Duration::from_millis(1)));
+    assert!(ctl.past_at(t0 + budget));
+    // A second step, or a re-launch, does not hand the run a fresh budget.
+    ctl.arm_at_step_at(t0 + Duration::from_secs(20));
+    assert_eq!(ctl.deadline(), t0 + budget, "armed once per run");
 }

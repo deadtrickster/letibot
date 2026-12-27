@@ -2,6 +2,7 @@
 //! killable - each step `sh -c <step>` in a new process group writing to a file, killed on
 //! the deadline, the daemon's stop, or a lost lease.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,8 +20,17 @@ use super::gate_tick::{self, Tick};
 use super::git;
 
 /// Thirty minutes. A gate that is still running then is killed and
-/// its row is `timed_out`, an outcome of its own.
+/// its row is `timed_out`, an outcome of its own. It is the STEPS' budget: armed when the first
+/// step's command starts ([`GateControl::arm_at_step`]), not when the run is made.
 pub const GATE_DEADLINE: Duration = Duration::from_secs(30 * 60);
+
+/// The run's own bound on its SETUP - the scratch, the step's cgroup, the io budget, the spawn -
+/// measured apart from [`GATE_DEADLINE`] (R748). A loaded box can take seconds on a `systemd`
+/// scope that a healthy box takes milliseconds, and that belongs to the setup's bound: letting it
+/// eat the steps' budget made a gate time out before its first step's first line. Ten minutes:
+/// no honest setup takes that long, and one that hangs is ended rather than holding the
+/// repository's one gate slot for ever.
+pub const GATE_SETUP_DEADLINE: Duration = Duration::from_secs(10 * 60);
 
 /// The box's gate lock: `LETIBOT_GATE_LOCK`, else `/build/gate.lock` on a box that has `/build` -
 /// the file `scripts/gate-at.sh` takes, so a queue gate and a hand-run gate never run at once.
@@ -338,6 +348,10 @@ pub const TAIL_LINES: usize = 40;
 struct Watched {
     worktree: PathBuf,
     repository: String,
+    /// When the gate's thread took the run up - the base of the setup's own bound, so a gate
+    /// waiting for the box's lock is measured from the lock and not from the pass that published
+    /// it. 0 before [`watch_begun`].
+    begun_ms: u64,
     step: Option<Running>,
 }
 
@@ -371,13 +385,38 @@ pub fn watch(worktree: &Path, repository: &str) {
     let mut all = watched();
     if let Some(w) = all.iter_mut().find(|w| w.worktree == worktree) {
         w.repository = repository.to_string();
+        // A new run: the worker reads its bounds from this table, and the previous run's begun
+        // instant or step must not be the new run's clock.
+        w.begun_ms = 0;
+        w.step = None;
         return;
     }
     all.push(Watched {
         worktree: worktree.to_path_buf(),
         repository: repository.to_string(),
+        begun_ms: 0,
         step: None,
     });
+}
+
+/// The gate's thread has taken the run up: the box's lock is held and the setup begins. The
+/// worker measures the setup's own bound ([`GATE_SETUP_DEADLINE`]) from here - the wait for the
+/// lock is the box's and nobody's deadline - and the steps' budget is armed later still, at the
+/// first step's own spawn ([`GateControl::arm_at_step`]).
+pub fn watch_begun(worktree: &Path) {
+    let mut all = watched();
+    if let Some(w) = all.iter_mut().find(|w| w.worktree == worktree) {
+        w.begun_ms = now_ms();
+    }
+}
+
+/// When `repository`'s gate thread took its run up, 0 while it has not.
+pub fn begun_ms(repository: &str) -> u64 {
+    let all = watched();
+    all.iter()
+        .find(|w| w.repository == repository)
+        .map(|w| w.begun_ms)
+        .unwrap_or(0)
 }
 
 /// The step `worktree`'s gate has started - called by both machines' step loops, so a local gate
@@ -1019,13 +1058,63 @@ pub struct GateRun {
 /// answers `false` when the lease is gone (the gate is then killed: a daemon that does not own the
 /// repository must not land into it).
 pub struct GateControl<'a> {
-    pub deadline: Instant,
+    /// The instant this run must be finished by. The control is made with `now + budget`, and
+    /// the runner re-arms it when the first step's command starts ([`Self::arm_at_step`]): the
+    /// budget is the STEPS', and the setup before them - scratch, cgroup, io budget, spawn - is
+    /// bounded by its own cap and eats none of it (R748).
+    deadline: Cell<Instant>,
+    /// Whether the first step's command has started: the deadline is armed once, so a second
+    /// step or a re-launch is not handed a fresh budget.
+    armed: Cell<bool>,
     /// How much time the deadline is - `deadline` is the instant it falls on, and a sentence about a
     /// timeout has to name the BUDGET rather than leave a reader guessing which clock ran out: a poll
     /// on a declared host is bounded by seconds, and the step is bounded by this.
     pub budget: Duration,
     pub stop: &'a AtomicBool,
     pub alive: &'a dyn Fn() -> bool,
+}
+
+impl<'a> GateControl<'a> {
+    /// A control whose budget starts now. A runner with a setup phase re-arms it at the first
+    /// step's command ([`Self::arm_at_step`]); a runner without one keeps this deadline.
+    pub fn new(budget: Duration, stop: &'a AtomicBool, alive: &'a dyn Fn() -> bool) -> Self {
+        GateControl {
+            deadline: Cell::new(Instant::now() + budget),
+            armed: Cell::new(false),
+            budget,
+            stop,
+            alive,
+        }
+    }
+
+    /// The first step's command is running: from now the run has its whole budget. Once a run -
+    /// a later arm (the next step, a re-launch) leaves the deadline where the first step put it.
+    pub fn arm_at_step(&self) {
+        self.arm_at_step_at(Instant::now());
+    }
+
+    /// [`Self::arm_at_step`] on a clock the caller names: the seam a test proves the budget runs
+    /// from the STEP and not from the making of the control without waiting for wall time.
+    pub fn arm_at_step_at(&self, now: Instant) {
+        if !self.armed.replace(true) {
+            self.deadline.set(now + self.budget);
+        }
+    }
+
+    /// The instant the run must be finished by.
+    pub fn deadline(&self) -> Instant {
+        self.deadline.get()
+    }
+
+    /// Whether the deadline has passed on the clock now.
+    pub fn past(&self) -> bool {
+        self.past_at(Instant::now())
+    }
+
+    /// Whether the deadline has passed at `now` - the test's half of [`Self::past`].
+    pub fn past_at(&self, now: Instant) -> bool {
+        now >= self.deadline.get()
+    }
 }
 
 /// Who runs a gate - 's seam, and the fleet is now one of its two implementations.
@@ -1722,9 +1811,8 @@ fn run_step(
             );
         }
     };
-    // The step a pane can see from here on - the log's path is this function's secret, so it is said
-    // once here and cleared by the guard whatever way the step ends.
-    watch_step(worktree, step, at.0, at.1, &log);
+    // The step a pane can see from here on is published at its spawn, with its pid - the setup
+    // below (the scope, the io budget, the spawn) is the gate's own work and not a step's.
     let _running = step_guard(worktree);
     // The step's own cgroup, or the daemon's as before and why. A scope that cannot be made is not a
     // reason to refuse the gate - the gate ran uncapped for its whole life before - so it runs as
@@ -1807,6 +1895,16 @@ fn run_step(
         }
     };
     let pgid = child.id() as i32;
+    // R748: the command is running NOW, and both clocks of the run start here: the deadline is
+    // armed with the run's whole budget once (the first step's spawn), and the watch records the
+    // step's start, which is what the worker measures the same budget from. Everything before
+    // this line - the scratch, the cgroup, the io budget, the spawn - is the gate's setup, and
+    // the setup has its own bound ([`GATE_SETUP_DEADLINE`]) so that a loaded box's slow scope
+    // cannot time a step out before its first line.
+    if at.0 == 1 {
+        ctl.arm_at_step();
+    }
+    watch_step(worktree, step, at.0, at.1, &log);
     watch_pid(worktree, pgid as u32);
     let kill = |child: &mut std::process::Child| kill_group(pgid, child, scope.as_ref());
     // The first poke lands with the spawn, so the window the watchdog counts starts now and not a
@@ -1834,7 +1932,7 @@ fn run_step(
                 break StepEnd::Infra(format!("waiting on `{step}`: {e}"));
             }
         }
-        if Instant::now() >= ctl.deadline {
+        if ctl.past() {
             kill(&mut child);
             break StepEnd::Deadline(read_excerpt(&log));
         }

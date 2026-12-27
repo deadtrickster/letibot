@@ -116,10 +116,11 @@ install step.
 - Nothing is written down about a running step and nothing reaps one: the watchdog is the whole
   of it (`crates/harnessd/src/mergequeue/gate_tick.rs`), and the record-and-reaper that used to
   catch a dead daemon's step (`mergequeue/gate_orphans.rs`) is gone.
-- One deadline covers the whole run, not each step, counted from when the lock is held: thirty
-  minutes, or `[queue] gate_deadline_minutes`. Past it the step in flight is killed with its
-  process group and the row is `timed_out`. Each of a bisection's re-runs is a run of its own, with
-  the deadline.
+- One deadline covers the whole run, not each step, and it is armed when the first step's
+  command starts: thirty minutes, or `[queue] gate_deadline_minutes`. The setup before it - the
+  scratch, the step's cgroup, the spawn - has its own bound and takes none of the budget. Past the
+  deadline the step in flight is killed with its process group and the row is `timed_out`. Each
+  of a bisection's re-runs is a run of its own, with the deadline.
 - A step named `install-gate-build` runs only after the landing was pushed, and it is the landing's:
   the queue splits a tier's install steps out of its list and runs them after the push, so a
   two-tier project declares the one it wants a landing to run (`Quick gate`). It refuses when the
