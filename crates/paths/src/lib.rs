@@ -142,6 +142,22 @@ fn refuses_default_store_given(flag: Option<&str>) -> bool {
     }
 }
 
+static TEST_GC_ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Point this process's owner roots at a test's scratch. `letibot-testenv` calls it when a test
+/// process makes its scratch root; the first call stands, and nothing in a product does.
+pub fn set_test_gc_root(dir: PathBuf) {
+    let _ = TEST_GC_ROOT.set(dir);
+}
+
+/// The owner roots [`set_test_gc_root`] named, while no `XDG_CACHE_HOME` names a nearer one.
+pub fn test_gc_root() -> Option<PathBuf> {
+    let root = TEST_GC_ROOT.get()?;
+    absolute(std::env::var_os("XDG_CACHE_HOME").as_ref())
+        .is_none()
+        .then(|| root.clone())
+}
+
 /// End the process when `path` is this process's default data directory or anything inside it, and
 /// this run may not open the store there.
 ///

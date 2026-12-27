@@ -31,6 +31,8 @@ serde_json = { workspace = true, features = ["preserve_order"] }
 # **`getsockopt`, for the pid on the other end of the socket** (`peer`): `SO_PEERCRED` on Linux and
 # `LOCAL_PEERPID` on macOS, each with its own struct, and `getuid` alone cannot name a process.
 libc = "0.2"
+# `testing::scratch_root` is the test process's one scratch root, which testenv owns and removes.
+letibot-testenv.workspace = true
 
 # The turn engine, for the lift from `TurnEvent` into §4.5's full enum. Optional
 # and off by default so `cargo build -p letibot-sessionlog` proves the log, the

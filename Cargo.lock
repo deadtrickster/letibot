@@ -2018,6 +2018,7 @@ dependencies = [
  "letibot-metrics",
  "letibot-plugin",
  "letibot-sessionlog",
+ "letibot-testenv",
  "letibot-tokencore",
  "letibot-tools",
  "letibot-transcript",
@@ -2033,6 +2034,7 @@ name = "letibot-testenv"
 version = "0.7.2"
 dependencies = [
  "letibot-paths",
+ "libc",
 ]
 
 [[package]]

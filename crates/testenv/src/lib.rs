@@ -3,6 +3,10 @@
 //! [`isolate`] clears this process, and [`EnvGuard`] is the one reader-writer lock over it: tests
 //! that change the env hold it alone, tests that read env-dependent state hold it shared.
 
+pub mod scratch;
+
+pub use scratch::temp_dir;
+
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -192,7 +196,7 @@ fn try_until<T>(within: std::time::Duration, mut attempt: impl FnMut() -> Option
 pub fn isolate() -> &'static Path {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
-        let dir = std::env::temp_dir().join(format!("letibot-testenv-{}", std::process::id()));
+        let dir = temp_dir().join("xdg");
         let mut g = EnvGuard::lock();
         for d in doors() {
             g.remove(d);
@@ -224,7 +228,7 @@ pub fn isolate() -> &'static Path {
 pub fn isolate_data() -> &'static Path {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
-        let dir = std::env::temp_dir().join(format!("letibot-testenv-data-{}", std::process::id()));
+        let dir = temp_dir().join("xdg-data");
         std::fs::create_dir_all(&dir).expect("the scratch XDG data dir");
         let mut g = EnvGuard::lock();
         g.set("XDG_DATA_HOME", &dir);
@@ -236,18 +240,18 @@ pub fn isolate_data() -> &'static Path {
     })
 }
 
-/// A test's own directory under the temp dir, removed when the guard drops - on a panic too, since
+/// A test's own directory under the scratch root, removed when the guard drops - on a panic too, since
 /// unwinding runs it. Read-only entries a fixture left (a Go module cache, a `chmod 0444` probe) are
 /// made writable first, or `remove_dir_all` stops at them and the tree stays.
 pub struct TempDir(PathBuf);
 
 impl TempDir {
-    /// `<temp>/<prefix>-<pid>-<n>`, made empty. The counter keeps two guards of one process apart,
+    /// `<scratch root>/<prefix>-<pid>-<n>`, made empty. The counter keeps two guards of one process apart,
     /// and a pid reused by a later run finds its old name cleared.
     pub fn new(prefix: &str) -> TempDir {
         static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        TempDir::at(std::env::temp_dir().join(format!("{prefix}-{}-{n}", std::process::id())))
+        TempDir::at(temp_dir().join(format!("{prefix}-{}-{n}", std::process::id())))
     }
 
     /// A guard over `path`, which is cleared and made: for a fixture whose name is already decided.

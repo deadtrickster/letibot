@@ -615,52 +615,11 @@ behaviour on a hybrid model, which is a measurement of llama.cpp and not a
 violation of the invariant.
 ";
 
-/// Where a test's scratch directory goes: the system temp dir, reached through a short path
-/// when the temp dir's own is long. A Unix socket's path has to fit `sun_path` (104 bytes on
-/// macOS, 108 on Linux), and `TMPDIR` on a Mac is ~50 of those before a test has named anything.
+/// Where a test's scratch goes: this process's own root, under a name short enough for a Unix
+/// socket's path (`sun_path` is 104 bytes on macOS, 108 on Linux). The root goes with the process,
+/// after every fixture in it is dropped: see [`letibot_testenv::scratch`].
 pub fn scratch_root() -> std::path::PathBuf {
-    #[cfg(target_os = "macos")]
-    {
-        std::path::PathBuf::from("/tmp")
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        static ROOT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-        ROOT.get_or_init(|| short_alias(std::env::temp_dir()))
-            .clone()
-    }
-}
-
-/// The longest temp dir [`scratch_root`] uses as it is. `/tmp` and `/var/tmp` pass; a directory
-/// in `$HOME` does not. Sixteen leaves ninety bytes for a test's own names and its socket.
-pub const SHORT_ROOT: usize = 16;
-
-/// `temp` itself when it is short, else `/tmp/lbt-<pid>` linked to it - or `temp` again if the
-/// link cannot be made, which leaves the old behaviour rather than a new failure.
-#[cfg(not(target_os = "macos"))]
-fn short_alias(temp: std::path::PathBuf) -> std::path::PathBuf {
-    short_alias_at(temp, &format!("/tmp/lbt-{}", std::process::id()))
-}
-
-/// [`short_alias`] with the link's name handed in, so its test cannot replace the link the
-/// process's own [`scratch_root`] is using.
-#[cfg(not(target_os = "macos"))]
-fn short_alias_at(temp: std::path::PathBuf, link: &str) -> std::path::PathBuf {
-    use std::os::unix::ffi::OsStrExt;
-    if temp.as_os_str().as_bytes().len() <= SHORT_ROOT {
-        return temp;
-    }
-    sweep_dead_links("lbt-");
-    let link = std::path::PathBuf::from(link);
-    let _ = std::fs::create_dir_all(&temp);
-    if std::fs::read_link(&link).is_ok_and(|to| to == temp) {
-        return link;
-    }
-    let _ = std::fs::remove_file(&link);
-    match std::os::unix::fs::symlink(&temp, &link) {
-        Ok(()) => link,
-        Err(_) => temp,
-    }
+    letibot_testenv::scratch::short_dir()
 }
 
 /// A scratch name under [`scratch_root`] that no other call in this process can mint:
@@ -679,8 +638,8 @@ pub fn scratch(prefix: &str) -> std::path::PathBuf {
 }
 
 /// Where a test binds `dir`'s socket: `dir/<name>` when that fits `sun_path`, otherwise the
-/// same file reached through a short symlink in `/tmp`. The limit is the kernel's, so the product
-/// refusing such a path is correct and the fix belongs here.
+/// same file reached through a short symlink in [`scratch_root`]. The limit is the kernel's, so
+/// the product refusing such a path is correct and the fix belongs here.
 pub fn socket_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
     use std::os::unix::ffi::OsStrExt;
     // sun_path minus its NUL: 104 on macOS, 108 on Linux.
@@ -689,45 +648,15 @@ pub fn socket_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
     if direct.as_os_str().as_bytes().len() <= ROOM {
         return direct;
     }
-    sweep_dead_links("letibot-sk-");
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let link = std::path::PathBuf::from("/tmp").join(format!(
-        "letibot-sk-{}-{}",
-        std::process::id(),
+    let link = scratch_root().join(format!(
+        "sk-{}",
         N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     let _ = std::fs::remove_file(&link);
     std::os::unix::fs::symlink(dir, &link)
         .unwrap_or_else(|e| panic!("linking {} at {}: {e}", dir.display(), link.display()));
     link.join(name)
-}
-
-/// Remove the `/tmp/<prefix><pid>[-<n>]` SYMLINKS whose process is gone - never a file or a
-/// directory, never a live pid's. Linux only, because `/proc` is the probe.
-fn sweep_dead_links(prefix: &str) {
-    if !std::path::Path::new("/proc/self").exists() {
-        return;
-    }
-    let Ok(entries) = std::fs::read_dir("/tmp") else {
-        return;
-    };
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(rest) = name.to_str().and_then(|n| n.strip_prefix(prefix)) else {
-            continue;
-        };
-        let (pid, n) = rest.split_once('-').unwrap_or((rest, "0"));
-        if !digits(pid) || !digits(n) {
-            continue;
-        }
-        let is_link = std::fs::symlink_metadata(entry.path())
-            .map(|m| m.file_type().is_symlink())
-            .unwrap_or(false);
-        if is_link && !std::path::Path::new("/proc").join(pid).exists() {
-            let _ = std::fs::remove_file(entry.path());
-        }
-    }
 }
 
 /// How long a test waits for a thing to happen before it calls it never-happened. Generous on
@@ -823,33 +752,6 @@ mod socket_path_tests {
         );
         drop(listener);
         let _ = std::fs::remove_file(p.parent().unwrap());
-        let _ = std::fs::remove_dir_all(&long);
-    }
-}
-
-#[cfg(all(test, not(target_os = "macos")))]
-mod short_alias_tests {
-    use super::short_alias_at;
-
-    /// A short temp dir is itself; a long one is reached through a short link to the same dir.
-    #[test]
-    fn a_long_temp_dir_is_reached_through_a_short_link_to_itself() {
-        let name = format!("/tmp/lbt-{}-1", std::process::id());
-        assert_eq!(
-            short_alias_at("/tmp".into(), &name),
-            std::path::PathBuf::from("/tmp")
-        );
-        let long = std::env::temp_dir().join(format!(
-            "letibot-short-alias-test-{}-{}",
-            std::process::id(),
-            "y".repeat(40)
-        ));
-        let got = short_alias_at(long.clone(), &name);
-        assert_eq!(got, std::path::PathBuf::from(&name));
-        assert_eq!(std::fs::read_link(&got).unwrap(), long);
-        std::fs::write(got.join("f"), "x").unwrap();
-        assert!(long.join("f").is_file(), "the files land in the long dir");
-        let _ = std::fs::remove_file(&got);
         let _ = std::fs::remove_dir_all(&long);
     }
 }

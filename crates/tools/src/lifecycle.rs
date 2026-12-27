@@ -176,6 +176,7 @@ impl Places {
         let gc_root = std::env::var_os("LETIBOT_GC_ROOT")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
+            .or_else(letibot_paths::test_gc_root)
             .or_else(|| settings.root.clone())
             .unwrap_or_else(default_gc_root);
         // `[firecode] runs` first: a box that put firecode's state on a big disk put its runs
