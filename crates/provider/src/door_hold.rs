@@ -36,6 +36,22 @@ pub struct Hold {
 }
 
 impl Hold {
+    /// The hold as one line, for every door that prints it.
+    pub fn line(&self, waiting: usize) -> String {
+        let left = self.left(now_ms()).as_secs();
+        let why = match self.why.as_str() {
+            "" => String::new(),
+            why => format!(" ({why})"),
+        };
+        format!(
+            "`{}` is held by {}{why} for {}m{:02}s more, {waiting} round(s) waiting",
+            self.door,
+            self.by,
+            left / 60,
+            left % 60
+        )
+    }
+
     pub fn left(&self, now_ms: u64) -> Duration {
         Duration::from_millis(self.until_ms.saturating_sub(now_ms))
     }
@@ -144,6 +160,16 @@ pub fn release(root: &Path, door: &str) -> Result<Hold, String> {
 /// not stop every session on the box.
 pub fn standing(root: &Path, door: &str) -> Option<Hold> {
     read(&dir_of(root, door)).filter(|h| h.until_ms > now_ms())
+}
+
+/// How many live rounds wait on `door`.
+pub fn waiting(root: &Path, door: &str) -> usize {
+    live_tickets(&dir_of(root, door)).len()
+}
+
+/// `text` as a hold's span; absent is [`DEFAULT_SPAN`].
+pub fn span_of(text: Option<&str>) -> Result<Duration, String> {
+    text.map_or(Ok(DEFAULT_SPAN), letibot_paths::parse_span)
 }
 
 fn read(dir: &Path) -> Option<Hold> {

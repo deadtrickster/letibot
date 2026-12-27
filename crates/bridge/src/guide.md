@@ -211,6 +211,14 @@ the operator's own `/queue` verbs (`approve`, `restart`, `veto`, `rm`, `reset`, 
 recorded under `bridge:<handle>`; they overrule the reviewer or the gate, so use them only when the
 operator asked.
 
+## Holding a model door
+
+`leticode_door {verb: "hold", provider, for, why}` stops every session on this box between two
+rounds on that provider, for a router restart: a round in flight finishes, the next one waits and its
+status line says who holds the door. `release` lets them go oldest first; at the deadline (`for`,
+default `15m`, at most `2h`) they go by themselves. `list` says what is held and how many wait.
+Release it as soon as the door is back.
+
 ## Disk and leftovers
 
 `holds` is what this folder's owners hold on disk now: a package's VM, its cgroup scope, its

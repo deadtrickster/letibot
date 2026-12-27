@@ -1695,6 +1695,7 @@ dependencies = [
  "letibot-plugin",
  "letibot-plugins",
  "letibot-plugins-rano",
+ "letibot-provider",
  "letibot-room",
  "letibot-sessionlog",
  "letibot-testenv",

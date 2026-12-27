@@ -100,6 +100,7 @@ one head connection per session it started or attached to, so asks reach it.
 | `leticode_mode` | `{session, mode}` - a point that needs nobody applies at once; `allow-all` with no boundary asks the operator (B8), and this seat's own confirmed `allow-all` comes back with `answer: restored` |
 | `leticode_model` | `{session, model}` - moves a RUNNING session to another model; the daemon's `/models` verb, so a switch that arrives mid-turn takes when the turn ends |
 | `leticode_breaker` | `{session}` - lifts that session's consecutive-refusal circuit breaker so its calls are asked again. Only the seat that STARTED the session may: another seat is refused by name, and the refusal says which seat may. A subagent's breaker is the seat that started its parent's. The person at a head lifts it with `/gate reopen`, naming no seat |
+| `leticode_door` | `{verb: hold\|release\|list, provider, for, why}` - holds one provider's rounds on this box until the release or the deadline, then lets them go oldest first (`docs/door-hold.md`) |
 | `leticode_asks` | `{session}` - the pending asks: id, the call, the options offered |
 | `leticode_answer` | `{session, ask, option, note}` - sent as the protocol's `Answer`, so it lands in the decision corpus; `answered: true` once the daemon has taken it, and `expired: true` - with when it expired and what the model was told - for an ask past its deadline, which settles nothing |
 | `leticode_diff` | `{session, full}` - the branch against its merge base: `git log --oneline`, `git diff --stat`, and the diff when `full` |

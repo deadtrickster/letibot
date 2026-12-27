@@ -16,6 +16,7 @@ pub mod channel;
 pub mod daemon;
 pub mod diff;
 pub mod docs;
+pub mod door;
 pub mod exe_stamp;
 pub mod fleet;
 pub mod guide;

@@ -67,6 +67,8 @@ sha1 = "0.10"
 # Where this box's data directory is: the store, the room's record, the nick files. One rule for
 # the launcher, the daemon, the head and this bridge, so a relative `XDG_DATA_HOME` means nothing.
 letibot-paths.workspace = true
+# `leticode_door`: the hold every daemon on the box reads before a round.
+letibot-provider.workspace = true
 # `setsid(2)`, for starting a daemon that does not die with the MCP process that spawned
 # it — the same detachment `scripts/letibot`'s `detach` gets from `setsid`/perl.
 libc = "0.2"

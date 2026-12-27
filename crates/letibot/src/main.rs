@@ -58,6 +58,7 @@ mod browser;
 mod catalogue;
 mod config_ref;
 mod doctor;
+mod door;
 mod gc;
 mod github;
 mod loglevel;
@@ -278,6 +279,7 @@ pub const VERB_WORDS: &[&str] = &[
     "catalogue",
     "dash",
     "doctor",
+    "door",
     "fb",
     "gc",
     "hold",
@@ -537,6 +539,9 @@ fn main() -> ExitCode {
                     gc::run_hold(&tail())
                 } else if word == "release" {
                     gc::run_release(&tail())
+                } else if word == "door" {
+                    // A model provider's rounds held on this box, for a router restart.
+                    door::run(&tail())
                 } else if word == "where" || word == "--where" {
                     // Which daemon serves a folder, for a program that drives letibot and must
                     // not re-derive the socket's hash. `scripts/letibot --where` execs it.

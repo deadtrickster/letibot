@@ -3013,6 +3013,7 @@ pub fn list() -> Value {
                 "required": ["session"]
             }),
         ),
+        crate::door::definition(),
         tool(
             "leticode_stop",
             "Interrupt the turn, close the session here and detach; waits for the settle.",
@@ -3260,6 +3261,7 @@ fn leticode_names() -> Vec<&'static str> {
         "leticode_mode",
         "leticode_model",
         "leticode_breaker",
+        crate::door::TOOL,
         "leticode_asks",
         "leticode_answer",
         "leticode_diff",
@@ -3572,6 +3574,7 @@ pub fn call(bridge: &Bridge, name: &str, args: &Value) -> Result<Value, String> 
         }
         "leticode_list" => Ok(bridge.list()),
         "leticode_breaker" => bridge.reopen_breaker(&session_arg(bridge, args)?),
+        crate::door::TOOL => crate::door::call(args),
         "holds" => crate::holds::holds(
             bridge,
             arg_opt_str(args, "owner")?.as_deref(),
@@ -4060,7 +4063,7 @@ mod tests {
     fn the_forty_one_tools_are_listed_with_schemas() {
         let listed = list();
         let tools = listed["tools"].as_array().expect("tools");
-        assert_eq!(tools.len(), 45, "{listed}");
+        assert_eq!(tools.len(), 46, "{listed}");
         let mut named: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
         named.sort_unstable();
         let mut want = names();
