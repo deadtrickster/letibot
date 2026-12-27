@@ -113,6 +113,30 @@ pub(crate) fn release(session: &str) {
         .remove(session);
 }
 
+/// Close every kept process: the end of a test's box, whose fake CLI would otherwise answer the
+/// next test that uses the session's id.
+#[cfg(test)]
+pub(crate) fn release_all() {
+    let kept: Vec<String> = procs()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .keys()
+        .cloned()
+        .collect();
+    for session in kept {
+        release(&session);
+    }
+}
+
+/// Whether a process is kept for `session`.
+#[cfg(test)]
+pub(crate) fn kept(session: &str) -> bool {
+    procs()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains_key(session)
+}
+
 /// Per-session Claude spend: the baseline `total_cost_usd` starts from, and the last total seen.
 fn spends() -> &'static Mutex<HashMap<String, Spend>> {
     static S: OnceLock<Mutex<HashMap<String, Spend>>> = OnceLock::new();

@@ -133,6 +133,8 @@ impl OwnBox {
 
 impl Drop for OwnBox {
     fn drop(&mut self) {
+        // Before the env lock goes: the next box may hold a session of the same id.
+        crate::harness::claude_turn::release_all();
         // A test that reads `HOME` without the lock must never be handed a removed tree.
         drop(self._env.take());
         let _ = std::fs::remove_dir_all(&self.root);
