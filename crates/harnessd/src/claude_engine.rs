@@ -246,6 +246,8 @@ pub enum Out {
     Limit(Limit),
     /// Claude Code named the model answering: its real context window, from the stream.
     Model { model: String, window: u64 },
+    /// The permission mode Claude Code says it runs at: at `init`, and when it moves by itself.
+    Mode(String),
     /// A turn's end.
     Finished(Finish),
 }
@@ -392,8 +394,10 @@ impl Mapper {
                 if let Some(r) = retry.as_ref().filter(|r| r.is_limit()) {
                     self.limit = Some(r.limit());
                 }
+                let mode = v["permissionMode"].as_str().map(|m| Out::Mode(m.into()));
                 model
                     .into_iter()
+                    .chain(mode)
                     .chain(task(&v))
                     .chain(done)
                     .chain(retry.map(Out::Retrying))
@@ -1837,6 +1841,15 @@ impl Proc {
         self.write(&set_mode_line(&id, mode))?;
         self.mode = mode.to_string();
         Ok(())
+    }
+
+    /// Claude Code leaves plan mode by itself when its plan is approved; [`Proc::set_mode`] would
+    /// otherwise skip the way back. Only that move is followed: one it makes into plan is its own
+    /// working state, and following it would end it at the next prompt.
+    pub fn mode_reported(&mut self, mode: &str) {
+        if self.mode == "plan" {
+            self.mode = mode.to_string();
+        }
     }
 
     /// A line was taken off the channel.

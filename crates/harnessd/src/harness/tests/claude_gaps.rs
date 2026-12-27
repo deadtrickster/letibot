@@ -280,3 +280,24 @@ fn an_edit_card_shows_the_diff() {
     assert_eq!(edits[0].after, "one\nTWO\nthree");
     assert_eq!(edits[0].note, "");
 }
+
+/// Claude Code leaves plan mode by itself once its plan is approved. The session's point is still
+/// read-only, so the next turn puts it back.
+#[test]
+fn an_approved_plan_does_not_leave_a_read_only_session_writing() {
+    let mut s = Seat::new("plan", Mode::READ_ONLY);
+    let cards = s.play(
+        include_str!("../../claude_engine/fixtures/plan-approved.jsonl"),
+        vec![Answer::Question(QuestionAnswer::choosing(0))],
+    );
+    assert_eq!(cards.len(), 1);
+    assert_eq!(s.answered("req-p")["behavior"], "allow");
+    s.say("and now?");
+    let modes: Vec<Value> = s
+        .written()
+        .into_iter()
+        .filter(|v| v["request"]["subtype"] == "set_permission_mode")
+        .map(|v| v["request"]["mode"].clone())
+        .collect();
+    assert_eq!(modes, vec![json!("plan")]);
+}
