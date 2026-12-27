@@ -4253,6 +4253,12 @@ impl Harness {
                     estimate: prefill_door
                         .as_deref()
                         .and_then(|d| self.prefill_estimate(d)),
+                    seat_limit: self
+                        .cfg
+                        .provider
+                        .as_ref()
+                        .and_then(|pc| self.seat_limit_of(pc))
+                        .map(|(_, limit)| limit),
                 },
                 self.cfg
                     .deadlines_for(self.cfg.provider.as_ref())

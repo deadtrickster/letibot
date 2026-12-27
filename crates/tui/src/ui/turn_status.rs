@@ -1,6 +1,6 @@
 //! The turn's status row: what the model is doing - green while it goes, yellow when slow.
 
-use crate::app::events::FirstByteWait;
+use crate::app::events::{DoorLine, FirstByteWait};
 use crate::app::*;
 use crate::ui::render::{row, trim_to, visible_width};
 use crate::ui::transcript::notice_card::tokens;
@@ -14,11 +14,7 @@ pub(crate) const TRANSIENT_MIN: usize = 12;
 
 /// The door's own wait, as the row shows it: `Queued` wins whenever the door has named a depth.
 enum DoorWait<'a> {
-    Queued {
-        queued: u64,
-        door: &'a str,
-        place: Option<&'a letibot_sessionlog::DoorPlace>,
-    },
+    Queued(&'a DoorLine),
     Waiting(&'a FirstByteWait),
 }
 
@@ -82,7 +78,7 @@ impl App {
         // `last_event_at` but not how long the door has held this prompt.
         let wait_since = match &door_wait {
             Some(DoorWait::Waiting(wait)) => Some(wait.since_ms),
-            Some(DoorWait::Queued { .. }) => self
+            Some(DoorWait::Queued(_)) => self
                 .first_byte
                 .as_ref()
                 .map(|wait| wait.since_ms)
@@ -151,14 +147,8 @@ impl App {
                 None => match (self.live_retry(), door_wait) {
                     (Some(r), _) => retry_line(r, self.first_byte.as_ref(), self.now_ms, w),
                     (None, door_wait) => match door_wait {
-                        Some(DoorWait::Queued {
-                            queued,
-                            door,
-                            place,
-                        }) => queued_line(
-                            queued,
-                            door,
-                            place,
+                        Some(DoorWait::Queued(line)) => queued_line(
+                            line,
                             self.first_byte.as_ref(),
                             status.elapsed_ms,
                             self.now_ms,
@@ -816,12 +806,8 @@ impl App {
         {
             return None;
         }
-        if let Some((queued, door, place)) = self.door_queue.as_ref() {
-            return Some(DoorWait::Queued {
-                queued: *queued,
-                door,
-                place: place.as_ref(),
-            });
+        if let Some(line) = self.door_queue.as_ref() {
+            return Some(DoorWait::Queued(line));
         }
         self.first_byte.as_ref().map(DoorWait::Waiting)
     }
@@ -930,11 +916,8 @@ fn retry_line(r: &crate::app::Retry, wait: Option<&FirstByteWait>, now_ms: u64, 
 
 /// A door holding this prompt for a slot: `queued behind N at HOST`, including the short `N queued`
 /// spelling older rows used, with the wait's size/attempt/clock while it has them.
-#[allow(clippy::too_many_arguments)]
 fn queued_line(
-    queued: u64,
-    door: &str,
-    place: Option<&letibot_sessionlog::DoorPlace>,
+    line: &DoorLine,
     wait: Option<&FirstByteWait>,
     elapsed_ms: Option<u64>,
     now_ms: u64,
@@ -944,6 +927,7 @@ fn queued_line(
     let tone = if slow { Role::Pending } else { Role::Success };
     use letibot_sessionlog::DoorPlace;
     // The door's own place for this request, when it says one: no first-byte deadline runs then.
+    let (queued, door, place) = (line.queued, &line.host, line.place.as_ref());
     let (head, short) = match place {
         Some(DoorPlace::Queued { position, depth }) => {
             let of = depth.map(|d| format!(" of {d}")).unwrap_or_default();
@@ -1002,7 +986,28 @@ fn queued_line(
     };
     // Beside the head only when the head does not already say it.
     let also = (!head.contains(&short)).then(|| short.clone());
-    let candidates = vec![
+    // How full the door is, which is why the request waits. Ahead of the size and the attempt,
+    // and given up before the place and the clock.
+    let seats = line
+        .seats
+        .filter(|_| !matches!(place, Some(DoorPlace::Restoring { .. })))
+        .map(|s| format!("seats {}/{} busy", s.busy, s.total));
+    let mut candidates = Vec::new();
+    if seats.is_some() {
+        let with = |rest: &[Option<String>]| {
+            let mut parts = vec![Some(head.clone()), also.clone(), seats.clone()];
+            parts.extend_from_slice(rest);
+            join(&parts)
+        };
+        candidates.extend([
+            with(&[size.clone(), attempt.clone(), clock.clone()]),
+            with(&[size.clone(), clock.clone()]),
+            with(&[attempt.clone(), clock.clone()]),
+            with(&[clock.clone()]),
+            join(&[Some(short.clone()), seats.clone(), clock.clone()]),
+        ]);
+    }
+    candidates.extend([
         join(&[
             Some(head.clone()),
             also.clone(),
@@ -1018,7 +1023,7 @@ fn queued_line(
         short,
         join(&[Some(head), clock.clone()]),
         clock.unwrap_or_else(|| "queued".to_string()),
-    ];
+    ]);
     let room = w.saturating_sub(2);
     let text = candidates
         .into_iter()

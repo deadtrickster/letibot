@@ -541,6 +541,7 @@ mod tests {
         SessionEvent::DoorQueue {
             host: "h".into(),
             queued,
+            seats: None,
             place: None,
         }
     }
@@ -738,6 +739,7 @@ mod tests {
             SessionEvent::DoorQueue {
                 host: "127.0.0.1:8090".into(),
                 queued: 3,
+                seats: None,
                 place: Some(letibot_sessionlog::DoorPlace::Queued {
                     position: 3,
                     depth: Some(3),

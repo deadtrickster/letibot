@@ -11,8 +11,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use letibot_provider::queue_position::Place;
 use letibot_sessionlog::hub::Hub;
-use letibot_sessionlog::{PromptProgress, SessionEvent};
+use letibot_sessionlog::{DoorSeats, PromptProgress, SessionEvent};
 
 use super::prefill_estimate::{self, Estimate};
 
@@ -51,19 +52,35 @@ fn remember(door: &str, plan: Plan) {
     }
 }
 
-/// Sessions whose door reports the request's own place (`x-llama-queue-position`), by
-/// `(session, door)`: `true` while in line. The endpoint's depth is anyone's, so it stands down.
-fn placed() -> &'static Mutex<BTreeMap<(String, String), bool>> {
-    static PLACED: OnceLock<Mutex<BTreeMap<(String, String), bool>>> = OnceLock::new();
+/// What a door that reports the request's own place last said, by `(session, door)`. The
+/// endpoint's depth is anyone's, so it stands down.
+struct Placed {
+    /// The place while in line, `None` once seated.
+    place: Option<Place>,
+    seats: Option<DoorSeats>,
+}
+
+fn placed() -> &'static Mutex<BTreeMap<(String, String), Placed>> {
+    static PLACED: OnceLock<Mutex<BTreeMap<(String, String), Placed>>> = OnceLock::new();
     PLACED.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
-pub(crate) fn door_said_its_place(session: &str, place: &letibot_provider::queue_position::Place) {
+/// Publish the door's word for this request's place, with the seats last read for it. Published
+/// under the lock, so a seat reading cannot put a place back after the request is seated.
+pub(crate) fn door_said_its_place(hub: &Hub, place: Place) {
     use letibot_provider::queue_position::Seen;
     let in_line = matches!(place.seen, Seen::Queued { .. } | Seen::Restoring { .. });
-    if let Ok(mut p) = placed().lock() {
-        p.insert((session.to_string(), place.host.clone()), in_line);
-    }
+    let mut placed = placed().lock().unwrap_or_else(|e| e.into_inner());
+    let key = (hub.session_id(), place.host.clone());
+    let seats = placed.get(&key).and_then(|p| p.seats).filter(|_| in_line);
+    placed.insert(
+        key,
+        Placed {
+            place: in_line.then(|| place.clone()),
+            seats,
+        },
+    );
+    hub.publish(super::open::door_queue_event(place, seats));
 }
 
 pub(crate) fn door_place_over(session: &str, door: &str) {
@@ -78,7 +95,44 @@ fn place_said(session: &str, door: &str) -> Option<bool> {
         .lock()
         .ok()?
         .get(&(session.to_string(), door.to_string()))
-        .copied()
+        .map(|p| p.place.is_some())
+}
+
+/// The door's working seats, at most one request per beat ([`letibot_provider::seats::seats`]).
+fn seats_of(door: &str, limit: Option<usize>) -> Option<DoorSeats> {
+    letibot_provider::seats::seats(&format!("http://{door}"))
+        .working_of(limit)
+        .map(|(busy, total)| DoorSeats {
+            busy: busy as u64,
+            total: total as u64,
+        })
+}
+
+/// The seats of a door that named this request's place, said again with the place when they change.
+/// Asked outside the lock: the door may be slow and the stream's own notes must not wait for it.
+fn say_seats_in_line(hub: &Hub, door: &str, limit: Option<usize>) {
+    let session = hub.session_id();
+    if place_said(&session, door) != Some(true) {
+        return;
+    }
+    let Some(seats) = seats_of(door, limit) else {
+        return;
+    };
+    let mut placed = placed().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(p) = placed.get_mut(&(session, door.to_string()))
+        && p.seats != Some(seats)
+        && let Some(place) = p.place.clone()
+    {
+        p.seats = Some(seats);
+        hub.publish(super::open::door_queue_event(place, Some(seats)));
+    }
+}
+
+/// The seats beside a polled depth. sushi's gauges count no seats, so it is not asked.
+fn seats_with_depth(plan: Plan, door: &str, limit: Option<usize>) -> Option<DoorSeats> {
+    matches!(plan, Plan::Slots | Plan::Prometheus)
+        .then(|| seats_of(door, limit))
+        .flatten()
 }
 
 /// The queue endpoint for a door whose progress is on its stream: a separate decision so the
@@ -226,6 +280,8 @@ pub(crate) struct Round {
     /// What the session knows about the prompt this round is sending, for the bar a door that says
     /// nothing gets anyway. `Some` only on a self-hosted door: [`super::prefill_estimate`].
     pub estimate: Option<Estimate>,
+    /// The door's `max_concurrent`: its seat count when the server does not publish one.
+    pub seat_limit: Option<usize>,
 }
 
 pub(crate) struct PrefillWatch {
@@ -338,7 +394,8 @@ impl PrefillWatch {
             );
             let mut last: Option<Reading> = None;
             // The queue depth already said, so a wait of two minutes is ONE row that moves.
-            let mut seen: Option<u64> = None;
+            let mut seen: Option<(u64, Option<DoorSeats>)> = None;
+            let limit = round.seat_limit;
             // False while the round has no turn id yet: the caller must not count the reading as
             // said, or a poll that beat the turn id is never published.
             let publish = |(processed, total, cache): Reading| -> bool {
@@ -368,7 +425,7 @@ impl PrefillWatch {
             let tell = {
                 let hub = hub.clone();
                 let door = door.clone();
-                move |queued: u64| {
+                move |queued: u64, seats: Option<DoorSeats>| {
                     if place_said(&hub.session_id(), &door).is_some() {
                         return;
                     }
@@ -377,6 +434,7 @@ impl PrefillWatch {
                         host: door.clone(),
                         queued,
                         place: None,
+                        seats,
                     });
                 }
             };
@@ -398,6 +456,7 @@ impl PrefillWatch {
                 if stream_only && progress.load(Ordering::SeqCst) {
                     return;
                 }
+                say_seats_in_line(&hub, &door, limit);
                 // A failure ends the watch: an endpoint that stopped answering is not polled again
                 // this round, and the door keeps its plan for the next one.
                 match poll(&ep, plan) {
@@ -420,15 +479,17 @@ impl PrefillWatch {
                     // that moves, not a frame every poll - and the watch keeps polling, because the
                     // wait ends with a reading and the bar takes the clause's place.
                     Ok(Some(Pick::Queued(n))) if stream_only => {
-                        if seen != Some(n) {
-                            seen = Some(n);
-                            tell(n);
+                        let now = (n, seats_with_depth(plan, &door, limit));
+                        if seen != Some(now) {
+                            seen = Some(now);
+                            tell(now.0, now.1);
                         }
                     }
                     Ok(Some(Pick::Queued(n))) if last.is_none() => {
-                        if seen != Some(n) {
-                            seen = Some(n);
-                            tell(n);
+                        let now = (n, seats_with_depth(plan, &door, limit));
+                        if seen != Some(now) {
+                            seen = Some(now);
+                            tell(now.0, now.1);
                         }
                     }
                     // Our OWN prefill ended and the depth the door reports now is somebody else's.
@@ -534,7 +595,7 @@ fn silent_stream(s: Silent, round: Round, started: Instant) {
     // was tuned to, and the guess has its own, shorter, gate below.
     let grace = (every * 6).min(Duration::from_secs(6));
     let mut next = started + prefill_estimate::ESTIMATE_AFTER;
-    let mut seen: Option<u64> = None;
+    let mut seen: Option<(u64, Option<DoorSeats>)> = None;
     let mut queued = false;
     // Whether a guessed frame reached the head. The frame that ends the bar is only for a bar that
     // was drawn: a round whose door answered inside the gate must not have an estimated 100% frame
@@ -553,6 +614,7 @@ fn silent_stream(s: Silent, round: Round, started: Instant) {
         if round.progress.load(Ordering::SeqCst) || flag.load(Ordering::SeqCst) {
             return;
         }
+        say_seats_in_line(&hub, &door, round.seat_limit);
         if queue.is_none() && started.elapsed() >= grace {
             queue = Some(queue_plan_of(&door, &ep));
             if estimate.is_none() && queue == Some(Plan::Nothing) {
@@ -571,13 +633,15 @@ fn silent_stream(s: Silent, round: Round, started: Instant) {
                 Ok(Some(Pick::Queued(_))) if place_said(&hub.session_id(), &door).is_some() => {}
                 Ok(Some(Pick::Queued(n))) => {
                     queued = true;
-                    if seen != Some(n) {
-                        seen = Some(n);
+                    let now = (n, seats_with_depth(p, &door, round.seat_limit));
+                    if seen != Some(now) {
+                        seen = Some(now);
                         round.said.store(true, Ordering::SeqCst);
                         hub.publish(SessionEvent::DoorQueue {
                             host: door.clone(),
                             queued: n,
                             place: None,
+                            seats: now.1,
                         });
                     }
                 }
@@ -1056,6 +1120,7 @@ mod tests {
             progress: flag(progress),
             said: flag(false),
             estimate: None,
+            seat_limit: None,
         }
     }
 
@@ -1205,7 +1270,7 @@ mod tests {
     /// is told both on one event while the request is in line, and nothing after it is seated.
     #[test]
     fn a_door_that_says_a_place_has_its_seats_said_with_it() {
-        use letibot_provider::queue_position::{Place, Seen};
+        use letibot_provider::queue_position::Seen;
         let (at, _asked) = serve_paths(|p| match p {
             "/metrics" => Some(prometheus_metrics(4, 2)),
             "/props" => Some(serde_json::json!({"parallel_max": 4}).to_string()),
@@ -1223,7 +1288,7 @@ mod tests {
             host: at.clone(),
             seen,
         };
-        say_place(
+        door_said_its_place(
             &hub,
             place(Seen::Queued {
                 position: 2,
@@ -1238,18 +1303,13 @@ mod tests {
             "no event carried the place and the seats: {:?}",
             events(&hub)
         );
-        say_place(&hub, place(Seen::Seated));
+        door_said_its_place(&hub, place(Seen::Seated));
         std::thread::sleep(Duration::from_millis(100));
         w.finish();
         let last = events(&hub).pop().expect("the seated event");
         assert_eq!(last["queued"], 0, "{last}");
         assert!(last.get("place").is_none(), "{last}");
         assert!(last.get("seats").is_none(), "{last}");
-    }
-
-    fn say_place(hub: &Hub, place: letibot_provider::queue_position::Place) {
-        door_said_its_place(&hub.session_id(), &place);
-        hub.publish(super::super::open::door_queue_event(place));
     }
 
     #[test]

@@ -337,6 +337,7 @@ fn a_head_that_attaches_while_a_request_is_queued_is_told_its_place() {
     let queue = |place: Option<crate::DoorPlace>, queued: u64| SessionEvent::DoorQueue {
         host: "127.0.0.1:8090".into(),
         queued,
+        seats: None,
         place,
     };
     let third = || crate::DoorPlace::Queued {

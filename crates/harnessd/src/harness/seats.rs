@@ -44,7 +44,10 @@ pub(crate) enum SeatWait {
 impl Harness {
     /// The seat limit `pc`'s door states and the address to ask for it. `None` when the door states
     /// no limit — today's behaviour — or has no http address the server could be asked at.
-    fn seat_limit_of(&self, pc: &crate::config::ProviderConfig) -> Option<(String, usize)> {
+    pub(crate) fn seat_limit_of(
+        &self,
+        pc: &crate::config::ProviderConfig,
+    ) -> Option<(String, usize)> {
         let file = self.cfg.providers_file.as_deref();
         let limit = letibot_provider::registry::max_concurrent(&pc.name, file)?;
         // The door's own address, from the same file the limit came from: two doors behind one

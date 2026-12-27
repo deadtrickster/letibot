@@ -532,3 +532,24 @@ fn a_server_is_asked_once_per_beat_and_a_mute_one_is_said_once() {
 fn a_door_that_is_not_http_asks_nothing() {
     assert_eq!(seats::parallel_max("anthropic://x"), None);
 }
+
+/// The seats at work, for a head to draw: a queued request holds none, the server's own maximum
+/// wins over the key, and gauges that count nothing are not an answer.
+#[test]
+fn the_working_seats_leave_the_line_out() {
+    let gauges = |working, max| Reading::Metrics {
+        working,
+        queued: 2,
+        max,
+    };
+    assert_eq!(gauges(4, Some(4)).working_of(None), Some((4, 4)));
+    assert_eq!(gauges(4, Some(4)).working_of(Some(2)), Some((4, 4)));
+    assert_eq!(gauges(3, None).working_of(Some(2)), Some((2, 2)));
+    assert_eq!(gauges(3, None).working_of(None), None);
+    assert_eq!(gauges(0, Some(4)).working_of(None), None);
+    assert_eq!(
+        Reading::Seats { busy: 1, slots: 2 }.working_of(None),
+        Some((1, 2))
+    );
+    assert_eq!(Reading::Unknown.working_of(Some(4)), None);
+}

@@ -447,6 +447,7 @@ pub fn one_of_each() -> Vec<SessionEvent> {
         SessionEvent::DoorQueue {
             host: "127.0.0.1:12345".into(),
             queued: 3,
+            seats: None,
             place: None,
         },
     ]

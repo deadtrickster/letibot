@@ -116,6 +116,18 @@ impl Reading {
         }
     }
 
+    /// How many of the server's own seats are working, `(busy, seats)`: a queued request holds none,
+    /// so `busy` never passes `seats`. `limit` stands in for a server that publishes no maximum.
+    /// `None` when nothing is working: a proxy whose own gauges read zero is not the server.
+    pub fn working_of(self, limit: Option<usize>) -> Option<(usize, usize)> {
+        let (busy, seats) = match self {
+            Reading::Unknown => return None,
+            Reading::Metrics { working, max, .. } => (working, max.or(limit)?),
+            Reading::Seats { busy, slots } => (busy, slots),
+        };
+        (busy > 0).then_some((busy.min(seats), seats))
+    }
+
     /// The numbers a sentence about this reading carries: `(taken, capacity)`, with the limit
     /// already folded in. `None` when the server said nothing.
     pub fn numbers(self, limit: usize) -> Option<(usize, usize)> {

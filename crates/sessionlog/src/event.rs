@@ -1975,7 +1975,17 @@ pub enum SessionEvent {
         /// (`x-llama-queue-position`). Additive: an older head reads `queued` alone.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         place: Option<DoorPlace>,
+        /// How many of the door's seats are working, when its gauges say. Additive, as `place` is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seats: Option<DoorSeats>,
     },
+}
+
+/// A door's seats as its own gauges count them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DoorSeats {
+    pub busy: u64,
+    pub total: u64,
 }
 
 /// Where one request stands at a door that reports it: in line, or loading its cache back.

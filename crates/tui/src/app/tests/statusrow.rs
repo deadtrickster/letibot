@@ -1612,6 +1612,7 @@ fn a_door_holding_our_prompt_says_what_stands_ahead_of_it() {
         SessionEvent::DoorQueue {
             host: "127.0.0.1:12345".into(),
             queued: 3,
+            seats: None,
             place: None,
         },
     )));
@@ -1632,6 +1633,7 @@ fn a_door_holding_our_prompt_says_what_stands_ahead_of_it() {
         SessionEvent::DoorQueue {
             host: "127.0.0.1:12345".into(),
             queued: 5,
+            seats: None,
             place: None,
         },
     )));
@@ -1661,6 +1663,7 @@ fn a_door_holding_our_prompt_says_what_stands_ahead_of_it() {
         SessionEvent::DoorQueue {
             host: "127.0.0.1:12345".into(),
             queued: 0,
+            seats: None,
             place: None,
         },
     )));
@@ -1717,6 +1720,7 @@ fn a_door_that_reports_our_place_says_it_and_the_restore() {
         SessionEvent::DoorQueue {
             host: "192.168.1.79:8084".into(),
             queued: 3,
+            seats: None,
             place: Some(letibot_sessionlog::DoorPlace::Queued {
                 position: 3,
                 depth: Some(7),
@@ -1739,6 +1743,7 @@ fn a_door_that_reports_our_place_says_it_and_the_restore() {
         SessionEvent::DoorQueue {
             host: "192.168.1.79:8084".into(),
             queued: 0,
+            seats: None,
             place: Some(letibot_sessionlog::DoorPlace::Restoring {
                 tier: "disk".into(),
                 done: 41_000,
@@ -1755,6 +1760,7 @@ fn a_door_that_reports_our_place_says_it_and_the_restore() {
         SessionEvent::DoorQueue {
             host: "192.168.1.79:8084".into(),
             queued: 0,
+            seats: None,
             place: None,
         },
     )));
@@ -1789,6 +1795,7 @@ fn a_place_that_comes_after_the_guessed_bar_takes_the_row() {
         |place: Option<letibot_sessionlog::DoorPlace>, queued: u64| SessionEvent::DoorQueue {
             host: host.into(),
             queued,
+            seats: None,
             place,
         };
     let row = say(&mut a, 2_500, guess(1_500));
@@ -1888,6 +1895,7 @@ fn a_retry_does_not_keep_the_depth_of_the_send_it_replaced() {
         SessionEvent::DoorQueue {
             host: "127.0.0.1:12345".into(),
             queued: 3,
+            seats: None,
             place: None,
         },
     )));
@@ -1955,6 +1963,7 @@ fn a_first_byte_wait_holds_one_state_and_tone_across_its_events() {
         SessionEvent::DoorQueue {
             host: "192.168.1.79:8090".into(),
             queued: 1,
+            seats: None,
             place: None,
         },
     )));
@@ -2034,6 +2043,7 @@ fn a_first_byte_wait_holds_one_state_and_tone_across_its_events() {
         SessionEvent::DoorQueue {
             host: "192.168.1.79:8090".into(),
             queued: 0,
+            seats: None,
             place: None,
         },
     )));

@@ -391,6 +391,7 @@ mod said {
         SessionEvent::DoorQueue {
             host: "lab2x1".into(),
             queued,
+            seats: None,
             place: None,
         }
     }

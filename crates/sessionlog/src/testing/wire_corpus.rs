@@ -201,6 +201,7 @@ fn after_attach(hub: &Hub) {
     hub.publish(SessionEvent::DoorQueue {
         host: "127.0.0.1:12345".into(),
         queued: 3,
+        seats: None,
         place: None,
     });
     // The operator's own run, started: the event a head reads a `!` line's job and start off.

@@ -6023,8 +6023,7 @@ pub(crate) fn provider_notes(
                 }
                 // The door's word for this request's place: the wait row's clause, live only.
                 letibot_provider::openai::Heard::Queue(place) => {
-                    super::prefill_watch::door_said_its_place(&hub.session_id(), &place);
-                    hub.publish(door_queue_event(place))
+                    super::prefill_watch::door_said_its_place(&hub, place)
                 }
                 letibot_provider::openai::Heard::QueueWait(_) => unreachable!("filed above"),
             };
@@ -6036,6 +6035,7 @@ pub(crate) fn provider_notes(
 /// nothing else: non-zero while in line, zero once the request is out of it.
 pub(crate) fn door_queue_event(
     place: letibot_provider::queue_position::Place,
+    seats: Option<letibot_sessionlog::DoorSeats>,
 ) -> letibot_sessionlog::SessionEvent {
     use letibot_provider::queue_position::Seen;
     use letibot_sessionlog::DoorPlace;
@@ -6052,6 +6052,7 @@ pub(crate) fn door_queue_event(
         host: place.host,
         queued,
         place: place_now,
+        seats,
     }
 }
 

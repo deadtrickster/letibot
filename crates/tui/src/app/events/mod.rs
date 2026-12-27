@@ -24,6 +24,17 @@ mod transcript;
 mod turn;
 mod warnings;
 
+/// What the door says while it holds this round's request (`SessionEvent::DoorQueue`).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct DoorLine {
+    pub(crate) queued: u64,
+    pub(crate) host: String,
+    /// The door's own word for this request's place, when it reports one.
+    pub(crate) place: Option<letibot_sessionlog::DoorPlace>,
+    /// The door's working seats, when its gauges say.
+    pub(crate) seats: Option<letibot_sessionlog::DoorSeats>,
+}
+
 /// The daemon's last word on a round that has sent its prompt and had nothing back
 /// (`SessionEvent::FirstByte`). Every field but `since_ms` is the daemon's reading at the send:
 /// the model, the prompt's size, whether the door has ever been sent this session's prompt, which
