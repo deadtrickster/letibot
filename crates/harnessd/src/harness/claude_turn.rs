@@ -822,29 +822,14 @@ impl Harness {
     }
 
     /// The hub this session's permissions are raised on, and the name it asks under: a child's go to
-    /// the root of its tree, as `subagent_ask_target` sends any child's.
+    /// the root of its tree, the target its spawn gave its adjudicator too.
     fn claude_ask_target(&self) -> (Arc<Hub>, Option<SubagentAsk>) {
-        let me = &self.cfg.session_id;
         let root = self
-            .job_watch
+            .asks_as
             .as_ref()
-            .map(|w| w.tree_root().to_string())
-            .filter(|root| root != me)
-            .and_then(|root| self.session_registry.get(&root));
+            .and_then(|who| Some((self.session_registry.get(&who.root)?, who.clone())));
         match root {
-            Some(hub) => {
-                let asker = SubagentAsk {
-                    handle: me.clone(),
-                    task: self
-                        .session_registry
-                        .brief(me)
-                        .map(|b| b.title)
-                        .unwrap_or_default(),
-                    root: hub.session_id(),
-                    ..SubagentAsk::default()
-                };
-                (hub, Some(asker))
-            }
+            Some((hub, who)) => (hub, Some(who)),
             None => (self.hub.clone(), None),
         }
     }

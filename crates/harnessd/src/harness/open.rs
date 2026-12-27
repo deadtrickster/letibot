@@ -4951,6 +4951,7 @@ impl Harness {
             call_pool: turns::CallPool::new(),
             background_after,
             session_registry: session_registry.clone(),
+            asks_as: None,
             tasks: parts.tasks.clone(),
             mode_source,
             point_is_own,
