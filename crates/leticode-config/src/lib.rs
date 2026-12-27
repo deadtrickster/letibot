@@ -3640,9 +3640,12 @@ pub const DEFAULT_DAEMON_MAX_RUNNING: usize = 32;
 
 /// `[seat]` in a `leticode.toml`: where a session with no head runs its tools. See
 /// [`SeatDefault`] for the two words and what each means.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SeatKeys {
     pub default: Option<SeatDefault>,
+    /// Folders whose files are copied into a VM when a message names them. The user file only: a
+    /// project file is writable by the sessions it governs, and this decides what leaves the host.
+    pub brief_roots: Option<Vec<String>>,
 }
 
 /// `[seat] default`: the placement a HEADLESS seat gets - a package, a subagent, a queue gate,
@@ -3680,7 +3683,8 @@ impl SeatDefault {
 }
 
 fn seat_keys(value: &toml::Value, path: &Path, text: &str, user: bool) -> Result<SeatKeys, String> {
-    let keys = "the key is `default` (\"vm\" or \"host\")";
+    let keys = "the keys are `default` (\"vm\" or \"host\") and `brief_roots` (a list of folders, \
+                user file only)";
     let table = table_at(value, path, text, "seat", keys)?;
     let mut out = SeatKeys::default();
     for (key, v) in table {
@@ -3695,6 +3699,30 @@ fn seat_keys(value: &toml::Value, path: &Path, text: &str, user: bool) -> Result
                 })?;
                 out.default =
                     Some(SeatDefault::parse(word).map_err(|why| format!("{from}: {why}"))?);
+            }
+            "brief_roots" if !user => {
+                return Err(format!(
+                    "{from}: [seat] brief_roots says which host files a VM may be given and is read \
+                     from the user's leticode.toml only"
+                ));
+            }
+            "brief_roots" => {
+                let roots = v.as_array().and_then(|a| {
+                    a.iter()
+                        .map(|r| r.as_str().map(str::to_string))
+                        .filter(|r| {
+                            r.as_deref()
+                                .is_none_or(|r| r.starts_with('/') || r.starts_with("~/"))
+                        })
+                        .collect::<Option<Vec<String>>>()
+                        .filter(|kept| kept.len() == a.len())
+                });
+                out.brief_roots = Some(roots.ok_or_else(|| {
+                    format!(
+                        "{from}: [seat] brief_roots is a list of folders, each starting with `/` \
+                         or `~/`"
+                    )
+                })?);
             }
             other => return Err(format!("{from}: [seat] `{other}` is not a key; {keys}")),
         }
@@ -5050,6 +5078,11 @@ impl LeticodeConfig {
             // the one that knows whether a VM suits it.
             seat: SeatKeys {
                 default: other.seat.default.or(self.seat.default),
+                brief_roots: other
+                    .seat
+                    .brief_roots
+                    .clone()
+                    .or_else(|| self.seat.brief_roots.clone()),
             },
             catalogue: CatalogueKeys {
                 refresh: other.catalogue.refresh.or(self.catalogue.refresh),

@@ -469,7 +469,10 @@ pub const LETICODE: File = File {
             path: "seat",
             note: "Where a session with NO HEAD runs its tools: a package, a subagent, a queue gate. An interactive top-level session is the host whatever this says, and `vm`/`--vm`/`--host` on a start is honoured over it. A machine that cannot start a VM (`firecode doctor`) starts the seat on the host and says why, in one warning.",
             needs: "",
-            keys: &[k("default", "\"vm\" | \"host\"", "\"vm\"", PW, "placement a headless seat gets: a firecode VM, or this machine", "\"host\"")],
+            keys: &[
+                k("default", "\"vm\" | \"host\"", "\"vm\"", PW, "placement a headless seat gets: a firecode VM, or this machine", "\"host\""),
+                k("brief_roots", "list of folders", "[\"~/letibot-build/design\"]", U, "a file under one of these that a message names is copied into the session's VM, read-only at the same path", "[\"~/design\"]"),
+            ],
         },
         Table {
             path: "catalogue",

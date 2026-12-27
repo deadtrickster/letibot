@@ -3281,6 +3281,39 @@ fn the_seat_default_is_read_at_both_levels_and_refused_by_name() {
     assert!(why.contains("is not a key"), "{why}");
 }
 
+/// `[seat] brief_roots` is the user file's alone: a project file is written by the sessions it
+/// governs, so one that sets it is refused.
+#[test]
+fn the_brief_roots_are_read_from_the_user_file_only() {
+    let dir = project_dir("seat_brief_roots");
+    let file = write_file(
+        &dir,
+        "[seat]\nbrief_roots = [\"~/design\", \"/srv/briefs\"]\n",
+    );
+    let user = LeticodeConfig::load_as(&file, Level::User).unwrap();
+    assert_eq!(
+        user.seat.brief_roots,
+        Some(vec!["~/design".to_string(), "/srv/briefs".to_string()])
+    );
+    assert_eq!(
+        user.overridden_by(&LeticodeConfig::default())
+            .seat
+            .brief_roots,
+        user.seat.brief_roots,
+        "a project that said nothing leaves the user's list"
+    );
+    let why = LeticodeConfig::load_as(&file, Level::Project).unwrap_err();
+    assert!(
+        why.contains("brief_roots") && why.contains("user's"),
+        "{why}"
+    );
+    for bad in ["[\"design\"]", "[1]", "\"~/design\""] {
+        let file = write_file(&dir, &format!("[seat]\nbrief_roots = {bad}\n"));
+        let why = LeticodeConfig::load_as(&file, Level::User).unwrap_err();
+        assert!(why.contains("list of folders"), "{bad}: {why}");
+    }
+}
+
 /// `[web_fetch]`: the fallback switch and the preferred path, at both levels, project wins, and a
 /// word outside the two refused by name.
 #[test]

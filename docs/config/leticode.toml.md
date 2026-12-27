@@ -417,6 +417,7 @@ Where a session with NO HEAD runs its tools: a package, a subagent, a queue gate
 | key | type | default | level | meaning |
 |---|---|---|---|---|
 | `default` | "vm" \| "host" | "vm" | both, project wins | placement a headless seat gets: a firecode VM, or this machine |
+| `brief_roots` | list of folders | ["~/letibot-build/design"] | user only | a file under one of these that a message names is copied into the session's VM, read-only at the same path |
 
 ## `[catalogue]`
 
