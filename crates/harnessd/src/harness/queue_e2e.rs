@@ -114,6 +114,14 @@ impl Fixture {
         })
     }
 
+    /// [`Fixture::new`] seated in a checkout: `[queue] owner` is read per repository of the
+    /// workspace, so a session seated in none is told nothing of the queue.
+    fn in_a_checkout(tag: &str) -> Option<Self> {
+        let fx = Self::new(tag)?;
+        git(fx.dir.path(), &["init", "-q", "-b", "main"]);
+        Some(fx)
+    }
+
     /// The runner, with the children `start_worktree` would have recorded. `for_enqueue` is the
     /// test-only constructor beside the type: the four facts the enqueue reads, and `None` for the
     /// eleven a spawn reads.
@@ -823,7 +831,7 @@ fn a_daemon_with_no_store_refuses_by_name() {
 /// the worktree and the operator's door. A review merely blocked tells the project nothing.
 #[test]
 fn a_review_handed_to_the_project_is_told_once_and_a_blocked_one_is_not() {
-    let Some(f) = Fixture::new("handover") else {
+    let Some(f) = Fixture::in_a_checkout("handover") else {
         return;
     };
     let s = f.store();
@@ -888,7 +896,7 @@ fn a_review_handed_to_the_project_is_told_once_and_a_blocked_one_is_not() {
 /// them, gets its own paragraph and names none of the three.
 #[test]
 fn entries_of_one_cause_are_one_notice_and_a_group_that_grew_says_only_the_new_one() {
-    let Some(f) = Fixture::new("one-cause") else {
+    let Some(f) = Fixture::in_a_checkout("one-cause") else {
         return;
     };
     let s = f.store();
@@ -981,7 +989,7 @@ fn entries_of_one_cause_are_one_notice_and_a_group_that_grew_says_only_the_new_o
 /// state, the queue's evidence and the next step.
 #[test]
 fn a_stuck_landing_is_told_to_its_root_session_once_with_the_next_step() {
-    let Some(f) = Fixture::new("stuck-told") else {
+    let Some(f) = Fixture::in_a_checkout("stuck-told") else {
         return;
     };
     let s = f.store();
@@ -1073,7 +1081,7 @@ fn a_stuck_landing_is_told_to_its_root_session_once_with_the_next_step() {
 #[test]
 fn a_row_behind_a_red_target_is_told_to_its_root_session_once_with_the_cause() {
     use letibot_tokencore::store::{HealthState, MergeGateOutcome, MergeGateStep, TargetHealth};
-    let Some(f) = Fixture::new("behind-told") else {
+    let Some(f) = Fixture::in_a_checkout("behind-told") else {
         return;
     };
     let s = f.store();
@@ -2043,7 +2051,7 @@ fn the_launcher_flag_reaches_the_store_before_the_first_queue_pass() {
 /// verdict is NOT repeated here - a verdict has its own door to the session that made the branch.
 #[test]
 fn the_author_of_a_branch_is_told_what_became_of_it_once_per_move() {
-    let Some(f) = Fixture::new("lifecycle-once") else {
+    let Some(f) = Fixture::in_a_checkout("lifecycle-once") else {
         return;
     };
     let t0 = crate::mergequeue::gate::now_ms();
@@ -2143,7 +2151,7 @@ fn the_author_of_a_branch_is_told_what_became_of_it_once_per_move() {
 #[test]
 fn a_limit_wait_and_the_review_that_follows_are_told_once_each() {
     use crate::mergequeue::notices;
-    let Some(f) = Fixture::new("lifecycle-limit") else {
+    let Some(f) = Fixture::in_a_checkout("lifecycle-limit") else {
         return;
     };
     let t0 = crate::mergequeue::gate::now_ms();
@@ -2231,7 +2239,7 @@ fn a_limit_wait_and_the_review_that_follows_are_told_once_each() {
 /// the merge row's own, and its author is a point read of the review row.
 #[test]
 fn the_day_is_the_stores_bound_and_a_landing_today_keeps_its_author() {
-    let Some(f) = Fixture::new("lifecycle-day") else {
+    let Some(f) = Fixture::in_a_checkout("lifecycle-day") else {
         return;
     };
     let now = crate::mergequeue::gate::now_ms();

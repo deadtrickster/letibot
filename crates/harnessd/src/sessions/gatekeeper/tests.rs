@@ -330,13 +330,13 @@ impl Fixture {
             .clone()
     }
 
+    /// The late tier: the head is the build's fixed text, and a session's own lines ride after it.
     fn prompt<'p>(&self, sessions: &'p Sessions<'_>) -> &'p str {
         &sessions
             .open
             .get(&queue_of(&self.cfg))
             .expect("the queue's session is open")
-            .config()
-            .system
+            .late_system()
     }
 
     fn store(&self) -> Store {
@@ -438,8 +438,7 @@ fn the_session_is_told_what_its_board_is() {
             .open
             .get(&f.cfg.session_id)
             .expect("the daemon's own session is open")
-            .config()
-            .system
+            .late_system()
             .contains("You are the review queue"),
         "the paragraph goes to the queue's session and to no other"
     );

@@ -66,6 +66,8 @@ fn refusing_model_stub() -> u16 {
 }
 
 fn config(store: &std::path::Path, session_id: &str, model_port: u16) -> Config {
+    // The box's own providers.toml would move the session onto a live model.
+    letibot_testenv::isolate();
     let mut cfg = Config::for_this_box("/tmp");
     cfg.dialect = Dialect::Qwen;
     cfg.store = Some(store.to_path_buf());

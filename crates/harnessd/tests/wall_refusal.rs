@@ -34,6 +34,8 @@ const LLAMACPP_REFUSAL: &str = r#"{"error":{"code":400,"message":"request (15041
 const INVALID_TOKENS: &str = r#"{"error":{"code":400,"message":"Prompt contains invalid tokens","type":"invalid_request_error"}}"#;
 
 fn config(store: &std::path::Path, session_id: &str) -> Config {
+    // The box's own providers.toml would move the session onto a live model.
+    letibot_testenv::isolate();
     let mut cfg = Config::for_this_box("/tmp");
     cfg.dialect = WANTED;
     // No retry ladder: a refusal is deterministic in the bytes, and waiting 1+2+4+8+16+32 seconds to

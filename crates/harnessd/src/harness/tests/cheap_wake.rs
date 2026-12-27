@@ -15,6 +15,7 @@ type Asked = Vec<(Option<bool>, Option<u32>)>;
 struct Recorder {
     seen: Arc<Mutex<Asked>>,
     finish: letibot_backend::Finish,
+    text: &'static str,
     reasoning: &'static str,
     reshapes: bool,
 }
@@ -45,7 +46,7 @@ impl letibot_backend::MessagesBackend for Recorder {
             .unwrap()
             .push((req.thinking, req.max_output_tokens));
         Ok(letibot_backend::Completion {
-            text: String::new(),
+            text: self.text.into(),
             reasoning: self.reasoning.into(),
             tool_calls: Vec::new(),
             finish: self.finish.clone(),
@@ -70,12 +71,19 @@ fn a_harness(
     finish: letibot_backend::Finish,
     reasoning: &'static str,
 ) -> Option<(Harness, Seen, std::path::PathBuf)> {
-    a_harness_on(id, finish, reasoning, false)
+    a_harness_on(id, finish, "", reasoning, false)
+}
+
+/// A door that answers in words, for a test that counts requests: a full turn asks an empty answer
+/// again.
+fn a_harness_that_answers(id: &str) -> Option<(Harness, Seen, std::path::PathBuf)> {
+    a_harness_on(id, letibot_backend::Finish::Stop, "noted", "", false)
 }
 
 fn a_harness_on(
     id: &str,
     finish: letibot_backend::Finish,
+    text: &'static str,
     reasoning: &'static str,
     reshapes: bool,
 ) -> Option<(Harness, Seen, std::path::PathBuf)> {
@@ -93,6 +101,7 @@ fn a_harness_on(
     h.provider = Some(Box::new(Recorder {
         seen: seen.clone(),
         finish,
+        text,
         reasoning,
         reshapes,
     }));
@@ -166,6 +175,9 @@ fn a_door_that_refuses_once(id: &str) -> Option<(Harness, Seen, std::path::PathB
     cfg.dialect = crate::Dialect::Qwen;
     cfg.session_id = id.into();
     cfg.vocab_gguf = Some(gguf);
+    // The refusal has to end the turn: a session that retries would ask again and be answered.
+    cfg.http_retries = 0;
+    cfg.endpoint_waits = Vec::new();
     let parts = Parts::load(&cfg).expect("the vocabulary loads");
     let mut h = Harness::open(&parts, cfg, Hub::new(id)).expect("the session opens");
     let seen: Seen = Arc::default();
@@ -298,9 +310,13 @@ fn a_silent_end_after_a_cheap_wake_is_not_nudged() {
 /// cheap one would change the prompt's head and cost the next turn a whole prefill.
 #[test]
 fn a_passing_by_wake_keeps_the_prompt_on_a_door_whose_template_reads_the_switch() {
-    let Some((mut h, seen, dir)) =
-        a_harness_on("s-r169-reshapes", letibot_backend::Finish::Stop, "", true)
-    else {
+    let Some((mut h, seen, dir)) = a_harness_on(
+        "s-r169-reshapes",
+        letibot_backend::Finish::Stop,
+        "",
+        "",
+        true,
+    ) else {
         return;
     };
     let me = h.cfg.session_id.clone();
@@ -329,8 +345,7 @@ fn a_passing_by_wake_keeps_the_prompt_on_a_door_whose_template_reads_the_switch(
 /// them under the one heading.
 #[test]
 fn a_wake_whose_whole_take_is_held_notes_runs_no_turn() {
-    let Some((mut h, seen, dir)) = a_harness("s-r8188-notes", letibot_backend::Finish::Stop, "")
-    else {
+    let Some((mut h, seen, dir)) = a_harness_that_answers("s-r8188-notes") else {
         return;
     };
     let me = h.cfg.session_id.clone();
@@ -424,13 +439,46 @@ fn a_wake_whose_whole_take_is_held_notes_runs_no_turn() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Held notes and a cause of the wake's own: the cause opens the turn and the note rides it.
+#[test]
+fn a_held_note_rides_the_turn_something_else_opens() {
+    let Some((mut h, seen, dir)) = a_harness_that_answers("s-r8188-rides") else {
+        return;
+    };
+    let me = h.cfg.session_id.clone();
+    crate::room::wake::push_chat_in(
+        &me,
+        "host",
+        7621,
+        Reach::Passing,
+        "#7621 [host] from s-b (session) to all, passing by\n> fyi".into(),
+        true,
+    );
+    h.board_notices.push("the board moved".into());
+    h.wake()
+        .expect("the wake runs")
+        .expect("the board's news opened a turn");
+    assert_eq!(seen.lock().unwrap().len(), 1, "one turn for both");
+    let said: String = h
+        .session
+        .items
+        .iter()
+        .map(letibot_sessionlog::view::body_of)
+        .collect();
+    assert!(
+        said.contains("the board moved") && said.contains("#7621"),
+        "{said}"
+    );
+    assert_eq!(crate::room::wake::waiting(&me), 0, "the note was said");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// One message is read once, whatever pushes it again. The room's delivery is at least once: a
 /// coordinator restart re-pushed a line the session had already read, and the next bell read it
 /// again as a turn. The ack a door writes is the mark; a push at or below it is dropped at the pen.
 #[test]
 fn a_room_line_a_turn_already_carried_is_not_a_turn_again() {
-    let Some((mut h, seen, dir)) = a_harness("s-r8188-said", letibot_backend::Finish::Stop, "")
-    else {
+    let Some((mut h, seen, dir)) = a_harness_that_answers("s-r8188-said") else {
         return;
     };
     let me = h.cfg.session_id.clone();

@@ -62,6 +62,8 @@ fn seeded(tag: &str) -> (std::path::PathBuf, std::path::PathBuf, String, String)
 }
 
 fn config(store: &std::path::Path, workspace: &std::path::Path, session_id: &str) -> Config {
+    // The box's own providers.toml would move the session onto a live model.
+    letibot_testenv::isolate();
     let mut cfg = Config::for_this_box(workspace);
     cfg.dialect = Dialect::Qwen;
     cfg.store = Some(store.to_path_buf());

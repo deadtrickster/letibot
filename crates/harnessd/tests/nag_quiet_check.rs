@@ -9,7 +9,8 @@
 //! The predicate is `letibot_tools::builtins::todo::check_names_no_act`, shared with the bridge's
 //! seat so the two doors cannot disagree about which sentences those are.
 
-use std::time::Duration;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use letibot_harnessd::config::Config;
 use letibot_harnessd::{Dialect, Parts, Sessions};
@@ -21,7 +22,13 @@ use letibot_turn::Endpoint;
 
 mod support;
 
+use support::canned::Frame;
+use support::qwen::a_plain_answer_turn;
+use support::stub::{read_request, write_frames, write_props};
+
 fn config(store: &std::path::Path, session_id: &str) -> Config {
+    // The box's own providers.toml would move the session onto a live model.
+    letibot_testenv::isolate();
     let mut cfg = Config::for_this_box("/tmp");
     cfg.dialect = Dialect::Qwen;
     cfg.store = Some(store.to_path_buf());
@@ -69,9 +76,9 @@ fn waiting() -> TodoItem {
         TodoStatus::InProgress,
         vec![TodoNeed::External {
             what: "the fork's CI".into(),
-            // A hundred ms short of the two-hour quiet window: the clock arms the re-ask at its
-            // end plus a second, so the pass below is that re-ask and not a first word.
-            since_ms: Some(now_ms - (2 * 3_600_000 - 100)),
+            // Five seconds short of the two-hour quiet window, so the session is open before it
+            // closes: the clock arms the re-ask at its end plus a second.
+            since_ms: Some(now_ms - (2 * 3_600_000 - 5_000)),
         }],
     )
 }
@@ -122,7 +129,17 @@ fn opened<'a>(
     path: &std::path::Path,
     session_id: &str,
 ) -> (Sessions<'a>, std::sync::Arc<Registry>) {
-    let cfg = config(path, session_id);
+    opened_on(parts, path, session_id, Endpoint::new("127.0.0.1", 1))
+}
+
+fn opened_on<'a>(
+    parts: &'a Parts,
+    path: &std::path::Path,
+    session_id: &str,
+    door: Endpoint,
+) -> (Sessions<'a>, std::sync::Arc<Registry>) {
+    let mut cfg = config(path, session_id);
+    cfg.endpoint = door;
     let registry = Registry::new();
     registry
         .create(session_id, "", Sessions::wiring(&cfg))
@@ -130,6 +147,41 @@ fn opened<'a>(
     let sessions =
         Sessions::open_first(parts, cfg.clone(), registry.clone()).expect("the session opens");
     (sessions, registry)
+}
+
+/// A door that answers every round with `frames`, and how many rounds it was asked.
+fn a_door_that_answers(frames: Vec<Frame>) -> (Endpoint, std::sync::Arc<AtomicUsize>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("an ephemeral port");
+    let addr = listener.local_addr().expect("the bound address");
+    let asked = std::sync::Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { return };
+            let (line, _) = read_request(stream.try_clone().expect("clone the socket"));
+            if line.starts_with("GET ") {
+                let _ = write_props(stream);
+                continue;
+            }
+            count.fetch_add(1, Ordering::SeqCst);
+            let _ = write_frames(stream, &frames);
+        }
+    });
+    (Endpoint::new(addr.ip().to_string(), addr.port()), asked)
+}
+
+/// Sleep until the armed check is due. The deadline is read off the clock, so neither a fast pass nor
+/// a slow open decides the test.
+fn wait_until_due(sessions: &Sessions) {
+    let at = sessions
+        .next_nag_at()
+        .expect("the premise: the plan arms the check");
+    let left = at.saturating_duration_since(Instant::now());
+    assert!(
+        left < Duration::from_secs(10),
+        "the premise: the check is due within seconds, not in {left:?}"
+    );
+    std::thread::sleep(left);
 }
 
 /// A check turn ran: its sentence is in the log as a row the AGENT appended. This is what the
@@ -175,10 +227,7 @@ fn a_parked_plan_is_said_and_starts_no_turn() {
     let parts = load_parts(&path, &id);
     let (mut sessions, registry) = opened(&parts, &path, &id);
     sessions.set_nag_window(Duration::from_millis(1));
-    assert!(
-        sessions.next_nag_at().is_some(),
-        "the premise: a parked plan still arms the check"
-    );
+    wait_until_due(&sessions);
 
     assert_eq!(
         sessions.deliver_due_nags(),
@@ -205,6 +254,39 @@ fn a_parked_plan_is_said_and_starts_no_turn() {
     assert_eq!(recorded(&hub).len(), 1, "still one line");
 }
 
+/// A room line nothing rang for does not turn the parked check into a turn, and stays owed to the
+/// next one.
+#[test]
+fn a_held_room_note_does_not_make_a_parked_check_a_turn() {
+    let Some(_) = letibot_harnessd::vocab_gguf() else {
+        eprintln!("SKIP: no GGUF vocab available");
+        return;
+    };
+    let (_dir, path, id) = seeded("noted", vec![parked()]);
+    let parts = load_parts(&path, &id);
+    let (mut sessions, registry) = opened(&parts, &path, &id);
+    letibot_harnessd::room::wake::push_chat_in(
+        &id,
+        "host",
+        7,
+        letibot_room::chat::Reach::Passing,
+        "#7 [host] from s-b (session) to all, passing by\n> fyi".into(),
+        true,
+    );
+    sessions.set_nag_window(Duration::from_millis(1));
+    wait_until_due(&sessions);
+
+    assert_eq!(sessions.deliver_due_nags(), 0, "a note opens no turn");
+    let hub = registry.get(&id).expect("the session's hub");
+    assert!(!woke_the_model(&hub), "and no row was pushed in");
+    assert_eq!(recorded(&hub).len(), 1, "the check is recorded");
+    assert_eq!(
+        letibot_harnessd::room::wake::waiting(&id),
+        1,
+        "the note is still owed"
+    );
+}
+
 /// The other passive sentence: every row waits on a wait that reports its own ending, and this
 /// pass is its re-ask after the silence.
 #[test]
@@ -213,17 +295,16 @@ fn a_reasked_wait_is_said_and_starts_no_turn() {
         eprintln!("SKIP: no GGUF vocab available");
         return;
     };
-    let (_dir, path, id) = seeded("waiting", vec![waiting()]);
+    let (_dir, path, id) = seeded("waiting", Vec::new());
     let parts = load_parts(&path, &id);
+    // Stamped after the vocabulary load, so only the open runs against the closing window.
+    Store::open(&path)
+        .expect("the store")
+        .put_todos(&id, &[waiting()])
+        .expect("the todo row");
     let (mut sessions, registry) = opened(&parts, &path, &id);
     sessions.set_nag_window(Duration::from_millis(1));
-    assert!(
-        sessions.next_nag_at().is_some(),
-        "the premise: an all-waits plan still arms the check"
-    );
-    // Past the window's end plus the second of drift the clock keeps, and long before the next
-    // one, which is twice as wide again.
-    std::thread::sleep(Duration::from_millis(1_500));
+    wait_until_due(&sessions);
 
     assert_eq!(
         sessions.deliver_due_nags(),
@@ -251,12 +332,20 @@ fn a_plan_with_a_free_row_still_wakes_the_session() {
     };
     let (_dir, path, id) = seeded("free", vec![parked(), free()]);
     let parts = load_parts(&path, &id);
-    let (mut sessions, _registry) = opened(&parts, &path, &id);
+    // A door that answers: only a turn that ran is counted, and a refused one is not.
+    let frames = a_plain_answer_turn(&parts.vocab, "reading the plan", "on it", 30);
+    let (door, asked) = a_door_that_answers(frames);
+    let (mut sessions, registry) = opened_on(&parts, &path, &id, door);
     sessions.set_nag_window(Duration::from_millis(1));
+    wait_until_due(&sessions);
 
     assert_eq!(
         sessions.deliver_due_nags(),
         1,
         "a row the model can act on wakes it, parked rows or not"
     );
+    assert_eq!(asked.load(Ordering::SeqCst), 1, "the model was asked once");
+    let hub = registry.get(&id).expect("the session's hub");
+    assert!(woke_the_model(&hub), "the check is a row of the turn");
+    assert!(recorded(&hub).is_empty(), "and not a record beside it");
 }

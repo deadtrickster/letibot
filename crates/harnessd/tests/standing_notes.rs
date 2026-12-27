@@ -67,6 +67,8 @@ fn opened_over(
     box_dirs: letibot_harnessd::leticode_config::BoxDirs,
     box_skills: letibot_tools::builtins::skill::SkillDirs,
 ) -> (Harness, TempDir) {
+    // The box's own config is not this test's: a session opened on it reaches a live model.
+    letibot_testenv::isolate();
     let dir = TempDir::new("store");
     let mut cfg = Config::for_this_box(workspace);
     cfg.dialect = Dialect::Qwen;
@@ -153,9 +155,9 @@ fn the_box_a_session_reads_is_the_one_its_config_names() {
     );
 }
 
-/// An `AGENTS.md` edited between the compose and the rebuild refreshes the late tier, and
-/// the head - the build's fixed text - does not move for a note. Driven at the seam every fork
-/// computes its next prefix through, without a model server.
+/// An `AGENTS.md` edited between the compose and the rebuild refreshes the late tier when the fork
+/// opens the next base, not at the probe before it, and the head - the build's fixed text - does
+/// not move for a note. The fork is `/clear`'s, which needs no model server.
 #[test]
 fn an_edited_agents_md_refreshes_the_late_tier_and_keeps_the_head() {
     let Some(_) = letibot_harnessd::vocab_gguf() else {
@@ -184,6 +186,14 @@ fn an_edited_agents_md_refreshes_the_late_tier_and_keeps_the_head() {
     let next = h.config().system.clone();
     assert_eq!(next, before, "the head stays the fixed text");
     assert!(!next.contains("note-rebuild-one") && !next.contains("note-rebuild-two"));
+    assert!(
+        h.late_system().contains("note-rebuild-one"),
+        "a probe leaves the late tier the live conversation was sent: {}",
+        h.late_system()
+    );
+    h.clear_conversation(None)
+        .expect("the fork opens the next base");
+    assert_eq!(h.config().system, before, "the fork keeps the head");
     assert!(
         h.late_system().contains("note-rebuild-two"),
         "the new generation is in the late tier: {}",
