@@ -1337,12 +1337,13 @@ fn job_results_older_than_the_last_turn_are_a_row_and_never_a_turn() {
             },
         ],
     );
-    // And two jobs that ended BEFORE that turn, neither of them ever told.
+    // And two jobs that ended BEFORE that turn, which began five hours ago (`age_session` below),
+    // neither of them ever told.
     {
         let store = Store::open(&dir.store()).expect("the store");
         for (handle, state, cmd, ago) in [
             ("j11", "exited 0", "cargo build", 6 * 3_600_000),
-            ("j12", "exited 1", "make", 5_400_000),
+            ("j12", "exited 1", "make", 5 * 3_600_000 + 1_800_000),
         ] {
             let (job, ctx) = an_ended_job(handle, state, cmd, ago);
             store.put_job(id, &job).expect("the job row");
