@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use letibot_vt::program_status::{self, Event, Message, Records, Scanner, State};
+use letibot_vt::program_status::{Event, Message, Records, Scanner, State};
 
 use super::Pty;
 use super::pty::controlling_terminal;
