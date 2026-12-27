@@ -434,6 +434,9 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // prompt resumes a process the reaper closed.
     ("claude_limit", Class::Routine, Action::Nothing),
     ("claude_reaped", Class::Routine, Action::Nothing),
+    // Claude Code ended a turn on `--max-turns`: the bound the operator set did its job, and the
+    // sentence says how to go on.
+    ("claude_turn_cap", Class::Routine, Action::Nothing),
     ("provider_timeout", Class::Routine, Action::Nothing),
     ("provider_stall", Class::Routine, Action::Nothing),
     // The ladder is out and the session moved to the first name in `[fallback]` that answers: a
@@ -1665,6 +1668,7 @@ pub const STATUS: &[&str] = &[
     "nags_resumed",
     "reseat_at_compaction",
     "turn_failed",
+    "claude_turn_cap",
     // The reader's own line coming back: seven `Refused` codes, which answer something the person
     // just typed and are over as soon as the next one is.
     "slash",
