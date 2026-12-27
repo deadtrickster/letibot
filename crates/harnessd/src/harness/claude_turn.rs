@@ -19,7 +19,7 @@ use letibot_turn::{EventSink, FinishReason, SteeringSource, TurnEvent, TurnMetri
 use super::*;
 use crate::answers::{CardRoute, effect_of};
 use crate::claude_engine::{
-    Ask, AskKind, Engine, Finish, Launch, Out, Proc, Spend, Transcript, card_id, claude_id, home,
+    Ask, AskKind, Engine, Finish, Launch, Out, Proc, Spend, Transcript, claude_id, home,
     pictures, transcript, user_message_with,
 };
 use crate::harness::turns::CapturingSink;
@@ -721,8 +721,12 @@ impl Harness {
                             // Claude Code took the ask back (an interrupt, a subagent stopped): the
                             // card comes down now, and nothing is ever answered for it.
                             Out::Withdrawn(request_id) => {
-                                let id = card_id(&request_id);
-                                if open.remove(&id).is_some() {
+                                let up = open.iter().find_map(|(id, o)| match o {
+                                    Open::Ask(a) if a.request_id == request_id => Some(id.clone()),
+                                    _ => None,
+                                });
+                                if let Some(id) = up {
+                                    open.remove(&id);
                                     sink.withdraw(&id, "Claude Code withdrew the ask");
                                 }
                             }
@@ -743,7 +747,7 @@ impl Harness {
                     if !opened && began.elapsed() >= WAKE_PATIENCE {
                         return Ok(None);
                     }
-                    self.claude_answers(proc, &answers, &mut open, &mut stopped);
+                    self.claude_answers(proc, &answers, &mut open, sink, &mut stopped);
                     sink.look_again();
                     while let Some(m) = steering.try_next() {
                         if m.urgent && self.stopped.load(Ordering::SeqCst) {
@@ -1056,18 +1060,24 @@ impl Harness {
         }
     }
 
-    /// Answers that arrived on this turn's cards, written back to Claude Code.
+    /// Answers that arrived on this turn's cards, written back to Claude Code. A question set is
+    /// written once, after its last card.
     fn claude_answers(
         &mut self,
         proc: &mut Proc,
         answers: &Receiver<(String, HubReply)>,
         open: &mut HashMap<String, Open>,
+        sink: &Arc<CardSink>,
         stopped: &mut bool,
     ) {
         while let Ok((req_id, reply)) = answers.try_recv() {
             match open.remove(&req_id) {
-                Some(Open::Ask(ask)) => {
-                    let _ = proc.write(&ask.answer_line(&reply));
+                Some(Open::Ask(mut ask)) => {
+                    if ask.next_question(&reply) {
+                        self.claude_pose(open, sink, *ask);
+                    } else {
+                        let _ = proc.write(&ask.answer_line(&reply));
+                    }
                 }
                 Some(Open::Stop) => {
                     if matches!(&reply, HubReply::Question(q) if q.option == Some(0)) {

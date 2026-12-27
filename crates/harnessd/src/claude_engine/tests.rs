@@ -505,6 +505,7 @@ fn ask(tool: &str, input: Value) -> Ask {
         decision_reason: None,
         title: None,
         blocked_path: None,
+        answered: Vec::new(),
     }
 }
 
@@ -593,6 +594,37 @@ fn a_question_waits_and_its_answer_fills_the_input() {
         },
     )));
     assert_eq!(abstained["behavior"], "deny");
+}
+
+/// In a set, a question left unanswered is said as such beside the others' answers, words that are
+/// not the offered labels go as typed, and a set with no answer at all is a refusal.
+#[test]
+fn a_question_set_keeps_what_was_and_was_not_answered() {
+    use letibot_sessionlog::question::QuestionAnswer;
+    let set = || {
+        ask(
+            "AskUserQuestion",
+            json!({"questions": [
+                {"question": "Which db?", "options": [{"label": "sqlite"}, {"label": "postgres"}]},
+                {"question": "Which checks?", "multiSelect": true,
+                 "options": [{"label": "fmt"}, {"label": "lint"}]}]}),
+        )
+    };
+    let no = || Reply::Question(QuestionAnswer::abstaining());
+    let mut a = set();
+    assert_eq!(a.req_id(), "cc-req-7");
+    assert!(a.next_question(&no()));
+    assert_eq!(a.req_id(), "cc-req-7-q2");
+    let own = Reply::Question(QuestionAnswer::free("fmt, and the docs"));
+    assert!(!a.next_question(&own), "the last answer settles the ask");
+    let said = response(&a.answer_line(&own));
+    assert_eq!(
+        said["updatedInput"]["answers"],
+        json!({"Which db?": NOT_ANSWERED, "Which checks?": "fmt, and the docs"})
+    );
+    let mut none = set();
+    assert!(none.next_question(&no()));
+    assert_eq!(response(&none.answer_line(&no()))["behavior"], "deny");
 }
 
 /// Background work opens and settles by task id; a subagent's own shell is not the session's.

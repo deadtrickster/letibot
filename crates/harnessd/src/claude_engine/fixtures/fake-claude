@@ -10,6 +10,8 @@
 # FAKE-SLOW streams a delta and waits for the file `release` beside the fake before it answers.
 # A line with FAKE-ROOM-REPLY, when $FAKE_CLAUDE_MCP names letibot-mcp, first calls its `room_dm` to $FAKE_CLAUDE_REPLY_TO the
 # way the plugin's server is called from inside Claude Code.
+# A line with FAKE-PLAY answers with the recorded stream in the file `play` beside the fake,
+# waiting for one stdin line after each ask.
 dir=$(dirname "$0")
 printf '%s\n' "$*" >>"$dir/argv"
 printf '%s\n' "$$" >>"$dir/pids"
@@ -121,6 +123,20 @@ while IFS= read -r line; do
 			continue
 			;;
 		esac
+		;;
+	esac
+	case $line in
+	*FAKE-PLAY*)
+		while IFS= read -r played <&3; do
+			printf '%s\n' "$played" | sed "s|@SID@|$sid|g; s|@CWD@|$PWD|g"
+			case $played in
+			'{"type":"control_request"'*)
+				IFS= read -r answer || exit 0
+				printf '%s\n' "$answer" >>"$dir/stdin"
+				;;
+			esac
+		done 3<"$dir/play"
+		continue
 		;;
 	esac
 	case $line in

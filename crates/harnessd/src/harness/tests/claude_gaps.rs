@@ -1,14 +1,22 @@
-//! What a Claude Code session carries that is not plain words. The fake `claude` answers.
+//! What a Claude Code session carries that is not plain words. The fake `claude` answers,
+//! or plays a recorded stream.
 
 use super::claude_children::a_box_with_claude;
 use super::*;
 use crate::claude_engine::Engine;
+use letibot_sessionlog::hub::{CommandKind, Reply as Answer};
+use letibot_sessionlog::protocol::Caps;
+use letibot_sessionlog::question::QuestionAnswer;
+use letibot_sessionlog::view::OpenDecision;
 use letibot_tools::mode::Mode;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
+type Hub = std::sync::Arc<letibot_sessionlog::Hub>;
+
 struct Seat {
     h: Harness,
+    hub: Hub,
     bin: PathBuf,
     workspace: PathBuf,
     _own: OwnBox,
@@ -30,11 +38,12 @@ impl Seat {
         registry
             .create(cfg.session_id.clone(), "", crate::Sessions::wiring(&cfg))
             .expect("a fresh registry has no session by that name");
-        let hub = registry.new_hub(cfg.session_id.clone());
-        let h = Harness::open_with_registry(&parts, cfg, hub, None, None, registry)
+        let hub: Hub = registry.new_hub(cfg.session_id.clone());
+        let h = Harness::open_with_registry(&parts, cfg, hub.clone(), None, None, registry)
             .expect("the session opens");
         Seat {
             h,
+            hub,
             bin,
             workspace: own.workspace().to_path_buf(),
             _own: own,
@@ -56,6 +65,54 @@ impl Seat {
         self.h.claude_rounds().expect("the fake answers the turn")
     }
 
+    fn say(&mut self, text: &str) -> Reply {
+        self.turn(vec![words(text)])
+    }
+
+    /// One turn that plays `stream`, a head answering each card with the next of `answers`.
+    fn play(&mut self, stream: &str, answers: Vec<Answer>) -> Vec<OpenDecision> {
+        std::fs::write(self.bin.join("play"), stream).expect("the stream to play");
+        let caps = Caps {
+            can_decide: true,
+            ..Caps::default()
+        };
+        let head = self.hub.attach("tui", "operator", caps, 0).head_id;
+        let hub = self.hub.clone();
+        let answerer = std::thread::spawn(move || {
+            let mut seen: Vec<OpenDecision> = Vec::new();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            for (n, reply) in answers.into_iter().enumerate() {
+                let card = loop {
+                    let open = hub.snapshot().open_decisions;
+                    let new = open
+                        .iter()
+                        .find(|d| seen.iter().all(|s| s.req_id != d.req_id));
+                    if let Some(card) = new {
+                        break card.clone();
+                    }
+                    if std::time::Instant::now() > deadline {
+                        return seen;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                };
+                hub.submit(
+                    &head,
+                    format!("c{n}"),
+                    0,
+                    CommandKind::Answer {
+                        req_id: card.req_id.clone(),
+                        reply,
+                    },
+                );
+                seen.push(card);
+            }
+            seen
+        });
+        let reply = self.say("FAKE-PLAY");
+        assert_eq!(reply.text, "PLAYED");
+        answerer.join().expect("the answering head")
+    }
+
     /// Every line the fake was written, oldest first.
     fn written(&self) -> Vec<Value> {
         std::fs::read_to_string(self.bin.join("stdin"))
@@ -75,6 +132,14 @@ impl Seat {
             .as_array()
             .expect("content blocks")
             .clone()
+    }
+
+    fn answered(&self, request: &str) -> Value {
+        self.written()
+            .into_iter()
+            .find(|v| v["type"] == "control_response" && v["response"]["request_id"] == request)
+            .map(|v| v["response"]["response"].clone())
+            .expect("the ask was answered")
     }
 }
 
@@ -152,4 +217,44 @@ fn a_picture_too_big_or_of_another_type_is_a_row_and_the_rest_go() {
         .iter()
         .filter(|i| matches!(i, TranscriptItem::User { parts, .. } if parts == &vec![words(row)]));
     assert_eq!(shown.count(), 1, "the row is the transcript's too");
+}
+
+/// Every question of the set is a card, a multiple choice says it is one, and the answers go back
+/// under each question's text, several labels joined as Claude Code reads them.
+#[test]
+fn every_question_of_a_set_is_asked_and_answered() {
+    let mut s = Seat::new("questions", Mode::ALLOW_ALL_HERE);
+    let cards = s.play(
+        include_str!("../../claude_engine/fixtures/ask-two-questions.jsonl"),
+        vec![
+            Answer::Question(QuestionAnswer::choosing(1)),
+            Answer::Question(QuestionAnswer::free("Lint, fmt")),
+        ],
+    );
+    let asked: Vec<(&str, usize)> = cards
+        .iter()
+        .map(|c| (c.summary.as_str(), c.choices.len()))
+        .collect();
+    assert_eq!(
+        asked,
+        vec![
+            ("Which db? (question 1 of 2)", 2),
+            (
+                "Which checks? (question 2 of 2; pick any: one row, or type several separated by \
+                 commas)",
+                3
+            ),
+        ]
+    );
+    let answer = s.answered("req-q");
+    assert_eq!(answer["behavior"], "allow");
+    assert_eq!(
+        answer["updatedInput"]["answers"],
+        json!({"Which db?": "postgres", "Which checks?": "lint, fmt"})
+    );
+    assert_eq!(
+        answer["updatedInput"]["questions"].as_array().map(Vec::len),
+        Some(2)
+    );
+    assert!(s.hub.snapshot().open_decisions.is_empty());
 }
