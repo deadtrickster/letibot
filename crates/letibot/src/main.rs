@@ -71,6 +71,7 @@ mod stats;
 mod store;
 mod targets;
 mod whereis;
+mod workflow;
 
 /// What this invocation is being asked to be. No catch-all variant: an unknown name is an
 /// error rather than a guess, because the guess would be "be the daemon" for a typo, and that is
@@ -293,6 +294,7 @@ pub const VERB_WORDS: &[&str] = &[
     "stats",
     "ui",
     "where",
+    "workflow",
 ];
 
 /// Sorted, so a reader can find a word and a diff cannot reorder it silently.
@@ -563,6 +565,8 @@ fn main() -> ExitCode {
                     rooms::run(&tail())
                 } else if word == "schedule" {
                     schedule::run(&tail())
+                } else if word == "workflow" {
+                    workflow::run(&tail())
                 } else if word == "log-level" {
                     // A running daemon's log level, moved live over its socket: the daemon's own
                     // `/log-level`, so no restart and no second spelling of what a level is.
@@ -663,6 +667,8 @@ VERBS
                               foreground; the same verbs as browser
   schedule VERB [ARGS]        the fleet scheduler (docs/scheduler.md): ls, run, pause,
                               resume; `pause --all` or ~/.config/letibot/scheduler.off stop it
+  workflow VERB [ARGS]        a workflow compiled to wasm (docs/workflows.md): run MODULE,
+                              resume RUN, ls
   log-level session|room      a running daemon's log level, moved live over its socket: `warn`,
    [LEVEL] [--persist]         `info`, `debug`; omit LEVEL to read it, `--persist` to keep it
                               across restarts

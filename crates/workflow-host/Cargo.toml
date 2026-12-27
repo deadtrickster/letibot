@@ -1,0 +1,25 @@
+[package]
+name = "letibot-workflow-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The host side of a workflow: the journal, the driver, the step runner and the board rows"
+
+[dependencies]
+letibot-workflow.workspace = true
+# The `Module` seam only: the wasm engine is the caller's, so these tests run without one.
+letibot-plugins.workspace = true
+# The board a run is drawn on, and its row and wait types.
+letibot-tokencore.workspace = true
+# Whether a recorded pid is still the process it named.
+letibot-tools.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+sha2 = "0.10"
+libc = "0.2"
+
+[dev-dependencies]
+letibot-testenv.workspace = true

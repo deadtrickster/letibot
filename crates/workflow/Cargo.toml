@@ -1,0 +1,14 @@
+[package]
+name = "letibot-workflow"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The workflow contract and its guest SDK: the steps a wasm workflow asks for, and the replay that asks"
+
+[dependencies]
+# Serde and nothing else: this crate is compiled into the host and into every guest, so a renamed
+# field breaks a build instead of a run (docs/design/wasm-workflows.md).
+serde = { workspace = true }
+serde_json = { workspace = true }
