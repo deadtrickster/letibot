@@ -5,11 +5,13 @@
 use crate::app::*;
 use crate::ui::render::{text_rows, wrap};
 use letibot_sessionlog::event::{TodoBy, TodoEntry, TodoNeed, TodoStatus};
+use letibot_transcript::link::RowLink;
 use rano::agent::pane;
 use rano::agent::text::clean_line;
 use rano::agent::todos::{RepoRow, TodoLine, TodosPane};
-use rano::render::{Line, Span};
+use rano::render::{Line, Span, Style};
 use rano::style::Role;
+use rano::width::text::truncate;
 
 impl App {
     pub(crate) fn todos_lines(&mut self, w: usize) -> Vec<String> {
@@ -161,7 +163,7 @@ impl App {
         let group_row = done_group_line(&mut full, group_after, group_done, self.todos_fold_done);
         // The seats' boards go between the session's plan and the repo's file: a reader passes the
         // plan, then what the seats' own heads are doing, then what the project intends.
-        let seats = self.seat_board_lines();
+        let seats = self.seat_board_lines(w);
         if !seats.is_empty() {
             let at = full
                 .lines
@@ -170,7 +172,7 @@ impl App {
                 .unwrap_or(full.lines.len());
             splice_rows(&mut full, at, seats);
         }
-        let content = full.clone().trimmed(w);
+        let mut content = full.clone().trimmed(w);
         // The pane row each drawn board row landed on - the block under the add control, with the
         // group line taking a row of its own between the two halves. Everything that reads a row's
         // place reads it from here, not from its index on the board.
@@ -186,6 +188,25 @@ impl App {
         // the record is completed here; see [`session_stop_rows`].
         self.todos_stop_rows = session_stop_rows(&content, &placed, drawn_mine);
         self.todos_wait_links = self.wait_links(&full, &content, w, &drawn, &placed);
+        // A row's links go under it, from the last row up so that `placed` stays true; both records
+        // of where things landed move down with what they name.
+        for (i, row) in drawn.iter().zip(&placed).rev() {
+            let chips = self.chip_rows(&self.todos[*i], w);
+            if chips.is_empty() || *row >= content.lines.len() {
+                continue;
+            }
+            let n = chips.len();
+            splice_rows(&mut content, row + 1, chips);
+            for at in self
+                .todos_stop_rows
+                .iter_mut()
+                .chain(self.todos_wait_links.iter_mut().map(|l| &mut l.row))
+            {
+                if *at > *row {
+                    *at += n;
+                }
+            }
+        }
         // The window follows the cursor on the frame that MOVED it without a row number to move it
         // by - the switch that folded or opened the done rows under it. Which pane row it is on is
         // what the line above just recorded.
@@ -284,6 +305,9 @@ impl App {
                                 t.needs.iter().map(|n| self.need_words(n)).collect();
                             lines.push(pane::faint(format!("    needs {}", needs.join(", "))));
                         }
+                        for l in &t.links {
+                            lines.extend(self.link_whole(l, w));
+                        }
                         lines.push(Line::default());
                         push_whole(&mut lines, &t.content, w);
                     }
@@ -375,7 +399,7 @@ impl App {
     /// The seats' boards, as the pane splices them in: one block per seat - its handle, then its rows
     /// drawn in the session rows' own shape. There is no stop, no number and no cursor in it, because
     /// the seat in another process writes this board and nothing here can act on a row of it.
-    pub(crate) fn seat_board_lines(&self) -> Vec<Line> {
+    pub(crate) fn seat_board_lines(&self, w: usize) -> Vec<Line> {
         let mut out: Vec<Line> = Vec::new();
         // One fold for the whole pane: the same `d` that folds this session's rows folds a seat's.
         let folded = self.todos_fold_done;
@@ -413,6 +437,7 @@ impl App {
                     continue;
                 }
                 out.push(self.seat_row(t));
+                out.extend(self.chip_rows(t, w));
             }
             // The seat's finished rows are counted, not listed, while folded - and said, so the
             // block does not read as a board with nothing in it.
@@ -425,6 +450,84 @@ impl App {
         }
         if !out.is_empty() {
             out.push(Line::default());
+        }
+        out
+    }
+
+    /// Where a link opens, or `None` when this terminal or this head has no address for it. An
+    /// address that is not a plain web page is never one: a row can come from anybody.
+    fn link_target(&self, l: &RowLink) -> Option<String> {
+        let root = self.cfg.links.as_deref()?;
+        if let Some(url) = l.web_url() {
+            return Some(url.to_string());
+        }
+        match l.kind.as_str() {
+            "doc" => rano::term::links::file_url(root, &l.id),
+            "commit" => self.gh_refs.as_ref()?.url_of(&l.id),
+            _ => None,
+        }
+    }
+
+    /// One link as a chip of at most `w` columns.
+    fn chip(&self, l: &RowLink, w: usize) -> Span {
+        let words = clean_line(&l.label());
+        let words = truncate(&words, w.saturating_sub(2));
+        let style = match self.link_target(l) {
+            Some(url) => Style::of(Role::Link).link(url),
+            None => Style::of(Role::Faint),
+        };
+        Span::styled(format!("[{words}]"), style)
+    }
+
+    /// A row's links as chips, on rows of their own under its words: as many to a row as fit.
+    fn chip_rows(&self, t: &TodoEntry, w: usize) -> Vec<Line> {
+        let room = w.saturating_sub(CHIP_INDENT).max(3);
+        let margin = || Span::raw(" ".repeat(CHIP_INDENT.min(w.saturating_sub(room))));
+        let mut out: Vec<Line> = Vec::new();
+        let mut spans: Vec<Span> = Vec::new();
+        let mut used = 0usize;
+        for l in &t.links {
+            let chip = self.chip(l, room);
+            let n = chip.width();
+            if !spans.is_empty() && used + 1 + n > room {
+                out.push(Line::new(std::mem::take(&mut spans)));
+            }
+            if spans.is_empty() {
+                spans.push(margin());
+                used = n;
+            } else {
+                spans.push(Span::raw(" "));
+                used += 1 + n;
+            }
+            spans.push(chip);
+        }
+        if !spans.is_empty() {
+            out.push(Line::new(spans));
+        }
+        out
+    }
+
+    /// One link in the row's own view: its kind and title, then the whole address or id, which is
+    /// what a terminal that opens no link has to copy.
+    fn link_whole(&self, l: &RowLink, w: usize) -> Vec<Line> {
+        let target = match l.url.is_empty() {
+            true => clean_line(&l.id),
+            false => clean_line(&l.url),
+        };
+        let head = truncate(
+            &format!("    {} · {}", clean_line(&l.kind), clean_line(&l.label())),
+            w,
+        );
+        let style = match self.link_target(l) {
+            Some(url) => Style::of(Role::Link).link(url),
+            None => Style::of(Role::Faint),
+        };
+        let mut out = vec![pane::faint(head)];
+        for part in wrap(&target, w.saturating_sub(6).max(1)) {
+            out.push(Line::new(vec![
+                Span::raw("      "),
+                Span::styled(part, style.clone()),
+            ]));
         }
         out
     }
@@ -468,6 +571,9 @@ impl App {
         ])
     }
 }
+
+/// Where a row's words start: rano's margin, the mark and its space.
+const CHIP_INDENT: usize = 13;
 
 /// The row waits on the OPERATOR - an open row with a question edge. It draws `waits on you` and its
 /// act is the question card, not a link.
