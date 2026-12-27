@@ -9,8 +9,6 @@ use std::time::{Duration, Instant};
 
 use letibot_bridge::tools::Bridge;
 use letibot_sessionlog::event::SessionEvent;
-use letibot_sessionlog::peer::Role;
-use letibot_sessionlog::protocol::Caps;
 use serde_json::json;
 use world::{Script, World};
 
@@ -35,7 +33,7 @@ fn a_starts_first_card_belongs_to_its_own_bridge_head() {
             None,
             "always-ask",
             None,
-            None,
+            Some(false),
             None,
         )
         .expect("the bridge starts a session");
@@ -85,10 +83,11 @@ enum Seen {
     Card,
 }
 
-/// The hub's retained events, reduced to the three this test orders.
+/// The hub's retained events, reduced to the three this test orders. Not an attach's backlog: a
+/// resume from seq N starts at N + 1 and seq 0 gets a snapshot, so neither replays event 1, which
+/// can be the head's own `HeadAttached`.
 fn hub_order(hub: &letibot_sessionlog::hub::Hub) -> Vec<Seen> {
-    let a = hub.attach_as("probe-log", "probe-log", Caps::default(), 1, Role::Peer);
-    a.backlog
+    hub.retained()
         .into_iter()
         .filter_map(|e| match e.event {
             SessionEvent::HeadAttached { kind, identity, .. }
