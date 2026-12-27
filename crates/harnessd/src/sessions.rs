@@ -4572,9 +4572,6 @@ impl<'a> Sessions<'a> {
     /// Rolling compaction's pass: each open session takes in a finished chunk summary and starts
     /// the next one when it is in a pause (`Harness::rolling_due`). Answers how many started.
     pub fn rolling_due(&mut self) -> usize {
-        if !crate::harness::rolling::enabled() {
-            return 0;
-        }
         let mut started = self.ask_courts(|s| s.rolling_due());
         for h in self.open.values_mut() {
             started += h.rolling_due() as usize;

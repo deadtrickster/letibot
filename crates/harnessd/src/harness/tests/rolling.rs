@@ -736,3 +736,79 @@ fn a_miss_on_the_shadow_drops_it_and_the_swap_falls_back() {
         "the next turn goes full"
     );
 }
+
+// The switch: `[rolling_compaction]` in the user's leticode.toml, per door, with the daemon's
+// `LETIBOT_ROLLING_COMPACTION` over it.
+
+fn table(text: &str) -> crate::leticode_config::RollingKeys {
+    let dir = Scratch::new("rc-switch");
+    let path = dir.0.join("leticode.toml");
+    std::fs::write(&path, text).unwrap();
+    crate::leticode_config::LeticodeConfig::load_as(&path, crate::leticode_config::Level::User)
+        .expect("the table parses")
+        .rolling_compaction
+}
+
+#[test]
+fn rolling_compaction_is_off_unless_something_says_on() {
+    use crate::harness::rolling::decide;
+    let none = table("");
+    assert!(!decide(None, None, &none, Some("darwin")));
+    assert!(!decide(None, None, &none, None), "no door, nothing on");
+}
+
+#[test]
+fn the_table_turns_it_on_for_the_doors_it_names_only() {
+    use crate::harness::rolling::decide;
+    let t = table("[rolling_compaction]\ndoors = [\"darwin\"]\n");
+    assert!(decide(None, None, &t, Some("darwin")));
+    assert!(
+        decide(None, None, &t, Some("Darwin")),
+        "a door name in any case"
+    );
+    assert!(!decide(None, None, &t, Some("deepseek41")));
+    let all = table("[rolling_compaction]\ndefault = true\n");
+    assert!(decide(None, None, &all, Some("deepseek41")));
+}
+
+#[test]
+fn the_daemons_environment_wins_over_the_table() {
+    use crate::harness::rolling::decide;
+    let on = table("[rolling_compaction]\ndoors = [\"darwin\"]\n");
+    let off = table("");
+    assert!(
+        !decide(None, Some("0"), &on, Some("darwin")),
+        "0 forces off"
+    );
+    assert!(
+        decide(None, Some("1"), &off, Some("deepseek41")),
+        "1 forces on"
+    );
+    assert!(
+        decide(None, Some("maybe"), &on, Some("darwin")),
+        "anything else is the table's"
+    );
+    assert!(
+        !decide(Some(false), Some("1"), &on, Some("darwin")),
+        "a test's own switch is last"
+    );
+}
+
+#[test]
+fn the_table_is_the_users_and_refuses_what_it_does_not_know() {
+    let dir = Scratch::new("rc-switch-refuse");
+    let path = dir.0.join("leticode.toml");
+    std::fs::write(&path, "[rolling_compaction]\ndoors = [\"darwin\"]\n").unwrap();
+    let project = crate::leticode_config::LeticodeConfig::load_as(
+        &path,
+        crate::leticode_config::Level::Project,
+    );
+    assert!(
+        project.is_err(),
+        "a project file does not decide this box's doors"
+    );
+    std::fs::write(&path, "[rolling_compaction]\ndors = [\"darwin\"]\n").unwrap();
+    let typo =
+        crate::leticode_config::LeticodeConfig::load_as(&path, crate::leticode_config::Level::User);
+    assert!(typo.unwrap_err().contains("`dors` is not a key"));
+}

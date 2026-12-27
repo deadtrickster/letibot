@@ -90,7 +90,8 @@ that ends on an assistant message.
 A miss on the shadow drops it, with no resend. At the swap the live chain takes the shadow's link,
 and the next turn is a delta on the shadow's id carrying the facts item, the raw tail and its own
 message. The swap itself sends nothing, and the live chain it writes replaces the fold mark, so
-that turn is a delta, not `full_after_swap`. Off unless `LETIBOT_ROLLING_COMPACTION=1` and the door
+that turn is a delta, not `full_after_swap`. Off unless rolling compaction is on for the door
+(`[rolling_compaction]` in the user's `leticode.toml`, or `LETIBOT_ROLLING_COMPACTION=1`) and the door
 has `delta_turns`. The `swap` row says what happened (`shadow`), with
 `tail_tokens` (the first round's uncached prompt), `shadow_lag_tokens` and `swap_ttft_ms`.
 

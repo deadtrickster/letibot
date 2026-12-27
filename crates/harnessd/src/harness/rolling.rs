@@ -39,13 +39,27 @@ const RATE_TRUSTED: usize = 10;
 /// The decode rate a door is assumed to have until it has been measured: a shared self-hosted seat.
 const ASSUMED_MS_PER_TOKEN: u64 = 40;
 
-/// Whether rolling compaction is on for this daemon. An environment switch rather than a config
-/// key, so a daemon built before it reads the same files.
-pub(crate) fn enabled() -> bool {
-    matches!(
-        std::env::var("LETIBOT_ROLLING_COMPACTION").ok().as_deref(),
-        Some("1" | "on" | "true" | "yes")
-    )
+/// `LETIBOT_ROLLING_COMPACTION` in this daemon's environment: `Some` when it forces the switch
+/// either way over `leticode.toml`.
+pub(crate) fn env_override(value: Option<&str>) -> Option<bool> {
+    match value.map(str::trim) {
+        Some("1" | "on" | "true" | "yes") => Some(true),
+        Some("0" | "off" | "false" | "no") => Some(false),
+        _ => None,
+    }
+}
+
+/// Whether rolling compaction runs: a test's own switch, then the environment, then the user's
+/// `[rolling_compaction]` table for this door. Off when none says on.
+pub(crate) fn decide(
+    forced: Option<bool>,
+    env: Option<&str>,
+    table: &crate::leticode_config::RollingKeys,
+    door: Option<&str>,
+) -> bool {
+    forced
+        .or_else(|| env_override(env))
+        .unwrap_or_else(|| door.is_some_and(|d| table.on_for(d)))
 }
 
 /// The doors a background piece is running on, box-wide in this process: one piece per door.
@@ -412,7 +426,19 @@ impl Harness {
 
     /// Whether rolling compaction runs for this session.
     pub(crate) fn rolling_on(&self) -> bool {
-        self.rolling.forced.unwrap_or_else(enabled)
+        decide(
+            self.rolling.forced,
+            std::env::var("LETIBOT_ROLLING_COMPACTION").ok().as_deref(),
+            &self.cfg.leticode.rolling_compaction,
+            self.cfg.provider.as_ref().map(|p| p.name.as_str()),
+        )
+    }
+
+    /// Whether rolling compaction is on for this session now, `leticode.toml` read again first:
+    /// what the next pause decides by.
+    pub fn rolling_compaction_now(&mut self) -> bool {
+        self.follow_leticode();
+        self.rolling_on()
     }
 
     /// Turn rolling compaction on or off for this session alone, whatever the daemon's switch says.
@@ -597,7 +623,8 @@ impl Harness {
     /// The worker pass: take in a finished piece, and start the next one when the session is in a
     /// pause long enough to hide it. Answers whether a piece was started.
     pub(crate) fn rolling_due(&mut self) -> bool {
-        if !self.rolling_on() {
+        // An edit to `[rolling_compaction]` applies here, at the next pause.
+        if !self.rolling_compaction_now() {
             return false;
         }
         self.rolling_collect();
