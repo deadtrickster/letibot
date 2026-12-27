@@ -367,6 +367,76 @@ impl Described for Tool {
     ];
 }
 
+// --- a branch, read against its base ------------------------------------------------------------
+
+/// One file a branch changed against its base (`crate::branch`). `added` and `removed` are the
+/// whole file's counts, correct even when `truncated` is set and the hunks were dropped; a binary
+/// file has 0 and 0 and never hunks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BranchFile {
+    pub path: String,
+    /// `added`, `modified` or `deleted`.
+    pub status: &'static str,
+    pub added: u64,
+    pub removed: u64,
+    pub binary: bool,
+    /// Its hunks were over a budget (`crate::branch::MAX_FILE_LINES`) and are not here.
+    pub truncated: bool,
+    pub hunks: Vec<Hunk>,
+}
+
+impl Described for BranchFile {
+    const NAME: &'static str = "BranchFile";
+    const FIELDS: &'static [Field] = &[
+        f("path", Ty::Str),
+        f("status", Ty::OneOf(&["added", "modified", "deleted"])),
+        f("added", Ty::Int),
+        f("removed", Ty::Int),
+        f("binary", Ty::Bool),
+        f("truncated", Ty::Bool),
+        f("hunks", Ty::List("Hunk")),
+    ];
+}
+
+/// `GET /v1/sessions/{model}/diff`: what a worktree's branch did against its base, every file with
+/// its counts and the hunks that travelled. `head` is what a note on a line is anchored to
+/// (`crate::diffnotes`); when it has moved, the batch is refused rather than re-guessed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BranchDiff {
+    pub worktree: String,
+    /// `HEAD` when the worktree is detached.
+    pub branch: String,
+    /// The base's name: the upstream, or the branch whose merge base with the head was the newest.
+    pub base: String,
+    /// `upstream` or `branch`.
+    pub base_from: &'static str,
+    pub merge_base: String,
+    pub head: String,
+    pub commits: u64,
+    pub added: u64,
+    pub removed: u64,
+    /// Some file's hunks were over a budget or cut by the byte cap and are not in the answer.
+    pub truncated: bool,
+    pub files: Vec<BranchFile>,
+}
+
+impl Described for BranchDiff {
+    const NAME: &'static str = "BranchDiff";
+    const FIELDS: &'static [Field] = &[
+        f("worktree", Ty::Str),
+        f("branch", Ty::Str),
+        f("base", Ty::Str),
+        f("base_from", Ty::OneOf(&["upstream", "branch"])),
+        f("merge_base", Ty::Str),
+        f("head", Ty::Str),
+        f("commits", Ty::Int),
+        f("added", Ty::Int),
+        f("removed", Ty::Int),
+        f("truncated", Ty::Bool),
+        f("files", Ty::List("BranchFile")),
+    ];
+}
+
 // --- letibot-files ------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -617,6 +687,8 @@ pub const TYPES: &[Entry] = &[
     entry::<DiffLine>(),
     entry::<Hunk>(),
     entry::<FileDiff>(),
+    entry::<BranchFile>(),
+    entry::<BranchDiff>(),
     entry::<Tool>(),
     entry::<FileChange>(),
     entry::<Files>(),
@@ -825,6 +897,44 @@ pub(crate) mod samples {
             ("DiffLine", line.to_value()),
             ("Hunk", hunk.to_value()),
             ("FileDiff", diff.clone().to_value()),
+            (
+                "BranchFile",
+                BranchFile {
+                    path: "a.rs".into(),
+                    status: "modified",
+                    added: 1,
+                    removed: 0,
+                    binary: false,
+                    truncated: false,
+                    hunks: vec![hunk.clone()],
+                }
+                .to_value(),
+            ),
+            (
+                "BranchDiff",
+                BranchDiff {
+                    worktree: "/w".into(),
+                    branch: "topic".into(),
+                    base: "main".into(),
+                    base_from: "branch",
+                    merge_base: "0".repeat(40),
+                    head: "1".repeat(40),
+                    commits: 1,
+                    added: 1,
+                    removed: 0,
+                    truncated: false,
+                    files: vec![BranchFile {
+                        path: "a.rs".into(),
+                        status: "modified",
+                        added: 1,
+                        removed: 0,
+                        binary: false,
+                        truncated: false,
+                        hunks: vec![hunk],
+                    }],
+                }
+                .to_value(),
+            ),
             (
                 "ToolFence",
                 Tool {

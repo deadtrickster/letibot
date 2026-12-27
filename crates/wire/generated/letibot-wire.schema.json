@@ -51,6 +51,110 @@
       ],
       "type": "object"
     },
+    "BranchDiff": {
+      "properties": {
+        "added": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "base": {
+          "type": "string"
+        },
+        "base_from": {
+          "enum": [
+            "upstream",
+            "branch"
+          ]
+        },
+        "branch": {
+          "type": "string"
+        },
+        "commits": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/BranchFile"
+          },
+          "type": "array"
+        },
+        "head": {
+          "type": "string"
+        },
+        "merge_base": {
+          "type": "string"
+        },
+        "removed": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "branch",
+        "base",
+        "base_from",
+        "merge_base",
+        "head",
+        "commits",
+        "added",
+        "removed",
+        "truncated",
+        "files"
+      ],
+      "type": "object"
+    },
+    "BranchFile": {
+      "properties": {
+        "added": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "binary": {
+          "type": "boolean"
+        },
+        "hunks": {
+          "items": {
+            "$ref": "#/$defs/Hunk"
+          },
+          "type": "array"
+        },
+        "path": {
+          "type": "string"
+        },
+        "removed": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "added",
+            "modified",
+            "deleted"
+          ]
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path",
+        "status",
+        "added",
+        "removed",
+        "binary",
+        "truncated",
+        "hunks"
+      ],
+      "type": "object"
+    },
     "CardFence": {
       "properties": {
         "advice": {

@@ -1215,5 +1215,59 @@
         ]
       }
     ]
-  }
+  },
+  "notes": [
+    {
+      "name": "two files, three notes, a two-line note, old before new in a file",
+      "facts": {
+        "branch": "pk/75675768/idea-diff-notes-2",
+        "base": "origin/main",
+        "merge_base": "82de940dc0c462c560e1f728cc0576173598d129",
+        "head": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d"
+      },
+      "notes": [
+        {
+          "file": "crates/bridge/src/diff.rs",
+          "line": 61,
+          "side": "old",
+          "text": "gone: say why the newest merge base wins instead",
+          "quote": "    // The merge base is what makes the answer about THIS branch: `git diff main` would"
+        },
+        {
+          "file": "crates/bridge/src/diff.rs",
+          "line": 46,
+          "side": "new",
+          "text": "the base rule moved to letibot_wire::branch; read through it",
+          "quote": "pub fn diff(worktree: &Path, full: bool) -> serde_json::Value {"
+        },
+        {
+          "file": "crates/tui/src/app/surface.rs",
+          "line": 88,
+          "side": "new",
+          "text": "22 now\nand the ALL array's count",
+          "quote": "    pub(crate) const ALL: [Surface; 21] = ["
+        }
+      ],
+      "message": "Notes on the diff of `pk/75675768/idea-diff-notes-2` against origin/main — 3 notes in 2 files, at 1a2b3c4d (merge base 82de940d).\n`new` quotes the line at the head; `old` a line the branch removed. Each note stands under the line it is about.\n\ncrates/bridge/src/diff.rs:61 (old)\n        // The merge base is what makes the answer about THIS branch: `git diff main` would\n  gone: say why the newest merge base wins instead\ncrates/bridge/src/diff.rs:46 (new)\n    pub fn diff(worktree: &Path, full: bool) -> serde_json::Value {\n  the base rule moved to letibot_wire::branch; read through it\n\ncrates/tui/src/app/surface.rs:88 (new)\n        pub(crate) const ALL: [Surface; 21] = [\n  22 now\n  and the ALL array's count"
+    },
+    {
+      "name": "one note, the singular, a quote cut at 200",
+      "facts": {
+        "branch": "pk/75675768/idea-diff-notes-2",
+        "base": "origin/main",
+        "merge_base": "82de940dc0c462c560e1f728cc0576173598d129",
+        "head": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d"
+      },
+      "notes": [
+        {
+          "file": "src/lib.rs",
+          "line": 3,
+          "side": "new",
+          "text": "one note",
+          "quote": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      ],
+      "message": "Notes on the diff of `pk/75675768/idea-diff-notes-2` against origin/main — 1 note in 1 file, at 1a2b3c4d (merge base 82de940d).\n`new` quotes the line at the head; `old` a line the branch removed. Each note stands under the line it is about.\n\nsrc/lib.rs:3 (new)\n    xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\n  one note"
+    }
+  ]
 }

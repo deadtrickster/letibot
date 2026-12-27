@@ -86,6 +86,28 @@ export type FileDiff = {
   hunks: Hunk[];
   note?: string;
 };
+export type BranchFile = {
+  path: string;
+  status: "added" | "modified" | "deleted";
+  added: number;
+  removed: number;
+  binary: boolean;
+  truncated: boolean;
+  hunks: Hunk[];
+};
+export type BranchDiff = {
+  worktree: string;
+  branch: string;
+  base: string;
+  base_from: "upstream" | "branch";
+  merge_base: string;
+  head: string;
+  commits: number;
+  added: number;
+  removed: number;
+  truncated: boolean;
+  files: BranchFile[];
+};
 /** The body of a `letibot-tool` fence. */
 export type ToolFence = {
   version: number;

@@ -203,3 +203,36 @@ fn the_ui_cases_validate_as_the_manifest_says() {
         assert_eq!(got, strs(&c["paths"]), "{}", c["name"]);
     }
 }
+
+/// The `notes` family: the ONE message a batch of diff notes becomes, as `diffnotes::render`
+/// writes it - the bytes every head sends the model (`docs/diff-notes.md` §5).
+#[test]
+fn the_notes_family_matches_byte_for_byte() {
+    use letibot_wire::diffnotes::{Facts, Note, Quoted, render};
+    let m = manifest();
+    let s = |v: &Value, k: &str| v[k].as_str().unwrap_or("").to_string();
+    for c in m["notes"].as_array().expect("notes") {
+        let f = &c["facts"];
+        let facts = Facts {
+            branch: s(f, "branch"),
+            base: s(f, "base"),
+            merge_base: s(f, "merge_base"),
+            head: s(f, "head"),
+        };
+        let quoted: Vec<Quoted> = c["notes"]
+            .as_array()
+            .expect("a case's notes")
+            .iter()
+            .map(|n| Quoted {
+                note: Note {
+                    file: s(n, "file"),
+                    line: n["line"].as_u64().expect("line"),
+                    side: serde_json::from_value(n["side"].clone()).expect("a side"),
+                    text: s(n, "text"),
+                },
+                quote: s(n, "quote"),
+            })
+            .collect();
+        assert_eq!(render(&facts, &quoted), s(c, "message"), "{}", s(c, "name"));
+    }
+}
