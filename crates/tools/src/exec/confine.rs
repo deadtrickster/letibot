@@ -885,6 +885,59 @@ pub fn room_files() -> Vec<PathBuf> {
     out
 }
 
+/// The directory to cover whole for a room file, when it is the room's own: a room socket and the
+/// lease and token beside it vanish when the coordinator stops, and a bind whose destination has
+/// gone refuses the start (`bwrap: Can't bind mount /oldroot/dev/null on ...`) or leaves the mount
+/// point bwrap made in the operator's own tree. One empty filesystem over the directory names
+/// nothing its owner can remove. A room file in a directory the view holds something of - the
+/// store, a project, `$HOME` - keeps the per-file mask.
+fn room_dir_to_cover(view: &ViewSpec, p: &Path) -> Option<PathBuf> {
+    let dir = p.parent()?;
+    if dir.is_dir() && room_dir_is_the_rooms_own(view, dir) {
+        Some(dir.to_path_buf())
+    } else {
+        None
+    }
+}
+
+/// May this view empty `dir` to mask the room's files? Nothing the view binds may be inside it or
+/// around it, and it may not be a shared directory of the machine: emptying one of those would
+/// take the command's own work with it.
+fn room_dir_is_the_rooms_own(view: &ViewSpec, dir: &Path) -> bool {
+    const SHARED: &[&str] = &[
+        "/",
+        "/tmp",
+        "/var/tmp",
+        "/run",
+        "/dev",
+        "/proc",
+        "/etc",
+        "/usr",
+        "/var",
+    ];
+    if SHARED.iter().any(|s| Path::new(s) == dir) {
+        return false;
+    }
+    let roots = std::iter::once(view.project.as_path())
+        .chain(view.system.iter().map(PathBuf::as_path))
+        .chain(view.grants.iter().map(|g| g.path()))
+        .chain(view.grants.iter().filter_map(|g| match g {
+            Grant::Stable { at, .. } => Some(at.as_path()),
+            _ => None,
+        }))
+        .chain(match &view.home {
+            HomeView::Dir(d) => Some(d.as_path()),
+            _ => None,
+        })
+        .chain(match &view.tmp {
+            TmpView::Session(d) => Some(d.as_path()),
+            _ => None,
+        });
+    !roots
+        .into_iter()
+        .any(|r| r.starts_with(dir) || dir.starts_with(r))
+}
+
 /// The per-user `letibot` runtime directories that exist: a folder's daemon socket, the bridge's,
 /// the ssh control masters, and the records beside them.
 pub fn daemon_socket_dirs() -> Vec<PathBuf> {
@@ -3700,14 +3753,36 @@ fn pieces_of(
     // Hidden files last, over whatever bound them: a socket replaced by `/dev/null` cannot be
     // connected to or read. Only where the view reaches the path; elsewhere it is already absent
     // and a bind would make its parents appear.
+    let rooms = room_files();
     let mut hidden = view.hidden.clone();
-    hidden.extend(room_files());
+    hidden.extend(rooms.iter().cloned());
     hidden.sort();
     hidden.dedup();
+    // A room file's owner removes it when the coordinator stops, so where its own directory can
+    // be emptied that is the mask: see [`room_dir_to_cover`]. The covers go first and the per-file
+    // loop below skips what they hold.
+    let mut covered_rooms: Vec<PathBuf> = Vec::new();
+    for p in &hidden {
+        if !rooms.contains(p)
+            || view.classify(p) != Presence::Inside
+            || !p.exists()
+            || emptied.iter().any(|d| p.starts_with(d))
+        {
+            continue;
+        }
+        if let Some(dir) = room_dir_to_cover(view, p)
+            && !covered_rooms.contains(&dir)
+        {
+            arg(&mut a, "--tmpfs");
+            arg(&mut a, dir.display().to_string());
+            covered_rooms.push(dir);
+        }
+    }
     for p in &hidden {
         if view.classify(p) == Presence::Inside
             && p.exists()
             && !emptied.iter().any(|d| p.starts_with(d))
+            && room_dir_to_cover(view, p).is_none()
         {
             arg(&mut a, "--ro-bind");
             arg(&mut a, "/dev/null");
