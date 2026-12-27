@@ -67,12 +67,7 @@ fn main() {
     }
     let stop = AtomicBool::new(false);
     let alive = || true;
-    let ctl = GateControl {
-        deadline: Instant::now() + gate::GATE_DEADLINE,
-        budget: gate::GATE_DEADLINE,
-        stop: &stop,
-        alive: &alive,
-    };
+    let ctl = GateControl::new(gate::GATE_DEADLINE, &stop, &alive);
     let began = Instant::now();
     let run = run_gate(Some(&host), &tree, &steps, &ctl, Ask::Default);
     let total = began.elapsed();

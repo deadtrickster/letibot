@@ -4,7 +4,7 @@
 
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use letibot_harnessd::mergequeue::gate::{GateControl, GateVerdict, run_with_memory};
 use letibot_tokencore::store::MergeGateOutcome;
@@ -82,12 +82,7 @@ fn inner() {
     std::fs::create_dir_all(&wt).unwrap();
     let stop = AtomicBool::new(false);
     let alive = || true;
-    let ctl = GateControl {
-        deadline: Instant::now() + Duration::from_secs(120),
-        budget: Duration::from_secs(120),
-        stop: &stop,
-        alive: &alive,
-    };
+    let ctl = GateControl::new(Duration::from_secs(120), &stop, &alive);
     let steps = vec![EAT_200MB.to_string(), "echo never reached".to_string()];
 
     // Under a 64 MiB cap the 200 MB string cannot be built: the kernel kills the step, and

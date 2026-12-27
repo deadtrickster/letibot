@@ -305,6 +305,7 @@ fn env_with_desk_and_hosts(
         settings: Arc::new(move |_| Ok(settings.clone())),
         landing_root: test_landing_root(),
         gate_deadline: Duration::from_secs(60),
+        gate_setup_deadline: gate::GATE_SETUP_DEADLINE,
         gate_lock: None,
         review_deadline_ms: REVIEW_DEADLINE_MS,
         reviewer_start_grace_ms: REVIEWER_START_GRACE_MS,
@@ -961,7 +962,13 @@ fn a_branch_that_moves_after_approval_goes_back_to_review_and_a_rebase_does_not(
 }
 
 /// Thirty minutes, then `timed out` - its own outcome, and the gate's whole process group is
-/// killed. Here the deadline is a second and the step sleeps a minute.
+/// killed. Here the budget is ten seconds and the step sleeps a minute (R748).
+///
+/// The budget runs from the step's own command, not from the run: a loaded box's setup (the
+/// scratch, the cgroup, the spawn) is bounded by the setup's own bound and takes none of the
+/// steps' ten seconds, and the worker's clock and the runner's are armed at the same instant.
+/// That is what makes the outcome deterministic under load: the step's pid is written before any
+/// deadline can fire, the step is killed by its own deadline, and its row is `timed_out`.
 #[test]
 fn a_gate_past_its_deadline_is_killed_and_timed_out_is_its_own_outcome() {
     let w = World::new("deadline");
@@ -978,10 +985,10 @@ fn a_gate_past_its_deadline_is_killed_and_timed_out_is_its_own_outcome() {
     let (wt, base, head) = branch(&w.repo, "slow", "s.txt");
     w.enqueue("slow", &wt, &base, &head);
     let mut e = env(Arc::new(LocalGate), w.door.clone(), "a");
-    // The deadline has to be longer than the gate's own SETUP, or the test measures the
-    // machine the gate makes its scratch directory and resolves its cgroup before the step's
-    // first line, and on a loaded box that is over a second.
     Arc::get_mut(&mut e).unwrap().gate_deadline = Duration::from_secs(10);
+    // Generous, so the setup's own bound cannot fire here: what this proves is that the steps'
+    // budget starts at the step and that the setup has no share of it.
+    Arc::get_mut(&mut e).unwrap().gate_setup_deadline = Duration::from_secs(60);
     let store = w.store();
     store
         .acquire_queue_lease(&w.key(), &e.me, gate::now_ms(), LEASE_TTL_MS)
@@ -989,24 +996,39 @@ fn a_gate_past_its_deadline_is_killed_and_timed_out_is_its_own_outcome() {
     let q = RepoQueue::new(store, w.repo.clone(), e);
     let started = std::time::Instant::now();
     run(&q, 1);
-    assert!(
-        started.elapsed() < Duration::from_secs(20),
-        "the deadline was kept"
-    );
+    let ended_at = std::time::SystemTime::now();
     let h = w.store().target_health(&w.key(), "main").unwrap().unwrap();
     assert_eq!(h.state, HealthState::TimedOut, "{h:?}");
     assert!(
         h.gate_steps
             .iter()
-            .any(|s| s.outcome == letibot_tokencore::store::MergeGateOutcome::TimedOut)
+            .any(|s| s.outcome == letibot_tokencore::store::MergeGateOutcome::TimedOut),
+        "the step that ran out of time carries its own outcome: {:?}",
+        h.gate_steps
     );
-    // The step writes this before it sleeps, so a `NotFound` here says the gate's setup outran
-    // the deadline above - not that the step ran and was killed.
+    // The step's first line writes this, so its mtime is the step's own start. From it to the
+    // run's end is the budget and no more: a setup that ate the budget would have the step
+    // killed before it wrote this, or killed early by the worker's clock.
+    let wrote = std::fs::metadata(&pidfile)
+        .and_then(|m| m.modified())
+        .expect("the step started and wrote its pid before its own deadline");
     let pid: i32 = std::fs::read_to_string(&pidfile)
-        .expect("the step started and wrote its pid before the deadline")
+        .expect("the step's pid")
         .trim()
         .parse()
         .unwrap();
+    let ran = ended_at
+        .duration_since(wrote)
+        .expect("the step started before the run ended");
+    assert!(
+        ran >= Duration::from_secs(8) && ran < Duration::from_secs(15),
+        "the step's deadline ran from the step's command, not from the run: {ran:?}"
+    );
+    // And the run itself ended inside its bounds - the setup's own plus the budget - never hung.
+    assert!(
+        started.elapsed() < Duration::from_secs(70),
+        "the deadline was kept"
+    );
     // SAFETY: signal 0 only asks whether the pid exists.
     let alive = unsafe { libc::kill(pid, 0) } == 0;
     assert!(!alive, "the step's process was killed with its group");
@@ -1024,6 +1046,114 @@ fn a_gate_past_its_deadline_is_killed_and_timed_out_is_its_own_outcome() {
             .unwrap()
             .iter()
             .any(|(r, c)| r == &w.key() && c == "target_timed_out")
+    );
+}
+
+/// R748's arithmetic, on made-up instants: which of a run's two bounds the worker's clock has
+/// passed. The worker's clock must never fire before the runner's, and the setup must take none
+/// of the steps' budget - the two failures that made the deadline test flaky under load.
+#[test]
+fn the_workers_clock_is_the_steps_budget_from_the_step_and_the_setups_own_before_it() {
+    let setup = Duration::from_secs(600);
+    let budget = Duration::from_secs(1800);
+    // A gate waiting for the box's lock has taken nothing up: the wait is the box's, nobody's
+    // deadline - however long it has been since the pass that published the run.
+    assert_eq!(late_at(9_000_000, 0, 0, setup, budget), Late::No);
+    // The thread took the run up at 1_000_000: the setup may take its whole bound and not a ms more.
+    assert_eq!(
+        late_at(1_000_000 + 599_999, 1_000_000, 0, setup, budget),
+        Late::No
+    );
+    assert_eq!(
+        late_at(1_000_000 + 600_001, 1_000_000, 0, setup, budget),
+        Late::Setup(setup),
+        "a setup that never reaches its first step is the setup's bound, not the budget's"
+    );
+    // The first step's command started at 2_000_000 - a thousand seconds into the setup, and 400 s
+    // after the setup's bound would have ended an unstarted run. The budget runs from THERE, and
+    // the setup's bound is behind it: the setup took none of the steps' time.
+    let step = 2_000_000;
+    assert_eq!(
+        late_at(step + 1_799_999, 1_000_000, step, setup, budget),
+        Late::No
+    );
+    assert_eq!(
+        late_at(step + 1_800_001, 1_000_000, step, setup, budget),
+        Late::Run,
+        "the budget is the steps', from the first step's command"
+    );
+}
+
+/// A fixture runner that never starts a step of its own - it waits to be stopped and says so.
+struct NoStep;
+
+impl GateRunner for NoStep {
+    fn run(&self, _wt: &Path, steps: &[String], ctl: &GateControl) -> GateRun {
+        let until = std::time::Instant::now() + Duration::from_secs(3);
+        while !ctl.stop.load(std::sync::atomic::Ordering::Relaxed)
+            && std::time::Instant::now() < until
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        GateRun {
+            steps: steps
+                .iter()
+                .map(|s| letibot_tokencore::store::MergeGateStep {
+                    command: s.clone(),
+                    outcome: letibot_tokencore::store::MergeGateOutcome::NotRun,
+                    output: String::new(),
+                    started_ms: 0,
+                    elapsed_ms: 0,
+                })
+                .collect(),
+            verdict: GateVerdict::Stopped("the daemon is stopping".into()),
+        }
+    }
+
+    fn name(&self) -> String {
+        "local".into()
+    }
+}
+
+/// R748: a run whose setup never reaches its first step is ended at the SETUP's own bound, not at
+/// the steps' budget - and it is unjudged, because the machine that could not start a gate judged
+/// nothing about the code. The tip goes back to `gating` rather than halting the queue.
+#[test]
+fn a_gate_that_never_reaches_its_first_step_is_ended_at_the_setups_bound_and_unjudged() {
+    let w = World::new("setup-bound");
+    let mut e = env_with(Arc::new(NoStep), w.door.clone(), "a", auto_gate());
+    Arc::get_mut(&mut e).unwrap().gate_setup_deadline = Duration::from_millis(300);
+    // Generous: the steps' budget is not what ends this run.
+    Arc::get_mut(&mut e).unwrap().gate_deadline = Duration::from_secs(30);
+    let store = w.store();
+    store
+        .acquire_queue_lease(&w.key(), &e.me, gate::now_ms(), LEASE_TTL_MS)
+        .unwrap();
+    let q = RepoQueue::new(store, w.repo.clone(), e);
+    let started = std::time::Instant::now();
+    run(&q, 1);
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "the setup's own bound ended it, not the steps' budget"
+    );
+    let h = w.store().target_health(&w.key(), "main").unwrap().unwrap();
+    assert_eq!(
+        h.state,
+        HealthState::Gating,
+        "unjudged, not timed out: {h:?}"
+    );
+    assert!(h.evidence.contains("UNJUDGED"), "{}", h.evidence);
+    assert!(
+        h.evidence.contains("setup") && h.evidence.contains("300 ms"),
+        "{}",
+        h.evidence
+    );
+    assert!(
+        h.gate_steps
+            .iter()
+            .all(|s| s.outcome == letibot_tokencore::store::MergeGateOutcome::NotRun),
+        "no step ran: {:?}",
+        h.gate_steps
     );
 }
 
@@ -2425,6 +2555,9 @@ struct StuckGate;
 
 impl GateRunner for StuckGate {
     fn run(&self, _wt: &Path, steps: &[String], ctl: &GateControl) -> GateRun {
+        // Its step's command has started: the run's budget is armed, and from here only the worker's
+        // clock can end it (R748).
+        ctl.arm_at_step();
         // Three seconds, not a minute: long enough that only a stop ends it in these tests, short
         // enough that a gate they forget to end costs the suite seconds rather than a minute.
         let until = std::time::Instant::now() + Duration::from_secs(3);
@@ -3976,6 +4109,7 @@ fn a_reviewer_that_is_still_opening_is_not_re_seated_and_one_that_ends_is() {
         settings: Arc::new(|_| Ok(QueueSettings::default())),
         landing_root: test_landing_root(),
         gate_deadline: Duration::from_secs(60),
+        gate_setup_deadline: gate::GATE_SETUP_DEADLINE,
         gate_lock: None,
         review_deadline_ms: REVIEW_DEADLINE_MS,
         reviewer_start_grace_ms: REVIEWER_START_GRACE_MS,

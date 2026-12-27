@@ -180,8 +180,13 @@ pub struct QueueEnv {
     pub desk: Option<Arc<letibot_tools::builtins::verdict::ReviewDesk>>,
     pub settings: SettingsFor,
     pub landing_root: LandingRootFor,
-    /// The whole run's deadline when `[queue] gate_deadline_minutes` says nothing.
+    /// The whole run's deadline when `[queue] gate_deadline_minutes` says nothing. It is the
+    /// STEPS' budget: it starts at the first step's command, not at the run.
     pub gate_deadline: Duration,
+    /// The run's own bound on its setup - the scratch, the cgroup, the spawn - before the first
+    /// step's command starts (R748). The steps' budget covers none of it, and it covers none of
+    /// the wait for the box's lock.
+    pub gate_setup_deadline: Duration,
     /// The box's one-workspace-run lock, the file `scripts/gate-at.sh` takes: a gate on this
     /// machine waits for it before its first step and holds it to the last. `None` takes none.
     pub gate_lock: Option<PathBuf>,
@@ -239,6 +244,7 @@ impl QueueEnv {
                 })
             }),
             gate_deadline: gate::GATE_DEADLINE,
+            gate_setup_deadline: gate::GATE_SETUP_DEADLINE,
             gate_lock: gate::box_gate_lock(),
             review_deadline_ms: REVIEW_DEADLINE_MS,
             reviewer_start_grace_ms: REVIEWER_START_GRACE_MS,
@@ -363,13 +369,21 @@ struct InFlight {
     /// The row this run published. Kept, not re-derived, so a pass can put it back when a reader's
     /// copy has gone - a run that published nothing is measured from its predecessor's start.
     row: letibot_tokencore::store::LiveGate,
-    /// When the run began and how long it may have, in the store's clock: the deadline covers the
-    /// arranging, every step and any re-launch, so a gate stuck inside one call is still ended.
-    started_ms: u64,
+    /// How long the steps may have, in the store's clock. The budget is the STEPS': it runs from
+    /// `step_started_ms`; the setup before it has its own bound
+    /// ([`QueueEnv::gate_setup_deadline`]), measured from `begun_ms` (R748).
     budget: Duration,
-    /// The worker ended this run at its deadline. Its verdict is `timed_out`, whatever the runner's
-    /// own last words were - a suite that never came back is a deadline's, not a step's.
-    late: bool,
+    /// When the gate's thread took the run up - the box's lock held - as the watch recorded it:
+    /// 0 while the thread has not got there. The wait for the lock is the box's, nobody's
+    /// deadline, so the setup's bound is measured from this and not from the pass that published
+    /// the run.
+    begun_ms: u64,
+    /// When the first step's command started, as the watch recorded it - the same instant the
+    /// runner armed the deadline at. 0 before it does.
+    step_started_ms: u64,
+    /// Which of the run's bounds the worker's clock passed, if any. Its verdict is `timed_out`
+    /// (the steps' budget) or unjudged (the setup's), whatever the runner's own last words were.
+    late: Late,
     /// Set to kill the gate - the daemon is stopping, or somebody asked this run to stop.
     cancel: Arc<AtomicBool>,
     /// The words a stop asked for this run carries - `None` for the daemon's own stop, whose
@@ -382,6 +396,45 @@ enum Running {
     Thread(JoinHandle<GateRun>),
     /// The thread could not be started: its verdict, at once.
     Done(GateRun),
+}
+
+/// Which of a run's two bounds the worker's clock passed (R748): the setup's own before the first
+/// step's command starts, the steps' budget from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Late {
+    /// Inside its bounds, or the run has not taken up its slot yet.
+    No,
+    /// The setup's bound passed with no step's command started: the machine could not get the
+    /// gate to its first step. Nothing about the code was judged.
+    Setup(Duration),
+    /// The steps' budget passed since the first step's command started.
+    Run,
+}
+
+/// Which bound a run has passed, from the store's clock - pure, so the arithmetic is proved with
+/// made-up instants rather than wall time (R748). `begun_ms` is when the gate's thread took the
+/// run up (0 while it waits for the box's lock, which is the box's and nobody's deadline), and
+/// `step_started_ms` is when the first step's command started (0 before it does).
+fn late_at(
+    now_ms: u64,
+    begun_ms: u64,
+    step_started_ms: u64,
+    setup: Duration,
+    budget: Duration,
+) -> Late {
+    if step_started_ms > 0 {
+        return match now_ms > step_started_ms.saturating_add(budget.as_millis() as u64) {
+            true => Late::Run,
+            false => Late::No,
+        };
+    }
+    if begun_ms == 0 {
+        return Late::No;
+    }
+    match now_ms > begun_ms.saturating_add(setup.as_millis() as u64) {
+        true => Late::Setup(setup),
+        false => Late::No,
+    }
 }
 
 impl Running {
@@ -1218,7 +1271,8 @@ impl RepoQueue {
             .name(format!("gate-{short}"))
             .spawn(move || {
                 let alive = move || lease.load(Ordering::Relaxed);
-                // The deadline starts once the lock is held: the wait is the box's, not the gate's.
+                // The wait for the lock is the box's, not the gate's, so the run is taken up -
+                // and the setup's own bound starts - once the lock is held (R748).
                 let _held = match lock {
                     Some(path) => match gate::wait_for_box_lock(&path, &stop, &alive) {
                         Ok(file) => Some(file),
@@ -1226,13 +1280,11 @@ impl RepoQueue {
                     },
                     None => None,
                 };
-                let deadline = Instant::now() + budget;
-                let ctl = GateControl {
-                    deadline,
-                    budget,
-                    stop: &stop,
-                    alive: &alive,
-                };
+                gate::watch_begun(&wt);
+                // The budget is armed by the runner at the first step's command
+                // ([`gate::GateControl::arm_at_step`]); this deadline is the fallback for a runner
+                // that has no step of its own to arm it.
+                let ctl = GateControl::new(budget, &stop, &alive);
                 // The disk before the code: a gate that cannot build is not a verdict about the
                 // branch. A gate on a declared host is checked there, on the filesystem its target
                 // is on.
@@ -1306,9 +1358,10 @@ impl RepoQueue {
             run_id,
             started: Instant::now(),
             row,
-            started_ms,
             budget,
-            late: false,
+            begun_ms: 0,
+            step_started_ms: 0,
+            late: Late::No,
             cancel,
             stop: None,
             run,
@@ -1338,8 +1391,26 @@ impl RepoQueue {
         };
         let worked = false;
         // The step, from the runner's own record - both machines write it as they start a step, so a
-        // local gate and a host gate publish the same fact.
-        if let Some(step) = gate::running(&self.key) {
+        // local gate and a host gate publish the same fact. R748: the same read gives the worker's
+        // own two instants - when the thread took the run up and when the first step's command
+        // started - and each is kept once seen: a step that ends leaves the table, and the budget
+        // still runs from where the first step started.
+        let begun = gate::begun_ms(&self.key);
+        let step = gate::running(&self.key);
+        {
+            let mut slot = self.slot();
+            if let Some(g) = slot.as_mut() {
+                if g.begun_ms == 0 {
+                    g.begun_ms = begun;
+                }
+                if g.step_started_ms == 0
+                    && let Some(s) = step.as_ref()
+                {
+                    g.step_started_ms = s.started_ms;
+                }
+            }
+        }
+        if let Some(step) = step {
             self.store.gate_step_at(
                 &self.key,
                 &run_id,
@@ -1381,9 +1452,10 @@ impl RepoQueue {
         if asked {
             return Ok(worked);
         }
-        // The deadline, from the worker's own clock and over the WHOLE run: the arranging, every
-        // step and any re-launch. A gate thread stuck inside one call answers nothing, so the
-        // deadline cannot be the runner's alone - the row is the runner's, and this is the worker's.
+        // The deadline, from the worker's own clock: the steps' budget from the first step's
+        // command, the setup's own bound before it (R748). A gate thread stuck inside one call
+        // answers nothing, so the deadline cannot be the runner's alone - the row is the runner's,
+        // and this is the worker's.
         self.end_a_late_gate(&run_id)?;
         // A target's gate judges ONE tip. When the target has moved - another machine landed on it -
         // the run can only judge a tip nobody is waiting for, so it is stopped and the new head is
@@ -1407,26 +1479,46 @@ impl RepoQueue {
         Ok(true)
     }
 
-    /// End the run when its deadline has passed. It is marked `late`, so the verdict applied is
-    /// `timed_out` however the runner's own sentence reads - and the kill is the runner's own stop,
-    /// so its step group and its host step are ended by the code that started them.
+    /// End the run when one of its bounds has passed, and say which ([`Late`]). It is marked
+    /// `late`, so the verdict applied is the worker's - and the kill is the runner's own stop, so
+    /// its step group and its host step are ended by the code that started them.
     fn end_a_late_gate(&self, run_id: &str) -> Result<(), StoreError> {
         let mut slot = self.slot();
         let Some(g) = slot.as_mut() else {
             return Ok(());
         };
-        if g.late || gate::now_ms() <= g.started_ms.saturating_add(g.budget.as_millis() as u64) {
+        if g.late != Late::No {
             return Ok(());
         }
-        g.late = true;
-        g.cancel.store(true, Ordering::Relaxed);
-        eprintln!(
-            "  merge queue: {}: the gate on {} has run past its deadline ({}); it is ended and \
-             reported timed out",
-            self.key,
-            run_id,
-            gate::clause_of(g.budget)
+        let late = late_at(
+            gate::now_ms(),
+            g.begun_ms,
+            g.step_started_ms,
+            self.env.gate_setup_deadline,
+            g.budget,
         );
+        if late == Late::No {
+            return Ok(());
+        }
+        g.late = late;
+        g.cancel.store(true, Ordering::Relaxed);
+        match late {
+            Late::Run => eprintln!(
+                "  merge queue: {}: the gate on {} has run past its deadline ({}); it is ended and \
+                 reported timed out",
+                self.key,
+                run_id,
+                gate::clause_of(g.budget)
+            ),
+            Late::Setup(bound) => eprintln!(
+                "  merge queue: {}: the gate on {} has not started its first step within its \
+                 setup's bound ({}); it is ended and reported unjudged",
+                self.key,
+                run_id,
+                gate::clause_of(bound)
+            ),
+            Late::No => {}
+        }
         Ok(())
     }
 
@@ -1474,12 +1566,17 @@ impl RepoQueue {
             return Ok(false);
         };
         let run = g.run.wait();
-        // A run the worker ended at its deadline is `timed_out`, whatever the runner's thread had got
-        // to: a suite that never came back is the deadline's verdict, and a person reading the row
-        // must not have to tell that from a step that failed.
+        // A run the worker ended at one of its bounds is the worker's verdict, whatever the
+        // runner's thread had got to - except where the runner judged the tip itself: a run whose
+        // steps all finished inside the budget came back green or red, and a worker's clock that
+        // fired a heartbeat later does not un-judge it (R748).
         let run = match g.late {
-            true => with_deadline(run, g.budget),
-            false => run,
+            Late::No => run,
+            Late::Run => match run.verdict {
+                GateVerdict::TimedOut(_) | GateVerdict::Passed | GateVerdict::Failed(_) => run,
+                _ => with_deadline(run, g.budget),
+            },
+            Late::Setup(bound) => with_setup_deadline(run, bound),
         };
         self.gate_over(&g.run_id);
         self.apply_gate(g.what, with_stop(run, g.stop))?;
@@ -5042,6 +5139,22 @@ fn with_deadline(run: GateRun, budget: Duration) -> GateRun {
             "the gate passed its deadline ({}) with {n} step(s) recorded and was ended; nothing more \
              is judged about this tip",
             gate::clause_of(budget)
+        )),
+    }
+}
+
+/// The verdict a run the WORKER ended at its SETUP bound carries: the machine could not get the
+/// gate to its first step's command in time, so nothing about the code was judged. `Infra` and
+/// not `timed_out`: it sends the tip back to `gating` for the next window instead of halting the
+/// queue on a slow box (R748).
+fn with_setup_deadline(run: GateRun, bound: Duration) -> GateRun {
+    let n = run.steps.len();
+    GateRun {
+        steps: run.steps,
+        verdict: GateVerdict::Infra(format!(
+            "the gate's setup passed its own bound ({}) with {n} step(s) recorded before the first \
+             step's command started, and it was ended; nothing is judged about this tip",
+            gate::clause_of(bound)
         )),
     }
 }
