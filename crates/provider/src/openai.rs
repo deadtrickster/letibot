@@ -125,7 +125,7 @@ pub enum Heard {
     /// A tool-call block the model wrote as text and this round could not read as calls: filed as
     /// `model_call_markup`, once per round, with the block left in the answer.
     CallMarkup,
-    /// A delta-turn door re-prefilled the whole conversation: a 409 `resend_full`, a delta the
+    /// A delta-turn door re-prefilled the whole conversation: a `resend_full`, a delta the
     /// server did not take, or a history that changed since the last turn. `model_full_reprefill`.
     FullReprefill,
     /// Where a request stands in a door's queue, on every change. The sentence is the head's line.
@@ -1434,6 +1434,65 @@ impl OpenAiProvider {
         }
     }
 
+    /// What follows a delta that was not answered as one: the full body once, or, on a shadow
+    /// chain, a dropped chain and a failed request.
+    #[allow(clippy::too_many_arguments)] // `round`'s own arguments, passed through.
+    fn after_miss(
+        &self,
+        missed: crate::delta_turns::Missed,
+        status: u16,
+        full: (usize, usize),
+        req: &TurnRequest<'_>,
+        on_delta: &mut dyn FnMut(&Delta) -> StreamFlow,
+        senses: crate::messages::Senses<'_>,
+        withheld: crate::messages::Withheld<'_>,
+        budget: crate::budget::Budget,
+        thoughts: Thoughts,
+    ) -> Result<Completion, BackendError> {
+        use crate::delta_turns::{self as dt, Outcome};
+        if let Some(props) = origin_of(&self.url).map(|o| format!("{o}/props")) {
+            match missed.outcome {
+                Outcome::NotHonoured => dt::distrust(&props),
+                _ => dt::reprobe(&props),
+            }
+        }
+        if let Some(d) = self.delta.as_ref().filter(|d| !d.resend_on_miss) {
+            d.chain.forget();
+            let why = missed
+                .reason
+                .clone()
+                .unwrap_or_else(|| missed.outcome.word().to_string());
+            if let Some(sink) = &d.sink {
+                sink(&dt::Turn {
+                    door: self.preset.name.to_string(),
+                    model: self.model.clone(),
+                    outcome: missed.outcome,
+                    sent_bytes: missed.wasted,
+                    full_bytes: full.0,
+                    wasted_bytes: missed.wasted,
+                    messages: full.1,
+                    reported: None,
+                    hit_header: None,
+                    miss_reason: missed.reason,
+                });
+            }
+            return Err(BackendError::Refused {
+                status,
+                body: format!("the shadow chain missed ({why}); it is dropped"),
+                retry_after: None,
+            });
+        }
+        self.round_after(
+            req,
+            on_delta,
+            senses,
+            withheld,
+            budget,
+            thoughts,
+            Some(missed),
+        )
+    }
+
     /// One attempt at the wire: build the body for `eyes`, post it, stream the answer. Split out
     /// because the refusal path takes the round again, and a non-2xx status returns before a byte
     /// of the body is read as a stream, which is what makes the retry safe.
@@ -1445,6 +1504,21 @@ impl OpenAiProvider {
         withheld: crate::messages::Withheld<'_>,
         budget: crate::budget::Budget,
         thoughts: Thoughts,
+    ) -> Result<Completion, BackendError> {
+        self.round_after(req, on_delta, senses, withheld, budget, thoughts, None)
+    }
+
+    /// [`Self::round`], or the full body that answers `missed`.
+    #[allow(clippy::too_many_arguments)] // `round`'s own arguments and the miss.
+    fn round_after(
+        &self,
+        req: &TurnRequest<'_>,
+        on_delta: &mut dyn FnMut(&Delta) -> StreamFlow,
+        senses: crate::messages::Senses<'_>,
+        withheld: crate::messages::Withheld<'_>,
+        budget: crate::budget::Budget,
+        thoughts: Thoughts,
+        missed: Option<crate::delta_turns::Missed>,
     ) -> Result<Completion, BackendError> {
         // A prefill-only request ending on the model's own message would be taken as a request to
         // continue it, which a chat template may refuse with a 500: it is not sent.
@@ -1463,15 +1537,15 @@ impl OpenAiProvider {
         // Serialised once and kept, so a refusal can say how large the request was
         // without paying for a second pass over a body that may be megabytes.
         let payload = body.to_string();
-        let started = Instant::now();
-        use crate::delta_turns::{self as dt, Outcome, Plan};
+        let started = missed.as_ref().map_or_else(Instant::now, |m| m.started);
+        use crate::delta_turns::{self as dt, Missed, Outcome, Plan};
         let delta = self.delta.as_ref().filter(|_| self.self_hosted);
         let door = (self.preset.name, self.model.as_str(), self.url.as_str());
         let full_split = delta.and_then(|_| dt::Split::of(&body, &payload));
         let link = delta.and_then(|d| d.chain.load());
         let folded = link.is_none() && delta.is_some_and(|d| d.chain.folded());
         let props = origin_of(&self.url).map(|o| format!("{o}/props"));
-        let (mut outcome, mut sent_body, mut sent_payload) = match delta.map(|_| {
+        let planned = delta.filter(|_| missed.is_none()).map(|_| {
             dt::plan(
                 &body,
                 full_split.as_ref(),
@@ -1484,93 +1558,63 @@ impl OpenAiProvider {
                         .is_some_and(|p| dt::enabled(p, || Self::ask_props_json(p)))
                 },
             )
-        }) {
+        });
+        let (outcome, sent_body, sent_payload) = match planned {
             Some(Plan::Delta {
                 body: b,
                 payload: p,
             }) => (Some(Outcome::Hit), Some(b), p),
             Some(Plan::Full(why)) => (Some(Outcome::Full(why)), None, payload.clone()),
-            None => (None, None, payload.clone()),
+            None => (missed.as_ref().map(|m| m.outcome), None, payload.clone()),
         };
-        let mut wasted = 0usize;
-        let mut miss_reason: Option<String> = None;
+        let (wasted, miss_reason) = missed.map_or((0, None), |m| (m.wasted, m.reason));
+        let full_size = (payload.len(), full_split.as_ref().map_or(0, |f| f.len()));
+        let miss = |outcome, reason| Missed {
+            outcome,
+            reason,
+            wasted: sent_payload.len(),
+            started,
+        };
         let mut resp = self.post(on_delta, &sent_payload)?;
         // A delta has one retry, the full body, and is never sent again as a delta.
         if outcome == Some(Outcome::Hit) {
             let status = resp.status().as_u16();
+            let ok = (200..300).contains(&status);
+            let whole = !ok
+                || resp
+                    .headers()
+                    .get("content-type")
+                    .and_then(|v| v.to_str().ok())
+                    .is_some_and(|t| t.starts_with("application/json"));
+            let mut again = None;
+            if whole {
+                // Not a stream: read it here, and put it back when it is not a miss.
+                let text = self.error_text(std::mem::replace(
+                    resp.body_mut(),
+                    ureq::Body::builder().data(Vec::new()),
+                ));
+                if dt::is_resend_full(&text) {
+                    again = Some(miss(Outcome::ResendFull, dt::miss_reason(&text)));
+                } else {
+                    *resp.body_mut() = ureq::Body::builder().data(text);
+                }
+            }
             let honoured = dt::honoured(
                 resp.headers()
                     .get(dt::HIT_HEADER)
                     .and_then(|v| v.to_str().ok()),
             );
-            let again = if status == dt::MISS_STATUS {
-                let headers = crate::refusals::headers_of(resp.headers());
-                let text = self.error_text(std::mem::replace(
-                    resp.body_mut(),
-                    ureq::Body::builder().data(Vec::new()),
-                ));
-                miss_reason = dt::miss_reason(&text);
-                if !dt::is_resend_full(status, &text) {
-                    let sent = sent_body.as_ref().unwrap_or(&body);
-                    return Err(self.refused(
-                        status,
-                        headers,
-                        text,
-                        sent,
-                        sent_payload.len(),
-                        budget,
-                    ));
-                }
-                if let Some(p) = &props {
-                    dt::reprobe(p);
-                }
-                Some(Outcome::ResendFull)
-            } else if (200..300).contains(&status) && !honoured && !early_queue(resp.headers()) {
-                // Early queue headers go out before the seat that decides the hit, so they
-                // cannot carry it; the stream's own `delta_state` does.
-                // An older server ignores `previous_response_id` and answers the tail as the
-                // whole conversation, so the stream is dropped unread.
-                if let Some(p) = &props {
-                    dt::distrust(p);
-                }
-                Some(Outcome::NotHonoured)
-            } else {
-                None
-            };
-            // A shadow chain does not resend: its miss drops the chain, and the request fails.
-            if let (Some(again), Some(d)) = (again, delta)
-                && !d.resend_on_miss
-            {
-                d.chain.forget();
-                if let Some(sink) = &d.sink {
-                    sink(&dt::Turn {
-                        door: self.preset.name.to_string(),
-                        model: self.model.clone(),
-                        outcome: again,
-                        sent_bytes: sent_payload.len(),
-                        full_bytes: payload.len(),
-                        wasted_bytes: sent_payload.len(),
-                        messages: full_split.as_ref().map_or(0, |f| f.len()),
-                        reported: None,
-                        hit_header: None,
-                        miss_reason: miss_reason.clone(),
-                    });
-                }
-                return Err(BackendError::Refused {
-                    status,
-                    body: format!(
-                        "the shadow chain missed ({}); it is dropped",
-                        miss_reason.as_deref().unwrap_or(again.word())
-                    ),
-                    retry_after: None,
-                });
+            // Early queue headers go out before the seat that decides the hit, so they cannot
+            // carry it; the stream's own `delta_state` does. Without either, an older server is
+            // answering the tail as the whole conversation, so the stream is dropped unread.
+            if again.is_none() && ok && !honoured && !early_queue(resp.headers()) {
+                again = Some(miss(Outcome::NotHonoured, None));
             }
             if let Some(again) = again {
-                wasted = sent_payload.len();
-                outcome = Some(again);
-                sent_body = None;
-                sent_payload = payload.clone();
-                resp = self.post(on_delta, &sent_payload)?;
+                drop(resp);
+                return self.after_miss(
+                    again, status, full_size, req, on_delta, senses, withheld, budget, thoughts,
+                );
             }
         }
         let hit_header = resp
@@ -1707,20 +1751,18 @@ impl OpenAiProvider {
                 // the rest is recorded and refused as a non-2xx answer.
                 let silent =
                     acc.text.is_empty() && acc.reasoning.is_empty() && acc.calls.is_empty();
+                if silent && outcome == Some(Outcome::Hit) && dt::is_resend_full(data) {
+                    let missed = miss(Outcome::ResendFull, dt::miss_reason(data));
+                    drop(queue);
+                    return self.after_miss(
+                        missed, status, full_size, req, on_delta, senses, withheld, budget,
+                        thoughts,
+                    );
+                }
                 if let (true, true, BackendError::Refused { status: code, .. }) =
                     (silent, queue.early(), &refusal)
                 {
                     let code = *code;
-                    if outcome == Some(Outcome::Hit) && dt::is_resend_full(code, data) {
-                        if let Some(p) = &props {
-                            dt::reprobe(p);
-                        }
-                        if let Some(d) = delta {
-                            d.chain.forget();
-                        }
-                        drop(queue);
-                        return self.round(req, on_delta, senses, withheld, budget, thoughts);
-                    }
                     let sent = sent_body.as_ref().unwrap_or(&body);
                     return Err(self.refused(
                         code,

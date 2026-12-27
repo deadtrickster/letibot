@@ -15,9 +15,9 @@ use sha2::{Digest, Sha256};
 /// Request fields a delta body adds.
 pub const PREVIOUS_RESPONSE_ID: &str = "previous_response_id";
 pub const CONVERSATION_HASH: &str = "conversation_hash";
-/// The 409 error code that asks for the full body. The client acts on this code only.
+/// The error code that asks for the full body. The client acts on this code only, whatever status
+/// or framing carries it.
 pub const RESEND_FULL: &str = "resend_full";
-pub const MISS_STATUS: u16 = 409;
 /// The extension field on the final chunk (or a non-streamed body).
 pub const DELTA_STATE: &str = "delta_state";
 /// Sent before the stream on every 200 of a server in delta mode: where the previous state was
@@ -140,7 +140,7 @@ pub fn forget_after_fold(path: &Path) {
 pub enum Outcome {
     /// A delta, answered.
     Hit,
-    /// A delta answered `409 resend_full`, then the full body went once.
+    /// A delta answered `resend_full`, then the full body went once.
     ResendFull,
     /// A delta answered 200 without the hit header: the server did not take it as a delta. The
     /// stream was dropped unread and the full body went once.
@@ -163,6 +163,8 @@ pub enum Why {
     ParamsChanged,
     /// Nothing after the previous request's messages.
     NoTail,
+    /// The new messages carry an image or a file, which the server never takes in a delta.
+    Media,
     /// The previous response carried no `delta_state`, so the server kept nothing for it.
     Unconfirmed,
     /// The previous response's `delta_state.response_id` was null: no state to continue from.
@@ -204,6 +206,7 @@ impl Why {
             Why::PrefixChanged => "prefix_changed",
             Why::ParamsChanged => "params_changed",
             Why::NoTail => "no_tail",
+            Why::Media => "media",
             Why::Unconfirmed => "unconfirmed",
             Why::NoRecord => "no_record",
             Why::NotEnabled => "not_enabled",
@@ -255,14 +258,14 @@ pub struct Turn {
     pub sent_bytes: usize,
     /// Bytes of the full body for the same turn.
     pub full_bytes: usize,
-    /// Bytes a 409 or a not-honoured delta cost before the full body went.
+    /// Bytes a miss or a not-honoured delta cost before the full body went.
     pub wasted_bytes: usize,
     /// Messages in the full body.
     pub messages: usize,
     pub reported: Option<Reported>,
     /// The server's hit header, when one came.
     pub hit_header: Option<String>,
-    /// The 409's `reason`, kept for the row only: the client acts on the code.
+    /// The miss's `reason`, kept for the row only: the client acts on the code.
     pub miss_reason: Option<String>,
 }
 
@@ -368,6 +371,19 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// A delta that was not answered as one. The round that carries it sends the full body, so one
+/// request never tries two deltas.
+#[derive(Debug, Clone)]
+pub struct Missed {
+    pub outcome: Outcome,
+    /// The `reason` the server gave.
+    pub reason: Option<String>,
+    /// Bytes the delta cost.
+    pub wasted: usize,
+    /// When the delta went, so the answer's wall time covers both requests.
+    pub started: Instant,
+}
+
 /// What to send this turn.
 pub enum Plan {
     Full(Why),
@@ -412,13 +428,16 @@ pub fn plan(
     if split.len() == link.messages {
         return Plan::Full(Why::NoTail);
     }
+    let tail: Vec<Value> = body["messages"]
+        .as_array()
+        .map_or_else(Vec::new, |m| m[link.messages..].to_vec());
+    if tail.iter().any(has_media) {
+        return Plan::Full(Why::Media);
+    }
     if !enabled() {
         return Plan::Full(Why::NotEnabled);
     }
     let mut delta = body.clone();
-    let tail: Vec<Value> = body["messages"]
-        .as_array()
-        .map_or_else(Vec::new, |m| m[link.messages..].to_vec());
     delta["messages"] = Value::Array(tail);
     delta[PREVIOUS_RESPONSE_ID] = Value::String(link.response_id.clone());
     delta[CONVERSATION_HASH] = Value::String(link.wire_hash.clone());
@@ -429,11 +448,21 @@ pub fn plan(
     }
 }
 
-/// Whether a refusal is the server asking for the full body. `code` only, never `reason`.
-pub fn is_resend_full(status: u16, body: &str) -> bool {
-    if status != MISS_STATUS {
-        return false;
-    }
+/// Whether a message holds a part that is not text: the server's own test for a media tail.
+fn has_media(message: &Value) -> bool {
+    message
+        .get("content")
+        .and_then(Value::as_array)
+        .is_some_and(|parts| {
+            parts
+                .iter()
+                .any(|p| p.get("type").and_then(Value::as_str) != Some("text"))
+        })
+}
+
+/// Whether an error body is the server asking for the full body. `code` only: never `reason`, and
+/// never the status, which is 200 once the server has sent its early queue headers.
+pub fn is_resend_full(body: &str) -> bool {
     serde_json::from_str::<Value>(body)
         .ok()
         .and_then(|v| {
@@ -551,7 +580,7 @@ pub fn reprobe(props_url: &str) {
 pub fn said(t: &Turn, link: Option<&Link>) -> String {
     let why = match t.outcome {
         Outcome::ResendFull => format!(
-            "the server could not continue from its saved state (409 resend_full, {})",
+            "the server could not continue from its saved state (resend_full, {})",
             t.miss_reason.as_deref().unwrap_or("no reason given")
         ),
         Outcome::NotHonoured => "the server answered the delta without taking it as one, so it \

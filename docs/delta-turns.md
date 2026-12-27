@@ -29,8 +29,9 @@ All names are in `crates/provider/src/delta_turns.rs`.
   `previous_response_id`; `null` when the server kept no record), `tier`, `age_s`, `hit`,
   `prefilled`, `reused`. A server in delta mode sends `x-llama-delta-hit` on every 200: where it
   found the previous state, or `full`.
-- Miss: `409 {"error":{"code":"resend_full", "reason": ...}}`. Acted on by `code` only; the
-  reason goes to the metrics row.
+- Miss: `{"error":{"code":"resend_full", "reason": ...}}`, as a 409, or as an error event on a
+  200 when the server had already sent its early queue headers. Acted on by `code` only, never by
+  status; the reason goes to the metrics row.
 
 ## The chain
 
@@ -53,12 +54,13 @@ A delta is sent only when all of these hold, else the turn goes full and the row
 | `prefix_changed` | the full body no longer starts with the history the link stood for (fold, spill, system prompt, tools, a door rule learned from a refusal, request-only tail rows) |
 | `params_changed` | a prompt-shaping field after `messages` changed; the server would answer `params_changed` |
 | `no_tail` | nothing new since the previous request |
+| `media` | the new messages hold an image or a file; the server refuses media in a delta tail, and `/props` does not say otherwise |
 | `not_enabled` | `/props` does not enable it, or the server is distrusted |
 | `unsplittable` | the body could not be cut at its message boundaries |
 
 ## Failure modes
 
-- `409 resend_full` (any reason: `unknown_id` after a server restart, `gone`, `hash_mismatch`,
+- `resend_full`, whatever status or framing carries it (any reason: `unknown_id` after a server restart, `gone`, `hash_mismatch`,
   `params_changed`, `prefix_changed`, `template_unsafe`, `media`, `disabled`, ...): the full body
   goes once in the same turn, never a second delta; `/props` is asked again on the next turn.
 - 200 to a delta without `x-llama-delta-hit`, or with `full`: a server that ignored
@@ -71,7 +73,7 @@ A delta is sent only when all of these hold, else the turn goes full and the row
 ## What it costs and says
 
 Every turn on a delta door writes a `delta.turn` metrics row: outcome, bytes sent, full body
-bytes, bytes saved, plus `hit`, `tier`, `age_s`, `prefilled`, `reused`, the 409's
+bytes, bytes saved, plus `hit`, `tier`, `age_s`, `prefilled`, `reused`, the miss's
 `miss_reason` and a null record's reason from the server. A turn
 that re-prefilled a conversation the client expected the server to hold (`resend_full`,
 `not_honoured`, `prefix_changed`, `params_changed`) also files `model_full_reprefill`, a routine
@@ -101,4 +103,4 @@ has `delta_turns`. The `swap` row says what happened (`shadow`), with
   pause from the reported tier.
 - The responses protocol (`responses.rs`).
 - A router in front of several replicas answers `/props` for one of them; a delta that lands on
-  another replica misses and costs one 409.
+  another replica misses and costs one extra request.
