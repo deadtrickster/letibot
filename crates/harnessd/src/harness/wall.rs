@@ -778,6 +778,16 @@ impl Harness {
         // Shown in the operator's units, decided in the ledger's: the line prints the count the
         // decision was made on, in the window's own units.
         let (w, h) = self.cfg.shown_wall();
+        // The reserve the door above decided by; a refusal was not decided by one, and names the
+        // turn's.
+        let (need, what) = match refused {
+            true => (h, "turn"),
+            false => (
+                self.cfg
+                    .shown_round_reserve(self.provider.is_some(), pending),
+                "round",
+            ),
+        };
         let r = now.tokens;
         let unit = self.token_unit();
         let basis = now.basis();
@@ -802,8 +812,8 @@ impl Harness {
         // log is one file every daemon appends to, and a child's compaction lines
         // land between its parent's work with nothing to say whose they were.
         eprintln!(
-            "  {}: compacting: {r} of {w} {unit} resident{basis}, less than the {h} the \
-             next turn needs; {} fold",
+            "  {}: compacting: {r} of {w} {unit} resident{basis}, less than the {need} the \
+             next {what} needs; {} fold",
             self.cfg.session_id,
             fold.name()
         );
@@ -813,8 +823,8 @@ impl Harness {
         self.hub.warn(
             "compacting",
             format!(
-                "{r} of {w} {unit} resident{basis}, leaving less than the {h} the next \
-                 turn needs — compacting now, as one more message so the prefix the \
+                "{r} of {w} {unit} resident{basis}, leaving less than the {need} the next \
+                 {what} needs — compacting now, as one more message so the prefix the \
                  server already holds is reused. This is the wall, not a judgement about \
                  the conversation.{because}{pressing}"
             ),

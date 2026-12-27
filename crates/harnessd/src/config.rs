@@ -2008,6 +2008,15 @@ impl Config {
             .max(self.headroom())
     }
 
+    /// The reserve [`Config::pre_emptive_compact_a_round`] decided by, in the window's own units,
+    /// for the line that announces the fold. Its two arms are that decision's.
+    pub fn shown_round_reserve(&self, metered: bool, pending: u64) -> u64 {
+        if metered && self.ledger_scale.is_none() {
+            return output_room_of(self.context_window.unwrap_or(0), self.own_server());
+        }
+        self.shown_tokens(self.round_reserve(pending))
+    }
+
     /// The share of the window a fold's verbatim tail takes on THIS session's door, in per-mille.
     ///
     /// Most specific first: the session's `[compaction] tail_share`, else the door's

@@ -278,6 +278,47 @@ fn a_resumed_session_speaks_the_late_tier_it_was_seated_with() {
     assert_eq!(h.late_system(), folded, "a fold moves the pin");
 }
 
+/// The line that announces a fold names the reserve the decision used. The round's reserve is the
+/// rows in hand plus what the door may generate, twice the turn's headroom on our own server, so
+/// naming the headroom reads as a fold that had room left.
+#[test]
+fn the_compacting_line_names_the_rounds_reserve() {
+    let dir = Scratch::new("wall-line");
+    let (mut h, _) = opened_with(&dir, "s-wall-line", |cfg| cfg.auto_compact = true);
+    turn(&mut h, &Sent::default(), "first");
+    // The round's count as a token vocabulary would report it: one for one with the ledger.
+    let anchor = h.wall_anchor.as_mut().expect("the round measured");
+    anchor.provider = anchor.ledger;
+    anchor.scale = Some((1, 1));
+    let resident = h.measure_resident().tokens;
+    // Nine tenths full: over the round's eighth, under the turn's sixteenth.
+    let window = resident * 10 / 9;
+    h.cfg.context_window = Some(window);
+    let pending = h.pending_since_the_last_round();
+    assert!(pending > 0, "the reply is in hand");
+    let reserve = h.cfg.shown_tokens(h.cfg.round_reserve(pending));
+    let headroom = h.cfg.shown_wall().1;
+    assert!(resident + headroom < window, "the turn's headroom fits");
+    assert!(reserve > headroom);
+
+    assert!(h.compact_if_at_the_wall(), "the round's reserve folds");
+    let said = h
+        .hub
+        .retained()
+        .iter()
+        .find_map(|e| match &e.event {
+            SessionEvent::Warning { code, detail, .. } if code == "compacting" => {
+                Some(detail.clone())
+            }
+            _ => None,
+        })
+        .expect("the fold is announced");
+    assert!(
+        said.contains(&format!("leaving less than the {reserve} ")),
+        "{resident} of {window}, reserve {reserve}, headroom {headroom}: {said}"
+    );
+}
+
 /// A deploy that changes the fixed head tool list - here an earlier build seated a tool this one
 /// no longer has - is not sent to a session that was seated before it: the pinned bytes stay, the
 /// stale-prompt state is raised, and only a re-seat puts the new list on the wire.
