@@ -634,6 +634,20 @@ again. The source transcript is never touched. It is refused while a daemon hold
 and asks first unless given `--yes`. A reopen whose transcript was written since the session last
 was says so and names `--forget`. `harnessd --forget-foreign WORD --yes` is the store half.
 
+### Choosing the model and the turn cap
+
+`/models claude:opus5.5` (or `claude/opus5.5`) moves the session onto Claude Code. The names are
+`opus5.6`, `opus5.5`, `sonnet5.6`, `haiku5.5` and `fable5.2`; `opus`, `sonnet`, `haiku` and `fable`
+are Claude Code's own aliases, and a full `claude-*` id is passed as it is. Any other name is refused
+with the list. The `/models` picker and head-api's `GET /v1/models` list the same names. A line typed
+while a turn runs waits for the turn's end.
+
+`max_turns=N` on the line caps the agentic turns one prompt may take (`claude --max-turns`) for this
+session, over `[claude] max_turns` in `leticode.toml`, and survives a restart; `max_turns=none` lifts
+it. A chat sets it with `max_turns` on `POST /v1/sessions`. With none of them there is no cap. A
+turn that reaches the cap ends with "Claude Code stopped at its turn cap (N); /retry continues", and
+`/retry` sends one more prompt under the same cap.
+
 ## What is measured
 
 `crates/bridge/tests/transcript.rs` and `crates/bridge/tests/mode_consent.rs` drive the daemon's own
