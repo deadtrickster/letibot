@@ -82,8 +82,10 @@ the bytes behind it.
   terminal, not by a card route), `seat` and `seat_id`. `since_ms` is 0: the coordinator holds no
   moment for a program's blocked state.
 - **`crates/tui/src/app/term_pane.rs`**: the pane's `TermPane` scans the same bytes its screen is
-  fed and keeps the records; `pane_behind()` adds `· program <line>` to a detached pane's row, so a
-  seat parked on a permission card reads as such from the conversation.
+  fed and keeps the records; `pane_behind()` leads a detached pane's row with the program's record
+  (`blocked: permission · approve Write: … · !term claude`), so a row cut at 80 columns keeps the
+  ask and loses the pane hint, and a seat parked on a permission card reads as such from the
+  conversation.
 - **`crates/bridge/src/head_api/term.rs`**: the `/v1/term` pty answers the probe itself and sends an
   additive `status` control frame (`line`, `state`, `kind`, `msg`, `since_ms`) whenever the
   program's root record moves.

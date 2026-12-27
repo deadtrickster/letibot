@@ -778,8 +778,10 @@ impl App {
             return None;
         }
         match (&self.term, &self.term_fact) {
+            // The program's record leads: a row cut at 80 columns keeps the ask and loses the
+            // hint, which is the order a person needs them in.
             (Some(p), _) => Some(match p.status() {
-                Some(program) => format!("{} \u{b7} program {program}", p.line),
+                Some(program) => format!("{program} \u{b7} {}", p.line),
                 None => p.line.clone(),
             }),
             (None, PaneFact::Running(list)) if list.len() == 1 => {
