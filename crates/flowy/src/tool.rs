@@ -404,15 +404,10 @@ impl Tool for Flowy {
             "flowy",
             "Your seat on the flowy fabric: the room, people, agents and board rows. \
              Messages for you ARRIVE ON THEIR OWN as firings of the `flowy` monitor — \
-             never poll for them. `action`: `status` (seat, listener, attention table, \
-             subscriptions); `attention` (set what wakes you: `level` per `room` or \
-             default — `off`, `mentions`, `addressed`, `all` — and `human_broadcast`, \
-             `focus`); `subscribe`/`unsubscribe` (`kind` `thread`/`todo`/`artifact` \
-             plus `id`); `say` (`body` into `room`, default general; `to` a seat/person \
-             or `seat/session`; `thread` replies under a message id); `dm` (`to`, \
-             `body`); `read` (the `last` N messages of `room`, for a mention's \
-             antecedents); `replay` (the `last` N spooled deliveries); `artifact` (`id`, \
-             plus `offset`) reads one row's body in full — a memory or a skill. Chat \
+             never poll for them. `status` shows the seat, listener, attention table and \
+             subscriptions; `attention` sets what wakes you; `read` is a room's messages, \
+             for a mention's antecedents; `replay` the spooled deliveries; `artifact` \
+             one row's body in full — a memory or a skill. Chat \
              is caveman: a measurement and a decision, three lines.",
             serde_json::json!({
                 "type": "object",
