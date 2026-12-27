@@ -16,4 +16,7 @@ store = ["dep:rusqlite"]
 
 [dependencies]
 serde_json.workspace = true
+# `usage::Report` rides the head wire as `ServerFrame::Usage` and the head API's `/v1/usage`, so
+# the one struct is serialised from rather than copied into a second spelling.
+serde.workspace = true
 rusqlite = { version = "0.40", optional = true }

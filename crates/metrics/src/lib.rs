@@ -13,6 +13,7 @@ pub use serde_json::Value;
 pub mod stats;
 #[cfg(feature = "store")]
 pub mod store;
+pub mod usage;
 
 /// Every kind this tree writes - `docs/metrics.md` vocabulary, dotted.
 pub mod kind {

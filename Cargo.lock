@@ -1910,6 +1910,7 @@ name = "letibot-metrics"
 version = "0.7.2"
 dependencies = [
  "rusqlite",
+ "serde",
  "serde_json",
 ]
 
