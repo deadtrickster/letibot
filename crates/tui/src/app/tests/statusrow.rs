@@ -1995,3 +1995,54 @@ fn remote_control_on_draws_a_mark_on_the_status_row() {
         after.join("\n")
     );
 }
+
+/// A cached share smaller than a cell is still a cell of green: an empty bar reads as nothing
+/// cached. A prompt with no cache draws none.
+#[test]
+fn a_small_cached_share_draws_one_green_cell() {
+    let green = |cache: u64, processed: u64| -> usize {
+        let mut a = app();
+        a.apply(ServerFrame::Event(env(
+            1,
+            boot("compacting", "summary turn"),
+        )));
+        a.apply(ServerFrame::Event(env(
+            2,
+            SessionEvent::CompactionProgress {
+                half: 1,
+                halves: 1,
+                prompt_tokens: 452_278,
+                processed: 0,
+                written: 0,
+                unit: "tokens".into(),
+                tail: String::new(),
+                progress: Some(letibot_sessionlog::event::PromptProgress {
+                    total: 452_278,
+                    cache,
+                    processed,
+                    time_ms: 1_000,
+                    estimated: false,
+                }),
+                model_prompt: None,
+            },
+        )));
+        let shown = a.progresses().pop().expect("the fold is in progress");
+        let row = shown.forms(0, a.now_ms).remove(0);
+        let plain = row.plain();
+        let cells = plain.chars().filter(|c| "█▓░▏▎▍▌▋▊▉".contains(*c));
+        assert_eq!(cells.count(), 11, "ten cells and the end cap: {plain}");
+        row.spans
+            .iter()
+            .filter(|s| {
+                s.content.starts_with('█')
+                    && s.style == rano::render::Span::role("█", Role::Success).style
+            })
+            .map(|s| s.content.chars().count())
+            .sum()
+    };
+    assert_eq!(green(29_458, 29_458), 1);
+    assert_eq!(green(29_458, 200_000), 1);
+    assert_eq!(green(1, 1), 1);
+    assert_eq!(green(0, 29_458), 0);
+    assert_eq!(green(226_139, 300_000), 5);
+}

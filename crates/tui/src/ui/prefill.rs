@@ -8,10 +8,22 @@
 use letibot_sessionlog::prefill::PrefillWindow;
 use rano::agent::header::thousands;
 use rano::agent::text::duration;
-use rano::agent::turn_status::{Prefill, bar};
+use rano::agent::turn_status::Prefill;
 use rano::render::{Line, Span};
 
 use crate::ui::render::trim_to;
+
+/// rano's bar, with any cached share drawn as at least one cell: rano floors the share to whole
+/// cells, and no green reads as nothing cached.
+pub(crate) fn bar(p: &Prefill, cols: usize) -> Vec<Span> {
+    let inner = cols.max(4) as u64 - 2;
+    let mut p = *p;
+    if p.cache > 0 && p.total > 0 {
+        p.cache = p.cache.max(p.total / inner + 1);
+        p.processed = p.processed.max(p.cache);
+    }
+    rano::agent::turn_status::bar(&p, cols)
+}
 
 /// A prefill rate as the rows say it: rano's compact number, tokens a second. Shared with the
 /// fold's row, whose frames are a prefill of the summary turn's own.

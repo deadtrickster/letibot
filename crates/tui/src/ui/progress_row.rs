@@ -4,10 +4,11 @@
 
 use crate::app::*;
 use crate::ui::loading::{BODY_PATIENCE, MIN_FILLING};
+use crate::ui::prefill::bar;
 use crate::ui::render::{trim_to, visible_width};
 use rano::agent::header::thousands;
 use rano::agent::text::duration;
-use rano::agent::turn_status::{Prefill, bar};
+use rano::agent::turn_status::Prefill;
 use rano::render::{Line, Role, Span};
 
 /// The bar's width in the row, the end caps included: wide enough to move visibly over a minute's
