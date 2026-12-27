@@ -86,7 +86,7 @@ fn turn(h: &mut Harness, words: &str) {
 fn continuing_a_claude_code_conversation_resumes_it_on_the_claude_engine_and_reopens_it_after() {
     let (mut own, bin) = a_box_with_claude("continue");
     let projects = transcript(&own);
-    own._env.set("CLAUDE_PROJECTS_DIR", &projects);
+    own.env().set("CLAUDE_PROJECTS_DIR", &projects);
     let mut cfg = Config::for_this_box(own.workspace());
     cfg.mode = Mode::ALLOW_ALL_HERE;
     cfg.store = Some(own.workspace().join("sessions.db"));
@@ -184,7 +184,7 @@ fn big_transcript(own: &OwnBox, rows: usize, pad: usize) -> std::path::PathBuf {
 fn a_continued_claude_conversation_past_the_window_runs_its_turn_without_compacting() {
     let (mut own, bin) = a_box_with_claude("continue-no-fold");
     let projects = big_transcript(&own, 200, 2_000);
-    own._env.set("CLAUDE_PROJECTS_DIR", &projects);
+    own.env().set("CLAUDE_PROJECTS_DIR", &projects);
     let mut cfg = Config::for_this_box(own.workspace());
     cfg.mode = Mode::ALLOW_ALL_HERE;
     cfg.store = Some(own.workspace().join("sessions.db"));
@@ -245,7 +245,7 @@ fn a_continued_claude_conversation_past_the_window_runs_its_turn_without_compact
 fn forgetting_an_import_removes_its_session_and_the_next_continue_imports_again() {
     let (mut own, _bin) = a_box_with_claude("forget");
     let projects = transcript(&own);
-    own._env.set("CLAUDE_PROJECTS_DIR", &projects);
+    own.env().set("CLAUDE_PROJECTS_DIR", &projects);
     let file = projects.join(format!("-mac-build/{ID}.jsonl"));
     let before = std::fs::read(&file).expect("the transcript");
     let mut cfg = Config::for_this_box(own.workspace());

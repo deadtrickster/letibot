@@ -58,7 +58,8 @@ fn fixture_providers(dir: &std::path::Path) -> std::path::PathBuf {
 /// through `$HOME`, the XDG dirs or a live daemon's doors (providers, leticode, modes, roles, the
 /// store, the runtime scratch) is read from here, so the operator's box is out of reach.
 struct OwnBox {
-    _env: letibot_testenv::EnvGuard,
+    /// `None` only inside `drop`: the env goes back before the tree it named is removed.
+    _env: Option<letibot_testenv::EnvGuard>,
     root: std::path::PathBuf,
     providers: std::path::PathBuf,
     notes: std::path::PathBuf,
@@ -104,11 +105,16 @@ impl OwnBox {
         env.set("XDG_CACHE_HOME", root.join("cache"));
         env.set("XDG_RUNTIME_DIR", root.join("runtime"));
         OwnBox {
-            _env: env,
+            _env: Some(env),
             root,
             providers,
             notes,
         }
+    }
+
+    /// The fixture's env, to set one more variable under its lock.
+    fn env(&mut self) -> &mut letibot_testenv::EnvGuard {
+        self._env.as_mut().expect("the env is held until drop")
     }
 
     /// The workspace the session opens in, inside the fixture's own tree.
@@ -127,6 +133,8 @@ impl OwnBox {
 
 impl Drop for OwnBox {
     fn drop(&mut self) {
+        // A test that reads `HOME` without the lock must never be handed a removed tree.
+        drop(self._env.take());
         let _ = std::fs::remove_dir_all(&self.root);
     }
 }

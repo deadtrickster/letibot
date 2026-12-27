@@ -8,11 +8,16 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
-/// A scratch directory that removes itself.
-struct Scratch(std::path::PathBuf);
+/// A scratch directory that removes itself. It holds the env lock: an open reads `HOME`, and a
+/// test that points `HOME` at its own tree must not change it under this one.
+struct Scratch {
+    path: std::path::PathBuf,
+    _env: letibot_testenv::EnvGuard,
+}
 
 impl Scratch {
     fn new(tag: &str) -> Self {
+        let env = letibot_testenv::EnvGuard::lock();
         let p = letibot_sessionlog::testing::scratch_root().join(format!(
             "{tag}-{}-{}",
             std::process::id(),
@@ -23,17 +28,17 @@ impl Scratch {
         ));
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();
-        Scratch(p)
+        Scratch { path: p, _env: env }
     }
 
     fn path(&self) -> &std::path::Path {
-        &self.0
+        &self.path
     }
 }
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let _ = std::fs::remove_dir_all(&self.path);
     }
 }
 
