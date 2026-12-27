@@ -775,6 +775,13 @@ impl Harness {
         let Some(fold) = self.cfg.wall.fold_for(refused, &self.session.transcript_id) else {
             return false;
         };
+        // A fold is a request to the same door. A stop or a move leaves it to the round's own checks.
+        if !matches!(
+            self.wait_out_a_hold(),
+            Ok(super::seats::SeatWait::Free | super::seats::SeatWait::Overran)
+        ) {
+            return false;
+        }
         // Shown in the operator's units, decided in the ledger's: the line prints the count the
         // decision was made on, in the window's own units.
         let (w, h) = self.cfg.shown_wall();

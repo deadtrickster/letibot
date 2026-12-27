@@ -24,7 +24,8 @@ two rounds, and lets them go again in order.
 The hold is read where a round already waits for a seat, `Harness::wait_for_a_seat`, before the
 round is sent. A round on the wire is not touched: drain is the hold plus the rounds in flight
 ending by themselves. Subagents run the same rounds and are held the same way. So is the fold a
-session makes at its window's wall before a round, because it is a request to the same door.
+session makes at its window's wall before a round, because it is a request to the same door. The
+fold at a turn's end is skipped while the door is held and left to the next round's check.
 
 The wait is said once as `model_seat_wait`, the warning the status row already draws with a clock:
 `` `darwin` is held by cc@dead (router restart): this round waits for the release, at most 20m00s``.
@@ -52,6 +53,8 @@ no hold: a broken record must not stop every session.
 
 - One box. A door that several hosts share is held on each of them.
 - One name. Two providers on one server are two holds.
+- A daemon's worker that runs a held round serves nothing else meanwhile, as with a seat wait: other
+  sessions on that same worker wait too, whatever door they are on.
 - Requests outside a session's rounds are not held: a keep-warm ping, a title, a guard's verdict, a
   `/compact` a person typed. They fail or retry by their own rules.
 - A session on the Claude Code engine sends its own requests, so `claude` is refused.

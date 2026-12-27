@@ -295,7 +295,8 @@ fn settle(
     // the no-progress guard stands down
     let wall = is_wall(&out);
     let attempted = if out.is_ok() {
-        h.compact_if_at_the_wall()
+        // No round waits on this fold, so a held door leaves it to the next one's own check.
+        !h.door_is_held() && h.compact_if_at_the_wall()
     } else if wall {
         h.compact_because_refused()
     } else {

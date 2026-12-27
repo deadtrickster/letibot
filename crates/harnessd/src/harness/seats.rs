@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use super::deliveries::human_secs;
 use super::turns::Waited;
 use super::*;
+use letibot_provider::door_hold;
 use letibot_provider::seats::Reading;
 
 /// How long a round waits for a seat before it goes into a full server anyway: long enough for a
@@ -27,6 +28,13 @@ const WAIT_BOUND: Duration = Duration::from_secs(600);
 /// The beat the wait asks on. It must be LONGER than the provider module's cache window (2 s), or
 /// every beat re-reads the same cached answer and the wait never notices a seat that freed.
 const PROBE_BEAT: Duration = Duration::from_secs(3);
+
+/// How often a held round reads the hold again.
+const HOLD_BEAT: Duration = Duration::from_millis(250);
+
+/// How long after a hold ended a round waits for the ones queued before it: a live daemon that does
+/// not move must not hold the line.
+const LINE_BOUND: Duration = Duration::from_secs(30);
 
 /// What a wait for a seat ended on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,6 +132,113 @@ impl Harness {
     /// seat is the SERVER's to hand out: this box's own count of its sessions would miss every
     /// other host driving the same machine, which is the whole reason the key exists.
     pub(crate) fn wait_for_a_seat(&mut self) -> Result<SeatWait, HarnessError> {
+        // The hold first: a seat read before a long wait says nothing about the door after it.
+        let held = self.wait_out_a_hold()?;
+        if matches!(held, SeatWait::Reask | SeatWait::Stopped) {
+            return Ok(held);
+        }
+        Ok(match self.wait_for_a_free_seat()? {
+            SeatWait::Free => held,
+            other => other,
+        })
+    }
+
+    /// Wait while this session's door is held (`docs/door-hold.md`), then for the rounds that were
+    /// queued on it first.
+    pub(crate) fn wait_out_a_hold(&mut self) -> Result<SeatWait, HarnessError> {
+        let Some(root) = door_hold::root() else {
+            return Ok(SeatWait::Free);
+        };
+        let door = self.held_as();
+        let Some(mut hold) = door_hold::standing(&root, &door) else {
+            return Ok(SeatWait::Free);
+        };
+        // Without a place the round still waits; only its turn in the line is lost.
+        let place = door_hold::Place::take(&root, &door)
+            .inspect_err(|e| {
+                eprintln!(
+                    "  {}: no place in the line for `{door}`: {e}",
+                    self.cfg.session_id
+                )
+            })
+            .ok();
+        self.say_held(&hold);
+        let mut over: Option<Instant> = None;
+        loop {
+            if let Some(now) = door_hold::standing(&root, &door) {
+                over = None;
+                if now != hold {
+                    self.say_held(&now);
+                    hold = now;
+                }
+            } else {
+                let since = *over.get_or_insert_with(Instant::now);
+                let first = place.as_ref().is_none_or(|p| p.ahead() == 0);
+                if first || since.elapsed() >= LINE_BOUND {
+                    if door_hold::now_ms() < hold.until_ms {
+                        return Ok(SeatWait::Free);
+                    }
+                    self.hub.warn(
+                        "model_seat_overrun",
+                        format!(
+                            "`{door}` was not released by {} before the hold ran out: the round \
+                             is sent",
+                            hold.by
+                        ),
+                    );
+                    return Ok(SeatWait::Overran);
+                }
+            }
+            match self.wait_through_retry(HOLD_BEAT) {
+                Waited::Interrupted => return Ok(SeatWait::Stopped),
+                Waited::Closed => {
+                    return Err(HarnessError::SeatWait {
+                        said: format!(
+                            "the session closed while the round waited for the hold on `{door}`; \
+                             nothing was sent"
+                        ),
+                    });
+                }
+                Waited::Reask => return Ok(SeatWait::Reask),
+                Waited::Out => {}
+            }
+        }
+    }
+
+    /// Whether this session's door is held now, for a fold that can wait for the next round.
+    pub(crate) fn door_is_held(&self) -> bool {
+        door_hold::root().is_some_and(|root| {
+            let door = self.held_as();
+            door_hold::standing(&root, &door).is_some()
+        })
+    }
+
+    /// The name this session's door is held under.
+    fn held_as(&self) -> String {
+        door_hold::door_of(
+            self.cfg.provider.as_ref().map(|p| p.name.as_str()),
+            self.cfg.providers_file.as_deref(),
+        )
+    }
+
+    fn say_held(&self, hold: &door_hold::Hold) {
+        let why = match hold.why.as_str() {
+            "" => String::new(),
+            why => format!(" ({why})"),
+        };
+        self.hub.warn(
+            "model_seat_wait",
+            format!(
+                "`{}` is held by {}{why}: this round waits for the release, at most {}",
+                hold.door,
+                hold.by,
+                human_secs(hold.left(door_hold::now_ms()).as_millis() as u64)
+            ),
+        );
+    }
+
+    /// The seat half of [`Harness::wait_for_a_seat`].
+    fn wait_for_a_free_seat(&mut self) -> Result<SeatWait, HarnessError> {
         let Some(pc) = self.cfg.provider.clone() else {
             // The daemon's own server: this box is its only driver, and its queue is `queue_wait`.
             return Ok(SeatWait::Free);
