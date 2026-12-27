@@ -7,7 +7,7 @@
 //! transcript are the same row. [`Proc`] is the process, [`reap_verdict`] its idle rule, and the
 //! card builders turn a `can_use_tool` ask into this session's own card and an answer back.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -17,13 +17,14 @@ use std::time::{Duration, Instant};
 
 use letibot_claude::{Event, LineReader};
 use letibot_sessionlog::SessionEvent;
-use letibot_sessionlog::event::{DecisionOption, OnTimeout, OptionKind};
+use letibot_sessionlog::event::{DecisionOption, OnTimeout, OptionKind, SubagentAsk};
 use letibot_sessionlog::hub::Reply;
 use letibot_sessionlog::protocol::{CLAUDE_CODE, model_word};
 use letibot_transcript::TranscriptItem;
 use letibot_turn::DeltaTarget;
 use serde_json::{Value, json};
 
+pub mod agents;
 pub mod tasks;
 use tasks::{Stdin, Tasks};
 
@@ -356,15 +357,8 @@ pub enum Out {
     Delta(DeltaTarget, String),
     /// A row of the main conversation.
     Row(TranscriptItem),
-    /// A row of a subagent's conversation, under the `Agent` call that started it.
-    Child {
-        parent: String,
-        item: TranscriptItem,
-    },
     /// Background work opened or settled: a background agent, a shell, a monitor.
     Task { id: String, open: bool },
-    /// A background agent settled: its `Agent` call, and the summary Claude Code gave it.
-    AgentDone { call: String, summary: String },
     /// A permission ask: Claude Code waits on stdin for the answer.
     Approval(Ask),
     /// Claude Code named the model answering: its real context window, from the stream.
@@ -383,6 +377,8 @@ pub struct Ask {
     pub description: String,
     /// Claude Code's own rules for "allow always", answered back on that choice.
     pub suggestions: Value,
+    /// The task id of the subagent asking; empty when the main conversation asks.
+    pub agent: String,
 }
 
 /// The `result` subtype Claude Code ends a prompt on when `--max-turns` was reached: the turn is
@@ -413,10 +409,6 @@ pub struct Finish {
 pub struct Mapper {
     sid: String,
     main: LineReader,
-    children: HashMap<String, LineReader>,
-    /// Background agents by task id, to their `Agent` call: the notification that ends one names
-    /// the task, and only its start says it was an agent.
-    agents: HashMap<String, String>,
     /// The model Claude Code named at `init`, to match the `modelUsage` entry a `result` carries.
     model: Option<String>,
 }
@@ -426,8 +418,6 @@ impl Mapper {
         Mapper {
             sid: claude_id.to_string(),
             main: LineReader::new(),
-            children: HashMap::new(),
-            agents: HashMap::new(),
             model: None,
         }
     }
@@ -438,37 +428,16 @@ impl Mapper {
         };
         match v["type"].as_str().unwrap_or("") {
             "stream_event" => stream_event(&v).into_iter().collect(),
-            "assistant" | "user" => self.message(raw, &v),
+            // A subagent's rows are the task table's, which reads them between turns too.
+            "assistant" | "user" if v["parent_tool_use_id"].is_string() => Vec::new(),
+            "assistant" | "user" => self.message(raw),
             "control_request" => approval(&v).map(Out::Approval).into_iter().collect(),
             "result" => self.result(&v),
             "system" => {
                 let model = self.init_model(&v);
-                let done = self.agent_done(&v);
-                model.into_iter().chain(task(&v)).chain(done).collect()
+                model.into_iter().chain(task(&v)).collect()
             }
             _ => Vec::new(),
-        }
-    }
-
-    /// A background agent's own notification, which is the only place its end is said.
-    fn agent_done(&mut self, v: &Value) -> Option<Out> {
-        let task_id = v["task_id"].as_str()?;
-        match v["subtype"].as_str()? {
-            "task_started" if v["task_type"] == "local_agent" => {
-                let call = v["tool_use_id"].as_str()?;
-                self.agents.insert(task_id.to_string(), call.to_string());
-                None
-            }
-            "task_notification" => {
-                let call = self.agents.remove(task_id)?;
-                let summary = v["summary"]
-                    .as_str()
-                    .or(v["description"].as_str())
-                    .unwrap_or("finished")
-                    .to_string();
-                Some(Out::AgentDone { call, summary })
-            }
-            _ => None,
         }
     }
 
@@ -524,27 +493,14 @@ impl Mapper {
         Some((model.clone(), window))
     }
 
-    fn message(&mut self, raw: &str, v: &Value) -> Vec<Out> {
-        let parent = v["parent_tool_use_id"].as_str().map(str::to_string);
-        let reader = match &parent {
-            None => &mut self.main,
-            Some(p) => self.children.entry(p.clone()).or_default(),
-        };
+    fn message(&mut self, raw: &str) -> Vec<Out> {
         let mut rows = Vec::new();
-        reader.line(&self.sid, 0, raw, &mut |e| {
+        self.main.line(&self.sid, 0, raw, &mut |e| {
             if let Event::Row(r) = e {
-                rows.push(r.item);
+                rows.push(Out::Row(r.item));
             }
         });
-        rows.into_iter()
-            .map(|item| match &parent {
-                None => Out::Row(item),
-                Some(p) => Out::Child {
-                    parent: p.clone(),
-                    item,
-                },
-            })
-            .collect()
+        rows
     }
 }
 
@@ -599,6 +555,7 @@ fn approval(v: &Value) -> Option<Ask> {
         tool_use_id: r["tool_use_id"].as_str().unwrap_or("").to_string(),
         description: r["description"].as_str().unwrap_or("").to_string(),
         suggestions: r["permission_suggestions"].clone(),
+        agent: r["agent_id"].as_str().unwrap_or("").to_string(),
     })
 }
 
@@ -766,8 +723,8 @@ impl Ask {
         self.input.to_string().chars().take(400).collect()
     }
 
-    /// This ask as the session's own card.
-    pub fn card(&self, now_ms: u64) -> SessionEvent {
+    /// This ask as the session's own card, said to be `asker`'s when a subagent asks.
+    pub fn card(&self, now_ms: u64, asker: Option<SubagentAsk>) -> SessionEvent {
         let (kind, summary, choices, options, deadline, on_timeout, target) = match self.kind() {
             AskKind::Permission => (
                 "permission",
@@ -819,7 +776,7 @@ impl Ask {
         };
         SessionEvent::DecisionRequested {
             req_id: self.req_id(),
-            subagent: None,
+            subagent: asker,
             kind: kind.into(),
             call_id: Some(self.tool_use_id.clone()).filter(|c| !c.is_empty()),
             access: String::new(),

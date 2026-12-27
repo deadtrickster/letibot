@@ -327,13 +327,26 @@ impl Harness {
             lines: vec![line],
             ok: false,
         };
-        if self.claude_tasks.get(job).is_some() {
+        // A subagent answers to its child session as well as to Claude Code's task id.
+        let agent = self.claude_agent_of(job);
+        let job = agent.as_deref().unwrap_or(job);
+        if self.claude_tasks.get(job).is_some() || self.claude_tasks.agent(job).is_some() {
             return match self.claude_tasks.stop(job) {
                 Ok(()) => crate::slash::SlashReply {
                     lines: vec![format!(
                         "asked Claude Code to stop `{job}`; its row settles when Claude Code says \
                          it ended"
                     )],
+                    ok: true,
+                },
+                Err(why) => fail(why),
+            };
+        }
+        if self.subagents.children().iter().any(|c| c.handle == job) {
+            let by = letibot_tools::builtins::task::StopBy::Person;
+            return match self.subagents.kill_by(job, by) {
+                Ok(said) => crate::slash::SlashReply {
+                    lines: vec![said],
                     ok: true,
                 },
                 Err(why) => fail(why),

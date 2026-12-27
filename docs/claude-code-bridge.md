@@ -519,6 +519,24 @@ request on Claude Code's stdin and the row settles when Claude Code says so. Sto
 as before: it asks first while background work is open, because Claude Code's interrupt also ends
 background agents.
 
+### Claude Code's subagents as children
+
+Each `Agent` call, foreground or background, is a child session of the session that made it,
+`<session>-agent-<call>`. It is in the subagents view (ctrl-g) and in
+`GET /v1/sessions/{model}/children` beside letibot's own children: named by the call's description,
+with its prompt, its `subagent_type` as the role, the model answering it, its state and the size of
+its context. The row moves between turns too. An agent another agent started is listed under the
+session, not under that agent.
+
+- Its conversation is stored as the stream brings it, so `p` in the view and
+  `…/children/{child}/transcript` read it. Claude Code keeps its own copy in its config folder,
+  `projects/<project>/<session>/subagents/`.
+- A permission card it raises names it, as a letibot child's card does.
+- `del` in the view, or `/job kill` with the child's session or Claude Code's task id, stops that
+  agent alone through `stop_task`. The turn that called a foreground agent goes on with an
+  interrupted result. The row then reads `failed`, with `stopped` as the reason.
+- There is no cost per agent: Claude Code reports cost for the whole session, where it is counted.
+
 ## What is measured
 
 `crates/bridge/tests/transcript.rs` and `crates/bridge/tests/mode_consent.rs` drive the daemon's own

@@ -77,7 +77,7 @@ fn a_recorded_turn_maps_to_calls_results_and_an_answer() {
 }
 
 /// Thinking is a reasoning row, an ask is an approval for the card, a refused call is a failed
-/// result, and a subagent's own rows land under its `Agent` call instead of the main turn.
+/// result, and a subagent's own rows stay out of the main turn.
 #[test]
 fn thinking_asks_failures_and_subagents_map_apart() {
     let out = run(THINK_ASK);
@@ -121,16 +121,6 @@ fn thinking_asks_failures_and_subagents_map_apart() {
     });
     assert!(matches!(failed, Some(ToolOutcome::Failed { .. })));
 
-    let children: Vec<(&str, &TranscriptItem)> = out
-        .iter()
-        .filter_map(|o| match o {
-            Out::Child { parent, item } => Some((parent.as_str(), item)),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(children.len(), 2);
-    assert!(children.iter().all(|(p, _)| *p == "toolu_sub"));
-    assert!(matches!(children[1].1, TranscriptItem::ToolResult { name, .. } if name == "Bash"));
     // The Agent call's own result is the parent's row.
     assert!(main.iter().any(
         |i| matches!(i, TranscriptItem::ToolResult { name, payload, .. } if name == "Agent" && payload == "one file, old.txt")
@@ -415,6 +405,7 @@ fn ask(tool: &str, input: Value) -> Ask {
         description: "Remove old.txt".into(),
         suggestions: json!([{"type": "addRules", "behavior": "allow", "destination": "session",
                               "rules": [{"toolName": "Bash", "ruleContent": "rm old.txt"}]}]),
+        agent: String::new(),
     }
 }
 
@@ -438,7 +429,7 @@ fn a_permission_ask_is_a_card_and_each_rung_answers_it() {
         deadline,
         on_timeout,
         ..
-    } = a.card(1000)
+    } = a.card(1000, None)
     else {
         panic!("a card")
     };
@@ -481,7 +472,7 @@ fn a_question_waits_and_its_answer_fills_the_input() {
         choices,
         deadline,
         ..
-    } = q.card(0)
+    } = q.card(0, None)
     else {
         panic!("a card")
     };
@@ -545,16 +536,10 @@ fn background_tasks_open_and_settle() {
     let agent = r#"{"type":"system","subtype":"task_notification","task_id":"a2","status":"completed","summary":"probe agent"}"#;
     assert_eq!(
         m.line(agent),
-        vec![
-            Out::Task {
-                id: "a2".into(),
-                open: false
-            },
-            Out::AgentDone {
-                call: "toolu_9".into(),
-                summary: "probe agent".into()
-            }
-        ]
+        vec![Out::Task {
+            id: "a2".into(),
+            open: false
+        }]
     );
     let opened =
         r#"{"type":"stream_event","event":{"type":"message_start"},"parent_tool_use_id":null}"#;

@@ -175,6 +175,44 @@ impl App {
         PaneLines { lines, stop_rows }
     }
 
+    /// The model answering a child and the size of its context, when the daemon's list says one.
+    fn model_and_tokens(&self, s: &SubagentState) -> String {
+        let model = letibot_sessionlog::protocol::model_shown(&s.model);
+        let tokens = self
+            .sessions
+            .iter()
+            .find(|b| b.session_id == s.session_id)
+            .and_then(|b| b.context_tokens);
+        match tokens {
+            Some(n) if !model.is_empty() => {
+                format!(
+                    "{model} · {} tokens",
+                    crate::ui::transcript::notice_card::tokens(n)
+                )
+            }
+            _ => model,
+        }
+    }
+
+    /// `del` on a child's row: the daemon stops that child and no other.
+    pub(crate) fn stop_selected_subagent(&mut self) -> Option<Action> {
+        let stops = self.subagent_stops();
+        let at = self.subagents_sel.min(stops.len().saturating_sub(1));
+        let SubStop::Agent(i) = *stops.get(at)? else {
+            return None;
+        };
+        let row = self.subagents.get(i)?;
+        let (id, name, over) = (row.session_id.clone(), row.name(), row.is_finished());
+        if over {
+            self.say(&format!("{name} is not running"));
+            return None;
+        }
+        self.say(&format!("stopping {name}"));
+        Some(Action::Slash {
+            line: format!("job kill {id}"),
+        })
+    }
+
     /// The subagents pane's facts, in rano's words: each child's state and what it was
     /// asked ([`subagent_asked`], the words the folded notice uses too), its short id, role,
     /// model and answer, the fold of the finished ones, and the cursor.
@@ -200,7 +238,7 @@ impl App {
                     // named still draws its short id alone.
                     session: s.name(),
                     role: s.role.clone(),
-                    model: letibot_sessionlog::protocol::model_shown(&s.model),
+                    model: self.model_and_tokens(s),
                     generating: s.generating,
                     answer: s.answer.as_deref().map(one_plain_line),
                 })

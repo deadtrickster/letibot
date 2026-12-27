@@ -11,11 +11,13 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use letibot_sessionlog::SessionEvent;
-use letibot_sessionlog::event::{Decider, DecisionOutcome};
+use letibot_sessionlog::event::{Decider, DecisionOutcome, SubagentAsk};
 use letibot_sessionlog::hub::{AnswerSink, Hub, Reply as HubReply};
+use letibot_tokencore::store::slug_of;
 use letibot_turn::{EventSink, FinishReason, SteeringSource, TurnEvent, TurnMetrics};
 
 use super::*;
+use crate::claude_engine::agents::AgentRow;
 use crate::claude_engine::tasks::{News, Tasks};
 use crate::claude_engine::{
     Ask, AskKind, Engine, Finish, Launch, Out, Proc, Spend, claude_id, has_transcript, user_message,
@@ -37,7 +39,11 @@ fn tables() -> &'static Mutex<HashMap<String, Arc<Tasks>>> {
 }
 
 /// The session's table, its moves written to the store and said to the heads from here on.
-pub(crate) fn task_table(cfg: &Config, hub: &Arc<Hub>) -> Arc<Tasks> {
+pub(crate) fn task_table(
+    cfg: &Config,
+    hub: &Arc<Hub>,
+    registry: &Arc<letibot_sessionlog::registry::Registry>,
+) -> Arc<Tasks> {
     let session = cfg.session_id.clone();
     let tasks = tables()
         .lock()
@@ -46,6 +52,15 @@ pub(crate) fn task_table(cfg: &Config, hub: &Arc<Hub>) -> Arc<Tasks> {
         .or_default()
         .clone();
     let (at, hub) = (cfg.store_at(), Arc::downgrade(hub));
+    let children = ChildSessions {
+        session: session.clone(),
+        workspace: cfg.workspace.display().to_string(),
+        owner: cfg.owner.clone(),
+        hub: hub.clone(),
+        registry: Arc::downgrade(registry),
+        at: cfg.store_at(),
+        store: Mutex::new(None),
+    };
     tasks.tell(Arc::new(move |news: &News| {
         let hub = hub.upgrade();
         let row = match news {
@@ -59,6 +74,8 @@ pub(crate) fn task_table(cfg: &Config, hub: &Arc<Hub>) -> Arc<Tasks> {
                 }
                 return;
             }
+            News::Agent(agent) => return children.moved(agent),
+            News::AgentItem(agent, item) => return children.said(agent, item),
         };
         if let Some(store) = at.as_ref().and_then(|at| at.open_existing().ok()) {
             let _ = store.put_job(&session, &row.record());
@@ -185,7 +202,6 @@ struct Drawn {
     appended: Vec<TranscriptItem>,
     answer: String,
     calls: usize,
-    agents: HashSet<String>,
     /// Calls drawn as running: Claude Code runs them, and a head counts a call busy until it ends.
     running: HashSet<String>,
 }
@@ -561,7 +577,6 @@ impl Harness {
             appended: Vec::new(),
             answer: String::new(),
             calls: 0,
-            agents: HashSet::new(),
             running: HashSet::new(),
         };
         let mut stopped = false;
@@ -581,15 +596,6 @@ impl Harness {
                         match out {
                             Out::TurnOpened | Out::Task { .. } => {}
                             Out::Model { window, .. } => self.claude_window_reported(window),
-                            Out::AgentDone { call, summary } => {
-                                self.hub.publish(subagent_event(
-                                    &self.cfg.session_id,
-                                    &call,
-                                    "done",
-                                    &summary,
-                                    Some(summary.clone()),
-                                ));
-                            }
                             Out::Delta(target, text) => events.emit(TurnEvent::Delta {
                                 turn_id: turn_id.clone(),
                                 target,
@@ -604,18 +610,11 @@ impl Harness {
                                 )?;
                                 drawn.appended.push(item);
                             }
-                            Out::Child { parent, item } => {
-                                self.claude_store_child(&parent, &item);
-                                self.hub.publish(subagent_event(
-                                    &self.cfg.session_id,
-                                    &parent,
-                                    "running",
-                                    &row_line(&item),
-                                    None,
-                                ));
-                            }
                             Out::Approval(ask) => {
-                                let card = ask.card(letibot_sessionlog::event::now_ms());
+                                let card = ask.card(
+                                    letibot_sessionlog::event::now_ms(),
+                                    self.claude_asker(&ask),
+                                );
                                 if self.hub.post_relayed(card, sink.clone()) {
                                     open.insert(
                                         ask.req_id(),
@@ -734,68 +733,26 @@ impl Harness {
         metrics_of(turn_id, f, stopped, began, cost_micros, lifetime_micros)
     }
 
-    /// A subagent's row, kept as a letibot child session of this one: `<session>-agent-<call>`,
-    /// its parent this session, so the store draws the tree. Said once and not retried: Claude
-    /// Code's own `subagents/` file still holds every row.
-    fn claude_store_child(&self, call: &str, item: &TranscriptItem) {
-        let Some(store) = &self.store else {
-            return;
-        };
-        let (child, transcript) = child_ids(&self.cfg.session_id, call);
-        let stored = (|| -> Result<(), String> {
-            if store.session(&child).map_err(|e| e.to_string())?.is_none() {
-                store
-                    .put_session(&letibot_tokencore::store::SessionRecord {
-                        id: child.clone(),
-                        title: Some(format!("Claude Code subagent ({call})")),
-                        model_id: "claude".into(),
-                        dialect_sha: String::new(),
-                        workspace_root: self.cfg.workspace.display().to_string(),
-                        owner: self.cfg.owner.clone(),
-                        approvers: Vec::new(),
-                        role: Some("claude-code".into()),
-                        parent_session_id: Some(self.cfg.session_id.clone()),
-                    })
-                    .map_err(|e| e.to_string())?;
-            }
-            if store
-                .current_transcript_id(&child)
-                .map_err(|e| e.to_string())?
-                .is_none()
-            {
-                // The prefix row must exist: the parent's own, since the child has none of its own.
-                let prefix = store
-                    .transcript_prefix_id(self.transcript_id())
-                    .map_err(|e| e.to_string())?
-                    .ok_or("the parent transcript has no prefix row")?;
-                store
-                    .put_transcript(&transcript, &child, &prefix)
-                    .map_err(|e| e.to_string())?;
-            }
-            let seq = store.item_count(&transcript).map_err(|e| e.to_string())?;
-            // No ledger: letibot never renders a prompt from these rows, so each is empty and
-            // starts where the borrowed prefix ends, which is what the store anchors rows to.
-            let at = store
-                .transcript_prefix_id(&transcript)
-                .map_err(|e| e.to_string())?
-                .and_then(|p| store.stable_prefix_meta(&p).ok().flatten())
-                .map_or(0, |m| m.n_tokens);
-            let row = letibot_tokencore::LedgerRow {
-                item_id: format!("{child}-{seq}"),
-                tok_offset: at,
-                tok_len: 0,
-                h_k: [0; 32],
-            };
-            store
-                .append_items(&transcript, seq, [(item, &row, &[][..])])
-                .map_err(|e| e.to_string())
-        })();
-        if let Err(why) = stored {
-            self.hub.warn(
-                "claude_child_unstored",
-                format!("a Claude Code subagent's row was not stored as `{child}`: {why}"),
-            );
-        }
+    /// Which subagent an ask is from, by the child session its rows are in; `None` for the main
+    /// conversation's own.
+    pub(crate) fn claude_asker(&self, ask: &Ask) -> Option<SubagentAsk> {
+        let agent = self.claude_tasks.agent(&ask.agent)?;
+        Some(SubagentAsk {
+            handle: child_ids(&self.cfg.session_id, &agent.call).0,
+            task: agent.description,
+            root: self.cfg.session_id.clone(),
+            role: String::new(),
+        })
+    }
+
+    /// The task id of the subagent whose child session is `child`.
+    pub(crate) fn claude_agent_of(&self, child: &str) -> Option<String> {
+        self.claude_tasks
+            .agents()
+            .into_iter()
+            .find(|a| child_ids(&self.cfg.session_id, &a.call).0 == child)
+            .map(|a| a.task)
+            .filter(|t| !t.is_empty())
     }
 
     fn claude_turn_started(&self, sink: &mut CapturingSink, turn_id: &str) {
@@ -807,7 +764,7 @@ impl Harness {
         });
     }
 
-    /// What a main row says beyond itself: calls proposed, a subagent opened or finished.
+    /// What a main row says beyond itself: calls proposed and finished.
     fn claude_row_events(
         &self,
         item: &TranscriptItem,
@@ -836,22 +793,6 @@ impl Harness {
                         access: String::new(),
                         holds: None,
                     });
-                    if matches!(c.name.as_str(), "Agent" | "Task") {
-                        drawn.agents.insert(c.id.clone());
-                        let args: serde_json::Value =
-                            serde_json::from_str(&c.arguments).unwrap_or_default();
-                        let mut e = subagent_event(
-                            &self.cfg.session_id,
-                            &c.id,
-                            "opening",
-                            args["description"].as_str().unwrap_or("subagent"),
-                            None,
-                        );
-                        if let SessionEvent::Subagent { task, .. } = &mut e {
-                            *task = args["prompt"].as_str().unwrap_or("").to_string();
-                        }
-                        self.hub.publish(e);
-                    }
                 }
                 if !text.is_empty() {
                     drawn.answer = text.clone();
@@ -862,30 +803,13 @@ impl Harness {
                 payload,
                 outcome,
                 ..
-            } => {
-                if drawn.running.remove(call_id) {
-                    self.hub.publish(tool_finished(
-                        turn_id,
-                        call_id,
-                        outcome.clone(),
-                        payload.len() as u64,
-                    ));
-                }
-                if !drawn.agents.contains(call_id) {
-                    return;
-                }
-                // A background agent's call answers at once with its launch; its own end comes as
-                // a later turn, so only a payload that is not the launch line finishes it.
-                if !payload.contains("launched") {
-                    let first = payload.lines().next().unwrap_or("").to_string();
-                    self.hub.publish(subagent_event(
-                        &self.cfg.session_id,
-                        call_id,
-                        "done",
-                        &first,
-                        Some(first.clone()),
-                    ));
-                }
+            } if drawn.running.remove(call_id) => {
+                self.hub.publish(tool_finished(
+                    turn_id,
+                    call_id,
+                    outcome.clone(),
+                    payload.len() as u64,
+                ));
             }
             _ => {}
         }
@@ -1108,42 +1032,145 @@ fn stop_card(background: usize) -> SessionEvent {
     }
 }
 
-/// A Claude Code subagent as a child a head draws, keyed by its `Agent` call.
-fn subagent_event(
-    session: &str,
-    call_id: &str,
-    state: &str,
-    line: &str,
-    answer: Option<String>,
-) -> SessionEvent {
-    SessionEvent::Subagent {
-        // The stored child's own id, so the live row and the stored session are one child.
-        subagent_id: child_ids(session, call_id).0,
-        state: state.into(),
-        prompt: line.chars().take(200).collect(),
-        role: "claude-code".into(),
-        task: String::new(),
-        model: "claude".into(),
-        answer,
-        slug: String::new(),
-    }
+/// Claude Code's subagents as letibot children: a stored session each, `<session>-agent-<call>`
+/// under this one, and the event a head draws it from. Run on the process's reader thread, so a
+/// background agent moves between turns too.
+struct ChildSessions {
+    session: String,
+    workspace: String,
+    owner: String,
+    hub: Weak<Hub>,
+    registry: Weak<letibot_sessionlog::registry::Registry>,
+    at: Option<crate::config::StoreAt>,
+    /// Opened at the first subagent and kept: a busy one writes many rows a second.
+    store: Mutex<Option<Store>>,
 }
 
-/// One line saying what a child row is.
-fn row_line(item: &TranscriptItem) -> String {
-    match item {
-        TranscriptItem::Assistant {
-            text, tool_calls, ..
-        } => match tool_calls.first() {
-            Some(c) => format!(
-                "{} {}",
-                c.name,
-                c.arguments.chars().take(120).collect::<String>()
-            ),
-            None => text.lines().next().unwrap_or("").to_string(),
-        },
-        TranscriptItem::ToolResult { name, .. } => format!("{name} returned"),
-        _ => String::new(),
+impl ChildSessions {
+    /// A subagent started, moved or ended.
+    fn moved(&self, agent: &AgentRow) {
+        self.stored(agent, |_, _| Ok(()));
+        let (child, _) = child_ids(&self.session, &agent.call);
+        let slug = slug_of(&agent.description);
+        if let Some(r) = self.registry.upgrade() {
+            r.set_slug(&child, &slug);
+            r.set_child_running(&child, agent.running());
+        }
+        if let Some(h) = self.hub.upgrade() {
+            h.publish(SessionEvent::Subagent {
+                subagent_id: child,
+                state: agent.state.clone(),
+                prompt: agent.said.chars().take(200).collect(),
+                role: agent.role.clone(),
+                task: agent.prompt.clone(),
+                model: agent.model.clone(),
+                answer: agent.answer.clone(),
+                slug,
+            });
+        }
+    }
+
+    /// A row of a subagent's own conversation.
+    fn said(&self, agent: &AgentRow, item: &TranscriptItem) {
+        self.stored(agent, |store, transcript| {
+            let seq = store.item_count(transcript).map_err(|e| e.to_string())?;
+            // No ledger: letibot never renders a prompt from these rows, so each is empty and
+            // starts where the borrowed prefix ends, which is what the store anchors rows to.
+            let at = store
+                .transcript_prefix_id(transcript)
+                .map_err(|e| e.to_string())?
+                .and_then(|p| store.stable_prefix_meta(&p).ok().flatten())
+                .map_or(0, |m| m.n_tokens);
+            let row = letibot_tokencore::LedgerRow {
+                item_id: format!("{transcript}-{seq}"),
+                tok_offset: at,
+                tok_len: 0,
+                h_k: [0; 32],
+            };
+            store
+                .append_items(transcript, seq, [(item, &row, &[][..])])
+                .map_err(|e| e.to_string())
+        });
+        self.moved(agent);
+    }
+
+    /// `write` against the child's transcript, its session row made and brought up to date first.
+    /// Said and not retried: Claude Code's own `subagents/` file still holds every row.
+    fn stored(&self, agent: &AgentRow, write: impl FnOnce(&Store, &str) -> Result<(), String>) {
+        let Some(at) = &self.at else {
+            return;
+        };
+        let (child, transcript) = child_ids(&self.session, &agent.call);
+        let mut held = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        let done = (|| {
+            if held.is_none() {
+                *held = Some(at.open_existing().map_err(|e| e.to_string())?);
+            }
+            let store = held.as_ref().ok_or("no store")?;
+            self.child_row(store, agent, &child, &transcript)?;
+            write(store, &transcript)
+        })();
+        drop(held);
+        if let (Err(why), Some(h)) = (done, self.hub.upgrade()) {
+            h.warn(
+                "claude_child_unstored",
+                format!("a Claude Code subagent's row was not stored as `{child}`: {why}"),
+            );
+        }
+    }
+
+    fn child_row(
+        &self,
+        store: &Store,
+        agent: &AgentRow,
+        child: &str,
+        transcript: &str,
+    ) -> Result<(), String> {
+        let said = |e: letibot_tokencore::store::StoreError| e.to_string();
+        if store.session(child).map_err(said)?.is_none() {
+            let title = match agent.description.as_str() {
+                "" => format!("Claude Code subagent ({})", agent.call),
+                d => d.to_string(),
+            };
+            store
+                .put_session(&letibot_tokencore::store::SessionRecord {
+                    id: child.to_string(),
+                    title: Some(title),
+                    model_id: "claude".into(),
+                    dialect_sha: String::new(),
+                    workspace_root: self.workspace.clone(),
+                    owner: self.owner.clone(),
+                    approvers: Vec::new(),
+                    role: Some("claude-code".into()),
+                    parent_session_id: Some(self.session.clone()),
+                })
+                .map_err(said)?;
+        }
+        if store.current_transcript_id(child).map_err(said)?.is_none() {
+            // The prefix row must exist: the parent's own, since the child has none of its own.
+            let parent = store
+                .current_transcript_id(&self.session)
+                .map_err(said)?
+                .ok_or("the parent has no transcript")?;
+            let prefix = store
+                .transcript_prefix_id(&parent)
+                .map_err(said)?
+                .ok_or("the parent transcript has no prefix row")?;
+            store
+                .put_transcript(transcript, child, &prefix)
+                .map_err(said)?;
+        }
+        if !agent.model.is_empty() {
+            store
+                .set_provider_choice(child, Some(&agent.model))
+                .map_err(said)?;
+        }
+        if agent.tokens > 0 {
+            store
+                .set_context(child, Some(agent.tokens), None, None)
+                .map_err(said)?;
+        }
+        Ok(())
     }
 }
 

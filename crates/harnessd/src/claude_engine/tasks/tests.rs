@@ -11,6 +11,7 @@ fn table() -> (Tasks, Arc<Mutex<Vec<String>>>, u64) {
             News::Started(r) => format!("started {}", r.id),
             News::Settled(r) => format!("settled {} {}", r.id, r.state),
             News::StopRefused(id, why) => format!("refused {id}: {why}"),
+            News::Agent(_) | News::AgentItem(..) => return,
         });
     }));
     let process = tasks.attach(Arc::new(Mutex::new(None)));

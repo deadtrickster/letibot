@@ -103,7 +103,7 @@
 //! both owner-only and both read from the daemon's own answers rather than a second source:
 //!
 //! * `GET /v1/sessions/{model}/children` answers `{children: [{id, title, state, model,
-//!   started_ms, last_message_preview}]}`: the subagents this session spawned, by the subagent
+//!   started_ms, last_message_preview, context_tokens?}]}`: the subagents this session spawned, by the subagent
 //!   pane's own rule for who is whose child. `state` is `running`, `done`, `stopped mid-turn`,
 //!   `idle` or `stopped`.
 //! * `GET /v1/sessions/{model}/children/{child}/transcript?limit=&before=&reasoning=1` answers
@@ -8799,7 +8799,7 @@ fn child_json(b: &SessionBrief) -> Value {
         }
         _ => String::new(),
     };
-    json!({
+    let mut out = json!({
         "id": b.session_id,
         "title": title,
         "state": child_state(b),
@@ -8810,7 +8810,11 @@ fn child_json(b: &SessionBrief) -> Value {
         },
         "started_ms": b.created_ms,
         "last_message_preview": preview,
-    })
+    });
+    if let Some(n) = b.context_tokens {
+        out["context_tokens"] = json!(n);
+    }
+    out
 }
 
 /// The state word, by the pane's own rule: a turn generating now is `running`, a stored

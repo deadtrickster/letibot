@@ -114,3 +114,104 @@ fn a_task_ends_with_its_process() {
     assert_eq!(settled(&h).state, "ended with Claude Code's process");
     drop(own);
 }
+
+/// The newest event about the session's one Claude Code subagent that `want` accepts.
+fn agent_event(h: &Harness, want: impl Fn(&SessionEvent) -> bool) -> SessionEvent {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let found = h
+            .hub
+            .retained()
+            .into_iter()
+            .map(|e| e.event)
+            .filter(|e| matches!(e, SessionEvent::Subagent { .. }) && want(e))
+            .last();
+        if let Some(e) = found {
+            return e;
+        }
+        assert!(std::time::Instant::now() < deadline, "no such event");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_claude_code_subagent_is_a_child_with_its_own_rows_cards_and_stop() {
+    let (own, bin, cfg) = a_seat("agent-child");
+    let mut h = open(&cfg);
+    switch(&mut h);
+    turn(&mut h, "FAKE-AGENT");
+
+    let child = format!("{}-agent-toolufakeagent", cfg.session_id);
+    let running = agent_event(
+        &h,
+        |e| matches!(e, SessionEvent::Subagent { prompt, .. } if prompt == "Running ls"),
+    );
+    let SessionEvent::Subagent {
+        subagent_id,
+        state,
+        role,
+        task,
+        model,
+        slug,
+        ..
+    } = running
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        [&subagent_id, &state, &role, &task, &model, &slug].map(String::as_str),
+        [
+            child.as_str(),
+            "running",
+            "Explore",
+            "list the files",
+            "claude/haiku5.5",
+            "look-around"
+        ]
+    );
+
+    let store = Store::open(cfg.store.as_ref().expect("a store")).expect("the store opens");
+    let row = store
+        .session(&child)
+        .expect("the store reads")
+        .expect("the child's own row");
+    assert_eq!(row.title.as_deref(), Some("look around"));
+    assert_eq!(
+        row.parent_session_id.as_deref(),
+        Some(cfg.session_id.as_str())
+    );
+    assert_eq!(row.context_tokens, Some(13_647));
+    assert_eq!(row.items, 2, "what it was asked, and the call it made");
+
+    let mut ask = crate::claude_engine::Ask {
+        request_id: "r1".into(),
+        tool: "Bash".into(),
+        input: serde_json::json!({"command": "ls"}),
+        tool_use_id: "toolu_inner".into(),
+        description: String::new(),
+        suggestions: serde_json::Value::Null,
+        agent: "afake1".into(),
+    };
+    let asker = h.claude_asker(&ask).expect("the subagent asks");
+    assert_eq!(
+        (asker.handle.as_str(), asker.task.as_str()),
+        (child.as_str(), "look around")
+    );
+    ask.agent.clear();
+    assert!(h.claude_asker(&ask).is_none(), "the main conversation asks");
+
+    let said = h.kill_job_for_operator(&child);
+    assert!(said.ok, "{:?}", said.lines);
+    agent_event(&h, |e| {
+        matches!(e, SessionEvent::Subagent { state, prompt, .. }
+            if state == "failed" && prompt.starts_with("stopped"))
+    });
+    let told = std::fs::read_to_string(bin.join("stdin")).expect("the fake's stdin");
+    assert!(
+        told.contains(r#""task_id":"afake1""#) && !told.contains(r#""subtype":"interrupt""#),
+        "{told}"
+    );
+    assert!(!h.kill_job_for_operator(&child).ok, "it has ended");
+    crate::harness::claude_turn::release(&cfg.session_id);
+    drop(own);
+}

@@ -522,6 +522,12 @@ const SUBAGENTS: &[Binding] = &[
         Act::Resume,
         Text("opens a closed child's session from the store"),
     ),
+    b(
+        &[On::Delete],
+        Empty,
+        Act::KillJob,
+        Text("stops the running one under the cursor"),
+    ),
     LIST_PAGE,
     WHEEL,
 ];

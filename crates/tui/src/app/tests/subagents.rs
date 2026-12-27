@@ -4209,3 +4209,48 @@ fn a_page_stays_for_a_child_that_ends_without_opening() {
         "the present-tense head is still drawn over a child that will never open:\n{screen}"
     );
 }
+
+/// `del` stops the child under the cursor by its session, and a finished one is not asked about.
+/// The row names the model and the size of the child's context.
+#[test]
+fn del_stops_the_child_under_the_cursor_and_the_row_says_its_tokens() {
+    let mut a = app();
+    let mut child = brief("s-agent-toolu1", "look around", true);
+    child.parent_session_id = Some("s".into());
+    child.context_tokens = Some(13_647);
+    a.apply(hello(
+        "s",
+        vec![brief("s", "parent", false), child],
+        Hub::new("s").snapshot(),
+    ));
+    let say = |state: &str| {
+        ServerFrame::Event(env(
+            1,
+            SessionEvent::Subagent {
+                subagent_id: "s-agent-toolu1".into(),
+                state: state.into(),
+                prompt: "Bash ls".into(),
+                role: "general-purpose".into(),
+                task: "list the files".into(),
+                model: "claude/haiku5.5".into(),
+                answer: None,
+                slug: "look-around".into(),
+            },
+        ))
+    };
+    a.apply(say("running"));
+    a.key(Key::CtrlG);
+    let screen = a.screen(140, 24).join("\n");
+    assert!(
+        screen.contains("Claude Code · haiku5.5 · 13k tokens"),
+        "{screen}"
+    );
+    let Some(Action::Slash { line }) = a.key(Key::Delete) else {
+        panic!("del asks the daemon to stop the child");
+    };
+    assert_eq!(line, "job kill s-agent-toolu1");
+
+    a.apply(say("failed"));
+    a.subagents_finished_open = true;
+    assert!(a.key(Key::Delete).is_none(), "it has ended");
+}
