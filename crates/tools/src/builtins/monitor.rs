@@ -61,18 +61,10 @@ impl Tool for Monitor {
         ToolSchema::new(
             "monitor",
             "Watch one condition ACROSS turns and be told when it fires — unlike \
-             `job_wait`, which blocks in this turn. Give `name` (one monitor per name) and \
-             exactly one of: `job` (a job leaving the running state), `scope` (cgroup \
-             empty), `path` (appear, vanish, or change size/mtime), `port` (loopback TCP \
-             listen, or with `port_state: \"closed\"`, stop), `timer_ms`, `command` (exits; \
-             a health check, not work; with `until: true` re-runs every `every_s` seconds), \
-             `pid` (by pid, pinned to start time), `process` (command-line match found once \
-             now, watched until gone; `pkill` lists the set), `github` (a PR or issue via \
-             `gh`), or `plugin` (a layer's condition with `args`). Optionally `owner` (which \
-             scope reaps it: `turn`, `session` default, or a named scope), `ttl_ms` (capped), \
-             and `repeat`; `action: \"renew\"` extends it, `action: \"retire\"` ends it. On a \
-             placed session `pid`/`process` watch that machine. `job_list` shows monitors, \
-             owners, time left, and outcomes.",
+             `job_wait`, which blocks in this turn. Give `name` and exactly one of `job`, `scope`, \
+             `path`, `port`, `timer_ms`, `command` (a health check, not work), `pid`, \
+             `process` (`pkill` lists the set), `github` or `plugin`. `job_list` shows \
+             monitors, owners, time left, and outcomes.",
             serde_json::json!({
                 "type": "object",
                 "properties": {
