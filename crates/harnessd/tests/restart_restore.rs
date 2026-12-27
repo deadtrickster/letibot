@@ -51,7 +51,8 @@ fn config(repo: &Path, store: &Path, endpoint: Endpoint) -> Config {
     cfg.allow_bash = true;
     cfg.endpoint = endpoint;
     cfg.http_retries = 0;
-    cfg.context_window = Some(32_768);
+    // The window the stub's `/props` gives a child.
+    cfg.context_window = Some(131_072);
     cfg.store = Some(store.to_path_buf());
     cfg.session_id = PARENT.to_string();
     cfg.web_search = None;

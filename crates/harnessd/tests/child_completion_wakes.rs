@@ -126,7 +126,7 @@ fn config(
     cfg.http_retries = 0;
     // A window, because a child is planned against one - a spawn with none is refused by
     // name, and the refusal is right.
-    cfg.context_window = Some(32_768);
+    cfg.context_window = Some(131_072);
     cfg.store = Some(store.to_path_buf());
     cfg.session_id = session_id.to_string();
     cfg.web_search = None;
