@@ -1391,6 +1391,11 @@ impl App {
                 let rows = self.search_lines(w);
                 self.pane_window(rows, room)
             }
+            // The inbox: what waits on the operator across the box, one stop per item.
+            Drawn::Surface(Surface::Inbox) => {
+                let rows = self.inbox_lines(w);
+                self.pane_window(rows, room)
+            }
             Drawn::Surface(Surface::Subagents) => {
                 let rows = self.subagents_lines(w);
                 self.pane_window(rows, room)

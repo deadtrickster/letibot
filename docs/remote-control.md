@@ -1254,5 +1254,11 @@ its buttons. The next message in the chat answers the card through the ordinary 
   as stopped and unreachable with prompts `503 box_unreachable`.
 - `crates/tui/src/app/tests/link_chat.rs`: the `/login chat CODE` confirmation card (y/enter,
   n, esc) and the lines that travel to the daemon.
+- `crates/tui/src/app/tests/inbox.rs`: `alt-w` opens the inbox with a row per item - kind, age,
+  title, from - and `alt-w` closes it; Enter puts this session's card in front (a put-away one
+  comes back), switches to another session of this daemon, opens a blocker's room, and says
+  another daemon's attach command; with no head-api the screen says the `/login chat` sentence,
+  never an empty list; the list is read again while the screen is up and not once closed
+  (`docs/design/attention-inbox.md`).
 - `crates/tui/src/app/tests/statusrow.rs`: `remote_control_on_draws_a_mark_on_the_status_row`.
 - `crates/tokencore/src/store/tests.rs`: the flag's row and its default off.

@@ -58,6 +58,9 @@ pub(crate) enum Surface {
     /// A conversation search's hits over the project's sessions - the find bar's wider scope. The
     /// bar still owns the keys; this draws what it found, and Enter opens the conversation.
     Search,
+    /// The inbox - `alt-w`: what waits on the operator across the whole box, read from head-api's
+    /// one list (`app::inbox`). Enter opens the place a row names; nothing is answered here.
+    Inbox,
 }
 
 impl Surface {
@@ -83,7 +86,7 @@ impl Surface {
     }
 
     /// Every surface, for the tests and the generated help that walk them.
-    pub(crate) const ALL: [Surface; 21] = [
+    pub(crate) const ALL: [Surface; 22] = [
         Surface::Help,
         Surface::Stats,
         Surface::Picker,
@@ -105,6 +108,7 @@ impl Surface {
         Surface::Rooms,
         Surface::Keys,
         Surface::Search,
+        Surface::Inbox,
     ];
 }
 
@@ -433,6 +437,11 @@ impl App {
             Surface::Skills => Some(Action::ListSkills),
             // The first poll goes out now and the view polls on while it is on the stack.
             Surface::Rooms => self.open_rooms(),
+            // The list is read from head-api on a thread; nothing is asked of this daemon.
+            Surface::Inbox => {
+                self.open_inbox();
+                None
+            }
             Surface::Subagents => {
                 self.fold_subagents();
                 None

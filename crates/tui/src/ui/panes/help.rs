@@ -138,6 +138,12 @@ pub(crate) fn help_lines_with(
              scrolls it",
         ),
         (
+            "alt-w",
+            "the inbox: what waits on you across the whole box — every card, room blocker, board \
+             question and provider trouble, read from head-api's one list; enter opens the place, \
+             nothing is answered on that screen. Needs head-api on this box",
+        ),
+        (
             "ctrl-o",
             "move the command that is running now to the background — it keeps running as a job",
         ),

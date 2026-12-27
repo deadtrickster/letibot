@@ -2103,6 +2103,7 @@ dependencies = [
  "letibot-harnessd",
  "letibot-http",
  "letibot-metrics",
+ "letibot-paths",
  "letibot-plugin",
  "letibot-plugins",
  "letibot-plugins-rano",

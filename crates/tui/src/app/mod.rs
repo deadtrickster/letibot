@@ -336,6 +336,9 @@ pub struct App {
     /// The pane row each result of the sessions scope was DRAWN on, so the cursor's scroll lands
     /// where the pane put it - the rule every list pane here follows.
     pub(crate) search_stop_rows: Vec<usize>,
+    /// The inbox (`alt-w`): head-api's list of what waits on the operator across the box, as last
+    /// read, and the read in flight (`app::inbox`).
+    pub(crate) inbox: inbox::Inbox,
     /// The terminal height the last screen was composed for, so a click can
     /// redo the header-row arithmetic the screen did without a repaint.
     pub(crate) screen_rows: usize,
@@ -1754,6 +1757,7 @@ impl App {
             picker_hits: Vec::new(),
             find: None,
             search_stop_rows: Vec::new(),
+            inbox: inbox::Inbox::default(),
             screen_rows: 0,
             completion: None,
             shell_ask: std::collections::HashMap::new(),
@@ -2186,6 +2190,9 @@ impl App {
             // collects the build is the one that draws the list: without this an idle head left the
             // loading line on the glass until the next key.
             || self.loading_a_pane()
+            // The inbox reads its list on a thread and reads it again on the clock: the frame
+            // that collects a read is the one that draws it (`app::inbox`).
+            || self.is_open(Surface::Inbox)
             // A model spinning in its viewer, or a video playing or waiting for its first frame,
             // is a picture that moves with time and needs the frame after it.
             || self.media_busy()
@@ -2367,6 +2374,7 @@ pub(crate) mod find;
 pub(crate) mod fork_card;
 mod ghlinks;
 mod hits;
+mod inbox;
 pub(crate) mod keyhints;
 mod keys;
 pub(crate) mod limit_notice;

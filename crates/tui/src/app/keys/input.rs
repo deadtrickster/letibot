@@ -67,6 +67,8 @@ fn key(k: KeyEvent) -> Option<Key> {
         KeyCode::Char('f') if m == Mods::ALT => Key::WordRight,
         // alt-o: on the find bar, the sessions that are not the operator's own.
         KeyCode::Char('o') if m == Mods::ALT => Key::AltO,
+        // alt-w: the inbox - what waits on the operator across the box (`app::inbox`).
+        KeyCode::Char('w') if m == Mods::ALT => Key::AltW,
         // In many terminals Ctrl+Shift+Z arrives byte-identical to Ctrl+Z, so redo needs a
         // second binding.
         KeyCode::Char('z') if m == Mods::ALT => Key::Redo,
@@ -401,6 +403,8 @@ mod tests {
             (b"\x1bh", Key::AltH),
             (b"\x1bl", Key::AltL),
             (b"\x1bj", Key::AltJ),
+            // The inbox: what waits on the operator across the box.
+            (b"\x1bw", Key::AltW),
             (b"\x1bi", Key::AltI),
             (b"\x1bm", Key::AltM),
             (b"\x1bd", Key::AltD),

@@ -1069,6 +1069,9 @@ pub enum Key {
     /// alt-o: on the find bar, take the sessions that are not the operator's own. Its own chord
     /// because alt-a is the resident answer-the-question key, and a bar must not borrow it.
     AltO,
+    /// alt-w: the inbox - what waits on you across the whole box, read from head-api's one list
+    /// (`app::inbox`). `alt-h` hides this session's waiting line; `w` is for waiting everywhere.
+    AltW,
     /// Open or close the subagent tree: the subagents this session spawned.
     CtrlG,
     /// Move the running command to the background (Ctrl+O, like Claude Code's
@@ -1176,6 +1179,7 @@ impl Key {
             | Key::CtrlP
             | Key::CtrlF
             | Key::AltO
+            | Key::AltW
             | Key::CtrlG
             | Key::CtrlO
             | Key::CtrlQ

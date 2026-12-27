@@ -44,6 +44,11 @@ pub(crate) const CONVERSATION: &[Chord] = &[
     Chord::Own(Key::AltU),
     Chord::Surface(Surface::Jobs, "jobs"),
     Chord::Own(Key::CtrlP),
+    // The box's one list of what waits on the operator, ranked last before the index: the bar
+    // drops from the right and the index has to stay on it (R29's remedy rule), so the inbox is
+    // the chord a narrow bar gives up first. It is on the bar whole from 244 columns, and the
+    // 80-, 120- and 200-column pictures (`tests/data/hint-fit.txt`) are what they were.
+    Chord::Surface(Surface::Inbox, "inbox"),
     Chord::Verb("/help", ""),
 ];
 

@@ -1637,7 +1637,7 @@ fn ctrl_v_opens_one_rows_window_and_the_whole_folds_are_the_verb() {
 #[test]
 fn the_bar_says_what_ctrl_v_does_and_names_the_verb_that_does_the_rest() {
     let mut a = app();
-    let bar = a.screen(240, 24).pop().unwrap_or_default();
+    let bar = a.screen(250, 24).pop().unwrap_or_default();
 
     // The words are true: one row, not the conversation.
     assert!(bar.contains("ctrl-v"), "the chord left the bar: {bar}");
@@ -1707,10 +1707,12 @@ fn the_bar_says_what_ctrl_v_does_and_names_the_verb_that_does_the_rest() {
     // assertions below keep. 203 is 189 plus `ctrl-f find` and its separator, the find bar's chord
     // ranked second because finding a word on the screen is the reflex the bar is for; 230 adds
     // `alt-u background updates`, ranked after the notice's own key because it opens what a notice
-    // line folds.
+    // line folds; 244 adds `alt-w inbox`, ranked last before the index, so at 240 columns the bar
+    // gives the inbox up and keeps `/help` only from 244 columns on - which is why the screen
+    // below is 250 wide and not 240.
     assert_eq!(
         bar.trim().chars().count(),
-        230,
+        244,
         "the bar's width changed; re-measure what is visible at 80: {bar}"
     );
     let at80 = a.screen(80, 24).pop().unwrap_or_default();

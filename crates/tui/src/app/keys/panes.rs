@@ -374,6 +374,18 @@ impl App {
                 }
                 self.search_move(!up);
             }
+            // The inbox walks what the list holds; with no row, the arrows scroll nothing.
+            Surface::Inbox => {
+                let n = self.inbox.stop_rows.len();
+                if n == 0 {
+                    if by.is_none() {
+                        self.scroll_pane(up, 1);
+                    }
+                    return ControlFlow::Break(None);
+                }
+                self.inbox.sel = mv(self.inbox.sel.min(n - 1), n);
+                self.scroll_into_view(self.inbox_row_of());
+            }
             // The `/pane` listing walks its panes; any other listing is text, and scrolls.
             Surface::Listing => {
                 let n = self.listed_panes().len();
@@ -445,6 +457,7 @@ impl App {
             Surface::Subagents => self.subagents_enter(),
             Surface::Jobs => self.jobs_enter(),
             Surface::Search => ControlFlow::Break(self.search_open()),
+            Surface::Inbox => self.inbox_open(),
             Surface::Monitors => {
                 self.open_monitor_details();
                 ControlFlow::Break(None)

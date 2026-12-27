@@ -272,6 +272,8 @@ pub(crate) fn key_word(k: &Key) -> Option<&'static str> {
         // key is named by the clause under the row it opens, as alt-h and alt-j are named by what they do.
         Key::AltT => "alt-t",
         Key::AltU => "alt-u",
+        // The inbox's chord, spelled by the help and refused as a rebinding like every chord above.
+        Key::AltW => "alt-w",
         _ => return None,
     })
 }
@@ -658,6 +660,19 @@ const SEARCH: &[Binding] = &[
     b(&[On::Page], Always, Act::Page, Row),
     WHEEL,
 ];
+// The inbox: the arrows walk what waits on the operator across the box and Enter opens the
+// place a row names (`app::inbox`).
+const INBOX: &[Binding] = &[
+    b(UPDOWN, Always, Act::Cursor, Text("moves")),
+    b(
+        &[On::Enter],
+        Empty,
+        Act::Open,
+        Text("opens the place it names"),
+    ),
+    b(&[On::Page], Always, Act::Page, Text("pages")),
+    WHEEL,
+];
 // A plugin's pane: the host's keys, and the plugin's own behind them. The panel keys and the
 // action letters are the VIEW's, which a static table cannot name, so one last binding hands
 // every other key to [`App::plugin_key`], and a letter that is none of those falls through.
@@ -718,6 +733,7 @@ impl Surface {
             Surface::PluginDetail => PLUGIN_DETAIL,
             Surface::Listing => LISTING,
             Surface::Search => SEARCH,
+            Surface::Inbox => INBOX,
             Surface::Rooms => ROOMS,
             Surface::Keys => READING,
         }
@@ -753,6 +769,7 @@ impl Surface {
             | Surface::PluginPane
             | Surface::Listing
             | Surface::Search
+            | Surface::Inbox
             | Surface::Rooms => true,
             Surface::Help
             | Surface::Stats
@@ -787,6 +804,7 @@ impl Surface {
             Surface::PluginDetail => "row read whole",
             Surface::Listing => "listing",
             Surface::Search => "conversation search",
+            Surface::Inbox => "inbox",
             Surface::Rooms => "rooms",
             Surface::Keys => "the keys",
         }
@@ -815,6 +833,7 @@ impl Surface {
             Surface::PluginDetail => "detail",
             Surface::Listing => "listing",
             Surface::Search => "search",
+            Surface::Inbox => "inbox",
             Surface::Rooms => "rooms",
             Surface::Keys => "keys",
         }
@@ -846,6 +865,7 @@ impl Surface {
             Surface::Todos => Some(("ctrl-t", Key::CtrlT)),
             Surface::Subagents => Some(("ctrl-g", Key::CtrlG)),
             Surface::Jobs => Some(("ctrl-q", Key::CtrlQ)),
+            Surface::Inbox => Some(("alt-w", Key::AltW)),
             _ => None,
         }
     }
@@ -925,6 +945,11 @@ impl Surface {
                 "a conversation search's hits over this project's sessions — the title, the \
                  folder, the time, whose words matched and the line around them; enter opens \
                  that conversation at the row"
+            }
+            Surface::Inbox => {
+                "what waits on you across this box — every card, room blocker, board question and \
+                 provider trouble, read from head-api's one list; enter opens the place, and \
+                 nothing is answered on this screen"
             }
             Surface::Rooms => {
                 "the chat rooms: the host room, one room per project and your DMs on the left, \
@@ -1339,7 +1364,7 @@ impl KeyOverrides {
 /// never sees it, so the key would be advertised and do nothing.
 pub(crate) const GLOBAL_CHORDS: &[&str] = &[
     "esc", "ctrl-c", "ctrl-^", "ctrl-]", "ctrl-e", "ctrl-f", "ctrl-g", "ctrl-l", "ctrl-n",
-    "ctrl-o", "ctrl-p", "ctrl-q", "ctrl-r", "ctrl-s", "ctrl-t", "ctrl-v", "ctrl-x",
+    "ctrl-o", "ctrl-p", "ctrl-q", "ctrl-r", "ctrl-s", "ctrl-t", "ctrl-v", "ctrl-x", "alt-w",
 ];
 
 /// The head chord a key is, and what it opens, for the editor pane's refusal: an unexplained

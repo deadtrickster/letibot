@@ -25,6 +25,10 @@ letibot-vt.workspace = true
 # **`/health` on the session's local model**, asked off the loop before a message is sent
 # (`app::reach`) — the daemon's own client, so there is no second HTTP framing in the head.
 letibot-http.workspace = true
+# **Where `head-api.json` lives**: the inbox reads head-api's list (`app::inbox`) over the address
+# and operator secret that file holds, resolved by the one resolver every reader of the data
+# directory uses.
+letibot-paths.workspace = true
 # The tree's one wall clock: the head's patience and the daemon's stamps are one number.
 letibot-metrics.workspace = true
 serde.workspace = true
