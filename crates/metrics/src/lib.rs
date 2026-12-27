@@ -63,6 +63,9 @@ pub mod kind {
     /// screen, so this is where the count lives.
     /// A delta-turn door's request: hit, resend_full, or full and why.
     pub const DELTA_TURN: &str = "delta.turn";
+    /// A request a door held in its own queue. `name` = the door; `outcome` = answered / stalled /
+    /// failed; n = queued ms / restore ms / max position; `attrs.seat_ms` from head to seat.
+    pub const QUEUE_WAIT: &str = "queue.wait";
     pub const RETRY: &str = "model.retry";
     /// A turn stopped at the context wall. n = resident / window / rounds.
     pub const WALL: &str = "wall";

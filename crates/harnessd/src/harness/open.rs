@@ -5064,6 +5064,7 @@ impl Harness {
             provider,
             waiting,
             first_byte_ending: None,
+            queue_stall_ending: None,
             connect_ending: None,
             retry_request: None,
             provider_down: None,
@@ -5871,6 +5872,7 @@ pub fn build_provider(
                 .with_delta_turns(delta.filter(|_| pc.delta_turns(profiles)))
                 .with_first_byte(deadlines.first_byte)
                 .with_stream_silence(deadlines.stream_silence)
+                .with_queue_stall(deadlines.queue_stall)
                 .with_response_timeout(deadlines.answer)
                 .with_image_budget(budget);
             p.thinking = pc.thinking;
@@ -5993,6 +5995,11 @@ pub(crate) fn provider_notes(
     // this is the table it is filed under.
     std::sync::Arc::new(
         move |heard: letibot_provider::openai::Heard, said: String| {
+            if let letibot_provider::openai::Heard::QueueWait(report) = &heard {
+                super::prefill_watch::door_place_over(&hub.session_id(), &report.host);
+                crate::instruments::queue_wait(&hub.session_id(), report);
+                return;
+            }
             match heard {
                 letibot_provider::openai::Heard::RefusedImages => {
                     hub.warn("model_refused_images", said)
@@ -6013,9 +6020,38 @@ pub(crate) fn provider_notes(
                 letibot_provider::openai::Heard::FullReprefill => {
                     hub.warn("model_full_reprefill", said)
                 }
+                // The door's word for this request's place: the wait row's clause, live only.
+                letibot_provider::openai::Heard::Queue(place) => {
+                    super::prefill_watch::door_said_its_place(&hub.session_id(), &place);
+                    hub.publish(door_queue_event(place))
+                }
+                letibot_provider::openai::Heard::QueueWait(_) => unreachable!("filed above"),
             };
         },
     )
+}
+
+/// A queue place as the event a head draws. `queued` keeps its old meaning for a head that reads
+/// nothing else: non-zero while in line, zero once the request is out of it.
+pub(crate) fn door_queue_event(
+    place: letibot_provider::queue_position::Place,
+) -> letibot_sessionlog::SessionEvent {
+    use letibot_provider::queue_position::Seen;
+    use letibot_sessionlog::DoorPlace;
+    let (queued, place_now) = match place.seen {
+        Seen::Queued { position, depth } => {
+            (position.max(1), Some(DoorPlace::Queued { position, depth }))
+        }
+        Seen::Restoring { tier, done, total } => {
+            (0, Some(DoorPlace::Restoring { tier, done, total }))
+        }
+        Seen::Seated => (0, None),
+    };
+    letibot_sessionlog::SessionEvent::DoorQueue {
+        host: place.host,
+        queued,
+        place: place_now,
+    }
 }
 
 /// A cloud model's sampling: its own `[model."<id>"]` profile, then `[model."<preset>/<id>"]` over

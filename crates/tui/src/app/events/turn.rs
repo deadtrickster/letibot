@@ -298,8 +298,12 @@ impl App {
             // wait row it decorates: a head that attaches into the middle of a wait reads nothing and
             // says nothing, as it does for `FirstByte`. `0` is the door saying the line is empty - the
             // clause goes down, and the wait row keeps whatever else it had.
-            SessionEvent::DoorQueue { queued, host } => {
-                self.door_queue = (queued > 0).then_some((queued, host));
+            SessionEvent::DoorQueue {
+                queued,
+                host,
+                place,
+            } => {
+                self.door_queue = (queued > 0 || place.is_some()).then_some((queued, host, place));
                 Disposition::Rendered
             }
             SessionEvent::Delta {

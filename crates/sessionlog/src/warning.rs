@@ -498,6 +498,13 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // longer first-byte deadline than the attempt that just expired. Said once per retry,
     // and bounded - an unbounded version of this sentence is exactly the bug it reports.
     ("first_byte_retry", Class::Routine, Action::Nothing),
+    // The door's own queue stood still past `queue_stall_seconds`. The prompt is not sent again,
+    // since a re-send joins the back of the same line; the turn ends and says so.
+    (
+        "door_queue_stalled",
+        Class::Failure,
+        Action::Do("retry the turn when the door's queue moves"),
+    ),
     // The daemon could not fetch models.dev. Nothing the reader did, and nothing they can do:
     // the cache that is there is what every session goes on planning against, and the task tries
     // again within the hour. Said once a day rather than once an hour - see `catalogue_refresh`.
@@ -2330,15 +2337,15 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_152_routine_18_refused_and_141_failures() {
+    fn the_table_is_152_routine_18_refused_and_142_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 311, "the table's size");
+        assert_eq!(TABLE.len(), 312, "the table's size");
         // 152: housekeeping, a command's own answer, and a hiccup already being handled.
         assert_eq!(count(Class::Routine), 152, "the limits are routine");
         assert_eq!(count(Class::Refused), 18, "the eighteen in READER_INPUT");
-        // 141, and 152 + 18 + 141 is the 311 above: every row sits in exactly one register.
-        assert_eq!(count(Class::Failure), 141);
+        // 142, and 152 + 18 + 142 is the 312 above: every row sits in exactly one register.
+        assert_eq!(count(Class::Failure), 142);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);
         assert_eq!(class("memory_high"), Class::Failure);

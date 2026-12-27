@@ -1488,7 +1488,8 @@ pub struct App {
     /// How many requests the door is holding for a slot, and the door that said so
     /// (`SessionEvent::DoorQueue`). `None` is the door saying nothing, which is the row as it was:
     /// a cloud door has no queue this head can see.
-    pub(crate) door_queue: Option<(u64, String)>,
+    /// The third field is the door's own word for this request's place, when it reports one.
+    pub(crate) door_queue: Option<(u64, String, Option<letibot_sessionlog::DoorPlace>)>,
     /// A self-hosted door the turn is waiting for, as `(model, since_ms)`: the status row
     /// says `waiting for <model> to come back` until the lift, the ending or a new round.
     pub(crate) waiting_provider: Option<(String, u64)>,

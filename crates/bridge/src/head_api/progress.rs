@@ -529,6 +529,7 @@ mod tests {
         SessionEvent::DoorQueue {
             host: "h".into(),
             queued,
+            place: None,
         }
     }
 

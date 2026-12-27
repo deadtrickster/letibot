@@ -3992,6 +3992,7 @@ impl Harness {
                     said: self
                         .connect_ending
                         .take()
+                        .or_else(|| self.queue_stall_ending.take())
                         .or_else(|| self.first_byte_ending.take())
                         .unwrap_or_else(|| ladder.ending(&e)),
                     cause: e,
@@ -4087,6 +4088,7 @@ impl Harness {
         // The ending a spent bound decides, said by `judge_the_round` in place of the ladder's,
         // which counted none of these attempts. Cleared here so it cannot outlive this round.
         self.first_byte_ending = None;
+        self.queue_stall_ending = None;
         // And the same for a door that was not there at all.
         self.connect_ending = None;
         let outcome = loop {
@@ -4441,7 +4443,13 @@ impl Harness {
             // while it loads - waits out its own bound instead of three quick tries. Read here
             // because the outage row's bound depends on it.
             let spoke_now = spoke.load(Ordering::SeqCst);
-            let closed_mid = closed_mid_request(&e, spoke_now);
+            // The door's own queue stopped moving: said, and never sent again.
+            let queue_stalled = matches!(
+                &e,
+                letibot_turn::HttpError::Io(io)
+                    if letibot_provider::queue_position::is_stall(io.kind())
+            );
+            let closed_mid = !queue_stalled && closed_mid_request(&e, spoke_now);
             if self_door && closed_mid {
                 mid_request_closes += 1;
             }
@@ -4451,6 +4459,7 @@ impl Harness {
                 && letibot_http::retry::Policy::is_out_of_slots(&e);
             let restart_wait = self_door
                 && self.cfg.http_retries > 0
+                && !queue_stalled
                 && !seat_wait
                 && restarting_door(&e, spoke_now)
                 && (!closed_mid || mid_request_closes <= MID_REQUEST_RESENDS);
@@ -4507,7 +4516,16 @@ impl Harness {
                 FIRST_BYTE_ATTEMPTS
             };
             let d = self.cfg.deadlines_for(self.cfg.provider.as_ref());
-            let wait = if restart_wait {
+            let wait = if queue_stalled {
+                let said = format!(
+                    "{} at {attempt_host}: {}. Nothing was recorded by the round that failed.",
+                    self.model_name(),
+                    limit::said_one_line(&e.to_string(), 300),
+                );
+                self.hub.warn("door_queue_stalled", said.clone());
+                self.queue_stall_ending = Some(said);
+                None
+            } else if restart_wait {
                 // The operator's own door is restarting. The waits double from two seconds
                 // and cap at thirty, until `self_door_restart_budget` is spent; the notice is said
                 // once, before the first wait, and the ending names the window and `/retry`.
@@ -4837,6 +4855,7 @@ impl Harness {
                         // class takes `UNREACHABLE_ATTEMPTS` short tries and then fails or moves.
                         if next.is_none()
                             && self.first_byte_ending.is_none()
+                            && self.queue_stall_ending.is_none()
                             && !nothing_listens
                             && letibot_http::retry::Policy::standard()
                                 .class(&e)
@@ -8616,6 +8635,7 @@ mod endpoint_retry {
                 stream_silence: std::time::Duration::from_secs(60),
                 answer: std::time::Duration::from_secs(600),
                 prefill_poll: std::time::Duration::from_secs(1),
+                queue_stall: std::time::Duration::from_secs(300),
             },
             None,
             None,

@@ -40,8 +40,9 @@
 //! on the first timeout is written `1`.
 //!
 //! `[provider]` also holds the model API deadlines: `slow_notice_seconds` (15, the red "model
-//! slow" notice), `first_byte_seconds` (60), `stream_silence_seconds` (60) and `answer_seconds`
-//! (600), as defaults for every provider, and the same keys in `[provider.glm]` (a preset) or
+//! slow" notice), `first_byte_seconds` (60), `stream_silence_seconds` (60), `answer_seconds`
+//! (600) and `queue_stall_seconds` (300, a door's own reported queue standing still), as
+//! defaults for every provider, and the same keys in `[provider.glm]` (a preset) or
 //! `[provider."glm-coding/glm-5.3"]` (one model) for a slow one. A door we host is not held to the
 //! first two the way a metered one is: its first byte waits for its prefill, so that bound grows
 //! with the prompt (see `head_deadline` in `letibot_provider::openai`), while a stalled answer is
@@ -652,6 +653,8 @@ pub struct DeadlineKeys {
     pub answer_seconds: Option<u64>,
     /// How often a server on this box is asked for its prefill progress.
     pub prefill_poll_seconds: Option<u64>,
+    /// How long a door's own queue may stand still before the wait is reported as stalled.
+    pub queue_stall_seconds: Option<u64>,
 }
 
 impl DeadlineKeys {
@@ -663,6 +666,7 @@ impl DeadlineKeys {
             stream_silence_seconds: other.stream_silence_seconds.or(self.stream_silence_seconds),
             answer_seconds: other.answer_seconds.or(self.answer_seconds),
             prefill_poll_seconds: other.prefill_poll_seconds.or(self.prefill_poll_seconds),
+            queue_stall_seconds: other.queue_stall_seconds.or(self.queue_stall_seconds),
         }
     }
 }
@@ -696,6 +700,7 @@ pub struct Deadlines {
     pub stream_silence: std::time::Duration,
     pub answer: std::time::Duration,
     pub prefill_poll: std::time::Duration,
+    pub queue_stall: std::time::Duration,
 }
 
 /// Which table a resolved deadline key came from.
@@ -803,6 +808,8 @@ pub const DEFAULT_SLOW_NOTICE_SECS: u64 = 15;
 pub const DEFAULT_PREFILL_POLL_SECS: u64 = 1;
 pub const DEFAULT_FIRST_BYTE_SECS: u64 = 60;
 pub const DEFAULT_STREAM_SILENCE_SECS: u64 = 60;
+/// A door's own queue standing still this long ends the wait as a stall, without a re-send.
+pub const DEFAULT_QUEUE_STALL_SECS: u64 = 300;
 pub const DEFAULT_ANSWER_SECS: u64 = 600;
 
 /// `[provider]` in a `leticode.toml`.
@@ -820,6 +827,7 @@ pub const DEFAULT_ANSWER_SECS: u64 = 600;
 /// stream_silence_seconds = 60                    # silence on an open stream that ends it
 /// answer_seconds = 600                           # the whole answer's budget
 /// prefill_poll_seconds = 1                       # a local server's prefill progress is read this often
+/// queue_stall_seconds = 300                      # a door's own queue standing still this long is a stall
 /// max_images = 40                                # the most pictures one request may carry
 /// max_image_bytes = "8M"                         # the most picture bytes one request may carry
 ///
@@ -987,6 +995,7 @@ fn table_keys(
         "stream_silence_seconds",
         "answer_seconds",
         "prefill_poll_seconds",
+        "queue_stall_seconds",
         "max_images",
         "max_image_bytes",
     ] {
@@ -1006,6 +1015,7 @@ fn table_keys(
                     "first_byte_seconds" => out.deadlines.first_byte_seconds = Some(n),
                     "stream_silence_seconds" => out.deadlines.stream_silence_seconds = Some(n),
                     "prefill_poll_seconds" => out.deadlines.prefill_poll_seconds = Some(n),
+                    "queue_stall_seconds" => out.deadlines.queue_stall_seconds = Some(n),
                     _ => out.deadlines.answer_seconds = Some(n),
                 }
             }
@@ -1094,9 +1104,9 @@ fn provider_keys(
     let keys = "the keys are `on_limit` (\"wait\" or \"switch\"), `wait_if_within` (\"45m\"), \
                 `limit_probe` ([\"2m\", \"5m\"]), `offline_budget` (\"1h\"), `restart_budget` (\"1h\"), `fallback`, \
                 `slow_notice_seconds`, `first_byte_seconds`, `stream_silence_seconds`, \
-                `answer_seconds`, `prefill_poll_seconds`, `max_images`, `max_image_bytes`, \
-                `[provider.usage_warn]`, and `[provider.NAME]` tables (a preset or `provider/model`) \
-                holding the last seven and a preset's `usage_warn`";
+                `answer_seconds`, `prefill_poll_seconds`, `queue_stall_seconds`, `max_images`, \
+                `max_image_bytes`, `[provider.usage_warn]`, and `[provider.NAME]` tables (a preset \
+                or `provider/model`) holding the last eight and a preset's `usage_warn`";
     let table = table_at(value, path, text, "provider", keys)?;
     let mut out = ProviderKeys::default();
     for (key, v) in table {
@@ -1176,6 +1186,7 @@ fn provider_keys(
             | "stream_silence_seconds"
             | "answer_seconds"
             | "prefill_poll_seconds"
+            | "queue_stall_seconds"
             | "max_images"
             | "max_image_bytes" => {}
             "usage_warn" => {
@@ -1194,6 +1205,7 @@ fn provider_keys(
                             | "stream_silence_seconds"
                             | "answer_seconds"
                             | "prefill_poll_seconds"
+                            | "queue_stall_seconds"
                             | "max_images"
                             | "max_image_bytes"
                             | "usage_warn"
@@ -1202,7 +1214,8 @@ fn provider_keys(
                             "{}:{}: [provider.{name}] `{k}` is not a key here; a preset or model \
                              table holds `slow_notice_seconds`, `first_byte_seconds`, \
                              `stream_silence_seconds`, `answer_seconds`, `prefill_poll_seconds`, \
-                             `max_images`, `max_image_bytes` and a preset's `usage_warn`",
+                             `queue_stall_seconds`, `max_images`, `max_image_bytes` and a preset's \
+                             `usage_warn`",
                             path.display(),
                             line_after(text, name, k)
                         ));
@@ -5094,6 +5107,7 @@ impl LeticodeConfig {
             .min(answer),
             answer,
             prefill_poll: secs(pick(|k| k.prefill_poll_seconds, DEFAULT_PREFILL_POLL_SECS)),
+            queue_stall: secs(pick(|k| k.queue_stall_seconds, DEFAULT_QUEUE_STALL_SECS)),
         }
     }
 
