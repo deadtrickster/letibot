@@ -517,6 +517,7 @@ impl Harness {
                         match out {
                             Out::TurnOpened | Out::Task { .. } => {}
                             Out::Model { window, .. } => self.claude_window_reported(window),
+                            Out::Mode(mode) => proc.mode_reported(&mode),
                             Out::AgentDone { call, summary } => {
                                 self.hub.publish(subagent_event(
                                     &self.cfg.session_id,
