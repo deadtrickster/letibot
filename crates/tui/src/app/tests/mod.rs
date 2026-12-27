@@ -1610,6 +1610,7 @@ mod summary;
 mod surfaces;
 mod taskcard;
 mod thinkhover;
+mod thinkpreview;
 mod thinkindent;
 mod thinkrail;
 mod todo_layer;
