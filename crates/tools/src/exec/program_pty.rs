@@ -332,7 +332,10 @@ mod tests {
         let output = outer.slave_fd();
         let mut terminal = outer.input().expect("the outer master");
         let command = vec!["sh".to_string(), "-c".to_string(), speaks];
-        let running = std::thread::spawn(move || run_on(&command, &dir, input, output));
+        let running = std::thread::spawn({
+            let dir = dir.clone();
+            move || run_on(&command, &dir, input, output)
+        });
         // The outer terminal: it reads what the proxy forwards, and answers DA1 the way tmux does
         // the moment it sees the query - after the reply the proxy wrote itself.
         let want = program_status::query_reply();
