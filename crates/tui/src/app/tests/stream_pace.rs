@@ -228,6 +228,41 @@ fn a_seat_wait_is_on_the_status_row_until_the_round_is_out() {
     assert!(!row.contains("seat"), "{row}");
 }
 
+/// A turn's first round has no pane until it is sent, so its wait for a seat has to be drawn
+/// without one: a restart's or a fold's own turn would otherwise read as an idle session.
+#[test]
+fn a_seat_wait_before_the_turns_first_round_is_on_the_status_row() {
+    let mut a = app();
+    a.clock(10_000);
+    a.apply(ServerFrame::Event(env_at(
+        1,
+        10_000,
+        SessionEvent::Warning {
+            code: "model_seat_wait".into(),
+            detail: "waiting for a seat on `mia` (4/4 busy)".into(),
+            compaction: None,
+        },
+    )));
+    assert!(a.turn.is_none(), "no round has started");
+    a.clock(22_000);
+    let row = a.turn_status(160);
+    assert!(
+        row.contains("waiting for a seat on mia (4/4 busy) · 12s"),
+        "{row}"
+    );
+    a.apply(ServerFrame::Event(env_at(
+        2,
+        23_000,
+        SessionEvent::TurnFailed {
+            turn_id: String::new(),
+            error: "stopped while it waited for a seat".into(),
+            partial_kept: false,
+        },
+    )));
+    let row = a.turn_status(160);
+    assert!(!row.contains("waiting for a seat on mia"), "{row}");
+}
+
 #[test]
 fn the_row_says_thinking_while_the_model_reasons() {
     let mut a = app();

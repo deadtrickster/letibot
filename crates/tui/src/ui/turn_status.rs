@@ -55,6 +55,11 @@ impl App {
         }
         let t = match self.turn.as_ref() {
             Some(t) if self.turn_busy() => t,
+            // A turn's first round has no pane until it is sent, and it may wait for a seat first.
+            _ if let Some((said, since)) = self.seat_wait.as_ref() => {
+                let held = self.now_ms.saturating_sub(*since);
+                return self.usage_first(seat_wait_line(said, held, None, self.now_ms, w), w);
+            }
             // No turn running, but the session is not idle either: it waits on a job, a
             // settlement, a monitor or a person. The row is reserved whether or not a turn runs,
             // so this takes no line from the conversation.
@@ -175,7 +180,13 @@ impl App {
                         // so the wait does not read as a hang.
                         None if self.seat_wait.is_some() && t.text.raw().is_empty() => {
                             let (said, since) = self.seat_wait.as_ref().expect("checked");
-                            seat_wait_line(said, self.now_ms.saturating_sub(*since), &status, w)
+                            seat_wait_line(
+                                said,
+                                self.now_ms.saturating_sub(*since),
+                                status.elapsed_ms,
+                                status.now_ms,
+                                w,
+                            )
                         }
                         None if thinking(t) => thinking_line(t, &status, w),
                         None => status.line(w),
@@ -1115,18 +1126,18 @@ fn thinking_line(t: &crate::app::TurnPane, status: &TurnStatus, w: usize) -> Lin
 }
 
 /// The row while the round waits for a seat on a full self-hosted server, in the daemon's words.
-fn seat_wait_line(said: &str, held_ms: u64, status: &TurnStatus, w: usize) -> Line {
+fn seat_wait_line(said: &str, held_ms: u64, turn_ms: Option<u64>, now_ms: u64, w: usize) -> Line {
     let tone = if held_ms > SLOW_AFTER_MS {
         Role::Pending
     } else {
         Role::Success
     };
     let mut text = format!(" {} · {}", said.replace('`', ""), span(held_ms));
-    if let Some(ms) = status.elapsed_ms {
+    if let Some(ms) = turn_ms {
         text.push_str(&format!(" · turn {}", rano::agent::text::duration(ms)));
     }
     let line = Line::new(vec![
-        Span::role(spinner_str(status.now_ms), tone),
+        Span::role(spinner_str(now_ms), tone),
         Span::role(text, tone),
         Span::role(" · esc esc stops the turn", Role::Faint),
     ]);
