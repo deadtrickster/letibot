@@ -330,6 +330,57 @@ fn a_head_that_attaches_mid_operation_is_told_which_one() {
     );
 }
 
+/// The door says a place only when it changes, so a head that attaches while the request stands
+/// still in line is told it; one that attaches after the wait is not.
+#[test]
+fn a_head_that_attaches_while_a_request_is_queued_is_told_its_place() {
+    let queue = |place: Option<crate::DoorPlace>, queued: u64| SessionEvent::DoorQueue {
+        host: "127.0.0.1:8090".into(),
+        queued,
+        place,
+    };
+    let third = || crate::DoorPlace::Queued {
+        position: 3,
+        depth: Some(3),
+    };
+    let told = |hub: &Hub| -> Vec<Option<crate::DoorPlace>> {
+        let late = attach(hub, 64);
+        hub.publish(SessionEvent::warning("interrupt_idle", ""));
+        let Delivery::Events(b) = hub.next_batch(&late.head_id, 64) else {
+            panic!("expected events");
+        };
+        b.events()
+            .iter()
+            .filter_map(|e| match &e.event {
+                SessionEvent::DoorQueue { place, .. } => Some(place.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let hub = Hub::new("s-door-place");
+    // Each of these ends the wait: the seat, a new send, the answer, the turn.
+    for over in [
+        queue(None, 0),
+        SessionEvent::FirstByte {
+            model: "deepseek41/m".into(),
+            host: "127.0.0.1:8090".into(),
+            tokens: 1,
+            cold: false,
+            attempt: 2,
+            of: 3,
+            deadline_ms: None,
+        },
+        crate::testing::delta("t1", "hi"),
+        crate::testing::turn_finished("t1"),
+    ] {
+        hub.publish(crate::testing::turn_started("t1"));
+        hub.publish(queue(Some(third()), 3));
+        assert_eq!(told(&hub), vec![Some(third())], "a late head sees the line");
+        hub.publish(over.clone());
+        assert_eq!(told(&hub), Vec::new(), "over at {over:?}");
+    }
+}
+
 /// A head that attaches inside a retry series is told the series; one that attaches after it
 /// is not. The event is the row's whole value, so a replay would draw it at a count the series
 /// has already passed - the `HeldResults` rule, and a live row depends on it.
