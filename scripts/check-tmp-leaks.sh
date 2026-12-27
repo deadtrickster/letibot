@@ -67,6 +67,11 @@ while alive=$(of_this_run) && [ -n "$alive" ] && [ "$tries" -gt 0 ]; do
 done
 ours_in_tmp >"$after"
 
+# `letibot` and `letibot-gate` are the product's own fixed names, one per box: empty, they are no
+# leak, and what is in them is.
+for fixed in letibot letibot-gate; do
+  rmdir "$own/$fixed" 2>/dev/null
+done
 left=$(names_in "$own")
 new=$(comm -13 "$before" "$after")
 # Names with the pid and what follows it cut, so one fixture is one line with a count.
