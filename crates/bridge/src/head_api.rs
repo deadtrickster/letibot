@@ -120,6 +120,13 @@
 //! `GET`/`PUT`/`DELETE /v1/sessions/{model}/selection` is the selection the session's heads share,
 //! kept by the daemon with an optimistic `rev` (409 `stale_rev`); [`selection`] has the shapes.
 //!
+//! `GET /v1/sessions/{model}/diff` answers the session's worktree, its branch against its base:
+//! every file with its counts and the hunks a tool fence carries, numbered by the file
+//! ([`diff_notes`], `docs/diff-notes.md`). `POST /v1/sessions/{model}/diff/notes` with
+//! `{"notes":[{file,line,side?,text}],"head"?}` delivers a batch of notes on those lines to the
+//! session as ONE prompt, each under its `file:line` with the line as the repository holds it; a
+//! `head` that has moved is 409 `head_moved`, and nothing is sent.
+//!
 //! `POST /v1/sessions {"folder","host","model"?,"mode"?,"prompt"?}` is owner-only too: it opens a
 //! NEW session for the chat through the chain `leticode_start` runs, in a folder `GET /v1/folders`
 //! lists and on a host `GET /v1/hosts` lists, turns `/remote-control on`, and answers `201` with
@@ -2091,6 +2098,7 @@ pub use letibot_wire::fence::{
 };
 
 mod blobs;
+mod diff_notes;
 mod diffs;
 mod media;
 mod selection;
@@ -4062,6 +4070,25 @@ fn handle(stream: &mut TcpStream, server: &Server, pre_auth: &mut Option<Slot>) 
                     return;
                 }
                 blob_route(stream, server, &model, &tail[1..], &req, &label)
+            }
+            _ => openai_error(stream, 405, "wrong method"),
+        };
+    }
+    // `/v1/sessions/<model>/diff` and `/v1/sessions/<model>/diff/notes`: the branch against its
+    // base, and notes on its lines (`diff_notes`). A model id is one path segment, so a tail past
+    // the notes' is no route. The owner gate above already covers them.
+    if let Some(rest) = path
+        .strip_prefix(PATH_SESSIONS)
+        .and_then(|r| r.strip_prefix('/'))
+        && let Some((model, tail)) = rest.split_once("/diff")
+        && !model.is_empty()
+        && !model.contains('/')
+        && matches!(tail, "" | "/notes")
+    {
+        return match (req.method.as_str(), tail) {
+            ("GET", "") => diff_notes::diff_route(stream, server, &decode_segment(model)),
+            ("POST", "/notes") => {
+                diff_notes::notes_route(stream, server, &label, &decode_segment(model), &req.body)
             }
             _ => openai_error(stream, 405, "wrong method"),
         };

@@ -44,6 +44,8 @@ pub const ROUTE_NAMES: &[&str] = &[
     "sessions.visibility",
     "sessions.selection",
     "sessions.interrupt",
+    "sessions.diff",
+    "sessions.diff.notes",
     "tool.payload",
     "media.bytes",
     "blobs.read",

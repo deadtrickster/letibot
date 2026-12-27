@@ -8043,6 +8043,280 @@ fn the_queue_routes_are_the_owners_own() {
     }
 }
 
+// ----------------------------------------------------------------------------------------------
+// A branch's diff against its base, and notes on its lines (`docs/diff-notes.md`)
+// ----------------------------------------------------------------------------------------------
+
+/// One git invocation in the fixture repository, its stdout trimmed; a refusal fails the test.
+fn git_in(dir: &std::path::Path, args: &[&str]) -> String {
+    let out = letibot_tools::testing::git(dir)
+        .args(args)
+        .output()
+        .expect("git runs");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim_end().to_string()
+}
+
+/// Files written and the commit that takes them. Only the named files are added: the daemon
+/// keeps its own files in this worktree, and they are nobody's diff.
+fn commit_files(dir: &std::path::Path, files: &[(&str, &str)], message: &str) {
+    for (name, text) in files {
+        std::fs::write(dir.join(name), text).expect("write");
+    }
+    let mut args: Vec<&str> = vec!["add", "--"];
+    args.extend(files.iter().map(|(name, _)| *name));
+    git_in(dir, &args);
+    git_in(dir, &["commit", "-q", "-m", message]);
+}
+
+/// A repository in `dir` for the diff routes: `main` at A, `origin/main` at B (A's child),
+/// `topic` at C cut from B. The branch inserts a line after `l07` and adds `new.txt`. Answers
+/// `(merge base, head)`, and leaves local `main` stale at A - the state of the operator's main
+/// checkout on lab2x1.
+fn branched(dir: &std::path::Path) -> (String, String) {
+    git_in(dir, &["init", "-q", "--initial-branch=main", "."]);
+    let mut a = String::new();
+    for i in 1..=20u32 {
+        a.push_str(&format!("l{i:02}\n"));
+    }
+    commit_files(dir, &[("a.txt", a.as_str())], "base");
+    let stale = git_in(dir, &["rev-parse", "HEAD"]);
+    commit_files(dir, &[("keep.txt", "same\nsecond\n")], "main moves");
+    let published = git_in(dir, &["rev-parse", "HEAD"]);
+    git_in(dir, &["update-ref", "refs/remotes/origin/main", &published]);
+    git_in(dir, &["checkout", "-q", "-b", "topic"]);
+    let mut lines: Vec<String> = Vec::new();
+    for i in 1..=20u32 {
+        lines.push(format!("l{i:02}"));
+        if i == 7 {
+            lines.push("l07 and a half".to_string());
+        }
+    }
+    commit_files(
+        dir,
+        &[
+            ("a.txt", &(lines.join("\n") + "\n")),
+            ("new.txt", "hello\n"),
+        ],
+        "topic",
+    );
+    git_in(dir, &["branch", "-f", "main", &stale]);
+    (published, git_in(dir, &["rev-parse", "HEAD"]))
+}
+
+/// `GET /v1/sessions/{model}/diff`: the branch against its base as the contract spells it - every
+/// file with its counts, hunks with the file's own line numbers, and the head a note is anchored
+/// to. The owner's alone, like every route under `/v1/sessions/`.
+#[test]
+fn the_diff_route_answers_the_branch_against_its_base() {
+    let _env = lock_env();
+    let world = World::start("diffrt", vec![Script::Text("x".into())]);
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let (merge_base, head) = branched(&world.worktree);
+    let path = format!("/v1/sessions/{model}/diff");
+    let (status, body) = call(addr, "GET", &path, Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap_or_else(|e| panic!("{e}: {body}"));
+    letibot_wire::contract::check("BranchDiff", &v).unwrap_or_else(|e| panic!("{e}: {body}"));
+    assert_eq!(v["worktree"], world.worktree());
+    assert_eq!(v["branch"], "topic");
+    assert_eq!(v["base"], "origin/main");
+    assert_eq!(v["base_from"], "branch");
+    assert_eq!(v["merge_base"], merge_base.as_str());
+    assert_eq!(v["head"], head.as_str());
+    assert_eq!(v["commits"], 1);
+    assert_eq!(
+        (v["added"].as_u64(), v["removed"].as_u64()),
+        (Some(2), Some(0))
+    );
+    let paths: Vec<&str> = v["files"]
+        .as_array()
+        .expect("files")
+        .iter()
+        .map(|f| f["path"].as_str().expect("a path"))
+        .collect();
+    assert_eq!(paths, ["a.txt", "new.txt"], "{body}");
+    let added = &v["files"][0]["hunks"][0]["lines"][3];
+    assert_eq!(
+        (
+            added["op"].as_str(),
+            added["old"].as_u64(),
+            added["new"].as_u64(),
+            added["text"].as_str()
+        ),
+        (Some("add"), None, Some(8), Some("l07 and a half"))
+    );
+    assert_eq!(v["files"][1]["status"], "added");
+    assert!(!v["truncated"].as_bool().unwrap(), "{body}");
+
+    let (status, body) = call(addr, "GET", &path, Some(TOKEN_B), None);
+    assert_eq!(status, 403, "{body}");
+    assert!(body.contains("not_owner"), "{body}");
+    let (status, _) = call(addr, "GET", &path, None, None);
+    assert_eq!(status, 401, "without a token");
+    let (status, body) = call(
+        addr,
+        "GET",
+        "/v1/sessions/nobody@testbox/diff",
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 404, "{body}");
+}
+
+/// A folder that is no repository answers the diff route with git's sentence, not with an empty
+/// diff: *nothing changed* and *nobody looked* are different answers.
+#[test]
+fn a_folder_that_is_no_repository_is_a_sentence_not_an_empty_diff() {
+    let _env = lock_env();
+    let bare = World::start("diffnobase", vec![Script::Text("x".into())]);
+    expose(&bare);
+    let here = start_server(&bare);
+    let (status, body) = call(
+        here,
+        "GET",
+        &format!("/v1/sessions/{}/diff", model_id(&bare)),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 409, "{body}");
+    assert!(
+        body.contains("not_a_repository") && body.contains("no commit yet"),
+        "{body}"
+    );
+}
+
+/// The last user message of the provider request `asked`, as the model read it.
+fn asked_user(asked: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(asked).expect("a request is JSON");
+    letibot_bridge::head_api::last_user_message(&v)
+}
+
+/// `POST /v1/sessions/{model}/diff/notes`: the batch reaches the session as ONE prompt - the
+/// message the corpus pins, each line quoted from the repository - and the route answers once the
+/// daemon has taken it. A moved head, a line that is not there and a bad note each send nothing
+/// and say why.
+#[test]
+fn a_batch_of_notes_reaches_the_session_as_one_prompt() {
+    let _env = lock_env();
+    let world = World::start(
+        "diffnt",
+        vec![
+            Script::Text("done".into()),
+            Script::Text("done again".into()),
+        ],
+    );
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let (_, head) = branched(&world.worktree);
+    let path = format!("/v1/sessions/{model}/diff/notes");
+    let before = world.fake.requests().len();
+    let body = json!({
+        "head": head,
+        "notes": [
+            {"file": "a.txt", "line": 18, "side": "old", "text": "why did this go"},
+            {"file": "a.txt", "line": 8, "text": "keep an eye on this one"}
+        ]
+    })
+    .to_string();
+    let (status, body) = call(addr, "POST", &path, Some(TOKEN_A), Some(&body));
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap_or_else(|e| panic!("{e}: {body}"));
+    assert_eq!(v["sent"], true, "{body}");
+    assert_eq!(v["notes"], 2, "{body}");
+    assert_eq!(v["head"], head.as_str(), "{body}");
+    assert_eq!(
+        v["note"],
+        letibot_sessionlog::protocol::NOTE_PROMPT_QUEUED,
+        "{body}"
+    );
+    let text = v["text"].as_str().expect("the message").to_string();
+    assert!(
+        text.starts_with(
+            "Notes on the diff of `topic` against origin/main — 2 notes in 1 file, at "
+        ),
+        "{text}"
+    );
+    assert!(
+        text.ends_with(
+            "\na.txt:18 (old)\n    l18\n  why did this go\n\
+             a.txt:8 (new)\n    l07 and a half\n  keep an eye on this one"
+        ),
+        "{text}"
+    );
+    // ONE prompt: the model's next request carries the message once, as its last user message,
+    // and no request follows it.
+    wait_until("the notes reached the model", || {
+        world.fake.requests().len() == before + 1
+    });
+    assert_eq!(
+        asked_user(&world.fake.requests()[before]).as_deref(),
+        Some(text.as_str()),
+        "{}",
+        world.fake.requests()[before]
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        world.fake.requests().len(),
+        before + 1,
+        "the batch was one prompt, not one per note"
+    );
+
+    // The branch moved since the diff was read: nothing is sent.
+    commit_files(&world.worktree, &[("late.txt", "late\n")], "late");
+    let body =
+        json!({"head": head, "notes": [{"file": "a.txt", "line": 8, "text": "t"}]}).to_string();
+    let (status, body) = call(addr, "POST", &path, Some(TOKEN_A), Some(&body));
+    assert_eq!(status, 409, "{body}");
+    assert!(
+        body.contains("head_moved") && body.contains("Nothing was sent"),
+        "{body}"
+    );
+    let now = git_in(&world.worktree, &["rev-parse", "HEAD"]);
+    // A line the file does not have.
+    let body =
+        json!({"head": now, "notes": [{"file": "new.txt", "line": 9, "text": "t"}]}).to_string();
+    let (status, body) = call(addr, "POST", &path, Some(TOKEN_A), Some(&body));
+    assert_eq!(status, 409, "{body}");
+    assert!(
+        body.contains("no_line") && body.contains("new.txt:9"),
+        "{body}"
+    );
+    // A bad note is named, and an empty batch is refused by name.
+    let body = json!({"notes": [{"file": "a.txt", "line": 0, "text": "t"}]}).to_string();
+    let (status, body) = call(addr, "POST", &path, Some(TOKEN_A), Some(&body));
+    assert_eq!(status, 400, "{body}");
+    assert!(
+        body.contains("bad_note") && body.contains("note 1"),
+        "{body}"
+    );
+    let (status, body) = call(
+        addr,
+        "POST",
+        &path,
+        Some(TOKEN_A),
+        Some(&json!({"notes": []}).to_string()),
+    );
+    assert_eq!(status, 400, "{body}");
+    assert!(body.contains("no_notes"), "{body}");
+    // None of that reached the model, and the route is the owner's alone.
+    assert_eq!(
+        world.fake.requests().len(),
+        before + 1,
+        "nothing else was sent"
+    );
+    let body = json!({"notes": [{"file": "a.txt", "line": 8, "text": "t"}]}).to_string();
+    let (status, body) = call(addr, "POST", &path, Some(TOKEN_B), Some(&body));
+    assert_eq!(status, 403, "{body}");
+}
+
 /// The lane field refuses by name: an unknown word and a lane on a follow are both 400, and
 /// neither sends anything.
 #[test]

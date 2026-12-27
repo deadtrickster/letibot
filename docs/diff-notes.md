@@ -83,7 +83,7 @@ owner's alone, like every route there.
 | route | answers |
 |---|---|
 | `GET /v1/sessions/{model}/diff` | `200` a `BranchDiff`; `404 no_session`; `409 not_a_repository`, `409 no_base`, `409 no_merge_base` (each with git's sentence); `500` when git fails |
-| `POST /v1/sessions/{model}/diff/notes` with `{"notes":[{file,line,side?,text}],"head"?}` | `200 {"sent":true,"notes":N,"head":<sha>,"note":<the daemon's>,"text":<the message>}`; `400 no_notes`, `400 bad_note` (which note, why); `409 head_moved`; `409 no_line` (`file:line` has no such line at that revision); `403 not_owner`; `502` when the daemon refused or did not answer |
+| `POST /v1/sessions/{model}/diff/notes` with `{"notes":[{file,line,side?,text}],"head"?}` | `200 {"sent":true,"notes":N,"head":<sha>,"note":<the daemon's>,"text":<the message>}`, once the daemon has taken the prompt; `400 no_notes`, `400 too_many_notes`, `400 bad_note` (which note, why); `409 head_moved`; `409 no_line` (`file:line` has no such line on that side); `409 session_stopped` (no daemon answers; wake it and send again); `403 not_owner`; `502` when the daemon refused or did not answer - the batch was then sent once and may be queued |
 
 `BranchDiff` (`Described`, so letichat's types are generated from it):
 
