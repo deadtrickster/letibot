@@ -12,7 +12,14 @@ use crate::view::Snapshot;
 /// Bumped when a frame's meaning changes in a way the other side cannot parse: a new variant is a
 /// deserialisation fault in the middle of a turn. The daemon accepts a differing head and says so,
 /// translates for an older one (`compat::SINCE`), and refuses by name only below `OLDEST_HEAD`.
-pub const PROTOCOL_VERSION: u32 = 98;
+pub const PROTOCOL_VERSION: u32 = 99;
+
+/// The first version whose daemons read [`ClientFrame::Usage`] and answer [`ServerFrame::Usage`]:
+/// token use over the box's model rounds, as `letibot usage` prints it, for a head's `/usage`.
+/// New variants on both halves, so a head sends the ask only to a daemon that echoed
+/// [`FEATURE_USAGE`] in [`ServerFrame::Features`], and a daemon below it fails the frame and says
+/// goodbye.
+pub const USAGE_SINCE: u32 = 99;
 
 /// The first version whose daemons push [`ServerFrame::RoomChatMarkMoved`]: a pin or a reaction
 /// that moved on a line the operator's room view draws, applied in place instead of waiting for
@@ -522,6 +529,10 @@ pub const FEATURE_QUEUE_PROMPT: &str = "queue_prompt_v1";
 /// opens. A daemon that did not echo it has no such frame.
 pub const FEATURE_USAGE_POLL: &str = "usage_poll_v1";
 
+/// A `Caps.features` string: this head sends [`ClientFrame::Usage`] for its `/usage`. A daemon that
+/// did not echo it in [`ServerFrame::Features`] has no such frame, and the head says so.
+pub const FEATURE_USAGE: &str = "usage_v1";
+
 /// A `Caps.features` string a chat head declares when the person it relays holds an owner's
 /// token. A chat head's always-allow glob without it may narrow the rule derived from the call and
 /// never widen it. It is a claim the daemon reads, never one it echoes.
@@ -529,7 +540,7 @@ pub const FEATURE_OWNER_TOKEN: &str = "owner_token_v1";
 
 /// The features this build's daemon understands, and therefore the only ones it echoes. A feature
 /// is a name two builds agree on, which is why the list is here and not read from a head.
-pub const DAEMON_FEATURES: [&str; 2] = [FEATURE_QUEUE_PROMPT, FEATURE_USAGE_POLL];
+pub const DAEMON_FEATURES: [&str; 3] = [FEATURE_QUEUE_PROMPT, FEATURE_USAGE_POLL, FEATURE_USAGE];
 
 /// The subset of a head's declared features this daemon accepted.
 pub fn accepted_features(asked: &[String]) -> Vec<String> {
@@ -1433,6 +1444,16 @@ pub enum ClientFrame {
     /// The model picker opened: poll each keyed door's usage endpoint that holds no fresh
     /// reading, debounced per door, and push the settings when the readings land. No answer.
     PollUsage,
+    /// Token use over this box's model rounds, as `letibot usage` prints it - a head's `/usage`.
+    /// `since` is the span as the verb takes it (`24h`, `2d`, `all`), read by the daemon's clock
+    /// because that is the clock the rows were stamped with; `by` the grouping. Answered with
+    /// [`ServerFrame::Usage`] on the connection thread, off the worker. A daemon below
+    /// [`USAGE_SINCE`] fails the frame and says goodbye, so a head sends it only to one that echoed
+    /// [`FEATURE_USAGE`].
+    Usage {
+        since: String,
+        by: letibot_metrics::usage::By,
+    },
     /// Ask for a window of one background job's output, for a head's jobs pane. A command, so it
     /// reaches the worker that owns the exec host.
     ReadJobOutput {
@@ -1813,6 +1834,17 @@ pub enum ServerFrame {
         /// The sentence a daemon that cannot search says instead of an empty answer. Present and
         /// null on a daemon that could: an absent field and a field with no complaint are two
         /// facts, and a head must not read one as the other.
+        why: Option<String>,
+    },
+    /// The answer to [`ClientFrame::Usage`]: the report over this box's rounds for the span and the
+    /// grouping, echoed so a head that re-asks with another grouping cannot mix the two answers.
+    /// `why` is the sentence of a daemon that cannot read it - one that writes no metrics file -
+    /// and is what a head draws instead of a table of zeros.
+    Usage {
+        since: String,
+        by: letibot_metrics::usage::By,
+        #[serde(default)]
+        report: Option<letibot_metrics::usage::Report>,
         why: Option<String>,
     },
     /// The answer to [`ClientFrame::FetchRow`]: a window of one row's body. `total` is the whole

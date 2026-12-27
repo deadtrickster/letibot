@@ -157,6 +157,8 @@ impl App {
             ServerFrame::Github { .. } => Disposition::Control,
             // The head API's queue read; this head never asks for it.
             ServerFrame::QueuedPrompts { .. } => Disposition::Control,
+            // The box's token use (`PROTOCOL_VERSION` 99), the answer to this head's `/usage`.
+            ServerFrame::Usage { .. } => Disposition::Control,
             frame @ ServerFrame::Event { .. } => self.on_event_frame(frame),
             frame @ (ServerFrame::TermAttached { .. }
             | ServerFrame::TermStatus { .. }

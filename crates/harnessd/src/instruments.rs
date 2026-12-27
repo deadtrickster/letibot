@@ -466,6 +466,29 @@ pub fn start_writer(cfg: &crate::config::Config) {
     }
 }
 
+/// The reader a head's `ClientFrame::Usage` is answered from: the one `letibot_metrics::usage`
+/// reader over the file [`start_writer`] opened, the sessions index beside it for a folder. A
+/// daemon with no store installs none, and its `/usage` then says so through the registry.
+pub fn set_usage_reader(registry: &letibot_sessionlog::Registry, cfg: &crate::config::Config) {
+    use letibot_metrics::usage::{By, read};
+    let Some(index) = cfg.store_at().map(|at| at.path("session")) else {
+        return;
+    };
+    let metrics = letibot_metrics::store::path_beside(&index);
+    registry.set_usage_reader(std::sync::Arc::new(move |since: &str, by: By| {
+        let span = if since.trim().is_empty() {
+            "24h"
+        } else {
+            since.trim()
+        };
+        let back = letibot_metrics::stats::parse_since(span)?;
+        let sessions = index.is_file().then(|| index.clone());
+        let c = read::open(&metrics, sessions.as_deref())?;
+        let since_ms = letibot_metrics::stats::floor(letibot_metrics::now_ms(), back);
+        read::read(&c, since_ms, by)
+    }));
+}
+
 /// The turn tail's two lines - `turn_tail::run_turn`, beside the turn clock.
 pub fn turn_begins(h: &mut crate::harness::Harness, door: &str) {
     let fill = letibot_metrics::enabled().then(|| {

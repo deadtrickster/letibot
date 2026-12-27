@@ -1175,6 +1175,16 @@ pub type JobListSource = Arc<dyn Fn() -> Vec<crate::protocol::JobEntry> + Send +
 /// masking belongs to the process host and this crate has none.
 pub type SecretKept = Arc<dyn Fn(&str, &str) + Send + Sync>;
 
+/// What answers a head's `ClientFrame::Usage`: token use over the box's model rounds for a span
+/// and a grouping, as `letibot usage` reads it. Installed once at startup by the daemon that writes
+/// the metrics file - see [`Registry::set_usage_reader`] - because the reader is the metrics crate's
+/// and this crate links no SQLite. Called with no registry lock held, on the connection thread.
+pub type UsageReader = Arc<
+    dyn Fn(&str, letibot_metrics::usage::By) -> Result<letibot_metrics::usage::Report, String>
+        + Send
+        + Sync,
+>;
+
 /// The settings row that says what holds the daemon's idle exit.
 pub const IDLE_EXIT_KEY: &str = "idle exit";
 
@@ -1291,6 +1301,9 @@ pub struct Registry {
     /// the daemon at startup, because the masking is the process host's and this crate has no
     /// process host. `None` in a test, whose outputs are its own.
     secret_kept: Mutex<Option<SecretKept>>,
+    /// The metrics reader a daemon that writes `metrics.db` installs at startup; `None` in a test
+    /// and in a daemon with `[metrics] enabled = false`, whose `/usage` then says so.
+    usage_reader: Mutex<Option<UsageReader>>,
 }
 
 /// What the worker was woken for. A second variant rather than a second loop:
@@ -1450,6 +1463,7 @@ impl Registry {
             skew_said: Mutex::new(std::collections::BTreeSet::new()),
             vault: crate::vault::SecretVault::new(),
             secret_kept: Mutex::new(None),
+            usage_reader: Mutex::new(None),
         })
     }
 
@@ -1476,6 +1490,36 @@ impl Registry {
             .clone();
         if let Some(kept) = kept {
             kept(tree, value);
+        }
+    }
+
+    /// Install the reader a head's `ClientFrame::Usage` is answered from. Called by the daemon at
+    /// startup with the one `letibot_metrics::usage` reader over the file it writes, and by nothing
+    /// else: a second reader would be a second answer to the same question.
+    pub fn set_usage_reader(&self, reader: UsageReader) {
+        *self.usage_reader.lock().unwrap_or_else(|e| e.into_inner()) = Some(reader);
+    }
+
+    /// Token use over this box's rounds for a span (`24h`, `2d`, `all`) and a grouping, or the
+    /// sentence of a daemon that has no reader to ask - which is what a head draws in place of a
+    /// table of zeros.
+    pub fn usage(
+        &self,
+        since: &str,
+        by: letibot_metrics::usage::By,
+    ) -> Result<letibot_metrics::usage::Report, String> {
+        let reader = self
+            .usage_reader
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        match reader {
+            Some(read) => read(since, by),
+            None => Err(
+                "this daemon writes no metrics file ([metrics] enabled = false), so it has no \
+                 token use to read"
+                    .into(),
+            ),
         }
     }
 
@@ -2391,6 +2435,7 @@ impl Registry {
         clear(&self.close_settler);
         clear(&self.review_floor);
         clear(&self.secret_kept);
+        clear(&self.usage_reader);
     }
 
     /// Forget a session: its entry, its run ender, its prompt driver and its notes source, and

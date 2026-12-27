@@ -2163,6 +2163,26 @@ pub fn serve_conn_on(
                 registry.follow_settings(&session_id);
                 registry.poll_usage(&session_id);
             }
+            Ok(ClientFrame::Usage { since, by }) => {
+                // The metrics file read here, on the connection thread and off the worker, through
+                // the daemon's one reader (`docs/metrics.md` 3.3). A daemon that writes none says
+                // so in `why`: a table of zeros would read as a box that spent nothing.
+                let f = match registry.usage(&since, by) {
+                    Ok(report) => ServerFrame::Usage {
+                        since,
+                        by,
+                        report: Some(report),
+                        why: None,
+                    },
+                    Err(why) => ServerFrame::Usage {
+                        since,
+                        by,
+                        report: None,
+                        why: Some(why),
+                    },
+                };
+                writer.lock().unwrap().write(&f)?;
+            }
             Ok(ClientFrame::Peek { session_id, shape }) => {
                 // A read, not a move: the seat, its acks and its live events are untouched, and the
                 // answer is the session's scrollback.

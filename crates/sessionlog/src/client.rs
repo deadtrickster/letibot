@@ -1211,6 +1211,24 @@ impl HeadClient {
         Ok(())
     }
 
+    /// Token use over this box's model rounds, as `letibot usage` prints it (`since` a span the
+    /// verb takes, `by` the grouping), answered with a `ServerFrame::Usage` on the pump. Whether it
+    /// was sent: a daemon below [`USAGE_SINCE`](crate::protocol::USAGE_SINCE) never sees the frame.
+    pub fn usage(
+        &mut self,
+        since: &str,
+        by: letibot_metrics::usage::By,
+    ) -> Result<bool, ClientError> {
+        if self.peer_version < crate::protocol::USAGE_SINCE {
+            return Ok(false);
+        }
+        self.writer.write(&ClientFrame::Usage {
+            since: since.to_string(),
+            by,
+        })?;
+        Ok(true)
+    }
+
     /// This head's own word about whether a person can SEE the conversation right now: terminal
     /// focus for a TUI, `document.visibilitychange` for a chat page. Nothing is answered - it
     /// decides which of the operator's server queues this session's model requests join.
@@ -1408,5 +1426,43 @@ mod tests {
         .said();
         assert!(long.chars().count() < 500, "{}", long.len());
         assert!(long.ends_with('…'), "{long}");
+    }
+
+    /// A `/usage` ask goes only to a daemon at [`USAGE_SINCE`]: below it the frame would end the
+    /// connection, so `usage` sends nothing and says so with `false`; at it, the line carries the
+    /// span and the grouping as the verb spells them.
+    #[test]
+    fn a_usage_ask_is_sent_to_a_daemon_that_reads_it_and_to_nobody_older() {
+        use letibot_metrics::usage::By;
+        let client = |peer_version: u32| {
+            let (server, client) = UnixStream::pair().unwrap();
+            let mut head = HeadClient {
+                writer: FrameWriter::new(client),
+                head_id: String::new(),
+                next_request: 0,
+                identity: "dead".into(),
+                peer_version,
+            };
+            let sent = head.usage("24h", By::Day).unwrap();
+            // Shut the writer's side so the server's read ends after what was written.
+            let _ = head.writer.get_mut().shutdown(std::net::Shutdown::Write);
+            (server, sent)
+        };
+        let (mut older, sent) = client(crate::protocol::USAGE_SINCE - 1);
+        assert!(!sent, "nothing went to a daemon below the frame");
+        let mut line = String::new();
+        use std::io::Read;
+        older.read_to_string(&mut line).unwrap();
+        assert!(line.is_empty(), "{line}");
+
+        let (mut newer, sent) = client(crate::protocol::USAGE_SINCE);
+        assert!(sent);
+        let mut line = String::new();
+        newer.read_to_string(&mut line).unwrap();
+        assert_eq!(
+            line.trim(),
+            r#"{"frame":"usage","since":"24h","by":"day"}"#,
+            "the corpus's own spelling"
+        );
     }
 }

@@ -73,6 +73,7 @@ fn every_frame_is_accounted_for_at_this_version() {
             | ClientFrame::TermOpen { .. }
             | ClientFrame::TermResize { .. }
             | ClientFrame::TermStatus
+            | ClientFrame::Usage { .. }
             | ClientFrame::UnarchiveSession { .. }
             | ClientFrame::WithdrawPrompt { .. }
             | ClientFrame::WithdrawPrompts { .. } => {}
@@ -159,6 +160,7 @@ fn every_frame_is_accounted_for_at_this_version() {
             | ServerFrame::RowFetched { .. }
             | ServerFrame::RowsFetched { .. }
             | ServerFrame::Searched { .. }
+            | ServerFrame::Usage { .. }
             | ServerFrame::Diagnostic { .. }
             | ServerFrame::ShellSuggestions { .. }
             | ServerFrame::TermAttached { .. }
@@ -176,8 +178,13 @@ fn every_frame_is_accounted_for_at_this_version() {
     let _ = event;
     let _ = server;
     assert_eq!(
-        PROTOCOL_VERSION, 98,
-        "the match above was last reconciled with the frame list at 98. 98 added \
+        PROTOCOL_VERSION, 99,
+        "the match above was last reconciled with the frame list at 99. 99 added \
+             `ClientFrame::Usage` and `ServerFrame::Usage`: token use over the box's model rounds, as \
+             `letibot usage` prints it, asked for by a head's `/usage` and answered on the \
+             connection thread off the worker. New variants on both halves, so a head sends the ask \
+             only to a daemon that echoed `usage_v1` and a daemon below it fails the frame and says \
+             goodbye; a head below it never asks. 98 added \
              `ServerFrame::RoomChatMarkMoved`: a pin or a reaction that moved on a line the \
              operator's room view draws, pushed to the heads that chat so the line's marks \
              change in place instead of at the next poll. A version-97 head cannot decode it, \

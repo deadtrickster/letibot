@@ -1559,6 +1559,8 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
     // that says whether it is writing at all.
     crate::placement::start(&cfg);
     let registry = Registry::new();
+    // A head's `/usage` reads the file the writer above opens, through the one metrics reader.
+    crate::instruments::set_usage_reader(&registry, &cfg);
     // An older binary on a newer store: keep working, and say so in red on every head.
     // Asked once, here, for the same reason `say_memory_caps` is
     let said = crate::store_floor::said(&cfg)?;

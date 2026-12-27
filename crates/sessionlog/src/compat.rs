@@ -12,7 +12,7 @@ use crate::protocol::{
     MODE_WITHDRAW_SINCE, OPEN_SECRETS_SINCE, OPERATOR_SHELL_INTERRUPT_SINCE,
     OPERATOR_SHELL_STARTED_SINCE, QUEUE_PROMPT_SINCE, QUEUE_READ_SINCE, RESEAT_AT_COMPACTION_SINCE,
     ROOM_MARKS_SINCE, SEARCH_SINCE, SELECTION_SINCE, SUMMARY_TAIL_SINCE, TURN_ENDED_SINCE,
-    USAGE_POLL_SINCE,
+    USAGE_POLL_SINCE, USAGE_SINCE,
 };
 use crate::view::{Snapshot, TurnState};
 
@@ -35,6 +35,15 @@ pub const TODO_BY_PEER_SINCE: u32 = 77;
 pub const OLD_HEAD_INLINE_MAX: u64 = 64 * 1024 * 1024;
 
 pub const SINCE: &[Since] = &[
+    Since {
+        version: USAGE_SINCE,
+        what: "`ClientFrame::Usage` and `ServerFrame::Usage`: token use over the box's model rounds, as \
+               `letibot usage` prints it, for a head's `/usage`. New variants on both halves: a head \
+               sends the ask only to a daemon that echoed `usage_v1`, and a daemon below it fails the \
+               frame and says goodbye; a head below it never asks and is sent no answer, so there is \
+               nothing to translate",
+        translated: true,
+    },
     Since {
         version: ROOM_MARKS_SINCE,
         what: "`ServerFrame::RoomChatMarkMoved`: a pin or a reaction that moved on a line the \

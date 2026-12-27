@@ -197,6 +197,17 @@ fn frame_kind(f: &ServerFrame) -> String {
         ServerFrame::Secret { secret, .. } => {
             format!("Secret(given={})", secret.is_some())
         }
+        // The box's token use, named by its grouping and how much came back: the rows are
+        // numbers a diagnostic does not need and the refusal is one sentence.
+        ServerFrame::Usage {
+            by, report, why, ..
+        } => match report {
+            Some(r) => format!("Usage({by:?}, {} rows)", r.rows.len()),
+            None => format!(
+                "Usage({by:?}, refused: {})",
+                why.clone().unwrap_or_default()
+            ),
+        },
     }
 }
 

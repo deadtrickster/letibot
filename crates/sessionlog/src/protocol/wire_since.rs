@@ -72,6 +72,7 @@ const CLIENT: &[(&str, u32)] = &[
     ("term_open", 0),
     ("term_resize", 0),
     ("term_status", 0),
+    ("usage", USAGE_SINCE),
     ("unarchive_session", 0),
     ("withdraw_prompt", QUEUE_READ_SINCE),
     ("withdraw_prompts", 0),
@@ -111,6 +112,7 @@ const SERVER: &[(&str, u32)] = &[
     ("term_output", 0),
     ("term_status", 0),
     ("todos", 0),
+    ("usage", USAGE_SINCE),
 ];
 
 const EVENT: &[(&str, u32)] = &[

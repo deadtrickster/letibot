@@ -364,6 +364,11 @@ pub fn client_frames() -> Vec<String> {
             base_rev: Some(4),
             selection: Some(r#"{"v":1,"rev":4,"entries":[],"attached":true}"#.into()),
         },
+        // A head's `/usage`: the span as the verb takes it and the grouping, answered with the report.
+        ClientFrame::Usage {
+            since: "24h".into(),
+            by: letibot_metrics::usage::By::Model,
+        },
         ClientFrame::Detach,
     ];
     frames
