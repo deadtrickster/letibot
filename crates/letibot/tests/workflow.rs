@@ -163,3 +163,72 @@ fn a_failing_step_fails_the_run_and_a_run_without_a_manifest_does_not_start() {
         text(&red.stderr)
     );
 }
+
+/// The driver killed with a step running: the step finishes on its own, and `resume` reads its
+/// result instead of running it again.
+#[test]
+fn a_killed_driver_loses_no_step_and_repeats_none() {
+    let b = Box_::new("wf-e2e-kill");
+    let bin = b.home.path().join("bin");
+    let calls = b.home.path().join("calls");
+    std::fs::create_dir_all(&bin).unwrap();
+    // `git` that writes down each call and is slow at the one the driver is killed under.
+    let fake = bin.join("git");
+    let script = format!(
+        "#!/bin/sh\necho \"$1\" >> '{}'\ncase $1 in\nrev-parse) echo abc ;;\n\
+         rev-list) sleep 2; echo 7 ;;\nesac\n",
+        calls.display()
+    );
+    // Written by a process of its own: a child another test forks would hold this one's write
+    // descriptor, and the exec would answer `ETXTBSY`.
+    let wrote = Command::new("sh")
+        .args(["-c", "printf %s \"$1\" > \"$2\" && chmod 755 \"$2\"", "sh"])
+        .arg(&script)
+        .arg(&fake)
+        .status()
+        .unwrap();
+    assert!(wrote.success());
+    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap();
+    let workflow = |args: &[&str]| {
+        let mut c = b.command(env!("CARGO_BIN_EXE_letibot-multi"));
+        c.env("PATH", &path).arg("workflow").args(args);
+        c
+    };
+    let called = |what: &str| {
+        let all = std::fs::read_to_string(&calls).unwrap_or_default();
+        all.lines().filter(|l| *l == what).count()
+    };
+    let wasm = module().display().to_string();
+    let manifest = example().join("workflow.toml").display().to_string();
+
+    let mut driver = workflow(&["run", "--manifest", &manifest, &wasm])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let asked = std::time::Instant::now();
+    while called("rev-list") == 0 {
+        assert!(asked.elapsed().as_secs() < 60, "the slow step never began");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    driver.kill().unwrap();
+    driver.wait().unwrap();
+
+    let listed = workflow(&["ls", "--json"]).output().unwrap();
+    let listed: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(listed["runs"][0]["state"], "interrupted", "{listed}");
+    let id = listed["runs"][0]["run"].as_str().unwrap();
+    let out = workflow(&["resume", id]).output().unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let facts: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        facts,
+        serde_json::json!({"head": "abc", "commits": 7, "clean": true})
+    );
+    for step in ["rev-parse", "rev-list", "status"] {
+        assert_eq!(called(step), 1, "`{step}` ran once");
+    }
+}
