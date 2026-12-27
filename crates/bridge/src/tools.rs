@@ -803,6 +803,15 @@ impl Bridge {
             eprintln!("  letibot-mcp: {said}");
             warnings.push(json!({ "code": code, "said": said }));
         }
+        if let Some(said) = brief.and_then(|b| {
+            letibot_harnessd::brief_files::will_not_cross(placement, Path::new(worktree), b)
+        }) {
+            eprintln!("  letibot-mcp: {said}");
+            warnings.push(json!({
+                "code": letibot_harnessd::brief_files::NOT_CARRIED,
+                "said": said,
+            }));
+        }
         if !warnings.is_empty() {
             answer["warnings"] = json!(warnings);
         }

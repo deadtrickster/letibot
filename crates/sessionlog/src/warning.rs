@@ -786,6 +786,12 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Class::Failure,
         Action::Do("attach the file and send again"),
     ),
+    // A message to a session in a VM names host files that are not in its guest.
+    (
+        "brief_file_not_carried",
+        Class::Failure,
+        Action::Do("paste its text, or set `[seat] brief_roots`"),
+    ),
     // The daemon's boot: each step from the socket's bind to the worker's start, and the
     // start itself, are Routine - a head draws them as the tail's line. A boot that failed
     // after the socket was bound is a Failure: the session will not run.
@@ -2367,15 +2373,15 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_154_routine_19_refused_and_145_failures() {
+    fn the_table_is_154_routine_19_refused_and_146_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 318, "the table's size");
+        assert_eq!(TABLE.len(), 319, "the table's size");
         // 154: housekeeping, a command's own answer, and a hiccup already being handled.
         assert_eq!(count(Class::Routine), 154, "the limits are routine");
         assert_eq!(count(Class::Refused), 19, "the nineteen in READER_INPUT");
-        // 145, and 154 + 19 + 145 is the 318 above: every row sits in exactly one register.
-        assert_eq!(count(Class::Failure), 145);
+        // 146, and 154 + 19 + 146 is the 319 above: every row sits in exactly one register.
+        assert_eq!(count(Class::Failure), 146);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);
         assert_eq!(class("memory_high"), Class::Failure);

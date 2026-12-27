@@ -569,6 +569,13 @@ impl Harness {
         self.submit_said(speaker, row, text, Vec::new(), Vec::new(), a_person)
     }
 
+    /// The host files these words name, in the VM before the model reads them.
+    fn carry_brief_files(&self, text: &str) {
+        if let Some(said) = self.brief_files.as_ref().and_then(|c| c.carry(text)) {
+            self.warn(crate::brief_files::NOT_CARRIED, said);
+        }
+    }
+
     /// One turn, with the trail's speaker and the row's given apart: a peer's row names its sender,
     /// which the trail has no word for and records as context. `beside` are the harness's rows, and
     /// `a_person` is the door's word on whether a person typed these words.
@@ -591,6 +598,7 @@ impl Harness {
         if a_person {
             self.a_person_spoke();
         }
+        self.carry_brief_files(text);
         // New words start a new turn: a nudge held for the last one never goes out after them.
         self.shadow_held = None;
         self.trail.begin_turn();
@@ -2278,6 +2286,7 @@ impl Harness {
             else {
                 continue;
             };
+            self.carry_brief_files(&text);
             let (extra, refused) =
                 crate::attachments::parts(&attachments, self.cfg.blob_dir().as_deref());
             for said in &refused {
@@ -5966,6 +5975,7 @@ impl Harness {
             cheap: self.cheap_turn,
             switch_ask: Some(self.switch_ask.clone()),
             blobs: self.cfg.blob_dir(),
+            brief_files: self.brief_files.clone(),
         }
     }
 

@@ -1226,6 +1226,14 @@ default = "vm"      # vm (the default) or host
   is one `seat_host` row - not an error and not a card, because a package that refuses to start is
   a package somebody switches off. A daemon already holding the folder decides for a start that
   asked for nothing, so joining one is never refused over this default.
+- **A brief's host files cross when they are under `[seat] brief_roots`** (the user file only,
+  `~/letibot-build/design` by default). Each file a message names is copied in read-only at its own
+  path before the model reads the message, and a path in the repository names the session's copy.
+  Folders, patterns, credential files and anything outside the roots stay: `leticode_start` answers
+  with a `brief_file_not_carried` warning naming them, and the session gets the same warning. A VM
+  on another machine is given no files.
+- **A VM session's prompt says how work leaves**: commit in the guest, the parent collects and
+  pushes, test with the guest's `cargo`, and `host` is for a command the brief names.
 - **The way back is `host`**: a VM seat carries one tool that runs ONE command on this machine,
   under a host seat's own adjudication - `automode` is that point, so the card that a host seat
   would raise is raised. That is how "help me set up ssh" or a shell profile keeps working from

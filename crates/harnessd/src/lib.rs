@@ -59,6 +59,7 @@ pub mod answers;
 pub mod attachments;
 pub mod backfill;
 pub mod bangrun;
+pub mod brief_files;
 pub mod calibrate;
 pub mod catalogue_refresh;
 pub mod changelog_scope;

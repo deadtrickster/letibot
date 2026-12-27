@@ -1194,6 +1194,102 @@ impl FirecodeBackend {
         }
     }
 
+    /// Replace a file in the guest, whatever the session itself may write.
+    fn put(&self, path: &str, bytes: &[u8]) -> Result<(), BackendError> {
+        let gp = self.guest_path(path);
+        let dir = gp
+            .parent()
+            .map(|d| d.display().to_string())
+            .unwrap_or_else(|| "/".into());
+        let tmp = format!("{}.letibot-{}", gp.display(), std::process::id());
+        // Small files go inline, base64 in the command; large ones through `cp`
+        // into the temp name. Either way the final step is one rename.
+        if bytes.len() <= INLINE_WRITE_BYTES {
+            let b64 = encode_base64(bytes);
+            let (out, exit) = self.guest(&format!(
+                "mkdir -p {} && printf %s {} | base64 -d > {} && {}mv -f {} {}",
+                shell_quote(&dir),
+                shell_quote(&b64),
+                shell_quote(&tmp),
+                keep_mode(&tmp, &gp.display().to_string()),
+                shell_quote(&tmp),
+                shell_quote(&gp.display().to_string())
+            ))?;
+            if exit != 0 {
+                return Err(BackendError::Io(format!(
+                    "writing {path} in the VM: {}",
+                    String::from_utf8_lossy(&out).trim()
+                )));
+            }
+            return Ok(());
+        }
+        let staged = std::env::temp_dir().join(format!(
+            "letibot-fc-{}-{}",
+            std::process::id(),
+            Path::new(&tmp)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        ));
+        std::fs::write(&staged, bytes).map_err(|e| BackendError::Io(e.to_string()))?;
+        let (out, exit) = self.guest(&format!("mkdir -p {}", shell_quote(&dir)))?;
+        if exit != 0 {
+            let _ = std::fs::remove_file(&staged);
+            return Err(BackendError::Io(String::from_utf8_lossy(&out).into_owned()));
+        }
+        // `--project`, always: without it `cp` asks which VM the moment a second one is up. Bounded
+        // like every other client call, because a `cp` whose reply is lost is a write nobody can
+        // tell the state of.
+        let cp = match crate::rpc::run_bounded(
+            &self.bin,
+            &[
+                "cp".to_string(),
+                "--project".to_string(),
+                self.project.display().to_string(),
+                staged.display().to_string(),
+                format!("vm:{dir}/"),
+            ],
+            CLIENT_TIMEOUT,
+        ) {
+            crate::rpc::Ended::Answered(out) => out,
+            crate::rpc::Ended::TimedOut => {
+                let _ = std::fs::remove_file(&staged);
+                return Err(BackendError::Io(format!(
+                    "`firecode cp` of {path} into the VM did not answer within {} s: it was killed \
+                     together with everything it had started. The file may have arrived and may \
+                     not have; nothing was renamed into place, so the path in the VM is either as \
+                     it was or missing — read it before writing it again",
+                    CLIENT_TIMEOUT.as_secs()
+                )));
+            }
+            crate::rpc::Ended::Unstartable(why) => {
+                let _ = std::fs::remove_file(&staged);
+                return Err(BackendError::Io(format!("firecode cp: {why}")));
+            }
+        };
+        let _ = std::fs::remove_file(&staged);
+        if !cp.status.success() {
+            return Err(BackendError::Io(format!(
+                "firecode cp into the VM: {}",
+                String::from_utf8_lossy(&cp.stderr).trim()
+            )));
+        }
+        let staged_name = Path::new(&staged)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let (out, exit) = self.guest(&format!(
+            "{}mv -f {} {}",
+            keep_mode(&format!("{dir}/{staged_name}"), &gp.display().to_string()),
+            shell_quote(&format!("{dir}/{staged_name}")),
+            shell_quote(&gp.display().to_string())
+        ))?;
+        if exit != 0 {
+            return Err(BackendError::Io(String::from_utf8_lossy(&out).into_owned()));
+        }
+        Ok(())
+    }
+
     /// A path as the guest sees it: absolute stays, relative is under the copy.
     fn guest_path(&self, path: &str) -> PathBuf {
         let p = Path::new(path);
@@ -1758,98 +1854,45 @@ impl ExecBackend for FirecodeBackend {
                 "this subagent was downgraded to no write; nothing in its VM changed",
             ));
         }
-        let gp = self.guest_path(path);
-        let dir = gp
-            .parent()
-            .map(|d| d.display().to_string())
-            .unwrap_or_else(|| "/".into());
-        let tmp = format!("{}.letibot-{}", gp.display(), std::process::id());
-        // Small files go inline, base64 in the command; large ones through `cp`
-        // into the temp name. Either way the final step is one rename.
-        if bytes.len() <= INLINE_WRITE_BYTES {
-            let b64 = encode_base64(bytes);
-            let (out, exit) = self.guest(&format!(
-                "mkdir -p {} && printf %s {} | base64 -d > {} && {}mv -f {} {}",
-                shell_quote(&dir),
-                shell_quote(&b64),
-                shell_quote(&tmp),
-                keep_mode(&tmp, &gp.display().to_string()),
-                shell_quote(&tmp),
-                shell_quote(&gp.display().to_string())
-            ))?;
-            if exit != 0 {
-                return Err(BackendError::Io(format!(
-                    "writing {path} in the VM: {}",
-                    String::from_utf8_lossy(&out).trim()
-                )));
-            }
+        self.put(path, bytes)
+    }
+
+    fn bring_host_file(&self, path: &Path, bytes: &[u8]) -> Result<(), BackendError> {
+        // A mounted folder is the host's own, so the file is there and a write would land on it.
+        if self.mounted && path.starts_with(&self.project) {
             return Ok(());
         }
-        let staged = std::env::temp_dir().join(format!(
-            "letibot-fc-{}-{}",
-            std::process::id(),
-            Path::new(&tmp)
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default()
-        ));
-        std::fs::write(&staged, bytes).map_err(|e| BackendError::Io(e.to_string()))?;
-        let (out, exit) = self.guest(&format!("mkdir -p {}", shell_quote(&dir)))?;
-        if exit != 0 {
-            let _ = std::fs::remove_file(&staged);
-            return Err(BackendError::Io(String::from_utf8_lossy(&out).into_owned()));
-        }
-        // `--project`, always: without it `cp` asks which VM the moment a second one is up. Bounded
-        // like every other client call, because a `cp` whose reply is lost is a write nobody can
-        // tell the state of.
-        let cp = match crate::rpc::run_bounded(
-            &self.bin,
-            &[
-                "cp".to_string(),
-                "--project".to_string(),
-                self.project.display().to_string(),
-                staged.display().to_string(),
-                format!("vm:{dir}/"),
-            ],
-            CLIENT_TIMEOUT,
-        ) {
-            crate::rpc::Ended::Answered(out) => out,
-            crate::rpc::Ended::TimedOut => {
-                let _ = std::fs::remove_file(&staged);
-                return Err(BackendError::Io(format!(
-                    "`firecode cp` of {path} into the VM did not answer within {} s: it was killed \
-                     together with everything it had started. The file may have arrived and may \
-                     not have; nothing was renamed into place, so the path in the VM is either as \
-                     it was or missing — read it before writing it again",
-                    CLIENT_TIMEOUT.as_secs()
-                )));
+        let at = path.display().to_string();
+        let brought = self.put(&at, bytes).and_then(|()| {
+            let (out, exit) = self.guest(&format!("chmod 0444 {}", shell_quote(&at)))?;
+            if exit == 0 {
+                return Ok(());
             }
-            crate::rpc::Ended::Unstartable(why) => {
-                let _ = std::fs::remove_file(&staged);
-                return Err(BackendError::Io(format!("firecode cp: {why}")));
-            }
-        };
-        let _ = std::fs::remove_file(&staged);
-        if !cp.status.success() {
-            return Err(BackendError::Io(format!(
-                "firecode cp into the VM: {}",
-                String::from_utf8_lossy(&cp.stderr).trim()
-            )));
+            Err(BackendError::Io(
+                String::from_utf8_lossy(&out).trim().to_string(),
+            ))
+        });
+        // A folder firecode mounted read-only refuses the write and already has the file.
+        match brought {
+            Err(_) if self.read(&at).is_ok_and(|had| had == bytes) => Ok(()),
+            other => other,
         }
-        let staged_name = Path::new(&staged)
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
+    }
+
+    fn map_host_tree(&self, tree: &Path) -> Result<(), BackendError> {
+        let at = tree.display().to_string();
         let (out, exit) = self.guest(&format!(
-            "{}mv -f {} {}",
-            keep_mode(&format!("{dir}/{staged_name}"), &gp.display().to_string()),
-            shell_quote(&format!("{dir}/{staged_name}")),
-            shell_quote(&gp.display().to_string())
+            "[ -e {q} ] || {{ mkdir -p {dir} && ln -s {project} {q}; }}",
+            q = shell_quote(&at),
+            dir = shell_quote(parent_of(&at)),
+            project = shell_quote(&self.project.display().to_string()),
         ))?;
-        if exit != 0 {
-            return Err(BackendError::Io(String::from_utf8_lossy(&out).into_owned()));
+        if exit == 0 {
+            return Ok(());
         }
-        Ok(())
+        Err(BackendError::Io(
+            String::from_utf8_lossy(&out).trim().to_string(),
+        ))
     }
 
     fn processes(&self) -> Option<&dyn crate::exec::ProcessHost> {

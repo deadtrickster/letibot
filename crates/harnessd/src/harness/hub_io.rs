@@ -165,6 +165,8 @@ pub struct HubSteering {
     pub(crate) switch_ask: Option<Arc<SwitchAsk>>,
     /// Where a chip's picture goes so the row names it by id. `None` keeps it inline.
     pub(crate) blobs: Option<std::path::PathBuf>,
+    /// The harness's own carrier, so a message typed into a running turn brings its files too.
+    pub(crate) brief_files: Option<Arc<crate::brief_files::Carrier>>,
 }
 
 impl HubSteering {
@@ -174,6 +176,12 @@ impl HubSteering {
     fn said(&self, facts: &Facts, text: &str) -> String {
         super::turns::say(self.host.as_deref(), &self.hub, facts, text)
             .unwrap_or_else(|| text.to_string())
+    }
+
+    fn carry_brief_files(&self, text: &str) {
+        if let Some(said) = self.brief_files.as_ref().and_then(|c| c.carry(text)) {
+            self.hub.warn(crate::brief_files::NOT_CARRIED, said);
+        }
     }
 
     pub fn new(hub: Arc<Hub>) -> Self {
@@ -198,6 +206,7 @@ impl HubSteering {
             cheap: false,
             switch_ask: None,
             blobs: None,
+            brief_files: None,
         }
     }
 }
@@ -408,6 +417,7 @@ impl SteeringSource for HubSteering {
                         };
                         t.say(who, &text, Some(Instant::now()));
                     }
+                    self.carry_brief_files(&text);
                     let (extra, refused) =
                         crate::attachments::parts(&attachments, self.blobs.as_deref());
                     let mut beside = None;
@@ -480,6 +490,7 @@ impl SteeringSource for HubSteering {
                     // A parent's live correction is an agent's utterance, so it is recorded as
                     // `Speaker::Agent`: an operator's words can authorise and be taken back, a parent's
                     // cannot. It arrives at the next round boundary, as context rather than an interrupt.
+                    self.carry_brief_files(&text);
                     let said = message_from_a_session(&from, &text, self.parent.as_deref());
                     let said = self.said(&Facts::Parent { from: from.clone() }, &said);
                     if let Some(t) = &self.trail {

@@ -163,6 +163,21 @@ pub trait ExecBackend: Send + Sync {
     /// are created.
     fn write(&self, path: &str, bytes: &[u8]) -> Result<(), BackendError>;
 
+    /// Put a copy of a host file at the same path where this session's tools run, read-only. The
+    /// harness's own act, so a session that may not write still gets the files it was told to read.
+    fn bring_host_file(&self, _path: &Path, _bytes: &[u8]) -> Result<(), BackendError> {
+        Err(BackendError::Unsupported(
+            "this session's tools do not run in a VM on this host",
+        ))
+    }
+
+    /// Make the host folder `tree` name this session's own copy of the project where its tools run.
+    fn map_host_tree(&self, _tree: &Path) -> Result<(), BackendError> {
+        Err(BackendError::Unsupported(
+            "this session's tools do not run in a VM on this host",
+        ))
+    }
+
     /// The process host, when this backend can start a process whose lifetime is owned by
     /// something. `None` by default, and that default is the whole safety property: no backend
     /// gains an exec path by this method existing. A cgroup bounds a lifetime, not a view.

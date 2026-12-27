@@ -4938,6 +4938,14 @@ impl Harness {
             fg.auto_background.then_some(fg.threshold)
         };
         let claude_tasks = crate::harness::claude_turn::task_table(&cfg, &hub, &session_registry);
+        let brief_files = (cfg.placement == letibot_tools::builtins::task::Placement::Firecode
+            && cfg.vm_attach.is_none())
+        .then(|| {
+            Arc::new(crate::brief_files::Carrier::new(
+                runtime.backend.clone(),
+                crate::brief_files::Reach::of(&cfg.vm_copy_source()),
+            ))
+        });
         let mut h = Harness {
             mode_store: parts.mode_store.clone(),
             // The claim on this session's transcript, held for the harness's life - see
@@ -5030,6 +5038,7 @@ impl Harness {
             // prompt is closed over, so a call in one of those directories says nothing twice.
             guidance: crate::harness::guidance::Guidance::new(reads_guidance, named_guidance),
             handed_back: Default::default(),
+            brief_files,
             intents: Default::default(),
             stopped: Default::default(),
             stalled: Default::default(),

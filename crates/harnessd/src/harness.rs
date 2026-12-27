@@ -476,6 +476,9 @@ pub struct Harness {
     /// What a round handed back to its steering, shared with every `HubSteering` this harness builds,
     /// so a message handed back by a failed or interrupted round outlives the round.
     handed_back: Arc<Mutex<VecDeque<SteeringMessage>>>,
+    /// Copies the host files a message names into this session's own VM. `None` anywhere else, and
+    /// in a parent's VM, whose guest wrote the message.
+    brief_files: Option<Arc<crate::brief_files::Carrier>>,
     /// Which of this session's rows deliver a pending intent, and the mark each carries into the
     /// store in the commit that stores it. See [`intents::Marks`].
     intents: intents::Marks,

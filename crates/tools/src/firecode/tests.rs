@@ -371,10 +371,13 @@ fn a_folder_placement_mounts_it_and_copies_nothing() {
         "{}",
         b.describe()
     );
+    // A file in the mounted folder is the host's own: bringing it in must not write over it.
+    b.bring_host_file(&folder.join("repo/a.txt"), b"other")
+        .expect("it is already in the guest");
     let answer = b.close().unwrap();
-    assert!(
-        folder.join("repo/a.txt").exists(),
-        "the folder survives down"
+    assert_eq!(
+        std::fs::read(folder.join("repo/a.txt")).expect("the folder survives down"),
+        b"xxxxxxxxxx"
     );
     assert!(answer.contains("already there"), "{answer}");
 }

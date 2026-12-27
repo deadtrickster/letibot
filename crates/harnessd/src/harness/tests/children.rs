@@ -2257,6 +2257,7 @@ fn a_stop_takes_the_sessions_children_before_it_takes_the_session() {
         cheap: false,
         switch_ask: None,
         blobs: None,
+        brief_files: None,
     };
     let child_hub = Hub::new("s-child");
     let mut child = HubSteering {
@@ -2285,6 +2286,7 @@ fn a_stop_takes_the_sessions_children_before_it_takes_the_session() {
         cheap: false,
         switch_ask: None,
         blobs: None,
+        brief_files: None,
     };
 
     // Nothing has been stopped to begin with, and a prompt is not a stop: it is a turn.
@@ -2769,6 +2771,7 @@ fn a_parents_message_is_the_childs_steering_and_not_the_operators_words() {
         cheap: false,
         switch_ask: None,
         blobs: None,
+        brief_files: None,
     };
 
     // What `HarnessTaskRunner::send` does, exactly: the daemon's own name at the
@@ -2841,6 +2844,7 @@ fn a_handed_back_message_comes_out_of_the_next_poll_still_the_operators() {
         cheap: false,
         switch_ask: None,
         blobs: None,
+        brief_files: None,
     };
 
     // An interrupt queued behind the failed turn: it must come out AFTER the handed-back words, which were taken before
