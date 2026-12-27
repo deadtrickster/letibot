@@ -117,3 +117,51 @@ fn a_batch_refusal_lists_every_unshown_step_in_one_message() {
         "a refused batch wrote nothing"
     );
 }
+
+/// A refusal is what was refused and the call that fixes it: a batch of one says nothing about
+/// batches.
+#[test]
+fn a_one_step_refusal_is_two_lines_and_never_mentions_the_batch() {
+    let mut h = writable_harness();
+    h.write_file("one.rs", "first line\nsecond line\n");
+
+    let single = h.call(
+        "edit",
+        r#"{"path":"one.rs","old_string":"second line","new_string":"x"}"#,
+    );
+    let batch = h.call(
+        "edit",
+        r#"{"path":"one.rs","edits":[{"old_string":"second line","new_string":"x"}]}"#,
+    );
+    let want = "this session has not been shown lines 2-2 (`bash` output does not count): \
+                `read` them first";
+    for r in [&single, &batch] {
+        let letibot_transcript::ToolOutcome::Failed { reason } = &r.outcome else {
+            panic!("{}", r.render());
+        };
+        assert_eq!(reason, want);
+        assert_eq!(
+            r.payload,
+            "call `read` with {\"path\": \"one.rs\", \"offset\": 2, \"limit\": 1} and edit again. \
+             Nothing was written."
+        );
+    }
+}
+
+/// The all-or-nothing rule is said once, and only when there was more than one step.
+#[test]
+fn a_refused_batch_of_several_steps_says_the_batch_rule_once() {
+    let mut h = writable_harness();
+    h.write_file("two.rs", "first line\nsecond line\n");
+    let r = h.call(
+        "edit",
+        r#"{"path":"two.rs","edits":[
+             {"old_string":"first line","new_string":"a"},
+             {"old_string":"second line","new_string":"b"}
+           ]}"#,
+    );
+    let out = r.render();
+    assert_eq!(out.matches("all-or-nothing").count(), 1, "{out}");
+    // One line per refused step, and one for the rule.
+    assert_eq!(r.payload.lines().count(), 3, "{out}");
+}

@@ -12734,6 +12734,47 @@ mod tests {
         assert_eq!(v["args_bytes"], 0);
     }
 
+    /// The result envelope's marker is for the model: a failed call's row says the reason, and its
+    /// output starts at the body.
+    #[test]
+    fn a_failed_call_says_its_reason_and_never_the_envelope_marker() {
+        let reason = "this session has not been shown lines 685-685";
+        let body = format!("outcome: failed — {reason}\ncall `read` and edit again.");
+        let payload = format!("<<<TOOL_ERROR 8bb4f9a2>>>\n{body}\n<<<END_TOOL_ERROR 8bb4f9a2>>>");
+        let draw = |outcome: &ToolOutcome, payload: &str| {
+            let block = tool_block(
+                "call_1",
+                "edit",
+                "store/store.go",
+                outcome,
+                payload,
+                &[],
+                &ToolFacts::default(),
+            );
+            assert!(!block.contains("<<<"), "{block}");
+            (fenced(&block, TOOL_FENCE), block)
+        };
+        let failed = ToolOutcome::Failed {
+            reason: reason.into(),
+        };
+        let (v, block) = draw(&failed, &payload);
+        assert_eq!(v["summary"], reason);
+        assert_eq!(v["output"], body);
+        assert_eq!(v["output_bytes"], body.len());
+        assert_eq!(v["output_truncated"], false);
+        assert!(
+            block.contains(&format!("> edit: store/store.go - failed, {reason}")),
+            "{block}"
+        );
+
+        // An outcome with no reason of its own is summed up by its body.
+        let (v, _) = draw(
+            &ToolOutcome::Timeout,
+            "<<<TOOL_ERROR 1f>>>\noutcome: timeout\nno answer in 10s\n<<<END_TOOL_ERROR 1f>>>",
+        );
+        assert_eq!(v["summary"], "no answer in 10s");
+    }
+
     /// The fence is a PREVIEW of a bigger thing. A spilled result names the locator the tool
     /// route reads, and arguments over the bound travel as text - never as half an object.
     #[test]
