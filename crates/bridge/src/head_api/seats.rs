@@ -27,7 +27,9 @@ use letibot_tools::builtins::todo::TodoBoard;
 use letibot_tools::exec::procs;
 use serde_json::{Value, json};
 
-use super::{Server, api_error, json_body, query_flag, query_number, reply, room_error, rooms};
+use super::{
+    MoveRefusal, Server, api_error, json_body, query_flag, query_number, reply, room_error, rooms,
+};
 
 /// A refusal a write route answers with: the status, the code and the sentence.
 type Refusal = (u16, String, String);
@@ -334,7 +336,7 @@ pub(super) struct JobFacts {
 }
 
 impl JobFacts {
-    fn read(server: &Server, kind: &str, key: &str) -> Self {
+    pub(super) fn read(server: &Server, kind: &str, key: &str) -> Self {
         let mut out = JobFacts::default();
         let table = if kind == "cc-seat" { "seat_job" } else { "job" };
         let Ok(store) = crate::store::open_read(&server.store, table, None) else {
@@ -352,7 +354,7 @@ impl JobFacts {
         out
     }
 
-    fn job(&self, handle: &str, alive: impl Fn(u32, u64) -> bool) -> WaitState {
+    pub(super) fn job(&self, handle: &str, alive: impl Fn(u32, u64) -> bool) -> WaitState {
         match self.jobs.iter().find(|(h, _, _)| h == handle) {
             Some((_, word, proc_)) => {
                 job_wait_state(word, proc_.map(|(pid, start)| alive(pid, start)))
@@ -1380,7 +1382,8 @@ fn wait_answered(
 /// `changed: false` and nothing is written. A session seat's half is replaced through
 /// its daemon (`502 no_daemon` when none stands); a Claude Code seat's row is dropped in its
 /// bridge's filed folder and joins the board on its next sweep. `202`, because the write is
-/// accepted and `GET …/todos` is where it is read back.
+/// accepted and `GET …/todos` is where it is read back. A row whose work is still open is `409
+/// open_work` with `blockers`, unless the body carries `force: true` and a `reason`.
 pub fn todos_move_route(
     stream: &mut TcpStream,
     server: &Server,
@@ -1400,12 +1403,17 @@ pub fn todos_move_route(
         Ok(status) => status,
         Err(why) => return api_error(stream, 400, "bad_status", &why),
     };
+    let force = match super::close_force(&v) {
+        Ok(force) => force,
+        Err(why) => return api_error(stream, 400, "invalid_request", &why),
+    };
+    let force = force.as_deref();
     let Some(board) = board_to_write(stream, server, id) else {
         return;
     };
     let moved = match &board.session {
-        Some(session) => move_a_session(server, &board, session, label, &content, status),
-        None => move_a_seat(server, &board.key, &board.rows, &content, status),
+        Some(session) => move_a_session(server, &board, session, label, &content, status, force),
+        None => move_a_seat(server, &board.key, &board.rows, &content, status, force),
     };
     match moved {
         Ok(changed) => reply::json(
@@ -1421,7 +1429,7 @@ pub fn todos_move_route(
                 "by": "operator",
             }),
         ),
-        Err((status, code, why)) => api_error(stream, status, &code, &why),
+        Err(refused) => refused.answer(stream),
     }
 }
 
@@ -1434,10 +1442,11 @@ fn move_a_session(
     label: &str,
     content: &str,
     status: letibot_sessionlog::event::TodoStatus,
-) -> Result<bool, Refusal> {
+    force: Option<&str>,
+) -> Result<bool, MoveRefusal> {
     let stored = board.stored.as_ref().ok_or_else(|| {
         (
-            404,
+            404u16,
             "no_board".to_string(),
             no_board_said(&board.seat, &server.host),
         )
@@ -1445,16 +1454,17 @@ fn move_a_session(
     let socket = session_socket(server, stored);
     if !crate::daemon::is_up(&socket) {
         return Err((
-            502,
+            502u16,
             "no_daemon".to_string(),
             format!("`{session}` has no daemon standing, so its board cannot be moved"),
-        ));
+        )
+            .into());
     }
     let identity = super::head_identity(label);
     let mut live = super::attach_live(&socket, session, &identity)
-        .map_err(|why| (502, "no_daemon".to_string(), why))?;
+        .map_err(|why| (502u16, "no_daemon".to_string(), why))?;
     let same = super::read_board(&mut live)
-        .map_err(|why| (502, "no_daemon".to_string(), why))
+        .map_err(|why| (502u16, "no_daemon".to_string(), why))
         .map(|rows| {
             rows.iter().any(|e| {
                 e.content.trim() == content
@@ -1464,8 +1474,10 @@ fn move_a_session(
         });
     let moved = match same {
         Ok(true) => Ok(false),
-        Ok(false) => super::move_operator_row(&mut live, content, status).map(|()| true),
-        Err(why) => Err(why),
+        Ok(false) => {
+            super::move_operator_row(server, &mut live, content, status, force).map(|()| true)
+        }
+        Err(why) => Err(why.into()),
     };
     live.detach();
     moved
@@ -1479,20 +1491,30 @@ fn move_a_seat(
     rows: &[TodoItem],
     content: &str,
     status: letibot_sessionlog::event::TodoStatus,
-) -> Result<bool, Refusal> {
+    force: Option<&str>,
+) -> Result<bool, MoveRefusal> {
     let row = rows
         .iter()
         .find(|r| r.content.trim() == content)
-        .ok_or_else(|| (404, "no_row".to_string(), no_row_said(content)))?;
+        .ok_or_else(|| (404u16, "no_row".to_string(), no_row_said(content)))?;
     let status: TodoStatus = serde_json::from_value(json!(status)).unwrap_or(TodoStatus::Pending);
     if row.by != TodoBy::Operator && !aside_move(row, status) {
-        return Err((403, "not_yours".to_string(), not_yours_said(&row.by)));
+        return Err((403u16, "not_yours".to_string(), not_yours_said(&row.by)).into());
     }
     if row.status == status || move_already_filed(server, key, content, status) {
         return Ok(false);
     }
-    crate::seat::file_move(&server.store, key, content, status)
-        .map_err(|why| (502, "no_board".to_string(), why))?;
+    let open = match status {
+        TodoStatus::Completed => super::lanes::open_work_of_items(server, key, row, rows),
+        _ => Vec::new(),
+    };
+    if !open.is_empty() && force.is_none() {
+        return Err(MoveRefusal::open_work(open));
+    }
+    // The reason is kept only for a close that really was forced.
+    let reason = force.filter(|_| !open.is_empty());
+    crate::seat::file_move(&server.store, key, content, status, reason)
+        .map_err(|why| (502u16, "no_board".to_string(), why))?;
     Ok(true)
 }
 

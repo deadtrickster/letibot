@@ -177,7 +177,7 @@ use letibot_sessionlog::activity::Activity;
 use letibot_sessionlog::client::{HeadClient, Inbound, pump};
 use letibot_sessionlog::event::{
     Decider, DecisionOption, Envelope, ModelAdvice, OptionKind, SessionEvent, SubagentAsk, TodoBy,
-    TodoEntry, TodoStatus, display_target,
+    TodoEntry, TodoForcedClose, TodoStatus, display_target,
 };
 use letibot_sessionlog::protocol::{
     Ack, Caps, FEATURE_QUEUE_PROMPT, HEAD_VISIBILITY_SINCE, MODEL_DOWN_KEY, MODEL_FACTS_KEY,
@@ -9045,7 +9045,8 @@ fn board_add_row_route(
 
 /// `PATCH /v1/sessions/{model}/todos {"content","status"}`: the state of the person's own row.
 /// A row another author wrote is not this door's to move: the daemon has a separate half of the
-/// frame for that (`moved`), and the TUI is where a person moves a model's row.
+/// frame for that (`moved`), and the TUI is where a person moves a model's row. A row whose work is
+/// still open is `409 open_work` unless the body carries `force: true` and a `reason`.
 fn board_move_row_route(
     stream: &mut TcpStream,
     server: &Server,
@@ -9065,15 +9066,79 @@ fn board_move_row_route(
         Ok(status) => status,
         Err(why) => return api_error(stream, 400, "bad_status", &why),
     };
+    let force = match close_force(&v) {
+        Ok(force) => force,
+        Err(why) => return api_error(stream, 400, "invalid_request", &why),
+    };
     let mut live = match open_board_session(stream, server, model, label) {
         Some(live) => live,
         None => return,
     };
-    let answer = move_operator_row(&mut live, &content, status);
+    let answer = move_operator_row(server, &mut live, &content, status, force.as_deref());
     live.detach();
     match answer {
         Ok(()) => accepted_row(stream, &content, status),
-        Err((status, code, why)) => api_error(stream, status, &code, &why),
+        Err(refused) => refused.answer(stream),
+    }
+}
+
+/// Why a row's move was refused: the answer's status, code and sentence, and the open work behind
+/// the row when that is the reason.
+struct MoveRefusal {
+    status: u16,
+    code: String,
+    why: String,
+    blockers: Vec<String>,
+}
+
+impl From<(u16, String, String)> for MoveRefusal {
+    fn from((status, code, why): (u16, String, String)) -> Self {
+        MoveRefusal {
+            status,
+            code,
+            why,
+            blockers: Vec::new(),
+        }
+    }
+}
+
+impl MoveRefusal {
+    /// `409 open_work`: the row is not done yet, and what is open is listed.
+    fn open_work(blockers: Vec<String>) -> Self {
+        MoveRefusal {
+            status: 409,
+            code: "open_work".into(),
+            why: format!(
+                "the row is not done: {}. Send `force: true` with a `reason` to mark it done anyway",
+                blockers.join("; ")
+            ),
+            blockers,
+        }
+    }
+
+    fn answer(&self, stream: &mut TcpStream) {
+        if self.blockers.is_empty() {
+            return api_error(stream, self.status, &self.code, &self.why);
+        }
+        let body = json!({ "error": {
+            "code": self.code,
+            "message": self.why,
+            "blockers": self.blockers,
+        } });
+        reply::json(stream, self.status, None, &with_known_issue(body));
+    }
+}
+
+/// The body's `force` and `reason`: the reason when the close is forced, `None` when it is not.
+fn close_force(v: &Value) -> Result<Option<String>, String> {
+    match v.get("force") {
+        None | Some(Value::Null) | Some(Value::Bool(false)) => return Ok(None),
+        Some(Value::Bool(true)) => {}
+        Some(_) => return Err("`force` is a boolean".into()),
+    }
+    match v["reason"].as_str().map(str::trim) {
+        Some(reason) if !reason.is_empty() => Ok(Some(reason.to_string())),
+        _ => Err("`force` needs a `reason`: why the row is done while its work is open".into()),
     }
 }
 
@@ -9120,37 +9185,53 @@ fn add_operator_row(
         when: None,
         needs: Vec::new(),
     });
-    write_board(live, items)
+    write_board(live, items, Vec::new())
 }
 
 /// The state moved on the one row with those words, when the person wrote it.
 fn move_operator_row(
+    server: &Server,
     live: &mut Live,
     content: &str,
     status: TodoStatus,
-) -> Result<(), (u16, String, String)> {
-    let rows = read_board(live).map_err(|why| (502, "no_daemon".into(), why))?;
-    let author = match rows.iter().find(|e| e.content == content) {
-        Some(row) => row.by.clone(),
+    force: Option<&str>,
+) -> Result<(), MoveRefusal> {
+    let rows = read_board(live).map_err(|why| (502u16, "no_daemon".to_string(), why))?;
+    let row = match rows.iter().find(|e| e.content == content) {
+        Some(row) => row,
         None => {
             return Err((
-                404,
+                404u16,
                 "no_row".into(),
                 "the board holds no row with those exact words: `GET …/todos` lists the ones it \
                  does"
-                    .into(),
-            ));
+                    .to_string(),
+            )
+                .into());
         }
     };
-    if author != TodoBy::Operator {
+    if row.by != TodoBy::Operator {
         return Err((
-            403,
+            403u16,
             "not_yours".into(),
             format!(
                 "that row was written by `{}`: only a row `by: \"operator\"` is moved from here",
-                author_word(&author)
+                author_word(&row.by)
             ),
-        ));
+        )
+            .into());
+    }
+    let mut forced = Vec::new();
+    if status == TodoStatus::Completed && row.status != TodoStatus::Completed {
+        let open = lanes::open_work_of_wire(server, &live.session, row, &rows);
+        match force {
+            _ if open.is_empty() => {}
+            None => return Err(MoveRefusal::open_work(open)),
+            Some(reason) => forced.push(TodoForcedClose {
+                content: content.to_string(),
+                reason: reason.to_string(),
+            }),
+        }
     }
     let mut items: Vec<TodoEntry> = rows
         .into_iter()
@@ -9161,7 +9242,7 @@ fn move_operator_row(
             row.status = status;
         }
     }
-    write_board(live, items)
+    write_board(live, items, forced).map_err(MoveRefusal::from)
 }
 
 /// Attach to the session a chat addressed, for a route that reads or writes its board: the same
@@ -9230,10 +9311,14 @@ fn read_board(live: &mut Live) -> Result<Vec<TodoEntry>, String> {
 
 /// Hand the operator's half of the board to the daemon and wait for its answer to THIS frame. The
 /// row is queued, not applied: `202` is the honest code, and `GET …/todos` reads it back.
-fn write_board(live: &mut Live, items: Vec<TodoEntry>) -> Result<(), (u16, String, String)> {
+fn write_board(
+    live: &mut Live,
+    items: Vec<TodoEntry>,
+    forced: Vec<TodoForcedClose>,
+) -> Result<(), (u16, String, String)> {
     let req = live
         .client
-        .set_operator_todos(0, items, Vec::new(), Vec::new())
+        .set_operator_todos(0, items, Vec::new(), forced)
         .map_err(|e| {
             (
                 502,

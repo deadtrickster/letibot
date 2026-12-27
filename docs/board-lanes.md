@@ -136,9 +136,17 @@ Doors (each calls `close_blockers` with the facts it holds, and refuses before t
   daemon and the bridge over `sessionlog::lane::close_blockers`.
 - TUI `/todo done N` and the `x` toggle on an operator row: refused with the blockers, unless
   `/todo done N force <reason>`; the reason rides `Action::SetOperatorTodos` to the daemon.
-- head-api `PATCH /v1/sessions/{model}/todos` and `POST /v1/seats/{id}/todos/move`: `409` with
-  `{"error":"open_work","blockers":[...]}` unless `force: true` and `reason` are in the body; the
-  forced close carries the reason in the `forced` field of `SetOperatorTodos`.
+- head-api `PATCH /v1/sessions/{model}/todos` and `PATCH /v1/seats/{id}/todos`: `409` with
+  `{"error":{"code":"open_work","message":...,"blockers":[...]}}` unless `force: true` and `reason`
+  are in the body. A session's forced close carries the reason in the `forced` field of
+  `SetOperatorTodos`; a Claude Code seat's rides the filed act, and the note its bridge gives the
+  seat says it.
+- A Claude Code seat's own `todo_write` runs the same tool with the bridge's guard. A seat has no
+  session log, so its record is the `forced` list in the tool's answer.
+
+A row restated `completed` in `todos` with its waits left out is still checked with the waits it had.
+The daemon trusts the head's refusal: it does not re-check `SetOperatorTodos`, it records what was
+forced (`forced` is an additive, defaulted key).
 
 ## How it is drawn
 

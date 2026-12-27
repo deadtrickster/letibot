@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 use letibot_tokencore::store::{Store, TodoItem, TodoNeed, TodoStatus};
 use letibot_tools::builtins::jobs::{Found, JobLookup, JobTable, SeatTasks, TASK_ID_SHAPE};
 use letibot_tools::builtins::todo::{
-    Board, Boards, ChildSessions, ChildTodos, RunningChild, RunningJobs, TodoBoard, TodoNagClock,
-    TodoWriteTool, board_of, check_names_no_act, resolved_waits_note, the_plan_as_checked,
-    unfinished_plan, wait_ended,
+    Board, Boards, ChildSessions, ChildTodos, CloseGuard, RunningChild, RunningJobs, TodoBoard,
+    TodoNagClock, TodoWriteTool, board_of, check_names_no_act, resolved_waits_note,
+    the_plan_as_checked, unfinished_plan, wait_ended,
 };
 use letibot_tools::exec::procs;
 use letibot_tools::runtime::Invocation;
@@ -234,10 +234,24 @@ impl Seat {
         )
         // The store's half: a row that waits on another board - a session's of this project - is
         // read in the call that writes it, so an unknown name is refused rather than stored.
-        .with_boards(Arc::new(self.boards()));
+        .with_boards(Arc::new(self.boards()))
+        .with_close_guard(Arc::new(SeatCloseGuard {
+            store: self.store.clone(),
+        }));
         let jobs = self.open_jobs();
         let invocation = tool.write(args, Some(&jobs));
-        self.settled(invocation)
+        let mut answer = self.settled(invocation)?;
+        // A seat has no session log to warn on, so its record of a forced close is this answer.
+        let forced: Vec<Value> = self
+            .board
+            .take_forced()
+            .into_iter()
+            .map(|f| json!({ "content": f.content, "reason": f.reason }))
+            .collect();
+        if !forced.is_empty() {
+            answer["forced"] = json!(forced);
+        }
+        Ok(answer)
     }
 
     /// Take every `todo` wait off this board whose row on ANOTHER board is finished, struck off or
@@ -529,7 +543,11 @@ impl Seat {
                 .and_then(|v| v.get("status").cloned())
                 .and_then(|s| serde_json::from_value::<TodoStatus>(s).ok());
             if let Some(status) = moved {
-                if let Some(text) = self.adopt_move(content, status) {
+                if let Some(mut text) = self.adopt_move(content, status) {
+                    let reason = row.as_ref().and_then(|v| v["reason"].as_str());
+                    if let Some(reason) = reason {
+                        text.push_str(&format!(". Forced over open work: {reason}"));
+                    }
                     out.push(text);
                 }
                 continue;
@@ -1105,6 +1123,37 @@ impl ChildTodos for Packages {
             )
         })
     }
+
+    fn child_running(&self, id: &str) -> Option<bool> {
+        let heads = self.heads.lock().unwrap_or_else(|e| e.into_inner());
+        let head = heads.get(id)?.clone();
+        drop(heads);
+        Some(matches!(head.snapshot().turn, Turn::Running))
+    }
+}
+
+/// The daemon's close rule over what a seat can see: its packages, its jobs, and the merge queue
+/// as the store holds it.
+struct SeatCloseGuard {
+    store: PathBuf,
+}
+
+impl CloseGuard for SeatCloseGuard {
+    fn blockers(
+        &self,
+        row: &TodoItem,
+        board: &[TodoItem],
+        jobs: Option<&dyn JobTable>,
+        children: Option<&dyn ChildTodos>,
+    ) -> Vec<String> {
+        if row.needs.is_empty() && row.when.is_none() {
+            return Vec::new();
+        }
+        let snap = crate::store::open_read(&self.store, "merge_queue", None)
+            .map(|store| letibot_harnessd::mergequeue::snapshot(&store))
+            .unwrap_or_default();
+        letibot_harnessd::todo_close::blockers_of(row, board, jobs, children, &snap)
+    }
 }
 
 /// The open jobs of the seat's packages, as `TodoWriteTool`'s job table, beside the seat's own
@@ -1238,8 +1287,13 @@ pub fn file_move(
     id: &str,
     content: &str,
     status: TodoStatus,
+    forced: Option<&str>,
 ) -> Result<(), String> {
-    file_act(store, id, json!({ "content": content, "status": status }))
+    let mut act = json!({ "content": content, "status": status });
+    if let Some(reason) = forced {
+        act["reason"] = json!(reason);
+    }
+    file_act(store, id, act)
 }
 
 fn file_act(store: &std::path::Path, id: &str, act: Value) -> Result<(), String> {
@@ -1509,12 +1563,12 @@ mod tests {
         let heads = Arc::new(Mutex::new(HashMap::new()));
         let seat = Seat::new("cc@x", "lab/cc-1", path.clone(), heads);
 
-        file_move(&path, "lab/cc-1", "write the parser", TodoStatus::Completed).expect("filed");
         file_move(
             &path,
             "lab/cc-1",
-            "review the routes",
+            "write the parser",
             TodoStatus::Completed,
+            None,
         )
         .expect("filed");
         file_move(
@@ -1522,6 +1576,15 @@ mod tests {
             "lab/cc-1",
             "review the routes",
             TodoStatus::Completed,
+            None,
+        )
+        .expect("filed");
+        file_move(
+            &path,
+            "lab/cc-1",
+            "review the routes",
+            TodoStatus::Completed,
+            None,
         )
         .expect("filed");
         let notes = seat.adopt_filed();

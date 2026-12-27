@@ -10988,6 +10988,148 @@ fn the_todos_route_spells_the_lane_of_a_row_tied_to_a_queue_row() {
     assert_eq!(row["lane_since_ms"], now + 3, "{v}");
 }
 
+/// The person's own row tied to a queued merge row is not done: the close is refused with the open
+/// work listed, needs a reason to be forced, and goes through with one.
+#[test]
+fn a_chat_cannot_close_a_row_over_open_work_without_a_reason() {
+    let _env = lock_env();
+    let world = World::start("closeguard", vec![Script::Text("ok".into())]);
+    expose(&world);
+    seed_review_and_merge(&world, "s-child", "r-1", "m-1", 1_700_000_000_000);
+    put_board(
+        &world,
+        &[TodoItem {
+            needs: vec![TodoNeed::Queue { id: "m-1".into() }],
+            ..board_row("land the port", TodoStatus::InProgress, TodoBy::Operator)
+        }],
+    );
+    let addr = start_server(&world);
+    let todos = format!("/v1/sessions/{}/todos", model_id(&world));
+    let patch = |body: Value| {
+        json_call(
+            addr,
+            "PATCH",
+            &todos,
+            Some(TOKEN_A),
+            Some(&body.to_string()),
+        )
+    };
+    let done = json!({"content": "land the port", "status": "completed"});
+    let (status, v) = patch(done.clone());
+    assert_eq!(status, 409, "{v}");
+    assert_eq!(v["error"]["code"], "open_work", "{v}");
+    assert_eq!(v["error"]["blockers"], json!(["waits on queue m-1"]), "{v}");
+    assert_eq!(board(&world)[0].status, TodoStatus::InProgress);
+
+    let mut bare = done.clone();
+    bare["force"] = json!(true);
+    let (status, v) = patch(bare.clone());
+    assert_eq!(status, 400, "{v}");
+    assert_eq!(v["error"]["code"], "invalid_request", "{v}");
+
+    bare["reason"] = json!("merged by hand");
+    let (status, v) = patch(bare);
+    assert_eq!(status, 202, "{v}");
+    wait_until("the forced close reaches the board", || {
+        board(&world)
+            .iter()
+            .any(|t| t.content == "land the port" && t.status == TodoStatus::Completed)
+    });
+}
+
+/// The same refusal on a Claude Code seat's board: nothing is filed, and a forced close carries its
+/// reason to the bridge that adopts it.
+#[test]
+fn a_seats_row_over_open_work_is_closed_only_with_a_reason() {
+    let _env = lock_env();
+    let world = World::start("seatguard", vec![Script::Text("unused".into())]);
+    let room = Coordinator::start("seatguard");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    const SEAT: &str = "lab2x1/cc-2e4a9c1b-8f3d-4a11-9b2c-0123456789ab";
+    let _cc = seated(
+        &room.socket(),
+        "cc",
+        letibot_room::Seat::External,
+        SEAT,
+        "cc-seat",
+    );
+    seed_review_and_merge(&world, "s-child", "r-1", "m-1", 1_700_000_000_000);
+    Store::open(&world.store_path)
+        .expect("the store")
+        .put_seat_todos(
+            SEAT,
+            &[TodoItem {
+                needs: vec![TodoNeed::Queue { id: "m-1".into() }],
+                ..board_row("land the port", TodoStatus::InProgress, TodoBy::Operator)
+            }],
+        )
+        .expect("the seat's board");
+    let heads = Arc::new(Mutex::new(std::collections::HashMap::new()));
+    let bridge = letibot_bridge::seat::Seat::new("cc@x", SEAT, world.store_path.clone(), heads);
+    let dir = letibot_bridge::seat::filed_dir(&world.store_path, SEAT);
+    let _ = std::fs::remove_dir_all(&dir);
+    let files = || std::fs::read_dir(&dir).map(|d| d.count()).unwrap_or(0);
+    let todos = format!("/v1/seats/{SEAT}/todos");
+    let patch = |body: Value| {
+        json_call(
+            addr,
+            "PATCH",
+            &todos,
+            Some(TOKEN_A),
+            Some(&body.to_string()),
+        )
+    };
+
+    let (status, v) = patch(json!({"content": "land the port", "status": "completed"}));
+    assert_eq!(status, 409, "{v}");
+    assert_eq!(v["error"]["code"], "open_work", "{v}");
+    assert_eq!(v["error"]["blockers"], json!(["waits on queue m-1"]), "{v}");
+    assert_eq!(files(), 0, "a refused close files nothing");
+
+    let (status, v) = patch(json!({
+        "content": "land the port", "status": "completed",
+        "force": true, "reason": "merged by hand"
+    }));
+    assert_eq!(status, 202, "{v}");
+    assert_eq!(files(), 1, "{v}");
+    let notes = bridge.adopt_filed();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].contains("merged by hand"), "{notes:?}");
+    assert_eq!(bridge.rows()[0].status, TodoStatus::Completed);
+}
+
+/// The seat's own `todo_write` keeps the same rule from the store's queue, and its answer is where
+/// a forced close is recorded.
+#[test]
+fn a_seats_todo_write_refuses_a_close_over_a_queued_merge_row() {
+    let _env = lock_env();
+    let world = World::start("seatwrite", vec![Script::Text("unused".into())]);
+    const SEAT: &str = "lab2x1/cc-2e4a9c1b-8f3d-4a11-9b2c-0123456789ab";
+    seed_review_and_merge(&world, "s-child", "r-1", "m-1", 1_700_000_000_000);
+    Store::open(&world.store_path)
+        .expect("the store")
+        .put_seat_todos(
+            SEAT,
+            &[TodoItem {
+                needs: vec![TodoNeed::Queue { id: "m-1".into() }],
+                ..board_row("land the port", TodoStatus::InProgress, TodoBy::Model)
+            }],
+        )
+        .expect("the seat's board");
+    let heads = Arc::new(Mutex::new(std::collections::HashMap::new()));
+    let seat = letibot_bridge::seat::Seat::new("cc@x", SEAT, world.store_path.clone(), heads);
+    let mut call = json!({"todos": [{"content": "land the port", "status": "completed"}]});
+    let why = seat.write(&call).expect_err("the row's merge is queued");
+    assert!(why.contains("waits on queue m-1"), "{why}");
+    assert_eq!(seat.rows()[0].status, TodoStatus::InProgress);
+
+    call["force"] = json!(true);
+    call["reason"] = json!("merged by hand");
+    let v = seat.write(&call).expect("forced with a reason");
+    assert_eq!(v["forced"][0]["reason"], "merged by hand", "{v}");
+    assert_eq!(seat.rows()[0].status, TodoStatus::Completed);
+}
+
 /// A chat's own row is the operator's half of the board, and `PATCH` moves its state - the
 /// same two doors the TUI's board uses, and no other author's rows are touched.
 #[test]

@@ -86,6 +86,7 @@ IS. "Shape" is the one the code arrives in. "Golden" is the pinned file under
 | 409 | `window_too_small` | api, plus two extra keys | the door's window cannot hold the conversation and no door could fold it to fit; `resident` and `window` ride beside the message | `head_api.rs:5719-5732` | - |
 | 409 | `already_there` | api | a board row with those exact words already on the board: a row's words are its key | `head_api.rs:6884-6892` | - |
 | 409 | `no_question` | api | `POST /v1/seats/{id}/todos/answer` for a row that is not waiting on that question any more (a question already answered is `200` with `already: true`, not this) | `head_api/seats.rs` `no_question_said` | - |
+| 409 | `open_work` | api, plus `blockers` | `PATCH /v1/sessions/{model}/todos` or `PATCH /v1/seats/{id}/todos` marking a row `completed` while its work is still open; `blockers` lists each open thing as a sentence, and `force: true` with a `reason` closes the row anyway | `head_api.rs` `MoveRefusal` | - |
 | 409 | `held_elsewhere` | api | a wake, or a seat board's answer on a session, that another live process holds; the sentence names the holder - the same rule the session list's `held` reads | `head_api.rs:3862`, `head_api/seats.rs` `held_said` | - |
 | 409 | `refused` | api | the daemon's own refusal of a mode move | `head_api.rs:5759` | - |
 | 409 | *(daemon's sentence)* | card | the daemon's refusal of a program's `allow-all` consent; the card stands | `head_api.rs:5934-5935` | - |

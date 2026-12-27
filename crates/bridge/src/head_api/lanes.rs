@@ -5,11 +5,15 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use letibot_sessionlog::event::{QueueSnapshot, TodoEntry, TodoNeed as WireNeed};
-use letibot_sessionlog::lane::{LaneFacts, LaneJob, LaneSession, RowLane, lane_of, lane_of_edges};
+use letibot_sessionlog::lane::{
+    CloseFacts, LaneFacts, LaneJob, LaneSession, RowLane, lane_of, lane_of_edges, row_blockers,
+};
 use letibot_tokencore::store::{TodoItem, TodoNeed, TodoStatus};
+use letibot_tools::exec::procs;
 use serde_json::{Value, json};
 
 use super::Server;
+use super::seats::JobFacts;
 
 /// The lane facts of one board read, held whole so the row loop borrows one set.
 pub(super) struct Facts {
@@ -49,6 +53,68 @@ impl Facts {
             now_ms: self.now_ms,
         }
     }
+}
+
+/// The close guard's facts for one board: the lane facts of its children and the queue, and the
+/// jobs the board's own seat or session started.
+struct BoardFacts<'a> {
+    lanes: LaneFacts<'a>,
+    jobs: JobFacts,
+}
+
+impl CloseFacts for BoardFacts<'_> {
+    fn child_running(&self, id: &str) -> Option<bool> {
+        self.lanes.child_running(id)
+    }
+
+    fn job_running(&self, handle: &str) -> Option<bool> {
+        match self.jobs.job(handle, procs::alive_edge).state {
+            "running" => Some(true),
+            "ended" => Some(false),
+            _ => self.lanes.job_running(handle),
+        }
+    }
+
+    fn queue_open(&self, id: &str) -> Option<bool> {
+        self.lanes.queue_open(id)
+    }
+
+    fn open_pr(&self, queue: Option<&str>, child: Option<&str>) -> Option<String> {
+        self.lanes.open_pr(queue, child)
+    }
+}
+
+/// What is still open behind a session's row about to be marked done.
+pub(super) fn open_work_of_wire(
+    server: &Server,
+    session: &str,
+    row: &TodoEntry,
+    board: &[TodoEntry],
+) -> Vec<String> {
+    let read = Facts::read(server, &children_of_wire(std::slice::from_ref(row)));
+    let facts = BoardFacts {
+        lanes: read.facts(),
+        jobs: JobFacts::read(server, "session", session),
+    };
+    row_blockers(row, board, &facts)
+        .iter()
+        .map(|b| b.sentence())
+        .collect()
+}
+
+/// [`open_work_of_wire`] for a Claude Code seat's stored board.
+pub(super) fn open_work_of_items(
+    server: &Server,
+    seat: &str,
+    row: &TodoItem,
+    board: &[TodoItem],
+) -> Vec<String> {
+    let read = Facts::read(server, &children_of_items(std::slice::from_ref(row)));
+    let facts = BoardFacts {
+        lanes: read.facts(),
+        jobs: JobFacts::read(server, "cc-seat", seat),
+    };
+    letibot_harnessd::todo_close::stored_blockers(row, board, &facts)
 }
 
 /// The `child` edges of wire rows.
