@@ -490,7 +490,8 @@ impl Harness {
                     let mut done = None;
                     for out in proc.mapper.line(&raw) {
                         if !opened
-                            && matches!(out, Out::TurnOpened | Out::Row(_) | Out::Approval(_))
+                            && (matches!(out, Out::TurnOpened | Out::Row(_) | Out::Approval(_))
+                                || matches!(out, Out::Handshake { ref pending } if !pending.is_empty()))
                         {
                             opened = true;
                             self.claude_turn_started(&mut events, &turn_id);
@@ -531,15 +532,11 @@ impl Harness {
                                     None,
                                 ));
                             }
-                            Out::Approval(ask) => {
-                                let card = ask.card(letibot_sessionlog::event::now_ms());
-                                if self.hub.post_relayed(card, sink.clone()) {
-                                    open.insert(
-                                        ask.req_id(),
-                                        Open::Ask(Box::new(ask), Instant::now()),
-                                    );
-                                } else {
-                                    let _ = proc.write(&ask.timed_out_line());
+                            Out::Approval(ask) => self.claude_pose(proc, &mut open, &sink, ask),
+                            // The asks a reconnect found pending are asked here again.
+                            Out::Handshake { pending } => {
+                                for ask in pending {
+                                    self.claude_pose(proc, &mut open, &sink, ask);
                                 }
                             }
                             Out::Finished(f) => done = Some(f),
@@ -609,6 +606,22 @@ impl Harness {
             tool_calls: drawn.calls,
             truncated: false,
         }))
+    }
+
+    /// One `can_use_tool` as this session's card: posted on the hub, and closed by the answer.
+    fn claude_pose(
+        &mut self,
+        proc: &mut Proc,
+        open: &mut HashMap<String, Open>,
+        sink: &Arc<dyn AnswerSink>,
+        ask: Ask,
+    ) {
+        let card = ask.card(letibot_sessionlog::event::now_ms());
+        if self.hub.post_relayed(card, sink.clone()) {
+            open.insert(ask.req_id(), Open::Ask(Box::new(ask), Instant::now()));
+        } else {
+            let _ = proc.write(&ask.timed_out_line());
+        }
     }
 
     /// The window Claude Code reports for its answering model: the header measures against it, not

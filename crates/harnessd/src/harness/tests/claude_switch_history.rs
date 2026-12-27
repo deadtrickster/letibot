@@ -152,23 +152,25 @@ fn turn(h: &mut Harness, words: &str) -> Reply {
 }
 
 /// Everything the fake was written, one entry per message, oldest first, with the text blocks
-/// joined so a test reads what Claude Code read.
+/// joined so a test reads what Claude Code read. The `initialize` handshake and the other control
+/// lines are not words and are left out.
 fn what_claude_was_told(bin: &std::path::Path) -> Vec<String> {
     let raw = std::fs::read_to_string(bin.join("stdin")).expect("the fake logged its stdin");
     raw.lines()
-        .map(|line| {
-            let v: serde_json::Value =
-                serde_json::from_str(line).expect("a stream-json user message");
-            v["message"]["content"]
-                .as_array()
-                .map(|blocks| {
-                    blocks
-                        .iter()
-                        .filter_map(|b| b["text"].as_str())
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                })
-                .unwrap_or_default()
+        .filter_map(|line| {
+            let v: serde_json::Value = serde_json::from_str(line).expect("a stream-json line");
+            (v["type"] == "user").then(|| {
+                v["message"]["content"]
+                    .as_array()
+                    .map(|blocks| {
+                        blocks
+                            .iter()
+                            .filter_map(|b| b["text"].as_str())
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    })
+                    .unwrap_or_default()
+            })
         })
         .collect()
 }

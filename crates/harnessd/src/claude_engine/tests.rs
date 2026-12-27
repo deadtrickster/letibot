@@ -3,6 +3,23 @@ use letibot_transcript::ToolOutcome;
 
 const READ_BASH: &str = include_str!("fixtures/read-bash-answer.jsonl");
 const THINK_ASK: &str = include_str!("fixtures/think-ask-fail.jsonl");
+/// The real CLI (2.1.358), recorded on 2026-12-27 in a scratch folder under the engine's own
+/// flags: three `touch` calls are asked about, and the third again is not, because the session rule
+/// the host sent took. The scratch path is replaced by `/scratch/claude-g1`; every other byte is
+/// the CLI's.
+const REAL_ASKS: &str = include_str!("fixtures/can-use-tool.jsonl");
+/// What the recording's host wrote, in order: the `initialize` request, the prompt, and an answer
+/// per ask. The third answer is the engine's own "allow for this session".
+const REAL_HOST: &str = include_str!("fixtures/can-use-tool.host.jsonl");
+/// The CLI's answer to the `initialize` request: the real object with its long lists cut to their
+/// first entries and the account left out.
+const REAL_HANDSHAKE: &str = include_str!("fixtures/initialize-response.json");
+const FAKE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/claude_engine/fixtures/fake-claude"
+);
+/// The session the recording ran under, on every line of it.
+const REAL_SESSION: &str = "b67a1d66-5e5e-4907-b61b-ccadedf16d3d";
 
 fn run(fixture: &str) -> Vec<Out> {
     let mut m = Mapper::new("0f0f0f0f-1111-2222-3333-444444444444");
@@ -139,6 +156,252 @@ fn thinking_asks_failures_and_subagents_map_apart() {
         main.last(),
         Some(TranscriptItem::Assistant { text, .. }) if text == "I was not allowed to remove it."
     ));
+}
+
+/// The recorded round trip through the mapper: every answer the engine builds for the three asks
+/// is the byte the recorder wrote and Claude Code took; the allowed calls ran, the deny reached the
+/// model word for word as the call's failed result, and the third command again ran with no ask.
+#[test]
+fn a_real_can_use_tool_round_trip_replays_through_the_mapper() {
+    let mut m = Mapper::new(REAL_SESSION);
+    let mut asks = Vec::new();
+    let mut main_rows = Vec::new();
+    let mut finish = None;
+    for line in REAL_ASKS.lines() {
+        for out in m.line(line) {
+            match out {
+                Out::Approval(a) => asks.push(a),
+                Out::Row(r) => main_rows.push(r),
+                Out::Finished(f) => finish = Some(f),
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(asks.len(), 3, "the third command again is not asked about");
+    let answered = |id: &str| -> &str {
+        REAL_HOST
+            .lines()
+            .find(|l| {
+                l.contains("control_response") && l.contains(&format!("\"request_id\":\"{id}\""))
+            })
+            .unwrap_or_else(|| panic!("the recorder answered {id}"))
+    };
+    let rung = |id: &str| Reply::Permission {
+        option_id: id.into(),
+        pattern: None,
+        note: None,
+        bounded: false,
+    };
+    assert_eq!(
+        asks[0].answer_line(&rung("allow_once")),
+        answered(&asks[0].request_id),
+        "allow once, byte for byte"
+    );
+    assert_eq!(
+        asks[1].answer_line(&rung("reject_once")),
+        answered(&asks[1].request_id),
+        "deny, byte for byte"
+    );
+    assert_eq!(
+        asks[2].answer_line(&rung("allow_session")),
+        answered(&asks[2].request_id),
+        "allow for this session, byte for byte"
+    );
+
+    let result_of = |call: &str| {
+        main_rows.iter().find_map(|r| match r {
+            TranscriptItem::ToolResult {
+                call_id,
+                outcome,
+                payload,
+                ..
+            } if call_id == call => Some((outcome.clone(), payload.clone())),
+            _ => None,
+        })
+    };
+    let ran = result_of("toolu_012JTLrrLe7t3zN1y4ytnuD5").expect("the allowed call's result");
+    assert!(matches!(ran.0, ToolOutcome::Ok));
+    let denied = result_of("toolu_01R5kmi1ggYL65hRrjERHmCu").expect("the denied call's result");
+    assert!(
+        matches!(&denied.0, ToolOutcome::Failed { reason } if reason == "the operator denied it"),
+        "{:?}",
+        denied.0
+    );
+    assert_eq!(denied.1, "the operator denied it");
+    // The third command again: run by the session rule, which the CLI says on the result's own
+    // metadata, and no fourth ask.
+    const AGAIN: &str = "toolu_01LH5DqiCz1bgFEAmoGuLWSg";
+    assert!(matches!(result_of(AGAIN), Some((ToolOutcome::Ok, _))));
+    assert!(
+        REAL_ASKS.contains(&format!(
+            "\"id\":\"{AGAIN}\",\"permission_decision\":{{\"decision\":\"accept\",\"source\":\"user_temporary\",\"reason_type\":\"rule\"}}"
+        )),
+        "the CLI let the call through by the rule"
+    );
+    assert!(asks.iter().all(|a| a.tool_use_id != AGAIN));
+    let f = finish.expect("the result line ends the turn");
+    assert_eq!(f.subtype, "success");
+    assert!(!f.is_error);
+    assert_eq!(f.text, "G1-DONE");
+}
+
+/// "Allow for this session" sends the CLI's own rule, alone and at the session's scope, and the
+/// real CLI honours it: the same command again ran with no ask (`reason_type: rule` on its result).
+/// The CLI suggests that rule for `localSettings`, beside a directory grant and a mode change; a
+/// recording that echoed all three whole wrote `.claude/settings.local.json` into the worktree,
+/// moved the session to `acceptEdits`, and was still asked about the next call. One limit, read
+/// from the same recordings: the rule is the whole command, and the CLI matches a piped command's
+/// subcommands one by one, so `echo … | tee …` is asked about again even with it.
+#[test]
+fn allow_for_this_session_sends_the_rules_alone_at_the_sessions_scope() {
+    let mut m = Mapper::new(REAL_SESSION);
+    let ask = REAL_ASKS
+        .lines()
+        .flat_map(|l| m.line(l))
+        .filter_map(|o| match o {
+            Out::Approval(a) => Some(a),
+            _ => None,
+        })
+        .nth(2)
+        .expect("the third ask");
+    assert_eq!(
+        ask.suggestions[0]["destination"], "localSettings",
+        "what the real CLI suggests"
+    );
+    let line = ask.answer_line(&Reply::Permission {
+        option_id: "allow_session".into(),
+        pattern: None,
+        note: None,
+        bounded: false,
+    });
+    let v: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(v["response"]["response"]["behavior"], "allow");
+    assert_eq!(
+        v["response"]["response"]["updatedInput"]["command"],
+        "touch g1-session.txt"
+    );
+    assert_eq!(
+        v["response"]["response"]["updatedPermissions"],
+        json!([{
+            "type": "addRules",
+            "rules": [{"toolName": "Bash", "ruleContent": "touch g1-session.txt"}],
+            "behavior": "allow",
+            "destination": "session",
+        }])
+    );
+    for wider in ["localSettings", "addDirectories", "setMode", "acceptEdits"] {
+        assert!(!line.contains(wider), "{line}");
+    }
+    let recorded = REAL_HOST
+        .lines()
+        .find(|l| l.contains(&ask.request_id))
+        .expect("the recorder answered it");
+    assert_eq!(
+        line, recorded,
+        "what the CLI took is what the engine writes"
+    );
+    // Nothing to make a rule of (an ask whose suggestions are only a mode and a directory) is an
+    // allow once: the rung never invents a rule, and never moves the mode.
+    let bare = Ask {
+        suggestions: json!([{"type": "setMode", "mode": "acceptEdits", "destination": "session"}]),
+        ..ask.clone()
+    };
+    let bare: Value = serde_json::from_str(&bare.answer_line(&Reply::Permission {
+        option_id: "allow_session".into(),
+        pattern: None,
+        note: None,
+        bounded: false,
+    }))
+    .unwrap();
+    assert_eq!(bare["response"]["response"]["behavior"], "allow");
+    assert!(
+        bare["response"]["response"]
+            .get("updatedPermissions")
+            .is_none()
+    );
+}
+
+/// The SDK's handshake: the line the engine writes, the recorded answer (no ask pending on a fresh
+/// session), the asks a reconnect leaves pending, and nothing made of any other answer.
+#[test]
+fn the_handshakes_answer_is_read_and_its_pending_asks_are_asked_again() {
+    let request: Value = serde_json::from_str(&initialize_line(INITIALIZE_ID)).unwrap();
+    assert_eq!(request["request"]["subtype"], "initialize");
+    assert_eq!(request["request"]["hooks"], json!({}));
+    let mut m = Mapper::new(REAL_SESSION);
+    assert_eq!(
+        m.line(REAL_HANDSHAKE),
+        vec![Out::Handshake {
+            pending: Vec::new()
+        }]
+    );
+    let mut again: Value = serde_json::from_str(REAL_HANDSHAKE).unwrap();
+    again["response"]["response"]["pending_permission_requests"] = json!([{
+        "request_id": "req-9",
+        "request": {"subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": "toolu_9",
+                    "input": {"command": "echo again"}, "description": "Echo again",
+                    "permission_suggestions": null},
+    }]);
+    let outs = m.line(&again.to_string());
+    let [Out::Handshake { pending }] = outs.as_slice() else {
+        panic!("the handshake and nothing else: {outs:?}")
+    };
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].request_id, "req-9");
+    assert_eq!(pending[0].input["command"], "echo again");
+    let ack = r#"{"type":"control_response","response":{"subtype":"success","request_id":"letibot-int-1","response":{"commands":[]}}}"#;
+    assert!(
+        m.line(ack).is_empty(),
+        "an answer to an interrupt is not a handshake"
+    );
+}
+
+/// A process reads the handshake before anything else: the fake answers every control request, and
+/// the first line it logged is the `initialize`.
+#[test]
+fn the_handshake_is_the_first_line_a_process_reads() {
+    let dir = std::env::temp_dir().join(format!("claude-engine-handshake-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("the fake's directory");
+    let program = dir.join("claude");
+    std::fs::copy(FAKE, &program).expect("the fake claude");
+    let launch = Launch {
+        claude_id: "00000000-0000-0000-0000-000000000001".into(),
+        resume: false,
+        mode: "default".into(),
+        model: None,
+        deny: Vec::new(),
+        extra: Vec::new(),
+        rm_guard: None,
+        session: "s-handshake".into(),
+        room_name: None,
+    };
+    let ring: Ring = Arc::new(|| {});
+    let say: Say = Arc::new(|_| {});
+    let proc = Proc::start(&program, &dir, &launch, ring, say).expect("the fake starts");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        match proc.lines.recv_timeout(Duration::from_millis(200)) {
+            Ok(line) => {
+                proc.took_a_line();
+                if line.contains("control_response") && line.contains(INITIALIZE_ID) {
+                    break;
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => assert!(
+                Instant::now() < deadline,
+                "the fake never answered the handshake"
+            ),
+            Err(e) => panic!("the fake's stdout ended: {e}"),
+        }
+    }
+    let stdin = std::fs::read_to_string(dir.join("stdin")).expect("the fake logs what it read");
+    assert_eq!(
+        stdin.lines().next(),
+        Some(initialize_line(INITIALIZE_ID).as_str())
+    );
+    drop(proc);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

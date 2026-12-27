@@ -294,6 +294,52 @@ denies; a session's or the bridge's `yes <id>` sends nothing; an unknown id send
 verdict for the same id sends nothing. What no test on this box can prove is the other end: `claude`
 is not installed here, so no real client has loaded the capability.
 
+## A session's turns on Claude Code: the `claude -p` engine
+
+`/models claude[/model]`, `leticode_start` with `model: "claude…"` and `--continue claude-<id>` move a
+session's turns onto one long-lived `claude -p` per session (`crates/harnessd/src/claude_engine.rs`,
+`crates/harnessd/src/harness/claude_turn.rs`). Claude Code runs the tools; letibot keeps the rows, the
+cards and Stop. A permission prompt is a `can_use_tool` control request on the child's stdin, answered
+by a `control_response`; the card is letibot's own.
+
+### Decisions (operator, 2026-12-27)
+
+The record of these is the `Decisions (operator, 2026-12-27)` section of the `claude -p` parity sweep
+of that day; the behaviour each one gave this code is noted beside it below.
+
+- **Settings:** a `claude -p` child takes no settings from `~/.claude`. Everything it runs with comes
+  from letibot's own settings projection, the same as for any other model: `claude -p` is just
+  another model.
+- **Who answers:** the same as for any other child. A Claude Code child's permission card follows
+  letibot's normal child ask routing; no special case.
+- **An unanswered card:** park it, no deny-on-timeout.
+- **The recording:** one real `claude -p` run to record the `can_use_tool` round trip is fine.
+
+### The round trip is a recording
+
+`crates/harnessd/src/claude_engine/fixtures/can-use-tool.jsonl` is the real CLI (2.1.358), recorded
+once in a scratch folder under the engine's own flags, and `can-use-tool.host.jsonl` is what the
+host wrote back, in order. `claude_engine::tests` replays it through `Mapper` and holds the engine's
+`control_response` lines to those bytes. What the recording settled:
+
+- **The Agent SDK's `initialize` handshake works from a plain stdio host.** The first line the engine
+  writes is `control_request {subtype: "initialize", hooks: {}}` (`initialize_line`); the CLI answered
+  it in under half a second, and its answer is where `pending_permission_requests` come from after a
+  reconnect, which the engine asks again.
+- **The deny `message` reaches the model verbatim**, as the call's failed result.
+- **"Allow for this session" must not echo `permission_suggestions` whole.** The real suggestions for
+  a Bash call are an exact-command rule for `localSettings`, an `addDirectories` grant and a
+  `setMode acceptEdits`, beside each other. Echoed whole (as a first recording did), the rule was
+  written to the worktree's `.claude/settings.local.json`, a `system` `status` line announced the
+  session at `acceptEdits`, and the same command was asked about again. The engine now sends the rule
+  suggestions alone, at `destination: "session"` (`Ask::session_rules`), and the CLI takes it: in
+  the fixture the third command again runs with no fourth ask, its result marked
+  `permission_decision.reason_type: "rule"`, and nothing is written to the worktree. One limit,
+  from the same recordings: the rule is the whole command, and the CLI matches a piped command's
+  subcommands one by one, so `echo … | tee …` is asked about again even with it.
+- `echo` alone is read-only to Claude Code and is never asked about; a `touch`, or a write through
+  `tee`, is.
+
 ## The queue, from the orchestrator's side (B5)
 
 - **A package's worker never touches the queue** (Q1): its job ends at a commit on its branch.

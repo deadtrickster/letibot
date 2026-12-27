@@ -5,7 +5,8 @@
 //! [`Mapper`] is the pure half: one stream-json line in, what it means out. Message lines go
 //! through the importer's [`LineReader`], so a live row and a row read back from Claude Code's own
 //! transcript are the same row. [`Proc`] is the process, [`reap_verdict`] its idle rule, and the
-//! card builders turn a `can_use_tool` ask into this session's own card and an answer back.
+//! card builders turn a `can_use_tool` ask into this session's own card and an answer back. The
+//! wire shapes are proved against the real CLI by `fixtures/can-use-tool.jsonl`, a recording.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
@@ -197,6 +198,9 @@ pub enum Out {
     AgentDone { call: String, summary: String },
     /// A permission ask: Claude Code waits on stdin for the answer.
     Approval(Ask),
+    /// The CLI answered the SDK's `initialize` handshake: the asks a reconnect left pending,
+    /// which it is still waiting on.
+    Handshake { pending: Vec<Ask> },
     /// Claude Code named the model answering: its real context window, from the stream.
     Model { model: String, window: u64 },
     /// A turn's end.
@@ -261,6 +265,7 @@ impl Mapper {
             "stream_event" => stream_event(&v).into_iter().collect(),
             "assistant" | "user" => self.message(raw, &v),
             "control_request" => approval(&v).map(Out::Approval).into_iter().collect(),
+            "control_response" => handshake(&v).into_iter().collect(),
             "result" => self.result(&v),
             "system" => {
                 let model = self.init_model(&v);
@@ -408,6 +413,22 @@ fn task(v: &Value) -> Option<Out> {
     }
 }
 
+/// The CLI's answer to the host's `initialize` request: the asks a reconnect found pending, each
+/// in the `control_request`'s own shape, and none on a fresh session. Known by the request id,
+/// which starts with [`INITIALIZE_ID`] (a recording may number it). Any other `control_response`
+/// (to an interrupt, a mode change) means nothing here.
+fn handshake(v: &Value) -> Option<Out> {
+    let id = v["response"]["request_id"].as_str().unwrap_or("");
+    if !id.starts_with(INITIALIZE_ID) {
+        return None;
+    }
+    let pending = v["response"]["response"]["pending_permission_requests"]
+        .as_array()
+        .map(|pending| pending.iter().filter_map(approval).collect())
+        .unwrap_or_default();
+    Some(Out::Handshake { pending })
+}
+
 fn approval(v: &Value) -> Option<Ask> {
     let r = &v["request"];
     if r["subtype"] != "can_use_tool" {
@@ -525,6 +546,18 @@ pub fn user_line(text: &str) -> String {
 pub fn interrupt_line(request_id: &str) -> String {
     json!({"type": "control_request", "request_id": request_id,
            "request": {"subtype": "interrupt"}})
+    .to_string()
+}
+
+/// The request id the [`initialize_line`] handshake goes under, once per process.
+pub const INITIALIZE_ID: &str = "letibot-init";
+
+/// The Agent SDK's handshake, the first line a host writes: the CLI's `control_response` carries
+/// `pending_permission_requests` after a reconnect, the asks it is still waiting on. Nothing else
+/// is asked of it (no hooks, no `askWhenAutoModeCannotCheck`), so the request is the empty shape.
+pub fn initialize_line(request_id: &str) -> String {
+    json!({"type": "control_request", "request_id": request_id,
+           "request": {"subtype": "initialize", "hooks": {}}})
     .to_string()
 }
 
@@ -660,6 +693,28 @@ impl Ask {
         }
     }
 
+    /// What "allow for this session" sends back: the CLI's own rule suggestions, at the session's
+    /// scope and nothing wider. The real CLI (2.1.358, `fixtures/can-use-tool.jsonl`) offers an
+    /// exact-command rule for `localSettings`, a directory grant and a mode change beside it:
+    /// echoed whole, the first wrote `.claude/settings.local.json` into the worktree, the last moved
+    /// the session to `acceptEdits`, and the same command was asked about again. A grant of
+    /// directories and a new mode are not what the card's rung says.
+    fn session_rules(&self) -> Value {
+        let rules = self
+            .suggestions
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|s| s["type"] == "addRules" && s["behavior"] == "allow")
+            .map(|s| {
+                let mut s = s.clone();
+                s["destination"] = json!("session");
+                s
+            })
+            .collect();
+        Value::Array(rules)
+    }
+
     /// The `control_response` line a person's answer on the card becomes.
     pub fn answer_line(&self, reply: &Reply) -> String {
         let deny = |why: &str| json!({"behavior": "deny", "message": why});
@@ -673,8 +728,9 @@ impl Ask {
                 "allow_once" => json!({"behavior": "allow", "updatedInput": self.input}),
                 "allow_session" => {
                     let mut a = json!({"behavior": "allow", "updatedInput": self.input});
-                    if self.suggestions.is_array() {
-                        a["updatedPermissions"] = self.suggestions.clone();
+                    let rules = self.session_rules();
+                    if rules.as_array().is_some_and(|r| !r.is_empty()) {
+                        a["updatedPermissions"] = rules;
                     }
                     a
                 }
@@ -995,8 +1051,20 @@ pub struct Proc {
 }
 
 impl Proc {
+    /// Start the session's `claude -p`.
     pub fn spawn(cwd: &Path, launch: &Launch, ring: Ring, say: Say) -> std::io::Result<Proc> {
-        let mut cmd = Command::new("claude");
+        Self::start(Path::new("claude"), cwd, launch, ring, say)
+    }
+
+    /// [`Proc::spawn`] with the program named: a test's stand-in for the CLI.
+    pub(crate) fn start(
+        program: &Path,
+        cwd: &Path,
+        launch: &Launch,
+        ring: Ring,
+        say: Say,
+    ) -> std::io::Result<Proc> {
+        let mut cmd = Command::new(program);
         cmd.args(launch.args())
             .env(ROOM_SESSION_ENV, &launch.session)
             .env_remove("LETIBOT_ROOM_NAME");
@@ -1097,7 +1165,7 @@ impl Proc {
                     }
                 }
             })?;
-        Ok(Proc {
+        let mut proc = Proc {
             child,
             stdin,
             lines,
@@ -1106,7 +1174,11 @@ impl Proc {
             live,
             mode: launch.mode.clone(),
             asks: 0,
-        })
+        };
+        // The SDK's handshake, first on stdin. Not waited for: the CLI answers it on its own
+        // clock, and a process that cannot take it says so at the next write.
+        let _ = proc.write(&initialize_line(INITIALIZE_ID));
+        Ok(proc)
     }
 
     /// Running, with its stdin still open: a process the reaper closed is not one to write to.
