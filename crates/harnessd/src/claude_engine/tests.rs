@@ -381,7 +381,8 @@ fn the_handshake_is_the_first_line_a_process_reads() {
     };
     let ring: Ring = Arc::new(|| {});
     let say: Say = Arc::new(|_| {});
-    let proc = Proc::start(&program, &dir, &launch, ring, say).expect("the fake starts");
+    let proc = Proc::start(&program, &dir, &launch, std::env::vars_os(), ring, say)
+        .expect("the fake starts");
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         match proc.lines.recv_timeout(Duration::from_millis(200)) {
@@ -903,7 +904,8 @@ fn a_process_that_dies_leaves_its_last_stderr_lines_sans_any_key() {
     };
     let ring: Ring = Arc::new(|| {});
     let say: Say = Arc::new(|_| {});
-    let mut proc = Proc::start(&program, &dir, &launch, ring, say).expect("the fake starts");
+    let mut proc = Proc::start(&program, &dir, &launch, std::env::vars_os(), ring, say)
+        .expect("the fake starts");
     proc.write(&user_line("FAKE-DIE"))
         .expect("the words are written");
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -921,6 +923,101 @@ fn a_process_that_dies_leaves_its_last_stderr_lines_sans_any_key() {
         proc.stderr_tail(),
         vec!["Error: unknown option '--fake-die'".to_string()],
         "the diagnostic, and not the key-shaped line"
+    );
+    drop(proc);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A child inherits the daemon's environment without the variables that would bill something else
+/// or run as another provider; a name that is not UTF-8 is not a billing variable and stays.
+#[test]
+fn a_child_inherits_the_environment_minus_the_billing_variables() {
+    let mut inherited: Vec<(OsString, OsString)> = vec![
+        ("PATH".into(), "/usr/bin".into()),
+        ("ANTHROPIC_API_KEY".into(), "sk-fake-not-a-key".into()),
+        ("CLAUDE_CODE_OAUTH_TOKEN".into(), "tok-fake".into()),
+        ("CLAUDE_CODE_USE_BEDROCK".into(), "1".into()),
+    ];
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        inherited.push((
+            OsString::from_vec(vec![0xff, b'x']),
+            OsString::from_vec(vec![0xfe]),
+        ));
+    }
+    let kept = child_env(inherited);
+    let names: Vec<String> = kept
+        .keys()
+        .map(|k| k.to_string_lossy().to_string())
+        .collect();
+    assert!(names.contains(&"PATH".to_string()), "{names:?}");
+    for gone in BILLING_ENV {
+        assert!(!names.iter().any(|n| n == gone), "{gone} stays: {names:?}");
+    }
+    assert_eq!(
+        kept.get(std::ffi::OsStr::new("PATH")),
+        Some(&OsString::from("/usr/bin"))
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        let odd = OsString::from_vec(vec![0xff, b'x']);
+        assert!(kept.contains_key(&odd), "a name that is not UTF-8 is kept");
+    }
+}
+
+/// A process started from an environment that carries a billing variable does not see it: what
+/// the daemon's own environment goes through on its way to the child.
+#[test]
+fn a_process_started_with_a_billing_variable_in_its_inheritance_does_not_see_it() {
+    let dir = std::env::temp_dir().join(format!("claude-engine-billing-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("the fake's directory");
+    let program = dir.join("claude");
+    std::fs::copy(FAKE, &program).expect("the fake claude");
+    let launch = Launch {
+        claude_id: "00000000-0000-0000-0000-000000000003".into(),
+        resume: false,
+        mode: "default".into(),
+        model: None,
+        deny: Vec::new(),
+        extra: Vec::new(),
+        rm_guard: None,
+        session: "s-billing".into(),
+        room_name: None,
+    };
+    // HOME is passed on purpose: other tests move the process's own under the env lock.
+    let inherited = std::env::vars_os().chain([
+        ("ANTHROPIC_API_KEY".into(), "sk-fake-not-a-key".into()),
+        ("CLAUDE_CODE_OAUTH_TOKEN".into(), "tok-fake".into()),
+        ("HOME".into(), "/home/fake-operator".into()),
+    ]);
+    let ring: Ring = Arc::new(|| {});
+    let say: Say = Arc::new(|_| {});
+    let proc = Proc::start(&program, &dir, &launch, inherited, ring, say).expect("the fake starts");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        match proc.lines.recv_timeout(Duration::from_millis(200)) {
+            Ok(line) => {
+                proc.took_a_line();
+                if line.contains("control_response") && line.contains(INITIALIZE_ID) {
+                    break;
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => assert!(
+                Instant::now() < deadline,
+                "the fake never answered the handshake"
+            ),
+            Err(e) => panic!("the fake's stdout ended: {e}"),
+        }
+    }
+    let env = std::fs::read_to_string(dir.join("env")).expect("the fake logs what it saw");
+    assert!(env.contains("ANTHROPIC_API_KEY=unset\n"), "{env}");
+    assert!(env.contains("CLAUDE_CODE_OAUTH_TOKEN=unset\n"), "{env}");
+    assert!(
+        env.contains("HOME=/home/fake-operator\n"),
+        "everything else is inherited: {env}"
     );
     drop(proc);
     let _ = std::fs::remove_dir_all(&dir);

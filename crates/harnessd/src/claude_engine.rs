@@ -8,7 +8,8 @@
 //! card builders turn a `can_use_tool` ask into this session's own card and an answer back. The
 //! wire shapes are proved against the real CLI by `fixtures/can-use-tool.jsonl`, a recording.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -24,6 +25,34 @@ use letibot_sessionlog::hub::Reply;
 use letibot_transcript::TranscriptItem;
 use letibot_turn::DeltaTarget;
 use serde_json::{Value, json};
+
+/// Variables that would have a `claude -p` child bill, or run, as something other than the
+/// operator's own login. Under `-p` `ANTHROPIC_API_KEY` is used whenever it is present, ahead of
+/// the subscription; letibot's own anthropic door reads the same variable, and a daemon that
+/// passed its whole environment on would bill the API for every Claude Code turn without a word.
+/// The others name another account, another endpoint or another provider.
+pub const BILLING_ENV: &[&str] = &[
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_CUSTOM_HEADERS",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+];
+
+/// The environment a child inherits: the daemon's own without the billing variables. Nothing in
+/// letibot sets one of those on purpose today; the day something does, it is set after this, on
+/// the command, where the reason is written beside it.
+pub fn child_env(
+    inherited: impl IntoIterator<Item = (OsString, OsString)>,
+) -> BTreeMap<OsString, OsString> {
+    inherited
+        .into_iter()
+        .filter(|(k, _)| !k.to_str().is_some_and(|k| BILLING_ENV.contains(&k)))
+        .collect()
+}
 
 /// Which engine a session's turns run on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -1208,21 +1237,33 @@ pub struct Proc {
 }
 
 impl Proc {
-    /// Start the session's `claude -p`.
+    /// Start the session's `claude -p`, in this daemon's environment minus its billing variables.
     pub fn spawn(cwd: &Path, launch: &Launch, ring: Ring, say: Say) -> std::io::Result<Proc> {
-        Self::start(Path::new("claude"), cwd, launch, ring, say)
+        Self::start(
+            Path::new("claude"),
+            cwd,
+            launch,
+            std::env::vars_os(),
+            ring,
+            say,
+        )
     }
 
-    /// [`Proc::spawn`] with the program named: a test's stand-in for the CLI.
+    /// [`Proc::spawn`] with the program and the inherited environment named: a test's stand-in for
+    /// the CLI and for what the daemon would have passed on. The environment goes through
+    /// [`child_env`] here, in one place.
     pub(crate) fn start(
         program: &Path,
         cwd: &Path,
         launch: &Launch,
+        inherited: impl IntoIterator<Item = (OsString, OsString)>,
         ring: Ring,
         say: Say,
     ) -> std::io::Result<Proc> {
         let mut cmd = Command::new(program);
         cmd.args(launch.args())
+            .env_clear()
+            .envs(child_env(inherited))
             .env(ROOM_SESSION_ENV, &launch.session)
             .env_remove("LETIBOT_ROOM_NAME");
         if let Some(name) = &launch.room_name {

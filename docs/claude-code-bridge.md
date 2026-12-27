@@ -359,6 +359,16 @@ session as the `claude_exit` warning. A lost login is not on stderr at all, meas
 config directory: the CLI ends the turn with `is_error` and `api_error: "no_credential"`, in the words
 "Not logged in · Please run /login".
 
+### The child's environment
+
+A child inherits the daemon's environment minus the variables that would bill, or run, as something other than
+the operator's own login (`claude_engine::BILLING_ENV`: `ANTHROPIC_API_KEY`, which `-p` uses ahead of the
+subscription whenever it is present, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_BASE_URL`,
+`ANTHROPIC_CUSTOM_HEADERS`, `CLAUDE_CODE_USE_BEDROCK`/`VERTEX`/`FOUNDRY`). The filter is `child_env`, the one
+place the inherited environment goes through; letibot sets none of them on purpose today, and the day it does
+it is set on the command, beside its reason. The engine's own label, "on the operator's Claude plan", is then
+true of every child.
+
 ## The queue, from the orchestrator's side (B5)
 
 - **A package's worker never touches the queue** (Q1): its job ends at a commit on its branch.
