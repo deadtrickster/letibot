@@ -13,6 +13,8 @@ struct Wire {
     keyless: Vec<&'static str>,
     doors: Vec<(&'static str, &'static str)>,
     recent: Vec<&'static str>,
+    /// The daemon's `models.labels` row, one per choice; empty for a daemon that publishes none.
+    labels: Vec<&'static str>,
     /// What the daemon says THIS session's subagents run on (`subagents.model`): `inherit` until the
     /// operator chose one, which is what every daemon before the scope said by saying nothing at all.
     subagents: &'static str,
@@ -46,6 +48,7 @@ impl Default for Wire {
                 ("gemini", "google"),
             ],
             recent: Vec::new(),
+            labels: Vec::new(),
             subagents: "inherit",
         }
     }
@@ -74,6 +77,11 @@ impl Wire {
                     letibot_sessionlog::protocol::MODEL_FACTS_KEY,
                     "the vendored snapshot",
                     self.models.iter().map(|(_, f)| (*f).to_string()).collect(),
+                ),
+                row(
+                    letibot_sessionlog::protocol::MODEL_LABELS_KEY,
+                    "",
+                    self.labels.iter().map(|l| (*l).to_string()).collect(),
                 ),
                 row(
                     letibot_sessionlog::protocol::MODEL_DOORS_KEY,
@@ -418,6 +426,7 @@ fn a_keyed_provider_sorts_above_an_unkeyed_one_unfiltered_and_in_a_search() {
         keyless: Vec::new(),
         doors: vec![("acme", "acme"), ("zeta", "zeta")],
         recent: Vec::new(),
+        labels: Vec::new(),
         subagents: "inherit",
     };
     let mut a = card(&wire);
@@ -1241,4 +1250,91 @@ fn the_subagents_scope_marks_what_that_scope_is_on() {
     let mut still = card(&Wire::default());
     still.model_scope = ModelScope::Subagents;
     assert_eq!(still.model_scope_current(), "inherit");
+}
+
+/// Claude Code is one provider row, keyless, that opens onto its models; each row is drawn by the
+/// daemon's label with its facts beside it; `claude`, `opus` and `sonnet` find them; and Enter on one
+/// switches by the NAME, with no key asked for.
+#[test]
+fn claude_code_rows_are_listed_labelled_searchable_and_takeable() {
+    const FACTS: &str =
+        "Claude Code (`claude -p`): runs its own tools, on the operator's Claude plan";
+    let wire = Wire {
+        models: vec![
+            ("local", "this daemon's own server — no key, no meter"),
+            ("claude", FACTS),
+            ("claude/opus5.6", FACTS),
+            ("claude/opus5.5", FACTS),
+            ("claude/sonnet5.6", FACTS),
+        ],
+        keyed: Vec::new(),
+        keyless: vec!["local", "claude"],
+        doors: Vec::new(),
+        labels: vec![
+            "",
+            "Claude Code",
+            "Claude Code · opus5.6",
+            "Claude Code · opus5.5",
+            "Claude Code · sonnet5.6",
+        ],
+        ..Wire::default()
+    };
+    let mut a = card(&wire);
+    // Level one: one `claude` row, ready and keyless, holding every Claude Code model.
+    assert_eq!(
+        provider_order(&a),
+        vec!["local", "claude"],
+        "keyless rows first"
+    );
+    let level_one = rows(&a, 140).join("\n");
+    assert!(level_one.contains("no key needed"), "{level_one}");
+    cursor_on(&mut a, "claude");
+    assert!(
+        a.key(Key::Enter).is_none(),
+        "a ready provider opens, it does not switch"
+    );
+    assert_eq!(a.model_open.as_deref(), Some("claude"));
+    let open = rows(&a, 140).join("\n");
+    assert!(
+        open.contains("claude · this box's own · 4 models"),
+        "{open}"
+    );
+    for label in [
+        "Claude Code · opus5.6",
+        "Claude Code · opus5.5",
+        "Claude Code · sonnet5.6",
+    ] {
+        assert!(open.contains(label), "{label} is not drawn: {open}");
+    }
+    assert!(
+        open.contains(&FACTS.replace('`', "")),
+        "the facts are the description: {open}"
+    );
+
+    // The search finds them by the engine and by a family, and draws the label.
+    for (query, want) in [("claude", 4), ("opus", 2), ("sonnet", 1)] {
+        typed(&mut a, query);
+        let (_, takes) = a.model_rows();
+        assert_eq!(takes.len(), want, "{query}: {:?}", takes);
+        assert!(
+            takes
+                .iter()
+                .all(|t| matches!(t, Take::Model { name, .. } if name.starts_with("claude"))),
+            "{query}: {:?}",
+            takes
+        );
+        let drawn = rows(&a, 140).join("\n");
+        assert!(drawn.contains("Claude Code · "), "{query}: {drawn}");
+        a.key(Key::Esc);
+    }
+    // Enter on one switches by the name, and no key is asked for: Claude Code is keyless.
+    cursor_on(&mut a, "claude/opus5.5");
+    match a.key(Key::Enter) {
+        Some(Action::Slash { line }) => assert_eq!(line, "models claude/opus5.5"),
+        other => panic!("a Claude Code row left as {other:?}"),
+    }
+    assert!(
+        a.key_ask.is_none(),
+        "no key is held for Claude Code, and none is asked for"
+    );
 }

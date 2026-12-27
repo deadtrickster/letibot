@@ -261,6 +261,77 @@ fn the_model_row_offers_every_declared_local_model() {
     );
 }
 
+/// A box with `claude` on PATH lists Claude Code in the picker: the engine on its default model and
+/// one row per friendly name, each with its facts and its label beside it, and keyless, so a head
+/// lets the row be taken. Without `claude` none of them is a choice.
+#[test]
+fn the_model_row_lists_claude_code_and_its_models_when_claude_is_on_the_path() {
+    let mut env = letibot_testenv::EnvGuard::lock();
+    let bin = std::env::temp_dir().join(format!("letibot-claude-on-path-{}", std::process::id()));
+    std::fs::create_dir_all(&bin).unwrap();
+    let fake = bin.join("claude");
+    std::fs::write(&fake, "#!/bin/sh\nexit 1\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs = std::iter::once(bin.clone()).chain(std::env::split_paths(&path));
+    env.set("PATH", std::env::join_paths(dirs).expect("a PATH"));
+    let cfg = Config::for_this_box("/tmp");
+    let rows = cfg.settings("", false, &[]);
+    let entries = crate::claude_engine::entries();
+    let _ = std::fs::remove_dir_all(&bin);
+    let model = rows.iter().find(|r| r.key == "model").expect("a model row");
+    assert_eq!(entries.len(), 6, "the fixture's `claude` is on PATH");
+    let facts = rows
+        .iter()
+        .find(|r| r.key == letibot_sessionlog::protocol::MODEL_FACTS_KEY)
+        .expect("a facts row");
+    let labels = rows
+        .iter()
+        .find(|r| r.key == letibot_sessionlog::protocol::MODEL_LABELS_KEY)
+        .expect("a labels row");
+    assert_eq!(
+        labels.choices.len(),
+        model.choices.len(),
+        "one label per choice"
+    );
+    for e in &entries {
+        let at = model
+            .choices
+            .iter()
+            .position(|c| *c == e.name)
+            .unwrap_or_else(|| panic!("{} is not a choice: {:?}", e.name, model.choices));
+        assert_eq!(
+            facts.choices.get(at).map(String::as_str),
+            Some(e.facts),
+            "{}",
+            e.name
+        );
+        assert_eq!(
+            labels.choices.get(at).map(String::as_str),
+            Some(e.label.as_str())
+        );
+    }
+    assert_eq!(
+        labels.choices.iter().filter(|l| !l.is_empty()).count(),
+        6,
+        "only the Claude Code rows carry a label: {:?}",
+        labels.choices
+    );
+    let keyless = rows
+        .iter()
+        .find(|r| r.key == letibot_sessionlog::protocol::MODEL_KEYLESS_KEY)
+        .expect("a keyless row");
+    assert!(
+        keyless.value.split(',').any(|k| k.trim() == "claude"),
+        "Claude Code needs no key: {}",
+        keyless.value
+    );
+}
+
 /// The picker's self-hosted group comes from the file: a `hosting = "self"` door with no key, one
 /// with `key = "none"`, and fleet blocks; a cloud door with a key is not ours. A fleet block whose
 /// server is gone is dropped; a self-hosted door or `local` that is down stays and is named down.

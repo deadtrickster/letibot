@@ -155,10 +155,16 @@ impl App {
         card: &ModelCard,
         prices: &[(String, usize, String)],
     ) -> RLine {
-        let Take::Model { name, facts, at } = take else {
+        let Take::Model {
+            name,
+            label,
+            facts,
+            at,
+        } = take
+        else {
             return RLine::default();
         };
-        let shown = self.shown_model(name, at);
+        let shown = self.shown_model(name, label, at);
         let mut spans = vec![
             Span::raw("  "),
             marks(cursor, is_now(card, name)),
@@ -193,10 +199,13 @@ impl App {
         rano::render::text::truncate(&RLine::new(spans), w)
     }
 
-    /// What a model's row says its name is: under an open provider the heading names the door, so
-    /// the row is the model alone, and a switch name keeps its door. One rule for drawing and column
-    /// widths, so the column fits the name on screen.
-    fn shown_model<'a>(&self, name: &'a str, at: &[usize]) -> &'a str {
+    /// What a model's row says its name is: the daemon's label when it gave one, else under an open
+    /// provider the model alone (the heading names the door), else the switch name with its door.
+    /// One rule for drawing and column widths, so the column fits the name on screen.
+    fn shown_model<'a>(&self, name: &'a str, label: &'a str, at: &[usize]) -> &'a str {
+        if !label.is_empty() {
+            return label;
+        }
         match self.model_open.is_some() && at.is_empty() {
             true => name.rsplit('/').next().unwrap_or(name),
             false => name,
@@ -217,12 +226,21 @@ impl App {
             output: crate::i18n::t("setup.col.out").chars().count(),
         };
         for line in lines {
-            let Some(Take::Model { name, facts, at }) = line.at(takes) else {
+            let Some(Take::Model {
+                name,
+                label,
+                facts,
+                at,
+            }) = line.at(takes)
+            else {
                 continue;
             };
-            w.name = w
-                .name
-                .max(self.shown_model(name, at).chars().count().min(NAME_CAP));
+            w.name = w.name.max(
+                self.shown_model(name, label, at)
+                    .chars()
+                    .count()
+                    .min(NAME_CAP),
+            );
             if let Some((window, input, output)) = columns(facts) {
                 w.window = w.window.max(window.chars().count());
                 w.input = w.input.max(input.chars().count());
