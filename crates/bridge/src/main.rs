@@ -82,6 +82,15 @@ letibot-mcp — the Claude Code bridge to leticode
       Keys are the box's own ($BRAVE_API_KEY, $DEEPSEEK_API_KEY, ~/.config/letibot/providers.toml);
       a missing key is that tool's answer, not this server's death.
 
+  letibot-mcp program-pty [--] <program> [args...]
+      Run a program as this terminal's program: on a pty of its own, whose probe for the Program
+      Status Protocol (OSC 7501) is answered before the terminal's own DA1 answer, and whose
+      records are published to the file $LETIBOT_PROGRAM_STATUS names, which this seat's bridge
+      reads. Under tmux the probe reaches no outer terminal, so a program started without this is
+      told the protocol is unsupported and says nothing. An alias puts one behind it:
+        claude() { letibot-mcp program-pty -- \"$(type -P claude)\" \"$@\"; }
+      The exit code is the program's.
+
 The server is registered with `claude mcp add` and is never run by hand for that job.
 ";
 
@@ -181,6 +190,14 @@ fn main() {
                 2
             }
         },
+        Some("program-pty") => {
+            let command: Vec<String> = args[1..]
+                .iter()
+                .skip_while(|a| a.as_str() == "--")
+                .cloned()
+                .collect();
+            letibot_tools::exec::program_pty::run(&command, &letibot_bridge::program::status_dir())
+        }
         Some(other) => {
             eprintln!("letibot-mcp: unknown command `{other}`\n\n{USAGE}");
             2
@@ -247,12 +264,21 @@ fn serve() -> i32 {
             if let Some(bridge) = reporting.upgrade() {
                 bridge.say_what_im_on();
             }
+            // The program's own record moves in a second or two - a permission card, a question, a
+            // finished turn - and a roster that hears of it on the slow poll is a roster that lies.
+            let mut seen = letibot_bridge::program::said_line();
+            let mut at = Instant::now();
             loop {
-                std::thread::sleep(std::time::Duration::from_secs(30));
+                std::thread::sleep(Duration::from_secs(1));
                 let Some(bridge) = reporting.upgrade() else {
                     return;
                 };
-                bridge.say_what_im_on();
+                let now = letibot_bridge::program::said_line();
+                if now != seen || at.elapsed() >= Duration::from_secs(30) {
+                    bridge.say_what_im_on();
+                    seen = now;
+                    at = Instant::now();
+                }
             }
         });
     }

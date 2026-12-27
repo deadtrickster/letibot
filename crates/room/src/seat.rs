@@ -59,6 +59,10 @@ pub struct WorkingOn {
     pub files: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<Declared>,
+    /// The program's own record of what it is doing, from its terminal (OSC 7501): `working`,
+    /// `blocked: permission · approve Write: src/lib.rs`. Empty when its terminal does not ask.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub program: String,
     /// A Claude Code bridge's own build stamp. Only a bridge sends it: a daemon's seats have none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub build: String,
@@ -75,9 +79,13 @@ impl WorkingOn {
         self.status.as_ref().is_some_and(|s| s.row != self.row)
     }
 
-    /// One line for a roster row: the status (and the row when they disagree), the place, the files.
+    /// One line for a roster row: the program's own record, the status (and the row when they
+    /// disagree), the place, the files.
     pub fn line(&self) -> String {
         let mut parts = Vec::new();
+        if !self.program.is_empty() {
+            parts.push(self.program.clone());
+        }
         if self.stale {
             parts.push(format!("stale letibot-mcp {}", self.build));
         }

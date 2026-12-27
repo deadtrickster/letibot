@@ -24,6 +24,7 @@ pub mod placed;
 pub mod plugin_condition;
 pub mod predicate;
 pub mod procs;
+pub mod program_pty;
 pub mod pty;
 pub mod scope;
 pub mod seat;

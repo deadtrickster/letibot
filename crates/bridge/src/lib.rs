@@ -27,6 +27,7 @@ pub mod names;
 pub mod panes;
 pub mod placement;
 pub mod plugins;
+pub mod program;
 pub mod push;
 pub mod queue;
 pub mod queue_desk;

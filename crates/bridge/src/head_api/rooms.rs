@@ -683,6 +683,14 @@ fn seat_row(seat: &Presence) -> Value {
         .and_then(|v| serde_json::to_value(v).ok())
         .unwrap_or(Value::Null);
     super::capability::add_to(&mut row, &view);
+    if let Some(program) = seat
+        .seat
+        .as_ref()
+        .map(|v| v.working.program.as_str())
+        .filter(|p| !p.is_empty())
+    {
+        row["program"] = json!(program);
+    }
     row
 }
 

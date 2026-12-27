@@ -94,6 +94,8 @@ pub(super) fn attention_route(stream: &mut TcpStream, server: &Server) {
 
     items.extend(board_items(server, &model_of, &carded, &mut errors));
 
+    items.extend(program_items(server, &mut errors));
+
     let held: Vec<(String, super::Notice, u64)> = server
         .notices
         .lock()
@@ -141,6 +143,41 @@ pub(super) fn attention_route(stream: &mut TcpStream, server: &Server) {
             "as_of_ms": super::now_ms(),
         }),
     );
+}
+
+/// Seats whose own program says it is parked on a person in its terminal: a permission card or a
+/// question that no card route holds, because it is drawn on the terminal and answered there. The
+/// line is the program's own (`blocked: permission · approve Write: src/lib.rs`).
+fn program_items(server: &Server, errors: &mut Vec<Value>) -> Vec<Value> {
+    let who = match server.rooms.who() {
+        Ok(who) => who,
+        Err(why) => {
+            errors.push(json!({ "source": "seats", "why": why.reply().2 }));
+            return Vec::new();
+        }
+    };
+    let mut out = Vec::new();
+    for row in who["seats"].as_array().into_iter().flatten() {
+        let program = row["program"].as_str().unwrap_or("");
+        if row["state"] != "waiting" || !program.starts_with("blocked") {
+            continue;
+        }
+        let (head, body) = program.split_once(" \u{b7} ").unwrap_or((program, ""));
+        let name = row["name"].as_str().unwrap_or("a seat");
+        let seat_id = row["seat_id"].as_str().unwrap_or("");
+        let mut v = item(
+            "program",
+            format!("program:{seat_id}"),
+            0,
+            &format!("{name} is {head}"),
+            body,
+        );
+        v["seat"] = json!(name);
+        v["seat_id"] = json!(seat_id);
+        v["answer"] = json!("terminal");
+        out.push(v);
+    }
+    out
 }
 
 /// The open cards of every exposed session that may hold one, each card once: a board question is

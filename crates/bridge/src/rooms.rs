@@ -178,7 +178,7 @@ fn repo_root(cwd: &std::path::Path) -> Option<PathBuf> {
 }
 
 /// The letibot data directory, by the one rule in `letibot_paths`.
-fn data_dir() -> PathBuf {
+pub(crate) fn data_dir() -> PathBuf {
     letibot_paths::data_dir().unwrap_or_else(|| PathBuf::from(".").join("letibot"))
 }
 
@@ -886,21 +886,11 @@ pub fn checkout_of(folder: &std::path::Path) -> (String, String) {
 /// The frame that tells the room what this seat is on: its folder (which the room keeps as its
 /// project's root), the repository, the branch, and the row its board has in progress. A Claude
 /// Code bridge is a seat with no daemon, so nothing else says any of this - and without it a
-/// peer's roster draws a bare id with no project and `(no branch)`.
+/// peer's roster draws a bare id with no project and `(no branch)`. The program's own record is
+/// added when its terminal asked ([`crate::program::seat_frame_of`]).
 pub fn seat_frame(folder: &std::path::Path, task: &str) -> Value {
-    let root = crate::diff::git(folder, &["rev-parse", "--show-toplevel"])
-        .unwrap_or_else(|| folder.display().to_string());
-    let (repo, branch) = checkout_of(folder);
-    let (build, stale) = crate::exe_stamp::watch().build_and_stale();
-    json!({
-        "type": "seat",
-        "root": root,
-        "facts": {
-            "working": {
-                "row": task, "repo": repo, "branch": branch, "build": build, "stale": stale,
-            },
-        },
-    })
+    let program = crate::program::ProgramStatus::of_this_seat();
+    crate::program::seat_frame_of(folder, task, program.as_ref())
 }
 
 fn project_root(cwd: &std::path::Path) -> Option<PathBuf> {
