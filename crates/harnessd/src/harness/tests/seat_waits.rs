@@ -410,3 +410,29 @@ fn a_queue_row_that_never_landed_leaves_the_todo_open_with_the_reason() {
     assert_eq!(row.status, TodoStatus::InProgress, "the todo stays open");
     assert!(row.needs.is_empty(), "the edge is gone");
 }
+
+/// A report published for a row of an idle session: the poller rings, and the wake puts the link on
+/// the row, stores it and runs no turn.
+#[test]
+fn a_wake_puts_a_published_report_on_its_row_and_runs_no_turn() {
+    let dir = Scratch::new("report-link");
+    let mut h = a_harness(&dir, "s-report-link");
+    let words = "a row only this test has a report for";
+    h.todos
+        .upsert_model(&[(words.to_string(), TodoStatus::Completed, Vec::new())]);
+    let link: letibot_tokencore::store::RowLink = serde_json::from_value(serde_json::json!({
+        "kind": "artifact", "id": "the-report", "url": "https://c.example/a/the-report",
+    }))
+    .unwrap();
+    letibot_tools::artifacts::feed().found(vec![(
+        letibot_tokencore::store::row_id(words),
+        link.clone(),
+    )]);
+    assert!(h.wake().expect("the wake").is_none(), "no turn for a link");
+    assert_eq!(h.todos.snapshot()[0].links, vec![link.clone()]);
+    let stored = Store::open(&dir.0.join("sessions.db"))
+        .expect("the store")
+        .todos("s-report-link")
+        .expect("the board");
+    assert_eq!(stored[0].links, vec![link]);
+}

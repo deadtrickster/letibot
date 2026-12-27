@@ -110,11 +110,14 @@ pub struct Feed {
 }
 
 impl Feed {
-    pub fn found(&self, found: Found) {
+    /// Whether this list is another than the last one.
+    pub fn found(&self, found: Found) -> bool {
         let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
-        if *last.1 != found {
+        let moved = *last.1 != found;
+        if moved {
             *last = (last.0 + 1, Arc::new(found));
         }
+        moved
     }
 
     pub fn last(&self) -> (u64, Arc<Found>) {

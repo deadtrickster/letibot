@@ -5608,6 +5608,10 @@ struct LeticodeConfigFile {
     #[serde(default)]
     #[allow(dead_code)]
     dotenv: Option<toml::Value>,
+    /// `[artifacts]`, read by `letibot_tools::artifacts::Settings`; accepted for `[gc]`'s reason.
+    #[serde(default)]
+    #[allow(dead_code)]
+    artifacts: Option<toml::Value>,
     /// The `[notes]` table, see [`NotesKeys`].
     #[serde(default)]
     notes: Option<toml::Value>,
@@ -5677,6 +5681,7 @@ const TOP_LEVEL_FIELDS: &[&str] = &[
     "docker",
     "firecode",
     "dotenv",
+    "artifacts",
     "notes",
     "claude",
     "browser",

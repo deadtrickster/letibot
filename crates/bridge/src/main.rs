@@ -207,6 +207,8 @@ fn serve() -> i32 {
         bridge = bridge.relaying();
     }
     let bridge = std::sync::Arc::new(bridge);
+    // The seat's own sweep looks every second.
+    letibot_harnessd::artifact_poll::start(true, || {});
     // The plugin's room waiter is a second wake for a message the channel already delivers, and a
     // second connection of the same seat. Let it know: the flag is on this process's `claude`
     // ancestor's command line, and the waiter reads the mark this writes.

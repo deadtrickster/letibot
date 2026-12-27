@@ -204,6 +204,16 @@ A project's `.env` files: whether a command starts with them, and which machines
 | `carry_to` | list of host names | [] | user only | remote placements that carry the files; empty, because they hold credentials |
 | `carry_to_vm` | bool | false | user only | also carry them into a firecode VM on those hosts |
 
+## `[artifacts]`
+
+The box's artifact server (`artifactd`). With `url` set, its list is read once a minute and a report published with `--row <row id>` (or tagged `row:<row id>`) becomes a link on that board row.
+
+| key | type | default | level | meaning |
+|---|---|---|---|---|
+| `url` | http:// address | none | user only | the server the list is read from; without it nothing is read |
+| `public_url` | http(s) address | `url` | user only | what a link to an artifact starts with, as people open it |
+| `read_token_file` | path | none | user only | a file holding the server's read token, when it asks for one |
+
 ## `[notes]`
 
 | key | type | default | level | meaning |

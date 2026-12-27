@@ -846,6 +846,7 @@ fn run(seat: &Arc<Seat>, outbox: &Arc<Outbox>) {
     // Another board is read on a slow tick, not on every pass: a pass is 250 ms, and the note a
     // freed wait earns is news within the second rather than at it.
     let mut swept = Instant::now();
+    let mut linked = letibot_harnessd::artifact_poll::Linked::default();
     loop {
         let now = Instant::now();
         // Before the reading below, so a row the sweep just freed is askable on this same pass and
@@ -868,6 +869,12 @@ fn run(seat: &Arc<Seat>, outbox: &Arc<Outbox>) {
                     outbox.record(format!("answer:{n}"), nag(seat.handle(), &text));
                 }
                 seat.dirty.store(true, Ordering::SeqCst);
+            }
+            // Not `persisted`: the seat did nothing, so its idle clock does not start again.
+            if linked.take(&seat.board)
+                && let Err(why) = seat.store_board()
+            {
+                eprintln!("letibot-mcp: a report's link on this board was not stored: {why}");
             }
             if let Some(text) = seat.free_waits() {
                 let n = seat.notes.fetch_add(1, Ordering::SeqCst);

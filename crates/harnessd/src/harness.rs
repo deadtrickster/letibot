@@ -404,6 +404,8 @@ pub struct Harness {
     todos: Arc<TodoBoard>,
     /// The board version this harness last persisted and announced.
     todos_version: u64,
+    /// What this board last took from the artifact server's list.
+    linked: crate::artifact_poll::Linked,
     /// The questions the heads were last told this board waits on the operator for: each is announced
     /// once when asked and once when settled. Seeded from the board at open, so a restart does not
     /// re-announce and the settings row carries the state to a head that attaches.

@@ -224,6 +224,16 @@ pub const LETICODE: File = File {
             ],
         },
         Table {
+            path: "artifacts",
+            note: "The box's artifact server (`artifactd`). With `url` set, its list is read once a minute and a report published with `--row <row id>` (or tagged `row:<row id>`) becomes a link on that board row.",
+            needs: "",
+            keys: &[
+                k("url", "http:// address", "none", U, "the server the list is read from; without it nothing is read", "\"http://192.0.2.10:8788\""),
+                k("public_url", "http(s) address", "`url`", U, "what a link to an artifact starts with, as people open it", "\"https://example.invalid/artifacts\""),
+                k("read_token_file", "path", "none", U, "a file holding the server's read token, when it asks for one", "\"~/.config/letibot/artifacts-read.token\""),
+            ],
+        },
+        Table {
             path: "notes",
             note: "",
             needs: "",

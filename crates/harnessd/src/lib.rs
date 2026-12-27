@@ -56,6 +56,7 @@ macro_rules! log_debug {
 pub mod account;
 pub mod activity;
 pub mod answers;
+pub mod artifact_poll;
 pub mod attachments;
 pub mod backfill;
 pub mod bangrun;

@@ -2206,6 +2206,14 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
     // is skipped: it is over in seconds, and the daemon that does live here refreshes the one cache
     // this box has.
     crate::catalogue_refresh::spawn(cfg.catalogue_refresh && !cfg.one_shot, registry.clone());
+    // And the artifact server's list, for reports published for a row of a board held here.
+    // A session with no clock armed is rung: its wake takes the links and runs no turn for them.
+    let sessions = registry.clone();
+    crate::artifact_poll::start(!cfg.one_shot, move || {
+        for id in sessions.ids() {
+            sessions.bell().ring_wake(&id);
+        }
+    });
     let one_shot_store = cfg.store_at().filter(|_| cfg.one_shot);
     // The process supervisor, from the start - RH7. Its own thread, and its FIRST tick is
     // the recovery: it reads every record the last daemon left open, checks each host once

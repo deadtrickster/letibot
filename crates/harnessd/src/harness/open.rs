@@ -5005,6 +5005,7 @@ impl Harness {
             price_said: Default::default(),
             todos: todo_board,
             todos_version: 0,
+            linked: Default::default(),
             asks_said: Vec::new(),
             nag_choice: None,
             nag_clock: Default::default(),

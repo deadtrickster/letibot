@@ -35,7 +35,8 @@ the same on a server that does not know `--row`. The tag is the only record.
 letibot reads, artifactd does not call. The process that owns a board is its only writer, so it is
 also the one that adds the link: `harnessd` and the bridge each run one thread that reads
 `GET /api/artifacts` every minute, and their existing wait sweep puts what it found on matching
-rows. Nothing is lost when either side is down: the tag stays, and the next read finds it.
+rows. A daemon session with no clock armed never sweeps, so a list that moved also rings the sessions;
+the wake takes the links and runs no turn for them. Nothing is lost when either side is down: the tag stays, and the next read finds it.
 
 - The link's URL is the one artifactd answers, which is its own `public_url`.
 - A link whose tag was removed stays on the row until somebody takes it off.

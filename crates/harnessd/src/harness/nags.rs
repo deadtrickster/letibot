@@ -216,6 +216,13 @@ impl Harness {
         jobs
     }
 
+    /// Put the links of reports published for a row of this board on it, and tell the heads.
+    pub(crate) fn take_report_links(&mut self) {
+        if self.linked.take(&self.todos) {
+            self.flush_todos_or_say("a report linked to a row");
+        }
+    }
+
     /// Take every job, child, pid and monitor wait off the open rows whose thing no longer runs -
     /// ended, killed, or gone after a restart - and leave the model one note saying how each
     /// ended. A delivered settlement freed its job rows already; this is the backstop for the rest.
@@ -223,6 +230,7 @@ impl Harness {
         use letibot_tokencore::store::TodoNeed;
         use letibot_tools::builtins::todo::Boards as _;
         let board = self.todos.clone();
+        self.take_report_links();
         let graced = |handle: &str| {
             self.job_watch.as_ref().is_some_and(|w| {
                 w.grace_left(

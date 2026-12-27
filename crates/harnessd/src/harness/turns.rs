@@ -828,6 +828,7 @@ impl Harness {
         // started or a verdict written is the queue's business. A wake is one of three doors into it,
         // beside the round boundary and the daemon's own clock.
         let _ = self.serve_reviews();
+        self.take_report_links();
         // A wake on a workspace that has gone: said on the hub once per harness, and to the model
         // only when this wake has something to say anyway, because a wake for this alone would be a
         // turn whose every tool call fails.
