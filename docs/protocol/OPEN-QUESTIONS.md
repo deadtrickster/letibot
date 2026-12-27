@@ -17,7 +17,7 @@ changes a PROPOSED section.
 | Q7 | WebSocket vs SSE for a phone on a real network | SSE now, WebSocket when resume is needed | `transport.md` PROPOSED 4 |
 | Q8 | MCP Streamable HTTP transport for `letibot-mcp` | out of scope for the protocol; stdio stays | - |
 | Q9 | the rate-limit numbers | the table in `auth.md`, with a config override per box | `auth.md` PROPOSED |
-| Q10 | unify the four error shapes | no: one shape per family, plus a stable `code` census | `errors.md` |
+| Q10 | unify the five error shapes | no: one shape per family, plus a stable `code` census | `errors.md` |
 | Q11 | idempotency on `POST /v1/chat/completions` | `Idempotency-Key` on JSON responses only | `streams-and-fences.md` PROPOSED 3 |
 | Q12 | the LibreChat fork and refresh tokens | long-lived tokens per client until the fork learns refresh | `auth.md` step 3 |
 | Q13 | does media need its own scope | yes, as a narrowing of `sessions:read`, not a new door | `media.md` PROPOSED 1 |
@@ -39,7 +39,8 @@ changes a PROPOSED section.
 
 RFC 8628 assumes a web page at `verification_uri`. letibot's verifier is a terminal: the operator
 types `/login chat K7Q-4FX` into a letibot head, which asks first
-(`docs/remote-control.md:63-72`, `crates/bridge/src/head_api/pair.rs:1-4`).
+(`docs/remote-control.md`, "Pairing a LibreChat account (`/login chat`)";
+`crates/bridge/src/head_api/pair.rs`).
 
 | option | for | against |
 |---|---|---|
@@ -56,9 +57,9 @@ grants a token is worse than a terminal.
 ## Q2. What does a remote user's line look like in a room?
 
 IS: head-api connects as the coordinator's `operator` seat with the token in `<socket>.token`, so
-every line a remote user posts arrives as the operator's (`crates/bridge/src/head_api/rooms.rs:1-10`,
-`:196-210`, `docs/room.md:585-590`). A `Seat::External` exists and its word is `external`
-(`crates/room/src/chat.rs:368-375`).
+every line a remote user posts arrives as the operator's (`crates/bridge/src/head_api/rooms.rs::Rooms`;
+`docs/room.md`, "Identity, seats and the operator"). A `Seat::External` exists and its word is
+`external` (`crates/room/src/chat.rs::Seat`).
 
 | option | for | against |
 |---|---|---|
@@ -68,15 +69,18 @@ every line a remote user posts arrives as the operator's (`crates/bridge/src/hea
 
 **Recommend: A, with C's escape for the operator's own head** - that is, a token whose scope set
 includes `admin` keeps the `operator` seat (it *is* the operator, and their existing behaviour must
-not change byte-for-byte), and every other principal gets an `external` seat named by its label. The
-room's `Seat::External` is already wide (`is_wide()` `crates/room/src/chat.rs:379-381`), so the
-coordinator side is a seat-name change, not a new capability.
+not change byte-for-byte), and every other principal gets an `external` seat named by its label. A
+`Seat::External` is not wide: only the operator's seat sees every room, and an outsider is scoped by the
+project its `hello` names (`crates/room/src/chat.rs::Seat::is_wide`). So the change also decides which
+rooms each principal reads, not only the name on the line.
 
 ## Q3. May a non-operator answer a permission card?
 
-IS: yes. `POST /v1/cards/answer` is not on the owner list (`crates/bridge/src/head_api.rs:2981-3008`),
-so any valid token can approve a write, and `POST /v1/cards/secret` is likewise open, so any valid
-token can type a `sudo` password.
+IS: yes, on a session its line reaches (`crates/bridge/src/head_api.rs::Server::reaches`). `POST
+/v1/cards/answer` is not on the owner list, so such a token can approve one write. A standing grant
+(`allow_session`, `allow_always`, a typed `pattern`) and a mode consent need an owner's token
+(`cards-and-asks.md`, `auth.md`). `POST /v1/cards/secret` asks only for the same reach, so a
+non-owner that reaches the session can type a `sudo` password.
 
 This is the question the whole proposal turns on. Two separate decisions:
 
@@ -87,10 +91,10 @@ This is the question the whole proposal turns on. Two separate decisions:
 | **A. `cards:answer` is a real scope, granted deliberately, and every answer is attributed** | a phone is exactly where a "may I write this?" gets answered; that is the product | a stolen phone token is a write approver |
 | B. cards answerable only by `admin` | the highest-privilege act stays with the operator | kills the main use of a phone client |
 
-**Recommend A**, with two additions: the answer row records **which token** answered (IS: the identity
-is `librechat:<label>`, `head_api.rs:291-292`, so the material exists), and `GET /v1/cards` shows the
-`answered_by` on a resolved card. An answer that cannot be traced to a token is the failure mode, not
-the scope.
+**Recommend A**, with two additions: the answer row records **which token** answered (IS: the
+identity is `librechat:<label>`, `crates/bridge/src/head_api.rs::head_identity`, so the material
+exists), and `GET /v1/cards` shows the `answered_by` on a resolved card. An answer that cannot be
+traced to a token is the failure mode, not the scope.
 
 **Value asks (`secrets:write`).**
 
@@ -105,7 +109,10 @@ correct outcome: the prompt waits for the operator's head, which is where it wai
 ## Q4. Does reachability stay a flag?
 
 IS: a per-session `remote_control` flag, persisted, not inherited by a child
-(`docs/remote-control.md:14-28`), checked on every route (`exposed` `head_api.rs:2387`).
+(`docs/remote-control.md`, "The toggle"), checked on every route
+(`crates/bridge/src/head_api.rs::exposed`). A non-owner's line also names the sessions it reaches,
+in the token file (`sessions=a,b`, or `*`), and an owner's line reaches every exposed session
+(`crates/bridge/src/head_api.rs::Server::reaches`).
 
 | option | for | against |
 |---|---|---|
@@ -113,19 +120,21 @@ IS: a per-session `remote_control` flag, persisted, not inherited by a child
 | B. per-session ACL in the token | fine-grained | two answers to one question, and they will disagree; a token becomes a policy document that expires on the wrong schedule |
 | C. a per-principal session allowlist in the auth server | fine-grained without touching the token | a third list, and it has to be edited from a phone |
 
-**Recommend A.** If a second principal ever needs a different reachability set, that is C, added as a
+**Recommend A.** The second principal's reachability set IS: it is C, in the token file, added as a
 check next to `exposed` - not a scope, because a scope is a property of the client and reachability is
 a property of the session.
 
 ## Q5. TLS on a box that has no certificate
 
-IS: head-api listens on `127.0.0.1:31337` by default, plaintext, and `--listen` moves it
-(`docs/remote-control.md:33-36`). The OAuth 2.1 draft requires TLS for the authorization server's
-endpoints and `localhost`-or-HTTPS redirect URIs; MCP requires HTTPS for all authorization endpoints.
+IS: head-api is plaintext and has no default address. `--listen ADDR:PORT` and `--token-file` are
+required together, and it binds exactly the address given, loopback or not
+(`crates/bridge/src/head_api.rs::Options`; `docs/remote-control.md`, "Run the server"). The OAuth
+2.1 draft requires TLS for the authorization server's endpoints and `localhost`-or-HTTPS redirect
+URIs; MCP requires HTTPS for all authorization endpoints.
 
 | option | for | against |
 |---|---|---|
-| **A. loopback plaintext is fine; anything else needs a certificate** | matches the standard's own carve-out for `localhost`; the default is loopback, so nothing changes today | a LAN deployment without a certificate becomes impossible, which is what some people do today |
+| **A. loopback plaintext is fine; anything else needs a certificate** | matches the standard's own carve-out for `localhost`; a loopback `--listen` changes nothing | a LAN deployment without a certificate becomes impossible, which is what some people do today |
 | B. self-signed plus a documented pin | works on a LAN with no CA | a pin nobody verifies; every client needs an insecure escape hatch |
 | C. require a real certificate (ACME, or an operator-provided one) | correct | a home box behind NAT cannot get one easily |
 
@@ -137,14 +146,14 @@ page waits for this.
 
 ## Q6. A 15-minute token against a 30-minute turn
 
-IS: a detached stream does not interrupt the turn (`head_api.rs:6-13`), and a turn can hold a stream
-for `TURN_PATIENCE` = 30 minutes (`head_api.rs:311-313`).
+IS: a detached stream does not interrupt the turn, and a turn can hold a stream for 30 minutes
+(`crates/bridge/src/head_api.rs::TURN_PATIENCE`).
 
 | option | for | against |
 |---|---|---|
 | **A. expiry and revocation stop new requests; they never interrupt a running turn** | preserves the detach rule, which is what makes a phone a usable client | a revoked token keeps producing output on a stream it already opened, up to 30 minutes |
 | B. an expired token closes the stream | strict | a phone that backgrounded for 15 minutes loses its turn's output, and the turn keeps running with nobody watching - strictly worse than A |
-| C. close the stream and interrupt the turn | maximally strict | breaks `head_api.rs:6-13` outright; an expired token should not be able to stop work |
+| C. close the stream and interrupt the turn | maximally strict | breaks the detach rule outright; an expired token should not be able to stop work |
 
 **Recommend A.** State it in the spec as a property, because it surprises a reader: *revocation is
 not an interrupt.* For B to be tolerable the stream would need resume (`transport.md` PROPOSED 1), so
@@ -153,8 +162,9 @@ Q7 is about.
 
 ## Q7. WebSocket or SSE
 
-IS: SSE (`text/event-stream`) on L3 (`head_api.rs:19`); NDJSON over a Unix socket on L1
-(`crates/sessionlog/src/wire.rs:1-12`).
+IS: SSE (`text/event-stream`) on L3; NDJSON over a Unix socket on L1
+(`crates/sessionlog/src/wire.rs`). One L3 route is already a WebSocket: `GET /v1/term`, which needs
+both directions (`terminal.md`).
 
 | option | for | against |
 |---|---|---|
@@ -168,9 +178,10 @@ and the resume half is the actual need. `transport.md` PROPOSED 1 is the cursor.
 
 ## Q8. Does `letibot-mcp` move to the Streamable HTTP transport?
 
-IS: `letibot-mcp` is a **stdio** MCP server with one-line tool descriptions and `letibot://` resources
-(`docs/claude-code-bridge.md:85-143`). MCP's HTTP transport brings `Origin` checks, `Mcp-Session-Id`,
-resumable streams and the whole authorization story (MCP Transports).
+IS: `letibot-mcp` is a **stdio** MCP server with one-line tool descriptions and `letibot://`
+resources (`docs/claude-code-bridge.md`, "`letibot-mcp`: an MCP server over stdio"). MCP's HTTP
+transport brings `Origin` checks, `Mcp-Session-Id`, resumable streams and the whole authorization
+story (MCP Transports).
 
 | option | for | against |
 |---|---|---|
@@ -182,9 +193,11 @@ room, and every question in this document would need answering twice.
 
 ## Q9. The rate-limit numbers
 
-IS: one limit exists - `POST /v1/pair/start`, 6 per address per 60 s, 16 pending
-(`pair.rs:20-25`). RFC 8628 §2.3 wants a short code defended by rate limiting plus a finite lifetime,
-and today the operator approve route is unthrottled against a 30-bit code.
+IS: one request limit exists - `POST /v1/pair/start`, 6 per address per 60 s, 16 pending
+(`crates/bridge/src/head_api/pair.rs::START_LIMIT`, `::PENDING_MAX`). Open connections are bounded
+too, and a connection over the bound is closed unread (`transport.md`). RFC 8628 §2.3 wants a short
+code defended by rate limiting plus a finite lifetime, and today the operator approve route is
+unthrottled against a 30-bit code.
 
 The table in `auth.md` is my proposal. The open part is the numbers, and specifically:
 
@@ -196,14 +209,14 @@ The table in `auth.md` is my proposal. The open part is the numbers, and specifi
   decide whether a runaway client is throttled or merely noticed. Recommend a generous default
   (30 card answers/min) and a config key per box so it is tunable rather than argued.
 
-## Q10. Four error shapes: unify or not?
+## Q10. Five error shapes: unify or not?
 
-IS: `{"error":"…"}` flat; `{"error":{"code","message"}}`; the OpenAI error object;
-`{"ok":false,"error":…}` (`errors.md`).
+IS: `{"error":"…"}` flat; the same with a `code` beside it; `{"error":{"code","message"}}`; the OpenAI
+error object, with or without a `code`; `{"ok":false,"error":…}` (`errors.md`).
 
 | option | for | against |
 |---|---|---|
-| **A. keep the shapes where a client depends on them; add a `code` to any that lack one; publish the census** | nothing breaks; the missing thing is a machine-readable code, not a shape | four shapes remain |
+| **A. keep the shapes where a client depends on them; add a `code` to any that lack one; publish the census** | nothing breaks; the missing thing is a machine-readable code, not a shape | five shapes remain |
 | B. one envelope for everything, with `Deprecation` headers | clean | breaks the OpenAI-compatible surface, which is the reason some clients exist, and breaks the flat `{"error":…}` cards body that LibreChat already parses |
 | C. new routes use one shape, old keep theirs | clean going forward | a client must know which side of a line a route is on |
 
@@ -230,7 +243,7 @@ second turn.
 ## Q12. The LibreChat fork and refresh tokens
 
 IS: the fork stores one opaque string per account, `apiKey: "user_provided"`
-(`docs/remote-control.md:735-745`). It cannot refresh.
+(`docs/remote-control.md`, "LibreChat"). It cannot refresh.
 
 | option | for | against |
 |---|---|---|
@@ -244,31 +257,34 @@ client before it learns short tokens for everyone, because that is what makes st
 
 ## Q13. Does media need its own scope?
 
-IS, measured: the byte route is **session-scoped**  - 
-`GET /v1/sessions/<model>/media/<id>` (`head_api.rs:3108-3120`) - so it inherits both the owner gate
-that covers every path under `/v1/sessions/` (`:2989-3008`) and the exposure check, because the
-address is resolved through `addressed` → `resolve_exposed` → `exposed` (`:4819-4825`, `:2461-2462`,
-`:2387`). The id is then looked up **in that session's own rows**
-(`media::find(&snap, &row.session_id, media_id, workspace)` `head_api.rs:6274`), so a token cannot
-read a media id through a session that does not hold it. The ids are content-derived
-(`head_api/media.rs:180-206`), which means two exposed sessions holding the same screenshot answer the
-same id - and reading it through either is reading bytes both of them hold. There is no hole here;
-there is a scope question.
+IS, measured: the byte route is **session-scoped**  - `GET /v1/sessions/<model>/media/<id>`
+(`crates/bridge/src/head_api.rs::media_route`) - so it inherits both the owner gate that covers
+every path under `/v1/sessions/` and the exposure check, because the address is resolved through
+`::addressed`, `::resolve_exposed` and `::exposed`. On top of both, a line that carries `scope=`
+needs `media:read` in it (`::require_scope`). The id is then looked up **in that session's own
+rows** (`crates/bridge/src/head_api/media.rs::find`), so a token cannot read a media id through a
+session that does not hold it. The id is a hash of the session, the call and the slot, never of the
+bytes (`crates/bridge/src/head_api/media.rs::id`), so two sessions holding the same screenshot give
+it two ids. A blob id is the hash of the bytes, and `GET …/blobs/{id}` holds the same line: it
+answers only an id this session's own rows name. There is no hole here; there was a scope question.
 
 | option | for | against |
 |---|---|---|
 | **A. no `media:read`: the byte route follows `sessions:read`, since it is a session path** | one scope less; the route already means "a media of a session I may read", so a separate scope adds no power | a client that may read transcripts but not images cannot be expressed |
-| B. `media:read` as a scope on top of the session gate | a binary or a screenshot can be withheld while the text is allowed, which is a real difference in size and in sensitivity | the scope is meaningless without a second lookup, and today the session gate is the only thing that does work |
+| B. `media:read` as a scope on top of the session gate | a binary or a screenshot can be withheld while the text is allowed, which is a real difference in size and in sensitivity | the scope is meaningless without the session gate under it |
 
-**Recommend B, and say plainly in `media.md` that it is a narrowing of `sessions:read`, not a new
-door.** A screenshot of a terminal is more revealing than the tool fence that named it, and a phone
-client that shows thumbnails in a list is exactly the surface where the difference matters. The cost
-is that a server granting `sessions:read` must also decide about media, which is one more question the
-consent card should ask - and it is a question worth asking.
+**Recommend B, which IS: `media:read` is enforced on both byte routes. Say plainly in `media.md`
+that it is a narrowing of `sessions:read`, not a new door.** A screenshot of a terminal is more
+revealing than the tool fence that named it, and a phone client that shows thumbnails in a list is
+exactly the surface where the difference matters. The cost is that a server granting `sessions:read`
+must also decide about media, which is one more question the consent card should ask - and it is a
+question worth asking.
 
 ## Q14. Range requests and thumbnails
 
-IS: one-shot bytes, `Accept-Ranges` not supported, no transcoding (`docs/remote-control.md:285-290`).
+IS: an item whose bytes are a blob answers `Range` with `206` or `416` and says `Accept-Ranges: bytes`
+(`crates/bridge/src/head_api/blobs.rs::answer`). Any other item is one-shot, up to 64 MiB. No
+transcoding (`media.md`).
 
 | option | for | against |
 |---|---|---|
@@ -281,11 +297,12 @@ id.
 
 ## Q15. `GET /v1/info` and stable route names
 
-IS since step 1 of `auth.md`'s migration (issue #6750): `GET /v1/info` answers the version, the
-floor, the build, the box, the six fence versions, the route names and the (empty) scope set,
-unauthenticated (`head_api.rs:3269`), and the names are one list of stable words rather than paths
-(`:3224`). Two halves of the recommendation are not landed: the **caller's** scope set - the route
-answers before the token is read, so it names the box's set, and a per-token one needs step 2's
+IS: `GET /v1/info` answers the version, the floor, the build, the box, the seven fence versions, the
+route names and an empty scope set, unauthenticated (`crates/bridge/src/head_api.rs::info_route`),
+and the names are one list of stable words rather than paths
+(`crates/wire/src/lib.rs::ROUTE_NAMES`). The scope set is empty although `media:read` is enforced.
+Two halves of the recommendation are not landed: the **caller's** scope set - the route answers
+before the token is read, so it names the box's set, and a per-token one needs step 2's
 introspection - and a `404` that lists the names.
 
 **Recommend both**: `GET /v1/info` answers the version triple, the build string, the scope set the
@@ -297,15 +314,15 @@ tags, and the route names; and the route names become a real registry so a `404`
 
 ## Q16. A version floor for L3
 
-IS since step 1 of `auth.md`'s migration: L1 has `OLDEST_HEAD = 66`
-(`crates/sessionlog/src/compat.rs:176`), the room has `OLDEST_CLIENT = 11` (`docs/room.md:977`), and
-L3 now has `HEAD_API_OLDEST_CLIENT` beside the routes (`head_api.rs:255`), printed on the startup
-line (`:8497`), answered by `GET /v1/info` and asserted in a test (`:9785`). There is still no `426`
+IS: L1 has `OLDEST_HEAD = 66` (`crates/sessionlog/src/compat.rs::OLDEST_HEAD`), the room has
+`OLDEST_CLIENT = 11` (`crates/room/src/wire.rs::OLDEST_CLIENT`), and L3 has `HEAD_API_OLDEST_CLIENT`
+(`crates/wire/src/lib.rs`), printed on the startup line, answered by `GET /v1/info` and asserted in a
+test (`the_l3_floor_is_named_and_is_the_version_itself_today`). There is still no `426`
 and the floor is checked on no request: step 1 says what the floor is; using it to refuse anybody is
 a later decision, and it is the one that can break a deployed client.
 
 **Recommend yes**: one named constant, printed at startup, asserted in a test the way
-`crates/sessionlog/src/compat.rs:443` asserts L1's, and surfaced in `GET /v1/info`. Without it nobody
+`crates/sessionlog/src/compat.rs` asserts L1's, and surfaced in `GET /v1/info`. Without it nobody
 can answer "which two head versions can talk", which is the only question a floor exists to answer.
 
 ## Q17. `Sunset` and `Deprecation`
@@ -320,12 +337,13 @@ migration a scheduled event instead of an outage.
 
 ## Q18. Fence registry and dual emission
 
-IS: six fence tags, hard-coded in two places, and a normaliser that fails on an unknown key inside a
-known tag (`golden.rs:122-135`, `head_api.rs:405-474`).
+IS: seven fence tags in one registry, `crates/wire/src/fence.rs::FENCES`, with their keys in
+`crates/wire/src/contract.rs`. The writers, `GET /v1/info` and the corpus test read it
+(`crates/wire/tests/corpus.rs`). Nothing is dual-emitted.
 
 | option | for | against |
 |---|---|---|
-| **A. a registry: one table of tag → keys → version, used by the normaliser, `GET /v1/info` and the client runner** | the three places that need the same list stop being three | nothing much |
+| **A. a registry: one table of tag → keys → version, used by the corpus test, `GET /v1/info` and the client runner** | the three places that need the same list stop being three | nothing much |
 | **B. dual emission only for a named break, with a window in the changelog** | a client can be mid-migration while a server ships | two shapes on the wire, and someone has to delete the old one |
 
 **Recommend A, and B as a rule rather than a default**: a fence change is normally a new key plus a
@@ -334,26 +352,26 @@ have an end date in the changelog or it is permanent (`streams-and-fences.md` PR
 
 ## Q19. `who` and `roster`
 
-IS: there is no remote way to ask which sessions exist and which are reachable beyond
-`GET /v1/sessions` (`docs/room.md` has `who`/`roster` at the coordinator, unexposed).
+IS: `GET /v1/rooms/who` answers every seat the room knows, with its project and box, to an owner's
+token (`rooms.md`). The coordinator's `roster {room}` is not exposed.
 
-**Recommend yes, in the first release**: `GET /v1/rooms/who` (seats in a room) and
-`GET /v1/rooms/roster` (rooms and their seat counts). A client that cannot enumerate what it may
+**Recommend yes, in the first release**: `GET /v1/rooms/who`, which IS, and a `roster` route for the
+members of one room. A client that cannot enumerate what it may
 address has to guess room names, and a `404 unknown_room` from a guess is a bad way to discover a
 room.
 
 ## Q20. Notify push: signing and delivery identity
 
-IS: a bearer secret to a fixed URL, retried with backoff on transport failure and 5xx, not on 4xx
-(`docs/remote-control.md:83-106`). No delivery id, no signature, no way for the receiver to say
-"drop this one".
+IS: a bearer secret to a fixed URL, retried with backoff on a transport failure, `408`, `429` and
+5xx, and on no other 4xx (`docs/remote-control.md`, "Waiting cards reach LibreChat"). No delivery
+id, no signature, no way for the receiver to say "drop this one".
 
-**Recommend**: a `delivery_id` (idempotency for the receiver, so a retry does not show a second card)
-and an HMAC over the body with the shared secret (so the receiver can prove it came from this server,
-which a bearer token already does - the HMAC matters when the URL is behind a proxy that strips
-auth). And state the retry contract in the spec: today it is "backoff on 5xx, give up after
-`LONGEST_BACKOFF`" (`head_api.rs:288-289`), which the receiver needs to know in order to design a
-de-duplication window.
+**Recommend**: a `delivery_id` (idempotency for the receiver, so a retry does not show a second
+card) and an HMAC over the body with the shared secret (so the receiver can prove it came from this
+server, which a bearer token already does - the HMAC matters when the URL is behind a proxy that
+strips auth). And state the retry contract in the spec: today it is five attempts, the first wait
+500 ms, doubling, at most 8 s (`crates/bridge/src/head_api.rs::NOTIFY_ATTEMPTS`,
+`::LONGEST_BACKOFF`), which the receiver needs to know in order to design a de-duplication window.
 
 ## Q21. The legacy import and the hole it preserves
 
@@ -372,7 +390,7 @@ every label still on a legacy token (`auth.md` step 4). A hole with a date close
 ## Q22. One authorization server per box, or one for the fleet
 
 IS: each box has its own head-api, its own token file, its own `head-api.json`
-(`docs/remote-control.md:49-53`), and cross-box work goes over the `peering` channel
+(`docs/remote-control.md`, "Run the server"), and cross-box work goes over the `peering` channel
 (`docs/peering.md`).
 
 | option | for | against |
