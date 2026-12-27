@@ -7264,22 +7264,19 @@ impl HarnessTaskRunner {
             &parent,
             parts.tree_head.as_ref(),
         );
-        let sub_adjudicator = crate::answers::SubagentAdjudicator::new(
-            letibot_sessionlog::event::SubagentAsk {
-                handle: sub_id.clone(),
-                // The task's first line - the same title the picker row and the parent's
-                // `Subagent` event carry, so the card names the child the way every other
-                // surface does.
-                task: title.clone(),
-                root: sub_tree_root.clone(),
-                ..Default::default()
-            },
-            sub_head,
-        )
-        .with_gate(crate::shadow::permission::asker_gate(
-            &sub_cfg.permission,
-            &sub_cfg.workspace,
-        ));
+        let sub_asker = letibot_sessionlog::event::SubagentAsk {
+            handle: sub_id.clone(),
+            // The task's first line - the same title the picker row and the parent's
+            // `Subagent` event carry, so the card names the child the way every other
+            // surface does.
+            task: title.clone(),
+            root: sub_tree_root.clone(),
+            ..Default::default()
+        };
+        let sub_adjudicator =
+            crate::answers::SubagentAdjudicator::new(sub_asker.clone(), sub_head).with_gate(
+                crate::shadow::permission::asker_gate(&sub_cfg.permission, &sub_cfg.workspace),
+            );
 
         let mut sub = Harness::open_with_registry(
             &parts,
@@ -7290,6 +7287,8 @@ impl HarnessTaskRunner {
             self.registry.clone(),
         )
         .map_err(|e| fail(e.to_string()))?;
+        // Claude Code's asks do not pass the adjudicator, so the engine is told the same target.
+        sub.asks_as = Some(sub_asker);
         // The parent reads this child's jobs through the child's own table, so the slot holds it from
         // the moment the harness exists — before the child's first turn can start anything. `None` for
         // a backend that starts no processes, which the listing reads as "nothing to say about this

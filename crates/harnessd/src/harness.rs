@@ -247,6 +247,9 @@ pub struct Harness {
     /// The server thread answers the head's `Settings` from the registry, so
     /// what is running is what the pane shows.
     session_registry: Arc<letibot_sessionlog::registry::Registry>,
+    /// Who a subagent's permission card says is asking, and the root it is posted to: its
+    /// adjudicator's own words. `None` is a session that asks as itself.
+    asks_as: Option<letibot_sessionlog::event::SubagentAsk>,
     /// The daemon's subagent journal, which is how a plan knows a child is still running: whether a
     /// child is running is not a fact any board holds. Shared, because it is the DAEMON's record, so a
     /// child this session started and one a peer started are one fact.
