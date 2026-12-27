@@ -29,9 +29,13 @@ All names are in `crates/provider/src/delta_turns.rs`.
   `previous_response_id`; `null` when the server kept no record), `tier`, `age_s`, `hit`,
   `prefilled`, `reused`. A server in delta mode sends `x-llama-delta-hit` on every 200: where it
   found the previous state, or `full`.
-- Miss: `{"error":{"code":"resend_full", "reason": ...}}`, as a 409, or as an error event on a
-  200 when the server had already sent its early queue headers. Acted on by `code` only, never by
-  status; the reason goes to the metrics row.
+- Miss: `409 {"error":{"code":"resend_full","type":"delta_miss","reason":...,"message":...}}`.
+  Refusals read off the body (`unknown_id`, `hash_mismatch`, `media`, `template_unsafe`,
+  `disabled`) are always that 409. Those that need a render or a cache probe (`params_changed`,
+  `prefix_changed`, `render_error`, `verify_mismatch`, `gone`) come after admission: when the
+  request waited in the queue, its 200 and `: queued` comments are already out, and the same error
+  with `"status":409` is the stream's one event. An older server sends any miss that way, without
+  `status`. Acted on by `code` only; the reason goes to the metrics row.
 
 ## The chain
 
@@ -60,9 +64,8 @@ A delta is sent only when all of these hold, else the turn goes full and the row
 
 ## Failure modes
 
-- `resend_full`, whatever status or framing carries it (any reason: `unknown_id` after a server restart, `gone`, `hash_mismatch`,
-  `params_changed`, `prefix_changed`, `template_unsafe`, `media`, `disabled`, ...): the full body
-  goes once in the same turn, never a second delta; `/props` is asked again on the next turn.
+- `resend_full`, for any reason and in either form: the full body goes once in the same turn,
+  never a second delta; `/props` is asked again on the next turn.
 - 200 to a delta without `x-llama-delta-hit`, or with `full`: a server that ignored
   `previous_response_id` and is answering
   the tail as the whole conversation. The stream is dropped unread, the full body goes once, and
