@@ -656,7 +656,8 @@ pub struct DeadlineKeys {
     pub answer_seconds: Option<u64>,
     /// How often a server on this box is asked for its prefill progress.
     pub prefill_poll_seconds: Option<u64>,
-    /// How long a door's own queue may stand still before the wait is reported as stalled.
+    /// How long a door's own queue may stand still before the wait is reported as stalled. The
+    /// provider raises it to the first byte's deadline when it is shorter.
     pub queue_stall_seconds: Option<u64>,
 }
 

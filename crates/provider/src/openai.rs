@@ -9,7 +9,7 @@ use letibot_backend::{
 use letibot_transcript::{ToolCall, call_markup};
 use serde_json::{Value, json};
 
-use crate::beat::{BEAT, lines_off_thread, off_thread, silent_body};
+use crate::beat::{BEAT, lines_off_thread, off_thread, silent_body, silent_body_unless};
 use crate::keys::Credentials;
 use crate::presets::{Preset, ThinkingOff};
 
@@ -396,7 +396,8 @@ impl OpenAiProvider {
     }
 
     /// How long a queue the door reports may stand still before the wait fails as a stall, over
-    /// [`crate::queue_position::DEFAULT_STALL`]. Zero waits on a still queue for ever.
+    /// [`crate::queue_position::DEFAULT_STALL`]. Raised to the first byte's deadline when shorter;
+    /// zero waits on a still queue for ever.
     pub fn with_queue_stall(mut self, stall: Duration) -> Self {
         self.queue_stall = stall;
         self
@@ -1595,9 +1596,12 @@ impl OpenAiProvider {
         }
         // An OPEN stream's own silence bound, not the first byte's: the wait for a first byte on a
         // door we host is minutes, and a stream that stopped mid-answer is dead in a minute.
-        let lines = lines_off_thread(silent_body(
+        // While the door says the request is queued, the stall bound is in force instead.
+        let mut queue = Queue::start(self, &headers);
+        let lines = lines_off_thread(silent_body_unless(
             resp.into_body().into_reader(),
             self.stream_silence.min(self.answer),
+            queue.in_line.clone(),
         ));
         let mut acc = Accumulator::new(self.markup());
         let mut aborted = false;
@@ -1609,7 +1613,6 @@ impl OpenAiProvider {
         // The response's `id` and its `delta_state`, which the next delta turn continues from.
         let mut response_id: Option<String> = None;
         let mut reported: Option<dt::Reported> = None;
-        let mut queue = Queue::start(self, &headers);
         // The last line that was not a queue signal: after `: seated` the stream's silence bound
         // is counted from it, since the door may keep restating the seat.
         let mut last_said = Instant::now();
@@ -1647,7 +1650,12 @@ impl OpenAiProvider {
             }
             let line = match lines.recv_timeout(BEAT) {
                 Ok(Some(line)) => line,
-                Ok(None) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                Ok(None) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    if queue.wait.waiting() {
+                        return Err(queue.cut(None));
+                    }
+                    break;
+                }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                     if on_delta(&Delta::Idle) == StreamFlow::Stop {
                         aborted = true;
@@ -1658,8 +1666,7 @@ impl OpenAiProvider {
             };
             let line = match line {
                 Ok(line) => line,
-                // A silent socket mid-queue: a re-send would join the back of the line.
-                Err(_) if queue.wait.waiting() => return Err(queue.stall(Instant::now())),
+                Err(e) if queue.wait.waiting() => return Err(queue.cut(Some(e))),
                 Err(e) => {
                     return Err(BackendError::unreachable(
                         format!("mid-stream: {e}"),
@@ -1732,6 +1739,10 @@ impl OpenAiProvider {
                     ));
                 }
                 return Err(refusal);
+            }
+            // An answer that has begun has its seat, whether or not the door said so.
+            if queue.wait.waiting() {
+                queue.observe(crate::queue_position::Seen::Seated);
             }
             let mut deltas = acc.absorb(&chunk);
             // Read outside `absorb`: its callers count deltas, and a usage count is not a delta.
@@ -1850,6 +1861,8 @@ struct Queue<'a> {
     host: String,
     notes: Option<&'a Notes>,
     early: bool,
+    /// Set while the door says the request has no seat: the body's silence bound is off.
+    in_line: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// `answered` once the stream ended whole, `stalled` from [`Queue::stall`], else `failed`.
     outcome: &'static str,
 }
@@ -1865,10 +1878,13 @@ impl<'a> Queue<'a> {
                 .map(|(_, v)| v.as_str())
         };
         let mut q = Queue {
-            wait: qp::Wait::new(p.queue_stall, Instant::now()),
+            // A door owes its first byte within `first_byte`, so a queue head that still waits
+            // for its slot inside that time has not stalled.
+            wait: qp::Wait::new(qp::stall_bound(p.queue_stall, p.first_byte), Instant::now()),
             host: p.authority(),
             notes: p.notes.as_ref(),
             early: get(qp::POSITION_HEADER).is_some(),
+            in_line: Default::default(),
             outcome: "failed",
         };
         if let Some(seen) = qp::from_headers(get(qp::POSITION_HEADER), get(qp::DEPTH_HEADER)) {
@@ -1878,9 +1894,10 @@ impl<'a> Queue<'a> {
     }
 
     fn observe(&mut self, seen: crate::queue_position::Seen) {
-        if self.wait.observe(&seen, Instant::now())
-            && let Some(notes) = self.notes
-        {
+        let news = self.wait.observe(&seen, Instant::now());
+        self.in_line
+            .store(self.wait.waiting(), std::sync::atomic::Ordering::SeqCst);
+        if news && let Some(notes) = self.notes {
             let said = seen.said();
             notes(
                 Heard::Queue(crate::queue_position::Place {
@@ -1897,6 +1914,25 @@ impl<'a> Queue<'a> {
         self.early
     }
 
+    /// The connection ended before the seat. The place in line is lost with it, so the ladder
+    /// sends the request again.
+    fn cut(&self, e: Option<std::io::Error>) -> BackendError {
+        let (why, kind) = match e {
+            Some(e) => (e.to_string(), e.kind()),
+            None => (
+                "the stream closed".to_string(),
+                std::io::ErrorKind::UnexpectedEof,
+            ),
+        };
+        BackendError::unreachable(
+            format!(
+                "the connection was cut while the request was {}: {why}",
+                self.wait.place_said()
+            ),
+            Some(kind),
+        )
+    }
+
     fn stall(&mut self, now: Instant) -> BackendError {
         self.outcome = "stalled";
         BackendError::unreachable(
@@ -1909,6 +1945,8 @@ impl<'a> Queue<'a> {
 impl Drop for Queue<'_> {
     fn drop(&mut self) {
         use crate::queue_position as qp;
+        self.in_line
+            .store(false, std::sync::atomic::Ordering::SeqCst);
         let Some(notes) = self.notes.filter(|_| self.wait.signalled()) else {
             return;
         };

@@ -23,6 +23,15 @@ pub const QUEUED_MS: &str = "queued_ms";
 /// How long a queue may stand still before the wait is reported as stalled.
 pub const DEFAULT_STALL: Duration = Duration::from_secs(300);
 
+/// The stall bound in force: `stall`, never below the door's first-byte deadline. Zero stays zero,
+/// which waits for ever.
+pub fn stall_bound(stall: Duration, first_byte: Duration) -> Duration {
+    if stall.is_zero() {
+        return stall;
+    }
+    stall.max(first_byte)
+}
+
 /// The io kind a stalled queue fails with. Not `TimedOut`: the ladder re-sends a timeout, and a
 /// re-send joins the back of the line it was stalled in.
 pub const STALL_KIND: std::io::ErrorKind = std::io::ErrorKind::ResourceBusy;
@@ -258,20 +267,30 @@ impl Wait {
         now.saturating_duration_since(self.moved_at)
     }
 
-    /// The sentence a stall fails with.
-    pub fn stall_said(&self, now: Instant) -> String {
-        let at = match &self.phase {
+    /// Where the request stands: `queued #3 of 7`, `restoring from disk at 41k`.
+    pub fn place_said(&self) -> String {
+        match &self.phase {
             Phase::Queued {
                 position,
                 depth: Some(d),
-            } => format!("at #{position} of {d}"),
-            Phase::Queued { position, .. } => format!("at #{position}"),
-            Phase::Restoring { tier, done } => format!("restoring from {tier} at {}", short(*done)),
+            } => format!("{QUEUED} #{position} of {d}"),
+            Phase::Queued { position, .. } => format!("{QUEUED} #{position}"),
+            Phase::Restoring { tier, done } if tier.is_empty() => {
+                format!("{RESTORING} at {}", short(*done))
+            }
+            Phase::Restoring { tier, done } => {
+                format!("{RESTORING} from {tier} at {}", short(*done))
+            }
             _ => "waiting".into(),
-        };
+        }
+    }
+
+    /// The sentence a stall fails with.
+    pub fn stall_said(&self, now: Instant) -> String {
         format!(
-            "the door held the request in its queue {at} and nothing moved for {}s; not sent \
-             again, since a new request joins the back of the same line",
+            "the door held the request {} and nothing moved for {}s; not sent again, since a new \
+             request joins the back of the same line",
+            self.place_said(),
             self.still_for(now).as_secs()
         )
     }
@@ -371,6 +390,14 @@ mod tests {
             total: 137_000,
         };
         assert_eq!(r.said(), "restoring 41k/137k tokens");
+    }
+
+    #[test]
+    fn the_stall_bound_is_never_below_the_first_byte_and_zero_stays_for_ever() {
+        let s = Duration::from_secs;
+        assert_eq!(stall_bound(s(300), s(1_800)), s(1_800));
+        assert_eq!(stall_bound(s(3_600), s(1_800)), s(3_600));
+        assert_eq!(stall_bound(s(0), s(1_800)), s(0));
     }
 
     #[test]
