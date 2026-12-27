@@ -554,6 +554,14 @@ impl JobWatchers {
         );
     }
 
+    /// Tell `told` each child whose answer this session's model has been handed. After
+    /// [`JobWatchers::record_jobs_into`], whose recorder it is kept in.
+    pub fn when_collected(&self, told: Collected) {
+        if let Some(rec) = self.recorder.lock().expect("job recorder").as_mut() {
+            rec.collected = Some(told);
+        }
+    }
+
     /// A job is a row from the moment it exists, not from the moment it ends - a job running
     /// when the daemon dies is never settled by anything, so without this write it leaves no
     /// trace at all.
@@ -1468,7 +1476,12 @@ pub struct JobRecorder {
     /// Where these processes run - `None` for this box, a `hosts.toml` name otherwise. See
     /// [`JobRecorder::on`].
     placement: Option<String>,
+    /// Told each child whose settlement reached this session's model.
+    collected: Option<Collected>,
 }
+
+/// Told a child's handle once its parent's model has its answer.
+pub type Collected = Arc<dyn Fn(&str) + Send + Sync>;
 
 impl JobRecorder {
     pub fn new(at: impl Into<crate::config::StoreAt>, session_id: String, hub: Weak<Hub>) -> Self {
@@ -1479,6 +1492,7 @@ impl JobRecorder {
             store: Arc::new(Mutex::new(None)),
             instance: String::new(),
             placement: None,
+            collected: None,
         }
     }
 

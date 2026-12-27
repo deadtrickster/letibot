@@ -107,6 +107,8 @@ pub struct OpenAiProvider {
     pinned: Option<crate::priority::Priority>,
     /// `delta_turns = true` on a door we host, for the session's own door only.
     delta: Option<crate::delta_turns::DeltaTurns>,
+    /// Where the doors holding this session's KV are written down, for its release at the end.
+    held: Option<crate::release::HeldDoors>,
 }
 
 /// What a provider learned that a person has to read. The KIND is here rather than in the
@@ -193,6 +195,7 @@ impl OpenAiProvider {
             waiting: None,
             pinned: None,
             delta: None,
+            held: None,
         }
     }
 
@@ -208,6 +211,12 @@ impl OpenAiProvider {
     /// because a side call through the same chain would replace the conversation's link.
     pub fn with_delta_turns(mut self, delta: Option<crate::delta_turns::DeltaTurns>) -> Self {
         self.delta = delta;
+        self
+    }
+
+    /// Write each door we host that this session's requests go to into `held`.
+    pub fn with_held_doors(mut self, held: Option<crate::release::HeldDoors>) -> Self {
+        self.held = held;
         self
     }
 
@@ -1261,6 +1270,10 @@ impl OpenAiProvider {
         // lost is placed by round-robin, and the turn lands on a replica that holds none of its
         // prefix: a full re-prefill of a prompt the other replica already had warm.
         let session_id = self.session_header_value().map(str::to_string);
+        // Before the send: a session that ends during this request must know the door.
+        if let (Some(held), Some(_)) = (&self.held, &session_id) {
+            held.note(self.preset.name, &self.url);
+        }
         let cls = self.class.clone();
         // Read once per request, so a retry carries the claim it began with: which of a replica's
         // queues this joins - a person is waiting on it, or nobody is.

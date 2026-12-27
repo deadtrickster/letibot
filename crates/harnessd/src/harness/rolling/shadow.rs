@@ -117,6 +117,7 @@ impl Harness {
             Some("compact"),
             letibot_provider::priority::Waiting::nobody(),
             Some(delta),
+            Some(crate::kv_release::held_doors(&self.cfg)),
         )
         .ok()?;
         Some(Arc::from(built))

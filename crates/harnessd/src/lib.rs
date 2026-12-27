@@ -111,6 +111,7 @@ pub mod loglevel;
 // daemon. This binding keeps every `crate::leticode_config::…` path below compiling.
 pub use leticode_config;
 pub mod kept_jobs;
+pub mod kv_release;
 pub mod m1;
 pub mod mcp;
 pub mod memory_high;

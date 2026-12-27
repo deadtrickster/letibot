@@ -955,6 +955,34 @@ pub fn delta_turn(session: &str, t: &letibot_provider::delta_turns::Turn) {
         .emit();
 }
 
+/// One door's answer to a session's release.
+pub fn kv_release(session: &str, end: &str, r: &letibot_provider::release::Released) {
+    use letibot_provider::release::Outcome;
+    if !letibot_metrics::enabled() {
+        return;
+    }
+    let mut e = Event::new(kind::KV_RELEASE)
+        .session(session)
+        .dur(r.took.as_millis() as u64)
+        .name(r.door.as_str())
+        .outcome(r.outcome.word())
+        .attr("end", end);
+    match &r.outcome {
+        Outcome::Freed(f) => {
+            e = e
+                .n1(f.bytes_freed)
+                .n2(f.seats)
+                .n3(f.disk_records)
+                .attr("ram_entries", f.ram_entries)
+                .attr("lineage", f.lineage)
+                .attr("deferred", f.deferred);
+        }
+        Outcome::Unsupported(status) => e = e.attr("status", u64::from(*status)),
+        Outcome::Failed(why) => e = e.attr("why", why.as_str()),
+    }
+    e.emit();
+}
+
 /// One request's wait in a door's own queue.
 pub fn queue_wait(session: &str, r: &letibot_provider::queue_position::Report) {
     if !letibot_metrics::enabled() {

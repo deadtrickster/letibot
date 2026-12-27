@@ -2563,7 +2563,8 @@ expect "--sessions --all runs the same line" "$out" "^letibot-multi session list
 # note on stderr and nothing else.
 for spec in "session list|--sessions" "session list|--list" "session list --archived|--sessions --archived" \
   "session rename s-1 t|--rename s-1 t" "session archive s-1 why|--archive s-1 why" \
-  "session unarchive s-1|--unarchive s-1" "session delete s-1|--delete s-1" "session show s-1|"; do
+  "session unarchive s-1|--unarchive s-1" "session delete s-1|--delete s-1" "session show s-1|" \
+  "session release s-1|"; do
   new="${spec%%|*}"
   old="${spec#*|}"
   # shellcheck disable=SC2086 # each side is a word list on purpose

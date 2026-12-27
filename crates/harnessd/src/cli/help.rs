@@ -527,6 +527,12 @@ pub(super) const FLAGS: &[Flag] = &[
         None,
     ),
     flag(
+        &["--release-kv"],
+        Some("ID"),
+        "drop a session's KV on every self-hosted door",
+        None,
+    ),
+    flag(
         &["--show-session"],
         Some("ID"),
         "one session's stored facts, one per line",

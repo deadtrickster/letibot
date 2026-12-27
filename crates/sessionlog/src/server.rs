@@ -2537,6 +2537,9 @@ pub fn serve_conn_on(
                 if held && let Some(settler) = registry.close_settler() {
                     settler.closed(&session);
                 }
+                if held && who != crate::registry::MIGRATE_CLOSER {
+                    registry.session_ended(&session, crate::registry::SessionEnd::Closed);
+                }
                 let f = match named {
                     // A named close changes which sessions are LIVE, and the head that asked is
                     // looking at a list: answered with the list, so its row stops saying held.

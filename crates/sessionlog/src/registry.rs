@@ -955,6 +955,34 @@ pub trait CloseSettler: Send + Sync {
     fn closed(&self, session_id: &str);
 }
 
+/// Why a session is done for good. An idle close, a park, a restart, a stop of the daemon and a
+/// compaction are none of these: the conversation goes on from where it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SessionEnd {
+    /// A child finished and its parent has its answer.
+    Collected,
+    /// A head or a seat closed it (`leticode_stop`, `/close`).
+    Closed,
+    /// Its work landed and the reaper closed what was left of it.
+    Landed,
+    /// It was put out of sight.
+    Archived,
+}
+
+impl SessionEnd {
+    pub fn word(self) -> &'static str {
+        match self {
+            SessionEnd::Collected => "collected",
+            SessionEnd::Closed => "closed",
+            SessionEnd::Landed => "landed",
+            SessionEnd::Archived => "archived",
+        }
+    }
+}
+
+/// Told that a session ended, on whichever thread ended it: it must not block.
+pub type EndHook = Arc<dyn Fn(&str, SessionEnd) + Send + Sync>;
+
 /// Who answers a plugin pane's questions and lists the panes a head needs before it can open
 /// one. A trait for [`SessionSource`]'s reason: the stack belongs to the harness, not here.
 pub trait PaneDriver: Send + Sync {
@@ -1077,6 +1105,10 @@ pub const STOPPING_TURN_REASON: &str = "the daemon is stopping";
 /// The identity `letibot-tui --interrupt-all` attaches under: the launcher's stop, which
 /// interrupts every turn before it signals. See [`Registry::begin_stop`].
 pub const STOP_FORCE_OPENER: &str = "stop-force";
+
+/// The `who` a migration's `CloseSession` carries: the session goes on at another box, so its close
+/// is no [`SessionEnd`].
+pub const MIGRATE_CLOSER: &str = "migrate";
 
 /// How long [`Registry::begin_stop`] holds without the close that should follow it: the
 /// launcher's interrupt wait plus its signal. A stop that never came does not refuse turns for good.
@@ -1246,6 +1278,8 @@ pub struct Registry {
     /// Set once at startup by the daemon. See [`CloseSettler`]: a closed session's placement, which
     /// may have to be settled without the worker that owns its harness.
     close_settler: Mutex<Option<Arc<dyn CloseSettler>>>,
+    /// Set once at startup by the daemon. See [`SessionEnd`].
+    end_hook: Mutex<Option<EndHook>>,
     /// The daemon's pending asks, delivered to a head attaching to the main session.
     pending_asks: Arc<crate::pending_asks::PendingAsks>,
     /// The daemon's `review_verdict` floor (K5), filled when the review queue's session opens: the
@@ -1438,6 +1472,7 @@ impl Registry {
             terminal: Mutex::new(None),
             github: Mutex::new(None),
             close_settler: Mutex::new(None),
+            end_hook: Mutex::new(None),
             pending_asks: crate::pending_asks::PendingAsks::new(),
             review_floor: Mutex::new(None),
             prompts: Mutex::new(std::collections::HashMap::new()),
@@ -1897,6 +1932,16 @@ impl Registry {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
+    }
+
+    /// Who is told that a session ended. Installed once, by the daemon.
+    pub fn on_session_end(&self, hook: EndHook) {
+        *self.end_hook.lock().unwrap_or_else(|e| e.into_inner()) = Some(hook);
+    }
+
+    /// This session is done for good. May be said more than once for one session.
+    pub fn session_ended(&self, session_id: &str, end: SessionEnd) {
+        let _ = (session_id, end);
     }
 
     /// Install the `review_verdict` floor the daemon's layers require, which the GitHub panel asks
@@ -3063,6 +3108,7 @@ impl Registry {
             );
             self.close_session(session_id, by);
         }
+        self.session_ended(session_id, SessionEnd::Archived);
         Ok(())
     }
 

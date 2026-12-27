@@ -1039,6 +1039,15 @@ fn gc_archive_settled(act: bool) -> Result<(), String> {
     for d in &decisions {
         println!("{}", d.line());
     }
+    if let Some(records) = letibot_harnessd::kv_release::Records::here() {
+        letibot_harnessd::kv_release::archived_here(
+            &records,
+            decisions
+                .iter()
+                .filter(|d| d.archived && d.rule.ends_the_session())
+                .map(|d| d.id.as_str()),
+        );
+    }
     let done = decisions.iter().filter(|d| d.archived).count();
     let kept = decisions.iter().filter(|d| d.refused.is_some()).count();
     let open = decisions.len() - done - kept;

@@ -5933,6 +5933,8 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
                  hand it over again"
             );
         }
+        self.registry
+            .session_ended(handle, letibot_sessionlog::registry::SessionEnd::Collected);
     }
 
     /// Whether this child has no record, and how far it got: asked BY HANDLE, because that is the question
@@ -8234,6 +8236,7 @@ mod subagent_model_tests {
 #[cfg(test)]
 mod opening_kill_tests {
     use super::*;
+    use letibot_sessionlog::registry::SessionEnd;
     use letibot_tools::builtins::task::{TaskRunner as _, TaskSpec, TaskStatus};
 
     /// A runner over this box's vocabulary and a temp store, or `None` when the box has none.
@@ -8252,6 +8255,31 @@ mod opening_kill_tests {
             registry,
             Vec::new(),
         ))
+    }
+
+    /// `task_result` handing over an answer is the end of the child's session.
+    #[test]
+    fn an_answer_read_is_told_as_collected() {
+        let dir = std::env::temp_dir().join(format!(
+            "letibot-read-collected-{}-{}",
+            std::process::id(),
+            letibot_sessionlog::registry::now_ms()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let Some(runner) = runner(&dir) else {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        };
+        let told: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+        let kept = told.clone();
+        runner
+            .registry
+            .on_session_end(Arc::new(move |id: &str, end: SessionEnd| {
+                kept.lock().unwrap().push(format!("{id} {}", end.word()));
+            }));
+        runner.consumed("s-parent-sub-1");
+        assert_eq!(*told.lock().unwrap(), vec!["s-parent-sub-1 collected"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The merge queue kills a reviewer whose row moved before the child registered.

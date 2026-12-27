@@ -34,6 +34,7 @@ impl Harness {
             Some("agent"),
             self.waiting(),
             crate::harness::open::delta_turns(&self.cfg),
+            Some(crate::kv_release::held_doors(&self.cfg)),
         )
         .map_err(HarnessError::Setup)
     }

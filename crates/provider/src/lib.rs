@@ -28,6 +28,7 @@ pub mod reach;
 pub mod refresh;
 pub mod refusals;
 pub mod registry;
+pub mod release;
 pub mod responses;
 pub mod seats;
 pub mod usage;

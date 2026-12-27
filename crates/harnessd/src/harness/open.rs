@@ -4233,6 +4233,12 @@ impl Harness {
                         _ => None,
                     },
                 );
+                let registry = Arc::downgrade(&session_registry);
+                w.when_collected(Arc::new(move |child: &str| {
+                    if let Some(r) = registry.upgrade() {
+                        r.session_ended(child, letibot_sessionlog::registry::SessionEnd::Collected);
+                    }
+                }));
             }
         }
         // And the jobs a daemon that died was still running: the record is what outlived it, and adopting it puts
@@ -4800,6 +4806,7 @@ impl Harness {
                 // person's own line opening the turn.
                 waiting.reading(),
                 delta_turns(&cfg),
+                Some(crate::kv_release::held_doors(&cfg)),
             ) {
                 Ok(p) => Some(scoped_provider(
                     p,
@@ -5836,6 +5843,7 @@ pub fn build_provider(
     class: Option<&str>,
     waiting: letibot_provider::priority::Waiting,
     delta: Option<letibot_provider::delta_turns::DeltaTurns>,
+    held: Option<letibot_provider::release::HeldDoors>,
 ) -> Result<Box<dyn letibot_backend::MessagesBackend>, String> {
     let preset = letibot_provider::registry::lookup(&pc.name, profiles)?;
     // The pictures this door's requests carry: its own `max_images`, else the operator's
@@ -5874,6 +5882,8 @@ pub fn build_provider(
                 .with_priority(pc.priority(profiles))
                 // `delta_turns = true`: only the session's own turn continues a chain.
                 .with_delta_turns(delta.filter(|_| pc.delta_turns(profiles)))
+                // Which doors hold this session's KV, for its release when it ends.
+                .with_held_doors(held)
                 .with_first_byte(deadlines.first_byte)
                 .with_stream_silence(deadlines.stream_silence)
                 .with_queue_stall(deadlines.queue_stall)

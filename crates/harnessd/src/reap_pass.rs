@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use letibot_sessionlog::registry::Registry;
+use letibot_sessionlog::registry::{Registry, SessionEnd};
 use letibot_tokencore::store::{ReapAct, Store};
 use letibot_tools::lifecycle::{self, Places};
 
@@ -109,6 +109,13 @@ fn sweep(
                     }
                     if let Some(settler) = registry.close_settler() {
                         settler.closed(&act.owner);
+                    }
+                    // An idle close is resumable and ends nothing; a landed package's is its end.
+                    if store
+                        .owner(&act.owner)
+                        .is_ok_and(|o| o.is_some_and(|o| o.landed_sha.is_some()))
+                    {
+                        registry.session_ended(&act.owner, SessionEnd::Landed);
                     }
                 }
             }
@@ -203,6 +210,9 @@ pub fn auto_archive(store: &Store, registry: &Registry, now: i64) -> Vec<String>
     let mut said = Vec::new();
     for d in fresh.iter().filter(|d| d.archived) {
         said.push(d.line());
+        if d.rule.ends_the_session() {
+            registry.session_ended(&d.id, SessionEnd::Archived);
+        }
         say_expired_ask(registry, d);
     }
     let older = autoarchive::backfill(
@@ -218,6 +228,9 @@ pub fn auto_archive(store: &Store, registry: &Registry, now: i64) -> Vec<String>
     if !archived_old.is_empty() {
         for d in &archived_old {
             said.push(d.line());
+            if d.rule.ends_the_session() {
+                registry.session_ended(&d.id, SessionEnd::Archived);
+            }
             say_expired_ask(registry, d);
         }
         said.push(format!(

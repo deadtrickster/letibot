@@ -3,7 +3,8 @@
 //! it, `409 resend_full` on a miss, and an extension (`max_tokens: 0`, no generation prompt)
 //! answered with an id, `delta_state` and no tokens. An id is kept only once its final chunk is
 //! sent, so a request stopped before then leaves none, and an extension that ends on an assistant
-//! message is a 500, as the template's `continue_final_message` is.
+//! message is a 500, as the template's `continue_final_message` is. `DELETE /v1/sessions/<id>`
+//! drops what the session of that `X-Session-Id` kept.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -18,6 +19,15 @@ use sha2::{Digest, Sha256};
 struct Kept {
     hash: String,
     conversation: Vec<Value>,
+    /// The `X-Session-Id` that made it.
+    session: Option<String>,
+}
+
+/// One DELETE as the door took it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Deleted {
+    pub path: String,
+    pub authorization: Option<String>,
 }
 
 /// One POST as the door took it.
@@ -43,7 +53,13 @@ struct State {
     next: u64,
     /// The next POST sends one chunk and then holds the stream open until the client goes away.
     stall: bool,
+    deleted: Vec<Deleted>,
+    /// Statuses the next DELETEs answer instead of a release; 0 closes the connection unanswered.
+    refusals: std::collections::VecDeque<u16>,
 }
+
+/// What each kept state counts for in a release's `bytes_freed`.
+pub const STATE_BYTES: u64 = 1000;
 
 /// The door and what it was sent.
 pub struct DeltaDoor {
@@ -59,6 +75,24 @@ impl DeltaDoor {
             .unwrap_or_else(|e| e.into_inner())
             .posted
             .clone()
+    }
+
+    /// Every DELETE it was sent, in order.
+    pub fn deleted(&self) -> Vec<Deleted> {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .deleted
+            .clone()
+    }
+
+    /// Answer the next DELETEs with these statuses, one each; 0 closes the connection unanswered.
+    pub fn refuse_deletes(&self, statuses: &[u16]) {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .refusals
+            .extend(statuses);
     }
 
     /// The next request is held open after its first chunk, and keeps no id.
@@ -155,17 +189,36 @@ enum Reply {
     Stall(String),
 }
 
-fn priority_of(head: &str) -> Option<String> {
+fn header_of(head: &str, name: &str) -> Option<String> {
     head.lines()
         .filter_map(|l| l.split_once(':'))
-        .find(|(k, _)| k.trim().eq_ignore_ascii_case("x-llama-priority"))
+        .find(|(k, _)| k.trim().eq_ignore_ascii_case(name))
         .map(|(_, v)| v.trim().to_string())
+}
+
+/// `DELETE /v1/sessions/<id>`: the status and the body.
+fn release(state: &Mutex<State>, head: &str, path: &str) -> (u16, String) {
+    let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+    st.deleted.push(Deleted {
+        path: path.to_string(),
+        authorization: header_of(head, "authorization"),
+    });
+    if let Some(status) = st.refusals.pop_front() {
+        return (status, json!({"error": {"message": "refused"}}).to_string());
+    }
+    let id = path.rsplit('/').next().unwrap_or("");
+    let before = st.kept.len();
+    st.kept.retain(|_, k| k.session.as_deref() != Some(id));
+    let gone = (before - st.kept.len()) as u64;
+    let body = json!({"seats": gone, "ram_entries": 0, "disk_records": 0, "lineage": 0,
+        "bytes_freed": gone * STATE_BYTES, "deferred": false});
+    (200, body.to_string())
 }
 
 fn answer(state: &Mutex<State>, head: &str, raw: &[u8]) -> Reply {
     let body: Value = serde_json::from_slice(raw).unwrap_or_default();
     let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
-    let priority = priority_of(head);
+    let priority = header_of(head, "x-llama-priority");
     let prefill_only = body.get("max_tokens").and_then(Value::as_u64) == Some(0);
     let messages = body["messages"].as_array().cloned().unwrap_or_default();
     let previous = body
@@ -226,6 +279,7 @@ fn answer(state: &Mutex<State>, head: &str, raw: &[u8]) -> Reply {
         Kept {
             hash: sha(hashed_span(raw)),
             conversation: conversation.clone(),
+            session: header_of(head, "x-session-id"),
         },
     );
     let state_v = json!({"response_id": id, "tier": "seat", "age_s": 0, "hit": hit,
@@ -274,6 +328,12 @@ fn serve(mut conn: std::net::TcpStream, st: &Mutex<State>) {
             json!({"delta_turns": {"enabled": true}}).to_string(),
             "application/json",
         )
+    } else if req.line().starts_with("DELETE") {
+        let (status, body) = release(st, &req.head, req.path());
+        if status == 0 {
+            return;
+        }
+        (status, String::new(), body, "application/json")
     } else {
         match answer(st, &req.head, &req.body) {
             Reply::Whole(s, h, t) => {

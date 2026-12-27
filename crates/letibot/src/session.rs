@@ -1,4 +1,4 @@
-//! `letibot session list|show|rename|archive|unarchive|delete`: the one spelling of the stored
+//! `letibot session list|show|rename|archive|unarchive|release|delete`: the one spelling of the stored
 //! session verbs. Each is translated to the daemon's store query and answered in this process,
 //! so the verb and the old launcher flag it replaces cannot print different things.
 
@@ -15,6 +15,7 @@ letibot session VERB [ARGS] [--store DIR]
   rename ID [TITLE]                           name it; an empty title clears the name
   archive ID [REASON]                         put it out of sight and KEEP it
   unarchive ID                                put it back in the list
+  release ID                                  drop its KV on every self-hosted door now
   delete ID                                   remove a session that has no rows
 
   example:
@@ -35,7 +36,9 @@ pub fn translate(args: &[String]) -> Result<Vec<String>, String> {
         }
     }
     let Some((verb, rest)) = words.split_first() else {
-        return Err("session needs a verb: list, show, rename, archive, unarchive, delete".into());
+        return Err(
+            "session needs a verb: list, show, rename, archive, unarchive, release, delete".into(),
+        );
     };
     let need = |n: usize, what: &str| -> Result<(), String> {
         if rest.len() < n {
@@ -66,11 +69,12 @@ pub fn translate(args: &[String]) -> Result<Vec<String>, String> {
             out.push("--list-sessions".into());
             out.extend(rest.iter().cloned());
         }
-        "show" | "delete" | "unarchive" => {
+        "show" | "delete" | "unarchive" | "release" => {
             need(1, "an ID")?;
             let flag = match verb.as_str() {
                 "show" => "--show-session",
                 "delete" => "--delete",
+                "release" => "--release-kv",
                 _ => "--unarchive",
             };
             out.extend([flag.to_string(), rest[0].clone()]);
@@ -82,7 +86,7 @@ pub fn translate(args: &[String]) -> Result<Vec<String>, String> {
         }
         other => {
             return Err(format!(
-                "session has no verb {other}: list, show, rename, archive, unarchive, delete"
+                "session has no verb {other}: list, show, rename, archive, unarchive, release, delete"
             ));
         }
     }
@@ -138,6 +142,7 @@ mod tests {
             (&["archive", "s-1", "done"], &["--archive", "s-1", "done"]),
             (&["unarchive", "s-1"], &["--unarchive", "s-1"]),
             (&["delete", "s-1"], &["--delete", "s-1"]),
+            (&["release", "s-1"], &["--release-kv", "s-1"]),
         ];
         for (line, want) in cases {
             assert_eq!(t(line).unwrap(), *want, "{line:?}");

@@ -54,6 +54,12 @@ pub enum Settled {
 }
 
 impl Settled {
+    /// Whether the session is done for good. An owner the reaper closed for being idle is archived
+    /// too, and a message still reopens it.
+    pub fn ends_the_session(&self) -> bool {
+        !matches!(self, Settled::OwnerClosed)
+    }
+
     /// The `archived_reason` it is written with.
     pub fn reason(&self) -> String {
         match self {

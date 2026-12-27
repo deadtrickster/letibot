@@ -1661,6 +1661,46 @@ fn a_read_settlement_is_delivered_in_the_store_only_when_its_turn_ends() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A child whose answer arrived as news is collected when that text is stored, not when it is read,
+/// and a job is never one.
+#[test]
+fn a_childs_delivered_answer_is_told_as_collected() {
+    let dir = std::env::temp_dir().join(format!("letibot-collected-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let hub = Hub::new("s-parent");
+    let w = JobWatchers::watching_tasks(&hub, None);
+    w.record_jobs_into(dir.join("sessions.db"), "s-parent".into(), "inst", None);
+    let told: Arc<Mutex<Vec<String>>> = Arc::default();
+    let kept = told.clone();
+    w.when_collected(Arc::new(move |child: &str| {
+        kept.lock().unwrap().push(child.to_string());
+    }));
+    let done = |kind, job: &str| JobCompletion {
+        arrived: std::time::SystemTime::UNIX_EPOCH,
+        later: false,
+        kind,
+        owner: "s-parent".into(),
+        job: job.into(),
+        command: String::new(),
+        slug: None,
+        state: "done".into(),
+        produced: 0,
+        elapsed_ms: 0,
+        detail: String::new(),
+        answer: String::new(),
+        memory: None,
+    };
+    w.read_now(&[
+        done(BackgroundKind::Job, "j1"),
+        done(BackgroundKind::Subagent, "s-parent-sub-1"),
+    ]);
+    assert!(told.lock().unwrap().is_empty(), "not yet in a stored row");
+    w.turn_ended(TurnEnd::Done);
+    assert_eq!(*told.lock().unwrap(), vec!["s-parent-sub-1"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The session's own `job_kill` is told in its result, so the later settlement is not a second
 /// message; a scope ending is news the session lacks.
 #[test]

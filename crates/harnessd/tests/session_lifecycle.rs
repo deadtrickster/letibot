@@ -11,7 +11,7 @@ use letibot_harnessd::{Dialect, Parts};
 use letibot_sessionlog::SessionEvent;
 use letibot_sessionlog::hub::{CommandKind, Hub};
 use letibot_sessionlog::protocol::Caps;
-use letibot_sessionlog::registry::{Registry, SessionWiring, Work, WorkOrIdle};
+use letibot_sessionlog::registry::{Registry, SessionEnd, SessionWiring, Work, WorkOrIdle};
 use letibot_tokencore::store::Store;
 use letibot_tools::NullToolSink;
 use letibot_transcript::{Speaker, ToolCall, TranscriptItem, UserPart};
@@ -1211,8 +1211,13 @@ fn a_settled_package_is_archived_by_the_daemon_once_its_head_goes() {
     assert!(store.session(ROOT).unwrap().unwrap().archived_ms.is_none());
 
     hub.detach(&head.head_id);
+    let ends = ends_of(&d.registry);
     let said = letibot_harnessd::reap_pass::auto_archive(&store, &d.registry, now);
     assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(
+        *ends.lock().unwrap(),
+        vec![(ROOT.to_string(), SessionEnd::Archived)]
+    );
     let row = store.session(ROOT).unwrap().expect("the row stays");
     assert_eq!(row.archived_reason.as_deref(), Some("landed 89abcdef"));
     assert!(row.archived_ms.is_some());
@@ -1224,6 +1229,61 @@ fn a_settled_package_is_archived_by_the_daemon_once_its_head_goes() {
     let again = letibot_harnessd::reap_pass::auto_archive(&store, &d.registry, now);
     assert!(again.is_empty(), "archived twice: {again:?}");
     d.registry.close();
+}
+
+/// Every end the registry is told of, in order.
+fn ends_of(registry: &Registry) -> Arc<std::sync::Mutex<Vec<(String, SessionEnd)>>> {
+    let ends: Arc<std::sync::Mutex<Vec<(String, SessionEnd)>>> = Arc::default();
+    let kept = ends.clone();
+    registry.on_session_end(Arc::new(move |id: &str, end| {
+        kept.lock().unwrap().push((id.to_string(), end));
+    }));
+    ends
+}
+
+/// The reaper closing an idle package ends nothing, a message reopens it; closing one whose work
+/// landed is that package's end.
+#[test]
+fn an_idle_close_is_no_end_and_a_landed_ones_is() {
+    let _one = serial();
+    for (tag, landed) in [
+        ("harnessd-reap-ends-idle", None),
+        (
+            "harnessd-reap-ends-landed",
+            Some("89abcdef01234567".to_string()),
+        ),
+    ] {
+        let d = a_daemon_with_no_model(tag);
+        let _sessions = Sessions::open_first(&d.parts, d.cfg.clone(), d.registry.clone())
+            .expect("the daemon opens");
+        let ends = ends_of(&d.registry);
+        let store_path = d.cfg.store.clone().expect("a store");
+        let store = letibot_tokencore::store::Store::open(&store_path).expect("a second reader");
+        store
+            .set_session_origin(ROOT, "package")
+            .expect("a package");
+        let ttl = 10 * 60 * 1000;
+        let mut owner = letibot_tokencore::store::OwnerRow::live(
+            ROOT,
+            letibot_tokencore::store::OwnerKind::Package,
+            Some("/tmp".into()),
+            letibot_metrics::now_ms() as i64 - ttl - 60_000,
+        );
+        owner.idle_ttl_ms = Some(ttl);
+        owner.landed_sha = landed.clone();
+        store.put_owner(&owner).expect("the owner row");
+        let acts = letibot_harnessd::reap_pass::pass(&store, Some(&d.registry), "daemon test");
+        assert!(
+            d.registry.get(ROOT).is_none(),
+            "the pass closed it: {acts:?}"
+        );
+        let want = match landed {
+            None => vec![],
+            Some(_) => vec![(ROOT.to_string(), SessionEnd::Landed)],
+        };
+        assert_eq!(*ends.lock().unwrap(), want, "{acts:?}");
+        d.registry.close();
+    }
 }
 
 /// A package session is held live while a bridge head is attached, is `closed` after its idle

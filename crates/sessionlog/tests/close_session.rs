@@ -3,11 +3,14 @@
 //! no longer holds it*: dropping it would hold the harness for the daemon's life.
 
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use letibot_sessionlog::client::HeadClient;
 use letibot_sessionlog::protocol::{Caps, NOTE_SESSION_CLOSED, PROTOCOL_VERSION, ServerFrame};
-use letibot_sessionlog::registry::{Registry, SessionWiring, Work, WorkOrIdle};
+use letibot_sessionlog::registry::{
+    MIGRATE_CLOSER, Registry, SessionEnd, SessionWiring, Work, WorkOrIdle,
+};
 use letibot_sessionlog::server::serve_registry;
 use letibot_sessionlog::wire::FrameReader;
 
@@ -122,5 +125,47 @@ fn closing_one_session_leaves_the_others_and_rings_the_worker_to_let_go() {
 
     drop(reader);
     drop(head);
+    server.shutdown();
+}
+
+/// A close a head or a seat asked for ends the session; a migration's does not, because the
+/// conversation goes on at the other box, and neither does the registry's own close (the reaper's).
+#[test]
+fn a_close_asked_for_ends_the_session_and_a_migrations_does_not() {
+    let registry = Registry::new();
+    let ended: Arc<Mutex<Vec<(String, SessionEnd)>>> = Arc::default();
+    let kept = ended.clone();
+    registry.on_session_end(Arc::new(move |id: &str, end| {
+        kept.lock().unwrap().push((id.to_string(), end));
+    }));
+    let socket = socket_in("ends");
+    let server = serve_registry(registry.clone(), &socket).expect("bind");
+    for (session, who) in [("s-moved", MIGRATE_CLOSER), ("s-stopped", "letibot-mcp")] {
+        registry
+            .create(session, "", SessionWiring::default())
+            .expect("a session");
+        let (mut head, _, mut reader) = HeadClient::attach(
+            &socket,
+            session,
+            0,
+            "remote",
+            "letibot-mcp",
+            Caps::default(),
+        )
+        .expect("attach");
+        let id = head.close_session(0, who, "a test").expect("the close");
+        until(
+            &mut reader,
+            |f| matches!(f, ServerFrame::Accepted { client_request_id, .. } if *client_request_id == id),
+        );
+    }
+    registry
+        .create("s-idle", "", SessionWiring::default())
+        .expect("a session");
+    registry.close_session("s-idle", letibot_sessionlog::stop::StopCause::DaemonClose);
+    assert_eq!(
+        *ended.lock().unwrap(),
+        vec![("s-stopped".to_string(), SessionEnd::Closed)]
+    );
     server.shutdown();
 }

@@ -931,6 +931,7 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
                 query = Some(Query::Archive { id, reason });
             }
             "--unarchive" => query = Some(Query::Unarchive(next()?)),
+            "--release-kv" => query = Some(Query::ReleaseKv(next()?)),
             "--show-session" => query = Some(Query::Show(next()?)),
             // Which sessions `--list-sessions` shows, by archive state. `Archived::Any` is the
             // `--archived` reading: put that one back in the list as well as the ones in it.
@@ -1662,6 +1663,7 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
     // A close settles its session's placement here when the worker cannot: a turn inside a tool
     // call holds the harness, and the guest that call is in would otherwise outlive the session.
     crate::close_settle::install(&registry, cfg.store_at());
+    let releases = crate::kv_release::install(&registry, &cfg);
     // The stored row's parent and name come in with the first session, read once
     // here at startup
     let stored = registry.resumable(&cfg.session_id);
@@ -2527,9 +2529,14 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
                 &session_id,
                 letibot_metrics::now_ms() as i64,
                 Some(&write),
-            ) && d.refused.is_some()
-            {
-                eprintln!("  {}", d.line());
+            ) {
+                if d.refused.is_some() {
+                    eprintln!("  {}", d.line());
+                }
+                if d.archived {
+                    registry
+                        .session_ended(&d.id, letibot_sessionlog::registry::SessionEnd::Archived);
+                }
             }
         }
         daemon.shutdown();
@@ -2550,6 +2557,7 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
         for said in letibot_tools::remote::guests_down() {
             eprintln!("  {said}");
         }
+        releases.drain(crate::kv_release::DRAIN);
         // What held the session, and why the run is not a pass: the jobs by handle, and the id
         // that resumes them. Last of the diagnostics, so it is the line a script reads.
         if let Some(jobs) = &still_open {
@@ -2698,6 +2706,8 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
     if let Some(said) = sessions.drain_subagents(SUBAGENT_EXIT_GRACE).sentence() {
         eprintln!("  {said}");
     }
+    // A package's last close ends this daemon too, with its release still in the queue.
+    releases.drain(crate::kv_release::DRAIN);
     // The orderly stop, with its exact time - what the next daemon measures its down time from.
     lifeline.stopped();
     eprintln!("  stopping: done");
@@ -3120,6 +3130,8 @@ enum Query {
         reason: String,
     },
     Unarchive(String),
+    /// Drop a session's KV on the doors we host.
+    ReleaseKv(String),
     /// One session's stored facts, one per line.
     Show(String),
     Listen(Vec<String>),
@@ -3385,6 +3397,7 @@ fn run_query(
         Query::Revert { transcript, backup } => return revert_transcript(transcript, backup),
         Query::Foreign(word) => return find_foreign(cfg, word),
         Query::Forget(word) => return forget_foreign(cfg, word, yes),
+        Query::ReleaseKv(id) => return crate::kv_release::by_hand(cfg, id),
         _ => {}
     }
     // `--note-continued` needs the store - it composes the line out of the session's own
@@ -3423,7 +3436,8 @@ fn run_query(
         | Query::Note { .. }
         | Query::Revert { .. }
         | Query::Foreign(_)
-        | Query::Forget(_) => Ok(0),
+        | Query::Forget(_)
+        | Query::ReleaseKv(_) => Ok(0),
         // This session's conversation, as a transcript Claude Code can resume, plus a
         // Markdown copy (Package H). The rows come from the store, which is the only place
         // a finished conversation exists whole.
@@ -3716,6 +3730,7 @@ fn run_query(
                     words => format!(": {words}"),
                 }
             );
+            crate::kv_release::archived_here(&crate::kv_release::Records::of(cfg), [id.as_str()]);
             // Said rather than papered over, for `--rename`'s reason: the row is durable and a
             // running daemon is still holding the session it read from that row.
             eprintln!(

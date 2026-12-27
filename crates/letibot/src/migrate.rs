@@ -2676,7 +2676,7 @@ fn close_session(
     client
         .close_session(
             0,
-            "migrate",
+            letibot_sessionlog::registry::MIGRATE_CLOSER,
             "it is being carried to another machine (`letibot --migrate`)",
         )
         .map_err(|e| format!("asking the daemon to close {session}: {e}"))?;

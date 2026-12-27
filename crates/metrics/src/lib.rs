@@ -66,6 +66,10 @@ pub mod kind {
     /// A request a door held in its own queue. `name` = the door; `outcome` = answered / stalled /
     /// failed; n = queued ms / restore ms / max position; `attrs.seat_ms` from head to seat.
     pub const QUEUE_WAIT: &str = "queue.wait";
+    /// A session that is over, released on one door: `name` = the door; `outcome` = freed /
+    /// deferred / unsupported / failed; n = bytes freed / seats / disk records; `attrs.end` is
+    /// collected, closed, landed, archived or by_hand.
+    pub const KV_RELEASE: &str = "kv.release";
     pub const RETRY: &str = "model.retry";
     /// A turn stopped at the context wall. n = resident / window / rounds.
     pub const WALL: &str = "wall";

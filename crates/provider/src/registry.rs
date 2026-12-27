@@ -79,6 +79,7 @@ const KEYS: &[&str] = &[
     "max_images",
     "priority",
     "delta_turns",
+    "release_on_end",
 ];
 
 /// Sampling keys `fixed` may name: the ones a cloud request carries.
@@ -182,6 +183,9 @@ struct Entry {
     /// `delta_turns = true`: the session's own turns send only the messages since the previous
     /// response, on a door we host whose `/props` enables it. Off unless stated.
     delta_turns: bool,
+    /// `release_on_end`: whether a finished session's KV is dropped on a door we host. On unless
+    /// the entry says `false`.
+    release_on_end: bool,
 }
 
 /// The doors as read once: built-ins first (each changed by its entry, if any), then env doors,
@@ -262,6 +266,7 @@ impl Registry {
                 vision: kv.and_then(stated_vision),
                 priority: kv.and_then(stated_priority),
                 delta_turns: kv.is_some_and(stated_delta_turns),
+                release_on_end: kv.is_none_or(stated_release_on_end),
             });
         }
         for (name, spec) in env_doors(env) {
@@ -295,6 +300,7 @@ impl Registry {
                 vision: kv.and_then(stated_vision),
                 priority: kv.and_then(stated_priority),
                 delta_turns: kv.is_some_and(stated_delta_turns),
+                release_on_end: kv.is_none_or(stated_release_on_end),
             });
         }
         for (i, (name, kv)) in sections.iter().enumerate() {
@@ -326,6 +332,7 @@ impl Registry {
                 vision: stated_vision(kv),
                 priority: stated_priority(kv),
                 delta_turns: stated_delta_turns(kv),
+                release_on_end: stated_release_on_end(kv),
             });
         }
         // A running daemon says each new sentence once and moves on with the file it can read; a
@@ -553,6 +560,21 @@ impl Registry {
     pub fn delta_turns(&self, name: &str) -> bool {
         self.stated(name, |e| Some(e.delta_turns && e.self_hosted))
             .unwrap_or(false)
+    }
+
+    /// Whether a session that is over is released on this door: a `hosting = "self"` entry that
+    /// does not say `release_on_end = false`.
+    pub fn release_on_end(&self, name: &str) -> bool {
+        self.stated(name, |e| Some(e.release_on_end && e.self_hosted))
+            .unwrap_or(false)
+    }
+
+    /// Every door a session is released on, for a release by hand that has no record to go by.
+    pub fn releasing_doors(&self) -> Vec<&'static Preset> {
+        self.doors()
+            .into_iter()
+            .filter(|p| p.protocol == Protocol::ChatCompletions && self.release_on_end(p.name))
+            .collect()
     }
 
     /// Every door that can be used, in listing order.
@@ -802,6 +824,10 @@ fn stated_delta_turns(kv: &BTreeMap<String, String>) -> bool {
     kv.get("delta_turns").map(|v| v.trim()) == Some("true")
 }
 
+fn stated_release_on_end(kv: &BTreeMap<String, String>) -> bool {
+    kv.get("release_on_end").map(|v| v.trim()) != Some("false")
+}
+
 fn stated_priority(kv: &BTreeMap<String, String>) -> Option<crate::priority::Priority> {
     kv.get("priority")
         .and_then(|v| crate::priority::Priority::parse(v))
@@ -1000,6 +1026,15 @@ fn build(
         && v != "false"
     {
         return Err(at("delta_turns", format!("`{v}` is not `true` or `false`")));
+    }
+    if let Some(v) = kv.get("release_on_end").map(|v| v.trim())
+        && v != "true"
+        && v != "false"
+    {
+        return Err(at(
+            "release_on_end",
+            format!("`{v}` is not `true` or `false`"),
+        ));
     }
     if let Some(v) = kv.get("priority")
         && crate::priority::Priority::parse(v).is_none()

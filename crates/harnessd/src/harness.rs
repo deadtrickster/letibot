@@ -2536,6 +2536,7 @@ impl Harness {
             Some("agent"),
             self.waiting(),
             crate::harness::open::delta_turns(&self.cfg),
+            Some(crate::kv_release::held_doors(&self.cfg)),
         )?;
         self.provider = Some(scoped_provider(
             p,

@@ -386,6 +386,7 @@ impl Harness {
             Some("warm"),
             letibot_provider::priority::Waiting::nobody(),
             None,
+            Some(crate::kv_release::held_doors(&self.cfg)),
         )
         .ok()?;
         let backend = crate::harness::open::scoped_provider(
