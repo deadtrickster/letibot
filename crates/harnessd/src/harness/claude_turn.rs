@@ -78,6 +78,9 @@ fn observe_spend(session: &str, total_usd: f64) -> (u64, u64) {
 const POLL: Duration = Duration::from_millis(100);
 /// How long a wake waits for Claude Code to begin a turn of its own before it says there was none.
 const WAKE_PATIENCE: Duration = Duration::from_secs(3);
+/// How long after a `result` Claude Code may take to say it is idle or to run on. Past it, a
+/// background agent keeps it from idle, and the turn does not wait for that.
+const IDLE_PATIENCE: Duration = Duration::from_millis(500);
 const STOP_CARD: &str = "cc-stop";
 
 /// Where a person's answer on one of this engine's cards goes: back to the turn that raised it.
@@ -487,7 +490,7 @@ impl Harness {
             })
     }
 
-    /// One turn: write `line` when there is one, then draw Claude Code's turn until its `result`.
+    /// One turn: write `line` when there is one, then draw Claude Code's turn until it is idle.
     fn claude_drive(&mut self, line: Option<String>) -> Result<Option<Reply>, HarnessError> {
         let mut proc = self.claude_take()?;
         let out = self.claude_drive_with(&mut proc, line);
@@ -539,11 +542,27 @@ impl Harness {
         };
         let mut stopped = false;
         let mut open: HashMap<String, Open> = HashMap::new();
+        let mut finish: Option<Finish> = None;
+        // When the last `result` came, until Claude Code runs on.
+        let mut ended: Option<Instant> = None;
+        let mut idle = false;
         let finish = loop {
+            let over =
+                idle || ended.is_some_and(|at| !proc.tells_state || at.elapsed() >= IDLE_PATIENCE);
+            if over && let Some(f) = finish.take() {
+                if opened {
+                    break f;
+                }
+                // A `result` with no turn before it: Claude Code's own empty turn.
+                return Ok(None);
+            }
+            // An idle that ends nothing is an earlier turn's.
+            if std::mem::take(&mut idle) && !opened && !proc.has_unread() {
+                return Ok(None);
+            }
             match proc.lines.recv_timeout(POLL) {
                 Ok(raw) => {
                     proc.took_a_line();
-                    let mut done = None;
                     for out in proc.mapper.line(&raw) {
                         if !opened
                             && matches!(out, Out::TurnOpened | Out::Row(_) | Out::Approval(_))
@@ -551,8 +570,19 @@ impl Harness {
                             opened = true;
                             self.claude_turn_started(&mut events, &turn_id);
                         }
+                        if matches!(out, Out::TurnOpened | Out::Row(_) | Out::Model { .. })
+                            && ended.take().is_some()
+                            && stopped
+                        {
+                            // The stop ended this turn; what runs on is the next one.
+                            idle = true;
+                        }
                         match out {
                             Out::TurnOpened | Out::Task { .. } => {}
+                            Out::State { idle: now } => {
+                                proc.tells_state = true;
+                                idle = now;
+                            }
                             Out::Model { window, .. } => self.claude_window_reported(window),
                             Out::Mode(mode) => proc.mode_reported(&mode),
                             Out::AgentDone { call, summary } => {
@@ -589,15 +619,14 @@ impl Harness {
                                 ));
                             }
                             Out::Approval(ask) => self.claude_pose(proc, &mut open, &sink, ask),
-                            Out::Finished(f) => done = Some(f),
+                            Out::Finished(f) => {
+                                finish = Some(match finish.take() {
+                                    Some(before) => before.then(f),
+                                    None => f,
+                                });
+                                ended = Some(Instant::now());
+                            }
                         }
-                    }
-                    if let Some(f) = done {
-                        if opened {
-                            break f;
-                        }
-                        // A `result` with no turn before it: Claude Code's own empty turn.
-                        return Ok(None);
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => {
@@ -631,6 +660,10 @@ impl Harness {
                     }
                 }
                 Err(RecvTimeoutError::Disconnected) => {
+                    if ended.is_some() {
+                        idle = true;
+                        continue;
+                    }
                     self.claude_close_cards(&mut open, "Claude Code's process ended");
                     return Err(HarnessError::Setup(
                         "`claude -p` exited in the middle of the turn".into(),

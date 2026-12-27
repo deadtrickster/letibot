@@ -1,0 +1,13 @@
+{"type":"system","subtype":"session_state_changed","state":"running","session_id":"@SID@"}
+{"type":"system","subtype":"init","cwd":"@CWD@","model":"claude-haiku-5-5","permissionMode":"default","claude_code_version":"2.1.358","session_id":"@SID@"}
+{"type":"assistant","message":{"model":"claude-haiku-5-5","id":"msg_011CiSXmRPHu5VA5KKX3YSAz","type":"message","role":"assistant","content":[{"type":"tool_use","id":"toolu_01AkXifmXPWT4Lx4DYFJwdDH","name":"Agent","input":{"description":"Sleep then answer","prompt":"Run the Bash command: sleep 12 (foreground), then answer DONE-AGENT","subagent_type":"general-purpose","run_in_background":true}}],"usage":{"input_tokens":2,"output_tokens":17}},"parent_tool_use_id":null,"session_id":"@SID@"}
+{"type":"system","subtype":"task_started","task_id":"a30b5665ac6c888d5","tool_use_id":"toolu_01AkXifmXPWT4Lx4DYFJwdDH","description":"Sleep then answer","is_backgrounded":true,"task_type":"local_agent","session_id":"@SID@"}
+{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_01AkXifmXPWT4Lx4DYFJwdDH","type":"tool_result","content":"Async agent launched successfully."}]},"parent_tool_use_id":null,"session_id":"@SID@"}
+{"type":"assistant","message":{"model":"claude-haiku-5-5","id":"msg_011CiSXmVCEt7GSxXCwRSsgS","type":"message","role":"assistant","content":[{"type":"text","text":"STARTED"}],"usage":{"input_tokens":2,"output_tokens":6}},"parent_tool_use_id":null,"session_id":"@SID@"}
+{"type":"result","subtype":"success","is_error":false,"result":"STARTED","duration_ms":1585,"total_cost_usd":0.00161291,"usage":{"input_tokens":4,"cache_creation_input_tokens":5760,"cache_read_input_tokens":37801,"output_tokens":165},"session_id":"@SID@"}
+FAKE-WAIT
+{"type":"system","subtype":"task_notification","status":"completed","task_id":"a30b5665ac6c888d5","tool_use_id":"toolu_01AkXifmXPWT4Lx4DYFJwdDH","summary":"DONE-AGENT","session_id":"@SID@"}
+{"type":"system","subtype":"init","cwd":"@CWD@","model":"claude-haiku-5-5","permissionMode":"default","claude_code_version":"2.1.358","session_id":"@SID@"}
+{"type":"assistant","message":{"model":"claude-haiku-5-5","id":"msg_011CiSXnTpRYtRLT3a77VRFp","type":"message","role":"assistant","content":[{"type":"text","text":"SEEN"}],"usage":{"input_tokens":4,"output_tokens":6}},"parent_tool_use_id":null,"session_id":"@SID@"}
+{"type":"result","subtype":"success","is_error":false,"result":"SEEN","duration_ms":627,"total_cost_usd":0.00358179,"usage":{"input_tokens":4,"cache_creation_input_tokens":538,"cache_read_input_tokens":22060,"output_tokens":6},"session_id":"@SID@"}
+{"type":"system","subtype":"session_state_changed","state":"idle","session_id":"@SID@"}
