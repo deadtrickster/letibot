@@ -513,3 +513,30 @@ fn a_live_refresh_writes_a_cache_this_build_can_read() {
     );
     println!("  an aged cache: one 304, the bytes untouched");
 }
+
+/// A write the system refuses says why before it says where, and names the cache rather than the
+/// temporary file beside it.
+#[test]
+fn a_refused_write_leads_with_the_systems_reason() {
+    let denied = std::io::Error::from_raw_os_error(13);
+    assert_eq!(
+        failed_under(
+            &denied,
+            "writing",
+            Path::new("/home/x/.cache/letibot/models.json"),
+            Some(Path::new("/home/x")),
+        ),
+        "permission denied writing ~/.cache/letibot/models.json"
+    );
+    // A directory where the file belongs refuses the rename for any user, root included.
+    let dir = std::env::temp_dir().join(format!("letibot-refresh-refused-{}", std::process::id()));
+    let path = dir.join("models.json");
+    std::fs::create_dir_all(path.join("in-the-way")).unwrap();
+    let why = write_atomic(&path, b"{}").expect_err("a directory is not replaced by a file");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        why.contains(" writing ") && why.ends_with("/models.json"),
+        "{why}"
+    );
+    assert!(!why.contains(".tmp-"), "{why}");
+}

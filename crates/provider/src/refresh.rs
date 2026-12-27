@@ -200,16 +200,14 @@ fn trim(body: &str) -> Result<(String, usize), String> {
 /// the whole new one, never half of either.
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
+        std::fs::create_dir_all(dir).map_err(|e| failed(&e, "creating", dir))?;
     }
     let mut name = path.as_os_str().to_os_string();
     name.push(format!(".tmp-{}", std::process::id()));
     let temp = PathBuf::from(name);
     let written = std::fs::write(&temp, bytes)
-        .map_err(|e| format!("writing {}: {e}", temp.display()))
-        .and_then(|()| {
-            std::fs::rename(&temp, path).map_err(|e| format!("naming {}: {e}", path.display()))
-        });
+        .and_then(|()| std::fs::rename(&temp, path))
+        .map_err(|e| failed(&e, "writing", path));
     if written.is_err() {
         let _ = std::fs::remove_file(&temp);
     }
@@ -221,10 +219,33 @@ fn touch(path: &Path, now: SystemTime) -> Result<(), String> {
     let file = std::fs::File::options()
         .write(true)
         .open(path)
-        .map_err(|e| format!("opening {}: {e}", path.display()))?;
+        .map_err(|e| failed(&e, "opening", path))?;
     let times = std::fs::FileTimes::new().set_modified(now);
     file.set_times(times)
-        .map_err(|e| format!("dating {}: {e}", path.display()))
+        .map_err(|e| failed(&e, "dating", path))
+}
+
+/// A file operation's failure, the system's reason first: a head's edge keeps only the start of
+/// the sentence, and the path alone does not say what to fix.
+fn failed(e: &std::io::Error, doing: &str, path: &Path) -> String {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    failed_under(e, doing, path, home.as_deref())
+}
+
+fn failed_under(e: &std::io::Error, doing: &str, path: &Path, home: Option<&Path>) -> String {
+    let said = e.to_string();
+    let reason = said.split(" (os error").next().unwrap_or(&said);
+    let mut letters = reason.chars();
+    let reason = match letters.next() {
+        Some(first) => format!("{}{}", first.to_lowercase(), letters.as_str()),
+        None => "failed".to_string(),
+    };
+    let shown = home
+        .filter(|h| !h.as_os_str().is_empty())
+        .and_then(|h| path.strip_prefix(h).ok())
+        .map(|rest| format!("~/{}", rest.display()))
+        .unwrap_or_else(|| path.display().to_string());
+    format!("{reason} {doing} {shown}")
 }
 
 /// The sidecar's text: the two validators, either of which may be absent.
