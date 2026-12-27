@@ -329,9 +329,34 @@ where
     Fut: Future<Output = Result<T, Error>>,
     T: Serialize,
 {
-    let _ = (input, workflow);
-    RunOutput::Failed {
-        why: "not built yet".into(),
+    if input.v != V {
+        return RunOutput::Failed {
+            why: format!(
+                "the host speaks workflow contract {}, this module speaks {V}",
+                input.v
+            ),
+        };
+    }
+    let ctx = Ctx::new(input);
+    let mut future = Box::pin(workflow(ctx.clone(), input.args.clone()));
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut history = input.history.iter();
+    loop {
+        let polled = future.as_mut().poll(&mut cx);
+        if let Some(why) = ctx.0.borrow().diverged.clone() {
+            return RunOutput::Diverged { why };
+        }
+        if let Poll::Ready(ended) = polled {
+            return finish(&ctx, ended);
+        }
+        match history.next() {
+            Some(event) => ctx.arrive(event),
+            None => {
+                return RunOutput::Pending {
+                    steps: ctx.0.borrow().open.clone(),
+                };
+            }
+        }
     }
 }
 
