@@ -77,6 +77,50 @@ fn a_vm_stopped_under_its_session_comes_back_on_the_tree_it_left() {
     let _ = std::fs::remove_dir_all(&b.root);
 }
 
+/// The model is told once, on the call that found it, and a joiner only of what comes after it.
+#[test]
+fn a_revival_is_told_once() {
+    let _alone = DOWN_ALL.lock().unwrap_or_else(|e| e.into_inner());
+    let b = a_box("revive-note");
+    let vm = FirecodeBackend::up(&b.spec).expect("the VM is placed");
+    assert_eq!(vm.take_note(), None);
+    b.stopped("r1", "none\n");
+    vm.read("a.txt").expect("the next call");
+    let note = vm.take_note().expect("the model is told");
+    assert!(note.contains("r1") && note.contains("r2"), "{note}");
+    assert_eq!(vm.take_note(), None, "said twice");
+    assert_eq!(vm.run_id(), "r2");
+    drop(vm);
+    let _ = std::fs::remove_dir_all(&b.root);
+}
+
+/// Work still in the old run's drives is never booted over: the call names it instead.
+#[test]
+fn a_vm_whose_work_was_not_delivered_is_not_replaced() {
+    let _alone = DOWN_ALL.lock().unwrap_or_else(|e| e.into_inner());
+    let b = a_box("revive-undelivered");
+    let vm = FirecodeBackend::up(&b.spec).expect("the VM is placed");
+    b.stopped("r1", "failed no space left\n");
+    let said = vm.read("a.txt").expect_err("nothing to read").to_string();
+    assert!(said.contains("firecode extract r1"), "{said}");
+    assert_eq!(b.ups(), 1, "a VM was booted over undelivered work");
+    drop(vm);
+    let _ = std::fs::remove_dir_all(&b.root);
+}
+
+/// A session this process closed is over: a late call does not boot its VM.
+#[test]
+fn a_closed_sessions_vm_stays_down() {
+    let _alone = DOWN_ALL.lock().unwrap_or_else(|e| e.into_inner());
+    let b = a_box("revive-closed");
+    let vm = FirecodeBackend::up(&b.spec).expect("the VM is placed");
+    vm.close();
+    assert!(vm.read("a.txt").is_err());
+    assert_eq!(b.ups(), 1);
+    drop(vm);
+    let _ = std::fs::remove_dir_all(&b.root);
+}
+
 /// A job goes through the confinement and never through `read`, so that door asks too.
 #[test]
 fn a_job_brings_the_vm_back_before_it_starts() {
