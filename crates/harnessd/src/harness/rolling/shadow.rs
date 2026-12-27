@@ -1,8 +1,7 @@
 //! The shadow lineage: a second delta chain on the session's door that holds the compacted
 //! conversation's frozen segments. It is extended in a pause each time a chunk record is written,
-//! so a swap sends only the facts item and the raw tail on the shadow's id and then makes that
-//! link the session's live chain. A door with byte-prefix caching and no delta turns gets the
-//! segments warmed instead; any other door gets nothing, as before.
+//! so the turn after a swap is a delta on the shadow's id carrying only the facts item, the raw
+//! tail and its own message. Only a door with `delta_turns` gets one; any other gets nothing.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -23,8 +22,6 @@ pub(crate) const SHADOW_CHAIN_FILE: &str = "delta-chain-shadow.json";
 pub(crate) enum Mode {
     /// Delta turns: the shadow is a chain of its own, and the swap sends the tail on it.
     Delta,
-    /// Byte-prefix caching only: the segments are warmed, and the swap's turn reads them cached.
-    Warm,
     /// A metered door, or no door: nothing is sent ahead.
     Off,
 }
@@ -60,7 +57,7 @@ impl Drop for Run {
 /// What the swap did with the shadow, for the swap row.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Swapped {
-    /// `delta` (the live chain continues from the shadow), `warm`, `dropped` or `none`.
+    /// `delta` (the live chain continues from the shadow), `dropped` or `none`.
     pub kind: &'static str,
     /// How far the shadow trailed the live conversation at the swap, in door tokens.
     pub lag_tokens: u64,
@@ -90,10 +87,9 @@ impl Harness {
             return Mode::Off;
         };
         let file = self.cfg.providers_file.as_deref();
-        match (pc.self_hosted(file), pc.delta_turns(file)) {
-            (true, true) => Mode::Delta,
-            (true, false) => Mode::Warm,
-            _ => Mode::Off,
+        match pc.self_hosted(file) && pc.delta_turns(file) {
+            true => Mode::Delta,
+            false => Mode::Off,
         }
     }
 
@@ -157,7 +153,6 @@ impl Harness {
         if !self.shadow_behind() {
             return false;
         }
-        let mode = self.shadow_mode();
         let Some(door) = self.shadow_door() else {
             return false;
         };
@@ -176,7 +171,8 @@ impl Harness {
         }
         let system = self.provider_system();
         let tools = self.prefix.tools_json.clone();
-        let req_max = Some(cap(mode));
+        // Prefill only: the server answers with an id and no tokens.
+        let req_max = Some(0);
         let thinking = self.engine.thinking;
         let cancel = Arc::new(AtomicBool::new(false));
         let slot: Arc<Mutex<Option<Result<(), String>>>> = Arc::new(Mutex::new(None));
@@ -308,7 +304,6 @@ impl Harness {
         };
         match mode {
             Mode::Off => return kind("none"),
-            Mode::Warm => return kind(if covered > 0 { "warm" } else { "none" }),
             Mode::Delta => {}
         }
         let Some(link) = self.shadow_chain().load().filter(|_| covered > 0) else {
@@ -317,10 +312,4 @@ impl Harness {
         Chain::at(crate::harness::open::delta_chain_path(&self.cfg)).save(&link);
         kind("delta")
     }
-}
-
-/// The output a shadow request asks for: none on a delta door, whose server prefills only; one
-/// token elsewhere, where 0 means the server's own default.
-fn cap(mode: Mode) -> u32 {
-    if mode == Mode::Delta { 0 } else { 1 }
 }
