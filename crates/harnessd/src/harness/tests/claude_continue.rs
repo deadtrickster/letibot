@@ -146,6 +146,8 @@ fn continuing_a_claude_code_conversation_resumes_it_on_the_claude_engine_and_reo
         "{argv}"
     );
     drop(h);
+    // The next test continues the same id and must start its own process, not write to this one.
+    crate::harness::claude_turn::release(&cfg.session_id);
     drop(own);
 }
 

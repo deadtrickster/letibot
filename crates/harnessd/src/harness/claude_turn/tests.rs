@@ -100,3 +100,55 @@ fn a_usage_limit_is_read_with_its_reset() {
     };
     assert_eq!(limit_of(&unnamed, now), Some(None));
 }
+
+/// The limit of a turn is read off the stream's structure first: a limit seen on the way with its
+/// reset, a result whose own error class is a rate limit with no words to match. The words stay
+/// the fallback, for an older CLI.
+#[test]
+fn a_limit_is_read_off_the_structure_before_the_words() {
+    use crate::claude_engine::Limit;
+    let now = 1_798_000_000_000u64;
+    let at = 1_798_401_600_000u64;
+    let seen = Finish {
+        limit: Some(Limit {
+            detail: "seven_day limit".into(),
+            reset_ms: Some(at),
+        }),
+        text: "done".into(),
+        ..Default::default()
+    };
+    assert_eq!(limit_of(&seen, now), Some(Some(at)));
+    let classed = Finish {
+        is_error: true,
+        api_error: Some("rate_limit_error".into()),
+        api_error_status: Some(429),
+        text: "Something went wrong".into(),
+        limit: Some(Limit {
+            detail: "Something went wrong".into(),
+            reset_ms: None,
+        }),
+        ..Default::default()
+    };
+    assert_eq!(limit_of(&classed, now), Some(None));
+    let words = "Claude AI usage limit reached|1798401600";
+    let older = Finish {
+        is_error: true,
+        text: words.into(),
+        ..Default::default()
+    };
+    assert_eq!(limit_of(&older, now), Some(Some(at)));
+    let classed_with_words = Finish {
+        limit: Some(Limit {
+            detail: String::new(),
+            reset_ms: None,
+        }),
+        text: words.into(),
+        ..Default::default()
+    };
+    assert_eq!(limit_of(&classed_with_words, now), Some(Some(at)));
+    let fine = Finish {
+        text: "done".into(),
+        ..Default::default()
+    };
+    assert_eq!(limit_of(&fine, now), None);
+}

@@ -234,10 +234,61 @@ pub enum Out {
     /// Claude Code took an ask back (`control_cancel_request`): its card comes down at once and
     /// nothing is ever answered for it.
     Withdrawn(String),
+    /// One of the CLI's requests failed and it is sending it again (`system` `api_retry`): said
+    /// live, so a session waiting out a limit is not drawn as hung.
+    Retrying(Retry),
+    /// The CLI said its requests are refused by a usage limit (`rate_limit_event`, `rejected`): the
+    /// same fact as a provider's limit, with its reset when it said one.
+    Limit(Limit),
     /// Claude Code named the model answering: its real context window, from the stream.
     Model { model: String, window: u64 },
     /// A turn's end.
     Finished(Finish),
+}
+
+/// A `system` `api_retry` line: one of the CLI's requests failed and it sends it again.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Retry {
+    pub attempt: u64,
+    pub max_retries: u64,
+    pub retry_delay_ms: u64,
+    /// The HTTP status; `None` for a connection error that had no response.
+    pub status: Option<u64>,
+    /// The CLI's own class for the error: `rate_limit`, `overloaded`, `server_error`.
+    pub error: String,
+    /// `rate_limit_type`: which limit (`seven_day`, `five_hour`), when the API named one.
+    pub limit_type: Option<String>,
+    /// When the limit lifts, Unix millis. The wire carries `resets_at` in seconds, and only while
+    /// the retry waits for the account's usage limit to reset.
+    pub reset_ms: Option<u64>,
+}
+
+impl Retry {
+    /// A usage limit or a rate limit: the door is closed until it lifts, not broken. An overload
+    /// or a connection error is not one.
+    pub fn is_limit(&self) -> bool {
+        self.reset_ms.is_some() || self.error == "rate_limit" || self.status == Some(429)
+    }
+
+    /// The limit this retry waits out, named by which one when the CLI said.
+    pub fn limit(&self) -> Limit {
+        Limit {
+            detail: match &self.limit_type {
+                Some(kind) => format!("{kind} limit"),
+                None => self.error.clone(),
+            },
+            reset_ms: self.reset_ms,
+        }
+    }
+}
+
+/// A limit the CLI said it is under, and when it lifts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Limit {
+    /// The CLI's own words for it, one line.
+    pub detail: String,
+    /// Unix millis, when the CLI said.
+    pub reset_ms: Option<u64>,
 }
 
 /// One `can_use_tool` ask.
@@ -268,6 +319,14 @@ pub struct Finish {
     pub subtype: String,
     pub is_error: bool,
     pub text: String,
+    /// The class of the error that ended the turn: `rate_limit_error` (`api_error_type`, the
+    /// API's own), or `no_credential` (`api_error`, the CLI's, when no request was sent).
+    pub api_error: Option<String>,
+    /// The HTTP status of the error that ended the turn (`api_error_status`).
+    pub api_error_status: Option<u64>,
+    /// The limit the turn ran into, read off the stream (`api_retry`, `rate_limit_event`) or off
+    /// the result's own error class.
+    pub limit: Option<Limit>,
     pub cost_usd: Option<f64>,
     pub input_tokens: u64,
     pub cache_read: u64,
@@ -287,6 +346,8 @@ pub struct Mapper {
     agents: HashMap<String, String>,
     /// The model Claude Code named at `init`, to match the `modelUsage` entry a `result` carries.
     model: Option<String>,
+    /// The limit the CLI last said it was under, for the `result` that ends the turn.
+    limit: Option<Limit>,
 }
 
 impl Mapper {
@@ -297,6 +358,7 @@ impl Mapper {
             children: HashMap::new(),
             agents: HashMap::new(),
             model: None,
+            limit: None,
         }
     }
 
@@ -315,10 +377,20 @@ impl Mapper {
                 .into_iter()
                 .collect(),
             "result" => self.result(&v),
+            "rate_limit_event" => self.rate_limit(&v),
             "system" => {
                 let model = self.init_model(&v);
                 let done = self.agent_done(&v);
-                model.into_iter().chain(task(&v)).chain(done).collect()
+                let retry = retry(&v);
+                if let Some(r) = retry.as_ref().filter(|r| r.is_limit()) {
+                    self.limit = Some(r.limit());
+                }
+                model
+                    .into_iter()
+                    .chain(task(&v))
+                    .chain(done)
+                    .chain(retry.map(Out::Retrying))
+                    .collect()
             }
             _ => Vec::new(),
         }
@@ -363,15 +435,48 @@ impl Mapper {
         })
     }
 
-    /// A `result` line: its model's window and the turn's ending.
+    /// A `result` line: its model's window and the turn's ending, with the limit the turn ran
+    /// into on it.
     fn result(&mut self, v: &Value) -> Vec<Out> {
         let mut out = Vec::new();
         if let Some((model, window)) = self.result_model(v) {
             self.model = Some(model.clone());
             out.push(Out::Model { model, window });
         }
-        out.push(Out::Finished(finish(v)));
+        let mut f = finish(v);
+        // A limit seen on the way is the ending's only when the turn failed on nothing else: a
+        // retry that got through leaves none.
+        let seen = self.limit.take();
+        let classed = limit_of_result(&f);
+        if f.is_error && (classed.is_some() || f.api_error.is_none()) {
+            f.limit = seen.or(classed);
+        }
+        out.push(Out::Finished(f));
         out
+    }
+
+    /// A `rate_limit_event`: the limit once the CLI's requests are refused. Only the top-level
+    /// `status` says so: a warning, or one window `rejected` alone, refuses nothing, and paid
+    /// extra usage carries on past a rejected one.
+    fn rate_limit(&mut self, v: &Value) -> Vec<Out> {
+        let info = &v["rate_limit_info"];
+        let paid = info["isUsingOverage"].as_bool() == Some(true)
+            && matches!(
+                info["overageStatus"].as_str(),
+                Some("allowed" | "allowed_warning")
+            );
+        if info["status"].as_str() != Some("rejected") || paid {
+            return Vec::new();
+        }
+        let limit = Limit {
+            detail: format!(
+                "{} limit",
+                info["rateLimitType"].as_str().unwrap_or("usage")
+            ),
+            reset_ms: info["resetsAt"].as_u64().map(|s| s * 1000),
+        };
+        self.limit = Some(limit.clone());
+        vec![Out::Limit(limit)]
     }
 
     /// The model and window a `result` reports in `modelUsage`; the one named at `init` wins.
@@ -459,6 +564,34 @@ fn task(v: &Value) -> Option<Out> {
         "task_notification" => Some(Out::Task { id, open: false }),
         _ => None,
     }
+}
+
+/// A `system` `api_retry` line as the retry it is. `error` is the API error's type; the reset
+/// (`resets_at`, seconds) rides only on a retry that waits for a usage limit.
+fn retry(v: &Value) -> Option<Retry> {
+    if v["subtype"] != "api_retry" {
+        return None;
+    }
+    let n = |k: &str| v[k].as_u64();
+    Some(Retry {
+        attempt: n("attempt")?,
+        max_retries: n("max_retries").unwrap_or(0),
+        retry_delay_ms: n("retry_delay_ms").unwrap_or(0),
+        status: n("error_status"),
+        error: v["error"].as_str().unwrap_or_default().to_string(),
+        limit_type: v["rate_limit_type"].as_str().map(str::to_string),
+        reset_ms: n("resets_at").map(|s| s * 1000),
+    })
+}
+
+/// The limit a `result` ended on, from its own error class: a 429. `None` for any other ending.
+fn limit_of_result(f: &Finish) -> Option<Limit> {
+    let limit =
+        f.api_error.as_deref() == Some("rate_limit_error") || f.api_error_status == Some(429);
+    limit.then(|| Limit {
+        detail: f.text.lines().next().unwrap_or("").to_string(),
+        reset_ms: None,
+    })
 }
 
 /// The CLI's answer to the host's `initialize` request: the asks a reconnect found pending, each
@@ -562,6 +695,12 @@ fn finish(v: &Value) -> Finish {
         subtype: v["subtype"].as_str().unwrap_or("").to_string(),
         is_error: v["is_error"].as_bool().unwrap_or(false),
         text: v["result"].as_str().unwrap_or("").to_string(),
+        api_error: v["api_error_type"]
+            .as_str()
+            .or_else(|| v["api_error"].as_str())
+            .map(str::to_string),
+        api_error_status: v["api_error_status"].as_u64(),
+        limit: None,
         cost_usd: v["total_cost_usd"].as_f64(),
         input_tokens: n("input_tokens"),
         cache_read: n("cache_read_input_tokens"),

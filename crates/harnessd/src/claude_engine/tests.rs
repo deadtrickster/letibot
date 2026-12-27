@@ -1022,3 +1022,119 @@ fn a_process_started_with_a_billing_variable_in_its_inheritance_does_not_see_it(
     drop(proc);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The real CLI's lines (2.1.358) when the API refuses it, from a local stub: two retries and the
+/// `result` of a 429, the same of a 529, and the `result` of a run with no login.
+const REFUSED: &str = include_str!("fixtures/api-refused.jsonl");
+
+fn finished(outs: &[Out]) -> Finish {
+    match outs.last() {
+        Some(Out::Finished(f)) => f.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The real lines of a refused request: the retries with their count and class, and the `result`
+/// a limit only for the 429. No login is its own class and no limit.
+#[test]
+fn a_refused_request_is_read_off_the_real_lines() {
+    let mut m = Mapper::new("x");
+    let mut retries = Vec::new();
+    let mut ends = Vec::new();
+    for line in REFUSED.lines() {
+        for out in m.line(line) {
+            match out {
+                Out::Retrying(r) => retries.push(r),
+                Out::Finished(f) => ends.push(f),
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+    let said: Vec<_> = retries
+        .iter()
+        .map(|r| {
+            let error = r.error.as_str();
+            (r.attempt, r.max_retries, r.status, error, r.is_limit())
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (1, 2, Some(429), "rate_limit", true),
+            (2, 2, Some(429), "rate_limit", true),
+            (1, 2, Some(529), "overloaded", false),
+            (2, 2, Some(529), "overloaded", false),
+        ]
+    );
+    let said: Vec<_> = ends
+        .iter()
+        .map(|f| {
+            (
+                f.api_error.as_deref(),
+                f.api_error_status,
+                f.limit.is_some(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (Some("rate_limit_error"), Some(429), true),
+            (Some("overloaded_error"), Some(529), false),
+            (Some("no_credential"), None, false),
+        ]
+    );
+}
+
+/// A retry that waits out the account's usage limit names it and its reset (seconds on the wire),
+/// and the turn that fails on it ends with that reset. A turn that got through ends with none.
+#[test]
+fn a_usage_limit_waited_out_is_the_failed_turns_and_not_the_one_that_got_through() {
+    let waits = r#"{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":60000,"error_status":429,"error":"rate_limit","rate_limit_type":"seven_day","resets_at":1798401600}"#;
+    let limit = Limit {
+        detail: "seven_day limit".into(),
+        reset_ms: Some(1_798_401_600_000),
+    };
+    let mut m = Mapper::new("x");
+    match m.line(waits).as_slice() {
+        [Out::Retrying(r)] => assert_eq!(r.limit(), limit),
+        other => panic!("{other:?}"),
+    }
+    let failed = r#"{"type":"result","subtype":"success","is_error":true,"result":"no","api_error_type":"rate_limit_error","api_error_status":429}"#;
+    assert_eq!(finished(&m.line(failed)).limit, Some(limit));
+    m.line(waits);
+    let through = r#"{"type":"result","subtype":"success","is_error":false,"result":"done"}"#;
+    assert_eq!(finished(&m.line(through)).limit, None);
+    m.line(waits);
+    let other = r#"{"type":"result","subtype":"success","is_error":true,"result":"no","api_error_type":"overloaded_error","api_error_status":529}"#;
+    assert_eq!(finished(&m.line(other)).limit, None);
+}
+
+/// A `rate_limit_event` is a limit only when its top-level status is `rejected` and no paid usage
+/// carries on: a warning, or one rejected window, refuses nothing.
+#[test]
+fn a_rate_limit_event_is_a_limit_only_when_requests_are_refused() {
+    let mut m = Mapper::new(REAL_SESSION);
+    let open = REAL_ASKS
+        .lines()
+        .find(|l| l.contains("\"rate_limit_event\""))
+        .expect("the recording says its usage");
+    assert!(m.line(open).is_empty(), "{open}");
+    let event = |info: &str| format!(r#"{{"type":"rate_limit_event","rate_limit_info":{info}}}"#);
+    for info in [
+        r#"{"status":"allowed_warning","resetsAt":1798401600,"rateLimitType":"seven_day"}"#,
+        r#"{"status":"allowed","unifiedWindows":{"five_hour":{"utilization":1,"resetsAt":1798401600,"status":"rejected"}}}"#,
+        r#"{"status":"rejected","resetsAt":1798401600,"rateLimitType":"five_hour","isUsingOverage":true,"overageStatus":"allowed"}"#,
+    ] {
+        assert!(m.line(&event(info)).is_empty(), "{info}");
+    }
+    let refused = Limit {
+        detail: "five_hour limit".into(),
+        reset_ms: Some(1_798_401_600_000),
+    };
+    let info = r#"{"status":"rejected","resetsAt":1798401600,"rateLimitType":"five_hour","isUsingOverage":false}"#;
+    assert_eq!(m.line(&event(info)), vec![Out::Limit(refused.clone())]);
+    let words = r#"{"type":"result","subtype":"success","is_error":true,"result":"Claude AI usage limit reached|1798401600"}"#;
+    assert_eq!(finished(&m.line(words)).limit, Some(refused));
+    assert_eq!(finished(&m.line(words)).limit, None, "taken by its result");
+}

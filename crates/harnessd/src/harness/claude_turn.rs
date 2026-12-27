@@ -550,6 +550,8 @@ impl Harness {
                                 }
                             }
                             Out::Finished(f) => done = Some(f),
+                            Out::Retrying(retry) => self.claude_retry(&retry),
+                            Out::Limit(limit) => self.claude_trouble(&limit, 1),
                         }
                     }
                     if let Some(f) = done {
@@ -912,14 +914,64 @@ impl Harness {
         }
     }
 
+    /// A failed request the CLI is about to send again: said on the session at once, so a turn
+    /// that waits one out is not drawn as hung. A limit is also the typed `ProviderTrouble` a
+    /// provider's is, with its reset when the CLI gave one: what a waiter sleeps on.
+    fn claude_retry(&self, retry: &crate::claude_engine::Retry) {
+        let status = match retry.status {
+            Some(s) => s.to_string(),
+            None => "no response".to_string(),
+        };
+        let error = retry.error.as_str();
+        let mut said = format!(
+            "Claude Code's request failed ({error}, status {status}) and it sends it again in {}s \
+             (attempt {} of {})",
+            retry.retry_delay_ms / 1000,
+            retry.attempt,
+            retry.max_retries
+        );
+        if let Some(kind) = &retry.limit_type {
+            said.push_str(&format!(", waiting out the {kind} limit"));
+        }
+        self.hub.warn("claude_retry", said);
+        if retry.is_limit() {
+            self.claude_trouble(&retry.limit(), retry.attempt as u32);
+        }
+    }
+
+    /// A limit in the one word an automation waits on.
+    fn claude_trouble(&self, limit: &crate::claude_engine::Limit, count: u32) {
+        self.hub.publish(SessionEvent::ProviderTrouble {
+            kind: "rate_limit".into(),
+            model: self.cfg.claude.name(),
+            detail: limit.detail.clone(),
+            reset_ms: limit.reset_ms,
+            count: count.max(1),
+            switched_to: None,
+        });
+    }
+
     /// A turn Claude Code ended on its usage limit is a notice with the reset, the same object a
-    /// provider's limit is.
+    /// provider's limit is. One that ended with no login at all says so too: the CLI puts that
+    /// nowhere but the result.
     fn claude_limit(&self, f: &Finish) {
+        let first = f
+            .limit
+            .as_ref()
+            .map(|l| l.detail.clone())
+            .filter(|d| !d.is_empty())
+            .unwrap_or_else(|| f.text.lines().next().unwrap_or("").to_string());
+        if f.api_error.as_deref() == Some("no_credential") {
+            self.hub.warn(
+                "claude_login",
+                format!("Claude Code has no login to run this session on: {first}"),
+            );
+            return;
+        }
         let Some(reset) = limit_of(f, letibot_sessionlog::event::now_ms()) else {
             return;
         };
         let now = letibot_sessionlog::event::now_ms();
-        let first = f.text.lines().next().unwrap_or("").to_string();
         self.hub.publish(SessionEvent::ProviderTrouble {
             kind: "rate_limit".into(),
             model: self.cfg.claude.name(),
@@ -942,13 +994,23 @@ impl Harness {
     }
 }
 
-/// `Some(reset)` when a turn ended on Claude Code's usage limit, with the reset when its words
-/// name one; `None` for any other ending.
+/// `Some(reset)` when a turn ended on Claude Code's usage limit, with the reset when the CLI said
+/// one. Read off the stream's structure first - the limit seen on the way (`api_retry`,
+/// `rate_limit_event`) or the result's own error class (`api_error`) - and off the words only for
+/// an older CLI. `None` for any other ending.
 fn limit_of(f: &Finish, now_ms: u64) -> Option<Option<u64>> {
+    if let Some(limit) = &f.limit {
+        return Some(limit.reset_ms.or_else(|| words_reset(f, now_ms)));
+    }
     let lower = f.text.to_ascii_lowercase();
     let limited = lower.contains("limit reached")
         || (f.is_error && (lower.contains("usage limit") || lower.contains("rate limit")));
-    limited.then(|| crate::mergequeue::model_limit::reset_in_run_words(&f.text, now_ms))
+    limited.then(|| words_reset(f, now_ms))
+}
+
+/// The reset an older CLI names in its words: `Claude AI usage limit reached|<epoch seconds>`.
+fn words_reset(f: &Finish, now_ms: u64) -> Option<u64> {
+    crate::mergequeue::model_limit::reset_in_run_words(&f.text, now_ms)
 }
 
 /// The child session and its transcript for a subagent `call` of `session`.
