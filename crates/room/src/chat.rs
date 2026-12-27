@@ -4967,19 +4967,29 @@ mod tests {
 mod store_tests {
     use super::*;
 
+    /// A store of one test's own, in a directory of its own: the seat-id pin a store mints beside
+    /// its files lands in that directory, and [`sweep`] takes the whole directory away.
     fn path(tag: &str) -> PathBuf {
-        let p =
+        let dir =
             std::env::temp_dir().join(format!("letibot-chat-store-{}-{tag}", std::process::id()));
+        let p = dir.join("chat.json");
         sweep(&p);
+        // Made again after the sweep: a test that writes an old store by hand writes it here,
+        // before any `Chat::open` would have made the directory for its seat-id pin.
+        std::fs::create_dir_all(&dir).expect("a scratch directory");
         p
     }
 
-    /// Remove a store: the log, every segment of it, and the state beside it.
+    /// Remove a store: the log, every segment of it, the state beside it, and the directory the
+    /// test keeps them in.
     fn sweep(p: &Path) {
         for seg in segments(p) {
             let _ = std::fs::remove_file(seg);
         }
         let _ = std::fs::remove_file(state_path(p));
+        if let Some(dir) = p.parent() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 
     fn say(c: &mut Chat, id: &str, room: &str, text: &str) -> Message {
