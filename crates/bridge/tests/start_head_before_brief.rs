@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use letibot_bridge::tools::Bridge;
 use letibot_sessionlog::event::SessionEvent;
+use letibot_sessionlog::testing::wait_for;
 use serde_json::json;
 use world::{Script, World};
 
@@ -68,7 +69,14 @@ fn a_starts_first_card_belongs_to_its_own_bridge_head() {
         "the bridge's head attached after the brief's turn started or its card was raised: \
          {order:?}"
     );
-    let asks = bridge.asks(&session).expect("the started session's asks");
+    // The hub has the card before the bridge's head has read it off the socket.
+    let asks = wait_for("the card to reach the starting bridge", || {
+        let asks = bridge.asks(&session).expect("the started session's asks");
+        asks["asks"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty())
+            .then_some(asks)
+    });
     assert_eq!(
         asks["asks"].as_array().map(Vec::len),
         Some(1),
