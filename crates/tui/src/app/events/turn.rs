@@ -162,6 +162,12 @@ impl App {
                 let pending_echo = self.pending_prompts.first().cloned();
                 let prompt_row = self.items.last().is_some_and(|it| it.kind == "user");
                 let opened_by_prompt = !same_turn && (pending_echo.is_some() || prompt_row);
+                // Where this turn opened: the previous turn's ending, kept or arriving late, is
+                // filed here, ahead of the prompt that opened this one.
+                let opened_at = match previous {
+                    Some(t) if same_turn => t.opened_at,
+                    _ => self.items.len() - usize::from(prompt_row),
+                };
                 let live_from = if same_turn {
                     previous.and_then(|t| t.live_from)
                 } else if opened_by_prompt {
@@ -177,16 +183,16 @@ impl App {
                 if !same_turn {
                     self.turn_prompt_echo = if opened_by_prompt { pending_echo } else { None };
                 }
-                if let Some((ended_id, Some(state))) = ended {
-                    let at = self.items.len() - usize::from(prompt_row);
-                    let n = Note::Ended {
-                        turn_id: ended_id,
-                        state,
-                    };
-                    if !crate::app::notes::holds(&self.notes, &n) {
-                        self.file_note_at(at, n);
+                // A kept ending is a boundary for this turn's live work too: a turn no prompt
+                // opened would otherwise count its work into the stopped turn's run above the line.
+                let filed_at = previous.and_then(|t| t.ending_at);
+                let live_from = match ended {
+                    Some((ended_id, Some(state))) if filed_at.is_none() => {
+                        self.file_ending(opened_at, ended_id, state);
+                        live_from.or(Some(opened_at))
                     }
-                }
+                    _ => live_from.or(filed_at),
+                };
                 self.turn = Some(TurnPane {
                     turn_id,
                     state: Some(TurnState::Running),
@@ -197,6 +203,7 @@ impl App {
                     last_ms: started,
                     turn_rows,
                     live_from,
+                    opened_at,
                     ..TurnPane::default()
                 });
                 // The pane's half goes on EVERY boundary: a lift on `LIVE_RUN` belongs to the round
@@ -379,6 +386,7 @@ impl App {
                 }
             }
             SessionEvent::TurnFinished {
+                turn_id,
                 finish_reason,
                 usage,
                 timings,
@@ -428,7 +436,9 @@ impl App {
                     && self
                         .daemon_protocol
                         .is_none_or(|p| p < letibot_sessionlog::TURN_ENDED_SINCE);
-                if let Some(t) = self.turn.as_mut() {
+                if let Some(t) = self.turn.as_mut()
+                    && same_round(&t.turn_id, &turn_id)
+                {
                     t.progress = None;
                     // The row reads this in `turn_busy`, so a round boundary does not stand it down.
                     t.ends_turn = Some(ends_turn);
@@ -481,15 +491,18 @@ impl App {
                 // a deadline nothing is inside any more. Said before the pane is looked at, because a
                 // round that failed has no wait left whatever the pane still holds.
                 self.end_the_wait_row();
-                if let Some(t) = self.turn.as_mut()
-                    && (t.turn_id == turn_id || turn_id.is_empty())
-                {
-                    t.progress = None;
-                    t.ends_turn = Some(true);
-                    t.state = Some(TurnState::Failed {
-                        error,
-                        partial_kept,
-                    });
+                let state = TurnState::Failed {
+                    error,
+                    partial_kept,
+                };
+                match self.turn.as_mut() {
+                    Some(t) if same_round(&t.turn_id, &turn_id) => {
+                        t.progress = None;
+                        t.ends_turn = Some(true);
+                        t.state = Some(state.clone());
+                        self.file_a_stop(turn_id, state);
+                    }
+                    _ => self.late_ending(turn_id, state),
                 }
                 // A terminal state hands the turn's calls back to the transcript, which does not draw
                 // them while the pane is up. The history is cached, so it is invalidated from the first
@@ -502,15 +515,20 @@ impl App {
                 Disposition::Rendered
             }
             SessionEvent::TurnInterrupted {
+                turn_id,
                 reason,
                 partial_kept,
                 park,
-                ..
             } => {
-                if let Some(t) = self.turn.as_mut() {
-                    t.progress = None;
-                    t.ends_turn = Some(true);
-                    t.state = Some(TurnState::ended_by(&reason, partial_kept, park.as_ref()));
+                let state = TurnState::ended_by(&reason, partial_kept, park.as_ref());
+                match self.turn.as_mut() {
+                    Some(t) if same_round(&t.turn_id, &turn_id) => {
+                        t.progress = None;
+                        t.ends_turn = Some(true);
+                        t.state = Some(state.clone());
+                        self.file_a_stop(turn_id, state);
+                    }
+                    _ => self.late_ending(turn_id, state),
                 }
                 self.turn_ended_ts = self.turn_ended_ts.max(ts);
                 self.end_the_wait_row();
@@ -523,6 +541,61 @@ impl App {
             }
             _ => unreachable!("on_turn_event was handed an event it does not handle"),
         }
+    }
+}
+
+/// Is an ending with this id the pane's own? An empty id on either side is a daemon that does not
+/// say, and is taken as the pane's.
+fn same_round(pane: &str, ended: &str) -> bool {
+    pane == ended || pane.is_empty() || ended.is_empty()
+}
+
+impl App {
+    /// File a turn's ending at the seam where it stopped, once.
+    fn file_ending(&mut self, at: usize, turn_id: String, state: TurnState) {
+        let n = Note::Ended { turn_id, state };
+        if !crate::app::notes::holds(&self.notes, &n) {
+            self.file_note_at(at, n);
+        }
+    }
+
+    /// An operator's stop or an interrupt ends the prompt: it is filed as a row at once, where the
+    /// turn's rows end, and the pane stops drawing it. Other endings wait for the next turn, which
+    /// may be a retry of the same prompt.
+    fn file_a_stop(&mut self, turn_id: String, state: TurnState) {
+        let now = match &state {
+            TurnState::Interrupted { .. } => ending_is_news(&state),
+            TurnState::Failed { error, .. } => {
+                crate::ui::transcript::turn::is_stopped_by_you(error)
+            }
+            _ => false,
+        };
+        let at = self.items.len();
+        let Some(t) = self.turn.as_mut().filter(|t| now && t.ending_at.is_none()) else {
+            return;
+        };
+        t.ending_at = Some(at);
+        let id = if t.turn_id.is_empty() {
+            turn_id
+        } else {
+            t.turn_id.clone()
+        };
+        self.file_ending(at, id, state);
+    }
+
+    /// An ending for a turn the pane no longer draws: it goes where the running turn opened, never
+    /// onto the running turn's pane.
+    fn late_ending(&mut self, turn_id: String, state: TurnState) {
+        let Some(t) = self.turn.as_mut() else {
+            return;
+        };
+        if !ending_is_news(&state) {
+            return;
+        }
+        let at = t.opened_at;
+        t.live_from = t.live_from.or(Some(at));
+        self.file_ending(at, turn_id, state);
+        self.invalidate_history_from(at);
     }
 }
 

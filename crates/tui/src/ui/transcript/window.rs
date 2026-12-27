@@ -201,7 +201,7 @@ impl App {
             && facts.run.is_some_and(|start| {
                 start < self.items.len()
                     && unseen_run_at(&self.runs_index(), live, start).is_some_and(|(s0, end)| {
-                        s0 == start && end == self.items.len() && !self.fold_summary_run(s0, end)
+                        s0 == start && self.run_reaches_foot(end) && !self.fold_summary_run(s0, end)
                     })
             });
         // Does this frame keep a ROW for the run marker? The rung hides the working, the reader is
@@ -224,7 +224,7 @@ impl App {
             let still = (self.marker_row && !open_run && !self.drawn_after_rows)
                 .then(|| unseen_run_at(&runs, live, start))
                 .flatten()
-                .is_some_and(|(s0, e0)| s0 == start && e0 == self.items.len());
+                .is_some_and(|(s0, e0)| s0 == start && self.run_reaches_foot(e0));
             if !still {
                 self.foot_run = None;
                 if start < self.items.len() {
@@ -260,6 +260,7 @@ impl App {
             &self.bound_prompts,
             self.reasoning,
             boundary,
+            &crate::app::ended_seams(&self.notes),
         );
         let walk_carried_live = live.work() > 0
             && !self.drawn_after_rows
@@ -303,7 +304,7 @@ impl App {
             let still = at_the_foot
                 .then(|| unseen_run_at(&runs, live, start))
                 .flatten()
-                .filter(|(s0, e0)| *s0 == start && *e0 == self.items.len());
+                .filter(|(s0, e0)| *s0 == start && self.run_reaches_foot(*e0));
             match still {
                 Some((s0, e0)) => {
                     let live_here = facts.run == Some(s0)
@@ -1098,7 +1099,8 @@ impl App {
         let cards_host = cards_host.as_ref();
         // The runs and the ids, once per frame: the questions below are per row, and
         // re-deriving them from `items` per row makes a long hidden run quadratic.
-        let runs = RunIndex::of(items, *visibility, bound_prompts, think, boundary);
+        let ended = crate::app::ended_seams(notes);
+        let runs = RunIndex::of(items, *visibility, bound_prompts, think, boundary, &ended);
         // The background runs, read off the index the frame built (`app::background`), and whether
         // this rung folds them at all: `loud` draws every notice row as it is.
         let bg: &crate::ui::transcript::background::BackgroundIndex = background;
@@ -1382,6 +1384,7 @@ impl App {
                             // in place: the frame's air would put the counts UNDER the rows they open.
                             && !open_run
                             && end == items.len()
+                            && !ended.contains(&end)
                             && hist_ceiling.is_none()
                             && self.items_below == 0;
                             if at_the_foot {

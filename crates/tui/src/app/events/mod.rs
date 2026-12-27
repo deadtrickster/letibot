@@ -556,10 +556,13 @@ impl App {
         }
         self.heads = s.heads.len();
         let now = self.now_ms;
+        let rows = self.items.len();
         self.turn = s.turn.map(|t| {
             self.model = t.model.clone();
             let mut pane = TurnPane {
                 turn_id: t.turn_id,
+                // Where the turn opened is not in a snapshot: a late ending goes under the rows held.
+                opened_at: rows,
                 // The daemon's stamp of the turn's start, so a head that attached mid-turn has a clock.
                 started_ms: t.began_ms.unwrap_or(0),
                 // A running call carries its start in the log's clock; nothing else here

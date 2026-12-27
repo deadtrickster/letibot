@@ -49,6 +49,7 @@ pub(crate) fn push_turn_pane<'a>(
         settled_calls,
         raw_call,
         state,
+        ending_at,
         ..
     } = t;
     let ind = activity_indent(cfg.width);
@@ -160,7 +161,8 @@ pub(crate) fn push_turn_pane<'a>(
             segs.push(Seg::Owned(raw_call_lines(cfg, raw_call)));
         }
     }
-    if let Some(s) = state {
+    // A filed ending is a transcript row; drawn here too it would sit in the live area.
+    if let Some(s) = state.as_ref().filter(|_| ending_at.is_none()) {
         segs.push(Seg::Owned(turn_footer(cfg, s)));
     }
     cards

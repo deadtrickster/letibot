@@ -89,6 +89,10 @@ pub(crate) struct TurnPane {
     /// previous block. Rows below it belong to this turn; runs ending at or before it never carry
     /// this turn's live work.
     pub(crate) live_from: Option<usize>,
+    /// The row this turn opened at: the previous turn's ending is filed here.
+    pub(crate) opened_at: usize,
+    /// Where this turn's ending was filed as a row, once it was: the pane no longer draws it.
+    pub(crate) ending_at: Option<usize>,
     /// The `ts` of `TurnStarted` and of the last event seen for this turn. The difference is the elapsed
     /// time, taken from the log's own clock: a head reading a recorded session must show the same
     /// elapsed time as the one that watched it.
