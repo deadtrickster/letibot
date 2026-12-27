@@ -227,11 +227,10 @@ pub fn write_folder(dir: &Path, cwd: &Path, id: &SeatId) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    fn a_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("letibot-seat-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("a temporary directory");
-        dir
+    /// A directory of this test's own, which goes when the test ends: a pinned host half and a
+    /// folder's id are files, and a test that left them behind would leave them in the temp dir.
+    fn a_dir(tag: &str) -> letibot_testenv::TempDir {
+        letibot_testenv::TempDir::new(&format!("letibot-seat-{tag}"))
     }
 
     #[test]

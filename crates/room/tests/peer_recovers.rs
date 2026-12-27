@@ -258,6 +258,15 @@ struct Machine {
     wire: Wire,
 }
 
+impl Machine {
+    /// Forget the scratch directory, keeping the box that stands in it: a test that leaves an old
+    /// process behind owns its files. The box goes on running - its peer keeps its links - and a
+    /// room whose directory is gone writes nothing to it.
+    fn release_scratch(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
 impl Drop for Machine {
     fn drop(&mut self) {
         self.server.stop();
@@ -471,7 +480,7 @@ fn a_box_redials_an_away_box_on_the_beacons_it_hears() {
 fn a_box_restarted_on_a_new_port_replaces_the_old_link_without_the_other_restarting() {
     let lan = Lan::new();
     let a = open("port-a", "lab2x1", &lan, Wire::new("lan"));
-    let b1 = open("port-b1", "mac1", &lan, Wire::new("lan"));
+    let mut b1 = open("port-b1", "mac1", &lan, Wire::new("lan"));
     publish_seat(&a.peer, "lab2x1", "s-a1");
     publish_seat(&b1.peer, "mac1", "s-b1");
     let _b1_seat = seat(&b1.server, "s-b1");
@@ -487,6 +496,9 @@ fn a_box_restarted_on_a_new_port_replaces_the_old_link_without_the_other_restart
     // the new box on the same host announces from a fresh port.
     lan.silence("mac1");
     let old_port = b1.peer.port();
+    // The box is forgotten whole - that is the old process - and its scratch directory is not:
+    // what a test leaves running is not a reason to leave its files behind.
+    b1.release_scratch();
     std::mem::forget(b1);
     let b2 = open("port-b2", "mac1", &lan, Wire::new("lan"));
     assert_ne!(b2.peer.port(), old_port, "a restart binds another port");

@@ -55,6 +55,13 @@ const PARKED_MARK_MS: u64 = 10 * 60_000;
 /// How often a manager-held listener's accept loop looks at the stop flag.
 const ACCEPT_TICK_MS: libc::c_int = 200;
 
+/// The longest the clock thread sleeps without looking at the stop flag: `stop` joins it, so a
+/// stop is answered in a slice of the sweep's period rather than at the end of one.
+const CLOCK_SLICE_MS: u64 = 50;
+
+/// The same for the thread that drains the peer's events.
+const PEER_EVENT_TICK_MS: u64 = 50;
+
 /// How long an ask's other end may be gone before the operator is asked to restart it. A restart
 /// inside the grace is invisible; a longer wait leaves a plan blocked unannounced. It never
 /// settles anything - only the explicit verbs and a deleted session do that.
@@ -318,9 +325,15 @@ struct Inner {
     blob_rewrites: AtomicU64,
     /// The listener came from a socket manager, which owns the socket file.
     inherited: bool,
-    /// The polled accept thread of an inherited listener, joined by `stop` so nothing accepts
-    /// on the manager's socket after it returns.
-    accept: Mutex<Option<std::thread::JoinHandle<()>>>,
+    /// Every thread this server started - the accept loop, the clock, the peer's event reader, and
+    /// one reader and one writer per connection. `stop` drains and joins them, so nothing of this
+    /// room writes after it returns: a coordinator's threads outliving it is how a test's scratch
+    /// directory is written after the test removed it.
+    threads: Mutex<Vec<std::thread::JoinHandle<()>>>,
+    /// The socket of each connection that has no [`Conn`] yet: a peer that connects and never says
+    /// `Hello` is a thread parked on a read, and only shutting the socket ends it before
+    /// [`HELLO_TIMEOUT`]. The connection's thread takes its entry out when it ends.
+    raw: Mutex<BTreeMap<u64, UnixStream>>,
     /// The label each seat is drawn by, by seat id: what [`Request::Nick`] set. Display only -
     /// nothing is keyed on it, and a seat with no entry is drawn by the name it speaks as.
     nicks: Mutex<BTreeMap<String, String>>,
@@ -430,9 +443,49 @@ struct Pending {
 
 /// A handle to a running server - what the coordinator's own threads use: the tie-breaker reads
 /// the open questions through it, and the daemon reads the census for its banner.
-#[derive(Clone)]
 pub struct Server {
     inner: Arc<Inner>,
+    /// This handle is the one [`Server::serve`] answered with, and the one that ends the room: its
+    /// drop stops serving and joins the threads. The clones this room hands its own threads are not
+    /// owners, so a thread ending is never a room stopping.
+    owner: bool,
+}
+
+/// A handle to the same room, which never ends it: only the handle `serve` answered with does.
+impl Clone for Server {
+    fn clone(&self) -> Server {
+        Server {
+            inner: Arc::clone(&self.inner),
+            owner: false,
+        }
+    }
+}
+
+/// A room whose owner handle is dropped stops serving: the threads are joined and the socket is
+/// unbound, so nothing of this room writes after the handle that stood for it is gone.
+impl Drop for Server {
+    fn drop(&mut self) {
+        if self.owner {
+            self.stop();
+        }
+    }
+}
+
+/// One connection's socket while it has no [`Conn`] yet - see [`Server::raw_conn`]. Its drop is the
+/// connection's thread ending: the socket leaves [`Inner::raw`] and `stop` no longer reaches it.
+struct RawConn {
+    id: u64,
+    inner: Arc<Inner>,
+}
+
+impl Drop for RawConn {
+    fn drop(&mut self) {
+        self.inner
+            .raw
+            .lock()
+            .expect("the raw sockets lock")
+            .remove(&self.id);
+    }
 }
 
 impl std::fmt::Debug for Server {
@@ -535,7 +588,8 @@ impl Server {
                 stop: AtomicBool::new(false),
                 served: AtomicU64::new(0),
                 inherited,
-                accept: Mutex::new(None),
+                threads: Mutex::new(Vec::new()),
+                raw: Mutex::new(BTreeMap::new()),
                 nicks: Mutex::new(BTreeMap::new()),
                 ids_of: Mutex::new(BTreeMap::new()),
                 peer: Mutex::new(None),
@@ -551,12 +605,9 @@ impl Server {
                 bursts: Mutex::new(BTreeMap::new()),
                 join_seam: Mutex::new(None),
             }),
+            owner: true,
         };
-        if inherited {
-            server.spawn_accept_polled(listener)?;
-        } else {
-            server.spawn_accept(listener);
-        }
+        server.spawn_accept(listener)?;
         server.spawn_clock();
         Ok(server)
     }
@@ -670,7 +721,11 @@ impl Server {
             let weak = Arc::downgrade(&self.inner);
             peer.on_seats(Arc::new(move |host: &str, seats: &[SeatProfile]| {
                 if let Some(inner) = weak.upgrade() {
-                    Server { inner }.remember_seats(host, seats);
+                    Server {
+                        inner,
+                        owner: false,
+                    }
+                    .remember_seats(host, seats);
                 }
             }));
         }
@@ -678,26 +733,38 @@ impl Server {
             let weak = Arc::downgrade(&self.inner);
             peer.on_blob(Arc::new(move |chunk| {
                 if let Some(inner) = weak.upgrade() {
-                    Server { inner }.accept_peer_blob(chunk);
+                    Server {
+                        inner,
+                        owner: false,
+                    }
+                    .accept_peer_blob(chunk);
                 }
             }));
         }
         *self.inner.peer.lock().expect("the peer lock") = Some(peer);
         let server = self.clone();
-        std::thread::spawn(move || {
-            while !server.inner.stop.load(Ordering::SeqCst) {
-                match events.recv_timeout(std::time::Duration::from_millis(500)) {
-                    Ok(event) => server.on_peer_event(event),
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        // A slice, not half a second: `stop` joins this thread, and the wait it interrupts is a
+        // wait for news that is not coming.
+        if let Ok(h) = std::thread::Builder::new()
+            .name("room-peer".into())
+            .spawn(move || {
+                while !server.inner.stop.load(Ordering::SeqCst) {
+                    match events.recv_timeout(std::time::Duration::from_millis(PEER_EVENT_TICK_MS))
+                    {
+                        Ok(event) => server.on_peer_event(event),
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    }
                 }
-            }
-            // The peer goes with the reader: a stopped coordinator announces nothing and answers
-            // nobody, and an object left behind would keep a TCP socket for a room that is gone.
-            if let Some(peer) = server.inner.peer.lock().expect("the peer lock").take() {
-                peer.stop();
-            }
-        });
+                // The peer goes with the reader: a stopped coordinator announces nothing and answers
+                // nobody, and an object left behind would keep a TCP socket for a room that is gone.
+                if let Some(peer) = server.inner.peer.lock().expect("the peer lock").take() {
+                    peer.stop();
+                }
+            })
+        {
+            self.inner.threads.lock().expect("the threads lock").push(h);
+        }
         self
     }
 
@@ -2802,16 +2869,46 @@ impl Server {
     }
 
     /// Stop serving - the socket is unbound and the lease given back. Called on an orderly
-    /// stop; a killed coordinator leaves both behind on purpose, and its lease is what tells the
-    /// next one that it was killed rather than that it never existed.
+    /// stop, and by the drop of the handle [`Server::serve`] answered with; a killed coordinator
+    /// leaves both behind on purpose, and its lease is what tells the next one that it was killed
+    /// rather than that it never existed.
+    ///
+    /// Every thread this room started is joined before this returns, so a caller that removes the
+    /// files beside the socket afterwards removes nothing a room thread is still writing.
     pub fn stop(&self) {
         self.inner.stop.store(true, Ordering::SeqCst);
-        let accept = self.inner.accept.lock().expect("the accept lock").take();
-        if let Some(h) = accept
-            && h.thread().id() != std::thread::current().id()
-        {
-            let _ = h.join();
+        // A connection whose peer is gone is already closed; this wakes the ones still reading so
+        // their threads end rather than waiting for a client that will never write again. A
+        // connection that has not said `Hello` yet has no `Conn`, and is woken by its raw socket.
+        let mut sockets: Vec<UnixStream> = self
+            .inner
+            .conns
+            .lock()
+            .expect("the connections lock")
+            .values()
+            .map(|c| c.socket.try_clone())
+            .filter_map(Result::ok)
+            .collect();
+        sockets.extend(
+            self.inner
+                .raw
+                .lock()
+                .expect("the raw sockets lock")
+                .values()
+                .filter_map(|s| s.try_clone().ok()),
+        );
+        for socket in sockets {
+            let _ = socket.shutdown(std::net::Shutdown::Both);
         }
+        // The accept loop is parked in `poll` for a tick; one connection this server makes wakes
+        // it now. Only on a socket this server bound: on a manager's listener a connect would leave
+        // a connection in the backlog for the next coordinator to accept.
+        if !self.inner.inherited
+            && let Ok(wake) = UnixStream::connect(&self.inner.path)
+        {
+            let _ = wake.shutdown(std::net::Shutdown::Both);
+        }
+        self.join_threads();
         if !self.inner.inherited {
             let _ = std::fs::remove_file(&self.inner.path);
         }
@@ -2821,23 +2918,36 @@ impl Server {
         if let Some(lease) = self.inner.lease.lock().expect("the lease lock").as_ref() {
             let _ = lease.release();
         }
-        // A connection whose peer is gone is already closed; this wakes the ones still reading so
-        // their threads end rather than waiting for a client that will never write again.
-        for conn in self
-            .inner
-            .conns
-            .lock()
-            .expect("the connections lock")
-            .values()
-        {
-            let _ = conn.socket.shutdown(std::net::Shutdown::Both);
-        }
         // Every line or mark owed to a box that acks is in the held store before it goes on the
-        // wire (ship_tracked), so an orderly stop leaves nothing owed only in memory.
+        // wire (ship_tracked), so an orderly stop leaves nothing owed only in memory. The signal
+        // ledger's own writer is on another thread, and this is what puts its lines on disk.
+        self.inner.signals.lock().expect("the signals lock").flush();
         // Peering goes with the room: a box that is stopping says goodbye on every link and hears
         // no more beacons, rather than staying a name on the LAN that answers nothing.
         if let Some(peer) = self.inner.peer.lock().expect("the peer lock").take() {
             peer.stop();
+        }
+    }
+
+    /// Join every thread this room started. Twice over: a thread spawned between the flag and the
+    /// first pass registers itself after it, and every thread's body leaves at once when the flag
+    /// is up, so the second pass ends with none left. Never holding the lock across a join - the
+    /// threads in it take that lock to register their own.
+    fn join_threads(&self) {
+        for _ in 0..2 {
+            let handles: Vec<std::thread::JoinHandle<()>> = {
+                let mut threads = self.inner.threads.lock().expect("the threads lock");
+                threads.drain(..).collect()
+            };
+            if handles.is_empty() {
+                return;
+            }
+            for h in handles {
+                // A thread that stops the room itself is not a thread that can wait for the join.
+                if h.thread().id() != std::thread::current().id() {
+                    let _ = h.join();
+                }
+            }
         }
     }
 
@@ -8424,26 +8534,11 @@ impl Server {
 
     // ===== The threads =====
 
-    fn spawn_accept(&self, listener: UnixListener) {
-        let me = self.clone();
-        let _ = std::thread::Builder::new()
-            .name("room-accept".into())
-            .spawn(move || {
-                for stream in listener.incoming() {
-                    if me.inner.stop.load(Ordering::SeqCst) {
-                        break;
-                    }
-                    match stream {
-                        Ok(stream) => Server::clone(&me).serve_one(stream),
-                        Err(_) => break,
-                    }
-                }
-            });
-    }
-
-    /// The accept loop on a manager's listener: polled, so a stop is seen within a tick and a
-    /// connection that arrives after it stays queued in the kernel for the next coordinator.
-    fn spawn_accept_polled(&self, listener: UnixListener) -> std::io::Result<()> {
+    /// The accept loop, polled rather than parked in `accept`: a stop is seen within a tick (and
+    /// at once on the connect [`Server::stop`] makes), so this thread is one `stop` can join, and a
+    /// connection that arrives after it stays queued in the kernel - for the next coordinator on a
+    /// manager's listener, and for nobody on a socket this server unbinds.
+    fn spawn_accept(&self, listener: UnixListener) -> std::io::Result<()> {
         use std::os::fd::AsRawFd;
         listener.set_nonblocking(true)?;
         let me = self.clone();
@@ -8468,16 +8563,22 @@ impl Server {
                     }
                 }
             })?;
-        *self.inner.accept.lock().expect("the accept lock") = Some(h);
+        self.inner.threads.lock().expect("the threads lock").push(h);
         Ok(())
     }
 
     /// One connection, one thread - `Hello` first, then a read loop.
     fn serve_one(self, stream: UnixStream) {
         let me = self.clone();
-        let _ = std::thread::Builder::new()
+        let h = std::thread::Builder::new()
             .name("room-conn".into())
             .spawn(move || {
+                // A connection that arrived as the room stopped has nothing to say to a room that
+                // is gone, and a thread that started after `stop` drained the list would not be
+                // joined: it leaves before it touches anything.
+                if me.inner.stop.load(Ordering::SeqCst) {
+                    return;
+                }
                 // The door, before a byte is read: the socket is this user's own and a peer is
                 // checked anyway. It costs one syscall and it refuses a descriptor inherited from
                 // another uid, which a file's mode cannot see.
@@ -8504,6 +8605,10 @@ impl Server {
                     let _ = w.shutdown(std::net::Shutdown::Both);
                     return;
                 }
+                // Reachable by `stop` from here on, until the connection is registered as a `Conn`
+                // or the thread ends: a peer that never says `Hello` is a read parked on a socket
+                // and nothing but the socket ends it before `HELLO_TIMEOUT`.
+                let _raw = me.raw_conn(&stream);
                 let writer = match stream.try_clone() {
                     Ok(w) => w,
                     Err(_) => return,
@@ -8733,7 +8838,12 @@ impl Server {
                 // What was said while this principal had no connection, pushed now that it has
                 // one. After the `Welcome`, and after the connection is registered, so a message
                 // said during the delivery reaches it by one door or the other and not neither.
-                spawn_writer(speaker.session.clone(), their_writer, frames);
+                spawn_writer(
+                    &me.inner.threads,
+                    speaker.session.clone(),
+                    their_writer,
+                    frames,
+                );
                 me.deliver_pending(&conn, &speaker.session, digest);
 
                 // The read loop. Every frame is answered, and every event the answer carries
@@ -8856,16 +8966,44 @@ impl Server {
                 // makes one.
                 me.end_if_empty(&project);
             });
+        match h {
+            Ok(h) => self.inner.threads.lock().expect("the threads lock").push(h),
+            Err(e) => eprintln!("room: a connection thread not started ({e})"),
+        }
+    }
+
+    /// Put a connection's socket where [`Server::stop`] can shut it down while the connection has
+    /// no [`Conn`] yet - see [`Inner::raw`]. The guard takes it back out when the thread ends.
+    fn raw_conn(&self, stream: &UnixStream) -> RawConn {
+        let id = self.inner.next_conn.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Ok(clone) = stream.try_clone() {
+            self.inner
+                .raw
+                .lock()
+                .expect("the raw sockets lock")
+                .insert(id, clone);
+        }
+        RawConn {
+            id,
+            inner: Arc::clone(&self.inner),
+        }
     }
 
     fn spawn_clock(&self) {
         let me = self.clone();
-        let _ = std::thread::Builder::new()
+        let h = std::thread::Builder::new()
             .name("room-clock".into())
             .spawn(move || {
                 let mut last_beat = 0u64;
                 while !me.inner.stop.load(Ordering::SeqCst) {
-                    std::thread::sleep(std::time::Duration::from_millis(me.inner.sweep_every_ms));
+                    // The period in slices: `stop` joins this thread, and a sweep is due at the end
+                    // of the period, so a stop is answered in a slice rather than in a period.
+                    let mut left = me.inner.sweep_every_ms;
+                    while left > 0 && !me.inner.stop.load(Ordering::SeqCst) {
+                        let step = left.min(CLOCK_SLICE_MS);
+                        std::thread::sleep(std::time::Duration::from_millis(step));
+                        left -= step;
+                    }
                     if me.inner.stop.load(Ordering::SeqCst) {
                         break;
                     }
@@ -8883,6 +9021,10 @@ impl Server {
                     me.tick(now);
                 }
             });
+        match h {
+            Ok(h) => self.inner.threads.lock().expect("the threads lock").push(h),
+            Err(e) => eprintln!("room: the clock thread not started ({e})"),
+        }
     }
 
     // ===== Routing =====
@@ -9495,13 +9637,14 @@ fn is_chat_frame(frame: &Request) -> bool {
 /// connection when the socket will not take one. The timeout is the point - a peer that stopped
 /// reading must cost its own thread and nobody else's turn.
 fn spawn_writer(
+    threads: &Mutex<Vec<std::thread::JoinHandle<()>>>,
     session: String,
     mut socket: UnixStream,
     frames: std::sync::mpsc::Receiver<Response>,
 ) {
     let name = format!("room-write-{session}");
     let _ = socket.set_write_timeout(Some(WRITE_TIMEOUT));
-    let _ = std::thread::Builder::new().name(name).spawn(move || {
+    match std::thread::Builder::new().name(name).spawn(move || {
         for frame in frames {
             if let Err(e) = write_frame(&mut socket, &frame) {
                 let why = match e.kind() {
@@ -9517,7 +9660,10 @@ fn spawn_writer(
         // The read loop is blocked on a peer that will never write again, and the socket is the
         // only thing that can end it.
         let _ = socket.shutdown(std::net::Shutdown::Both);
-    });
+    }) {
+        Ok(h) => threads.lock().expect("the threads lock").push(h),
+        Err(e) => eprintln!("room: a writer thread not started ({e})"),
+    }
 }
 
 /// One frame, one line of JSON. A line rather than a length prefix because the two ends are this
