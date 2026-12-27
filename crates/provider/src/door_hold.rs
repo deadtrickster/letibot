@@ -1,8 +1,5 @@
-//! A hold on one model door, for every session on this box: rounds queue until it is released or
-//! its deadline passes, then leave oldest first. The design is `docs/door-hold.md`.
-//!
-//! Files and not a daemon's memory: every folder has a daemon of its own, and one door serves them
-//! all. A ticket is locked by the process that waits, so a dead daemon's place frees itself.
+//! A hold on one model door for every session on this box (`docs/door-hold.md`). Files, because every
+//! folder has a daemon of its own; a waiting process locks its ticket, so a dead one frees its place.
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
