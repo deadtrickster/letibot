@@ -8,6 +8,8 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use letibot_vt::program_status;
+
 use super::Pty;
 use super::scope::{Cgroup2, Reaping, ScopeId, ScopeTree, join_script};
 use super::shell::set_size;
@@ -224,6 +226,9 @@ pub struct TermSession {
     /// than a mutex because every reader asks a yes/no question about a pane, which is no
     /// place to take a lock.
     ended: Arc<AtomicBool>,
+    /// What the program reported of itself over the Program Status Protocol (OSC 7501), kept by the
+    /// reader thread that answers the protocol's probe on this pty.
+    status: Arc<Mutex<program_status::Records>>,
     closed: bool,
 }
 
@@ -324,6 +329,7 @@ impl TermSession {
 
         let closing: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
         let ended = Arc::new(AtomicBool::new(false));
+        let status = Arc::new(Mutex::new(program_status::Records::new()));
         let mut reader = master
             .try_clone()
             .map_err(|e| TermError::Start(format!("the pty master: {e}")))?;
@@ -338,19 +344,45 @@ impl TermSession {
             let sink = Arc::clone(&sink);
             let closing = Arc::clone(&closing);
             let ended = Arc::clone(&ended);
+            let status = Arc::clone(&status);
             let thread = std::thread::Builder::new()
                 .name("term-pane".into())
                 .spawn(move || {
+                    let mut scanner = program_status::Scanner::new();
                     let mut buf = [0u8; READ_CHUNK];
                     loop {
                         match reader.read(&mut buf) {
                             Ok(0) => break,
-                            Ok(n) => sink.output(&buf[..n]),
+                            Ok(n) => {
+                                let chunk = &buf[..n];
+                                // A program speaks the protocol only once its terminal answers the
+                                // probe, and the answer is a write to the pty it reads.
+                                let events = scanner.feed(chunk);
+                                if events.iter().any(|(_, e)| {
+                                    matches!(
+                                        e,
+                                        program_status::Event::Message(
+                                            program_status::Message::Query
+                                        )
+                                    )
+                                }) {
+                                    let _ = reader.write_all(program_status::query_reply());
+                                }
+                                if let Ok(mut records) = status.lock() {
+                                    records.observe(&events);
+                                }
+                                sink.output(chunk);
+                            }
                             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                             // `EIO` is this platform's end-of-pty, not a failure: it is what a
                             // read on the master returns once the last slave is closed.
                             Err(_) => break,
                         }
+                    }
+                    // The program is gone, so its working and blocked records go with it; a done or
+                    // error record stays for whoever looks next.
+                    if let Ok(mut records) = status.lock() {
+                        records.end_program();
                     }
                     let code = child.wait().ok().and_then(|s| s.code());
                     let why = match closing.lock().ok().and_then(|c| c.clone()) {
@@ -374,6 +406,7 @@ impl TermSession {
             tree: cfg.tree.clone(),
             closing,
             ended,
+            status,
             closed: false,
         })
     }
@@ -382,6 +415,12 @@ impl TermSession {
     /// member of the pane's cgroup.
     pub fn pid(&self) -> i32 {
         self.pid
+    }
+
+    /// The program's own word about what it is doing, from the Program Status Protocol: `blocked:
+    /// permission · approve Write: src/lib.rs` while it waits on the person. `None` until it speaks.
+    pub fn status(&self) -> Option<program_status::Record> {
+        self.status.lock().ok().and_then(|records| records.root())
     }
 
     /// A keystroke, or a paste, or anything else the operator's terminal sent, verbatim: the
@@ -642,6 +681,50 @@ mod tests {
             sink.wait_ended(PATIENCE).is_some(),
             "the program exited, so the pane must have reported an end"
         );
+    }
+
+    /// The pane is the program's terminal, so it answers the Program Status Protocol's probe on the
+    /// pty the program reads, and keeps what the program then reports of itself: the program's own
+    /// word, which is the one thing a blocked agent cannot send through its own socket.
+    #[test]
+    fn the_pane_answers_the_program_status_probe_and_keeps_its_record() {
+        // The probe, the reply read off the tty it is written to, then a blocked report: what
+        // `claude` does when it holds a permission prompt.
+        const SPEAKS: &str = "stty raw -echo; printf '\\033]7501;?\\007'; \
+                               reply=$(dd bs=1 count=80 < /dev/tty 2>/dev/null); \
+                               printf 'REPLY:%s:END\\n' \"$reply\"; \
+                               printf '\\033]7501;state=blocked:kind=permission:msg=aGVsbG8=\\007'; \
+                               sleep 5";
+        let (s, sink) = pane(SPEAKS);
+        let want = program_status::query_reply();
+        let deadline = std::time::Instant::now() + PATIENCE;
+        let mut answered = false;
+        while std::time::Instant::now() < deadline {
+            if sink.bytes().windows(want.len()).any(|w| w == want) {
+                answered = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            answered,
+            "the pane must answer the probe with the protocol's reply, saw {:?}",
+            sink.text()
+        );
+        let mut record = None;
+        while std::time::Instant::now() < deadline {
+            record = s.status();
+            if record
+                .as_ref()
+                .is_some_and(|r| r.state == program_status::State::Blocked)
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let record = record.expect("the program's report, kept by the pane");
+        assert_eq!(record.line(), "blocked: permission \u{b7} hello");
+        assert_eq!(record.app, None);
     }
 
     /// A pane on this box's real tree, in a scope of its own capped at `cap` bytes. The scope is

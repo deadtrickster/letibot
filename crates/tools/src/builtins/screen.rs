@@ -447,8 +447,16 @@ fn view(id: u32, live: &Live, settled: bool) -> String {
         None if settled => "running".to_string(),
         None => "running, output still arriving".to_string(),
     };
+    // The program's own word over the Program Status Protocol, when it speaks it: a screen that
+    // reads as "working" to the eye while the program waits on a permission prompt is the one
+    // thing a driver of an agent CLI cannot see in the rows.
+    let program = live
+        .session
+        .status()
+        .map(|r| format!(", program {}", r.line()))
+        .unwrap_or_default();
     let mut out = format!(
-        "screen {id} {cols}x{rows}, cursor row {cr} col {cc}{}, {state}{}\n",
+        "screen {id} {cols}x{rows}, cursor row {cr} col {cc}{}, {state}{program}{}\n",
         if vt.cursor_visible() { "" } else { " (hidden)" },
         if vt.alternate() {
             ", alternate screen"
