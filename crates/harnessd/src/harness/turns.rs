@@ -2936,6 +2936,7 @@ impl Harness {
                 // The new model's window may be the smaller: the wall is the existing door's.
                 self.stop_the_turn_at_the_wall(round)?;
             }
+            self.rolling_beside_turn();
             // The card's facts, as of this round.
             self.note_switch_facts();
             // Every round is activity: a package runs its whole brief as one turn, and a lease

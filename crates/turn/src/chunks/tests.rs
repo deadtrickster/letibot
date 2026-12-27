@@ -101,6 +101,23 @@ fn a_chunk_is_eligible_three_exchanges_later() {
 }
 
 #[test]
+fn a_chunk_inside_a_turn_is_eligible_ten_rounds_later() {
+    let mut items = vec![user("go"), said("x")];
+    let c = Chunk {
+        from: 0,
+        to: 2,
+        tokens: 2,
+    };
+    for n in 0..ROUNDS_AFTER {
+        assert!(!eligible_in_turn(&items, &c), "{n} rounds is too young");
+        items.push(call("c", "read", r#"{"path":"/a.rs"}"#));
+        items.push(result("c", "read", true, "body"));
+    }
+    assert!(eligible_in_turn(&items, &c));
+    assert!(!eligible(&items, &c), "a pause still counts exchanges");
+}
+
+#[test]
 fn the_head_counts_frozen_segments_and_the_facts_item() {
     let items = vec![
         segment_item(&render_segment(1, "## Decisions\n- a", "", "")),

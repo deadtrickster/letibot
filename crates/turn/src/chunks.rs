@@ -20,6 +20,10 @@ pub const SOFT_LINE_PER_MILLE: u64 = 500;
 /// A closed chunk is summarised once this many exchanges were appended after it.
 pub const EXCHANGES_AFTER: usize = 3;
 
+/// Inside a running turn no exchange starts, so a closed chunk there is old enough after this many
+/// rounds. They stay in the raw tail at a wall.
+pub const ROUNDS_AFTER: usize = 10;
+
 /// A composed base that frees less than this share of the request is not taken.
 pub const MIN_SHRINK_PER_MILLE: u64 = 200;
 
@@ -180,6 +184,17 @@ pub fn next_chunk(
 /// Whether a closed chunk is old enough to summarise.
 pub fn eligible(items: &[TranscriptItem], chunk: &Chunk) -> bool {
     exchanges_from(items, chunk.to) >= EXCHANGES_AFTER
+}
+
+/// [`eligible`] while a turn runs: its rounds age a chunk too.
+pub fn eligible_in_turn(items: &[TranscriptItem], chunk: &Chunk) -> bool {
+    let rounds = items
+        .get(chunk.to..)
+        .unwrap_or_default()
+        .iter()
+        .filter(|i| matches!(i, TranscriptItem::Assistant { .. }))
+        .count();
+    rounds >= ROUNDS_AFTER || eligible(items, chunk)
 }
 
 /// What a chunk's record is asked for, in tokens: an eighth of the chunk, between 1k and 4k. A cap,

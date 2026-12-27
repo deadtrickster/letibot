@@ -120,6 +120,32 @@ impl Harness {
         self.seat_reading(&url, &pc.name, limit).numbers(limit)
     }
 
+    /// Whether the session's door holds background work behind a live request: ours, not pinned to
+    /// the interactive queue, and with a stated seat count to leave room in.
+    pub(crate) fn has_batch_lane(&self) -> bool {
+        use letibot_provider::priority::Priority;
+        let file = self.cfg.providers_file.as_deref();
+        self.cfg.provider.as_ref().is_some_and(|pc| {
+            pc.self_hosted(file)
+                && pc.priority(file) != Some(Priority::Interactive)
+                && self.seat_limit_of(pc).is_some()
+        })
+    }
+
+    /// Whether the door has a seat for background work and still one for the round about to go. A
+    /// server that does not count its seats has none to spare.
+    pub(crate) fn has_a_seat_beside_the_turn(&self) -> bool {
+        let Some(pc) = self.cfg.provider.as_ref() else {
+            return false;
+        };
+        let Some((url, limit)) = self.seat_limit_of(pc) else {
+            return false;
+        };
+        self.seat_reading(&url, &pc.name, limit)
+            .numbers(limit)
+            .is_some_and(|(taken, capacity)| taken + 2 <= capacity)
+    }
+
     /// The round's own wait, asked just before it goes out, on the door this session is on now. A
     /// seat is the SERVER's to hand out: this box's own count of its sessions would miss every
     /// other host driving the same machine, which is the whole reason the key exists.
@@ -137,6 +163,10 @@ impl Harness {
             return Ok(SeatWait::Free);
         }
         let (busy, capacity) = first.numbers(limit).unwrap_or((limit, limit));
+        // This session's own chunk summary gives its seat back before the round waits for one.
+        if self.rolling_stop_piece() && busy <= capacity {
+            return Ok(SeatWait::Free);
+        }
         self.hub.warn(
             "model_seat_wait",
             format!("waiting for a seat on `{door}` ({busy}/{capacity} busy)"),

@@ -1,6 +1,7 @@
-//! Rolling compaction, level 1: chunk summaries written in a session's pauses, at batch priority,
-//! and a wall that composes its base from them with no summary turn. Off unless
-//! `LETIBOT_ROLLING_COMPACTION` is on; the fold at the wall is today's whenever no chunk is stored.
+//! Rolling compaction, level 1: chunk summaries written at batch priority in a session's pauses,
+//! and beside a running turn on a door with a batch lane and a seat to spare, and a wall that
+//! composes its base from them with no summary turn. Off unless `[rolling_compaction]` or
+//! `LETIBOT_ROLLING_COMPACTION` says on; the fold at the wall is today's whenever no chunk is stored.
 //!
 //! The base a swap leaves is `segments + facts + tail`. Segments the transcript already opens with
 //! are carried byte for byte and new ones appended, so the door re-prefills from the first new
@@ -258,6 +259,8 @@ pub(crate) struct Job {
     pub door: String,
     pub predicted_ms: u64,
     pub preempted: u32,
+    /// A turn ran while the piece did, so its time is the door's queue and not its speed.
+    pub beside: bool,
 }
 
 /// What a piece came back with.
@@ -370,14 +373,15 @@ struct Composed {
 }
 
 impl Harness {
-    /// A turn is starting: a piece in flight is stopped, and the pause it ends is recorded.
+    /// A turn is starting: the pause it ends is recorded, and a piece in flight is stopped unless
+    /// the door parks batch work for the turn.
     pub(crate) fn rolling_turn_starts(&mut self) {
         self.rolling.look_at = None;
         self.shadow_turn_starts();
-        if let Some(r) = self.rolling.running.take() {
-            let key = (r.job.transcript_id.clone(), r.job.chunk.from);
-            *self.rolling.preempted.entry(key).or_insert(0) += 1;
-            // Dropping it sets the flag; the thread frees the door when the request returns.
+        if !(self.rolling_on() && self.has_batch_lane()) {
+            self.rolling_stop_piece();
+        } else if let Some(r) = self.rolling.running.as_mut() {
+            r.job.beside = true;
         }
         if let Some(since) = self.rolling.idle_since.take() {
             let gap = since.elapsed();
@@ -388,6 +392,18 @@ impl Harness {
                 }
             }
         }
+    }
+
+    /// Stop the piece in flight, counted against its chunk. False when none holds a seat.
+    pub(crate) fn rolling_stop_piece(&mut self) -> bool {
+        let working = |r: &mut Running| r.slot.lock().unwrap_or_else(|e| e.into_inner()).is_none();
+        let Some(r) = self.rolling.running.take_if(working) else {
+            return false;
+        };
+        let key = (r.job.transcript_id.clone(), r.job.chunk.from);
+        *self.rolling.preempted.entry(key).or_insert(0) += 1;
+        // Dropping it sets the flag; the thread frees the door when the request returns.
+        true
     }
 
     /// The turn tail is done: the session is idle from now, unless no turn started and the pause
@@ -598,12 +614,24 @@ impl Harness {
         let sizes = self.fold_sizes(items);
         let size = chunks::chunk_size(window, self.chunk_cap_in_ledger());
         let chunk = chunks::next_chunk(items, &sizes, from, size)?;
-        if !chunks::eligible(items, &chunk) {
+        let beside = self.prompt_in_flight.load(Ordering::SeqCst);
+        let old_enough = if beside {
+            chunks::eligible_in_turn(items, &chunk)
+        } else {
+            chunks::eligible(items, &chunk)
+        };
+        if !old_enough {
             return None;
         }
         let upto = if as_of_eligibility {
             let next = chunks::next_exchanges(items, chunk.to, chunks::EXCHANGES_AFTER);
             chunk.to + next.len()
+        } else if beside {
+            // The last round's own prompt, which the door has read: the piece prefills no history.
+            items
+                .iter()
+                .rposition(|i| matches!(i, TranscriptItem::Assistant { .. }))
+                .map_or(items.len(), |at| at.max(chunk.to))
         } else {
             items.len()
         };
@@ -643,6 +671,7 @@ impl Harness {
                 .get(&(self.transcript_id.clone(), chunk.from))
                 .copied()
                 .unwrap_or(0),
+            beside,
             door,
         })
     }
@@ -671,8 +700,7 @@ impl Harness {
             return false;
         }
         // Below the soft line nothing is summarised: a short session costs nothing.
-        let window = fold_budget(&self.cfg);
-        if self.sent_len() * 1000 < window * chunks::SOFT_LINE_PER_MILLE {
+        if !self.past_the_soft_line() {
             return false;
         }
         let job = match self.rolling.reask.take() {
@@ -694,6 +722,41 @@ impl Harness {
             self.rolling.reask = job.reask.is_some().then_some(job);
             return false;
         }
+        self.rolling_send(job)
+    }
+
+    /// Whether the conversation is long enough for its chunks to be summarised.
+    fn past_the_soft_line(&self) -> bool {
+        self.sent_len() * 1000 >= fold_budget(&self.cfg) * chunks::SOFT_LINE_PER_MILLE
+    }
+
+    /// Between two rounds of a running turn: take in a finished piece, and start the next one when
+    /// the door has a batch lane and a seat neither the turn nor anybody else needs.
+    pub(crate) fn rolling_beside_turn(&mut self) {
+        if self.compacting || !self.rolling_on() {
+            return;
+        }
+        self.rolling_collect();
+        if self.rolling.running.is_some() || !self.has_batch_lane() || !self.past_the_soft_line() {
+            return;
+        }
+        let job = match self.rolling.reask.take() {
+            Some(j) => Some(j),
+            None => self.rolling_next_job(false),
+        };
+        let Some(job) = job else {
+            return;
+        };
+        // Asked last: it is the one question that costs a request.
+        if self.has_a_seat_beside_the_turn() {
+            self.rolling_send(job);
+        } else {
+            self.rolling.reask = job.reask.is_some().then_some(job);
+        }
+    }
+
+    /// Send one piece off this thread, unless another piece is on its door.
+    fn rolling_send(&mut self, job: Job) -> bool {
         let Some(door) = self.rolling_door() else {
             return false;
         };
@@ -747,7 +810,7 @@ impl Harness {
             return;
         }
         let ok_request = answer.error.is_none();
-        if ok_request {
+        if ok_request && !job.beside {
             note_rate(&job.door, answer.wall_ms, answer.generated_tokens);
         }
         // The conversation moved under the piece (a fork, an undo): its record describes nothing.
@@ -884,7 +947,8 @@ impl Harness {
             .attr("reused_tokens", answer.cached_tokens)
             .attr("predicted_ms", job.predicted_ms)
             .attr("preemptions", job.preempted)
-            .attr("attempt", job.attempt);
+            .attr("attempt", job.attempt)
+            .attr("beside_turn", job.beside);
         if let Some(v) = verdict {
             let per_cent = |name: &str| v.fidelity.level(name).map(|l| l.per_cent());
             e = e

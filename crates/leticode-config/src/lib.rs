@@ -3492,8 +3492,9 @@ pub struct SessionKeys {
 }
 
 /// `[rolling_compaction]` in the user's `leticode.toml`: the doors whose sessions summarise chunks
-/// in their pauses and fold from those records at the wall. Off unless a key says on. A table of
-/// its own, so a daemon too old to know it skips it with a warning instead of refusing the file.
+/// in their pauses and beside a long turn, and fold from those records at the wall. Off unless a
+/// key says on. A table of its own, so a daemon too old to know it skips it with a warning instead
+/// of refusing the file.
 /// `LETIBOT_ROLLING_COMPACTION` (1 or 0) in a daemon's environment wins over it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RollingKeys {

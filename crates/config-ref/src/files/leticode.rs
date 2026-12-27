@@ -486,7 +486,7 @@ pub const LETICODE: File = File {
         },
         Table {
             path: "rolling_compaction",
-            note: "Rolling compaction: a session on a named door summarises chunks of its history in its pauses, at batch priority, and folds from those records at the wall with no summary turn; on a door with `delta_turns` a shadow lineage keeps the compacted prefix warm. Read live, so an edit applies at the session's next pause. `LETIBOT_ROLLING_COMPACTION=1` or `0` in a daemon's environment wins over this table. A table of its own, so an older daemon skips it with one warning.",
+            note: "Rolling compaction: a session on a named door summarises chunks of its history at batch priority, in its pauses and, on a `hosting = \"self\"` door with two seats of its `max_concurrent` free, beside a running turn, and folds from those records at the wall with no summary turn; on a door with `delta_turns` a shadow lineage keeps the compacted prefix warm. Read live, so an edit applies at the session's next pause or round. `LETIBOT_ROLLING_COMPACTION=1` or `0` in a daemon's environment wins over this table. A table of its own, so an older daemon skips it with one warning.",
             needs: "",
             keys: &[
                 k("default", "bool", "false", U, "on for every door the session may use", "true"),
