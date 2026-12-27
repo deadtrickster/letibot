@@ -127,9 +127,9 @@ pub fn run_on(command: &[String], dir: &Path, input: RawFd, output: RawFd) -> i3
                     if records.observe(&events) {
                         let root = records.root();
                         let now = root.as_ref().map(|r| (r.state, r.kind, r.msg.clone()));
-                        if last.as_ref() != Some(&now) {
+                        if last != now {
                             since_ms = now_ms();
-                            last = Some(now);
+                            last = now;
                         }
                         publish(&status, &snapshot_json(&records, since_ms, now_ms()));
                     }
