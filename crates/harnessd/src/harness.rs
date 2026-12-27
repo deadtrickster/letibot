@@ -2573,6 +2573,8 @@ impl Harness {
                 return;
             }
         };
+        // Read at the next pause (`rolling_due`), so nothing else needs to move.
+        self.cfg.leticode.rolling_compaction = merged.rolling_compaction.clone();
         let pc = self.cfg.provider.clone();
         let was = (
             self.cfg.deadlines_for(pc.as_ref()),
