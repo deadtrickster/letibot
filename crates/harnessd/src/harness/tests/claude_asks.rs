@@ -1,0 +1,199 @@
+//! A `can_use_tool` the fake `claude -p` raises during a turn: the card is this session's, it says
+//! whose ask it is, an answer on it reaches Claude Code, and an ask Claude Code takes back is taken
+//! down at once and never answered.
+
+use super::claude_children::a_box_with_claude;
+use super::*;
+use crate::claude_engine::Engine;
+use letibot_sessionlog::SessionEvent;
+use letibot_sessionlog::event::SubagentAsk;
+use letibot_sessionlog::hub::{CommandKind, Reply as Answer};
+use letibot_sessionlog::protocol::Caps;
+use letibot_sessionlog::view::OpenDecision;
+use letibot_tools::mode::Mode;
+
+type Hub = std::sync::Arc<letibot_sessionlog::Hub>;
+
+/// A session of its own on the Claude engine, in a box whose first `claude` on PATH is the fake. The
+/// fake logs every line it is written beside itself, which is what "what Claude Code was told" is
+/// read from.
+fn a_seat(tag: &str) -> (OwnBox, std::path::PathBuf, Config) {
+    let (own, bin) = a_box_with_claude(tag);
+    let mut cfg = Config::for_this_box(own.workspace());
+    cfg.mode = Mode::ALLOW_ALL_HERE;
+    cfg.session_id = format!("s-asks-{tag}");
+    cfg.store = Some(own.workspace().join("sessions.db"));
+    cfg.notes_home = Some(own.notes().to_path_buf());
+    cfg.providers_file = Some(own.providers().to_path_buf());
+    cfg.web_search = None;
+    cfg.engine = Engine::Claude;
+    (own, bin, cfg)
+}
+
+/// The session open on the engine, with its hub: where a card lands and where it is answered.
+fn open(cfg: &Config) -> (Harness, Hub) {
+    let parts = Parts::load(cfg).expect("the byte vocabulary needs no file");
+    let hub: Hub = letibot_sessionlog::Hub::new(&cfg.session_id);
+    let h = Harness::open(&parts, cfg.clone(), hub.clone()).expect("the session opens");
+    (h, hub)
+}
+
+fn deciding() -> Caps {
+    Caps {
+        can_decide: true,
+        ..Caps::default()
+    }
+}
+
+/// Say the words; the fake answers one turn.
+fn turn(h: &mut Harness, words: &str) -> Reply {
+    h.session
+        .append_items(
+            &h.engine,
+            &[TranscriptItem::User {
+                speaker: letibot_transcript::Speaker::Operator,
+                parts: vec![UserPart::Text { text: words.into() }],
+            }],
+            &mut letibot_turn::events::NullSink,
+        )
+        .expect("the words append");
+    h.claude_rounds().expect("the fake answers the turn")
+}
+
+fn said(hub: &Hub) -> Vec<SessionEvent> {
+    hub.retained().into_iter().map(|e| e.event).collect()
+}
+
+fn written(bin: &std::path::Path) -> String {
+    std::fs::read_to_string(bin.join("stdin")).unwrap_or_default()
+}
+
+/// A head that answers the first card whose id starts with `prefix`, as soon as it is open, and
+/// hands back the card it answered.
+fn answer_when_open(
+    hub: Hub,
+    head: String,
+    prefix: &'static str,
+    answer: Answer,
+) -> std::thread::JoinHandle<Option<OpenDecision>> {
+    std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            if let Some(card) = hub
+                .snapshot()
+                .open_decisions
+                .iter()
+                .find(|d| d.req_id.starts_with(prefix))
+                .cloned()
+            {
+                hub.submit(
+                    &head,
+                    "c1",
+                    0,
+                    CommandKind::Answer {
+                        req_id: card.req_id.clone(),
+                        reply: answer,
+                    },
+                );
+                return Some(card);
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no card `{prefix}` was posed"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    })
+}
+
+/// Claude Code takes an ask back (`control_cancel_request`, after an interrupt or a subagent stop):
+/// its card comes down at once, saying so, and nothing is ever answered for it.
+#[test]
+fn an_ask_claude_code_takes_back_comes_down_at_once_and_is_never_answered() {
+    let (_own, bin, cfg) = a_seat("cancel");
+    let (mut h, hub) = open(&cfg);
+    let reply = turn(&mut h, "FAKE-ASK+CANCEL");
+    assert_eq!(reply.text, "FAKE-CLAUDE-ANSWER");
+    let log = said(&hub);
+    // The user line is the second one the fake reads, after the handshake: so the ask is its
+    // second, and nothing else is asked about.
+    assert!(
+        log.iter().any(
+            |e| matches!(e, SessionEvent::DecisionRequested { req_id, .. } if req_id == "cc-req-fake2")
+        ),
+        "the card went up: {log:?}"
+    );
+    let closed = log.iter().find_map(|e| match e {
+        SessionEvent::DecisionAnswered { req_id, basis, .. } if req_id == "cc-req-fake2" => {
+            Some(basis.clone())
+        }
+        _ => None,
+    });
+    assert_eq!(
+        closed.as_deref(),
+        Some("Claude Code withdrew the ask"),
+        "taken down by the withdrawal, not by the turn's end: {log:?}"
+    );
+    assert!(hub.snapshot().open_decisions.is_empty());
+    let stdin = written(&bin);
+    assert!(
+        !stdin.contains("req-fake2"),
+        "nothing is written for a withdrawn ask: {stdin}"
+    );
+}
+
+/// An ask from one of Claude Code's own subagents is that subagent's card, named by `agent_id` and
+/// titled as the CLI titled it; the card says why Claude Code asked; and a head's answer reaches
+/// Claude Code as the `control_response` for that request, after which the held turn goes on.
+#[test]
+fn a_subagents_ask_is_its_card_and_the_answer_reaches_claude_code() {
+    let (_own, bin, cfg) = a_seat("agent");
+    let (mut h, hub) = open(&cfg);
+    let head = hub.attach("tui", "operator", deciding(), 0).head_id;
+    let answerer = answer_when_open(
+        hub.clone(),
+        head,
+        "cc-req-fake",
+        Answer::Permission {
+            option_id: "allow_once".into(),
+            pattern: None,
+            note: None,
+            bounded: false,
+        },
+    );
+    let reply = turn(&mut h, "FAKE-ASK+HOLD+AGENT");
+    assert_eq!(reply.text, "FAKE-CLAUDE-ANSWER");
+    let card = answerer
+        .join()
+        .expect("the answerer")
+        .expect("the card was posed and answered");
+    let SubagentAsk {
+        handle,
+        task,
+        root,
+        role,
+    } = card.subagent.expect("the subagent's card");
+    assert_eq!(handle, "agent-fake");
+    assert_eq!(task, "The fake ask");
+    assert_eq!(root, cfg.session_id, "posted to this session");
+    assert_eq!(role, "");
+    assert_eq!(card.target, "echo FAKE-ASKED");
+    assert!(card.detail.contains("The fake ask"), "{}", card.detail);
+    assert!(
+        card.detail
+            .contains("Claude Code asked because: subcommandResults"),
+        "{}",
+        card.detail
+    );
+    let stdin = written(&bin);
+    assert!(
+        stdin.contains(
+            r#""request_id":"req-fake2","response":{"behavior":"allow","updatedInput":{"command":"echo FAKE-ASKED"}}"#
+        ),
+        "the answer as Claude Code takes it: {stdin}"
+    );
+    assert!(
+        hub.snapshot().open_decisions.is_empty(),
+        "an answered card is closed"
+    );
+}

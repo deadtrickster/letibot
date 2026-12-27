@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use letibot_claude::{Event, LineReader};
 use letibot_sessionlog::SessionEvent;
-use letibot_sessionlog::event::{DecisionOption, OnTimeout, OptionKind};
+use letibot_sessionlog::event::{DecisionOption, OnTimeout, OptionKind, SubagentAsk};
 use letibot_sessionlog::hub::Reply;
 use letibot_transcript::TranscriptItem;
 use letibot_turn::DeltaTarget;
@@ -201,6 +201,9 @@ pub enum Out {
     /// The CLI answered the SDK's `initialize` handshake: the asks a reconnect left pending,
     /// which it is still waiting on.
     Handshake { pending: Vec<Ask> },
+    /// Claude Code took an ask back (`control_cancel_request`): its card comes down at once and
+    /// nothing is ever answered for it.
+    Withdrawn(String),
     /// Claude Code named the model answering: its real context window, from the stream.
     Model { model: String, window: u64 },
     /// A turn's end.
@@ -217,6 +220,16 @@ pub struct Ask {
     pub description: String,
     /// Claude Code's own rules for "allow always", answered back on that choice.
     pub suggestions: Value,
+    /// The Claude Code subagent that asked (`agent_id`), when it is not the main conversation.
+    pub agent_id: Option<String>,
+    /// Why Claude Code asked (`decision_reason`, or its type: `subcommandResults`, an auto-mode
+    /// pause), when it said.
+    pub decision_reason: Option<String>,
+    /// The ask's own title, when the CLI gave one.
+    pub title: Option<String>,
+    /// The path the ask turns on (`blocked_path`): the file a write would make or change, outside
+    /// what the mode lets run unasked.
+    pub blocked_path: Option<String>,
 }
 
 /// The `result` line: how the turn ended and what it cost, in Claude Code's own counts.
@@ -266,6 +279,11 @@ impl Mapper {
             "assistant" | "user" => self.message(raw, &v),
             "control_request" => approval(&v).map(Out::Approval).into_iter().collect(),
             "control_response" => handshake(&v).into_iter().collect(),
+            "control_cancel_request" => v["request_id"]
+                .as_str()
+                .map(|id| Out::Withdrawn(id.to_string()))
+                .into_iter()
+                .collect(),
             "result" => self.result(&v),
             "system" => {
                 let model = self.init_model(&v);
@@ -434,6 +452,12 @@ fn approval(v: &Value) -> Option<Ask> {
     if r["subtype"] != "can_use_tool" {
         return None;
     }
+    let said = |k: &str| {
+        r[k].as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
     Some(Ask {
         request_id: v["request_id"].as_str()?.to_string(),
         tool: r["tool_name"].as_str().unwrap_or("tool").to_string(),
@@ -441,6 +465,10 @@ fn approval(v: &Value) -> Option<Ask> {
         tool_use_id: r["tool_use_id"].as_str().unwrap_or("").to_string(),
         description: r["description"].as_str().unwrap_or("").to_string(),
         suggestions: r["permission_suggestions"].clone(),
+        agent_id: said("agent_id"),
+        decision_reason: said("decision_reason").or_else(|| said("decision_reason_type")),
+        title: said("title"),
+        blocked_path: said("blocked_path"),
     })
 }
 
@@ -607,7 +635,38 @@ impl Ask {
 
     /// The card's id on this session's hub.
     pub fn req_id(&self) -> String {
-        format!("cc-{}", self.request_id)
+        card_id(&self.request_id)
+    }
+
+    /// Who asks, when it is one of Claude Code's own subagents: the card is drawn as that
+    /// subagent's, not the main conversation's.
+    fn subagent(&self) -> Option<SubagentAsk> {
+        self.agent_id.as_ref().map(|id| SubagentAsk {
+            handle: id.clone(),
+            task: self.title.clone().unwrap_or_default(),
+            root: String::new(),
+            role: String::new(),
+        })
+    }
+
+    /// What the card says under the target: the ask's title and description, why Claude Code
+    /// asked, and the path it is blocked on.
+    fn detail(&self) -> String {
+        let mut lines: Vec<String> = Vec::new();
+        for said in [self.title.as_deref(), Some(self.description.as_str())] {
+            if let Some(said) = said.map(str::trim).filter(|s| !s.is_empty())
+                && !lines.iter().any(|l| l == said)
+            {
+                lines.push(said.to_string());
+            }
+        }
+        if let Some(why) = &self.decision_reason {
+            lines.push(format!("Claude Code asked because: {why}"));
+        }
+        if let Some(path) = &self.blocked_path {
+            lines.push(format!("path: {path}"));
+        }
+        lines.join("\n")
     }
 
     /// The one thing being decided: the command, the path, else the input itself.
@@ -673,7 +732,7 @@ impl Ask {
         };
         SessionEvent::DecisionRequested {
             req_id: self.req_id(),
-            subagent: None,
+            subagent: self.subagent(),
             kind: kind.into(),
             call_id: Some(self.tool_use_id.clone()).filter(|c| !c.is_empty()),
             access: String::new(),
@@ -681,7 +740,7 @@ impl Ask {
             target,
             write_targets: Vec::new(),
             edits: Vec::new(),
-            detail: self.description.clone(),
+            detail: self.detail(),
             options,
             options_note: String::new(),
             choices,
@@ -785,6 +844,11 @@ impl Ask {
             "no answer from the operator in 10 minutes",
         )
     }
+}
+
+/// The hub id of the card a `can_use_tool` request with this id becomes.
+pub fn card_id(request_id: &str) -> String {
+    format!("cc-{request_id}")
 }
 
 fn option(id: &str, label: &str, kind: OptionKind) -> DecisionOption {

@@ -1,8 +1,11 @@
 #!/bin/sh
 # A stand-in `claude -p` for tests: logs its argv and every stdin line beside itself, and answers
 # each line with one stream-json turn whose text is FAKE-CLAUDE-ANSWER. Never the real Claude Code.
-# A control request is acknowledged without a turn. A line with FAKE-SLOW streams a delta and
-# waits for the file `release` beside the fake before it answers. A line with FAKE-ROOM-REPLY,
+# A control request is acknowledged without a turn. A line with FAKE-ASK raises a can_use_tool before
+# the turn's rows, and the words after it say how: +HOLD, the turn's rows wait for letibot's answer,
+# as Claude Code waits on its host; +AGENT, the ask is a subagent's; +CANCEL, the ask is taken back at
+# once (FAKE-ASK+HOLD+AGENT). A line with FAKE-SLOW streams a delta and waits for the file `release`
+# beside the fake before it answers. A line with FAKE-ROOM-REPLY,
 # when $FAKE_CLAUDE_MCP names letibot-mcp, first calls its `room_dm` to $FAKE_CLAUDE_REPLY_TO the
 # way the plugin's server is called from inside Claude Code.
 dir=$(dirname "$0")
@@ -19,6 +22,7 @@ while [ $# -gt 0 ]; do
 	shift
 done
 n=0
+held=
 while IFS= read -r line; do
 	n=$((n + 1))
 	printf '%s\n' "$line" >>"$dir/stdin"
@@ -27,6 +31,18 @@ while IFS= read -r line; do
 		rid=$(printf '%s' "$line" | sed 's/.*"request_id":"\([^"]*\)".*/\1/')
 		printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{}}}\n' "$rid"
 		continue
+		;;
+	esac
+	case $line in
+	*'"type":"control_response"'*)
+		# letibot's answer to an ask the fake raised (FAKE-ASK): nothing to answer, and a held turn's
+		# rows follow it under the line number the ask was raised on.
+		if [ -n "${held:-}" ]; then
+			n=$held
+			held=
+		else
+			continue
+		fi
 		;;
 	esac
 	case $line in
@@ -47,6 +63,26 @@ while IFS= read -r line; do
 				done
 			} | CLAUDE_CODE_SESSION_ID=$sid "$FAKE_CLAUDE_MCP" >"$out" 2>>"$dir/mcp.err"
 		fi
+		;;
+	esac
+	case $line in
+	*FAKE-ASK*)
+		# A can_use_tool before the turn's rows, the way Claude Code asks its host.
+		agent=null
+		case $line in *+AGENT*) agent='"agent-fake"' ;; esac
+		printf '{"type":"control_request","request_id":"req-fake%s","request":{"subtype":"can_use_tool","tool_name":"Bash","display_name":"Bash","input":{"command":"echo FAKE-ASKED"},"tool_use_id":"toolu_fake%s","description":"Run echo FAKE-ASKED","title":"The fake ask","decision_reason_type":"subcommandResults","agent_id":%s,"permission_suggestions":null}}\n' "$n" "$n" "$agent"
+		case $line in
+		*+CANCEL*)
+			printf '{"type":"control_cancel_request","request_id":"req-fake%s"}\n' "$n"
+			;;
+		esac
+		case $line in
+		*+HOLD*)
+			# Claude Code waits on its host: the turn's rows follow the answer, not the ask.
+			held=$n
+			continue
+			;;
+		esac
 		;;
 	esac
 	case $line in
