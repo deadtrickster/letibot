@@ -1595,6 +1595,9 @@ impl JobRecorder {
                 .deliver_subagent_run(handle)
                 .map_err(|e| e.to_string())
         });
+        if let Some(told) = &self.collected {
+            told(handle);
+        }
     }
 
     /// A job's ending has reached the model - `Store::deliver_job`. See

@@ -52,7 +52,25 @@ impl HeldDoors {
     }
 
     pub fn note(&self, door: &str, url: &str) {
-        let _ = (door, url);
+        let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+        let mut doors = self.load();
+        if doors.iter().any(|d| d.door == door && d.url == url) {
+            return;
+        }
+        doors.push(HeldDoor {
+            door: door.to_string(),
+            url: url.to_string(),
+        });
+        if let Some(dir) = self.path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let tmp = self.path.with_extension("json.tmp");
+        let Ok(text) = serde_json::to_string(&doors) else {
+            return;
+        };
+        if std::fs::write(&tmp, text).is_ok() {
+            let _ = std::fs::rename(&tmp, &self.path);
+        }
     }
 
     /// Read the record and remove it. Taken before the send: a turn that starts meanwhile writes

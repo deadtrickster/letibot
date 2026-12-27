@@ -1941,7 +1941,14 @@ impl Registry {
 
     /// This session is done for good. May be said more than once for one session.
     pub fn session_ended(&self, session_id: &str, end: SessionEnd) {
-        let _ = (session_id, end);
+        let hook = self
+            .end_hook
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(hook) = hook {
+            hook(session_id, end);
+        }
     }
 
     /// Install the `review_verdict` floor the daemon's layers require, which the GitHub panel asks
