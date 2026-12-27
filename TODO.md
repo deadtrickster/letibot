@@ -77,7 +77,6 @@ Flake hunt 2026-12-26, found and not fixed (record: [docs/review/flake-hunt-1226
 - R747 bridge `no_spin`: a CPU budget test red under parallel load.
 - R748 the merge queue's gate deadline covers the gate's setup, so a loaded box times out before the step.
 - R749 `a_train_whose_target_moved_lands_nothing_and_requeues_every_car` red once under load, not looked into.
-- R750 bwrap masks hidden room sockets one file at a time, so a coordinator stop during an open refuses the session.
 - R751 the environment class: readers of `HOME`/`XDG_*` hold no lock; `citations` and `loglevel` write the env raw.
 - R752 the remaining temp leakers: room `Server` threads, harnessd lib, launcher-paths, disks, work-trash, sel-cache.
 
@@ -6372,16 +6371,6 @@ A rano review-queue reviewer (`s-gatekeeper-c74d1fd17483-sub-1794789410934096562
 **Still open?** run harnessd `--lib` under load and filter on the test.
 
 **Done when:** the cause is found; a product defect gets its fix and test, a test race gets the test waiting on the state it asserts.
-
-## R750 - bwrap masks hidden room sockets one file at a time, so a coordinator stop during an open refuses the session
-
-**Status:** open, filed 2026-12-26 from the flake hunt on `ik/flake-hunt-1226`. Record: [docs/review/flake-hunt-1226.md](docs/review/flake-hunt-1226.md).
-
-A hidden room file is masked per file (`--ro-bind /dev/null <socket>`, `crates/tools/src/exec/confine.rs`, the `hidden`/`room_files()` loop). A coordinator that stops between the listing and bwrap's mount makes the session refuse to open (`bwrap: Can't bind mount /oldroot/dev/null on /newroot/tmp/letibot-room-coord-<pid>/room.sock`). `covered` directories already moved to one `--tmpfs` per directory for this reason; the hidden room sockets did not. Found through the hunt's fix 17 (the test half is `c2425e433`); on a box it is a `letibot rooms restart` during a session open.
-
-**Still open?** read the `hidden` loop in `confine.rs`: a socket path is still bound one file at a time.
-
-**Done when:** a hidden room socket is covered in a way that does not fail when the file disappears (its directory as a tmpfs, or a missing file skipped), with a test that removes the socket between the listing and the mount.
 
 ## R751 - Tests that read `HOME`/`XDG_*` hold no lock while other tests move them
 
