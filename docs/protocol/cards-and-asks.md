@@ -209,6 +209,21 @@ this list is ever answered by typed chat text. A `board` item's door is the seat
 route (`docs/remote-control.md`, the seats), the same act the TUI's question card performs on the
 row: the row's words and the question, and the reply lands on that one edge.
 
+### `GET /v1/attention/events`
+
+IS. Owner-only, route name `attention.events`. An SSE stream of the same list: `event: attention`,
+`data` the whole body of `GET /v1/attention`, once when the stream opens and again whenever `items`
+or `errors` differ from the last one sent; a keepalive comment every 15 s while they stand still.
+The stream recomputes the list every 2 s (`attention::STREAM_TICK`): the rooms fan lines out, a
+board reaches the store from a bridge's sweep and a card is a daemon's, so there is no one signal
+to wait on. The push is a level, not a delta - a client tells new from gone by `id` - so a lost
+event costs nothing past the next. The list is this box's; a hub's merged list is not built
+(`docs/design/attention-inbox.md`).
+
+The operator secret stands for an owner on the list and on this route, and nowhere else
+(`auth.md`, the operator secret): the TUI's `alt-w` presents it, since a terminal on the box has
+`head-api.json` and no token line.
+
 ## PROPOSED
 
 1. **A `cards:answer` scope that does not imply `sessions:read`.** Today any token that may chat may

@@ -246,6 +246,8 @@ pub const PATH_ROOMS_READ: &str = "/v1/rooms/read";
 pub const PATH_ROOMS_BLOBS: &str = "/v1/rooms/blobs";
 /// Everything on this box waiting on the operator, in one list.
 pub const PATH_ATTENTION: &str = "/v1/attention";
+/// The same list as a stream: once at open, again whenever it moves (`head_api::attention`).
+pub const PATH_ATTENTION_EVENTS: &str = "/v1/attention/events";
 /// `PATH_ROOMS/<room>/` + this tail. A room id holds a `/` (`project/<key>`), so the room is
 /// whatever stands between the two, percent-encoded or not.
 pub const ROOM_MESSAGES_TAIL: &str = "/messages";
@@ -340,6 +342,11 @@ const LONGEST_BACKOFF: Duration = Duration::from_secs(8);
 
 /// The identity prefix each token's label is recorded under.
 pub const IDENTITY_PREFIX: &str = "librechat";
+
+/// The label a request that presented the operator secret is recorded under: the operator at a
+/// terminal on this box, which is who `head-api.json`'s secret belongs to
+/// (`docs/design/attention-inbox.md`).
+pub const OPERATOR_LABEL: &str = "operator";
 
 /// The identity the head a request attaches under: its token's label under this front's prefix,
 /// added ONCE. A token paired through `/login chat` is stored under `librechat:<account>` already
@@ -3876,7 +3883,17 @@ fn handle(stream: &mut TcpStream, server: &Server, pre_auth: &mut Option<Slot>) 
         .unwrap_or_default()
         .to_string();
     let given = given.as_str();
-    let Some((label, owner)) = server.authorize_with_owner(given) else {
+    // The operator secret is the operator at a terminal on this box (`head-api.json`), and the
+    // attention routes are the inbox a terminal's key reads: there, and only there, it stands
+    // for an owner's token (`docs/design/attention-inbox.md`).
+    let by_secret = path.starts_with(PATH_ATTENTION)
+        && server.operator.as_deref().is_some_and(|want| {
+            !given.is_empty() && crate::browser::same(given.as_bytes(), want.as_bytes())
+        });
+    let Some((label, owner)) = server
+        .authorize_with_owner(given)
+        .or_else(|| by_secret.then(|| (OPERATOR_LABEL.to_string(), true)))
+    else {
         // The body is the one this route has always answered with and `401` keeps it: the
         // challenge is the only thing added (`docs/protocol/auth.md`, step 1).
         return openai_error_header(
@@ -3984,6 +4001,12 @@ fn handle(stream: &mut TcpStream, server: &Server, pre_auth: &mut Option<Slot>) 
                 &read_marks::marks_json(&server.read_marks.get(&label)),
             ),
             "POST" => rooms_marks_route(stream, server, &label, &req.body),
+            _ => openai_error(stream, 405, "wrong method"),
+        };
+    }
+    if path == PATH_ATTENTION_EVENTS {
+        return match req.method.as_str() {
+            "GET" => attention::events_route(stream, server),
             _ => openai_error(stream, 405, "wrong method"),
         };
     }

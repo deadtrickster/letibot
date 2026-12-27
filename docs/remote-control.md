@@ -1228,6 +1228,15 @@ its buttons. The next message in the chat answers the card through the ordinary 
   carries the DM and a board that moved; every seat route is
   `403 not_owner`, an unknown seat `404 no_seat`, a seat whose board is on another box `404
   no_board`, and a dark coordinator `503 room_unreachable`.
+- `GET /v1/attention` and `GET /v1/attention/events` (`docs/protocol/cards-and-asks.md`): each item
+  carries `age_ms` against the answer's `as_of_ms` and a `target` naming the one place a push opens
+  (`an_attention_item_names_its_age_and_the_place_it_opens`); the stream opens with the whole list
+  as `event: attention` and speaks again when a blocker is said and when the operator answers it in
+  its thread, owner-only, `405` on a POST
+  (`the_attention_stream_opens_with_the_list_and_speaks_again_on_each_change`); the operator secret
+  of `head-api.json` is an owner on those two routes alone - `401` on `/v1/rooms`, `/v1/seats` and
+  `/v1/sessions`, and on a server with no secret
+  (`the_operator_secret_is_an_owner_on_the_attention_routes_alone`).
 - `crates/bridge/src/head_api/rooms.rs` unit tests: the `kind` word list and the refusal that
   names what fits, and which room refusal is a 404, which a 400 and which a 503.
 - `crates/bridge/src/head_api/notices.rs` unit tests: the sentence each line and each note is

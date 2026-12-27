@@ -144,6 +144,12 @@ IS. A separate credential for the operator half of pairing. On start the server 
 * With no operator secret configured, all five operator routes are refused
   (`head_api.rs:1913`, `:2018-2020`).
 * The secret is never printed (`docs/remote-control.md:53`).
+* On the two attention routes alone it also stands for an OWNER's token: `GET /v1/attention` and
+  `GET /v1/attention/events` with `Authorization: Bearer <operator secret>` are answered as the
+  label `operator` with the owner bit (`handle`, `docs/protocol/cards-and-asks.md`). The TUI's
+  inbox key presents it: a terminal on the box has `head-api.json` and no token line. Nowhere
+  else - `/v1/rooms`, `/v1/seats`, `/v1/sessions` with it are `401` as ever
+  (`docs/design/attention-inbox.md`).
 
 ## The notify secret
 

@@ -39,8 +39,10 @@ fn item(kind: &str, id: String, since_ms: u64, title: &str, body: &str, target: 
     })
 }
 
-/// `GET /v1/attention` (owner-only).
-pub(super) fn attention_route(stream: &mut TcpStream, server: &Server) {
+/// The list's facts, before the clock: the items oldest first, and the sources that could not be
+/// read. What `GET /v1/attention` answers and `GET /v1/attention/events` compares, so the two
+/// cannot list differently.
+fn gather(server: &Server) -> (Vec<Value>, Vec<Value>) {
     let mut items: Vec<Value> = Vec::new();
     let mut errors: Vec<Value> = Vec::new();
 
@@ -135,26 +137,73 @@ pub(super) fn attention_route(stream: &mut TcpStream, server: &Server) {
             v["id"].as_str().unwrap_or("").to_string(),
         )
     });
-    // The age is counted to the answer's own clock, so `since_ms + age_ms` is `as_of_ms` for
-    // every item; a row with no moment has none.
+    (items, errors)
+}
+
+/// The body both routes answer: the list with each item's age counted to one clock, so
+/// `since_ms + age_ms` is `as_of_ms` for every item and a row with no moment has none.
+fn body(items: &[Value], errors: &[Value], host: &str) -> Value {
     let as_of = super::now_ms();
-    for v in &mut items {
-        v["age_ms"] = match v["since_ms"].as_u64() {
-            Some(since) if since > 0 => json!(as_of.saturating_sub(since)),
-            _ => Value::Null,
+    let items: Vec<Value> = items
+        .iter()
+        .cloned()
+        .map(|mut v| {
+            v["age_ms"] = match v["since_ms"].as_u64() {
+                Some(since) if since > 0 => json!(as_of.saturating_sub(since)),
+                _ => Value::Null,
+            };
+            v
+        })
+        .collect();
+    json!({
+        "items": items,
+        "errors": errors,
+        "box": host,
+        "as_of_ms": as_of,
+    })
+}
+
+/// `GET /v1/attention` (owner-only).
+pub(super) fn attention_route(stream: &mut TcpStream, server: &Server) {
+    let (items, errors) = gather(server);
+    reply::json(stream, 200, None, &body(&items, &errors, &server.host));
+}
+
+/// How often the stream recomputes the list: the three sources share no change signal, and a
+/// card answered anywhere should leave a screen within a breath.
+const STREAM_TICK: Duration = Duration::from_secs(2);
+
+/// `GET /v1/attention/events` (owner-only): the whole list as one `attention` event when the
+/// stream opens, again whenever the items or the errors move and not while they stand still, and
+/// a keepalive comment every 15 s so a client that left is noticed while the box is quiet. The
+/// push is a level, not a delta: a client tells new from gone by `id`.
+pub(super) fn events_route(stream: &mut TcpStream, server: &Server) {
+    let mut open = reply::sse_head(stream).is_ok();
+    let mut last: Option<(Vec<Value>, Vec<Value>)> = None;
+    let mut quiet = Duration::ZERO;
+    while open {
+        let (items, errors) = gather(server);
+        let moved = match &last {
+            Some((i, e)) => *i != items || *e != errors,
+            None => true,
         };
+        if moved {
+            open = crate::browser::http::event(
+                stream,
+                "attention",
+                &body(&items, &errors, &server.host),
+            )
+            .is_ok();
+            last = Some((items, errors));
+            quiet = Duration::ZERO;
+        }
+        std::thread::sleep(STREAM_TICK);
+        quiet += STREAM_TICK;
+        if open && quiet >= super::rooms::KEEPALIVE {
+            open = crate::browser::http::heartbeat(stream).is_ok();
+            quiet = Duration::ZERO;
+        }
     }
-    reply::json(
-        stream,
-        200,
-        None,
-        &json!({
-            "items": items,
-            "errors": errors,
-            "box": server.host,
-            "as_of_ms": as_of,
-        }),
-    );
 }
 
 /// The open cards of every exposed session that may hold one, each card once: a board question is

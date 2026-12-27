@@ -9894,6 +9894,150 @@ fn an_attention_item_names_its_age_and_the_place_it_opens() {
     }
 }
 
+/// A head-api over this world with the two test tokens AND an operator secret, as a box's own
+/// server writes it: the TUI's inbox presents that secret, never a token line.
+fn start_server_operator(world: &World, rooms: std::path::PathBuf) -> SocketAddr {
+    let _ = letibot_bridge::exe_stamp::refuse_if_replaced();
+    let path = world.dir.path().join("tokens");
+    std::fs::write(&path, format!("alice {TOKEN_A} owner\nphone {TOKEN_B}\n")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let tokens = head_api::read_tokens(&path).expect("two tokens");
+    let server = head_api::Server::new(
+        tokens,
+        world.store_path.clone(),
+        world.rundir.clone(),
+        HOST.into(),
+    )
+    .with_projects_file(Some(world.dir.path().join("projects.toml")))
+    .with_room_socket(rooms)
+    .with_operator_secret(OP_SECRET);
+    let server = Arc::new(server);
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+    let addr = listener.local_addr().unwrap();
+    let stop = server.clone();
+    world.on_drop(move || stop.stop(addr));
+    std::thread::spawn(move || head_api::serve(listener, server));
+    addr
+}
+
+/// `GET /v1/attention/events`: the whole list as one `attention` event when the stream opens,
+/// again when it moves and not while it stands still; owner-only like the list.
+#[test]
+fn the_attention_stream_opens_with_the_list_and_speaks_again_on_each_change() {
+    let _env = lock_env();
+    let world = World::start("atstream", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("atstream");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let seat_a = seat(&room.socket(), "s-stream");
+
+    let mut stream = request(addr, "GET", "/v1/attention/events", Some(TOKEN_A), None);
+    let head = read_until(&mut stream, "\r\n\r\n");
+    assert!(head.contains("text/event-stream"), "{head}");
+    let opened = read_until_event(&mut stream, |e| e["items"].is_array());
+    assert!(opened.contains("event: attention"), "{opened}");
+    let first = sse_events(&opened)
+        .into_iter()
+        .find(|e| e["items"].is_array())
+        .unwrap_or_else(|| panic!("the list rides the stream: {opened}"));
+    assert_eq!(first["box"], HOST, "{first}");
+    assert!(first["items"].as_array().unwrap().is_empty(), "{first}");
+
+    // A blocker said after the stream opened: the list comes again, carrying it.
+    let said = seat_a
+        .request(&letibot_room::Request::Say {
+            id: "sb-1".into(),
+            room: "host".into(),
+            text: "the gate needs a key".into(),
+            to: None,
+            thread: None,
+            refs: Vec::new(),
+            attachments: Vec::new(),
+            kind: letibot_room::SayKind::Blocker,
+        })
+        .expect("the line lands");
+    let letibot_room::Response::Said { message, .. } = said else {
+        panic!("{said:?}")
+    };
+    let with = read_until_event(&mut stream, |e| {
+        e["items"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|i| i["kind"] == "blocker"))
+    });
+    assert!(with.contains("event: attention"), "{with}");
+    let listed = sse_events(&with)
+        .into_iter()
+        .flat_map(|e| e["items"].as_array().cloned().unwrap_or_default())
+        .find(|i| i["kind"] == "blocker")
+        .unwrap_or_else(|| panic!("the blocker rides the stream: {with}"));
+    assert_eq!(listed["seq"], json!(message.seq), "{listed}");
+
+    // Answered in its thread, the way the operator answers it: the list comes again without it.
+    let (status, body) = call(
+        addr,
+        "POST",
+        "/v1/rooms/host/messages",
+        Some(TOKEN_A),
+        Some(&format!(
+            r#"{{"text":"the key is in the vault","thread":{}}}"#,
+            message.seq
+        )),
+    );
+    assert_eq!(status, 201, "{body}");
+    let without = read_until_event(&mut stream, |e| {
+        e["items"].as_array().is_some_and(|a| {
+            !a.iter().any(|i| i["kind"] == "blocker") && e["as_of_ms"].as_u64().unwrap_or(0) > 0
+        })
+    });
+    assert!(without.contains("event: attention"), "{without}");
+
+    // Owner-only, before the stream opens; and a POST is not the route's.
+    let (status, body) = call(addr, "GET", "/v1/attention/events", Some(TOKEN_B), None);
+    assert_eq!(status, 403, "{body}");
+    let (status, body) = call(
+        addr,
+        "POST",
+        "/v1/attention/events",
+        Some(TOKEN_A),
+        Some("{}"),
+    );
+    assert_eq!(status, 405, "{body}");
+}
+
+/// The operator secret (`head-api.json`) stands for an owner on the two attention routes and
+/// nowhere else: the TUI's inbox key presents it, `/v1/rooms` still refuses it, and a wrong
+/// secret is refused as ever (`docs/design/attention-inbox.md`).
+#[test]
+fn the_operator_secret_is_an_owner_on_the_attention_routes_alone() {
+    let _env = lock_env();
+    let world = World::start("atsecret", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("atsecret");
+    let addr = start_server_operator(&world, room.socket());
+
+    let (status, body) = call(addr, "GET", "/v1/attention", Some(OP_SECRET), None);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(json_of(&body)["box"], HOST, "{body}");
+
+    let mut stream = request(addr, "GET", "/v1/attention/events", Some(OP_SECRET), None);
+    let head = read_until(&mut stream, "\r\n\r\n");
+    assert!(head.contains("text/event-stream"), "{head}");
+    assert!(read_until_event(&mut stream, |e| e["items"].is_array()).contains("event: attention"));
+
+    for path in ["/v1/rooms", "/v1/seats", "/v1/sessions"] {
+        let (status, body) = call(addr, "GET", path, Some(OP_SECRET), None);
+        assert_eq!(status, 401, "the secret is not a token on {path}: {body}");
+    }
+    let (status, _) = call(addr, "GET", "/v1/attention", Some("not-the-secret"), None);
+    assert_eq!(status, 401);
+    // A server without a secret refuses the same bearer as any unknown one.
+    let plain = start_server_full(&world, None, None, Some(room.socket()));
+    let (status, _) = call(plain, "GET", "/v1/attention", Some(OP_SECRET), None);
+    assert_eq!(status, 401);
+}
+
 /// Each board row carries when it last changed, and a `job` or `pid` wait carries its process's
 /// live state: a recorded job's end and exit code, a live pid, a gone pid, an unknown handle.
 #[test]
