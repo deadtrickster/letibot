@@ -754,7 +754,6 @@ pub fn serve(stream: TcpStream, p: Prepared, label: &str, host: &str, cmd: Comma
                 let mut scanner = protocol::Scanner::new();
                 let mut records = protocol::Records::new();
                 let mut said = String::new();
-                let mut since_ms = 0u64;
                 loop {
                     match (&*master).read(&mut buf) {
                         Ok(0) => break,
@@ -770,7 +769,7 @@ pub fn serve(stream: TcpStream, p: Prepared, label: &str, host: &str, cmd: Comma
                                     records.root().filter(|r| r.state != protocol::State::Clear);
                                 let line = root.as_ref().map(|r| r.line()).unwrap_or_default();
                                 if line != said {
-                                    since_ms = super::now_ms();
+                                    let since_ms = super::now_ms();
                                     said = line.clone();
                                     let mut status = json!({
                                         "type": "status",

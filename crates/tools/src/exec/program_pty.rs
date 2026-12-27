@@ -81,7 +81,7 @@ pub fn run_on(command: &[String], dir: &Path, input: RawFd, output: RawFd) -> i3
         }
     };
     let pid = child.id() as i32;
-    let master = pty.into_master();
+    let mut master = pty.into_master();
     drop(cmd);
     let mut reader = match master.try_clone() {
         Ok(r) => r,
@@ -92,7 +92,7 @@ pub fn run_on(command: &[String], dir: &Path, input: RawFd, output: RawFd) -> i3
     };
     let _raw = Raw::arm(input);
     // SAFETY: `on_winch` stores into an atomic and calls nothing.
-    unsafe { libc::signal(libc::SIGWINCH, on_winch as libc::sighandler_t) };
+    unsafe { libc::signal(libc::SIGWINCH, on_winch as *const () as libc::sighandler_t) };
     let done = Arc::new(AtomicBool::new(false));
     let exit = Arc::new(AtomicI32::new(0));
     let thread = {
