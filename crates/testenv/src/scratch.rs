@@ -2,11 +2,9 @@
 //! after every test's fixtures are dropped, so an open `sessions.db` or a store's `-wal` cannot
 //! outlast it. The processes still living in it are killed first, then the tree is removed.
 //!
-//! A process killed outright runs no `atexit`; the next test process finds its root unlocked and
-//! ends it the same way.
+//! It touches its own root and nothing else: other runs share the box, so what a killed process left
+//! is left, and `scripts/check-tmp-leaks.sh` names it.
 
-use std::fs::File;
-use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -19,15 +17,11 @@ use crate::remove_tree;
 pub const SHORT_ROOT: usize = 16;
 
 const PREFIX: &str = "lbt-";
-/// Held under `flock` for the life of the process; the lock, not the pid, says a root is in use,
-/// since another pid namespace can share `/tmp`.
-const LOCK: &str = ".lock";
 
 struct Root {
     dir: PathBuf,
     short: PathBuf,
     owner: u32,
-    _lock: File,
 }
 
 static ROOT: OnceLock<Root> = OnceLock::new();
@@ -64,13 +58,12 @@ pub fn also(path: impl Into<PathBuf>) {
 }
 
 /// Make a root of this process's own under `temp`, with a short name in `links` when `temp` is
-/// long, after ending the roots there that no live process holds.
+/// long. A name already there is somebody else's and is passed over.
 fn make(temp: &Path, links: &Path) -> Root {
     std::fs::create_dir_all(temp).unwrap_or_else(|e| panic!("{}: {e}", temp.display()));
-    sweep(temp, links);
     let owner = std::process::id();
     for n in 0.. {
-        // Another pid namespace may hold this pid's name in a shared `/tmp`.
+        // An earlier process of this pid, or another pid namespace's, may have left the name.
         let name = match n {
             0 => format!("{PREFIX}{owner}"),
             n => format!("{PREFIX}{owner}x{n}"),
@@ -81,33 +74,22 @@ fn make(temp: &Path, links: &Path) -> Root {
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => panic!("the test scratch root {}: {e}", dir.display()),
         }
-        let lock = File::create(dir.join(LOCK)).expect("the scratch root's lock");
-        assert!(locked(&lock), "{}: a new lock is free", dir.display());
         let short = if dir.as_os_str().len() <= SHORT_ROOT {
             dir.clone()
         } else {
             let link = links.join(&name);
             match std::os::unix::fs::symlink(&dir, &link) {
                 Ok(()) => link,
-                Err(_) => {
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                     remove_tree(&dir);
                     continue;
                 }
+                Err(_) => dir.clone(),
             }
         };
-        return Root {
-            dir,
-            short,
-            owner,
-            _lock: lock,
-        };
+        return Root { dir, short, owner };
     }
     unreachable!("the names do not run out")
-}
-
-fn locked(file: &File) -> bool {
-    // SAFETY: the descriptor is open for the whole call, and `flock` touches no memory.
-    unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 }
 }
 
 extern "C" fn end() {
@@ -117,27 +99,6 @@ extern "C" fn end() {
         finish(&root.dir, &root.short, Path::new("/tmp"));
         for path in ALSO.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
             let _ = std::fs::remove_file(path);
-        }
-    }
-}
-
-/// End the roots under `temp` that no process holds, and the links in `links` that name nothing.
-fn sweep(temp: &Path, links: &Path) {
-    for dir in named(temp, PREFIX) {
-        if dir.is_symlink() {
-            continue;
-        }
-        // No lock file is a root being made or removed right now, or a directory of somebody's own.
-        if let Ok(lock) = File::open(dir.join(LOCK))
-            && locked(&lock)
-        {
-            let short = links.join(dir.file_name().unwrap_or_default());
-            finish(&dir, &short, links);
-        }
-    }
-    for link in named(links, PREFIX) {
-        if link.is_symlink() && !link.exists() {
-            let _ = std::fs::remove_file(&link);
         }
     }
 }
@@ -257,39 +218,57 @@ mod tests {
         assert!(!root.dir.exists() && !root.short.is_symlink());
     }
 
-    /// A killed run's root is ended by the next one, with what it left running; a held one stays.
+    /// The end takes the root's own processes and tmux bases, and leaves another run's alone.
     #[test]
-    fn a_root_nobody_holds_is_swept_with_its_processes_and_its_tmux_bases() {
-        let temp = temp_dir().join("sweep");
-        let dead = temp.join("lbt-1");
-        std::fs::create_dir_all(&dead).unwrap();
-        std::fs::write(dead.join(LOCK), "").unwrap();
-        let base = temp.join("letibot-tmux-0");
-        std::fs::create_dir_all(&base).unwrap();
-        std::fs::write(
-            base.join(".owner"),
-            dead.join("s/tmp").as_os_str().as_bytes(),
-        )
-        .unwrap();
-        let held = temp.join("lbt-2");
-        std::fs::create_dir_all(&held).unwrap();
-        let lock = File::create(held.join(LOCK)).unwrap();
-        assert!(locked(&lock));
-        let mut left = std::process::Command::new("sleep")
-            .arg("600")
-            .env("HOME", dead.join("home"))
-            .spawn()
+    fn a_root_ends_with_what_lives_in_it_and_nothing_of_another_run() {
+        let temp = temp_dir().join("ends");
+        let links = temp.join("links");
+        std::fs::create_dir_all(&links).unwrap();
+        let (mine, theirs) = (temp.join("lbt-1"), temp.join("lbt-12"));
+        let make = |root: &Path| {
+            std::fs::create_dir_all(root).unwrap();
+            let base = links.join(format!(
+                "letibot-tmux-{}",
+                root.file_name().unwrap().display()
+            ));
+            std::fs::create_dir_all(&base).unwrap();
+            std::fs::write(
+                base.join(".owner"),
+                root.join("s/tmp").as_os_str().as_bytes(),
+            )
             .unwrap();
+            let child = std::process::Command::new("sleep")
+                .arg("600")
+                .env("HOME", root.join("home"))
+                .spawn()
+                .unwrap();
+            (base, child)
+        };
+        let (my_base, mut my_child) = make(&mine);
+        let (their_base, mut their_child) = make(&theirs);
 
-        sweep(&temp, &temp);
+        finish(&mine, &mine, &links);
 
-        assert!(!dead.exists() && !base.exists());
-        assert!(held.exists(), "a root in use is left alone");
-        if Path::new("/proc/self").exists() {
-            assert!(!left.wait().unwrap().success(), "it was killed");
-        } else {
-            let _ = left.kill();
-            let _ = left.wait();
+        assert!(!mine.exists() && !my_base.exists());
+        assert!(theirs.exists() && their_base.exists());
+        assert!(their_child.try_wait().unwrap().is_none(), "still running");
+        let _ = their_child.kill();
+        let _ = their_child.wait();
+        if !Path::new("/proc/self").exists() {
+            let _ = my_child.kill();
         }
+        assert!(!my_child.wait().unwrap().success(), "it was killed");
+    }
+
+    /// A name that is there already is not this process's, whoever left it.
+    #[test]
+    fn a_root_already_there_is_passed_over() {
+        let temp = temp_dir().join("taken");
+        let taken = temp.join(format!("{PREFIX}{}", std::process::id()));
+        std::fs::create_dir_all(&taken).unwrap();
+        std::fs::write(taken.join("theirs"), "x").unwrap();
+        let root = make(&temp, &temp);
+        assert_ne!(root.dir, taken);
+        assert!(taken.join("theirs").exists());
     }
 }
