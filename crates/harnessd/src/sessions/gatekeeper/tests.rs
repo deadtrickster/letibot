@@ -332,7 +332,7 @@ impl Fixture {
 
     /// The late tier: the head is the build's fixed text, and a session's own lines ride after it.
     fn prompt<'p>(&self, sessions: &'p Sessions<'_>) -> &'p str {
-        &sessions
+        sessions
             .open
             .get(&queue_of(&self.cfg))
             .expect("the queue's session is open")
