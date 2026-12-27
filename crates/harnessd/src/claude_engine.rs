@@ -213,6 +213,9 @@ pub struct Ask {
     pub description: String,
     /// Claude Code's own rules for "allow always", answered back on that choice.
     pub suggestions: Value,
+    /// What was said to the questions of an `AskUserQuestion` before the one now asked, in order;
+    /// `None` is one the operator chose not to answer.
+    pub answered: Vec<Option<String>>,
 }
 
 /// The `result` line: how the turn ended and what it cost, in Claude Code's own counts.
@@ -420,6 +423,7 @@ fn approval(v: &Value) -> Option<Ask> {
         tool_use_id: r["tool_use_id"].as_str().unwrap_or("").to_string(),
         description: r["description"].as_str().unwrap_or("").to_string(),
         suggestions: r["permission_suggestions"].clone(),
+        answered: Vec::new(),
     })
 }
 
@@ -656,9 +660,72 @@ impl Ask {
         }
     }
 
-    /// The card's id on this session's hub.
+    /// The card's id on this session's hub. Each further question of a set is a card of its own.
     pub fn req_id(&self) -> String {
-        format!("cc-{}", self.request_id)
+        match self.answered.len() {
+            0 => format!("cc-{}", self.request_id),
+            n => format!("cc-{}-q{}", self.request_id, n + 1),
+        }
+    }
+
+    /// The questions of an `AskUserQuestion`.
+    fn questions(&self) -> &[Value] {
+        self.input["questions"]
+            .as_array()
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// The question now asked, as the card words it: its place in the set, and whether it takes
+    /// several labels, since the card itself offers one row or free words.
+    fn question_summary(&self) -> String {
+        let (n, of) = (self.answered.len(), self.questions().len());
+        let q = &self.input["questions"][n];
+        let mut notes = Vec::new();
+        if of > 1 {
+            notes.push(format!("question {} of {of}", n + 1));
+        }
+        if q["multiSelect"] == true {
+            notes.push("pick any: one row, or type several separated by commas".to_string());
+        }
+        let text = q["question"].as_str().unwrap_or("Claude Code asks");
+        match notes.is_empty() {
+            true => text.to_string(),
+            false => format!("{text} ({})", notes.join("; ")),
+        }
+    }
+
+    /// What `reply` says to question `n`, in the words Claude Code is given; `None` is no answer.
+    fn said_to(
+        &self,
+        n: usize,
+        reply: &letibot_sessionlog::question::QuestionAnswer,
+    ) -> Option<String> {
+        let q = &self.input["questions"][n];
+        if reply.abstain {
+            return None;
+        }
+        let label = |i: usize| q["options"][i]["label"].as_str().map(str::to_string);
+        match (reply.option.and_then(label), &reply.free, &reply.note) {
+            (Some(p), _, Some(note)) => Some(format!("{p} ({note})")),
+            (Some(p), _, None) => Some(p),
+            (None, Some(f), _) if q["multiSelect"] == true => Some(picked_labels(q, f)),
+            (None, Some(f), _) => Some(f.clone()),
+            _ => None,
+        }
+    }
+
+    /// Take the answer to a question that is not the set's last: the next card is then this ask's.
+    /// `false` when `reply` settles the ask, and [`Ask::answer_line`] writes it.
+    pub fn next_question(&mut self, reply: &Reply) -> bool {
+        let Reply::Question(q) = reply else {
+            return false;
+        };
+        let n = self.answered.len();
+        if self.kind() != AskKind::Question || n + 1 >= self.questions().len() {
+            return false;
+        }
+        self.answered.push(self.said_to(n, q));
+        true
     }
 
     /// The one thing being decided: the command, the path, else the input itself.
@@ -692,7 +759,7 @@ impl Ask {
                 self.target(),
             ),
             AskKind::Question => {
-                let q = &self.input["questions"][0];
+                let q = &self.input["questions"][self.answered.len()];
                 let choices = q["options"]
                     .as_array()
                     .into_iter()
@@ -701,10 +768,7 @@ impl Ask {
                     .collect();
                 (
                     "question",
-                    q["question"]
-                        .as_str()
-                        .unwrap_or("Claude Code asks")
-                        .to_string(),
+                    self.question_summary(),
                     choices,
                     Vec::new(),
                     None,
@@ -765,30 +829,22 @@ impl Ask {
                 _ => deny(note.as_deref().unwrap_or("the operator denied it")),
             },
             (AskKind::Question, Reply::Question(q)) => {
-                let first = &self.input["questions"][0];
-                let question = first["question"].as_str().unwrap_or("").to_string();
-                let picked = q
-                    .option
-                    .and_then(|i| first["options"][i]["label"].as_str().map(str::to_string));
-                let said = if q.abstain {
-                    None
+                let mut said = self.answered.clone();
+                said.push(self.said_to(said.len(), q));
+                if said.iter().all(Option::is_none) {
+                    deny("the operator chose not to answer; state your assumption and stop")
                 } else {
-                    match (picked, &q.free, &q.note) {
-                        (Some(p), _, Some(n)) => Some(format!("{p} ({n})")),
-                        (Some(p), _, None) => Some(p),
-                        (None, Some(f), _) => Some(f.clone()),
-                        _ => None,
-                    }
-                };
-                match said {
-                    Some(said) => {
-                        let mut input = self.input.clone();
-                        input["answers"] = json!({ question: said });
-                        json!({"behavior": "allow", "updatedInput": input})
-                    }
-                    None => {
-                        deny("the operator chose not to answer; state your assumption and stop")
-                    }
+                    let answers: serde_json::Map<String, Value> = said
+                        .into_iter()
+                        .zip(self.questions())
+                        .map(|(said, q)| {
+                            let text = q["question"].as_str().unwrap_or("").to_string();
+                            (text, json!(said.as_deref().unwrap_or(NOT_ANSWERED)))
+                        })
+                        .collect();
+                    let mut input = self.input.clone();
+                    input["answers"] = Value::Object(answers);
+                    json!({"behavior": "allow", "updatedInput": input})
                 }
             }
             (AskKind::Plan, Reply::Question(q)) => match q.option {
@@ -812,6 +868,35 @@ impl Ask {
             &self.input,
             "no answer from the operator in 10 minutes",
         )
+    }
+}
+
+/// What Claude Code reads for one question of a set the operator chose not to answer.
+const NOT_ANSWERED: &str = "(the operator chose not to answer this one; state your assumption)";
+
+/// Typed words as a multiple choice's answer: when every piece between commas is an offered label,
+/// the labels as offered, joined as Claude Code joins them; anything else is the person's own words.
+fn picked_labels(question: &Value, typed: &str) -> String {
+    let offered: Vec<&str> = question["options"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|o| o["label"].as_str())
+        .collect();
+    let picked: Option<Vec<&str>> = typed
+        .split(',')
+        .map(str::trim)
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            offered
+                .iter()
+                .copied()
+                .find(|l| l.trim().eq_ignore_ascii_case(w))
+        })
+        .collect();
+    match picked {
+        Some(labels) if !labels.is_empty() => labels.join(", "),
+        _ => typed.to_string(),
     }
 }
 

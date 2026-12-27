@@ -550,17 +550,7 @@ impl Harness {
                                     None,
                                 ));
                             }
-                            Out::Approval(ask) => {
-                                let card = ask.card(letibot_sessionlog::event::now_ms());
-                                if self.hub.post_relayed(card, sink.clone()) {
-                                    open.insert(
-                                        ask.req_id(),
-                                        Open::Ask(Box::new(ask), Instant::now()),
-                                    );
-                                } else {
-                                    let _ = proc.write(&ask.timed_out_line());
-                                }
-                            }
+                            Out::Approval(ask) => self.claude_pose(proc, &mut open, &sink, ask),
                             Out::Finished(f) => done = Some(f),
                         }
                     }
@@ -576,7 +566,7 @@ impl Harness {
                     if !opened && began.elapsed() >= WAKE_PATIENCE {
                         return Ok(None);
                     }
-                    self.claude_answers(proc, &answers, &mut open, &mut stopped);
+                    self.claude_answers(proc, &answers, &mut open, &sink, &mut stopped);
                     self.claude_expire(proc, &mut open);
                     while let Some(m) = steering.try_next() {
                         if m.urgent && self.stopped.load(Ordering::SeqCst) {
@@ -834,18 +824,40 @@ impl Harness {
         }
     }
 
-    /// Answers that arrived on this turn's cards, written back to Claude Code.
+    /// One ask as a card on this session.
+    fn claude_pose(
+        &mut self,
+        proc: &mut Proc,
+        open: &mut HashMap<String, Open>,
+        sink: &Arc<dyn AnswerSink>,
+        ask: Ask,
+    ) {
+        let card = ask.card(letibot_sessionlog::event::now_ms());
+        if self.hub.post_relayed(card, sink.clone()) {
+            open.insert(ask.req_id(), Open::Ask(Box::new(ask), Instant::now()));
+        } else {
+            let _ = proc.write(&ask.timed_out_line());
+        }
+    }
+
+    /// Answers that arrived on this turn's cards, written back to Claude Code. A question set is
+    /// written once, after its last card.
     fn claude_answers(
         &mut self,
         proc: &mut Proc,
         answers: &Receiver<(String, HubReply)>,
         open: &mut HashMap<String, Open>,
+        sink: &Arc<dyn AnswerSink>,
         stopped: &mut bool,
     ) {
         while let Ok((req_id, reply)) = answers.try_recv() {
             match open.remove(&req_id) {
-                Some(Open::Ask(ask, _)) => {
-                    let _ = proc.write(&ask.answer_line(&reply));
+                Some(Open::Ask(mut ask, _)) => {
+                    if ask.next_question(&reply) {
+                        self.claude_pose(proc, open, sink, *ask);
+                    } else {
+                        let _ = proc.write(&ask.answer_line(&reply));
+                    }
                 }
                 Some(Open::Stop) => {
                     if matches!(&reply, HubReply::Question(q) if q.option == Some(0)) {
