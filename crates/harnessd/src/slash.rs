@@ -581,6 +581,16 @@ pub fn split_model_name(spec: &str) -> (String, Option<String>) {
 }
 
 impl Slash {
+    /// Whether this moves the session itself onto Claude Code: a change of engine, which the
+    /// metered doors' cards and pending switches cannot carry.
+    pub fn onto_claude(&self) -> bool {
+        matches!(self, Slash::ModelsSet { provider, model, subagents: false, .. }
+        if crate::claude_engine::Choice::names(&match model {
+            Some(m) => format!("{provider}/{m}"),
+            None => provider.clone(),
+        }))
+    }
+
     /// Whether this verb's answer is a listing a head opens in its pane, rather than a note.
     pub fn lists(&self) -> bool {
         matches!(
@@ -1812,6 +1822,8 @@ pub fn mid_turn_switch_ok_in(
     file: Option<&std::path::Path>,
 ) -> bool {
     match Slash::parse(line) {
+        // The engine under a running turn cannot change: the line waits for the turn's end.
+        s if s.onto_claude() => false,
         Slash::ModelsSet {
             provider,
             subagents,
@@ -2856,6 +2868,22 @@ mod tests {
         ] {
             assert!(matches!(Slash::parse(line), Slash::Help(_)), "{line}");
         }
+    }
+
+    /// An engine change waits for the turn's end; the children's scope is not one.
+    #[test]
+    fn a_running_turn_leaves_a_claude_line_in_the_queue() {
+        assert!(!mid_turn_switch_ok_in("models claude:opus5.5", false, None));
+        assert!(!mid_turn_switch_ok_in(
+            "models claude/opus5.5 now",
+            false,
+            None
+        ));
+        assert!(mid_turn_switch_ok_in(
+            "models claude --subagents",
+            false,
+            None
+        ));
     }
 
     /// A box with `claude` lists Claude Code and each of its models in bare `/models`, each with the

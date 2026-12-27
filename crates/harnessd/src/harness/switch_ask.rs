@@ -958,7 +958,13 @@ impl Harness {
     /// the line is answered as a plain switch.
     pub(crate) fn ask_when_between_turns(&self, line: &str, from_a_person: bool) -> BetweenTurns {
         // A line that already carries a MOMENT word is not a question: the moment IS its answer.
-        let crate::slash::Slash::ModelsSet { when, .. } = crate::slash::Slash::parse(line) else {
+        let parsed = crate::slash::Slash::parse(line);
+        // An engine change has no moment to choose between turns, and the resolver below reads
+        // `claude` as the metered API.
+        if parsed.onto_claude() {
+            return BetweenTurns::Plain;
+        }
+        let crate::slash::Slash::ModelsSet { when, .. } = parsed else {
             return BetweenTurns::Plain;
         };
         if !matches!(
