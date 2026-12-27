@@ -182,14 +182,17 @@ A person's answer at a terminal, or a newer ask superseding it, settles the dock
 
 IS. Owner-only. Everything on this box waiting on a person, oldest first:
 `{"items":[…],"errors":[…],"box","as_of_ms"}`. Each item has `kind`, a stable `id`, `since_ms`
-(0 when unknown), `title`, `body` and `answer` - the door that answers it.
+(0 when unknown), `age_ms` (`as_of_ms - since_ms`, `null` when `since_ms` is 0), `title`, `body`,
+`answer` - the door that answers it - and `target`, the one place a push opens
+(`docs/design/attention-inbox.md`): `{"kind","session","card","room","seq","seat","row","box"}`
+with every key present and `null` for the ones the kind does not use.
 
 | `kind` | `id` | from | `answer` |
 |---|---|---|---|
-| `card` | `card:<req_id>` | the open cards of every exposed session that is asking or running, each card once; `card` is the row `GET /v1/cards` would give, `model` the session to answer it in | `card`: `POST /v1/cards/answer` |
-| `blocker` | `blocker:<room>:<seq>` | a room `blocker` line (the newest 200 of each room and `dm`, under a week old) that no operator line has answered in its thread; `seq`, `room`, `author`, `to` | `room`: `POST /v1/rooms/{room}/messages` with `thread` |
-| `board` | `board:<seat>:<hash>` | a board row's operator question no card carries yet; `seat`, `seat_id`, `options` (`title` is the row's words, `body` the question) | `seat`: `POST /v1/seats/{seat_id}/todos/answer` with `content` the title and `question` the body |
-| `notice` | `notice:<session>:<code>` | provider trouble still standing on a session | `none` |
+| `card` | `card:<req_id>` | the open cards of every exposed session that is asking or running, each card once; `card` is the row `GET /v1/cards` would give, `model` the session to answer it in; `target`: `session` + `card` | `card`: `POST /v1/cards/answer` |
+| `blocker` | `blocker:<room>:<seq>` | a room `blocker` line (the newest 200 of each room and `dm`, under a week old) that no operator line has answered in its thread; `seq`, `room`, `author`, `to`; `target`: `room` + `seq` | `room`: `POST /v1/rooms/{room}/messages` with `thread` |
+| `board` | `board:<seat>:<hash>` | a board row's operator question no card carries yet; `seat`, `seat_id`, `options` (`title` is the row's words, `body` the question); `target`: `seat` + `row` | `seat`: `POST /v1/seats/{seat_id}/todos/answer` with `content` the title and `question` the body |
+| `notice` | `notice:<session>:<code>` | provider trouble still standing on a session; `target`: `session` | `none` |
 
 Only what the operator can act on is listed. A row waiting on something outside the box reads on its
 board (`GET /v1/seats/{id}/todos`), not here. A seat board is left out when the seat is not

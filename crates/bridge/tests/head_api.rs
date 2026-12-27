@@ -9806,6 +9806,94 @@ fn the_attention_list_skips_a_stale_seats_board() {
     assert_eq!(v["stale"], false, "{body}");
 }
 
+/// Each item says how long it has waited (`age_ms`, against the answer's own `as_of_ms`) and
+/// names the one place a push opens (`target`): a card by its session and `req_id`, a blocker by
+/// its room and `seq`, a board row by its seat and the row's words. The keys a kind does not use
+/// are `null`, never absent (`docs/design/attention-inbox.md`).
+#[test]
+fn an_attention_item_names_its_age_and_the_place_it_opens() {
+    let _env = lock_env();
+    let world = World::start_with_seat_board(
+        "attarget",
+        vec![Script::Text("unused".into())],
+        SEAT,
+        vec![asking_row()],
+    );
+    expose(&world);
+    let req_id = wait_for_seat_ask(&world);
+    let room = Coordinator::start("attarget");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    const FRESH: &str = "lab2x1/cc-0000f4e5-0000-4000-8000-000000000002";
+    Store::open(&world.store_path)
+        .expect("the store")
+        .put_seat_todos(FRESH, &[asking_row()])
+        .expect("a board no card carries");
+    let seat_a = seat(&room.socket(), "s-blocked-target");
+    let said = seat_a
+        .request(&letibot_room::Request::Say {
+            id: "tb-1".into(),
+            room: "host".into(),
+            text: "the gate needs a key".into(),
+            to: None,
+            thread: None,
+            refs: Vec::new(),
+            attachments: Vec::new(),
+            kind: letibot_room::SayKind::Blocker,
+        })
+        .expect("the line lands");
+    let letibot_room::Response::Said { message, .. } = said else {
+        panic!("{said:?}")
+    };
+
+    let (status, body) = call(addr, "GET", "/v1/attention", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let as_of = v["as_of_ms"].as_u64().expect("as_of_ms");
+    let items = v["items"].as_array().unwrap();
+    let one = |kind: &str| -> Value {
+        let found: Vec<&Value> = items.iter().filter(|i| i["kind"] == kind).collect();
+        assert_eq!(found.len(), 1, "exactly one {kind} item: {body}");
+        found[0].clone()
+    };
+    let nulls = json!({
+        "session": null, "card": null, "room": null, "seq": null, "seat": null, "row": null,
+    });
+    let card = one("card");
+    let mut want = nulls.clone();
+    want["kind"] = json!("card");
+    want["session"] = json!(world.session);
+    want["card"] = json!(req_id);
+    want["box"] = json!(HOST);
+    assert_eq!(card["target"], want, "{body}");
+    let blocker = one("blocker");
+    let mut want = nulls.clone();
+    want["kind"] = json!("blocker");
+    want["room"] = json!("host");
+    want["seq"] = json!(message.seq);
+    want["box"] = json!(HOST);
+    assert_eq!(blocker["target"], want, "{body}");
+    let board = one("board");
+    let mut want = nulls;
+    want["kind"] = json!("board");
+    want["seat"] = json!(FRESH);
+    want["row"] = json!(ROW);
+    want["box"] = json!(HOST);
+    assert_eq!(board["target"], want, "{body}");
+
+    for i in items {
+        let since = i["since_ms"].as_u64().unwrap_or(0);
+        if since == 0 {
+            assert!(i["age_ms"].is_null(), "no moment, no age: {i}");
+        } else {
+            assert_eq!(
+                i["age_ms"].as_u64().expect("age_ms"),
+                as_of - since,
+                "the age is counted to the answer's clock: {i}"
+            );
+        }
+    }
+}
+
 /// Each board row carries when it last changed, and a `job` or `pid` wait carries its process's
 /// live state: a recorded job's end and exit code, a live pid, a gone pid, an unknown handle.
 #[test]

@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use letibot_sessionlog::view::{OpenDecision, OpenSecretAsk};
 use letibot_tokencore::store::{Archived, TodoItem, TodoNeed, TodoStatus};
+use letibot_wire::attention::Target;
 use serde_json::{Value, json};
 
 use super::{IDENTITY_PREFIX, Server, attach_live, consent_json, dock_cards, exposed, reply};
@@ -25,14 +26,16 @@ const CARDS_PATIENCE: Duration = Duration::from_secs(5);
 const BLOCKER_WINDOW: u32 = 200;
 const BLOCKER_KEEP: Duration = Duration::from_secs(7 * 24 * 3600);
 
-/// One item as the list spells it. `id` is stable across reads, so a client can tell new from seen.
-fn item(kind: &str, id: String, since_ms: u64, title: &str, body: &str) -> Value {
+/// One item as the list spells it. `id` is stable across reads, so a client can tell new from seen;
+/// `target` is the one place a push opens (`docs/design/attention-inbox.md`).
+fn item(kind: &str, id: String, since_ms: u64, title: &str, body: &str, target: Target) -> Value {
     json!({
         "kind": kind,
         "id": id,
         "since_ms": since_ms,
         "title": title.trim(),
         "body": body.trim(),
+        "target": serde_json::to_value(target).unwrap_or(Value::Null),
     })
 }
 
@@ -81,6 +84,7 @@ pub(super) fn attention_route(stream: &mut TcpStream, server: &Server) {
                 m.ts,
                 &format!("{} is blocked", m.author),
                 &m.text,
+                Target::blocker(&m.room, m.seq, &server.host),
             );
             v["seq"] = json!(m.seq);
             v["room"] = json!(m.room);
@@ -116,6 +120,7 @@ pub(super) fn attention_route(stream: &mut TcpStream, server: &Server) {
                 &title
             },
             &notice.text,
+            Target::notice(&session, &server.host),
         );
         v["session"] = json!(session);
         v["model"] = json!(model);
@@ -130,6 +135,15 @@ pub(super) fn attention_route(stream: &mut TcpStream, server: &Server) {
             v["id"].as_str().unwrap_or("").to_string(),
         )
     });
+    // The age is counted to the answer's own clock, so `since_ms + age_ms` is `as_of_ms` for
+    // every item; a row with no moment has none.
+    let as_of = super::now_ms();
+    for v in &mut items {
+        v["age_ms"] = match v["since_ms"].as_u64() {
+            Some(since) if since > 0 => json!(as_of.saturating_sub(since)),
+            _ => Value::Null,
+        };
+    }
     reply::json(
         stream,
         200,
@@ -138,7 +152,7 @@ pub(super) fn attention_route(stream: &mut TcpStream, server: &Server) {
             "items": items,
             "errors": errors,
             "box": server.host,
-            "as_of_ms": super::now_ms(),
+            "as_of_ms": as_of,
         }),
     );
 }
@@ -230,6 +244,7 @@ fn session_cards(
                 card["created_ms"].as_u64().unwrap_or(0),
                 card["title"].as_str().unwrap_or(""),
                 card["body"].as_str().unwrap_or(""),
+                Target::card(&session, &req, &server.host),
             );
             v["session"] = json!(session);
             v["model"] = json!(model);
@@ -322,6 +337,7 @@ fn board_items(
                         0,
                         &row.content,
                         question,
+                        Target::board(seat, &row.content, &server.host),
                     );
                     v["seat"] = json!(name);
                     v["seat_id"] = json!(seat);
