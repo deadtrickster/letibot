@@ -2917,13 +2917,11 @@ mod tests {
             assert!(l.contains(&format!("/models {name}")), "{name}: {l}");
         }
         assert!(l.contains(crate::claude_engine::FACTS), "{l}");
-        // No `claude` to run: none of it is offered.
-        let without =
-            std::env::temp_dir().join(format!("letibot-no-claude-{}", std::process::id()));
-        std::fs::create_dir_all(&without).unwrap();
-        env.set("PATH", &without);
+        // No `claude` to run: none of it is offered. The rest of PATH stays, since the tests beside
+        // this one in the process run `git` from it.
+        let without = std::env::split_paths(&path).filter(|d| !d.join("claude").exists());
+        env.set("PATH", std::env::join_paths(without).expect("a PATH"));
         let l = models_listing("local — x").join("\n");
-        let _ = std::fs::remove_dir_all(&without);
         assert!(!l.contains("/models claude"), "{l}");
     }
 
