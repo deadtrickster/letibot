@@ -1258,7 +1258,10 @@ its buttons. The next message in the chat answers the card through the ordinary 
   title, from - and `alt-w` closes it; Enter puts this session's card in front (a put-away one
   comes back), switches to another session of this daemon, opens a blocker's room, and says
   another daemon's attach command; with no head-api the screen says the `/login chat` sentence,
-  never an empty list; the list is read again while the screen is up and not once closed
+  never an empty list; the list is read again while the screen is up and not once closed; and the
+  two pictures `tests/data/inbox-80.txt` / `inbox-200.txt` (80x24, 200x60) over a long session
+  title and a long room name, cut with an ellipsis at 80 and whole at 200. The reflow gate draws
+  the same list as its `inbox` row (`crates/tui/src/app/tests/reflow.rs`)
   (`docs/design/attention-inbox.md`).
 - `crates/tui/src/app/tests/statusrow.rs`: `remote_control_on_draws_a_mark_on_the_status_row`.
 - `crates/tokencore/src/store/tests.rs`: the flag's row and its default off.

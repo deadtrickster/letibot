@@ -1,0 +1,60 @@
+  s@lab2x1                                                                                                                                                                                         0/1
+  waiting on you — 3 items on this box
+
+  ▸ card     2m05s  the reflow gate draws every surface at seven sizes and tells me what breaks
+      cargo test -p letibot-tui the reflow gate — s
+    board    3h12m  a question another seat asked: does the gate hold at sixty columns
+      the board row's own words — project/a156c9c34c8e-idea-attention-inbox-2
+    blocker  40s    cc@lab1x2 is blocked: the gate needs a key
+      the gate needs a key — host
+
+      the list as of 19:56
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ›                                                                                                                                                                                                │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                                                ↑↓ moves · enter opens the place it names · pgup/pgdn pages · esc closes

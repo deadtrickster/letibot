@@ -104,8 +104,10 @@ terminal's inbox needs.
 ## The TUI: `alt-w`
 
 `alt-w` opens the inbox (`Surface::Inbox`), a full-body list like the conversation search's:
-one stop per item, oldest first - `kind · age · title — from` - then one faint line per `errors`
-entry, then the count and the clock. `alt-h` is this session's waiting line folded away; `alt-w`
+one stop per item, oldest first - `kind · age · title — from`, the ages padded to the widest of
+the list so the titles start at one column - then one faint line per `errors` entry, then the
+clock (`the list as of HH:MM`). The keys are the key bar's alone: the pane does not repeat
+`enter opens …` or `esc closes`. `alt-h` is this session's waiting line folded away; `alt-w`
 is what waits on the whole box. `w` is free among the alt letters (`keys/mod.rs`, and the
 decoder in `keys/input.rs`) and reads as *waiting*. The key bar names it - `alt-w inbox`, ranked
 last before `/help`: the bar drops whole chords from the right and the index has to stay on it
@@ -136,6 +138,13 @@ person could mistake for a quiet box.
 
 What the TUI cannot do from the list: switch to a session of another daemon. The row names the
 attach command, the same string a fleet row's Enter says (`FleetRow::attach_command`).
+
+The screen's rows are cut by the pane, inside its own width and with an ellipsis (`trim_to`): the
+title after the kind and the age, the body against the room name it came from, an error line and
+the footer. Two pictures pin the whole frame, `tests/data/inbox-80.txt` and `inbox-200.txt`
+(80x24 and 200x60 - the reflow gate's own sizes), over a session title and a room name long
+enough to be cut at 80 and whole at 200; the reflow gate draws the same list as its `inbox` row
+(`tests/reflow.rs`), at all seven of its sizes.
 
 ## Steps
 

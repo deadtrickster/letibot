@@ -275,8 +275,9 @@ impl App {
     }
 
     /// The screen: a row per item, oldest first - the kind, the age, the title, then the body and
-    /// who it is from - then a line per source that could not be read. With no list yet the
-    /// screen says it is being read; with none to be had it says why, never an empty list.
+    /// who it is from - then a line per source that could not be read, then the clock. The keys
+    /// are the bar's, so the pane does not say them twice. With no list yet the screen says it is
+    /// being read; with none to be had it says why, never an empty list.
     pub(crate) fn inbox_lines(&mut self, w: usize) -> Vec<String> {
         use rano::agent::pane::{self, PaneLines};
         use rano::render::{Line, Span};
@@ -296,49 +297,77 @@ impl App {
         };
         out.push(pane::title(format!("waiting on you — {count}")));
         out.blank();
+        // Every row is drawn inside `w`: a long title, a long body and a long room name are cut
+        // with an ellipsis by the pane, never by the frame's edge (`trim_to`).
+        let indent = "    ";
+        let room = w.saturating_sub(indent.len());
         match &read {
-            None => out.push(pane::faint(
-                "    the list is being read from this box's head-api",
-            )),
+            None => out.push(pane::faint(format!(
+                "{indent}{}",
+                trim("the list is being read from this box's head-api", room)
+            ))),
             Some(Err(why)) => {
                 for line in why.lines() {
-                    out.push(pane::faint(format!("    {line}")));
+                    out.push(pane::faint(format!("{indent}{}", trim(line, room))));
                 }
             }
             Some(Ok(list)) => {
                 if list.items.is_empty() {
-                    out.push(pane::faint("    nothing on this box is waiting on you"));
+                    out.push(pane::faint(format!(
+                        "{indent}{}",
+                        trim("nothing on this box is waiting on you", room)
+                    )));
                 }
                 let cursor = self.inbox.sel.min(list.items.len().saturating_sub(1));
+                // The ages are padded to the widest of the list: a title that starts at a different
+                // column on every row is a column a reader cannot scan.
+                let widest = list
+                    .items
+                    .iter()
+                    .map(|i| age(i.age_ms).chars().count())
+                    .max()
+                    .unwrap_or(1);
                 for (i, item) in list.items.iter().enumerate() {
                     let row = out.lines.len();
+                    let head = format!(
+                        "{} {:<8} {:<w$}  ",
+                        pane::mark(i == cursor),
+                        item.kind,
+                        age(item.age_ms),
+                        w = widest,
+                    );
+                    // The title takes what the row has left after the kind and the age.
+                    let title_room = w.saturating_sub(crate::ui::render::visible_width(&head));
                     out.push(Line::new(vec![
-                        Span::raw(format!("{} ", pane::mark(i == cursor))),
-                        Span::raw(format!("{:<8} ", item.kind)),
-                        Span::raw(format!("{}  ", age(item.age_ms))),
-                        Span::raw(crate::ui::render::trim_to(
-                            &item.title,
-                            w.saturating_sub(34).max(12),
-                        )),
+                        Span::raw(head),
+                        Span::raw(trim(&item.title, title_room)),
                     ]));
+                    // The body keeps at least half the line and the room it came from takes the
+                    // rest, so a long room name is cut rather than the row running past the pane.
                     let from = if item.from.is_empty() {
                         String::new()
                     } else {
-                        format!(" — {}", item.from)
+                        format!(" — {}", trim(&item.from, (room / 2).max(12)))
                     };
+                    let body_room = room
+                        .saturating_sub(crate::ui::render::visible_width(&from))
+                        .max(12);
                     out.push(pane::faint(format!(
-                        "    {}{from}",
-                        crate::ui::render::trim_to(&item.body, w.saturating_sub(6).max(12))
+                        "{indent}{}{from}",
+                        trim(&item.body, body_room)
                     )));
                     stops.push(row);
                 }
                 for e in &list.errors {
-                    out.push(pane::faint(format!("    could not read {e}")));
+                    out.push(pane::faint(format!(
+                        "{indent}{}",
+                        trim(&format!("could not read {e}"), room)
+                    )));
                 }
                 out.blank();
                 out.push(pane::faint(format!(
-                    "    enter opens the place it names · as of {} · esc closes",
-                    clock(list.as_of_ms)
+                    "{indent}{}",
+                    trim(&format!("the list as of {}", clock(list.as_of_ms)), room)
                 )));
             }
         }
@@ -471,6 +500,12 @@ impl InboxItem {
             &self.from
         }
     }
+}
+
+/// A row's own words cut to the room it has, with an ellipsis: the pane cuts its own text, so a
+/// long name is never sawn off by the frame's edge.
+fn trim(s: &str, room: usize) -> String {
+    crate::ui::render::trim_to(s, room)
 }
 
 /// An age as a row has room for: `30s`, `2m05s`, `3h12m`, `2d5h`; a row with no moment, `—`.

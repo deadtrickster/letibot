@@ -169,6 +169,10 @@ pub(super) fn cases() -> Vec<Case> {
             name: "rooms",
             build: rooms,
         },
+        Case {
+            name: "inbox",
+            build: inbox,
+        },
     ]
 }
 
@@ -863,6 +867,23 @@ fn rooms() -> (App, Expect) {
             // The older pin has a row of its own only where the pane is tall enough to give it one.
             .vis_from("#1 s-a:", 0, 24)
             .cut(PINNED_LINE),
+    )
+}
+
+/// The inbox (`alt-w`): what waits on the operator across the box - a card whose session title is
+/// the long one, a board question whose room name is the long one, and a blocker. The list is the
+/// head's answer, put where the read would land, so the gate draws a frame and not a thread.
+fn inbox() -> (App, Expect) {
+    let mut a = seeded();
+    a.inbox.read = Some(Ok(super::inbox::picture_list()));
+    a.inbox.next_read_ms = u64::MAX;
+    a.key(Key::AltW);
+    (
+        a,
+        Expect::default()
+            .vis("waiting on you — 3 items on this box")
+            .cut(super::inbox::INBOX_TITLE)
+            .cut(super::inbox::INBOX_ROOM),
     )
 }
 

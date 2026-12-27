@@ -273,3 +273,89 @@ fn the_wire_body_is_read_whole_or_refused() {
     assert_eq!(read.as_of_ms, 1700000004000);
     assert!(InboxList::parse("{\"items\":{}}").is_err());
 }
+
+/// The session title the two pictures are read for: long enough to be cut at 80 columns and whole
+/// at 200.
+pub(super) const INBOX_TITLE: &str =
+    "the reflow gate draws every surface at seven sizes and tells me what breaks";
+/// The room name the same: a project room's key, which no 80-column row can hold whole.
+pub(super) const INBOX_ROOM: &str = "project/a156c9c34c8e-idea-attention-inbox-2";
+
+/// The list the pictures and the reflow gate both draw: a card of this session whose title is the
+/// long one, a board question from another seat whose room name is the long one, and a blocker
+/// whose room is short.
+pub(super) fn picture_list() -> InboxList {
+    let mut card = item(
+        "card",
+        "card:r1",
+        INBOX_TITLE,
+        "cargo test -p letibot-tui the reflow gate",
+        Target::card("s", "r1", "lab2x1"),
+    );
+    card.age_ms = Some(125_000);
+    card.from = "s".into();
+    let mut board = item(
+        "board",
+        "board:s-2",
+        "a question another seat asked: does the gate hold at sixty columns",
+        "the board row's own words",
+        Target::board("s-2", "row-7", "lab2x1"),
+    );
+    board.age_ms = Some(3 * 3_600_000 + 12 * 60_000);
+    board.from = INBOX_ROOM.into();
+    let mut blocker = item(
+        "blocker",
+        "blocker:host:9",
+        "cc@lab1x2 is blocked: the gate needs a key",
+        "the gate needs a key",
+        Target::blocker("host", 9, "lab2x1"),
+    );
+    blocker.age_ms = Some(40_000);
+    blocker.from = "host".into();
+    let mut l = list(vec![card, board, blocker]);
+    l.as_of_ms = 1_793_735_794_000;
+    l
+}
+
+/// The pictures: the inbox at 80x24 and at 200x60. At 80 the session title and the room name are
+/// cut with an ellipsis and no row runs past the edge; at 200 both are whole.
+/// `LETIBOT_BLESS=1 cargo test -p letibot-tui the_inbox_pictures` re-blesses them.
+#[test]
+fn the_inbox_pictures_at_80_and_200() {
+    let text80 = picture(80, 24).join("\n");
+    assert!(
+        text80.contains("waiting on you — 3 items on this box"),
+        "{text80}"
+    );
+    assert!(
+        !text80.contains(INBOX_TITLE),
+        "the session title is cut at 80: {text80}"
+    );
+    assert!(
+        !text80.contains(INBOX_ROOM),
+        "the room name is cut at 80: {text80}"
+    );
+    assert!(text80.contains('…'), "the cut says so at 80: {text80}");
+    assert_eq!(golden("inbox-80.txt", text80.clone()), text80);
+
+    let text200 = picture(200, 60).join("\n");
+    assert!(
+        text200.contains(INBOX_TITLE),
+        "the session title is whole at 200: {text200}"
+    );
+    assert!(
+        text200.contains(INBOX_ROOM),
+        "the room name is whole at 200: {text200}"
+    );
+    assert_eq!(golden("inbox-200.txt", text200.clone()), text200);
+}
+
+/// The list read the way the loop reads it, drawn at one size.
+fn picture(w: usize, h: usize) -> Vec<String> {
+    let mut a = app();
+    a.session_id = "s".into();
+    let read = Arc::new(picture_list());
+    a.inbox.source = Arc::new(move || Ok((*read).clone()));
+    opened(&mut a);
+    a.screen(w, h)
+}
