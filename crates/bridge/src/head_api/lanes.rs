@@ -45,6 +45,7 @@ impl Facts {
             jobs: self.jobs.clone(),
             reviews: &self.snap.reviews,
             merges: &self.snap.merges,
+            prs: &[],
             now_ms: self.now_ms,
         }
     }
@@ -188,6 +189,7 @@ fn job_facts(server: &Server, children: &HashSet<String>, now: u64) -> Vec<LaneJ
         for j in store.jobs(id).unwrap_or_default() {
             out.push(LaneJob {
                 session_id: id.clone(),
+                handle: j.handle.clone(),
                 slug: String::new(),
                 command: j.command,
                 running: j.state == "running",

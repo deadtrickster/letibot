@@ -33,6 +33,7 @@ impl App {
         for j in &self.jobs {
             f.jobs.push(LaneJob {
                 session_id: self.job_session(j),
+                handle: j.id.clone(),
                 slug: j.slug.clone(),
                 command: j.command.clone(),
                 running: j.running,
