@@ -6602,6 +6602,7 @@ impl Harness {
                 letibot_tokencore::store::TodoStatus::Postponed => WireTodoStatus::Postponed,
                 letibot_tokencore::store::TodoStatus::Cancelled => WireTodoStatus::Cancelled,
             },
+            links: t.links,
         }
     }
 

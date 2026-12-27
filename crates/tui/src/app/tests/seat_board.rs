@@ -14,6 +14,7 @@ fn row(content: &str, status: TodoStatus, needs: Vec<TodoNeed>) -> TodoEntry {
         by: TodoBy::Model,
         when: None,
         needs,
+        links: Vec::new(),
     }
 }
 

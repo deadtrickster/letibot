@@ -71,6 +71,7 @@ fn board(a: &mut App, rows: &[(&str, &str)]) {
                     question: (*question).into(),
                     options: vec!["yes".into(), "no".into()],
                 }],
+                links: Vec::new(),
             })
             .collect(),
     });

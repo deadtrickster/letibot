@@ -98,6 +98,7 @@ fn todos_pane(rows: &[(&str, &str, &str)], repo: Option<&[(&str, &str)]>, w: usi
                 },
                 when: None,
                 needs: Vec::new(),
+                links: Vec::new(),
             })
             .collect(),
     });
@@ -315,6 +316,7 @@ fn scrolling_the_todos_pane_past_either_end_never_erases_the_screen() {
             status: TodoStatus::Pending,
             when: None,
             needs: Vec::new(),
+            links: Vec::new(),
         })
         .collect();
     a.apply(ServerFrame::Event(env(

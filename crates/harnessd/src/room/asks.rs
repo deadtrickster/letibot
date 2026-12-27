@@ -31,6 +31,7 @@ pub fn owed_rows(me: &str, of_me: &[AskView]) -> Vec<(u64, TodoItem)> {
                     status: TodoStatus::InProgress,
                     when: None,
                     needs: vec![TodoNeed::Owed { ask: a.seq }],
+                    links: Vec::new(),
                 },
             )
         })

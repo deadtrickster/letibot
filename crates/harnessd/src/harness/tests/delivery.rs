@@ -162,6 +162,7 @@ fn row(when: Option<TodoCondition>, needs: Vec<TodoNeed>) -> TodoItem {
         by: TodoBy::Model,
         when,
         needs,
+        links: Vec::new(),
     }
 }
 
@@ -665,6 +666,7 @@ fn waiting_board() -> Vec<TodoItem> {
             by: TodoBy::Operator,
             when: None,
             needs: wait(),
+            links: Vec::new(),
         },
         TodoItem {
             content: "CRITERION, NOT A TASK — stays open until the gate is green".into(),
@@ -672,6 +674,7 @@ fn waiting_board() -> Vec<TodoItem> {
             by: TodoBy::Model,
             when: None,
             needs: wait(),
+            links: Vec::new(),
         },
         TodoItem {
             content: "write the notes".into(),
@@ -679,6 +682,7 @@ fn waiting_board() -> Vec<TodoItem> {
             by: TodoBy::Model,
             when: None,
             needs: Vec::new(),
+            links: Vec::new(),
         },
     ]
 }
@@ -867,6 +871,7 @@ fn the_completion_names_the_rows_waiting_on_it() {
         needs: vec![TodoNeed::Child {
             id: "s-r79-sub-2".into(),
         }],
+        links: Vec::new(),
     }];
     let child = JobCompletion {
         kind: BackgroundKind::Subagent,

@@ -9,8 +9,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use letibot_tokencore::store::{
-    TODO_ROW_MAX_BYTES, TODO_ROWS_MAX, TodoBy, TodoCondition, TodoItem, TodoNeed, TodoStatus,
+    RowLink, TODO_ROW_MAX_BYTES, TODO_ROWS_MAX, TodoBy, TodoCondition, TodoItem, TodoNeed,
+    TodoStatus, row_id,
 };
+use letibot_transcript::link::{LINK_KINDS, ROW_LINKS_MAX};
 use serde_json::{Value, json};
 
 use crate::builtins::jobs::{JobLookup, JobTable, TASK_ID_SHAPE, seat_task_shaped};
@@ -161,8 +163,18 @@ impl TodoBoard {
     /// The operator's half, replaced wholesale: a head sends its whole list on every change, and
     /// a delta protocol would be a second source of truth. The resource bounds are not checked
     /// here - a replace carries rows written before them, and one of them must stay closeable.
-    pub fn set_operator(&self, todos: Vec<TodoItem>) -> u64 {
-        *self.operator.lock().unwrap_or_else(|e| e.into_inner()) = todos;
+    ///
+    /// A row that comes back with no links keeps the ones it had: no head edits links, and one
+    /// built before the field sends none.
+    pub fn set_operator(&self, mut todos: Vec<TodoItem>) -> u64 {
+        let mut half = self.operator.lock().unwrap_or_else(|e| e.into_inner());
+        for t in todos.iter_mut().filter(|t| t.links.is_empty()) {
+            if let Some(had) = half.iter().find(|h| h.content.trim() == t.content.trim()) {
+                t.links = had.links.clone();
+            }
+        }
+        *half = todos;
+        drop(half);
         self.version.fetch_add(1, Ordering::SeqCst) + 1
     }
 
@@ -209,12 +221,17 @@ impl TodoBoard {
         // can carry its wait in the same breath - which is the call the operator reported.
         let (waits_mine, waits_theirs) =
             self.apply_waits(&mut next_model, &mut next_operator, ch.waits)?;
+        let (links_mine, links_theirs): (Vec<&RowLinks>, Vec<&RowLinks>) =
+            ch.links.iter().partition(|l| !l.theirs);
+        let links = set_links(&mut next_model, &links_mine)?
+            + set_links(&mut next_operator, &links_theirs)?;
         let moved = Moved {
             list,
             mine,
             theirs,
             waits_mine,
             waits_theirs,
+            links,
         };
         if moved.any() {
             *model = next_model;
@@ -742,6 +759,16 @@ impl TodoBoard {
         rows: &[(String, TodoStatus, Vec<TodoNeed>)],
         by: &TodoBy,
     ) -> Result<usize, String> {
+        self.upsert_parent_linked(rows, &[], by)
+    }
+
+    /// [`Self::upsert_parent`] with the links of the rows that named some, in the same write.
+    pub fn upsert_parent_linked(
+        &self,
+        rows: &[(String, TodoStatus, Vec<TodoNeed>)],
+        links: &[RowLinks],
+        by: &TodoBy,
+    ) -> Result<usize, String> {
         let mut half = self.parent.lock().unwrap_or_else(|e| e.into_inner());
         check_rows(&half, rows)?;
         let mut changed = 0usize;
@@ -769,7 +796,18 @@ impl TodoBoard {
                     // Its edges are the parent's to write: a plan handed to a child carries the
                     // order too, which is why a child's board has a DAG at all.
                     needs: needs.clone(),
+                    links: Vec::new(),
                 });
+                changed += 1;
+            }
+            let given = links.iter().find(|l| l.content.trim() == want);
+            if let Some(given) = given
+                && let Some(row) = half
+                    .iter_mut()
+                    .find(|t| t.by == *by && t.content.trim() == want)
+                && row.links != given.links
+            {
+                row.links = given.links.clone();
                 changed += 1;
             }
         }
@@ -815,6 +853,7 @@ impl TodoBoard {
                         by: by.clone(),
                         when: None,
                         needs: Vec::new(),
+                        links: Vec::new(),
                     });
                     changed += 1;
                 }
@@ -856,6 +895,39 @@ impl TodoBoard {
     /// the rows that call left out (and so did not remove).
     pub fn model_snapshot(&self) -> Vec<TodoItem> {
         self.todos.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Put each found link on every row its id names, on the three halves that are kept: the
+    /// queue's rows are a view and would lose it on the next pass. A link to a target the row
+    /// already has takes the new title and address. Answers how many rows moved.
+    pub fn link_rows(&self, found: &[(String, RowLink)]) -> usize {
+        if found.is_empty() {
+            return 0;
+        }
+        let mut halves = [
+            self.todos.lock().unwrap_or_else(|e| e.into_inner()),
+            self.parent.lock().unwrap_or_else(|e| e.into_inner()),
+            self.operator.lock().unwrap_or_else(|e| e.into_inner()),
+        ];
+        let mut moved = 0usize;
+        for row in halves.iter_mut().flat_map(|half| half.iter_mut()) {
+            let id = row_id(&row.content);
+            let before = row.links.clone();
+            for (_, link) in found.iter().filter(|(named, _)| *named == id) {
+                match row.links.iter().position(|l| l.same_target(link)) {
+                    Some(at) => row.links[at] = link.clone(),
+                    None if row.links.len() < ROW_LINKS_MAX => row.links.push(link.clone()),
+                    None => {}
+                }
+            }
+            if row.links != before {
+                moved += 1;
+            }
+        }
+        if moved > 0 {
+            self.version.fetch_add(1, Ordering::SeqCst);
+        }
+        moved
     }
 
     /// Clear the condition a row has been reported with, so a daemon that comes back reads the
@@ -1344,6 +1416,35 @@ pub struct Changes<'a> {
     pub waits: &'a [(String, Wait)],
     /// Model rows a whole list reworded, `(old, new)`: renamed in place before the list lands.
     pub renames: &'a [(String, String)],
+    /// The links of the rows that named some: each list replaces the row's.
+    pub links: &'a [RowLinks],
+}
+
+/// The links one entry of a call gave its row. A row that gave none has no entry here and keeps
+/// what it has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowLinks {
+    pub content: String,
+    /// Whether the row is the operator's.
+    pub theirs: bool,
+    pub links: Vec<RowLink>,
+}
+
+/// Replace the links of the rows `given` names on one half. Answers how many rows moved.
+fn set_links(half: &mut [TodoItem], given: &[&RowLinks]) -> Result<usize, String> {
+    let mut moved = 0usize;
+    for g in given {
+        let want = g.content.trim();
+        let row = half
+            .iter_mut()
+            .find(|t| t.content.trim() == want)
+            .ok_or_else(|| format!("no row says `{want}`, so its `links` have no row to go on"))?;
+        if row.links != g.links {
+            row.links = g.links.clone();
+            moved += 1;
+        }
+    }
+    Ok(moved)
 }
 
 /// What one [`TodoBoard::write`] moved, by part - so a reply can name each half of a call without
@@ -1355,13 +1456,14 @@ pub struct Moved {
     pub theirs: usize,
     pub waits_mine: usize,
     pub waits_theirs: usize,
+    pub links: usize,
 }
 
 impl Moved {
     /// Whether anything at all moved - the one test the version is bumped on, so a call that
     /// changed nothing is not an announcement.
     pub fn any(&self) -> bool {
-        self.list + self.mine + self.theirs + self.waits_mine + self.waits_theirs > 0
+        self.list + self.mine + self.theirs + self.waits_mine + self.waits_theirs + self.links > 0
     }
 }
 
@@ -1483,6 +1585,7 @@ fn upsert_into(half: &mut Vec<TodoItem>, rows: &[(String, TodoStatus, Vec<TodoNe
                 // But its EDGES are the model's to write, and the whole list is the whole of
                 // what it is saying about them: a row restated is restated, edges included.
                 needs: needs.clone(),
+                links: Vec::new(),
             });
             changed += 1;
         }
@@ -3407,6 +3510,20 @@ pub trait ChildTodos: Send + Sync {
         rows: &[(String, TodoStatus, Vec<TodoNeed>)],
     ) -> Result<Vec<TodoItem>, String>;
 
+    /// [`Self::upsert_child`] with the links of the rows that named some, in the same write.
+    /// Defaulted to a refusal of links, so a resolver that cannot store them does not drop them.
+    fn upsert_child_linked(
+        &self,
+        target: &str,
+        rows: &[(String, TodoStatus, Vec<TodoNeed>)],
+        links: &[RowLinks],
+    ) -> Result<Vec<TodoItem>, String> {
+        if !links.is_empty() {
+            return Err("this runtime cannot put `links` on a child's row".to_string());
+        }
+        self.upsert_child(target, rows)
+    }
+
     /// Whether `asked` names a child of the CALLER, and its full session id if so: a wait on a
     /// session that is not this one's child is a wait nothing here will ever end. Defaulted to a
     /// refusal, so a resolver that does not know its children says so by name.
@@ -3618,6 +3735,24 @@ fn wait_on_arguments() -> Value {
     })
 }
 
+/// `links`, one object for the three lists whose entries carry it.
+fn links_arguments() -> Value {
+    json!({
+        "type": "array",
+        "description": "What the row is about; replaces its links, `[]` clears, omitted keeps.",
+        "items": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": LINK_KINDS.as_slice()},
+                "id": {"type": "string", "description": "Artifact id, doc path or commit sha."},
+                "url": {"type": "string"},
+                "title": {"type": "string"}
+            },
+            "required": ["kind"]
+        }
+    })
+}
+
 impl Tool for TodoWriteTool {
     fn open_plan(&self) -> Option<bool> {
         Some(
@@ -3633,6 +3768,7 @@ impl Tool for TodoWriteTool {
         // top-level `wait_on`, and the `wait_on` an entry carries. The last two are ONE
         // object, so a key the door takes is a key both spellings have.
         let waits = wait_on_arguments();
+        let links = links_arguments();
         let mut entry_waits = waits.clone();
         entry_waits["description"] = json!(
             "What THIS row waits for: the same keys as top-level `wait_on`; preferred, as \
@@ -3667,7 +3803,7 @@ impl Tool for TodoWriteTool {
                     "operator": {
                         "type": "array",
                         "description": "Rows the OPERATOR wrote: quote `content` exactly; \
-                                        `status` is the only state you change. Never \
+                                        only `status` and `links` change. Never \
                                         adds or removes a row.",
                         "items": {
                             "type": "object",
@@ -3676,7 +3812,8 @@ impl Tool for TodoWriteTool {
                                 "status": {
                                     "type": "string",
                                     "enum": ["pending", "in_progress", "completed"]
-                                }
+                                },
+                                "links": links.clone()
                             },
                             "required": ["content", "status"]
                         }
@@ -3684,7 +3821,7 @@ impl Tool for TodoWriteTool {
                     "update": {
                         "type": "array",
                         "description": "ONE OR MORE OF YOUR OWN ROWS, by exact `content`. \
-                                        Status only; never adds or removes a row. Put \
+                                        `status` and `links`; never adds or removes a row. Put \
                                         an edge on with `wait_on` beside it in the same \
                                         call.",
                         "items": {
@@ -3694,7 +3831,8 @@ impl Tool for TodoWriteTool {
                                 "status": {
                                     "type": "string",
                                     "enum": ["pending", "in_progress", "completed"]
-                                }
+                                },
+                                "links": links.clone()
                             },
                             "required": ["content", "status"]
                         }
@@ -3719,6 +3857,7 @@ impl Tool for TodoWriteTool {
                                     "enum": ["pending", "in_progress", "completed"]
                                 },
                                 "wait_on": entry_waits,
+                                "links": links.clone(),
                                 "needs": {
                                     "type": "array",
                                     // The tagged forms below are objects, and a
@@ -3896,7 +4035,11 @@ impl TodoWriteTool {
             },
             None => (ParsedRows::default(), Vec::new()),
         };
-        let ParsedRows { rows, inner } = parsed;
+        let ParsedRows {
+            rows,
+            inner,
+            links: mut row_links,
+        } = parsed;
         let mut rows = rows;
         if !dropped.is_empty() && rows.is_empty() {
             // Nothing landed, so there is no partial write to answer for: one bad entry is the
@@ -3974,7 +4117,7 @@ impl TodoWriteTool {
                      or test runtime. Leave `target` out: the call writes your own board.",
                 );
             };
-            return match children.upsert_child(target, &rows) {
+            return match children.upsert_child_linked(target, &rows, &row_links) {
                 // The resolver is built per session with the caller already bound, which is why
                 // the author never comes from the wire - see `ChildTodos::upsert_child`'s doc.
                 Ok(child_board) => Invocation::ok(format!(
@@ -4051,6 +4194,12 @@ impl TodoWriteTool {
             Ok(v) => v,
             Err(inv) => return inv,
         };
+        for (field, theirs) in [("update", false), ("operator", true)] {
+            match move_links(args.get(field), field, theirs) {
+                Ok(given) => row_links.extend(given),
+                Err(inv) => return inv,
+            }
+        }
         // The waits are resolved - handles, children, other boards, room asks - before anything is
         // written, so a call that carries both halves is refused whole when either half cannot be.
         // The list is the top-level one PLUS every `wait_on` written inside its own entry, so both
@@ -4113,6 +4262,7 @@ impl TodoWriteTool {
             theirs: &ops,
             waits: attached.as_ref().map_or(&[], |w| w.plan.as_slice()),
             renames: &renames,
+            links: &row_links,
         }) {
             Ok(moved) => moved,
             Err(why) => {
@@ -4216,6 +4366,15 @@ impl TodoWriteTool {
         for (content, status) in &ops {
             if moved_vs(content, status, &before_all) {
                 mark(content, &mut changed_names);
+            }
+        }
+        for given in &row_links {
+            let had = before_all.iter().find(|t| {
+                t.content.trim() == given.content.trim()
+                    && (t.by == TodoBy::Operator) == given.theirs
+            });
+            if had.is_none_or(|t| t.links != given.links) {
+                mark(&given.content, &mut changed_names);
             }
         }
         if let Some(attached) = &attached {
@@ -5516,6 +5675,7 @@ fn near_dup_score(old: &str, new: &str) -> f64 {
 struct ParsedRows {
     rows: Vec<(String, TodoStatus, Vec<TodoNeed>)>,
     inner: Vec<InnerWait>,
+    links: Vec<RowLinks>,
 }
 
 /// One `wait_on` written inside its own `todos` entry - the preferred form, because a wait sent
@@ -5534,6 +5694,8 @@ struct Entry {
     status: TodoStatus,
     needs: Vec<TodoNeed>,
     waits: Vec<InnerWait>,
+    /// `None` when the entry says nothing about links, which keeps the row's.
+    links: Option<Vec<RowLink>>,
 }
 
 /// The refusal of ONE entry: what it names, and the sentence that says how to write it. Held apart
@@ -5576,10 +5738,18 @@ fn as_bad(inv: Invocation) -> Bad {
 fn parse_rows(list: &[Value], partial: bool) -> Result<(ParsedRows, Vec<Bad>), Bad> {
     let mut rows = Vec::with_capacity(list.len());
     let mut inner = Vec::new();
+    let mut links = Vec::new();
     let mut dropped = Vec::new();
     for (i, t) in list.iter().enumerate() {
         match parse_entry(t, i) {
             Ok(e) => {
+                if let Some(given) = e.links {
+                    links.push(RowLinks {
+                        content: e.content.clone(),
+                        theirs: false,
+                        links: given,
+                    });
+                }
                 rows.push((e.content, e.status, e.needs));
                 inner.extend(e.waits);
             }
@@ -5591,7 +5761,7 @@ fn parse_rows(list: &[Value], partial: bool) -> Result<(ParsedRows, Vec<Bad>), B
             }
         }
     }
-    Ok((ParsedRows { rows, inner }, dropped))
+    Ok((ParsedRows { rows, inner, links }, dropped))
 }
 
 /// Read the entries a partial write refused, as the sentences the reply carries: the index is in
@@ -5616,7 +5786,10 @@ fn parse_entry(t: &Value, i: usize) -> Result<Entry, Bad> {
     let bad = Bad::of;
     if let Some(obj) = t.as_object() {
         for key in obj.keys() {
-            if !matches!(key.as_str(), "content" | "status" | "needs" | "wait_on") {
+            if !matches!(
+                key.as_str(),
+                "content" | "status" | "needs" | "wait_on" | "links"
+            ) {
                 return Err(if key == "operator" || key == "update" {
                     bad(
                         format!("entry {} has an unknown field `{key}`", i + 1),
@@ -5648,8 +5821,8 @@ fn parse_entry(t: &Value, i: usize) -> Result<Entry, Bad> {
                 } else {
                     bad(
                         format!("entry {} has an unknown field `{key}`", i + 1),
-                        "a `todos` entry has `content`, `status` and an optional `needs` — an \
-                         unknown field is refused rather than ignored.",
+                        "a `todos` entry has `content`, `status` and an optional `needs`, \
+                         `wait_on` and `links` — an unknown field is refused rather than ignored.",
                     )
                 });
             }
@@ -5708,12 +5881,90 @@ fn parse_entry(t: &Value, i: usize) -> Result<Entry, Bad> {
     if let Some(given) = t.get("wait_on") {
         waits = normalize_inner_wait(i + 1, content, given)?;
     }
+    let links = match t.get("links") {
+        None => None,
+        Some(given) => Some(
+            parse_links(given)
+                .map_err(|why| bad(format!("entry {} has a bad link: {why}", i + 1), LINKS_WHY))?,
+        ),
+    };
     Ok(Entry {
         content: content.to_string(),
         status,
         needs,
         waits,
+        links,
     })
+}
+
+const LINKS_WHY: &str = "nothing was written. `links` is a list of {\"kind\", \"id\" or \"url\", \
+                         \"title\"?}: `artifact` (`id`), `url` (`url`), `doc` (`id`, a path) or \
+                         `commit` (`id`, a sha). The list replaces the row's links, `[]` takes them \
+                         off, and leaving `links` out keeps them.";
+
+/// The `links` of one entry. An artifact named by its id alone gets its address here, so every
+/// reader of the row has one to open.
+fn parse_links(given: &Value) -> Result<Vec<RowLink>, String> {
+    let list = given.as_array().ok_or("`links` is not a list")?;
+    let mut out: Vec<RowLink> = Vec::with_capacity(list.len());
+    for one in list {
+        let obj = one.as_object().ok_or("a link is an object")?;
+        for (key, v) in obj {
+            if !matches!(key.as_str(), "kind" | "id" | "url" | "title") {
+                return Err(format!("`{key}` is not a field of a link"));
+            }
+            if !v.is_string() {
+                return Err(format!("`{key}` is not a string"));
+            }
+        }
+        let text = |key: &str| {
+            let v = obj.get(key).and_then(Value::as_str).unwrap_or_default();
+            v.trim().to_string()
+        };
+        let mut link = RowLink {
+            kind: text("kind"),
+            id: text("id"),
+            url: text("url"),
+            title: text("title"),
+        };
+        link.check()?;
+        if link.kind == "artifact" && link.url.is_empty() {
+            link.url = crate::artifacts::page_of(&link.id).ok_or(
+                "an `artifact` named by `id` alone needs its `url` here: this box has no \
+                 `[artifacts] public_url` to build it from",
+            )?;
+        }
+        if !out.iter().any(|l| l.same_target(&link)) {
+            out.push(link);
+        }
+    }
+    if out.len() > ROW_LINKS_MAX {
+        return Err(format!("a row carries at most {ROW_LINKS_MAX} links"));
+    }
+    Ok(out)
+}
+
+/// The `links` of the entries of `update` or `operator`, for the half `theirs` names.
+#[allow(clippy::result_large_err)] // the refused row the caller shows, as in `parse_moves`
+fn move_links(v: Option<&Value>, field: &str, theirs: bool) -> Result<Vec<RowLinks>, Invocation> {
+    let mut out = Vec::new();
+    for entry in v.and_then(Value::as_array).into_iter().flatten() {
+        let (Some(content), Some(given)) = (
+            entry.get("content").and_then(Value::as_str),
+            entry.get("links"),
+        ) else {
+            continue;
+        };
+        let links = parse_links(given).map_err(|why| {
+            Invocation::failed(format!("`{field}` has a bad link: {why}"), LINKS_WHY)
+        })?;
+        out.push(RowLinks {
+            content: content.to_string(),
+            theirs,
+            links,
+        });
+    }
+    Ok(out)
 }
 
 /// A `wait_on` written inside a `todos` entry, as the entries [`TodoWriteTool::parse_waits`] read:
@@ -5792,13 +6043,13 @@ fn parse_moves(v: Option<&Value>, field: &str) -> Result<Vec<(String, TodoStatus
     for (i, r) in rows.iter().enumerate() {
         if let Some(obj) = r.as_object() {
             for key in obj.keys() {
-                if !matches!(key.as_str(), "content" | "status") {
+                if !matches!(key.as_str(), "content" | "status" | "links") {
                     return Err(Invocation::failed(
                         format!("{field} entry {} has an unknown field `{key}`", i + 1),
                         format!(
-                            "a `{field}` entry has `content` and `status` — nothing else. The \
-                             words are the name and the status is the only thing that moves: a row \
-                             is never added or removed by this field."
+                            "a `{field}` entry has `content`, `status` and an optional `links` — \
+                             nothing else. The words are the name, and a row is never added or \
+                             removed by this field."
                         ),
                     ));
                 }
@@ -6514,7 +6765,9 @@ fn render_reading(todos: &[TodoItem]) -> String {
         let rows: Vec<&TodoItem> = todos.iter().collect();
         let mut out = format!("the todo list as it stands ({} rows):\n", rows.len());
         for (i, t) in rows.iter().enumerate() {
-            out.push_str(&row_line(t, i + 1));
+            // The read is where a row's id is looked up: a write's answer does not spend it.
+            out.push_str(row_line(t, i + 1).trim_end_matches('\n'));
+            out.push_str(&format!("  [{}]\n", row_id(&t.content)));
         }
         out.push_str(&legends(&rows));
         out
@@ -6683,7 +6936,20 @@ fn row_line(t: &TodoItem, n: usize) -> String {
             } else {
                 format!("  (waiting on {})", named.join(", "))
             };
-            format!("{waiting}{}\n", answered.join(""))
+            let links: Vec<String> = t
+                .links
+                .iter()
+                .map(|l| match (l.label(), l.url.as_str()) {
+                    (label, "") => format!("{} {label}", l.kind),
+                    (label, url) => format!("{} \"{label}\" {url}", l.kind),
+                })
+                .collect();
+            let links = if links.is_empty() {
+                String::new()
+            } else {
+                format!("  (links: {})", links.join(", "))
+            };
+            format!("{waiting}{}{links}\n", answered.join(""))
         }
     )
 }

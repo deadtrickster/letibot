@@ -38,6 +38,8 @@ pub mod pending;
 
 /// A row's reference to bytes in the box's blob store.
 pub mod blob;
+/// A link on a todo row, and the id a row is named by outside its board.
+pub mod link;
 /// The one line a spill leaves where it took the middle out. The tools write it and a head draws
 /// it, so its spelling lives here once.
 pub mod seam;

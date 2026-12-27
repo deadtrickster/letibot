@@ -41,6 +41,7 @@ fn asking(content: &str, question: &str) -> TodoItem {
             question: question.into(),
             options: vec!["postgres".into(), "sqlite".into()],
         }],
+        links: Vec::new(),
     }
 }
 
@@ -88,6 +89,7 @@ fn seeded(tag: &str) -> (std::path::PathBuf, String) {
                 by: TodoBy::Model,
                 when: None,
                 needs: Vec::new(),
+                links: Vec::new(),
             },
         ],
     )
@@ -346,6 +348,7 @@ fn a_waiting_row_is_announced_survives_a_refusal_and_a_restart() {
                             question: "today or tomorrow?".into(),
                             options: vec!["today".into(), "tomorrow".into()],
                         }],
+                        links: Vec::new(),
                     }],
                     moved: Vec::new(),
                 },

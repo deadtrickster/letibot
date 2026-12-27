@@ -646,6 +646,7 @@ fn archive_settled_now_expires_a_stale_ask_in_a_project_file() {
                     question: "which database?".into(),
                     options: vec![],
                 }],
+                links: Vec::new(),
             }],
         )
         .expect("the board");

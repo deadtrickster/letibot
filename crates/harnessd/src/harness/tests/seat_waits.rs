@@ -60,6 +60,7 @@ fn seat_board(dir: &Scratch, seat: &str, rows: &[(&str, TodoStatus)]) {
             by: letibot_tokencore::store::TodoBy::Model,
             when: None,
             needs: Vec::new(),
+            links: Vec::new(),
         })
         .collect();
     store.put_seat_todos(seat, &rows).expect("the seat's board");

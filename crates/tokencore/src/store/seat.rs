@@ -223,6 +223,7 @@ mod tests {
             needs: vec![TodoNeed::Child {
                 id: "s-package".into(),
             }],
+            links: Vec::new(),
         }
     }
 

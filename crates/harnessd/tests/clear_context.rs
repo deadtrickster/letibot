@@ -237,6 +237,7 @@ fn a_cleared_session_keeps_its_board_its_job_and_its_child() {
             by: TodoBy::Operator,
             when: None,
             needs: Vec::new(),
+            links: Vec::new(),
         }],
         &[],
     );

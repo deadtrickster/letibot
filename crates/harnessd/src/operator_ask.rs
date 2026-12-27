@@ -152,6 +152,7 @@ mod tests {
             by: TodoBy::Model,
             when: None,
             needs,
+            links: Vec::new(),
         }
     }
 

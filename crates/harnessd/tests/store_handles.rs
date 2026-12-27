@@ -283,6 +283,7 @@ fn two_sessions_at_once_are_not_blocked_by_each_other() {
                             by: letibot_tokencore::store::TodoBy::Model,
                             when: None,
                             needs: Vec::new(),
+                            links: Vec::new(),
                         }],
                     )
                     .expect("a write");

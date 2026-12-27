@@ -815,6 +815,7 @@ impl App {
                 // A template's items are rows, not a graph: the file is a checklist and has
                 // nowhere to say what waits on what, so a seeded row waits on nothing.
                 needs: Vec::new(),
+                links: Vec::new(),
             });
         }
         let n = items.len() - skipped.len();

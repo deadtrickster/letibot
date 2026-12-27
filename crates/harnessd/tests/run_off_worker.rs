@@ -159,6 +159,7 @@ fn probe_todo() -> TodoEntry {
         by: TodoBy::Operator,
         when: None,
         needs: Vec::new(),
+        links: Vec::new(),
     }
 }
 

@@ -186,6 +186,9 @@ pub struct TodoEntry {
     /// and why an unresolvable one must never read as met.
     #[serde(default)]
     pub needs: Vec<TodoNeed>,
+    /// What the row is about - see `TodoItem::links`. Absent when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<letibot_transcript::link::RowLink>,
 }
 
 /// A Claude Code seat's own board (`docs/seat-todo.md`), as a head reads it: the handle it is kept

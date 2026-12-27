@@ -291,6 +291,7 @@ fn asking(content: &str, question: &str) -> TodoEntry {
             question: question.into(),
             options: vec!["one".into(), "two".into()],
         }],
+        links: Vec::new(),
     }
 }
 
@@ -302,6 +303,7 @@ fn taken_back(content: &str) -> TodoEntry {
         by: TodoBy::Model,
         when: None,
         needs: Vec::new(),
+        links: Vec::new(),
     }
 }
 

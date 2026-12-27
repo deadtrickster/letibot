@@ -106,6 +106,7 @@ fn seed(path: &std::path::Path, session_id: &str) {
                 by: TodoBy::Model,
                 when: None,
                 needs: Vec::new(),
+                links: Vec::new(),
             },
             TodoItem {
                 content: "read what the build said".into(),
@@ -115,6 +116,7 @@ fn seed(path: &std::path::Path, session_id: &str) {
                     handle: "j-from-another-daemon".into(),
                 }),
                 needs: Vec::new(),
+                links: Vec::new(),
             },
         ],
     )

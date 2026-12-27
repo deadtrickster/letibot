@@ -171,6 +171,7 @@ impl App {
                         // title, the detail and a JOB handle, and an edge is not one of them -
                         // `todo_write` is where a row learns to wait on another.
                         needs: Vec::new(),
+                        links: Vec::new(),
                     });
                     self.echo_operator_todos(mine.clone());
                     return ControlFlow::Break(Some(Action::SetOperatorTodos {

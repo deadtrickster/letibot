@@ -56,6 +56,7 @@ fn row(content: &str, jobs: &[&str]) -> TodoItem {
                 handle: (*h).into(),
             })
             .collect(),
+        links: Vec::new(),
     }
 }
 
@@ -271,6 +272,7 @@ fn the_nag_tick_resolves_a_wait_no_job_end_reached() {
                     needs: vec![letibot_sessionlog::event::TodoNeed::Job {
                         handle: "j7".into(),
                     }],
+                    links: Vec::new(),
                 }],
                 moved: Vec::new(),
             },

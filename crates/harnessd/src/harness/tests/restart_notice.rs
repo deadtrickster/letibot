@@ -119,6 +119,7 @@ fn a_row(what: &str, status: TodoStatus) -> TodoItem {
         by: TodoBy::Model,
         when: None,
         needs: Vec::new(),
+        links: Vec::new(),
     }
 }
 

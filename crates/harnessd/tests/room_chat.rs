@@ -35,6 +35,7 @@ fn todo(content: &str, status: TodoStatus) -> TodoEntry {
         by: TodoBy::default(),
         when: None,
         needs: Vec::new(),
+        links: Vec::new(),
     }
 }
 

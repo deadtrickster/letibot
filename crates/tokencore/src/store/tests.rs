@@ -962,6 +962,7 @@ fn a_v2_store_is_migrated_and_gains_a_todo_table() {
             by: TodoBy::Model,
             when: None,
             needs: Vec::new(),
+            links: Vec::new(),
         }],
     )
     .unwrap();
@@ -1206,6 +1207,7 @@ fn todos_are_replaced_whole_and_read_back_in_order() {
             by: TodoBy::Model,
             when: None,
             needs: Vec::new(),
+            links: Vec::new(),
         },
         TodoItem {
             content: "seat the tool".into(),
@@ -1213,6 +1215,7 @@ fn todos_are_replaced_whole_and_read_back_in_order() {
             by: TodoBy::Model,
             when: None,
             needs: Vec::new(),
+            links: Vec::new(),
         },
         TodoItem {
             content: "render the pane".into(),
@@ -1220,6 +1223,7 @@ fn todos_are_replaced_whole_and_read_back_in_order() {
             by: TodoBy::Model,
             when: None,
             needs: Vec::new(),
+            links: Vec::new(),
         },
     ];
     s.put_todos("sess-1", &first).unwrap();
@@ -1237,6 +1241,7 @@ fn todos_are_replaced_whole_and_read_back_in_order() {
         by: TodoBy::Model,
         when: None,
         needs: Vec::new(),
+        links: Vec::new(),
     }];
     s.put_todos("sess-1", &second).unwrap();
     assert_eq!(s.todos("sess-1").unwrap(), second);
@@ -1323,6 +1328,7 @@ fn a_postponed_row_round_trips_through_the_store_and_so_does_lifting_it() {
             handle: "j121".into(),
         }),
         needs: Vec::new(),
+        links: Vec::new(),
     };
     s.put_todos("sess-1", std::slice::from_ref(&set_aside))
         .unwrap();
@@ -1370,6 +1376,7 @@ fn a_cancelled_row_stays_on_the_board_and_the_store_keeps_it() {
         by: TodoBy::Operator,
         when: None,
         needs: Vec::new(),
+        links: Vec::new(),
     };
     s.put_todos("sess-1", std::slice::from_ref(&struck_off))
         .unwrap();
@@ -1405,6 +1412,7 @@ fn a_parents_row_round_trips_with_the_authors_own_string() {
         by: TodoBy::parent_of("s-1789462738453908838"),
         when: None,
         needs: Vec::new(),
+        links: Vec::new(),
     };
     s.put_todos("sess-1", std::slice::from_ref(&told)).unwrap();
     assert_eq!(s.todos("sess-1").unwrap(), vec![told]);
@@ -2442,6 +2450,7 @@ fn an_operator_question_round_trips_and_the_store_counts_who_is_waiting() {
         by: TodoBy::Model,
         when: None,
         needs,
+        links: Vec::new(),
     };
     let asked = TodoNeed::Operator {
         question: "which db?".into(),
@@ -2488,6 +2497,7 @@ fn an_ask_and_an_owed_edge_round_trip_and_an_old_answer_reads() {
         by: TodoBy::Model,
         when: None,
         needs,
+        links: Vec::new(),
     };
     let ask = TodoNeed::Ask {
         ask: 4211,

@@ -1124,6 +1124,7 @@ mod tests {
             by: Default::default(),
             when: None,
             needs: Vec::new(),
+            links: Vec::new(),
         };
         let plan = Board::of_plan(&[
             row(TodoStatus::Completed),

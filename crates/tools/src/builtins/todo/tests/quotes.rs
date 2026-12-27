@@ -155,6 +155,7 @@ fn a_quote_that_fits_two_rows_is_refused_naming_both() {
             by: TodoBy::Model,
             when: None,
             needs: Vec::new(),
+            links: Vec::new(),
         },
         TodoItem {
             content: "same words ".into(),
@@ -162,6 +163,7 @@ fn a_quote_that_fits_two_rows_is_refused_naming_both() {
             by: TodoBy::Model,
             when: None,
             needs: Vec::new(),
+            links: Vec::new(),
         },
     ]);
     let mut sink = RecordingToolSink::new();

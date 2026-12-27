@@ -810,6 +810,7 @@ fn waiting_board(a: &mut App) {
                 question: "postgres or sqlite?".into(),
                 options: vec!["postgres".into(), "sqlite".into()],
             }],
+            links: Vec::new(),
         }],
     });
 }
@@ -902,6 +903,7 @@ fn a_todo_card_closes_when_its_row_stops_waiting() {
         by: TodoBy::Model,
         when: None,
         needs: Vec::new(),
+        links: Vec::new(),
     };
     a.apply(ServerFrame::Todos {
         seats: Vec::new(),

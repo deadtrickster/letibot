@@ -580,6 +580,7 @@ mod tests {
                 by: TodoBy::Peer("cc@x".into()),
                 when: None,
                 needs: Vec::new(),
+                links: Vec::new(),
             }],
         });
         let sent = |head: u32| -> Vec<SessionEvent> {

@@ -87,6 +87,7 @@ fn row(content: &str, status: TodoStatus, needs: Vec<TodoNeed>) -> TodoEntry {
         by: letibot_sessionlog::event::TodoBy::Model,
         when: None,
         needs,
+        links: Vec::new(),
     }
 }
 

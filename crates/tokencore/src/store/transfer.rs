@@ -1275,6 +1275,7 @@ mod tests {
                 by: TodoBy::Model,
                 when: None,
                 needs: Vec::new(),
+                links: Vec::new(),
             }],
         )
         .unwrap();

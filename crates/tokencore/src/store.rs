@@ -27,6 +27,7 @@ pub struct Landing<'a> {
 }
 
 use letibot_transcript::TranscriptItem;
+pub use letibot_transcript::link::{RowLink, row_id};
 use rusqlite::{Connection, OptionalExtension, Params, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 
@@ -1313,6 +1314,10 @@ pub struct TodoItem {
     /// the row BLOCKED and is SAID to be, because a silent edge makes the graph a lie.
     #[serde(default)]
     pub needs: Vec<TodoNeed>,
+    /// What the row is about: a report, a page, a doc, a commit. Absent when empty, so a store
+    /// written before the field and an older reader see the row they know.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<RowLink>,
 }
 
 /// What a row waits on: one entry of [`TodoItem::needs`], one edge of the plan's DAG. A tagged

@@ -17,6 +17,7 @@
 
 pub mod adjudicate;
 pub mod args;
+pub mod artifacts;
 pub mod attach;
 pub mod authorise;
 pub mod backend;

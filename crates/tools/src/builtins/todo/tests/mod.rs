@@ -113,6 +113,7 @@ fn item(content: &str, status: TodoStatus) -> TodoItem {
         by: TodoBy::Model,
         when: None,
         needs: Vec::new(),
+        links: Vec::new(),
     }
 }
 
@@ -150,6 +151,17 @@ impl super::ChildTodos for FakeChildren {
         // The board's own writer, so its title-cap refusal reaches the tool as the real
         // resolver's does: `?` and nothing else.
         self.board.upsert_parent(rows, &by)?;
+        Ok(self.board.snapshot())
+    }
+
+    fn upsert_child_linked(
+        &self,
+        _target: &str,
+        rows: &[(String, TodoStatus, Vec<TodoNeed>)],
+        links: &[super::RowLinks],
+    ) -> Result<Vec<TodoItem>, String> {
+        let by = TodoBy::parent_of("s-1789462738453908838");
+        self.board.upsert_parent_linked(rows, links, &by)?;
         Ok(self.board.snapshot())
     }
 

@@ -9,7 +9,7 @@ use letibot_sessionlog::SessionEvent;
 use letibot_sessionlog::registry::{Registry, short_id};
 use letibot_tokencore::store::{Store, TodoBy, TodoNeed, TodoStatus};
 
-use letibot_tools::builtins::todo::{ChildTodos, TodoBoard};
+use letibot_tools::builtins::todo::{ChildTodos, RowLinks, TodoBoard};
 
 /// Every live board this daemon holds, by session id - and the store connection a parent's write
 /// flushes through. Held in [`crate::harness::Parts`], registered by every `Harness` at open; never
@@ -257,6 +257,15 @@ impl ChildTodos for ParentTodos {
         target: &str,
         rows: &[(String, TodoStatus, Vec<TodoNeed>)],
     ) -> Result<Vec<letibot_tokencore::store::TodoItem>, String> {
+        self.upsert_child_linked(target, rows, &[])
+    }
+
+    fn upsert_child_linked(
+        &self,
+        target: &str,
+        rows: &[(String, TodoStatus, Vec<TodoNeed>)],
+        links: &[RowLinks],
+    ) -> Result<Vec<letibot_tokencore::store::TodoItem>, String> {
         let brief = self.resolve(target)?;
         // THE ONE PREDICATE. The target's `parent_session_id` must be the CALLER - a session
         // that could reach a sibling's board is a session that can overwrite another agent's plan.
@@ -290,7 +299,7 @@ impl ChildTodos for ParentTodos {
         // The resource bounds are the BOARD's here, and `Err` is its refusal. A parent writes
         // onto a half this tool cannot see - the child's - so `upsert_parent` holds the one
         // spelling of the rule and refuses a NEW row over them before anything is pushed.
-        let changed = board.upsert_parent(rows, &author)?;
+        let changed = board.upsert_parent_linked(rows, links, &author)?;
         if changed > 0 {
             // Persist and publish at the moment of the write - see the module doc. The publish
             // reaches every head attached to the child, which keeps its pane current; the store
@@ -472,6 +481,7 @@ mod tests {
                     by: TodoBy::Model,
                     when: None,
                     needs: Vec::new(),
+                    links: Vec::new(),
                 },
                 TodoItem {
                     content: "the operator's".into(),
@@ -479,6 +489,7 @@ mod tests {
                     by: TodoBy::Operator,
                     when: None,
                     needs: Vec::new(),
+                    links: Vec::new(),
                 },
             ])),
         );

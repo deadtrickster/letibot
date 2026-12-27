@@ -28,6 +28,7 @@ fn row(content: &str, needs: Vec<letibot_tokencore::store::TodoNeed>) -> TodoIte
         by: TodoBy::Model,
         when: None,
         needs,
+        links: Vec::new(),
     }
 }
 

@@ -1811,6 +1811,7 @@ mod tests {
                 },
                 TodoNeed::Child { id: "s-x".into() },
             ],
+            links: Vec::new(),
         };
         let rows = [row];
         let mut v = rows_json(&rows, None);

@@ -310,6 +310,7 @@ pub fn row(r: &ReviewRow, child: Option<&str>) -> TodoItem {
                 }]
             })
             .unwrap_or_default(),
+        links: Vec::new(),
     }
 }
 

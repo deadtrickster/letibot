@@ -62,6 +62,7 @@ fn a_resume_comes_back_with_the_plan_the_model_was_working_from() {
                     by: TodoBy::Model,
                     when: None,
                     needs: Vec::new(),
+                    links: Vec::new(),
                 },
                 TodoItem {
                     content: "seat the tool".into(),
@@ -69,6 +70,7 @@ fn a_resume_comes_back_with_the_plan_the_model_was_working_from() {
                     by: TodoBy::Model,
                     when: None,
                     needs: Vec::new(),
+                    links: Vec::new(),
                 },
                 TodoItem {
                     content: "render the pane".into(),
@@ -76,6 +78,7 @@ fn a_resume_comes_back_with_the_plan_the_model_was_working_from() {
                     by: TodoBy::Model,
                     when: None,
                     needs: Vec::new(),
+                    links: Vec::new(),
                 },
             ],
         )
@@ -182,6 +185,7 @@ fn a_session_with_an_open_plan(tag: &str) -> (TempDir, std::path::PathBuf, Strin
             by: TodoBy::Model,
             when: None,
             needs: Vec::new(),
+            links: Vec::new(),
         }],
     )
     .expect("the todo row");
@@ -228,6 +232,7 @@ fn a_reopened_session_with_a_finished_plan_arms_nothing() {
                 by: TodoBy::Model,
                 when: None,
                 needs: Vec::new(),
+                links: Vec::new(),
             }],
         )
         .expect("the todo row");
@@ -286,6 +291,7 @@ fn a_row_the_operator_adds_to_an_idle_session_arms_the_clock() {
                 by: WireTodoBy::Operator,
                 when: None,
                 needs: Vec::new(),
+                links: Vec::new(),
             }],
             moved: Vec::new(),
         },
@@ -334,6 +340,7 @@ fn a_row_the_operator_adds_arms_the_check_sooner_than_the_idle_window() {
                 by: WireTodoBy::Operator,
                 when: None,
                 needs: Vec::new(),
+                links: Vec::new(),
             }],
             moved: Vec::new(),
         },
@@ -425,6 +432,7 @@ fn a_plan_the_store_refuses_is_said_on_the_hub() {
             by: TodoBy::Operator,
             when: None,
             needs: Vec::new(),
+            links: Vec::new(),
         }],
         &[("a row nobody wrote".into(), TodoStatus::Postponed)],
     );

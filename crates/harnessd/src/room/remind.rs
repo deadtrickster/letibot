@@ -31,6 +31,7 @@ pub fn rows(me: &str, reminders: &[Reminder]) -> Vec<(u64, TodoItem)> {
                         item: r.holding.item,
                         working,
                     }],
+                    links: Vec::new(),
                 },
             )
         })

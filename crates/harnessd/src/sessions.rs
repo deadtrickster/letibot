@@ -5536,6 +5536,7 @@ impl<'a> Sessions<'a> {
                                 }
                             })
                             .collect(),
+                        links: e.links.clone(),
                     })
                     .collect();
                 // The head is the source of truth for its own rows, so its list REPLACES that half.

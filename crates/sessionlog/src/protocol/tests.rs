@@ -971,6 +971,7 @@ fn a_todos_frame_round_trips_with_its_statuses() {
                 by: crate::event::TodoBy::Model,
                 when: None,
                 needs: Vec::new(),
+                links: Vec::new(),
             },
             crate::event::TodoEntry {
                 content: "render the pane".into(),
@@ -978,6 +979,7 @@ fn a_todos_frame_round_trips_with_its_statuses() {
                 by: crate::event::TodoBy::Model,
                 when: None,
                 needs: Vec::new(),
+                links: Vec::new(),
             },
             // The fourth word, which a head has to read back to draw the state: the row the
             // operator set aside.
@@ -989,6 +991,7 @@ fn a_todos_frame_round_trips_with_its_statuses() {
                     handle: "j121".into(),
                 }),
                 needs: Vec::new(),
+                links: Vec::new(),
             },
             // And the fifth: the row the operator struck off. Here for the postponed row's
             // reason, and because the row KEEPS ITS PLACE in the list.
@@ -998,6 +1001,7 @@ fn a_todos_frame_round_trips_with_its_statuses() {
                 by: crate::event::TodoBy::Operator,
                 when: None,
                 needs: Vec::new(),
+                links: Vec::new(),
             },
         ],
     };
@@ -1025,6 +1029,7 @@ fn a_parents_row_carries_the_authors_own_string_on_the_wire() {
                 by: crate::event::TodoBy::Model,
                 when: None,
                 needs: Vec::new(),
+                links: Vec::new(),
             },
             crate::event::TodoEntry {
                 content: "told by the parent".into(),
@@ -1032,6 +1037,7 @@ fn a_parents_row_carries_the_authors_own_string_on_the_wire() {
                 by: crate::event::TodoBy::parent_of("s-1789462738453908838"),
                 when: None,
                 needs: Vec::new(),
+                links: Vec::new(),
             },
         ],
     };
@@ -1072,6 +1078,7 @@ fn a_todo_condition_is_tagged_on_the_wire_and_survives_the_round_trip() {
                     handle: "j2070".into(),
                 },
             ],
+            links: Vec::new(),
         }],
     };
     let json = serde_json::to_string(&f).unwrap();
@@ -1139,6 +1146,7 @@ fn an_old_heads_todos_frame_drops_the_seats_it_does_not_know() {
             by: crate::event::TodoBy::Model,
             when: None,
             needs: Vec::new(),
+            links: Vec::new(),
         }],
         seats: vec![crate::event::SeatBoard {
             seat: "cc@proj".into(),
@@ -1150,6 +1158,7 @@ fn an_old_heads_todos_frame_drops_the_seats_it_does_not_know() {
                 needs: vec![crate::event::TodoNeed::Child {
                     id: "s-1789462738453908838".into(),
                 }],
+                links: Vec::new(),
             }],
         }],
     };

@@ -709,6 +709,7 @@ fn todos() -> (App, Expect) {
         by,
         when: None,
         needs: Vec::new(),
+        links: Vec::new(),
     };
     a.apply(ServerFrame::Event(env(
         1,

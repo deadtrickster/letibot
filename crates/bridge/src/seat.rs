@@ -601,6 +601,7 @@ impl Seat {
                 by: letibot_tokencore::store::TodoBy::Operator,
                 when: None,
                 needs: Vec::new(),
+                links: Vec::new(),
             });
             self.board.set_operator(mine);
             self.persisted(json!({}));
@@ -1378,6 +1379,7 @@ mod tests {
             by: TodoBy::Model,
             when: None,
             needs: Vec::new(),
+            links: Vec::new(),
         }
     }
 

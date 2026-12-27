@@ -31,6 +31,7 @@ fn row(content: &str, when: Option<&str>, needs: Vec<TodoNeed>) -> TodoEntry {
         by: TodoBy::Model,
         when: when.map(|h| TodoCondition::Job { handle: h.into() }),
         needs,
+        links: Vec::new(),
     }
 }
 

@@ -539,6 +539,7 @@ fn a_census_and_a_plan_check_do_not_postpone_each_other() {
                 by: TodoBy::Model,
                 when: None,
                 needs: Vec::new(),
+                links: Vec::new(),
             }],
         )
         .expect("the todo row");

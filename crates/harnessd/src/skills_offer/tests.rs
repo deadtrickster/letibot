@@ -86,6 +86,7 @@ fn row(content: &str) -> TodoItem {
         by: TodoBy::Model,
         when: None,
         needs: Vec::new(),
+        links: Vec::new(),
     }
 }
 

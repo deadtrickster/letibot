@@ -660,6 +660,7 @@ fn no_escape_from_content_this_head_did_not_author_reaches_the_terminal() {
                 needs: Vec::new(),
                 content: format!("tidy up{HOSTILE}"),
                 status: letibot_sessionlog::event::TodoStatus::Pending,
+                links: Vec::new(),
             }],
         },
     )));

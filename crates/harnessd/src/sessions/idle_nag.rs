@@ -24,6 +24,7 @@ fn row(content: &str, status: TodoStatus) -> TodoItem {
         by: TodoBy::Operator,
         when: None,
         needs: Vec::new(),
+        links: Vec::new(),
     }
 }
 

@@ -544,6 +544,7 @@ fn every_project_method_runs_on_a_split_set() {
             by: TodoBy::Model,
             when: None,
             needs: Vec::new(),
+            links: Vec::new(),
         }],
     )
     .unwrap();

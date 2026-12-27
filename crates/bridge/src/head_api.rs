@@ -9215,6 +9215,7 @@ fn add_operator_row(
         by: TodoBy::Operator,
         when: None,
         needs: Vec::new(),
+        links: Vec::new(),
     });
     write_board(live, items)
 }

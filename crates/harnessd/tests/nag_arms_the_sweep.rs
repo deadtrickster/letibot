@@ -93,6 +93,7 @@ fn seed(path: &std::path::Path, session_id: &str) {
             by: TodoBy::Model,
             when: None,
             needs: Vec::new(),
+            links: Vec::new(),
         }],
     )
     .expect("the todo row");

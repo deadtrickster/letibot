@@ -242,6 +242,7 @@ fn a_click_after_a_wheel_step_in_the_same_read_picks_the_row_that_was_drawn() {
             status: TodoStatus::Pending,
             when: None,
             needs: Vec::new(),
+            links: Vec::new(),
         })
         .collect();
     a.apply(ServerFrame::Event(env(

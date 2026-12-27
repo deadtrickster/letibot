@@ -307,6 +307,7 @@ mod tests {
             by: letibot_tokencore::store::TodoBy::Model,
             when: None,
             needs,
+            links: Vec::new(),
         };
         let board = vec![row(vec![TodoNeed::Job {
             handle: "release-build".into(),
