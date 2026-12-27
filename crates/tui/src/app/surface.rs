@@ -13,6 +13,9 @@ pub(crate) enum Surface {
     Help,
     /// `/status`.
     Stats,
+    /// `/usage`: token use over this box's model rounds, by model, folder, session or day - the
+    /// daemon's reading of its metrics file, asked on the open.
+    Usage,
     /// The session picker - `ctrl-s`, `/sessions`.
     Picker,
     /// `/config`.
@@ -83,9 +86,10 @@ impl Surface {
     }
 
     /// Every surface, for the tests and the generated help that walk them.
-    pub(crate) const ALL: [Surface; 21] = [
+    pub(crate) const ALL: [Surface; 22] = [
         Surface::Help,
         Surface::Stats,
+        Surface::Usage,
         Surface::Picker,
         Surface::Config,
         Surface::Todos,
@@ -449,6 +453,13 @@ impl App {
                 // way in; see the `/status` verb.
                 self.acknowledge_counters();
                 None
+            }
+            // The report is the daemon's, read on every open: a box's spending moved since the
+            // last look, and a head holds no metrics file of its own.
+            Surface::Usage => {
+                let (since, by) = self.usage_asked.clone();
+                self.usage_answer = None;
+                Some(Action::Usage { since, by })
             }
             Surface::Help
             | Surface::TodoRow

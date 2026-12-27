@@ -203,6 +203,11 @@ pub struct App {
     pub(crate) jobs_event_seq: u64,
     pub(crate) jobs_in_flight: bool,
     pub(crate) jobs_again: bool,
+    /// What `/usage` last asked the daemon for - the span and the grouping - so the answer is
+    /// matched to the ask on the screen and none other. See [`UsageAnswer`] and `app/usage.rs`.
+    pub(crate) usage_asked: (String, letibot_metrics::usage::By),
+    /// The daemon's answer to that ask, `None` until it comes: the pane then says it is asking.
+    pub(crate) usage_answer: Option<UsageAnswer>,
     /// The daemon's monitor table as it last answered `ListJobs`: the monitors pane's rows and
     /// the composer edge's `N monitors watching`. Live ones first, then the ended ones.
     pub(crate) monitors: Vec<letibot_sessionlog::protocol::MonitorEntry>,
@@ -1714,6 +1719,8 @@ impl App {
             jobs_event_seq: 0,
             jobs_in_flight: false,
             jobs_again: false,
+            usage_asked: ("24h".into(), letibot_metrics::usage::By::Model),
+            usage_answer: None,
             monitors: Vec::new(),
             monitors_sel: 0,
             monitors_stop_rows: Vec::new(),
@@ -2408,6 +2415,8 @@ mod surface;
 mod term_pane;
 mod todos;
 mod turn;
+mod usage;
+pub(crate) use usage::UsageAnswer;
 mod visibility;
 mod waiting;
 pub use action::*;

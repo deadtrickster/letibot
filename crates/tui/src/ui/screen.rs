@@ -1305,6 +1305,17 @@ impl App {
                 let rows = self.status_lines(w);
                 self.pane_window(rows, room)
             }
+            // `/usage`: one block per group, wrapped to the pane, so 80 columns and 200 read the
+            // same rows. A reading surface like `/status`: the wheel scrolls it and never the
+            // transcript under it.
+            Drawn::Surface(Surface::Usage) => {
+                let rows = self
+                    .usage_lines(w)
+                    .iter()
+                    .flat_map(|l| wrap(l, w))
+                    .collect();
+                self.pane_window(rows, room)
+            }
             Drawn::Surface(Surface::Picker) => {
                 // A window that keeps the cursor's session on the screen, and a record of which row is which
                 // session's: a list cut at `room` with no scrolling would move arrows past the cut onto a

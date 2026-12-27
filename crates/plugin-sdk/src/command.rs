@@ -118,6 +118,7 @@ pub const HOST_VERBS: &[&str] = &[
     "tools",
     "unpin",
     "unreact",
+    "usage",
     "v",
     "verbosity",
     "?",

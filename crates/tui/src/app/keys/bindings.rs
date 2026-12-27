@@ -700,7 +700,7 @@ impl Surface {
     /// The surface's keys - the one table its dispatch, its bar and its help read.
     pub(crate) fn bindings(self) -> &'static [Binding] {
         match self {
-            Surface::Help | Surface::Stats => READING,
+            Surface::Help | Surface::Stats | Surface::Usage => READING,
             Surface::Picker => PICKER,
             Surface::Config => CONFIG,
             Surface::Todos => TODOS,
@@ -756,6 +756,7 @@ impl Surface {
             | Surface::Rooms => true,
             Surface::Help
             | Surface::Stats
+            | Surface::Usage
             | Surface::TodoRow
             | Surface::QueueEntry
             | Surface::SubOut
@@ -770,6 +771,7 @@ impl Surface {
         match self {
             Surface::Help => "help",
             Surface::Stats => "status",
+            Surface::Usage => "usage",
             Surface::Picker => "sessions",
             Surface::Config => "settings",
             Surface::Todos => "todos",
@@ -798,6 +800,7 @@ impl Surface {
         match self {
             Surface::Help => "help",
             Surface::Stats => "stats",
+            Surface::Usage => "usage",
             Surface::Picker => "picker",
             Surface::Config => "config",
             Surface::Todos => "todos",
@@ -862,6 +865,7 @@ impl Surface {
         match self {
             Surface::Help => Some("/help"),
             Surface::Stats => Some("/status"),
+            Surface::Usage => Some("/usage"),
             Surface::Picker => Some("/sessions"),
             Surface::Config => Some("/config"),
             Surface::Todos => Some("/todos"),
@@ -884,6 +888,11 @@ impl Surface {
             Surface::Help => "this list",
             Surface::Stats => {
                 "this head's counters — dropped, scrubbed, resync — and what each means"
+            }
+            Surface::Usage => {
+                "token use over this box's model rounds, by model, folder, session or day: \
+                 input, cached, re-prefill and output tokens, the cache hit, and the cost where a \
+                 price is known"
             }
             Surface::Picker => "the session list",
             Surface::Config => {

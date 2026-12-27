@@ -235,6 +235,13 @@ pub enum Action {
         from: usize,
         count: usize,
     },
+    /// Token use over this box's model rounds, as `letibot usage` prints it: the span as the verb
+    /// takes it (`24h`, `2d`, `all`) and the grouping. Answered with `ServerFrame::Usage`, off the
+    /// worker, so a pinned turn costs the pane nothing.
+    Usage {
+        since: String,
+        by: letibot_metrics::usage::By,
+    },
     /// Read one background job's output into a pane, without leaving this session and without
     /// posting a slash to the conversation. Answered with a `SessionEvent::JobOutput`, and the
     /// pane is built from it.

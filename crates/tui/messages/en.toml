@@ -186,6 +186,7 @@ verb.invite = "SESSION [ROOM] - let a session hear and speak in another project'
 verb.leave = "SESSION [ROOM] - take an invited session out of a project room"
 verb.help = "the key and command reference"
 verb.status = "the bottom border's telemetry, full screen"
+verb.usage = "[SPAN] [model|folder|session|day] - token use over this box's rounds, as `letibot usage` prints it"
 verb.think = "fold or unfold the model's reasoning"
 verb.tools = "what this conversation can call, and what it only looks like it can"
 verb.default-model = "what a NEW session starts on; /models switches this one"

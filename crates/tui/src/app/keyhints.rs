@@ -349,7 +349,7 @@ impl App {
         // popup; the hint bar and the composer's edges stay.
         let own_body = matches!(
             self.drawn(),
-            Drawn::Surface(Surface::Help | Surface::Stats) | Drawn::DiffPopup
+            Drawn::Surface(Surface::Help | Surface::Stats | Surface::Usage) | Drawn::DiffPopup
         );
         let popup = self.drawn() == Drawn::DiffPopup;
         let body = self.body_rows;

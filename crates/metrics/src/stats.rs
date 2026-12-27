@@ -89,30 +89,13 @@ pub fn open(path: &Path) -> Result<Connection, String> {
     Ok(c)
 }
 
-/// `2d`, `12h`, `30m`, `90s`, `all` → milliseconds back from now (`all` is everything).
-pub fn parse_since(s: &str) -> Result<u64, String> {
-    let s = s.trim();
-    if s == "all" {
-        return Ok(u64::MAX);
-    }
-    let (num, unit) = s.split_at(s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len()));
-    let n: u64 = num
-        .parse()
-        .map_err(|_| format!("`{s}` is not a span — try 2d, 12h, 30m or all"))?;
-    let per = match unit {
-        "d" => 86_400_000,
-        "h" | "" => 3_600_000,
-        "m" => 60_000,
-        "s" => 1_000,
-        _ => return Err(format!("`{s}`: the unit is d, h, m or s")),
-    };
-    Ok(n.saturating_mul(per))
-}
+/// `2d`, `12h`, `30m`, `90s`, `all` → milliseconds back from now (`all` is everything). The
+/// span's one parser, kept beside `usage::By::parse` so a head that names a span needs no SQLite
+/// (`stats` is behind the `store` feature; this is not).
+pub use crate::usage::parse_since;
 
 /// The `ts_ms` floor for a span back from `now`.
-pub fn floor(now_ms: u64, back_ms: u64) -> i64 {
-    now_ms.saturating_sub(back_ms) as i64
-}
+pub use crate::usage::floor;
 
 fn cell(v: ValueRef<'_>) -> String {
     match v {

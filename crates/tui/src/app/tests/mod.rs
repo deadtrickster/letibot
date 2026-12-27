@@ -1610,8 +1610,8 @@ mod summary;
 mod surfaces;
 mod taskcard;
 mod thinkhover;
-mod thinkpreview;
 mod thinkindent;
+mod thinkpreview;
 mod thinkrail;
 mod todo_layer;
 mod todos;
@@ -1621,6 +1621,7 @@ mod transcript;
 mod tree;
 mod turn;
 mod us1224_shots;
+mod usage;
 mod waitlink;
 mod window;
 

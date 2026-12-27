@@ -41,6 +41,33 @@ impl By {
 /// model. One spelling, so a reader can tell it from a folder that happens to be called that.
 pub const NONE: &str = "(none)";
 
+/// `2d`, `12h`, `30m`, `90s`, `all` → milliseconds back from now (`all` is everything). The span's
+/// one parser, here and not behind the `store` feature, so a head that names a span before it asks
+/// needs no SQLite.
+pub fn parse_since(s: &str) -> Result<u64, String> {
+    let s = s.trim();
+    if s == "all" {
+        return Ok(u64::MAX);
+    }
+    let (num, unit) = s.split_at(s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len()));
+    let n: u64 = num
+        .parse()
+        .map_err(|_| format!("`{s}` is not a span — try 2d, 12h, 30m or all"))?;
+    let per = match unit {
+        "d" => 86_400_000,
+        "h" | "" => 3_600_000,
+        "m" => 60_000,
+        "s" => 1_000,
+        _ => return Err(format!("`{s}`: the unit is d, h, m or s")),
+    };
+    Ok(n.saturating_mul(per))
+}
+
+/// The `ts_ms` floor for a span back from `now`.
+pub fn floor(now_ms: u64, back_ms: u64) -> i64 {
+    now_ms.saturating_sub(back_ms) as i64
+}
+
 /// One group's tokens. `input` is the prompt as the provider counted it, cached tokens included;
 /// `cached` is the part of it the prefix cache served, so `input - cached` is what was prefilled
 /// again.

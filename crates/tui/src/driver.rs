@@ -734,6 +734,12 @@ impl Link {
                         self.client
                             .search(&query, session.as_deref(), all, from, count)?;
                     }
+                    // `/usage`: the daemon reads its metrics file on the connection thread and
+                    // answers with the report. The verb checks the version before the pane opens,
+                    // so the gate's `false` here leaves the pane's own `asking` line on the glass.
+                    Action::Usage { since, by } => {
+                        self.client.usage(&since, by)?;
+                    }
                     // The person's half of the board, on its way out: the head sends the WHOLE list, since
                     // there is no per-row frame and no delta, so a head cannot accumulate a difference between
                     // its copy and the store. A state move for the model's rows rides the same frame.

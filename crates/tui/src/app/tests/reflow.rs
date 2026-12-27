@@ -158,6 +158,10 @@ pub(super) fn cases() -> Vec<Case> {
             build: jobs,
         },
         Case {
+            name: "usage",
+            build: usage_pane,
+        },
+        Case {
             name: "unicode",
             build: unicode_lines,
         },
@@ -778,6 +782,63 @@ fn jobs() -> (App, Expect) {
     )
 }
 
+/// `/usage`: the report as the daemon answers it - a priced cloud door and an unpriced local one -
+/// so the numbers wrap at the narrow widths and sit on one line at 200, and a folder longer than
+/// the pane is cut with an ellipsis rather than sawn off.
+fn usage_pane() -> (App, Expect) {
+    use letibot_metrics::usage::{By, Report, Row};
+    let mut a = seeded();
+    a.daemon_protocol = Some(letibot_sessionlog::protocol::PROTOCOL_VERSION);
+    a.home = "/home/dead".into();
+    let _ = a.submit("/usage 7d folder".to_string());
+    let cloud = Row {
+        key: "/home/dead/Projects/letibot".into(),
+        rounds: 397_709,
+        input: 108_694_549_892,
+        cached: 107_971_049_190,
+        output: 222_732_707,
+        cost_micros_usd: 12_345_678,
+        priced_rounds: 397_709,
+        ..Row::default()
+    };
+    let local = Row {
+        key: "/home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-1798387443785361909/wt/idea-board-lanes".into(),
+        rounds: 36_770,
+        input: 4_892_517_473,
+        cached: 4_757_078_136,
+        output: 29_048_156,
+        cost_micros_usd: 0,
+        priced_rounds: 0,
+        ..Row::default()
+    };
+    let mut total = Row {
+        key: "total".into(),
+        ..Row::default()
+    };
+    total.add(&cloud);
+    total.add(&local);
+    a.apply(ServerFrame::Usage {
+        since: "7d".into(),
+        by: By::Folder,
+        report: Some(Report {
+            by: By::Folder,
+            since_ms: 0,
+            oldest_ms: None,
+            rows: vec![cloud, local],
+            total,
+        }),
+        why: None,
+    });
+    (
+        a,
+        Expect::default()
+            .vis("token use by folder, last 7d")
+            .vis("input 108,694,549,892")
+            .vis_from("no price on any round", 80, 24)
+            .cut("idea-board-lanes"),
+    )
+}
+
 /// The two alphabets and the emoji, in the conversation, where the wrap is the head's own.
 fn unicode_lines() -> (App, Expect) {
     let mut f = Feed::new(seeded());
@@ -871,7 +932,7 @@ fn rooms() -> (App, Expect) {
 /// A row's text with every escape this head wrote taken off it, so the checks read what a person
 /// reads and not the rendition.
 pub(super) fn plain_of(rows: &[String]) -> Vec<String> {
-    rows.iter().map(|r| seen(r)).collect()
+    rows.iter().map(|r| seen(r.as_str())).collect()
 }
 
 /// A row, shortened enough to live in an assertion message without swallowing it.

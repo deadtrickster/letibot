@@ -693,6 +693,12 @@ impl App {
                 // numbers, so going to read them is what clears it, and there is no separate key.
                 self.toggle_surface(Surface::Stats)
             }
+            // `/usage [SPAN] [BY]`: token use over the box's rounds, as the shell verb prints it -
+            // `app/usage.rs`. The pane is the daemon's reading of its metrics file, asked on the open.
+            _ if verb_arg(cmd, "usage").is_some() => {
+                let rest = verb_arg(cmd, "usage").unwrap_or("").trim().to_string();
+                self.usage_command(&rest)
+            }
             "think" | "r" => {
                 // The one verb, not a second writer of the fold: `/think`, `ctrl-r`, the config row, a click on the
                 // marker's thinking clause and `esc` all ask [`App::flip_thinking`], so none can move a field the
@@ -1643,6 +1649,7 @@ pub(crate) const SLASH_COMMANDS: &[(&str, &str)] = &[
     ("leave", "verb.leave"),
     ("help", "verb.help"),
     ("status", "verb.status"),
+    ("usage", "verb.usage"),
     ("think", "verb.think"),
     ("tools", "verb.tools"),
     ("default-model", "verb.default-model"),

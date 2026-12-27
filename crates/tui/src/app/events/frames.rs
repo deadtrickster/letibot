@@ -211,6 +211,26 @@ impl App {
                 }
                 Disposition::Control
             }
+            // The box's token use, the answer to `/usage` (`PROTOCOL_VERSION` 99). The report is the
+            // daemon's, whatever session is open; only the answer to the ask on the screen is kept,
+            // since one to another grouping would be a table under the wrong heading.
+            ServerFrame::Usage {
+                since,
+                by,
+                report,
+                why,
+            } => {
+                if since == self.usage_asked.0 && by == self.usage_asked.1 {
+                    self.usage_answer = Some(UsageAnswer {
+                        since,
+                        by,
+                        report,
+                        why,
+                        at_ms: self.now_ms,
+                    });
+                }
+                Disposition::Control
+            }
             // The skills pane's rows. Names, one line each and where each was found - the
             // index the prompt carries, which is what makes the pane and the prompt one list.
             ServerFrame::Skills { session_id, skills } => {
