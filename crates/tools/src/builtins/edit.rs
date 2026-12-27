@@ -17,7 +17,7 @@ use serde_json::Value;
 
 use crate::backend::BackendError;
 use crate::edit::{Candidate, FileEdit, FileText, changed_span, display_lines, occurrences, probe};
-use crate::files::{FileLedger, SpanClass};
+use crate::files::SpanClass;
 use crate::runtime::{Invocation, InvokeCtx, Tool};
 use crate::schema::{Access, ToolSchema};
 
@@ -397,7 +397,6 @@ fn batch(ctx: &mut InvokeCtx<'_>, path: &str, args: &Value) -> Invocation {
                 }
                 refused.push(RefusedStep {
                     step: n,
-                    batch: (first, last),
                     named,
                     long,
                     class: named_class,
@@ -451,7 +450,7 @@ fn batch(ctx: &mut InvokeCtx<'_>, path: &str, args: &Value) -> Invocation {
     }
 
     if !refused.is_empty() {
-        return batch_gate_refusal(ctx.files, path, steps.len(), disk_lines, &refused);
+        return batch_gate_refusal(path, steps.len(), &refused);
     }
 
     if text == file.lf {
@@ -506,10 +505,9 @@ fn reseat_disk_of(map: &mut Vec<usize>, span: &crate::edit::ChangedSpan) {
 }
 
 /// One step of a batch the shown-lines gate refused: its own number, its uncovered lines as the
-/// batch numbered them and as the file on disk numbers them, and where each line stands.
+/// file on disk numbers them, and where each line stands.
 struct RefusedStep {
     step: usize,
-    batch: (usize, usize),
     named: (usize, usize),
     long: Option<usize>,
     class: SpanClass,
@@ -548,166 +546,91 @@ fn runs(lines: &[usize]) -> String {
 
 /// The refusal's reason: one clause per class of uncovered lines, so a range that mixes shown
 /// and never-shown lines says "not been shown" about the latter and nothing about the former.
-fn class_reasons(class: &SpanClass, path: &str) -> String {
+/// The path is the call's own argument and is in the `read` the refusal names.
+fn class_reasons(class: &SpanClass) -> String {
     let mut parts: Vec<String> = Vec::new();
     if !class.never.is_empty() {
         parts.push(format!(
-            "this session has not been shown lines {} of `{path}`",
+            "this session has not been shown lines {} (`bash` output does not count)",
             runs(&class.never)
         ));
     }
     if !class.moved.is_empty() {
         parts.push(format!(
-            "lines {} of `{path}` changed since this session was shown them",
+            "lines {} changed since this session was shown them",
             runs(&class.moved)
         ));
     }
     if !class.hit_moved.is_empty() {
         parts.push(format!(
-            "lines {} of `{path}` were last shown by a search hit, not by a read",
+            "lines {} changed and were last shown by a search hit, not by a read",
             runs(&class.hit_moved)
         ));
     }
     parts.join("; ")
 }
 
-/// What each class of uncovered lines means, for the payload.
-fn class_explains(class: &SpanClass, shown_read: bool) -> String {
-    let mut out = String::new();
-    if !class.never.is_empty() {
-        out.push_str(
-            "an edit may only replace lines `read` (or the `grep` tool's hits) has shown this \
-             session, so that a write never lands on text the model is remembering rather than \
-             reading. Output of `bash` (`cat`, `grep -n`, `sed -n`) does not count. \
-             ",
-        );
-    }
-    if !class.moved.is_empty() {
-        out.push_str(
-            "what was displayed there is no longer what is there, so an edit aimed from what was \
-             shown could land in the wrong place. \
-             ",
-        );
-    }
-    if !class.hit_moved.is_empty() {
-        if shown_read {
-            out.push_str(
-                "a search answer showed those lines once, and what is there now is not what that \
-                 answer showed. \
-                 ",
-            );
-        } else {
-            out.push_str(
-                "a `grep` answer showed this session those lines once, and what is there now is \
-                 not what that answer showed: the session holds no reading of this file, only \
-                 hits from it. \
-                 ",
-            );
-        }
-    }
-    out
-}
-
-/// The one `read` that shows a range, spelled as the call: path and all. A hint that named only
-/// `offset` and `limit` made the model rebuild the call, and the 4,022 refusals of this kind show
-/// that it often rebuilt it wrong - a range aimed at the file it had in mind, not the one named.
+/// The one `read` that shows a range, spelled as the call, path and all: a model rebuilds a hint
+/// that names only `offset` and `limit`, and often aims it at the wrong file.
 fn read_call(path: &str, offset: usize, limit: usize, column: Option<usize>) -> String {
     let col = match column {
         Some(c) => format!(", \"column_offset\": {c}"),
         None => String::new(),
     };
     format!(
-        "call `read` with {{\"path\": \"{path}\", \"offset\": {offset}, \"limit\": {limit}{col}}} \
-         and edit again"
+        "call `read` with {{\"path\": \"{path}\", \"offset\": {offset}, \"limit\": {limit}{col}}}"
     )
 }
 
-/// The shown-lines gate's refusal for one span: every uncovered line named under its own
-/// sentence, then the `read` that shows all of them at once.
-fn unshown_refusal(
-    files: &FileLedger,
-    path: &str,
-    long: Option<usize>,
-    class: &SpanClass,
-    total: usize,
-) -> Invocation {
-    // The hint aims at every uncovered line, not one class's: one `read` that shows all of them
-    // is one the model can take in a single pass.
-    let uncovered: Vec<usize> = class
+/// The shown-lines gate's refusal for one span: what was refused, then the one `read` that shows
+/// every uncovered line.
+fn unshown_refusal(path: &str, long: Option<usize>, class: &SpanClass) -> Invocation {
+    let uncovered = class
         .never
         .iter()
         .chain(class.moved.iter())
-        .chain(class.hit_moved.iter())
-        .copied()
-        .collect();
-    let (hint_first, hint_last) = uncovered
-        .iter()
-        .fold((usize::MAX, 0usize), |(a, b), &n| (a.min(n), b.max(n)));
-    let read = || match long {
-        Some(col) => read_call(path, hint_first, 1, Some(col)),
-        None => read_call(path, hint_first, hint_last + 1 - hint_first, None),
-    };
-    // What was read, unless nothing was: the reason already says these lines were not.
-    let shown = files.describe(path, total);
-    let mut payload = class_explains(class, shown != "none of it");
-    if shown != "none of it" {
-        payload.push_str(&format!(
-            "This session has been shown {shown} of `{path}`. "
-        ));
-    }
-    payload.push_str(&read());
-    payload.push_str(". Nothing was written.");
-    Invocation::failed(class_reasons(class, path), payload)
+        .chain(class.hit_moved.iter());
+    let (first, last) = uncovered.fold((usize::MAX, 0usize), |(a, b), &n| (a.min(n), b.max(n)));
+    refused_until_read(class, read_span(path, (first, last), long))
 }
 
-/// The one refusal for a batch with uncovered steps: every refused step's uncovered lines
-/// in one message, each with its own on-disk lines and `read`, instead of the first alone.
-fn batch_gate_refusal(
-    files: &FileLedger,
-    path: &str,
-    total: usize,
-    disk_lines: usize,
-    refused: &[RefusedStep],
-) -> Invocation {
+fn refused_until_read(class: &SpanClass, read: String) -> Invocation {
+    Invocation::failed(
+        format!("{}: `read` them first", class_reasons(class)),
+        format!("{read} and edit again. Nothing was written."),
+    )
+}
+
+/// [`read_call`] for lines `first..=last`, or for the part of one over-long line.
+fn read_span(path: &str, (first, last): (usize, usize), long: Option<usize>) -> String {
+    match long {
+        Some(col) => read_call(path, first, 1, Some(col)),
+        None => read_call(path, first, last + 1 - first, None),
+    }
+}
+
+/// The one refusal for a batch with uncovered steps: a line per refused step, each with its own
+/// on-disk lines and `read`. A batch of one is refused as the single edit it is.
+fn batch_gate_refusal(path: &str, total: usize, refused: &[RefusedStep]) -> Invocation {
+    if let ([only], 1) = (refused, total) {
+        return refused_until_read(&only.class, read_span(path, only.named, only.long));
+    }
     let reason = format!(
         "steps {} of {} replace {}",
         step_list(refused.iter().map(|r| r.step)),
         total,
         batch_why(refused)
     );
-    let mut payload = String::from(
-        "A batch is all-or-nothing: no step is applied unless every one of them is allowed. \
-         Each refused step's lines stand as they are on disk now; `read` each range, then try \
-         the batch again.",
-    );
+    let mut payload = String::new();
     for r in refused {
-        let read = match r.long {
-            Some(col) => read_call(path, r.named.0, 1, Some(col)),
-            None => read_call(path, r.named.0, r.named.1 + 1 - r.named.0, None),
-        };
         payload.push_str(&format!(
-            "\n\nstep {} of {} is refused: {}. {}",
+            "step {}: {} - {}\n",
             r.step,
-            total,
-            class_reasons(&r.class, path),
-            read
-        ));
-        if r.named != r.batch {
-            // The step's own number is not a lie, it is just not the one to act on.
-            payload.push_str(&format!(
-                " ({}-{} is the numbering inside this batch; {}-{} is the file on disk, which \
-                 is what `read` is aimed at)",
-                r.batch.0, r.batch.1, r.named.0, r.named.1
-            ));
-        }
-    }
-    let shown = files.describe(path, disk_lines);
-    if shown != "none of it" {
-        payload.push_str(&format!(
-            "\n\nThis session has been shown {shown} of `{path}`."
+            class_reasons(&r.class),
+            read_span(path, r.named, r.long)
         ));
     }
-    payload.push_str("\n\nNothing was written.");
+    payload.push_str("A batch is all-or-nothing: send it whole again after. Nothing was written.");
     Invocation::failed(reason, payload)
 }
 
@@ -762,7 +685,7 @@ fn shown_gate(
     }
     let (span, class) = uncovered?;
     let long = long_line_column(&lines, span, ctx.limits.max_read_line_chars);
-    Some(unshown_refusal(ctx.files, path, long, &class, lines.len()))
+    Some(unshown_refusal(path, long, &class))
 }
 
 /// For a match inside one line longer than `read` shows by default: the character column it

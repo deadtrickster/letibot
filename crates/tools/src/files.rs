@@ -744,7 +744,7 @@ impl FileLedger {
         }
     }
 
-    /// What has been shown of `path`, for a refusal that says it. `total` is
+    /// What has been shown of `path`. `total` is
     /// the file's current line count, so the answer never names lines the file
     /// no longer has.
     pub fn describe(&self, path: &str, total: usize) -> String {
