@@ -364,3 +364,94 @@ fn a_child_runs_in_letibots_config_directory_and_resumes_from_it() {
     crate::harness::claude_turn::release(&cfg.session_id);
     drop(own);
 }
+
+fn allow_once() -> Answer {
+    Answer::Permission {
+        option_id: "allow_once".into(),
+        pattern: None,
+        note: None,
+        bounded: false,
+    }
+}
+
+/// A session with no head of its own (a queue seat's) hands its permission to the daemon's main
+/// session, as any engine's does: the operator answers it there, and it closes on both.
+#[test]
+fn a_permission_with_no_head_here_is_answered_from_the_main_session() {
+    let (_own, bin, cfg) = a_seat("escalated");
+    let (mut h, hub) = open(&cfg);
+    let main = letibot_sessionlog::Hub::new("s-main");
+    let head = main.attach("tui", "operator", deciding(), 0).head_id;
+    let set = letibot_sessionlog::pending_asks::PendingAsks::new();
+    set.set_main(&main);
+    hub.set_escalation(set.clone());
+    let answerer = answer_when_open(main.clone(), head, "cc-req-fake", allow_once());
+    assert_eq!(turn(&mut h, "FAKE-ASK+HOLD").text, "FAKE-CLAUDE-ANSWER");
+    let card = answerer
+        .join()
+        .expect("the answerer")
+        .expect("the main session's head was shown the card");
+    let who = card.subagent.expect("the card says whose ask it is");
+    assert_eq!(who.handle, cfg.session_id);
+    assert_eq!(who.root, "s-main");
+    assert!(written(&bin).contains(r#""request_id":"req-fake2","response":{"behavior":"allow""#));
+    assert!(hub.snapshot().open_decisions.is_empty());
+    assert!(main.snapshot().open_decisions.is_empty());
+    assert!(set.ids().is_empty(), "nothing is left pending");
+}
+
+/// With nobody anywhere when it was raised, the card waits, and a head that attaches to a sibling
+/// session of the daemon is offered it.
+#[test]
+fn a_permission_waiting_with_no_head_reaches_one_that_attaches_to_a_sibling() {
+    let (_own, bin, cfg) = a_seat("sibling");
+    let (mut h, hub) = open(&cfg);
+    let sibling = letibot_sessionlog::Hub::new("s-sibling");
+    let hubs: letibot_sessionlog::hub::Peers = Default::default();
+    for h in [&hub, &sibling] {
+        h.share_peers(hubs.clone());
+        hubs.lock()
+            .expect("the peers")
+            .push(std::sync::Arc::downgrade(h));
+    }
+    let person = {
+        let (hub, sibling) = (hub.clone(), sibling.clone());
+        std::thread::spawn(move || {
+            assert!(
+                crate::testing::wait_until(crate::testing::PATIENCE, || {
+                    !hub.snapshot().open_decisions.is_empty()
+                }),
+                "the card waits on the session's own hub"
+            );
+            let head = sibling.attach("tui", "operator", deciding(), 0).head_id;
+            answer_when_open(sibling, head, "cc-req-fake", allow_once())
+                .join()
+                .expect("the sibling's head was shown the card")
+        })
+    };
+    assert_eq!(turn(&mut h, "FAKE-ASK+HOLD").text, "FAKE-CLAUDE-ANSWER");
+    person.join().expect("the person");
+    assert!(written(&bin).contains(r#""request_id":"req-fake2","response":{"behavior":"allow""#));
+    assert!(hub.snapshot().open_decisions.is_empty());
+    assert!(sibling.snapshot().open_decisions.is_empty());
+}
+
+/// A turn that ends with its ask open takes the card off the session it was relayed to as well.
+#[test]
+fn a_turn_that_ends_takes_its_card_off_the_main_session() {
+    let (_own, _bin, cfg) = a_seat("ended");
+    let (mut h, hub) = open(&cfg);
+    let main = letibot_sessionlog::Hub::new("s-main");
+    let set = letibot_sessionlog::pending_asks::PendingAsks::new();
+    set.set_main(&main);
+    hub.set_escalation(set.clone());
+    turn(&mut h, "FAKE-ASK");
+    assert!(
+        said(&main)
+            .iter()
+            .any(|e| matches!(e, SessionEvent::DecisionRequested { .. })),
+        "it went up there"
+    );
+    assert!(main.snapshot().open_decisions.is_empty());
+    assert!(set.ids().is_empty());
+}

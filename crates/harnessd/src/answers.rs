@@ -170,37 +170,14 @@ impl Answers {
         unattended: crate::leticode_config::Unattended,
     ) -> AdjudicationDecision {
         let started = Instant::now();
-        let (mut who, route) = match escalation(hub) {
-            Some((set, main)) => (vec![main], Some(set)),
-            None => (hub.deciding_heads(), None),
-        };
-        // The operator's design: a leticode session IS its project's head, so a card raised while
-        // their head is looking at a SIBLING session of this daemon goes to that head too. Every
-        // person's or chat's head on the daemon is offered the card, whatever session it shows, and
-        // the answer comes back through this session's sink. A bridge's per-session head is not.
-        // A daemon with no head at all is not an instant refusal either: the card waits out its
-        // expiry, and a head that attaches in the meantime finds it in the asking session's
-        // transcript.
-        let farther: Vec<Arc<Hub>> = if who.is_empty() {
-            let with_heads: Vec<Arc<Hub>> = hub
-                .peer_hubs()
-                .into_iter()
-                .filter(|h| !sibling_answerers(h).is_empty())
-                .collect();
-            for h in &with_heads {
-                who.extend(sibling_answerers(h));
-            }
-            who.sort();
-            who.dedup();
-            with_heads
-        } else {
-            Vec::new()
-        };
+        let mut cards = CardRoute::of(hub);
+        let who = cards.who.clone();
+        let route = cards.set.clone();
         // The main session's oracle may settle a relayed read before any card goes up. Its
         // allow is the asker's gate's to keep, like any answer; anything else is the card's line.
         let call = route
             .as_ref()
-            .map(|set| relayed_call(req, hub, subagent, set, gate));
+            .map(|_| relayed_call(req, hub, subagent, gate));
         let mut line = None;
         if let (Some(set), Some(call)) = (&route, &call)
             && let Some(oracle) = set.oracle()
@@ -257,9 +234,6 @@ impl Answers {
             )
             .is_some();
         // The slot exists before the question does. See `wait`.
-        // The hubs the card went to as a relay, so each can be taken off the screen it was shown
-        // on: the ones that had a head when it was posed, and any that gained one while it waited.
-        let mut relaid: Vec<Arc<Hub>> = farther;
         let waited = {
             let mut g = self.lock();
             g.insert(req.id.clone(), Slot::Waiting);
@@ -272,26 +246,7 @@ impl Answers {
                 card = queue_scoped(card);
             }
             hub.publish(card.clone());
-            // And to a head attached to another session of this daemon: posted as a RELAY, so its
-            // answer comes back to this session's sink and not into that session's gate.
-            for peer in &relaid {
-                peer.post_relayed(card.clone(), self.clone());
-            }
-            if let Some(set) = &route {
-                let mut shown = relayed(card.clone(), hub, set);
-                if let (Some(l), SessionEvent::DecisionRequested { shadow, .. }) =
-                    (&line, &mut shown)
-                {
-                    *shadow = Some(l.clone());
-                }
-                // Asked already when it could answer; otherwise beside the card, never before it.
-                if set.post(shown, self.clone())
-                    && line.is_none()
-                    && let Some(call) = call
-                {
-                    set.annotate(call);
-                }
-            }
+            cards.post(&card, self.clone(), line, call);
             // The yellow card says why it is yellow: the call is still `Proposed`, so this
             // note is the only thing on it that explains the wait. A subagent's note lands on
             // the root's hub where its card did, and the root has no such call to hang it on.
@@ -315,7 +270,7 @@ impl Answers {
             match &route {
                 // An escalated card is for the main session's head alone.
                 Some(_) => self.wait(&req.id, budget),
-                None => self.wait_watching_peers(&req.id, budget, hub, &card, &mut relaid),
+                None => self.wait_watching_peers(&req.id, budget, &card, &mut cards),
             }
         };
 
@@ -355,7 +310,7 @@ impl Answers {
                 // Read again rather than assume: a head may have attached and stayed silent, and
                 // the sentence that says who was asked must be the ones who were there at the end.
                 let mut asked = hub.deciding_heads();
-                for peer in &relaid {
+                for peer in &cards.relaid {
                     asked.extend(peer.deciding_heads());
                 }
                 asked.sort();
@@ -398,18 +353,8 @@ impl Answers {
         // The open decision is closed on every path, including the ones nobody answered, and
         // on every head it was shown to.
         let closed = close(req, &decision);
-        if let Some(set) = &route {
-            set.settle(&req.id, closed.clone());
-            if let Some(a) = set.annotator() {
-                a.answered(&req.id, effect_of(&decision.outcome));
-            }
-        }
-        hub.publish(closed.clone());
-        // And off the screens of the sessions it was shown on: a card whose ask is over must not
-        // stay open in a sibling session's head.
-        for peer in &relaid {
-            peer.withdraw_relayed_with(&req.id, closed.clone());
-        }
+        cards.close(&req.id, &closed, effect_of(&decision.outcome));
+        hub.publish(closed);
         decision
     }
 
@@ -421,9 +366,8 @@ impl Answers {
         self: &Arc<Self>,
         req_id: &str,
         budget: Duration,
-        hub: &Arc<Hub>,
         card: &SessionEvent,
-        relaid: &mut Vec<Arc<Hub>>,
+        cards: &mut CardRoute,
     ) -> Waited {
         let until = Instant::now() + budget;
         loop {
@@ -433,16 +377,8 @@ impl Answers {
                 None if Instant::now() >= until => return self.take(req_id),
                 None => {}
             }
-            for peer in hub.peer_hubs() {
-                if sibling_answerers(&peer).is_empty()
-                    || relaid.iter().any(|h| Arc::ptr_eq(h, &peer))
-                {
-                    continue;
-                }
-                if peer.post_relayed(card.clone(), self.clone()) {
-                    relaid.push(peer);
-                }
-            }
+            let sink: Arc<dyn AnswerSink> = self.clone();
+            cards.look_again(card, &sink);
         }
     }
 }
@@ -597,13 +533,12 @@ fn relayed_call(
     req: &AdjudicationRequest,
     hub: &Arc<Hub>,
     subagent: Option<&SubagentAsk>,
-    set: &letibot_sessionlog::pending_asks::PendingAsks,
     gate: Option<&letibot_sessionlog::pending_asks::AskerGate>,
 ) -> RelayedCall {
     let asker = subagent.map_or_else(|| hub.session_id(), |s| s.handle.clone());
     RelayedCall {
         req_id: req.id.clone(),
-        role: set.asker(&asker).map(|a| a.role),
+        role: None,
         asker,
         tool: req.tool.clone(),
         arguments: req.arguments.clone(),
@@ -629,7 +564,7 @@ fn view_read(req: &AdjudicationRequest) -> Option<String> {
 }
 
 /// The answer as one word for the shadow's record: what the call did, or that nobody decided.
-fn effect_of(outcome: &DecisionOutcome) -> &'static str {
+pub(crate) fn effect_of(outcome: &DecisionOutcome) -> &'static str {
     match outcome {
         DecisionOutcome::Selected { option_id }
             if option_id.starts_with("allow") || option_id.starts_with("grant") =>
@@ -661,6 +596,107 @@ fn escalation(
     let set = hub.escalation()?;
     let main = set.main().filter(|m| !Arc::ptr_eq(m, hub))?;
     Some((set, format!("the main session {}", main.session_id())))
+}
+
+/// Where a permission card raised on one session's hub is shown besides that hub: the daemon's main
+/// session it escalates to, or every sibling session with somebody at it. The one routing rule for
+/// every engine's asks; the asking hub's own copy stays the caller's.
+pub(crate) struct CardRoute {
+    hub: Arc<Hub>,
+    /// The pending set, when the asking session has no deciding head and its cards go there.
+    set: Option<Arc<letibot_sessionlog::pending_asks::PendingAsks>>,
+    /// The sibling sessions the card is relayed to, any that gained a head while it waited too.
+    relaid: Vec<Arc<Hub>>,
+    /// Who could answer when the card was raised.
+    who: Vec<String>,
+}
+
+impl CardRoute {
+    pub(crate) fn of(hub: &Arc<Hub>) -> CardRoute {
+        let (mut who, set) = match escalation(hub) {
+            Some((set, main)) => (vec![main], Some(set)),
+            None => (hub.deciding_heads(), None),
+        };
+        // The operator's one head may be looking at a sibling session, so a card nobody here can
+        // answer goes to every person's or chat's head on the daemon.
+        let mut relaid = Vec::new();
+        if who.is_empty() {
+            for peer in hub.peer_hubs() {
+                let there = sibling_answerers(&peer);
+                if !there.is_empty() {
+                    who.extend(there);
+                    relaid.push(peer);
+                }
+            }
+            who.sort();
+            who.dedup();
+        }
+        CardRoute {
+            hub: hub.clone(),
+            set,
+            relaid,
+            who,
+        }
+    }
+
+    /// Show `card` there as a relay, so its answer comes back to `sink` and not into another
+    /// session's gate. `line` is what the oracle said of it; without one the annotator is asked
+    /// about `call` beside the card.
+    pub(crate) fn post(
+        &self,
+        card: &SessionEvent,
+        sink: Arc<dyn AnswerSink>,
+        line: Option<String>,
+        call: Option<RelayedCall>,
+    ) {
+        for peer in &self.relaid {
+            peer.post_relayed(card.clone(), sink.clone());
+        }
+        let Some(set) = &self.set else { return };
+        let mut shown = relayed(card.clone(), &self.hub, set);
+        let judged = line.is_some();
+        if let (Some(_), SessionEvent::DecisionRequested { shadow, .. }) = (&line, &mut shown) {
+            *shadow = line;
+        }
+        if set.post(shown, sink)
+            && !judged
+            && let Some(mut call) = call
+        {
+            call.role = set.asker(&call.asker).map(|a| a.role);
+            set.annotate(call);
+        }
+    }
+
+    /// Show `card` to a sibling session that gained a head since. An escalated card is for the main
+    /// session's heads alone.
+    pub(crate) fn look_again(&mut self, card: &SessionEvent, sink: &Arc<dyn AnswerSink>) {
+        if self.set.is_some() {
+            return;
+        }
+        for peer in self.hub.peer_hubs() {
+            if sibling_answerers(&peer).is_empty()
+                || self.relaid.iter().any(|h| Arc::ptr_eq(h, &peer))
+            {
+                continue;
+            }
+            if peer.post_relayed(card.clone(), sink.clone()) {
+                self.relaid.push(peer);
+            }
+        }
+    }
+
+    /// Take the card off every screen it was relayed to, with the asker's own `closed`.
+    pub(crate) fn close(&self, req_id: &str, closed: &SessionEvent, effect: &str) {
+        if let Some(set) = &self.set {
+            set.settle(req_id, closed.clone());
+            if let Some(a) = set.annotator() {
+                a.answered(req_id, effect);
+            }
+        }
+        for peer in &self.relaid {
+            peer.withdraw_relayed_with(req_id, closed.clone());
+        }
+    }
 }
 
 /// Whether a PERSON is sitting where this session's question card would be answered: the same
