@@ -231,16 +231,20 @@ impl HubSteering {
     /// while the call in flight is silent rather than when it ends.
     fn asks_when(kind: &CommandKind) -> bool {
         match kind {
-            CommandKind::Slash { line } => matches!(
-                crate::slash::Slash::parse(line),
-                crate::slash::Slash::ModelsSet {
-                    when: crate::slash::ModelsWhen::TurnEnd
-                        | crate::slash::ModelsWhen::NextRound
-                        | crate::slash::ModelsWhen::Now
-                        | crate::slash::ModelsWhen::OnCompaction,
-                    ..
-                }
-            ),
+            CommandKind::Slash { line } => {
+                let parsed = crate::slash::Slash::parse(line);
+                !parsed.onto_claude()
+                    && matches!(
+                        parsed,
+                        crate::slash::Slash::ModelsSet {
+                            when: crate::slash::ModelsWhen::TurnEnd
+                                | crate::slash::ModelsWhen::NextRound
+                                | crate::slash::ModelsWhen::Now
+                                | crate::slash::ModelsWhen::OnCompaction,
+                            ..
+                        }
+                    )
+            }
             _ => false,
         }
     }
