@@ -951,7 +951,10 @@ fn queued_line(
             (format!("{short} at {door}"), short)
         }
         Some(DoorPlace::Restoring { done, total, .. }) => {
-            let short = format!("restoring {}/{} tokens", tokens(*done), tokens(*total));
+            let short = match total {
+                0 => "restoring".to_string(),
+                _ => format!("restoring {}/{} tokens", tokens(*done), tokens(*total)),
+            };
             (format!("{short} at {door}"), short)
         }
         None => (

@@ -496,13 +496,17 @@ pub fn send(endpoint: &Endpoint, req: Request<'_>) -> Result<Body, HttpError> {
         req.path,
         endpoint.authority()
     );
-    // `Accept` is a default the caller may override by naming it.
+    // `Accept` is a default the caller may override by naming it. A body that does not stream
+    // must not ask for SSE: llama-server answers it with a "stream expected" error event.
     if !req
         .headers
         .iter()
         .any(|(k, _)| k.eq_ignore_ascii_case("accept"))
     {
-        head.push_str("Accept: application/json, text/event-stream\r\n");
+        head.push_str(match req.body {
+            Some(b) if !asks_for_stream(b) => "Accept: application/json\r\n",
+            _ => "Accept: application/json, text/event-stream\r\n",
+        });
     }
     for (k, v) in req.headers {
         head.push_str(k);
@@ -522,6 +526,12 @@ pub fn send(endpoint: &Endpoint, req: Request<'_>) -> Result<Body, HttpError> {
     read_response(BufReader::new(stream), endpoint)
 }
 
+/// Whether a JSON body sets `"stream": true`. Quotes inside string values are escaped, so an
+/// unescaped `"stream"` key is the body's own field.
+pub fn asks_for_stream(body: &str) -> bool {
+    body.contains("\"stream\":true") || body.contains("\"stream\": true")
+}
+
 /// `POST` a JSON body and hand back the undecoded response body.
 pub fn post_json(endpoint: &Endpoint, path: &str, body: &str) -> Result<Body, HttpError> {
     post_json_with(endpoint, path, body, &[])
@@ -536,10 +546,12 @@ pub fn post_json_with(
     body: &str,
     headers: &[(&str, &str)],
 ) -> Result<Body, HttpError> {
-    let mut all: Vec<(&str, &str)> = vec![
-        ("Content-Type", "application/json"),
-        ("Accept", "text/event-stream"),
-    ];
+    let accept = if asks_for_stream(body) {
+        "text/event-stream"
+    } else {
+        "application/json"
+    };
+    let mut all: Vec<(&str, &str)> = vec![("Content-Type", "application/json"), ("Accept", accept)];
     for (k, v) in headers {
         if !all.iter().any(|(have, _)| have.eq_ignore_ascii_case(k)) {
             all.push((k, v));
@@ -701,6 +713,47 @@ mod tests {
         let read = body.read_to_writer(&mut out).expect("read");
         assert_eq!(read, 4);
         assert_eq!(out, vec![0x00, 0xff, 0x80, b'x']);
+    }
+
+    /// The `Accept` header asks for SSE only on a body that streams: llama-server answers a
+    /// non-stream request that asks for it with an error event.
+    #[test]
+    fn only_a_streaming_body_asks_for_an_event_stream() {
+        let seen = |body: &'static str, via_send: bool| -> String {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+            let port = listener.local_addr().expect("addr").port();
+            let got = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().expect("accept");
+                let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+                let mut accept = String::new();
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if line.to_ascii_lowercase().starts_with("accept:") {
+                        accept = line[7..].trim().to_string();
+                    }
+                }
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                );
+                accept
+            });
+            let endpoint = Endpoint::new("127.0.0.1", port);
+            let _ = if via_send {
+                send(&endpoint, Request::post_json("/v1/chat/completions", body))
+            } else {
+                post_json(&endpoint, "/v1/chat/completions", body)
+            };
+            got.join().expect("the server thread")
+        };
+        let streaming = r#"{"model":"m","stream":true,"messages":[]}"#;
+        let plain = r#"{"model":"m","messages":[{"role":"user","content":"say \"stream\":true"}]}"#;
+        assert_eq!(seen(streaming, false), "text/event-stream");
+        assert_eq!(seen(plain, false), "application/json");
+        assert!(seen(streaming, true).contains("text/event-stream"));
+        assert_eq!(seen(plain, true), "application/json");
     }
 
     /// A held stream is abandoned promptly when the caller's flag is set, rather than waiting
