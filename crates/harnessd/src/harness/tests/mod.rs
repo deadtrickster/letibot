@@ -213,6 +213,8 @@ mod context;
 mod delivery;
 mod fallback;
 mod firings;
+// A fold that cuts a turn is followed by the round that goes on with it.
+mod fold_continues;
 // The two classes of pre-wall fold that failed on lab2x1 (2026-12): an oversized ledger after a
 // switch, and a summary turn that ended without a record.
 mod fold_failures;
