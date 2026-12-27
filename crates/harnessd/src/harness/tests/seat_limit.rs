@@ -468,3 +468,73 @@ fn a_stop_ends_the_wait_for_a_seat_at_once() {
         at.elapsed()
     );
 }
+
+/// A person at a terminal on this session: what makes its next request claim `interactive`.
+fn a_person_attaches(h: &Harness) -> letibot_sessionlog::hub::Attached {
+    h.hub.attach(
+        "tui",
+        "seat-limit-tui",
+        letibot_sessionlog::protocol::Caps::default(),
+        0,
+    )
+}
+
+/// The cap is for batch rounds: with a person attached the round goes straight in, and nothing
+/// says it waits. The seat frees later only to bound the test when the round does wait.
+#[test]
+fn an_interactive_round_does_not_wait_for_a_seat() {
+    let (mut h, _bx, answer) = on_a_door_that_filled("seat-interactive");
+    let _head = a_person_attaches(&h);
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        answer.lock().unwrap().body = slot_list(3, 0);
+    });
+    assert_eq!(
+        h.wait_for_a_seat().expect("nothing to wait for"),
+        crate::harness::seats::SeatWait::Free
+    );
+    let waits = said(&h, "model_seat_wait");
+    assert!(waits.is_empty(), "an interactive round waited: {waits:?}");
+}
+
+/// A person who attaches while a batch round waits is not left behind the seats: the next beat
+/// sends the round, although the door is as full as it was.
+#[test]
+fn a_person_attaching_ends_the_wait_for_a_seat() {
+    let (mut h, _bx, answer) = on_a_door_that_filled("seat-attach");
+    let hub = h.hub.clone();
+    let _attaching = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let head = hub.attach(
+            "tui",
+            "seat-limit-tui",
+            letibot_sessionlog::protocol::Caps::default(),
+            0,
+        );
+        std::thread::sleep(std::time::Duration::from_secs(20));
+        answer.lock().unwrap().body = slot_list(3, 0);
+        drop(head);
+    });
+    let at = std::time::Instant::now();
+    assert_eq!(
+        h.wait_for_a_seat().expect("the wait ends"),
+        crate::harness::seats::SeatWait::Free
+    );
+    assert!(
+        at.elapsed() < std::time::Duration::from_secs(12),
+        "the round waited for the seat and not for the person: {:?}",
+        at.elapsed()
+    );
+}
+
+/// A move is judged by the same rule as the round it leads to: a person attached is not refused a
+/// door for the batch rounds on it.
+#[test]
+fn an_interactive_session_moves_onto_a_full_door() {
+    let (url, _) = slots_server(200, &slot_list(3, 3));
+    let (mut h, _bx) = opened_on("seat-interactive-move", &doors(&url, 3));
+    let _head = a_person_attaches(&h);
+    h.set_provider(Some(on("capped")))
+        .expect("the cap is not an interactive session's");
+    assert!(h.model_name().starts_with("capped"));
+}
