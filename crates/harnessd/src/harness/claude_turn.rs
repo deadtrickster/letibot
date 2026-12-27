@@ -14,7 +14,7 @@ use letibot_sessionlog::SessionEvent;
 use letibot_sessionlog::event::{Decider, DecisionOutcome, SubagentAsk};
 use letibot_sessionlog::hub::{AnswerSink, Hub, Reply as HubReply};
 use letibot_sessionlog::pending_asks::RelayedCall;
-use letibot_tokencore::store::slug_of;
+use letibot_tokencore::store::{TodoStatus, slug_of};
 use letibot_turn::{EventSink, FinishReason, SteeringSource, TurnEvent, TurnMetrics};
 
 use super::*;
@@ -328,6 +328,8 @@ struct Drawn {
     calls: usize,
     /// Calls drawn as running: Claude Code runs them, and a head counts a call busy until it ends.
     running: HashSet<String>,
+    /// `todo_write` calls to the session's bridge with no result yet: their arguments, by call id.
+    board_writes: HashMap<String, String>,
 }
 
 impl Harness {
@@ -797,6 +799,7 @@ impl Harness {
             answer: String::new(),
             calls: 0,
             running: HashSet::new(),
+            board_writes: HashMap::new(),
         };
         let mut stopped = false;
         let mut open: HashMap<String, Open> = HashMap::new();
@@ -851,6 +854,7 @@ impl Harness {
                             }),
                             Out::Row(item) => {
                                 self.claude_row_events(&item, &turn_id, &mut events, &mut drawn);
+                                self.claude_follow_board(&item, &mut drawn);
                                 self.session.append_items(
                                     &self.engine,
                                     std::slice::from_ref(&item),
@@ -1098,6 +1102,43 @@ impl Harness {
             ledger_head: String::new(),
             began_ms: Some(letibot_sessionlog::event::now_ms()),
         });
+    }
+
+    /// Claude Code's `todo_write` lands on the bridge's board, so the states it moved are moved on
+    /// this session's own, which the plan check reads. Only once the bridge took the call.
+    fn claude_follow_board(&mut self, item: &TranscriptItem, drawn: &mut Drawn) {
+        match item {
+            TranscriptItem::Assistant { tool_calls, .. } => {
+                for c in tool_calls.iter().filter(|c| is_board_write(&c.name)) {
+                    drawn.board_writes.insert(c.id.clone(), c.arguments.clone());
+                }
+            }
+            TranscriptItem::ToolResult {
+                call_id, outcome, ..
+            } => {
+                let Some(args) = drawn.board_writes.remove(call_id) else {
+                    return;
+                };
+                if !matches!(outcome, letibot_transcript::ToolOutcome::Ok) {
+                    return;
+                }
+                let board = self.todos.snapshot();
+                for step in board_moves(&args) {
+                    // The operator's word on a row survives unless the row is finished.
+                    let aside = board.iter().any(|t| {
+                        t.content.trim() == step.0.trim()
+                            && matches!(t.status, TodoStatus::Postponed | TodoStatus::Cancelled)
+                    });
+                    if aside && step.1 != TodoStatus::Completed {
+                        continue;
+                    }
+                    // A row only the bridge's board holds is no error here.
+                    let _ = self.todos.set_states_on_both_halves(&[step], &[]);
+                }
+                self.flush_todos_or_say("Claude Code's todo_write");
+            }
+            _ => {}
+        }
     }
 
     /// What a main row says beyond itself: calls proposed and finished.
@@ -1354,6 +1395,29 @@ fn child_ids(session: &str, call: &str) -> (String, String) {
     let child = format!("{session}-agent-{call}");
     let transcript = format!("{child}#t0");
     (child, transcript)
+}
+
+/// The bridge's `todo_write`, as Claude Code names it from the plugin or from an MCP config.
+fn is_board_write(name: &str) -> bool {
+    name.starts_with("mcp__") && name.contains("leticode") && name.ends_with("__todo_write")
+}
+
+/// The states one `todo_write` call gives rows of the seat's own board.
+fn board_moves(args: &str) -> Vec<(String, TodoStatus)> {
+    let args: serde_json::Value = serde_json::from_str(args).unwrap_or_default();
+    if args.get("target").is_some() {
+        return Vec::new();
+    }
+    ["update", "operator", "todos"]
+        .iter()
+        .filter_map(|field| args[*field].as_array())
+        .flatten()
+        .filter_map(|row| {
+            let content = row["content"].as_str()?.to_string();
+            let status = serde_json::from_value(row["status"].clone()).ok()?;
+            Some((content, status))
+        })
+        .collect()
 }
 
 /// A call Claude Code ran, settled for the heads that drew it running.

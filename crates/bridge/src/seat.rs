@@ -156,7 +156,8 @@ impl Seat {
         self
     }
 
-    /// The session this bridge speaks for, whose Claude Code tasks a `job` wait may name.
+    /// The session this bridge speaks for, whose Claude Code tasks a `job` wait may name and
+    /// whose own board's open rows are this seat's to close.
     pub fn speaking_for(mut self, session: Option<String>) -> Seat {
         self.session = session;
         self
@@ -180,6 +181,28 @@ impl Seat {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
+    }
+
+    /// Take in the open rows of the session's own board: the plan from before it moved to Claude
+    /// Code, and what a driver seeds since. The daemon's plan check asks about those rows, and it
+    /// follows the states this seat's `todo_write` moves.
+    fn take_in_the_sessions_rows(&self) {
+        let (Some(session), Some(folder)) = (&self.session, &self.folder) else {
+            return;
+        };
+        if !crate::store::exists(&self.store) {
+            return;
+        }
+        let rows = crate::store::open_read(&self.store, "todo", Some(folder))
+            .and_then(|s| s.todos(session).map_err(|e| e.to_string()));
+        match rows {
+            Ok(rows) => {
+                if self.board.take_in(rows) > 0 {
+                    let _ = self.persisted(json!({}));
+                }
+            }
+            Err(why) => eprintln!("letibot-mcp: {session}'s own board could not be read: {why}"),
+        }
     }
 
     /// Another board as this seat reads it, opened per call and read-only: the store is the daemon's
@@ -222,6 +245,7 @@ impl Seat {
 
     /// The board as a tool answers it: every row with its waits, and the version they last moved at.
     pub fn board_json(&self) -> Value {
+        self.take_in_the_sessions_rows();
         json!({
             "seat": self.id,
             "rows": self.board.snapshot(),
@@ -234,6 +258,7 @@ impl Seat {
     /// the whole board back per call is what made `todo_write` burn context on a long plan;
     /// `{"all": true}` reaches the history through [`Seat::board_json`].
     pub fn board_json_open(&self) -> Value {
+        self.take_in_the_sessions_rows();
         let rows: Vec<TodoItem> = self
             .board
             .snapshot()
@@ -258,6 +283,7 @@ impl Seat {
     /// `todo_write`, run through the session's own tool so the refusals, the row bounds, the
     /// `wait_on` shapes and the reply are the ones a leitcode session gets.
     pub fn write(&self, args: &Value) -> Result<Value, String> {
+        self.take_in_the_sessions_rows();
         let tool = TodoWriteTool::with_children(
             self.board.clone(),
             Arc::new(Packages {

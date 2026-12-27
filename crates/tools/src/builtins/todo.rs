@@ -875,6 +875,38 @@ impl TodoBoard {
         .map_or(0, |moved| moved.list)
     }
 
+    /// Take in the open rows of the same session's other board that this one lacks, each under its
+    /// author. Without their waits: a second copy of a question would be a second card.
+    pub fn take_in(&self, rows: Vec<TodoItem>) -> usize {
+        let have = self.snapshot();
+        let mut taken = 0;
+        for row in rows {
+            let open = matches!(row.status, TodoStatus::Pending | TodoStatus::InProgress);
+            let held = have.iter().any(|t| t.content.trim() == row.content.trim());
+            let half = match row.by {
+                TodoBy::Model => &self.todos,
+                TodoBy::Parent(_) | TodoBy::Peer(_) => &self.parent,
+                TodoBy::Operator => &self.operator,
+                TodoBy::Queue => continue,
+            };
+            if !open || held {
+                continue;
+            }
+            half.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(TodoItem {
+                    when: None,
+                    needs: Vec::new(),
+                    ..row
+                });
+            taken += 1;
+        }
+        if taken > 0 {
+            self.version.fetch_add(1, Ordering::SeqCst);
+        }
+        taken
+    }
+
     /// The model's own half alone - what a call STARTED with, which is what lets the tool name
     /// the rows that call left out (and so did not remove).
     pub fn model_snapshot(&self) -> Vec<TodoItem> {

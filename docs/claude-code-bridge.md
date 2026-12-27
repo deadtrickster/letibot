@@ -628,6 +628,11 @@ is a turn of its own.
 row in `/config`. It starts a new process on the same transcript at the next turn, once background work
 has ended, and does not outlive a daemon restart.
 
+The plan is kept twice there: the bridge inside `claude -p` writes the seat's board and the daemon's
+plan check reads the session's. The bridge takes in the session's open rows (planned before the
+switch, or seeded by a driver), and the daemon moves its own rows by the states each accepted
+`todo_write` names. Rows Claude Code adds stay on the seat's board.
+
 `letibot --forget claude-<id>` (`cc-`, `oc-`, a unique prefix) removes the session an import made,
 with its rows, transcripts and fold records, so the next `--continue` imports the conversation
 again. The source transcript is never touched. It is refused while a daemon holds the session open,
