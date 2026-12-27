@@ -1,8 +1,175 @@
-//! `letibot workflow` - run a workflow compiled to wasm.
+//! `letibot workflow` - run a workflow compiled to wasm (docs/workflows.md). The run is this
+//! process: its steps have the caller's authority, and ending it leaves a journal `resume` takes up.
+//! `exec` is one step in a process of its own, started by the driver.
 
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-pub fn run(_: &[String]) -> ExitCode {
-    eprintln!("letibot workflow: not built yet");
-    ExitCode::from(2)
+use letibot_workflow_host::board::StoreBoard;
+use letibot_workflow_host::driver::{End, ProcessRunner, drive};
+use letibot_workflow_host::grant::FILE;
+use letibot_workflow_host::journal::Ended;
+use letibot_workflow_host::run::{New, Run, State, list};
+use letibot_workflow_host::{root_in, step};
+
+const USAGE: &str = "\
+letibot workflow run [--manifest FILE] MODULE [ARGS...]
+                              run a workflow; its result is printed as JSON on stdout
+letibot workflow resume RUN   take up a run whose process is gone
+letibot workflow ls [--json]  every run on this box, newest first
+  MODULE is a .wasm file. What it may run is `[grant]` in `workflow.toml` beside it, or in FILE.
+  Exit: 0 done, 1 failed, 2 not run, 3 stopped without an end (see `ls`).";
+
+pub fn run(args: &[String]) -> ExitCode {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let done = match words.as_slice() {
+        [] | ["--help" | "-h" | "help"] => {
+            println!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        ["run", "--manifest", file, module, rest @ ..] => start(module, Some(file), rest),
+        ["run", module, rest @ ..] if !module.starts_with('-') => start(module, None, rest),
+        ["resume", id] => root().and_then(|root| go(Run::open(&root, id)?)),
+        ["ls"] => ls(false),
+        ["ls", "--json"] => ls(true),
+        ["exec", dir] => step::exec(Path::new(dir)).map(|()| ExitCode::SUCCESS),
+        _ => Err(format!("not understood\n{USAGE}")),
+    };
+    done.unwrap_or_else(|why| {
+        eprintln!("letibot workflow: {why}");
+        ExitCode::from(2)
+    })
+}
+
+/// The directory the runs and the board are in: `$LETIBOT_STORE` as the other verbs read it, else
+/// this box's data directory. A store that is one file is answered with its folder.
+fn store_dir() -> Result<PathBuf, String> {
+    let named = std::env::var_os("LETIBOT_STORE").filter(|s| !s.is_empty());
+    let Some(named) = named else {
+        return letibot_paths::data_dir().ok_or_else(|| "no data directory: set HOME".into());
+    };
+    let named = std::path::absolute(&named).map_err(|e| format!("LETIBOT_STORE: {e}"))?;
+    Ok(match named.parent() {
+        Some(folder) if named.is_file() => folder.to_path_buf(),
+        _ => named,
+    })
+}
+
+fn root() -> Result<PathBuf, String> {
+    store_dir().map(|d| root_in(&d))
+}
+
+fn start(module: &str, manifest: Option<&str>, args: &[&str]) -> Result<ExitCode, String> {
+    let module = Path::new(module);
+    let bytes = std::fs::read(module).map_err(|e| format!("{}: {e}", module.display()))?;
+    let manifest = manifest.map_or_else(|| module.with_file_name(FILE), PathBuf::from);
+    let text = std::fs::read_to_string(&manifest).map_err(|e| {
+        format!(
+            "{}: {e}. A workflow runs under a manifest: put {FILE} beside the module, or name one \
+             with --manifest",
+            manifest.display()
+        )
+    })?;
+    let folder = std::env::current_dir().map_err(|e| format!("this folder: {e}"))?;
+    // Loaded before the run exists, so a module this host cannot run leaves nothing behind.
+    letibot_plugins_rano::load_workflow(&module.display().to_string(), &bytes)?;
+    let run = Run::create(
+        &root()?,
+        New {
+            module: &bytes,
+            manifest: &text,
+            args: args.iter().map(|a| a.to_string()).collect(),
+            folder: &folder,
+        },
+    )?;
+    go(run)
+}
+
+fn go(mut run: Run) -> Result<ExitCode, String> {
+    let here = letibot_paths::data_dir().ok_or("no data directory: set HOME")?;
+    let module = letibot_plugins_rano::load_workflow(&run.manifest.name, &run.module)?;
+    let board = StoreBoard::new(store_dir()?, &letibot_room::id::seat_host(&here));
+    let mut runner = ProcessRunner::new(vec!["workflow".into(), "exec".into()]);
+    eprintln!("{} in {}", run.id(), run.dir.display());
+    eprintln!("may run: {}", or_nothing(&run.manifest.grant.exec));
+    let end = drive(&mut run, &*module, &mut runner, &board, &mut |line| {
+        eprintln!("  {line}");
+    })?;
+    Ok(match end {
+        End::Done(result) => {
+            println!("{result}");
+            ExitCode::SUCCESS
+        }
+        End::Failed(why) => {
+            eprintln!("failed: {why}");
+            ExitCode::from(1)
+        }
+        End::Parked(why) => {
+            eprintln!("stopped: {why}");
+            ExitCode::from(3)
+        }
+    })
+}
+
+fn or_nothing(programs: &[String]) -> String {
+    if programs.is_empty() {
+        "nothing".into()
+    } else {
+        programs.join(", ")
+    }
+}
+
+/// How a run stands, and why where there is a reason.
+fn standing(state: &State) -> (&'static str, String) {
+    match (&state.ended, &state.parked) {
+        (Some(Ended::Done { .. }), _) => ("done", String::new()),
+        (Some(Ended::Failed { why }), _) => ("failed", why.clone()),
+        (None, Some(why)) => ("stopped", why.clone()),
+        (None, None) if state.driver.alive() => ("running", String::new()),
+        (None, None) => ("interrupted", "its process is gone; resume it".into()),
+    }
+}
+
+fn ls(json: bool) -> Result<ExitCode, String> {
+    let runs = list(&root()?);
+    if json {
+        let rows: Vec<serde_json::Value> = runs
+            .iter()
+            .map(|r| match &r.state {
+                Ok(s) => {
+                    let (state, why) = standing(s);
+                    serde_json::json!({
+                        "run": r.id,
+                        "workflow": s.started.workflow,
+                        "state": state,
+                        "why": why,
+                        "started_ms": s.started_ms,
+                        "steps": s.steps.len(),
+                        "steps_ended": s.history.len(),
+                    })
+                }
+                Err(why) => serde_json::json!({"run": r.id, "state": "unreadable", "why": why}),
+            })
+            .collect();
+        println!("{}", serde_json::json!({ "runs": rows }));
+        return Ok(ExitCode::SUCCESS);
+    }
+    if runs.is_empty() {
+        println!("no runs on this box");
+    }
+    for r in &runs {
+        match &r.state {
+            Ok(s) => {
+                let (state, why) = standing(s);
+                println!(
+                    "{:<44} {state:<11} {}/{} steps  {why}",
+                    r.id,
+                    s.history.len(),
+                    s.steps.len()
+                );
+            }
+            Err(why) => println!("{:<44} unreadable  {why}", r.id),
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }

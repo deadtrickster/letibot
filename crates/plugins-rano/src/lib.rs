@@ -64,8 +64,24 @@ impl RanoLoader {
 /// [`Loader`], because a workflow is no layer - `workflow_` is not a hook prefix, so a plugin
 /// manifest that names it stays refused.
 pub fn load_workflow(name: &str, bytes: &[u8]) -> Result<Box<dyn Module>, String> {
-    let _ = (bytes, WORKFLOW_HOOK);
-    Err(format!("{name}: not built yet"))
+    let refused = |why: String| format!("workflow `{name}`: {why}");
+    let mut plugin = rano::plugin::Plugin::from_bytes_hooks(
+        bytes,
+        PathBuf::from(format!("<workflow {name}>")),
+        rano::plugin::Capabilities::default(),
+        &["workflow_"],
+    )
+    .map_err(refused)?;
+    if !plugin.has(WORKFLOW_HOOK) {
+        return Err(refused(format!("it exports no `{WORKFLOW_HOOK}`")));
+    }
+    // rano stands a hook down after three slow calls and then answers "unchanged" for it, which on
+    // a loaded box would stop a run without a word. Fuel is the bound here.
+    plugin.set_slow_call(std::time::Duration::MAX);
+    Ok(Box::new(RanoModule {
+        plugin,
+        calling: Mutex::new(()),
+    }))
 }
 
 /// The one export of a workflow module.
