@@ -1,5 +1,7 @@
 //! Schedule rows from `projects.toml`: `[project.NAME.schedule.SNAME]`, beside the project's
-//! folders. head-api ignores keys it does not know, so these rows cost the projects reader nothing.
+//! folders. head-api ignores keys it does not know, so these rows cost the projects reader nothing;
+//! and this reader ignores the keys under a project that are head-api's (`repo`, `prefer`,
+//! `members`, `engine`), so a daemon older than one of them still parses the file it is written into.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -302,6 +304,21 @@ quiet = "00:00-07:00"
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    /// `repo` under a project is head-api's key - the checkout inside the folder a package is cut
+    /// from. This reader leaves it alone: a daemon older than the key still parses the file.
+    #[test]
+    fn a_repo_key_under_a_project_is_left_alone_and_its_schedules_still_parse() {
+        let l = parse(
+            "[project.knative]\nfolders = { lab2x1 = \"~/Projects/knative\" }\n\
+             repo = \"eventing-rabbitmq\"\n\n[project.knative.schedule.nightly]\n\
+             when = \"cron 0 2 * * *\"\nrun = { prompt = \"go test ./...\", package = \"knative-{date}\" }\n",
+        );
+        assert!(l.errors.is_empty(), "{:?}", l.errors);
+        assert_eq!(l.schedules.len(), 1);
+        assert_eq!(l.schedules[0].id, "knative/nightly");
+        assert_eq!(l.schedules[0].folders["lab2x1"], "~/Projects/knative");
     }
 
     /// The two examples in `docs/scheduler.md` are rows this reader takes.

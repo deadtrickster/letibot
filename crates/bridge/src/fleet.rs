@@ -171,6 +171,15 @@ impl Held {
     }
 }
 
+/// The package a session is: the name its worktree and branch were cut under, the branch, and the
+/// checkout both were cut from - the three a board row or a pull request is written from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Package {
+    pub name: String,
+    pub branch: String,
+    pub repo: String,
+}
+
 /// One row of `GET /v1/sessions`, as LibreChat's picker reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeadRow {
@@ -180,6 +189,9 @@ pub struct HeadRow {
     pub llm: String,
     pub workspace: String,
     pub host: String,
+    /// Where the session's tools run, as the daemon's own record spells it (`host`, `firecode`,
+    /// `host:NAME`, `vm:NAME`); `None` when no record does, which is *not known* and not *here*.
+    pub placement: Option<String>,
     pub state: &'static str,
     pub live: bool,
     pub remote_control: bool,
@@ -192,10 +204,13 @@ pub struct HeadRow {
     /// Another live process holds the session and its own daemon does not answer with it: the
     /// reason a wake would be `409 held_elsewhere`. `None` for every row a wake can act on.
     pub held: Option<Held>,
+    /// The package this session is, `None` for a conversation opened in a folder as it is.
+    pub package: Option<Package>,
 }
 
 impl HeadRow {
     pub fn to_json(&self) -> Value {
+        let package = self.package.as_ref();
         json!({
             "id": self.id,
             "title": self.title,
@@ -203,6 +218,7 @@ impl HeadRow {
             "llm": self.llm,
             "workspace": self.workspace,
             "host": self.host,
+            "placement": self.placement,
             "state": self.state,
             "live": self.live,
             "remote_control": self.remote_control,
@@ -210,6 +226,11 @@ impl HeadRow {
             "open_cards": self.open_cards,
             "board_cards": self.board_cards,
             "held": self.held.as_ref().map(Held::to_json),
+            // Additive, and `null` rather than left out: "this build does not report it" and
+            // "this session is no package" must not read the same.
+            "package": package.map(|p| p.name.clone()),
+            "branch": package.map(|p| p.branch.clone()),
+            "repo": package.map(|p| p.repo.clone()),
         })
     }
 }
@@ -251,10 +272,49 @@ pub fn state_of(b: &SessionBrief) -> &'static str {
 
 /// The box a folder's tools run on: the placement record beside its socket, else `local`.
 pub fn placed_host(socket: &Path) -> String {
+    host_of(&placed_record(socket))
+}
+
+/// The daemon's own record of where a folder's tools run, as it wrote it beside its socket.
+fn placed_record(socket: &Path) -> Option<String> {
     letibot_sessionlog::placement::read(socket)
-        .and_then(|s| Placement::parse(&s).ok())
+}
+
+/// The box a placement record names: another machine, or this one (`local`) for a VM here.
+fn host_of(record: &Option<String>) -> String {
+    record
+        .as_deref()
+        .and_then(|s| Placement::parse(s).ok())
         .and_then(|p| p.host().map(str::to_string))
         .unwrap_or_else(|| "local".to_string())
+}
+
+/// The package a session is, from its owner row: a row of kind `package` whose id is the session's,
+/// over a workspace shaped like one. The name is the worktree's own directory and the branch is
+/// spelled from the id and the name, the spelling it was cut by; the checkout is read from the
+/// worktree's own `.git` file, since the daemon's open rewrites the row's `repo` with the workspace.
+/// No row, no package: the proof is the store's and never the tree's (`lifecycle::worktree`).
+fn package_of(
+    store: &letibot_tokencore::store::Store,
+    s: &letibot_tokencore::store::StoredSession,
+) -> Option<Package> {
+    use letibot_tokencore::store::OwnerKind;
+    if !letibot_tools::lifecycle::is_package_worktree(&s.workspace_root) {
+        return None;
+    }
+    let owner = store.owner(&s.id).ok().flatten()?;
+    if owner.kind != OwnerKind::Package {
+        return None;
+    }
+    let name = Path::new(&s.workspace_root)
+        .file_name()?
+        .to_string_lossy()
+        .to_string();
+    Some(Package {
+        branch: letibot_tools::lifecycle::branch_name(&s.id, &name),
+        name,
+        repo: crate::head_api::projects::clone_origin(&s.workspace_root)?,
+    })
 }
 
 /// Every top-level session of this box the store knows, newest activity first: live rows get the
@@ -295,7 +355,8 @@ pub fn head_rows(
     let mut out = Vec::new();
     for (workspace, members) in by_ws {
         let socket = socket_in(rundir, &key(Path::new(&workspace)));
-        let host = placed_host(&socket);
+        let record = placed_record(&socket);
+        let host = host_of(&record);
         let live: HashMap<String, SessionBrief> = if is_up(&socket) {
             briefs(&socket, "", timeout)
                 .unwrap_or_default()
@@ -329,12 +390,14 @@ pub fn head_rows(
                     .unwrap_or_else(|| s.model_id.clone()),
                 workspace: workspace.clone(),
                 host: host.clone(),
+                placement: record.clone(),
                 state,
                 live: brief.is_some(),
                 remote_control: remote.contains(&s.id),
                 last_activity_ms: s.last_activity_ms,
                 open_cards,
                 board_cards,
+                package: package_of(&store, &s),
                 // Only a row its own daemon did not answer with can be somebody else's: a live
                 // one is held by the daemon that just said so, and waking it needs no refusal.
                 held: if brief.is_none() {

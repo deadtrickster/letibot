@@ -6078,7 +6078,10 @@ fn probe_once(
 /// folder is one `GET /v1/folders` lists, a registered project's, or any other the box says is a
 /// directory. `{"project", "host"?}` in place of `folder` starts in the project's folder on that
 /// box, its first candidate when no host is named, with the project's model and mode unless the
-/// body names them. The answer is the row `GET /v1/sessions` spells for it, live.
+/// body names them. `"repo"` names a checkout under that folder (the registry's `repo` when the
+/// body names none), `"package"` cuts a worktree and a branch of it the way `leticode_start`
+/// does, and `"vm"` says whether the tools run in a firecode VM (`docs/design/package-from-chat.md`).
+/// The answer is the row `GET /v1/sessions` spells for it, live.
 fn sessions_start_route(stream: &mut TcpStream, server: &Server, label: &str, body: &[u8]) {
     let mut want = match start_want(body) {
         Ok(w) => w,
@@ -6130,36 +6133,150 @@ fn sessions_start_route(stream: &mut TcpStream, server: &Server, label: &str, bo
             Err(e) => return e.refuse(stream),
         }
     }
+    // The folder the session works in: the folder, or the checkout `repo` names under it. On this
+    // box it must be one - a start is refused before anything is cut, saying what is there; another
+    // box's folder is the start chain's to refuse, in its own words.
+    let source = match want.source_folder() {
+        Ok(s) => s,
+        Err((code, why)) => return api_error(stream, 400, code, &why),
+    };
+    if own_box && want.repo.is_some() && !projects::is_checkout(&source.display().to_string()) {
+        return api_error(
+            stream,
+            400,
+            "unknown_repo",
+            &unknown_repo(&want.folder, &source),
+        );
+    }
     let mode = want
         .mode
         .clone()
         .unwrap_or_else(|| crate::tools::DEFAULT_MODE.to_string());
-    // `local` is this box, which is a start's `vm: false` and no host.
-    let (host, vm) = match own_box {
-        true => (None, Some(false)),
-        false => (Some(want.host.as_str()), None),
-    };
+    let (host, vm) = placement_ask(own_box, &want.host, want.vm, want.package.is_some());
     let identity = head_identity(label);
-    let id = match crate::tools::start_from_chat(
-        &want.folder,
+    let answer = match crate::tools::start_from_chat(
+        &source.display().to_string(),
         want.model.as_deref(),
         &mode,
         host,
         vm,
         want.prompt.as_deref(),
         &identity,
+        want.package.as_deref(),
+        &server.store,
     ) {
-        Ok(id) => id,
+        Ok(answer) => answer,
         Err(why) => return api_error(stream, 502, "start_failed", &why),
     };
-    match started_row(server, &id, &identity) {
-        Ok(row) => reply::json(stream, 201, None, &row),
-        Err(why) => api_error(stream, 502, "start_failed", &why),
+    let id = answer["session"].as_str().unwrap_or_default().to_string();
+    let mut row = match started_row(server, &id, &identity) {
+        Ok(row) => row,
+        Err(why) => return api_error(stream, 502, "start_failed", &why),
+    };
+    // What the start knows and the row does not: the steps queued for a session whose tools run
+    // elsewhere, and the commit a package was cut at. The placement's warnings ride too - a VM this
+    // box could not start is a fact the chat is owed, not a failure of a session that is up.
+    for key in ["queued", "base_sha", "base_from"] {
+        if let Some(v) = answer.get(key) {
+            row[key] = v.clone();
+        }
+    }
+    let mut warnings: Vec<Value> = answer["warnings"].as_array().cloned().unwrap_or_default();
+    // The package's row on its own board, which is where the project board reads it: the operator's,
+    // through the frame the daemon applies. A refusal is said on the answer; the session stands.
+    if let Some((content, status)) = package_row(&answer, want.prompt.is_some())
+        && let Err(why) = board_row(server, &row, &id, &identity, &content, status)
+    {
+        warnings.push(json!({ "code": "board_row_refused", "said": why }));
+    }
+    if !warnings.is_empty() {
+        row["warnings"] = json!(warnings);
+    }
+    reply::json(stream, 201, None, &row);
+}
+
+/// `400 unknown_repo`'s sentence: what `repo` named, and what the folder holds instead.
+fn unknown_repo(folder: &str, source: &Path) -> String {
+    let names: Vec<String> = projects::checkouts_under(folder)
+        .into_iter()
+        .map(|c| format!("`{}'", c.name))
+        .collect();
+    format!(
+        "`{}` is no checkout under `{}`, so there is nothing to start in: {}",
+        source.display(),
+        folder,
+        match names.is_empty() {
+            true => "the folder holds no checkout".to_string(),
+            false => format!("it holds {}", names.join(", ")),
+        }
+    )
+}
+
+/// What a start asks of the placement, from the body: `(host, vm)` as [`crate::tools::start_from_chat`]
+/// takes them. `local` is this box, which is a start's `vm: false` and no host - unless `vm` says
+/// otherwise, and a package there that said nothing about `vm` runs in a VM: a package has no head
+/// to answer a card, and its work belongs in the guest. Another box keeps its own `[seat] default`
+/// unless `vm` is named: `host` alone is that machine, and `host` with `vm: true` a guest on it.
+fn placement_ask<'a>(
+    own_box: bool,
+    host: &'a str,
+    vm: Option<bool>,
+    package: bool,
+) -> (Option<&'a str>, Option<bool>) {
+    match own_box {
+        true => (None, Some(vm.unwrap_or(package))),
+        false => (Some(host), vm),
     }
 }
 
+/// The row a package's start puts on the package's own board: the operator's, since the chat's New
+/// session is the operator asking for the work. The package's name is the title and the branch on
+/// the checkout the detail; `in_progress` when a prompt was sent, `pending` while nothing runs.
+fn package_row(answer: &Value, prompted: bool) -> Option<(String, TodoStatus)> {
+    let name = answer["package"].as_str()?;
+    let branch = answer["branch"].as_str().unwrap_or_default();
+    let checkout = Path::new(answer["repo"].as_str().unwrap_or_default())
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let content = match checkout.is_empty() {
+        true => format!("{name} — {branch}"),
+        false => format!("{name} — {branch} on {checkout}"),
+    };
+    Some((
+        content,
+        if prompted {
+            TodoStatus::InProgress
+        } else {
+            TodoStatus::Pending
+        },
+    ))
+}
+
+/// Write `content` on the started session's board through the frame its daemon applies - the door
+/// `POST /v1/sessions/{model}/todos` is - and let go of the head.
+fn board_row(
+    server: &Server,
+    row: &Value,
+    id: &str,
+    identity: &str,
+    content: &str,
+    status: TodoStatus,
+) -> Result<(), String> {
+    let workspace = row["workspace"].as_str().unwrap_or_default();
+    let socket =
+        crate::daemon::socket_in(&server.rundir, &crate::daemon::key(Path::new(workspace)));
+    let mut live = attach_live(&socket, id, identity)?;
+    let written =
+        add_operator_row(&mut live, content.to_string(), status).map_err(|(_, _, why)| why);
+    live.detach();
+    written
+}
+
 /// What a start asks for: a folder (or a project) and a host by the lists' own spellings, the
-/// point when one is named, and no prompt when the one given is blank.
+/// point when one is named, no prompt when the one given is blank, and - for a package - the
+/// checkout under the folder and whether the tools run in a VM.
+#[derive(Debug)]
 struct StartWant {
     folder: String,
     host: String,
@@ -6167,11 +6284,18 @@ struct StartWant {
     model: Option<String>,
     mode: Option<String>,
     prompt: Option<String>,
+    /// A package's name: the session is cut into a worktree and a branch of the repository.
+    package: Option<String>,
+    /// A checkout under `folder`, as `repo` names one; the registry's when the body named none.
+    repo: Option<String>,
+    /// `vm` from the body, `None` when it said nothing: a package's default is this box's VM.
+    vm: Option<bool>,
 }
 
 impl StartWant {
     /// A project start's folder, host and defaults, from the registry row: the named box's folder,
-    /// or the first candidate's when no host was named.
+    /// or the first candidate's when no host was named. The row's `repo` applies when the body
+    /// names none.
     fn resolve_project(
         &mut self,
         projector: &projects::Projector,
@@ -6213,7 +6337,26 @@ impl StartWant {
         if self.mode.is_none() {
             self.mode = def.mode.clone();
         }
+        if self.repo.is_none() {
+            self.repo = def.repo.clone();
+        }
         Ok(())
+    }
+
+    /// The folder the session works in: the folder itself, or the checkout `repo` names under it -
+    /// one path segment, so a `repo` cannot climb out of the folder it is resolved against.
+    fn source_folder(&self) -> Result<PathBuf, (&'static str, String)> {
+        let Some(repo) = &self.repo else {
+            return Ok(PathBuf::from(&self.folder));
+        };
+        projects::one_segment(repo)
+            .map(|name| Path::new(&self.folder).join(name))
+            .map_err(|why| {
+                (
+                    "invalid_request",
+                    format!("`repo` names a checkout under the folder: {why}"),
+                )
+            })
     }
 }
 
@@ -6269,6 +6412,36 @@ fn start_want(body: &[u8]) -> Result<StartWant, (&'static str, String)> {
     )?;
     let mode = optional("mode")?.filter(|m| !m.trim().is_empty());
     let prompt = optional("prompt")?.filter(|p| !p.trim().is_empty());
+    let package = optional("package")?
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty());
+    let repo = optional("repo")?
+        .map(|r| r.trim().to_string())
+        .filter(|r| !r.is_empty());
+    // A package is letibot's: Claude Code runs its own tools in the folder as it is, and a
+    // worktree cut for it would be one nobody had asked for.
+    if package.is_some()
+        && let Some(m) = model.as_deref()
+        && letibot_harnessd::claude_engine::Choice::parse(m.trim()).is_some()
+    {
+        return Err((
+            "invalid_request",
+            "`package` starts a letibot package, a worktree and a branch of its own; Claude Code \
+             runs in the folder as it is, so the two are not started together"
+                .into(),
+        ));
+    }
+    let vm = match v.get("vm") {
+        None | Some(Value::Null) => None,
+        Some(Value::Bool(b)) => Some(*b),
+        Some(_) => {
+            return Err((
+                "invalid_request",
+                "`vm` is `true` or `false`: whether the session's tools run in a firecode VM"
+                    .into(),
+            ));
+        }
+    };
     Ok(StartWant {
         folder,
         host,
@@ -6276,6 +6449,9 @@ fn start_want(body: &[u8]) -> Result<StartWant, (&'static str, String)> {
         model,
         mode,
         prompt,
+        package,
+        repo,
+        vm,
     })
 }
 
@@ -6368,6 +6544,199 @@ mod claude_start_tests {
             want.model.as_deref(),
             Some("claude#053ad213-08e0-49ae-9dba-cc3fe46a282f")
         );
+    }
+}
+
+/// The three keys a package start adds, and what they decide before anything is started.
+#[cfg(test)]
+mod start_tests {
+    use super::*;
+
+    /// This box's seat host, as the registry's box keys spell it.
+    const HOST: &str = "testbox";
+
+    fn refused(body: Value) -> (&'static str, String) {
+        let err = start_want(body.to_string().as_bytes()).unwrap_err();
+        (err.0, err.1)
+    }
+
+    /// `package`, `repo` and `vm` are read or refused: the two names are strings (a blank one is
+    /// none), `vm` is a boolean, and a package is not started on Claude Code.
+    #[test]
+    fn a_start_body_names_a_package_a_repo_and_a_vm() {
+        let want = start_want(
+            br#"{"project":"knative","package":" fix-requeue ","repo":"eventing-rabbitmq","vm":true}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            (want.package.as_deref(), want.repo.as_deref(), want.vm),
+            (Some("fix-requeue"), Some("eventing-rabbitmq"), Some(true))
+        );
+        let plain = start_want(br#"{"folder":"/w","host":"local"}"#).unwrap();
+        assert_eq!((plain.package, plain.repo, plain.vm), (None, None, None));
+        for blank in [
+            json!({"folder":"/w","host":"local","package":"  "}),
+            json!({"folder":"/w","host":"local","repo":""}),
+            json!({"folder":"/w","host":"local","vm":null}),
+        ] {
+            let want = start_want(blank.to_string().as_bytes()).unwrap();
+            assert_eq!(
+                (want.package, want.repo, want.vm),
+                (None, None, None),
+                "{blank}"
+            );
+        }
+        for (body, why) in [
+            (
+                json!({"folder":"/w","host":"local","vm":"yes"}),
+                "`vm` is `true` or `false`",
+            ),
+            (
+                json!({"folder":"/w","host":"local","package":7}),
+                "`package` must be a string",
+            ),
+            (
+                json!({"folder":"/w","host":"local","repo":["a"]}),
+                "`repo` must be a string",
+            ),
+            (
+                json!({"folder":"/w","host":"local","package":"x","engine":"claude"}),
+                "Claude Code runs in the folder as it is",
+            ),
+        ] {
+            let (code, said) = refused(body.clone());
+            assert_eq!(code, "invalid_request", "{body}: {said}");
+            assert!(said.contains(why), "{body}: {said}");
+        }
+    }
+
+    /// The placement a start asks: this box is `vm: false` and no host for a chat, a VM for a
+    /// package that said nothing about `vm`, whatever the body says when it says it; another box
+    /// keeps its own `[seat] default` unless `vm` is named.
+    #[test]
+    fn a_package_on_this_box_is_asked_into_a_vm_and_a_chat_is_not() {
+        assert_eq!(placement_ask(true, "local", None, true), (None, Some(true)));
+        assert_eq!(
+            placement_ask(true, "local", Some(false), true),
+            (None, Some(false))
+        );
+        assert_eq!(placement_ask(true, HOST, None, false), (None, Some(false)));
+        assert_eq!(
+            placement_ask(true, "local", Some(true), false),
+            (None, Some(true))
+        );
+        assert_eq!(
+            placement_ask(false, "lab1x2", None, true),
+            (Some("lab1x2"), None)
+        );
+        assert_eq!(
+            placement_ask(false, "lab1x2", Some(true), false),
+            (Some("lab1x2"), Some(true))
+        );
+    }
+
+    /// A project's start works in the checkout its row names when the body names none, and in the
+    /// body's when it names one: both under the project's folder, and nothing outside it.
+    #[test]
+    fn a_project_start_takes_its_repo_from_the_row_unless_the_body_names_one() {
+        let mut p = projects::Projector::load(
+            Some(Path::new("/nonexistent/projects.toml")),
+            "/home/u",
+            HOST,
+        );
+        p.defs = projects::parse(
+            "[project.knative]\nfolders = { lab2x1 = \"~/Projects/knative\" }\nrepo = \"eventing-rabbitmq\"\n",
+            "/home/u",
+        )
+        .unwrap();
+        let mut want = start_want(br#"{"project":"knative"}"#).unwrap();
+        want.resolve_project(&p, HOST, "knative").unwrap();
+        assert_eq!(want.repo.as_deref(), Some("eventing-rabbitmq"), "the row's");
+        assert_eq!(
+            want.source_folder().unwrap(),
+            PathBuf::from("/home/u/Projects/knative/eventing-rabbitmq")
+        );
+        let mut named =
+            start_want(br#"{"project":"knative","repo":"firecode","package":"p"}"#).unwrap();
+        named.resolve_project(&p, HOST, "knative").unwrap();
+        assert_eq!(named.repo.as_deref(), Some("firecode"), "the body's wins");
+        assert_eq!(
+            named.source_folder().unwrap(),
+            PathBuf::from("/home/u/Projects/knative/firecode")
+        );
+        // A `repo` that would leave the folder is refused before anything is read from disk.
+        for bad in ["../letibot", "/etc", "a/b"] {
+            let stray = start_want(
+                json!({"folder": "/home/u/Projects/knative", "host": "local", "repo": bad})
+                    .to_string()
+                    .as_bytes(),
+            )
+            .unwrap();
+            let err = stray.source_folder().unwrap_err();
+            assert_eq!(err.0, "invalid_request", "{bad}");
+            assert!(err.1.contains("one path segment"), "{bad}: {}", err.1);
+        }
+        let folder = start_want(br#"{"folder":"/w","host":"local"}"#).unwrap();
+        assert_eq!(folder.source_folder().unwrap(), PathBuf::from("/w"));
+    }
+
+    /// The board row a package's start writes: the name as the title, the branch on the checkout as
+    /// the detail, in progress once a prompt was sent and pending while nothing runs.
+    #[test]
+    fn a_packages_board_row_is_its_name_and_where_its_work_is() {
+        let answer = json!({
+            "package": "fix-requeue",
+            "branch": "pk/17983882/fix-requeue",
+            "repo": "/home/dead/Projects/knative/eventing-rabbitmq",
+        });
+        assert_eq!(
+            package_row(&answer, true),
+            Some((
+                "fix-requeue — pk/17983882/fix-requeue on eventing-rabbitmq".to_string(),
+                TodoStatus::InProgress
+            ))
+        );
+        assert_eq!(
+            package_row(&answer, false).map(|(_, s)| s),
+            Some(TodoStatus::Pending)
+        );
+        assert_eq!(
+            package_row(&json!({"package": "x", "branch": "pk/ab/x"}), false),
+            Some(("x — pk/ab/x".to_string(), TodoStatus::Pending)),
+            "no checkout named is no detail, not no row"
+        );
+        assert_eq!(
+            package_row(&json!({"session": "s-1"}), true),
+            None,
+            "a chat that is no package writes no row"
+        );
+    }
+
+    /// What `unknown_repo` says: the path that is not a checkout, and what the folder holds.
+    #[test]
+    fn an_unknown_repo_is_refused_by_what_the_folder_holds() {
+        let dir = std::env::temp_dir().join(format!("start-repo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("knative/eventing-rabbitmq/.git")).unwrap();
+        std::fs::create_dir_all(dir.join("knative/firecode/.git")).unwrap();
+        let said = unknown_repo(
+            &dir.join("knative").display().to_string(),
+            &dir.join("knative/nope"),
+        );
+        assert!(
+            said.contains("knative/nope` is no checkout under"),
+            "{said}"
+        );
+        assert!(
+            said.contains("it holds `eventing-rabbitmq', `firecode'"),
+            "{said}"
+        );
+        let bare = unknown_repo(
+            &dir.join("nowhere").display().to_string(),
+            &dir.join("nowhere/x"),
+        );
+        assert!(bare.contains("the folder holds no checkout"), "{bare}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
 

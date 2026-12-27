@@ -13758,6 +13758,295 @@ fn a_start_names_a_project_in_place_of_a_folder() {
     assert_eq!(row["project"], "demo", "{row}");
 }
 
+/// `git` in `dir`, with an identity and no signing: a fixture's commit is nobody's to sign.
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("git runs");
+    assert!(
+        out.status.success(),
+        "git {args:?} in {}: {}",
+        dir.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// The package's worktree is cut INSIDE the start, and the daemon serving it is the world's own -
+/// reached by the worktree's hash, a path that exists only once the folder does. Watch the gc
+/// root for a `wt/<package>` and link its socket to the world's, so the route finds the session
+/// live where production would: at its folder's own daemon.
+fn link_package_sockets(
+    gc: &Path,
+    rundir: &Path,
+    socket: &Path,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+) -> std::thread::JoinHandle<()> {
+    let (gc, rundir, socket) = (gc.to_path_buf(), rundir.to_path_buf(), socket.to_path_buf());
+    std::thread::spawn(move || {
+        while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+            for box_dir in std::fs::read_dir(&gc).into_iter().flatten().flatten() {
+                for owner in std::fs::read_dir(box_dir.path())
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                {
+                    for pkg in std::fs::read_dir(owner.path().join("wt"))
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                    {
+                        let link = rundir
+                            .join(format!("{}.sock", letibot_bridge::daemon::key(&pkg.path())));
+                        if !link.exists() {
+                            let _ = std::os::unix::fs::symlink(&socket, &link);
+                            // And the record a daemon writes beside its own socket: the identity
+                            // is the socket's inode, which the link shares.
+                            let _ = letibot_sessionlog::placement::write(&link, "host");
+                        }
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    })
+}
+
+/// A chat starts a PACKAGE in a project whose folder is a PARENT of checkouts:
+/// `{\"project\",\"package\",\"repo\"?,\"vm\"?}`. The row's `repo` names the checkout a package is cut
+/// from when the body names none, and the start is `leticode_start`'s own chain: the owner row
+/// before the session, the worktree on `pk/<sid8>/<name>` cut from the checkout's queue target, the
+/// row's `package`, `branch` and `repo`, and the package's own row on its board - which is where
+/// the project board reads it (`docs/design/package-from-chat.md`).
+#[test]
+fn a_package_is_started_from_the_chat_on_its_own_branch_and_on_the_board() {
+    let _env = lock_env();
+    let world = World::start("startpkg", vec![Script::Text("package ok".into())]);
+    expose(&world);
+    let room = Coordinator::start("startpkg");
+    // The owner roots go under the world's folder, so the package's worktree goes with it.
+    let gc = world.dir.path().join("gc");
+    // SAFETY: under the binary's env lock, which every test in it holds for its whole run.
+    unsafe { std::env::set_var("LETIBOT_GC_ROOT", &gc) };
+    let parent = world.dir.path().join("Projects/knative");
+    let checkout = parent.join("eventing-rabbitmq");
+    std::fs::create_dir_all(&checkout).unwrap();
+    git(&checkout, &["init", "-q", "-b", "main"]);
+    std::fs::write(
+        checkout.join("go.mod"),
+        "module example.com/eventing-rabbitmq\n",
+    )
+    .unwrap();
+    git(&checkout, &["add", "."]);
+    git(&checkout, &["commit", "-q", "-m", "one"]);
+    let head = git(&checkout, &["rev-parse", "HEAD"]);
+    registry(
+        &world,
+        &format!(
+            "[project.knative]\nfolders = {{ lab2x1 = \"{}\" }}\nrepo = \"eventing-rabbitmq\"\n",
+            parent.display()
+        ),
+    );
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+
+    // A `repo` that names nothing under the folder is refused before anything is cut, saying what
+    // the folder holds; `vm` is a boolean; and Claude Code takes no package.
+    for (body, code, said) in [
+        (
+            json!({"project": "knative", "package": "fix", "repo": "nope", "vm": false}),
+            "unknown_repo",
+            "`eventing-rabbitmq'",
+        ),
+        (
+            json!({"project": "knative", "package": "fix", "vm": "yes"}),
+            "invalid_request",
+            "`vm` is `true` or `false`",
+        ),
+        (
+            json!({"project": "knative", "package": "fix", "engine": "claude"}),
+            "invalid_request",
+            "Claude Code runs in the folder as it is",
+        ),
+    ] {
+        let (status, v) = start_session(addr, TOKEN_A, body.clone());
+        assert_eq!(
+            (status, v["error"]["code"].as_str()),
+            (400, Some(code)),
+            "{body}: {v}"
+        );
+        assert!(
+            v["error"]["message"].as_str().unwrap().contains(said),
+            "{body}: {v}"
+        );
+    }
+    // The project's page names the row's checkout and lists what is under the folder to pick.
+    let (status, body) = call(addr, "GET", "/v1/projects/knative", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let page: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(page["repo"], json!("eventing-rabbitmq"), "{body}");
+    assert_eq!(
+        page["repos"],
+        json!([{
+            "box": "lab2x1",
+            "name": "eventing-rabbitmq",
+            "path": checkout.display().to_string(),
+        }]),
+        "{body}"
+    );
+    assert_eq!(page["open_rows"], 0, "{body}");
+
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let watcher = link_package_sockets(&gc, &world.rundir, &world.socket, stop.clone());
+    let (status, row) = start_session(
+        addr,
+        TOKEN_A,
+        json!({
+            "project": "knative",
+            "package": "fix-requeue",
+            "prompt": "say package ok",
+            "vm": false,
+        }),
+    );
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    watcher.join().unwrap();
+    assert_eq!(status, 201, "{row}");
+    let id = row["id"].as_str().expect("the id").to_string();
+    // `pk/<sid8>/<name>`: the id's last eight alphanumerics, as `lifecycle::branch_name` spells it.
+    let sid8: String = id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .rev()
+        .take(8)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    let branch = format!("pk/{sid8}/fix-requeue");
+    // The row `GET /v1/sessions` spells, live, and what it is: a package of that project.
+    assert_eq!(row["live"], true, "{row}");
+    assert_eq!(
+        row["project"],
+        json!("knative"),
+        "the clone is its checkout's project: {row}"
+    );
+    assert_eq!(row["package"], json!("fix-requeue"), "{row}");
+    assert_eq!(row["branch"], json!(branch), "{row}");
+    let repo = row["repo"].as_str().expect("the checkout").to_string();
+    assert!(
+        repo.ends_with("Projects/knative/eventing-rabbitmq"),
+        "{row}"
+    );
+    assert_eq!(
+        row["base_sha"],
+        json!(head),
+        "cut from the checkout's queue target: {row}"
+    );
+    assert_eq!(
+        row["placement"],
+        json!("host"),
+        "`vm: false` was asked: {row}"
+    );
+    assert!(row["warnings"].is_null(), "nothing fell back: {row}");
+    let workspace = row["workspace"].as_str().expect("the worktree").to_string();
+    assert!(
+        workspace.ends_with("/wt/fix-requeue") && workspace.contains(&id),
+        "the owner root is named by the id: {row}"
+    );
+    // The tree: a worktree of the checkout on its own branch, at the cut.
+    assert_eq!(
+        git(
+            Path::new(&workspace),
+            &["rev-parse", "--abbrev-ref", "HEAD"]
+        ),
+        branch
+    );
+    assert_eq!(git(Path::new(&workspace), &["rev-parse", "HEAD"]), head);
+    assert!(letibot_tools::lifecycle::is_package_worktree(&workspace));
+    // Row first: the owner row is the store's, and stays a PACKAGE through the daemon's own open
+    // (which knows no seat for a chat's start) - a package's clocks, not a session's never.
+    let store = Store::open(&world.store_path).expect("the store");
+    let owner = store
+        .owner(&id)
+        .expect("owners read")
+        .expect("the package's owner row");
+    assert_eq!(owner.kind, letibot_tokencore::store::OwnerKind::Package);
+    assert_eq!(owner.state, letibot_tokencore::store::OwnerState::Live);
+    assert!(
+        owner.idle_ttl_ms.is_some() && owner.hard_ttl_ms.is_some(),
+        "{owner:?}"
+    );
+    assert_eq!(
+        store.session_starter(&id).unwrap().as_deref(),
+        Some("librechat:alice"),
+        "the chat that asked"
+    );
+    // The prompt is the session's first turn, on the provider.
+    wait_until("the prompt reached the provider", || {
+        world
+            .fake
+            .requests()
+            .iter()
+            .any(|r| r.contains("say package ok"))
+    });
+    wait_until("the first turn answered", || {
+        session_assistant_said(&world, &id, "package ok")
+    });
+    // The package's own row on its own board - the operator's, in progress since a prompt was
+    // sent - which is where the project board reads it.
+    let content = format!("fix-requeue — {branch} on eventing-rabbitmq");
+    wait_until("the package's row is on the project board", || {
+        let (_, body) = call(addr, "GET", "/v1/projects/knative", Some(TOKEN_A), None);
+        body.contains(&content)
+    });
+    let (status, body) = call(addr, "GET", "/v1/projects/knative", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let page: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(page["open_rows"], 1, "{body}");
+    let r = page["board"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|b| b["rows"].as_array().into_iter().flatten())
+        .find(|r| r["content"] == json!(content))
+        .cloned()
+        .expect("the package's row on the project board");
+    assert_eq!(
+        (r["status"].as_str(), r["by"].as_str()),
+        (Some("in_progress"), Some("operator")),
+        "{r}"
+    );
+    // The session is on the page with the same three facts, and the list row says the rest.
+    let session = page["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == id)
+        .expect("the package's session on the page");
+    assert_eq!(session["package"], json!("fix-requeue"), "{session}");
+    assert_eq!(session["branch"], json!(branch), "{session}");
+    assert_eq!(session["repo"], json!(repo), "{session}");
+    let (_, body) = call(addr, "GET", "/v1/projects", Some(TOKEN_A), None);
+    let list: Value = serde_json::from_str(&body).unwrap();
+    let knative = list["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "knative")
+        .expect("the project");
+    assert_eq!(knative["repo"], json!("eventing-rabbitmq"), "{knative}");
+    assert_eq!(knative["open_rows"], 1, "{knative}");
+}
+
 /// An "other folder": any directory the box has, started in as the box resolves it.
 #[test]
 fn a_start_accepts_another_folder_the_box_has() {

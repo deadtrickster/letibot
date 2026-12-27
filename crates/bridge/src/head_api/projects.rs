@@ -35,6 +35,10 @@ struct RawDef {
     engine: Option<String>,
     #[serde(default)]
     members: Vec<String>,
+    /// The checkout inside the project folder that a package is cut from: the folder is a parent
+    /// of several repositories. A reader that predates the key ignores it (`RawProject` in the
+    /// scheduler does too), so an older daemon still parses the file.
+    repo: Option<String>,
 }
 
 /// One folder of a registered project on one box.
@@ -57,6 +61,8 @@ pub struct Def {
     pub mode: Option<String>,
     pub engine: Option<String>,
     pub members: Vec<String>,
+    /// The checkout under the project's folder a package is cut from, when the row names one.
+    pub repo: Option<String>,
 }
 
 /// Which project a session or seat is in.
@@ -107,6 +113,7 @@ pub fn parse(text: &str, home: &str) -> Result<Vec<Def>, String> {
                 ));
             }
         }
+        let repo = d.repo.as_deref().map(|r| repo_name(r, &name)).transpose()?;
         let mut order: Vec<String> = Vec::new();
         for b in d
             .prefer
@@ -139,9 +146,89 @@ pub fn parse(text: &str, home: &str) -> Result<Vec<Def>, String> {
             mode: d.mode,
             engine: d.engine,
             members: d.members,
+            repo,
         });
     }
     Ok(out)
+}
+
+/// One path segment, as a `repo` names a checkout under a project's folder:
+/// `repo = "eventing-rabbitmq"` names `~/Projects/knative/eventing-rabbitmq`. Anything that could
+/// climb out of the folder, or name nothing, is refused with the reason.
+pub(super) fn one_segment(raw: &str) -> Result<String, String> {
+    let name = raw.trim();
+    let mut parts = Path::new(name).components();
+    let one =
+        matches!(parts.next(), Some(std::path::Component::Normal(_))) && parts.next().is_none();
+    if one && !name.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Ok(name.to_string());
+    }
+    Err(format!(
+        "one path segment (`repo = \"eventing-rabbitmq\"`), not {raw:?}"
+    ))
+}
+
+/// A registry row's `repo`, checked: the reason is said by the project and the key, since the file
+/// is the operator's to edit and the row is where they look.
+fn repo_name(raw: &str, project: &str) -> Result<String, String> {
+    one_segment(raw).map_err(|why| format!("project `{project}`: `repo` names a checkout, {why}"))
+}
+
+/// One repository a package may be cut from, as a start's `repo` names it: a directory under the
+/// project's folder holding a `.git` - a checkout, or a linked worktree whose `.git` is a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Checkout {
+    pub name: String,
+    pub path: String,
+    worktree: bool,
+}
+
+impl Checkout {
+    /// A linked worktree (a `.git` file naming another checkout's `worktrees/`), not a clone.
+    pub fn is_worktree(&self) -> bool {
+        self.worktree
+    }
+
+    /// As a project page lists it, with the box the path is on.
+    pub fn json(&self, box_: &str) -> Value {
+        json!({ "box": box_, "name": self.name, "path": self.path })
+    }
+}
+
+/// Whether `folder` is a git checkout: a `.git` directory (a clone) or a `.git` file (a linked
+/// worktree). Read as a path and not asked of git, so a folder that is gone is no checkout either.
+pub(super) fn is_checkout(folder: &str) -> bool {
+    Path::new(folder).join(".git").exists()
+}
+
+/// The checkouts directly under `folder`, in name order. A folder that is itself a checkout lists
+/// none: its subfolders are its own tree, and a start there sends no `repo`. So does a folder that
+/// is not there or cannot be read - nothing to offer is not a refusal here.
+pub fn checkouts_under(folder: &str) -> Vec<Checkout> {
+    if is_checkout(folder) {
+        return Vec::new();
+    }
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut out: Vec<Checkout> = entries
+        .flatten()
+        .filter_map(|e| {
+            let path = e.path();
+            if !path.is_dir() {
+                return None;
+            }
+            let git = path.join(".git");
+            let worktree = git.is_file();
+            (worktree || git.is_dir()).then(|| Checkout {
+                name: e.file_name().to_string_lossy().to_string(),
+                path: path.display().to_string(),
+                worktree,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
 }
 
 /// Where a folder's project label comes from: the repository above a `worktrees/` clone, else the
@@ -575,6 +662,7 @@ impl Bucket {
             "mode": d.and_then(|d| d.mode.clone()),
             "engine": d.and_then(|d| d.engine.clone()),
             "members": d.map(|d| d.members.clone()).unwrap_or_default(),
+            "repo": d.and_then(|d| d.repo.clone()),
             "sessions": self.sessions.len(),
             "live": self.sessions.iter().filter(|s| s["live"] == true).count(),
             "seats": self.seats.len(),
@@ -743,16 +831,21 @@ pub fn one_route(stream: &mut TcpStream, server: &Server, name: &str) {
             &format!("no project `{name}`; `GET /v1/projects` lists them"),
         );
     };
-    reply::json(stream, 200, None, &one_body(b, name, &g.rooms_error));
+    reply::json(
+        stream,
+        200,
+        None,
+        &one_body(b, name, &g.rooms_error, &seats::seat_host()),
+    );
 }
 
-/// One project's row with its sessions, seats, rooms and board rows.
-fn one_body(b: &Bucket, name: &str, rooms_error: &Option<String>) -> Value {
+/// One project's row with its sessions, seats, rooms and board rows, and the checkouts under its
+/// folder on `here`: what a start's `repo` may name, this box being the one that can look.
+fn one_body(b: &Bucket, name: &str, rooms_error: &Option<String>, here: &str) -> Value {
     let mut row = b.row(name);
-    let rooms: Vec<Value> = row["boxes"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let boxes = row["boxes"].as_array().cloned().unwrap_or_default();
+    let rooms: Vec<Value> = boxes
+        .iter()
         .filter_map(|x| {
             x["key"]
                 .as_str()
@@ -763,6 +856,18 @@ fn one_body(b: &Bucket, name: &str, rooms_error: &Option<String>) -> Value {
     row["seats"] = Value::Array(b.seats.clone());
     row["rooms"] = Value::Array(rooms);
     row["board"] = Value::Array(b.board.clone());
+    // Only this box's folder is this box's to look under; another box's is listed by nobody here.
+    let own: Vec<String> = boxes
+        .iter()
+        .filter(|x| x["box"] == here)
+        .filter_map(|x| x["path"].as_str().map(str::to_string))
+        .collect();
+    row["repos"] = Value::Array(
+        own.iter()
+            .flat_map(|p| checkouts_under(p))
+            .map(|c| c.json(here))
+            .collect(),
+    );
     with_rooms_error(row, rooms_error)
 }
 
@@ -1002,7 +1107,12 @@ pub fn put_route(stream: &mut TcpStream, server: &Server, name: &str, body: &[u8
         return;
     };
     match g.buckets.get(name) {
-        Some(b) => reply::json(stream, 201, None, &one_body(b, name, &g.rooms_error)),
+        Some(b) => reply::json(
+            stream,
+            201,
+            None,
+            &one_body(b, name, &g.rooms_error, &seats::seat_host()),
+        ),
         None => api_error(
             stream,
             500,
@@ -1524,5 +1634,141 @@ folders = { lab2x1 = "~", arangodb1 = "~" }
         assert!(!shown(
             &json!({"registered": false, "folders": {}, "live": 0})
         ));
+    }
+
+    /// `repo` names the checkout inside a project folder that is a PARENT of several: the one a
+    /// package is cut from. One path segment, and anything else refuses the file by name.
+    #[test]
+    fn a_repo_key_names_the_checkout_inside_a_parent_folder() {
+        let defs = parse(
+            "[project.knative]\nfolders = { lab2x1 = \"~/Projects/knative\" }\n\
+             repo = \"eventing-rabbitmq\"\n\n[project.plain]\nfolders = { lab2x1 = \"/p\" }\n",
+            HOME,
+        )
+        .unwrap();
+        assert_eq!(defs[0].repo.as_deref(), Some("eventing-rabbitmq"));
+        assert_eq!(
+            defs[1].repo, None,
+            "a row without the key names no checkout"
+        );
+        for bad in ["", "  ", "../x", "a/b", "/abs", "~/x", "a b", "."] {
+            let err = parse(
+                &format!("[project.knative]\nfolders = {{ lab2x1 = \"/p\" }}\nrepo = \"{bad}\"\n"),
+                HOME,
+            )
+            .unwrap_err();
+            assert!(
+                err.contains("`repo`") && err.contains("knative"),
+                "{bad:?}: {err}"
+            );
+        }
+        assert!(
+            parse(
+                "[project.knative]\nfolders = { lab2x1 = \"/p\" }\nrepo = [\"a\"]\n",
+                HOME
+            )
+            .is_err(),
+            "one name, not a list"
+        );
+    }
+
+    /// The checkouts under a project folder on this box, for the start form's picker: a directory
+    /// with a `.git` (a checkout or a linked worktree), by name and in name order. A folder that is
+    /// itself a checkout lists none, and neither does a folder that is not there.
+    #[test]
+    fn the_checkouts_under_a_folder_are_listed_by_name() {
+        let dir = std::env::temp_dir().join(format!("projects-repos-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let parent = dir.join("knative");
+        for (name, git) in [
+            ("eventing-rabbitmq", true),
+            ("firecode", true),
+            ("pr", false),
+            ("zeta", true),
+        ] {
+            let child = parent.join(name);
+            std::fs::create_dir_all(child.join(if git { ".git" } else { "src" })).unwrap();
+        }
+        // A plain file under the folder is no checkout, and a `.git` FILE is (a linked worktree).
+        std::fs::write(parent.join("notes.md"), "x").unwrap();
+        std::fs::create_dir_all(parent.join("alpha")).unwrap();
+        std::fs::write(
+            parent.join("alpha/.git"),
+            "gitdir: /elsewhere/.git/worktrees/alpha\n",
+        )
+        .unwrap();
+        let repos = checkouts_under(&parent.display().to_string());
+        let names: Vec<(&str, bool)> = repos
+            .iter()
+            .map(|c| (c.name.as_str(), c.is_worktree()))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("alpha", true),
+                ("eventing-rabbitmq", false),
+                ("firecode", false),
+                ("zeta", false)
+            ]
+        );
+        assert_eq!(
+            repos[1].path,
+            parent.join("eventing-rabbitmq").display().to_string()
+        );
+        // A folder that is itself a checkout offers nothing under it: the start sends no `repo`.
+        std::fs::create_dir_all(parent.join(".git")).unwrap();
+        assert!(
+            checkouts_under(&parent.display().to_string()).is_empty(),
+            "a checkout's subfolders are its own tree, not repositories to pick"
+        );
+        assert!(checkouts_under(&dir.join("nowhere").display().to_string()).is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The project row carries the registry's `repo`, `null` without one, and the one project's
+    /// page lists what a start may name under its folder on this box.
+    #[test]
+    fn a_project_row_carries_its_repo_and_its_page_the_checkouts_under_it() {
+        let dir = std::env::temp_dir().join(format!("projects-row-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let parent = dir.join("knative");
+        std::fs::create_dir_all(parent.join("eventing-rabbitmq/.git")).unwrap();
+        let defs = parse(
+            &format!(
+                "[project.knative]\nfolders = {{ h = \"{}\" }}\nrepo = \"eventing-rabbitmq\"\n",
+                parent.display()
+            ),
+            "/home/u",
+        )
+        .unwrap();
+        let b = Bucket {
+            def: Some(defs[0].clone()),
+            ..Bucket::default()
+        };
+        assert_eq!(b.row("knative")["repo"], json!("eventing-rabbitmq"));
+        let one = one_body(&b, "knative", &None, "h");
+        assert_eq!(
+            one["repos"],
+            json!([{
+                "box": "h",
+                "name": "eventing-rabbitmq",
+                "path": parent.join("eventing-rabbitmq").display().to_string(),
+            }]),
+            "{one}"
+        );
+        // Another box's folder is not this box's to list.
+        assert_eq!(
+            one_body(&b, "knative", &None, "elsewhere")["repos"],
+            json!([])
+        );
+        // Without the key the list row says so, and a plain folder lists nothing.
+        let plain = parse("[project.plain]\nfolders = { h = \"/p\" }\n", "/home/u").unwrap();
+        let b = Bucket {
+            def: Some(plain[0].clone()),
+            ..Bucket::default()
+        };
+        assert_eq!(b.row("plain")["repo"], Value::Null);
+        assert_eq!(one_body(&b, "plain", &None, "h")["repos"], json!([]));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

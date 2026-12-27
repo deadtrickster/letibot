@@ -639,3 +639,49 @@ fn logs_journals_and_captures_are_held_in_the_plan() {
     assert!(rendered.contains("shared.db-wal"), "{rendered}");
     assert_eq!(plan.to_json()["bounded"][2]["kind"], "captures");
 }
+
+/// An open never DOWNGRADES a kind. A package's cut writes its row first (d.2), and the daemon
+/// that opens the session may know no seat to say it is a package - head-api's start hands none -
+/// so the row it finds is what this is: a package, with a package's TTLs, and not a session
+/// nothing closes. The other way round is the documented one: a session that becomes a package.
+#[test]
+fn an_open_keeps_the_kind_the_row_already_has() {
+    let store = Store::open_in_memory().expect("an in-memory store");
+    let id = "s-1798390575379340648";
+    let now = now_ms();
+    let cut = owner_for_open(
+        &store,
+        id,
+        OwnerKind::Package,
+        Some("/p/knative".into()),
+        now,
+    )
+    .expect("the cut's row");
+    assert_eq!(
+        (cut.kind, cut.idle_ttl_ms),
+        (OwnerKind::Package, Some(PACKAGE_IDLE_TTL_MS))
+    );
+    register(&store, &Stub::new("kind").places, &cut).expect("row first");
+    // The daemon's own open: it knows a workspace and no seat, and asks for a session.
+    let opened = owner_for_open(
+        &store,
+        id,
+        OwnerKind::Session,
+        Some("/p/knative/wt/x".into()),
+        now + 1,
+    )
+    .expect("the open's row");
+    assert_eq!(opened.kind, OwnerKind::Package, "the row's kind is kept");
+    assert_eq!(
+        (opened.idle_ttl_ms, opened.hard_ttl_ms),
+        (Some(PACKAGE_IDLE_TTL_MS), Some(PACKAGE_HARD_TTL_MS)),
+        "a package's clocks, not a session's never"
+    );
+    assert_eq!(opened.created_ms, now, "and the cut's creation");
+    // A session with no row is a session still, and becoming a package is the upgrade that is.
+    let plain = owner_for_open(&store, "s-plain", OwnerKind::Session, None, now).expect("a row");
+    assert_eq!(plain.kind, OwnerKind::Session);
+    register(&store, &Stub::new("kind2").places, &plain).expect("row");
+    let upgraded = owner_for_open(&store, "s-plain", OwnerKind::Package, None, now).expect("a row");
+    assert_eq!(upgraded.kind, OwnerKind::Package);
+}

@@ -786,6 +786,11 @@ impl Bridge {
         if let Some(p) = prepared {
             answer["base_sha"] = json!(p.base_sha);
             answer["base_from"] = json!(p.base_from);
+            // And what it is: the name, the branch and the checkout, the three a board row or a
+            // pull request is written from.
+            answer["package"] = json!(p.name);
+            answer["branch"] = json!(p.branch());
+            answer["repo"] = json!(p.repo.display().to_string());
         }
         // A placement this machine could not give is a WARNING and not a failure: the session is
         // up and its brief is running, and what a reader is owed is which fact put it on the host.
@@ -936,57 +941,7 @@ impl Bridge {
         name: &str,
         base: Option<&str>,
     ) -> Result<Prepared, String> {
-        use letibot_tokencore::store::OwnerKind;
-        let repo = letibot_tools::git::repo_of_worktree(Path::new(source)).ok_or_else(|| {
-            format!(
-                "`package` makes a worktree of the repository `worktree` names, and {source} is \
-                 not in one"
-            )
-        })?;
-        // The cut is the repository's queue target (default), the folder's HEAD, or a named ref.
-        // Resolved before the owner row: a base that cannot be read leaves nothing behind.
-        let cut = letibot_harnessd::mergequeue::base::resolve(&repo, Path::new(source), base)?;
-        let store_at = crate::holds::store_of(self)?;
-        let store = crate::store::open(&store_at, "owner", Some(&repo))
-            .map_err(|e| format!("a package is recorded before it exists, and {e}"))?;
-        let places = letibot_tools::lifecycle::Places::here();
-        let id = letibot_sessionlog::registry::new_id();
-        let now = letibot_tools::lifecycle::now_ms();
-        let row = letibot_tools::lifecycle::owner_for_open(
-            &store,
-            &id,
-            OwnerKind::Package,
-            Some(repo.display().to_string()),
-            now,
-        )
-        .map_err(|e| format!("no owner row for {id}: {e}"))?;
-        // THE ROW FIRST: a row with no resource is harmless, a resource with no row is the leak
-        // this whole lifecycle exists to stop.
-        letibot_tools::lifecycle::register(&store, &places, &row)
-            .map_err(|e| format!("no root for {id}: {e}"))?;
-        let made = match letibot_tools::lifecycle::make_worktree_from(
-            &places, &id, &repo, name, &cut.sha, &cut.from,
-        ) {
-            Ok(made) => made,
-            Err(why) => {
-                store
-                    .set_owner_state(
-                        &id,
-                        letibot_tokencore::store::OwnerState::Closed,
-                        &format!("the worktree could not be made: {why}"),
-                        now,
-                    )
-                    .ok();
-                return Err(why);
-            }
-        };
-        Ok(Prepared {
-            id,
-            name: letibot_tools::lifecycle::package_dir(name)?,
-            path: made.path,
-            base_sha: cut.sha,
-            base_from: cut.from,
-        })
+        package_worktree_in(&crate::holds::store_of(self)?, source, name, base)
     }
 
     /// Hold `h` and answer the head now held. Two calls that reopened one session at once each
@@ -2593,8 +2548,11 @@ pub(crate) fn record_starter_in(
 }
 
 /// A session started for a chat through head-api's `POST /v1/sessions`: `leticode_start`'s own
-/// chain with [`For::Chat`] - no package, the session the operator's own (so a daemon this start
-/// opens is given no parent seat), and the first prompt optional. Answers the session's id.
+/// chain with [`For::Chat`] - the session the operator's own (so a daemon this start opens is given
+/// no parent seat), the first prompt optional, and a `package` cutting a worktree and a branch the
+/// way `leticode_start` does, row first, with `store` the one the owner row is written to. Answers
+/// `leticode_start`'s own answer: the session's id under `session`, the cut under `base_sha` and
+/// `base_from`, and the placement's warnings.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn start_from_chat(
     worktree: &str,
@@ -2604,25 +2562,38 @@ pub(crate) fn start_from_chat(
     vm: Option<bool>,
     prompt: Option<&str>,
     identity: &str,
-) -> Result<String, String> {
+    package: Option<&str>,
+    store: &Path,
+) -> Result<Value, String> {
     crate::exe_stamp::refuse_if_replaced()?;
     let model = check_start(mode, model)?;
-    let (placement, fell_back) = place_start(Path::new(worktree), model.as_deref(), host, vm)?;
+    // A package is cut before anything is started, as for a bridge: the owner row and the tree
+    // exist before the session does, and the session opens on the id already written down.
+    let prepared = match package {
+        Some(name) => Some(package_worktree_in(store, worktree, name, None)?),
+        None => None,
+    };
+    let worktree = match &prepared {
+        Some(p) => p.path.display().to_string(),
+        None => worktree.to_string(),
+    };
+    let id = prepared.as_ref().map(|p| p.id.clone());
+    let (placement, fell_back) = place_start(Path::new(&worktree), model.as_deref(), host, vm)?;
     let d = daemon::ensure_as(
-        Path::new(worktree),
+        Path::new(&worktree),
         model.as_deref(),
         mode,
         &placement,
-        None,
+        id.as_deref(),
         None,
     )?;
-    let (skipped, config_fallbacks) = config_notes(Path::new(worktree));
+    let (skipped, config_fallbacks) = config_notes(Path::new(&worktree));
     // Past here a failure is the daemon's doing when it has ended in the meantime.
-    let answer = Bridge::start_on(
+    Bridge::start_on(
         &For::Chat { identity },
         &d,
-        None,
-        worktree,
+        prepared.as_ref(),
+        &worktree,
         "",
         prompt,
         model.as_deref(),
@@ -2632,8 +2603,69 @@ pub(crate) fn start_from_chat(
         &skipped,
         &config_fallbacks,
     )
-    .map_err(|why| daemon::saying_how_it_ended(&d.socket, why))?;
-    Ok(answer["session"].as_str().unwrap_or_default().to_string())
+    .map_err(|why| daemon::saying_how_it_ended(&d.socket, why))
+}
+
+/// [`Bridge::package_worktree`] for a caller with no bridge: head-api's start, whose `store` is the
+/// daemon's that serves the folder. The owner row goes there, where every later reader of owners
+/// looks.
+fn package_worktree_in(
+    store: &Path,
+    source: &str,
+    name: &str,
+    base: Option<&str>,
+) -> Result<Prepared, String> {
+    use letibot_tokencore::store::OwnerKind;
+    let repo = letibot_tools::git::repo_of_worktree(Path::new(source)).ok_or_else(|| {
+        format!(
+            "`package` makes a worktree of the repository `worktree` names, and {source} is \
+             not in one"
+        )
+    })?;
+    // The cut is the repository's queue target (default), the folder's HEAD, or a named ref.
+    // Resolved before the owner row: a base that cannot be read leaves nothing behind.
+    let cut = letibot_harnessd::mergequeue::base::resolve(&repo, Path::new(source), base)?;
+    let store = crate::store::open(store, "owner", Some(&repo))
+        .map_err(|e| format!("a package is recorded before it exists, and {e}"))?;
+    let places = letibot_tools::lifecycle::Places::here();
+    let id = letibot_sessionlog::registry::new_id();
+    let now = letibot_tools::lifecycle::now_ms();
+    let row = letibot_tools::lifecycle::owner_for_open(
+        &store,
+        &id,
+        OwnerKind::Package,
+        Some(repo.display().to_string()),
+        now,
+    )
+    .map_err(|e| format!("no owner row for {id}: {e}"))?;
+    // THE ROW FIRST: a row with no resource is harmless, a resource with no row is the leak
+    // this whole lifecycle exists to stop.
+    letibot_tools::lifecycle::register(&store, &places, &row)
+        .map_err(|e| format!("no root for {id}: {e}"))?;
+    let made = match letibot_tools::lifecycle::make_worktree_from(
+        &places, &id, &repo, name, &cut.sha, &cut.from,
+    ) {
+        Ok(made) => made,
+        Err(why) => {
+            store
+                .set_owner_state(
+                    &id,
+                    letibot_tokencore::store::OwnerState::Closed,
+                    &format!("the worktree could not be made: {why}"),
+                    now,
+                )
+                .ok();
+            return Err(why);
+        }
+    };
+    Ok(Prepared {
+        id,
+        name: letibot_tools::lifecycle::package_dir(name)?,
+        path: made.path,
+        repo: repo.to_path_buf(),
+        base_sha: cut.sha,
+        base_from: cut.from,
+    })
 }
 
 /// The `host` argument, as a placement, checked before anything is started. A name is checked
@@ -3261,8 +3293,18 @@ struct Prepared {
     id: String,
     name: String,
     path: std::path::PathBuf,
+    /// The checkout the branch was cut from: the repository `repo_of_worktree` named.
+    repo: std::path::PathBuf,
     base_sha: String,
     base_from: String,
+}
+
+impl Prepared {
+    /// The branch the package's work is on, `pk/<sid8>/<name>`: spelled from the id and the name,
+    /// which is the spelling the branch was cut by.
+    fn branch(&self) -> String {
+        letibot_tools::lifecycle::branch_name(&self.id, &self.name)
+    }
 }
 
 /// What a line that reaches `leticode_send` is: a command to run, a command not to run, or the
