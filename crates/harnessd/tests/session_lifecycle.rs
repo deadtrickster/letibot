@@ -33,6 +33,7 @@ use support::wait::PATIENCE;
 // ---------------------------------------------------------------------------
 
 fn config(session_id: &str, endpoint: Endpoint, store: &Path) -> Config {
+    letibot_testenv::isolate_data();
     let mut cfg = Config::for_this_box("/tmp");
     cfg.dialect = Dialect::Qwen;
     // `leticode`, the unconfined seat with the delegation trio (`task`, `task_result`

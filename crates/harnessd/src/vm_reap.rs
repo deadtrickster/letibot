@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use letibot_sessionlog::registry::Registry;
-use letibot_tokencore::store::{DaemonLife, Store, SubagentRun};
+use letibot_tokencore::store::{DaemonLife, OwnerState, Store, SubagentRun};
 use letibot_tools::firecode::held::{self, HeldVm, Patience};
 
 /// A finished owner's VM is left this long before it is reaped - the most its own `down` waits
@@ -51,6 +51,8 @@ pub enum Owner {
         state: String,
         since_ms: u64,
     },
+    /// Its row says `paused` and its owner row is live: a resume goes on in that VM.
+    Paused { child: String },
     /// Its row says `running`, under `instance`.
     Running {
         child: String,
@@ -113,6 +115,9 @@ pub fn judge(owner: &Owner, now_ms: u64) -> Verdict {
                 ))
             }
         }
+        Owner::Paused { child } => Verdict::Keep(format!(
+            "its owner `{child}` is paused and still live, and a resume goes on in this VM"
+        )),
         Owner::Closed {
             owner,
             state,
@@ -294,6 +299,13 @@ pub fn owner(
                 is_a_daemon(Path::new("/proc"), p)
             }),
         }
+    } else if run.state == "paused"
+        // A stall this reaper stopped is paused too, and its VM is what the stop was for.
+        && run.stopped_by.as_deref()
+            != Some(letibot_tools::builtins::task::StopBy::DaemonVmReap.as_word().as_str())
+        && matches!(store.owner(&child), Ok(Some(o)) if o.state == OwnerState::Live)
+    {
+        Owner::Paused { child }
     } else {
         Owner::Finished {
             child,

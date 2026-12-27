@@ -2990,6 +2990,16 @@ impl Hub {
         }
     }
 
+    /// Whether the session stopped on something it goes on from by itself or on an answer: its turn
+    /// is parked on a usage limit, or an ask is open. No turn is in flight then, and it is not idle.
+    pub fn waiting(&self) -> bool {
+        let g = self.lock();
+        !g.view.open_decisions().is_empty()
+            || g.view
+                .turn()
+                .is_some_and(|t| matches!(t.state, crate::view::TurnState::Parked { .. }))
+    }
+
     /// Publish the prompt's end when its last round said the prompt goes on and nothing came after
     /// it (a loop that returned between rounds). Returns whether a frame was published.
     pub fn end_the_prompt(&self) -> bool {

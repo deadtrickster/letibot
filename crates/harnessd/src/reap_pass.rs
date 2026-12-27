@@ -125,7 +125,7 @@ fn sweep(
 }
 
 /// The owner ids the store still calls live, in the spelling firecode's `state reap --owners -`
-/// reads: a run whose stamp names one of these is somebody's, and every other run is a leak.
+/// reads.
 fn live_owner_ids(store: &Store) -> Vec<String> {
     use letibot_tokencore::store::OwnerState;
     store
@@ -147,7 +147,9 @@ fn firecode_half(store: &Store, now_ms: i64) -> Vec<String> {
     };
     let spec = letibot_tools::firecode::FirecodeSpec::new("", "");
     let live = live_owner_ids(store);
-    let pass = cli::reap_pass(&bin, &live, &spec.cache);
+    // This store is not every store on the box: no row here is not "gone".
+    let gone = |id: &str| matches!(store.owner(id), Ok(Some(o)) if o.state.compute_gone());
+    let pass = cli::reap_pass(&bin, &live, &gone, &spec.cache);
     let mut said = pass.lines;
     said.extend(pass.refusals);
     let settings = lifecycle::Settings::load_or_default();
@@ -263,8 +265,8 @@ const MAX_ANCESTORS: usize = 32;
 /// a parent whose only activity is a child's turn must not age out and take the child with it.
 ///
 /// The witnesses are a head (a landed package's head does not count, so it still idles out), a
-/// turn in flight, or a job through [`lifecycle::busy`] - the closer's own witness, so the lease
-/// renews on exactly what a close would refuse to fire on - and each renews its ancestors too.
+/// turn in flight, a wait (a parked turn, an open ask), or a job through [`lifecycle::busy`] - the
+/// closer's own witness - and each renews its ancestors too.
 ///
 /// Two readings, because a daemon sees its own hubs and the store sees the rest: a child another
 /// daemon serves is in no hub here, and this pass may not ask a daemon anything. A child that has
@@ -281,7 +283,7 @@ fn renew_held(store: &Store, registry: &Registry, now: i64) {
             continue;
         }
         let head = hub.attached_heads() > 0 && owner.landed_sha.is_none();
-        if head || hub.turn_in_flight() || lifecycle::busy(store, &owner) {
+        if head || hub.turn_in_flight() || hub.waiting() || lifecycle::busy(store, &owner) {
             let parent = registry.parent_of(&id).or(owner.parent_id);
             renew_up(store, &id, parent, now);
         }

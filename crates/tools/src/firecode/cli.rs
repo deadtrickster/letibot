@@ -607,11 +607,12 @@ impl Reap {
     }
 }
 
-/// `firecode state reap --owners - --json`, the live owner ids on stdin. `-` and not an argv
-/// because a box with two hundred sessions has no room for them in a command line.
-pub fn reap(bin: &Path, live: &[String]) -> Result<Reap, Failure> {
-    let a = args(&["state", "reap", "--owners", "-", "--json"]);
-    let mut fed = live.join("\n");
+/// `firecode state reap --owners - --json --no-stop`, the owners to spare on stdin. `-` and not an
+/// argv because a box with two hundred sessions has no room for them in a command line. It frees
+/// state only: stopping a VM is the daemon's VM reaper's decision (`vm_reap`), which names an owner.
+pub fn reap(bin: &Path, spare: &[String]) -> Result<Reap, Failure> {
+    let a = args(&["state", "reap", "--owners", "-", "--json", "--no-stop"]);
+    let mut fed = spare.join("\n");
     fed.push('\n');
     let answer = ask(
         bin,
@@ -835,13 +836,35 @@ impl Pass {
     }
 }
 
-/// Item 5: one firecode pass - reap the runs whose owner is gone, sleep the idle pool, and retry
-/// the one extraction a refused release left. `live` is every live owner id in [`Stamp::owner`]'s
-/// spelling; a box with no firecode is a no-op with one line.
-pub fn reap_pass(bin: &Path, live: &[String], cache: &Path) -> Pass {
+/// The owners firecode still has state for, split by `gone`: how many are gone, and the stamps of
+/// the rest. An owner nobody can place is spared, since another store may be the one that knows it.
+fn owners_by(bin: &Path, gone: &dyn Fn(&str) -> bool) -> Result<(usize, Vec<String>), Failure> {
+    let rows = state_ls(bin)?.sessions;
+    let (dead, spare): (Vec<&VmRow>, Vec<&VmRow>) = rows
+        .iter()
+        .filter(|r| r.owner.is_some())
+        .partition(|r| r.owner_session().is_some_and(gone));
+    let spare = spare.iter().filter_map(|r| r.owner.clone()).collect();
+    Ok((dead.len(), spare))
+}
+
+/// Item 5: one firecode pass - free the state of owners that are gone, sleep the idle pool, and
+/// retry the one extraction a refused release left. `gone` answers for a session id, and only a
+/// record that says so may answer yes. `live` is the caller's own live ids, always spared. A box
+/// with no firecode is a no-op with one line.
+pub fn reap_pass(bin: &Path, live: &[String], gone: &dyn Fn(&str) -> bool, cache: &Path) -> Pass {
     let mut pass = Pass::none();
-    match reap(bin, live) {
-        Ok(r) => pass.lines.push(r.sentence()),
+    let reaped = owners_by(bin, gone).and_then(|(dead, mut spare)| {
+        spare.extend(live.iter().cloned());
+        // firecode refuses an empty list, and with nobody gone there is nothing to free.
+        if dead == 0 || spare.is_empty() {
+            return Ok(None);
+        }
+        reap(bin, &spare).map(Some)
+    });
+    match reaped {
+        Ok(Some(r)) => pass.lines.push(r.sentence()),
+        Ok(None) => {}
         Err(e) if e.is_missing() => {
             pass.lines.push(e.sentence());
             return pass;

@@ -210,6 +210,7 @@ pub fn isolate() -> &'static Path {
         // Belt and braces: the XDG dirs above already keep a store out of the operator's data
         // directory, and a child spawned with an emptied environment would otherwise not know.
         g.set(letibot_paths::REFUSE_DEFAULT_STORE, "1");
+        g.set("FIRECODE_BIN", dir.join("no-firecode"));
         // Kept for the life of the process: the guard would put the doors back.
         g.saved.clear();
         dir
@@ -219,6 +220,9 @@ pub fn isolate() -> &'static Path {
 /// `$XDG_DATA_HOME` at a scratch of this binary's own, once per process, and the store doors saying
 /// they are under test; answers the scratch. The store, a room's marks and a daemon's socket key
 /// are all resolved from it, so a test that forgot it opens the operator's directory.
+///
+/// `$FIRECODE_BIN` names nothing, as under [`isolate`]: firecode's state is the box's, not the
+/// store's, so a pass a test runs would act on real VMs. A test with a stub sets it afterwards.
 ///
 /// `XDG_CONFIG_HOME` is left alone on purpose: a test that reads the user's config means it.
 pub fn isolate_data() -> &'static Path {
@@ -231,6 +235,7 @@ pub fn isolate_data() -> &'static Path {
         // A child spawned from here is under test too, and a release test build needs the word the
         // debug profile answers by itself.
         g.set(letibot_paths::REFUSE_DEFAULT_STORE, "1");
+        g.set("FIRECODE_BIN", dir.join("no-firecode"));
         g.saved.clear();
         dir
     })

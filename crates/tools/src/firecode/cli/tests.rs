@@ -141,7 +141,7 @@ fn a_reap_is_fed_the_live_owners_on_stdin() {
     assert_eq!(r.reaped, vec!["r1", "r2"]);
     assert_eq!(r.kept_unextracted, 1);
     assert!(r.sentence().contains("reaped 2"));
-    assert_eq!(said(&root)[0], "state reap --owners - --json");
+    assert_eq!(said(&root)[0], "state reap --owners - --json --no-stop");
 }
 
 /// The budget is handed over verbatim, and a gc that stopped short says why - it is not swallowed.
@@ -313,7 +313,8 @@ fn a_pass_reaps_sleeps_and_retries_one_extraction() {
     let cache = root.join("cache");
     let bin = stub(
         &root,
-        "\"state reap\") cat > \"$ROOT/live\"; echo '{\"dry_run\":false,\"reaped\":[],\"kept\":[],\
+        "\"state ls\") echo '{\"sessions\":[{\"name\":\"x\",\"owner\":\"letibot:s-gone:1\"}]}' ;;\n\
+         \"state reap\") cat > \"$ROOT/live\"; echo '{\"dry_run\":false,\"reaped\":[],\"kept\":[],\
          \"kept_unextracted\":0}' ;;\n\
          \"pool sleep\") echo '{\"slept\":[\"proj-ab12\"]}' ;;\n\
          \"extract \"*) echo '{\"extracted\":false,\"reason\":\"the guest is gone\"}' ;;",
@@ -329,7 +330,8 @@ fn a_pass_reaps_sleeps_and_retries_one_extraction() {
     };
     assert!(rec.save(&cache));
 
-    let pass = reap_pass(&bin, &["s-a".to_string()], &cache);
+    let gone = |id: &str| id == "s-gone";
+    let pass = reap_pass(&bin, &["s-a".to_string()], &gone, &cache);
     assert!(pass.lines.iter().any(|l| l.contains("reaped")), "{pass:?}");
     assert!(
         pass.lines.iter().any(|l| l.contains("proj-ab12")),
@@ -342,7 +344,7 @@ fn a_pass_reaps_sleeps_and_retries_one_extraction() {
     assert_eq!(after[0].attempts, 1);
 
     // The second pass makes no second attempt: it flags the run and tells a person.
-    let second = reap_pass(&bin, &[], &cache);
+    let second = reap_pass(&bin, &[], &gone, &cache);
     assert!(
         second
             .refusals
@@ -358,7 +360,7 @@ fn a_pass_reaps_sleeps_and_retries_one_extraction() {
 fn a_pass_with_no_firecode_says_one_line() {
     let root = tmp("pass-missing");
     let nothing = root.join("no-such-firecode");
-    let pass = reap_pass(&nothing, &[], &root);
+    let pass = reap_pass(&nothing, &[], &|_| false, &root);
     assert_eq!(pass.lines.len(), 1, "{pass:?}");
     assert!(pass.lines[0].contains("firecode"), "{:?}", pass.lines);
     assert!(pass.refusals.is_empty());
