@@ -385,6 +385,12 @@ set, or to every sibling session with somebody at it, and a head that attaches w
 offered it. The first answer, wherever it is given, goes to Claude Code and takes the card off every screen;
 so does a withdrawal, and the end of the turn. A question and a plan stay on the session that asked.
 
+### A permission nobody answers
+
+It parks. The card has no deadline, the `control_response` is held, and Claude Code waits on its host:
+measured on 2.1.358, an ask allowed after eleven minutes ran its command and the turn ended as usual. Stop
+still ends the turn. `[automode] unattended` does not reach this engine: a card with nobody attached waits.
+
 ### What the child says on stderr
 
 Claude Code says a bad flag, a failed `apiKeyHelper` and a dying background task on stderr, and nowhere else.

@@ -528,7 +528,7 @@ fn a_permission_ask_is_a_card_and_each_rung_answers_it() {
         deadline,
         on_timeout,
         ..
-    } = a.card(1000)
+    } = a.card()
     else {
         panic!("a card")
     };
@@ -536,8 +536,8 @@ fn a_permission_ask_is_a_card_and_each_rung_answers_it() {
     assert_eq!(kind, "permission");
     assert_eq!(target, "rm old.txt");
     assert_eq!(options.len(), 3);
-    assert_eq!(deadline, Some(1000 + ASK_PATIENCE.as_millis() as u64));
-    assert_eq!(on_timeout, OnTimeout::Deny);
+    assert_eq!(deadline, None, "an unanswered permission parks");
+    assert_eq!(on_timeout, OnTimeout::Ask);
 
     let rung = |id: &str| {
         response(&a.answer_line(&Reply::Permission {
@@ -554,7 +554,6 @@ fn a_permission_ask_is_a_card_and_each_rung_answers_it() {
     let session = rung("allow_session");
     assert_eq!(session["updatedPermissions"][0]["destination"], "session");
     assert_eq!(rung("reject_once")["behavior"], "deny");
-    assert_eq!(response(&a.timed_out_line())["behavior"], "deny");
 }
 
 /// `AskUserQuestion` waits for the person, and the chosen label comes back as its answer.
@@ -571,7 +570,7 @@ fn a_question_waits_and_its_answer_fills_the_input() {
         choices,
         deadline,
         ..
-    } = q.card(0)
+    } = q.card()
     else {
         panic!("a card")
     };
@@ -816,7 +815,7 @@ fn a_subagents_ask_is_its_card_and_every_ask_says_why_claude_code_asked() {
         detail,
         target,
         ..
-    } = piped.card(0)
+    } = piped.card()
     else {
         panic!("a card")
     };
@@ -836,7 +835,7 @@ fn a_subagents_ask_is_its_card_and_every_ask_says_why_claude_code_asked() {
         subagent: who,
         detail,
         ..
-    } = a.card(0)
+    } = a.card()
     else {
         panic!("a card")
     };
