@@ -442,7 +442,7 @@ impl PrefillWatch {
                     }
                     Ok(None) => {}
                 }
-                std::thread::sleep(every);
+                rest(&flag, every);
             }
             if !stream_only {
                 done(last);
@@ -454,6 +454,7 @@ impl PrefillWatch {
     pub(crate) fn finish(self) {
         self.stop.store(true, Ordering::SeqCst);
         if let Some(h) = self.handle {
+            h.thread().unpark();
             let _ = h.join();
         }
         // The stream was asked and answered with text only: this door does not put the progress
@@ -598,7 +599,16 @@ fn silent_stream(s: Silent, round: Round, started: Instant) {
                 publish(&hub, &round, f);
             }
         }
-        std::thread::sleep(every);
+        rest(&flag, every);
+    }
+}
+
+/// Wait out one poll interval, or less when the round ends: [`PrefillWatch::finish`] joins this
+/// thread, so a plain sleep would hold every round's end for the rest of the interval. The flag is
+/// read first because a poll may have used up the wake.
+fn rest(stop: &AtomicBool, every: Duration) {
+    if !stop.load(Ordering::SeqCst) {
+        std::thread::park_timeout(every);
     }
 }
 
@@ -1096,6 +1106,26 @@ mod tests {
             Duration::from_millis(10),
         );
         (hub, w)
+    }
+
+    /// The end of a round does not wait out the poll interval, on the polled door or the silent one.
+    #[test]
+    fn finishing_a_round_does_not_wait_for_the_next_poll() {
+        for (on_the_stream, round) in [(false, round(false, false)), (true, estimated(9_000, 0))] {
+            let (at, _asked) = serve_paths(|p| (p == "/slots").then(|| booked_slots(1)));
+            let w = PrefillWatch::start(
+                Hub::new("s-prefill"),
+                Some(at),
+                on_the_stream,
+                round,
+                Duration::from_secs(60),
+            );
+            std::thread::sleep(Duration::from_millis(200));
+            let ended = Instant::now();
+            w.finish();
+            let took = ended.elapsed();
+            assert!(took < Duration::from_secs(30), "the round waited {took:?}");
+        }
     }
 
     /// The queue depths the hub was told, in order.

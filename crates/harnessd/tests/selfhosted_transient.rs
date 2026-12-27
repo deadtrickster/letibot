@@ -52,6 +52,8 @@ enum Act {
 struct Fake {
     port: u16,
     rounds: Arc<AtomicUsize>,
+    /// When the last round was about to be answered.
+    answered: Arc<Mutex<Option<Instant>>>,
 }
 
 impl Fake {
@@ -132,6 +134,8 @@ fn door(script: Vec<Act>, asked: Option<Sender<usize>>) -> Fake {
     let port = first.local_addr().unwrap().port();
     let rounds: Arc<AtomicUsize> = Default::default();
     let count = rounds.clone();
+    let answered: Arc<Mutex<Option<Instant>>> = Default::default();
+    let clock = answered.clone();
     std::thread::spawn(move || {
         let mut listener = Some(first);
         loop {
@@ -166,6 +170,7 @@ fn door(script: Vec<Act>, asked: Option<Sender<usize>>) -> Fake {
                     let _ = tx.send(n);
                 }
                 let act = script[n.min(script.len() - 1)].clone();
+                *clock.lock().unwrap() = Some(Instant::now());
                 act_on(s, &act);
                 if let Act::PeerClosedThenDown(d) = act {
                     down = Some(d);
@@ -178,7 +183,11 @@ fn door(script: Vec<Act>, asked: Option<Sender<usize>>) -> Fake {
             }
         }
     });
-    Fake { port, rounds }
+    Fake {
+        port,
+        rounds,
+        answered,
+    }
 }
 
 fn providers(scratch: &std::path::Path, doors: &[(&str, u16, bool)]) {
@@ -390,15 +399,13 @@ fn a_real_400_refusal_from_a_self_door_is_not_retried() {
         None,
     );
     providers(&scratch, &[("mia", mia.port, true)]);
-    let started = Instant::now();
     let (out, hub, _h) = run(config(&scratch, "400", "mia"));
+    // From the refusal: the session's open is no part of the wait this rules out.
+    let after = mia.answered.lock().unwrap().expect("a round").elapsed();
     let said = warnings(&hub);
     assert!(out.is_err(), "a 400 is a refusal: {out:?}");
     assert_eq!(mia.rounds(), 1, "a refusal was sent again: {said:?}");
-    assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "a refusal waited"
-    );
+    assert!(after < Duration::from_secs(2), "a refusal waited {after:?}");
     assert!(
         !said
             .iter()
