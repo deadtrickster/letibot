@@ -466,12 +466,31 @@ fn a_turn_stops_a_piece_in_flight() {
 /// A session past its soft line on a door the box's `leticode.toml` names. The door name is the
 /// test's: pieces and their measured rates are kept per door for the whole process.
 fn on_a_named_door(dir: &Scratch, id: &str, slow: bool) -> (Harness, Arc<Asked>, OwnBox) {
+    on_a_door(
+        dir,
+        id,
+        slow,
+        "http://127.0.0.1:1/v1/chat/completions",
+        "",
+        24,
+    )
+}
+
+/// The same after `turns` operator turns, on the server at `url`, with `keys` added to the door.
+fn on_a_door(
+    dir: &Scratch,
+    id: &str,
+    slow: bool,
+    url: &str,
+    keys: &str,
+    turns: usize,
+) -> (Harness, Arc<Asked>, OwnBox) {
     let own = OwnBox::new(
         id,
         &format!(
             "[provider.{id}]\nprotocol = \"chat-completions\"\n\
-             url = \"http://127.0.0.1:1/v1/chat/completions\"\nmodel = \"m\"\n\
-             hosting = \"self\"\nwindow = 120000\n"
+             url = \"{url}\"\nmodel = \"m\"\n\
+             hosting = \"self\"\nwindow = 120000\n{keys}"
         ),
     );
     let config = own.providers().parent().expect("the config dir");
@@ -483,7 +502,7 @@ fn on_a_named_door(dir: &Scratch, id: &str, slow: bool) -> (Harness, Arc<Asked>,
     let (mut h, asked) = session(dir, id, slow);
     // The file is newer than the session, as an edit under a running daemon is.
     h.leticode_seen = Default::default();
-    talk(&mut h, 0, 24);
+    talk(&mut h, 0, turns);
     h.cfg.providers_file = Some(own.providers().to_path_buf());
     h.cfg.context_window = Some(120_000);
     h.cfg.provider = Some(crate::config::ProviderConfig {
@@ -574,6 +593,195 @@ fn a_pause_wakes_the_worker_by_itself() {
     h.cfg.context_window = Some(10_000_000);
     assert!(!h.rolling_due(), "below the soft line");
     assert!(h.rolling_next_at().is_none(), "nothing to look for");
+}
+
+// Beside a running turn: a turn that never pauses, on a door with a seat to spare.
+
+use super::seat_limit::{Slots, slot_list, slots_server};
+
+/// The session's own door in one long turn: `left` rounds each read the next file, then `done`.
+struct LongTurn {
+    door: Door,
+    left: AtomicUsize,
+}
+
+impl letibot_backend::MessagesBackend for LongTurn {
+    fn caps(&self) -> letibot_backend::BackendCaps {
+        self.door.caps()
+    }
+    fn name(&self) -> &str {
+        self.door.name()
+    }
+    fn model(&self) -> &str {
+        self.door.model()
+    }
+    fn authority(&self) -> String {
+        self.door.authority()
+    }
+    fn complete(
+        &self,
+        req: &letibot_backend::TurnRequest<'_>,
+        on_delta: &mut dyn FnMut(&letibot_backend::Delta) -> letibot_backend::StreamFlow,
+    ) -> Result<letibot_backend::Completion, letibot_backend::BackendError> {
+        let live = self.door.asked.live_rounds.load(Ordering::SeqCst);
+        let mut c = self.door.complete(req, on_delta)?;
+        let left = self.left.load(Ordering::SeqCst);
+        if self.door.asked.live_rounds.load(Ordering::SeqCst) == live || left == 0 {
+            return Ok(c);
+        }
+        self.left.store(left - 1, Ordering::SeqCst);
+        // A round takes long enough for a piece beside it to answer.
+        std::thread::sleep(Duration::from_millis(20));
+        c.text = "reading on".into();
+        c.finish = letibot_backend::Finish::ToolCalls;
+        c.tool_calls = vec![letibot_transcript::ToolCall {
+            id: format!("c{left}"),
+            name: "read".into(),
+            arguments: format!("{{\"path\":\"part_{left}.txt\"}}"),
+        }];
+        Ok(c)
+    }
+}
+
+/// One operator turn of `rounds` reads, each of a file of its own of about 8 KB.
+fn a_long_turn(h: &mut Harness, dir: &Scratch, asked: &Arc<Asked>, rounds: usize) {
+    for i in 1..=rounds {
+        let body = format!("line of part {i}: the quick brown fox jumps over it\n").repeat(160);
+        std::fs::write(dir.0.join(format!("part_{i}.txt")), body).expect("the file");
+    }
+    h.provider = Some(Box::new(LongTurn {
+        door: Door {
+            asked: asked.clone(),
+            slow: false,
+            thin: false,
+        },
+        left: AtomicUsize::new(rounds),
+    }));
+    h.submit_as_a_normal_session(Speaker::Operator, "read every part and say what is in them")
+        .expect("the turn runs");
+    let reads = h
+        .items()
+        .iter()
+        .filter(
+            |i| matches!(i, TranscriptItem::ToolResult { payload, .. } if payload.len() > 4_000),
+        )
+        .count();
+    assert_eq!(reads, rounds, "every read answered with its file");
+}
+
+fn records(h: &Harness) -> Vec<letibot_tokencore::store::FoldChunk> {
+    h.store()
+        .expect("a store")
+        .fold_chunks(h.transcript_id())
+        .expect("the rows read")
+}
+
+/// The red-first case: one turn that passes the soft line and never pauses leaves chunk records,
+/// and the wall's fold is composed from them.
+#[test]
+fn a_long_turn_writes_records_beside_itself_and_the_wall_uses_them() {
+    let dir = Scratch::new("rc-beside");
+    let (url, _) = slots_server(200, &slot_list(4, 1));
+    let (mut h, asked, _own) = on_a_door(&dir, "rc-beside", false, &url, "max_concurrent = 4\n", 0);
+    a_long_turn(&mut h, &dir, &asked, 45);
+    let written = records(&h);
+    assert!(written.len() >= 2, "records without a pause: {written:#?}");
+    assert!(written.iter().all(|r| r.state == "written"), "{written:#?}");
+    assert_eq!(asked.summary_turns.load(Ordering::SeqCst), 0);
+
+    h.compact().expect("the wall folds");
+    assert_eq!(
+        asked.summary_turns.load(Ordering::SeqCst),
+        0,
+        "the fold is composed from the records"
+    );
+    assert!(letibot_turn::chunks::head(h.items()).segments >= written.len());
+}
+
+/// The last free seat is the turn's: a piece that would take it is not sent.
+#[test]
+fn a_piece_never_takes_the_doors_last_seat() {
+    let dir = Scratch::new("rc-last-seat");
+    let (url, _) = slots_server(200, &slot_list(4, 3));
+    let (mut h, asked, _own) =
+        on_a_door(&dir, "rc-last-seat", false, &url, "max_concurrent = 4\n", 0);
+    a_long_turn(&mut h, &dir, &asked, 45);
+    assert_eq!(asked.chunk_requests.load(Ordering::SeqCst), 0);
+    assert!(records(&h).is_empty());
+}
+
+/// A door that states no `max_concurrent`, or whose `priority` pins the piece to the interactive
+/// queue, has no seat known to be spare.
+#[test]
+fn a_door_with_no_batch_lane_gets_nothing_beside_a_turn() {
+    for (id, keys) in [
+        ("rc-no-limit", ""),
+        (
+            "rc-pinned",
+            "max_concurrent = 4\npriority = \"interactive\"\n",
+        ),
+    ] {
+        let dir = Scratch::new(id);
+        let (url, _) = slots_server(200, &slot_list(4, 0));
+        let (mut h, asked, _own) = on_a_door(&dir, id, false, &url, keys, 0);
+        a_long_turn(&mut h, &dir, &asked, 45);
+        assert_eq!(asked.chunk_requests.load(Ordering::SeqCst), 0, "{id}");
+    }
+}
+
+/// A piece started in a pause goes on beside the next turn while the door has room, and is stopped
+/// when the turn finds every seat taken, without the turn waiting for one.
+#[test]
+fn a_piece_goes_on_beside_a_turn_until_the_turn_needs_its_seat() {
+    let dir = Scratch::new("rc-yield");
+    let (url, said) = slots_server(200, &slot_list(4, 1));
+    let (mut h, _asked, _own) = on_a_door(&dir, "rc-yield", true, &url, "max_concurrent = 4\n", 24);
+    h.rolling_idle_for(Duration::from_secs(30));
+    assert!(h.rolling_due(), "a pause starts a piece");
+    let from = h
+        .rolling_next_job(false)
+        .expect("still unwritten")
+        .chunk
+        .from;
+    talk(&mut h, 24, 1);
+    assert!(h.rolling_running(), "the door has a seat for both");
+    *said.lock().unwrap() = Slots {
+        status: 200,
+        body: slot_list(4, 4),
+        metrics: None,
+    };
+    // Past the reading's fresh window.
+    std::thread::sleep(Duration::from_millis(2200));
+    let asked_at = std::time::Instant::now();
+    h.wait_for_a_seat().expect("the round goes");
+    assert!(asked_at.elapsed() < Duration::from_secs(2), "no wait");
+    assert!(!h.rolling_running(), "the turn took the seat back");
+    assert_eq!(h.rolling_preempted(from), 1);
+}
+
+/// What the server parks for a live request: a piece's request says `batch` in its header.
+#[test]
+fn a_piece_says_batch_in_its_header() {
+    let dir = Scratch::new("rc-batch");
+    let door = delta_door::start();
+    let (mut h, _asked, _own) = on_a_door(
+        &dir,
+        "rc-batch",
+        false,
+        &door.url,
+        "max_concurrent = 4\nkey = \"k\"\n",
+        24,
+    );
+    h.rolling.door = None;
+    h.rolling_catch_up();
+    let posted = door.posted();
+    assert!(!posted.is_empty(), "the piece reached the door");
+    assert!(
+        posted
+            .iter()
+            .all(|p| p.priority.as_deref() == Some("batch")),
+        "{posted:#?}"
+    );
 }
 
 /// A gap that survives the re-ask is patched in by the harness: the names later turns used are

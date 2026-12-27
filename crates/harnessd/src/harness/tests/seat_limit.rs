@@ -17,15 +17,15 @@ use super::*;
 /// What the stand-in server answers `GET /slots` with, and the gauges it answers `GET /metrics`
 /// with when it publishes them at all.
 #[derive(Clone)]
-struct Slots {
-    status: u16,
-    body: String,
-    metrics: Option<String>,
+pub(super) struct Slots {
+    pub(super) status: u16,
+    pub(super) body: String,
+    pub(super) metrics: Option<String>,
 }
 
 /// A stand-in model server: `/slots` answers what it is told, every other path is a 404 as a server
 /// that is not llama.cpp answers it.
-fn slots_server(status: u16, body: &str) -> (String, Arc<Mutex<Slots>>) {
+pub(super) fn slots_server(status: u16, body: &str) -> (String, Arc<Mutex<Slots>>) {
     slots_server_with_metrics(status, body, None)
 }
 
@@ -81,7 +81,7 @@ fn slots_server_with_metrics(
 }
 
 /// `n` seats, `busy` of them working — the shape the live box answers with.
-fn slot_list(n: usize, busy: usize) -> String {
+pub(super) fn slot_list(n: usize, busy: usize) -> String {
     let slots: Vec<String> = (0..n)
         .map(|i| {
             format!(
