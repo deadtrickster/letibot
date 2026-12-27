@@ -33,6 +33,43 @@ enum Mode {
     Disabled,
 }
 
+/// How the fake's miss reaches the client: the contract's 409, or a form it takes once the head has
+/// already gone out, or a proxy's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MissAs {
+    Status(u16),
+    /// Early queue headers, then the error as an event: what darwin sends to a queued request.
+    QueuedEvent,
+    /// The hit header (`gone`) on a 200, then the error as an event.
+    Event,
+    /// An error event on a 200 with none of the server's headers.
+    BareEvent,
+    /// A 200 whose whole body is the error's JSON, behind early queue headers.
+    Json,
+}
+
+impl MissAs {
+    /// Status, headers, content type and body for the miss `error`.
+    fn dress(self, error: String) -> (u16, String, String, &'static str) {
+        const QUEUED: &str = "x-llama-queue-position: 3\r\nx-llama-queue-depth: 3\r\n";
+        const SSE: &str = "text/event-stream";
+        const JSON: &str = "application/json";
+        let event = format!("event: error\ndata: {error}\n\n");
+        match self {
+            MissAs::Status(s) => (s, String::new(), error, JSON),
+            MissAs::QueuedEvent => (
+                200,
+                QUEUED.into(),
+                format!(": queued 3/3\n\n: seated\n\n{event}"),
+                SSE,
+            ),
+            MissAs::Event => (200, "x-llama-delta-hit: gone\r\n".into(), event, SSE),
+            MissAs::BareEvent => (200, String::new(), event, SSE),
+            MissAs::Json => (200, QUEUED.into(), error, JSON),
+        }
+    }
+}
+
 /// What the server keeps for a response id.
 #[derive(Clone)]
 struct Kept {
@@ -60,6 +97,7 @@ struct Door {
     url: String,
     state: Arc<Mutex<State>>,
     mode: Arc<Mutex<Mode>>,
+    miss_as: Arc<Mutex<MissAs>>,
     enabled: Arc<Mutex<bool>>,
 }
 
@@ -174,6 +212,10 @@ fn answer(state: &Mutex<State>, mode: Mode, raw: &[u8]) -> (u16, String, String)
         (Some(_), Mode::Disabled) => return miss("disabled"),
         (Some(id), Mode::Delta) => {
             assert!(!messages.is_empty(), "a delta tail must not be empty");
+            let parts = messages.iter().filter_map(|m| m["content"].as_array());
+            if parts.flatten().any(|p| p["type"] != "text") {
+                return miss("media");
+            }
             let Some(kept) = st.kept.get(id).cloned() else {
                 return miss("unknown_id");
             };
@@ -232,7 +274,9 @@ fn door(mode: Mode) -> Door {
     let state = Arc::new(Mutex::new(State::default()));
     let mode = Arc::new(Mutex::new(mode));
     let enabled = Arc::new(Mutex::new(true));
+    let miss_as = Arc::new(Mutex::new(MissAs::Status(409)));
     let (st, md, en) = (state.clone(), mode.clone(), enabled.clone());
+    let form = miss_as.clone();
     std::thread::spawn(move || {
         for conn in listener.incoming() {
             let Ok(mut conn) = conn else { continue };
@@ -252,12 +296,11 @@ fn door(mode: Mode) -> Door {
                 st.lock().unwrap().heads.push(req.head.to_ascii_lowercase());
                 let m = *md.lock().unwrap();
                 let (s, h, t) = answer(&st, m, &req.body);
-                let kind = if s == 200 {
-                    "text/event-stream"
+                if s == 409 {
+                    form.lock().unwrap().dress(t)
                 } else {
-                    "application/json"
-                };
-                (s, h, t, kind)
+                    (s, h, t, "text/event-stream")
+                }
             };
             let _ = write!(
                 conn,
@@ -272,6 +315,7 @@ fn door(mode: Mode) -> Door {
         url: format!("{base}/v1/chat/completions"),
         state,
         mode,
+        miss_as,
         enabled,
     }
 }
@@ -298,6 +342,16 @@ type Rows = Arc<Mutex<Vec<Turn>>>;
 type Heards = Arc<Mutex<Vec<(Heard, String)>>>;
 
 fn provider(door: &Door, chain: &Path, rows: &Rows, heard: &Heards) -> OpenAiProvider {
+    provider_with(door, chain, rows, heard, true)
+}
+
+fn provider_with(
+    door: &Door,
+    chain: &Path,
+    rows: &Rows,
+    heard: &Heards,
+    resend_on_miss: bool,
+) -> OpenAiProvider {
     let creds = Credentials {
         key: String::new(),
         from: "test".into(),
@@ -314,7 +368,7 @@ fn provider(door: &Door, chain: &Path, rows: &Rows, heard: &Heards) -> OpenAiPro
         .with_notes(Arc::new(move |h, s| heard.lock().unwrap().push((h, s))))
         .with_delta_turns(Some(DeltaTurns {
             chain: Chain::at(chain),
-            resend_on_miss: true,
+            resend_on_miss,
             sink: Some(Arc::new(move |t: &Turn| {
                 rows.lock().unwrap().push(t.clone())
             })),
@@ -748,4 +802,114 @@ fn a_server_restarted_without_delta_turns_is_a_miss_and_then_not_asked() {
         rows.lock().unwrap()[2].miss_reason.as_deref(),
         Some("disabled")
     );
+}
+
+#[test]
+fn a_resend_full_in_any_form_sends_the_full_body_once_and_is_never_a_refusal() {
+    // The bare event has no hit header, so the door is taken for one that ignored the delta.
+    for (form, outcome, reason) in [
+        (MissAs::Status(400), "resend_full", Some("unknown_id")),
+        (MissAs::Status(503), "resend_full", Some("unknown_id")),
+        (MissAs::QueuedEvent, "resend_full", Some("unknown_id")),
+        (MissAs::Event, "resend_full", Some("unknown_id")),
+        (MissAs::Json, "resend_full", Some("unknown_id")),
+        (MissAs::BareEvent, "not_honoured", None),
+    ] {
+        let (d, chain, rows, heard) = setup(Mode::Delta);
+        *d.miss_as.lock().unwrap() = form;
+        let p = provider(&d, &chain, &rows, &heard);
+        let tools = tools();
+        let t = turns();
+        run(&p, &tools, &t[0]);
+        d.restart();
+        run(&p, &tools, &t[1]);
+        let bodies = d.bodies();
+        assert_eq!(bodies.len(), 3, "{form:?}: one delta, then one full body");
+        assert!(bodies[1].get("previous_response_id").is_some(), "{form:?}");
+        assert!(bodies[2].get("previous_response_id").is_none(), "{form:?}");
+        assert_eq!(
+            d.last_conversation(),
+            full_messages(&p, &tools, &t[1]),
+            "{form:?}"
+        );
+        assert_eq!(outcomes(&rows), ["no_state", outcome], "{form:?}");
+        {
+            let rows = rows.lock().unwrap();
+            assert!(rows[1].wasted_bytes > 0, "{form:?}");
+            assert_eq!(rows[1].miss_reason.as_deref(), reason, "{form:?}");
+        }
+        assert_eq!(heard.lock().unwrap().len(), 1, "{form:?}: said once");
+        if outcome == "resend_full" {
+            run(&p, &tools, &t[2]);
+            assert_eq!(outcomes(&rows)[2], "hit", "{form:?}: the chain goes on");
+        }
+    }
+}
+
+#[test]
+fn a_shadow_chain_never_resends_whatever_form_the_miss_takes() {
+    for form in [MissAs::Status(409), MissAs::QueuedEvent, MissAs::Json] {
+        let (d, chain, rows, heard) = setup(Mode::Delta);
+        *d.miss_as.lock().unwrap() = form;
+        let p = provider_with(&d, &chain, &rows, &heard, false);
+        let tools = tools();
+        let t = turns();
+        run(&p, &tools, &t[0]);
+        d.restart();
+        let req = TurnRequest {
+            system: SYSTEM,
+            tools_json: &tools,
+            items: &t[1],
+            tail: &[],
+            max_output_tokens: Some(1000),
+            thinking: None,
+            json: false,
+        };
+        p.complete(&req, &mut |_| StreamFlow::Continue)
+            .expect_err("a shadow's miss fails the request");
+        assert_eq!(d.bodies().len(), 2, "{form:?}: no full body went");
+        assert!(Chain::at(&chain).load().is_none(), "{form:?}: dropped");
+        assert_eq!(outcomes(&rows), ["no_state", "resend_full"], "{form:?}");
+    }
+}
+
+#[test]
+fn new_messages_with_an_image_go_full_without_a_delta() {
+    let (d, chain, rows, heard) = setup(Mode::Delta);
+    let p = provider(&d, &chain, &rows, &heard);
+    let tools = tools();
+    let t = turns();
+    run(&p, &tools, &t[0]);
+    let mut seen = t[0].clone();
+    seen.extend([
+        said("Show me.", &[]),
+        TranscriptItem::User {
+            speaker: Speaker::Operator,
+            parts: vec![
+                UserPart::Text {
+                    text: "This one.".into(),
+                },
+                UserPart::Image {
+                    media_type: "image/png".into(),
+                    data_ref: letibot_transcript::testing::data_ref(
+                        "image/png",
+                        &letibot_transcript::testing::png(8, 8),
+                    ),
+                },
+            ],
+        },
+    ]);
+    run(&p, &tools, &seen);
+    assert!(
+        d.bodies()[1].to_string().contains("image_url"),
+        "the picture reached the door"
+    );
+    assert_eq!(d.bodies().len(), 2, "no delta was tried");
+    assert!(d.bodies()[1].get("previous_response_id").is_none());
+    assert_eq!(outcomes(&rows), ["no_state", "media"]);
+    assert!(heard.lock().unwrap().is_empty(), "expected, so not said");
+    // An image already in the history does not stop the next text-only delta.
+    seen.extend([said("A square.", &[]), user("Thanks.")]);
+    run(&p, &tools, &seen);
+    assert_eq!(outcomes(&rows)[2], "hit");
 }
