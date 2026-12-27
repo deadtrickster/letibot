@@ -128,6 +128,27 @@ pub trait QueueDoor: Send + Sync {
             "this door delivers to no session `{session_id}` of its own"
         ))
     }
+    /// The package session that owns a branch, when one does: the session that put the row up,
+    /// the owner directory of its worktree, or the session its `pk/<sid8>/<name>` branch names.
+    /// `None` for a branch no package owns - and a door with no sessions answers `None` for every
+    /// branch, which is today's path exactly (`mergequeue::package`).
+    fn owning_package(
+        &self,
+        branch: &str,
+        session_id: &str,
+        worktree: Option<&str>,
+    ) -> Option<String> {
+        let _ = (branch, session_id, worktree);
+        None
+    }
+    /// Bring a session that is in the store but not in this daemon back, so the queue's message
+    /// can reach it. A door that cannot answers by name, and the queue leaves the branch to
+    /// today's path.
+    fn reopen_session(&self, session_id: &str) -> Result<(), String> {
+        Err(format!(
+            "this door reopens no session `{session_id}` of its own"
+        ))
+    }
     /// Whether this door puts words on sessions at all - a door with no sessions answers `false`
     /// and the queue takes today's path exactly: the card, and nothing said about nobody reading it.
     /// A door that does deliver answers `true`, and a delivery it could not make is raised.

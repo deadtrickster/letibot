@@ -27,6 +27,7 @@ pub mod lease;
 pub mod listen;
 pub mod model_limit;
 pub mod notices;
+pub mod package;
 pub mod review;
 pub mod serve;
 pub mod settings;
