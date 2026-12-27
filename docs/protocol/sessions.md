@@ -54,7 +54,7 @@ IS. The golden column names the pinned bytes under
 | route | answers | golden |
 |---|---|---|
 | `GET /v1/models` | `{"data":[{id,object:"model",created,owned_by:"letibot",session_id}]}` | (OpenAI shape; `models_route` `head_api.rs:3609-3631`) |
-| `GET /v1/sessions[?archived=1]` | `{"sessions":[{id,title,model_id,llm,workspace,host,state,live,remote_control,last_activity_ms,open_cards,held}]}`, newest activity first; `archived=1` asks for the ones put out of sight | `sessions-list.json` (`sessions_route` `head_api.rs:3635-3650`) |
+| `GET /v1/sessions[?archived=1]` | `{"sessions":[{id,title,model_id,llm,workspace,host,state,live,remote_control,last_activity_ms,open_cards,held}]}`, newest activity first; `archived=1` adds the archived ones, still only the exposed top-level ones | `sessions-list.json` (`sessions_route` `head_api.rs:3635-3650`) |
 | `GET /v1/hosts` | `local` then every `hosts.toml` name | `hosts.json` |
 | `GET /v1/folders` | distinct workspace roots, newest first, at most 20 | `folders.json` |
 | `GET /v1/sessions/{model}/status` | the facts a chip bar draws: `{"state","llm","mode","ctx":{"resident","window","cached_pct"},"turn_id","notice","priority","progress"}`; `progress` is the running turn's phase (`queued`, `seat`, `prefill`, `thinking`, `tool`, `writing`) or `null`; `stopped` with zeroed `ctx` for a session no daemon answers with | `status-200.json`, `status-stopped.json`, `progress-*.json` (`head_api.rs`, `head_api/progress.rs`) |

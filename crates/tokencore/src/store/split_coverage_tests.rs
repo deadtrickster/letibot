@@ -307,6 +307,7 @@ const EXERCISED: &[&str] = &[
     "check_name",
     "named_rows",
     "remote_control_sessions",
+    "remote_control_sessions_archived",
     "put_session",
     "rename_unique",
     "set_title",
@@ -430,6 +431,8 @@ fn every_project_method_runs_on_a_split_set() {
     s.put_session(&session("s1", None)).unwrap();
     s.set_remote_control("s1", true).unwrap();
     assert_eq!(s.remote_control_sessions().unwrap().len(), 1);
+    let away = s.remote_control_sessions_archived(Archived::Yes).unwrap();
+    assert!(away.is_empty());
     s.set_remote_control("s1", false).unwrap();
     assert!(s.session_last_activity_many(&["s1".to_string()]).is_ok());
     assert!(!s.reseat_at_compaction("s1").unwrap());

@@ -257,8 +257,18 @@ pub fn placed_host(socket: &Path) -> String {
         .unwrap_or_else(|| "local".to_string())
 }
 
+/// The store's filter for a list that adds the archived rows or leaves them out.
+pub(crate) fn archived_filter(archived: bool) -> letibot_tokencore::store::Archived {
+    if archived {
+        letibot_tokencore::store::Archived::Any
+    } else {
+        letibot_tokencore::store::Archived::No
+    }
+}
+
 /// Every top-level session of this box the store knows, newest activity first: live rows get the
 /// daemon's state and open card count, stored rows the daemon does not hold are `stopped`.
+/// `archived` adds the archived ones.
 pub fn head_rows(
     store_path: &Path,
     rundir: &Path,
@@ -270,15 +280,12 @@ pub fn head_rows(
         return Ok(Vec::new());
     }
     let store = crate::store::open_read(store_path, "session", None).map_err(|e| e.to_string())?;
+    let archived = archived_filter(archived);
     let rows = store
-        .list_sessions_archived(if archived {
-            letibot_tokencore::store::Archived::Any
-        } else {
-            letibot_tokencore::store::Archived::No
-        })
+        .list_sessions_archived(archived)
         .map_err(|e| e.to_string())?;
     let remote: std::collections::HashSet<String> = store
-        .remote_control_sessions()
+        .remote_control_sessions_archived(archived)
         .map_err(|e| e.to_string())?
         .into_iter()
         .map(|s| s.id)

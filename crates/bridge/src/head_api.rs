@@ -4794,7 +4794,10 @@ fn sessions_list_json(
     let picked = if all {
         None
     } else {
-        Some(panel_rows(&server.store, &rows).map_err(|why| (500, "store_unreadable", why))?)
+        Some(
+            panel_rows(&server.store, &rows, archived)
+                .map_err(|why| (500, "store_unreadable", why))?,
+        )
     };
     server.names.saw(
         rows.iter().map(|r| (r.model_id.as_str(), r.id.as_str())),
@@ -4825,7 +4828,7 @@ fn panel_sessions(server: &Server) -> Result<Vec<Value>, String> {
         false,
         crate::fleet::ATTACH_TIMEOUT,
     )?;
-    let ids = panel_rows(&server.store, &rows)?;
+    let ids = panel_rows(&server.store, &rows, false)?;
     let projector = projects::Projector::of_server(server);
     Ok(rows
         .iter()
@@ -4838,9 +4841,11 @@ fn panel_sessions(server: &Server) -> Result<Vec<Value>, String> {
 /// exposed, and the shape a conversation has - `is_operator_top_level`, the one test the launcher,
 /// the picker and the sidebar read, applied to the store's own row so the panel cannot disagree
 /// with them. A subagent, a shadow and the review queue's work are not a conversation to return to.
+/// `archived` is what `rows` was read with: a narrower read here drops the rows it added.
 fn panel_rows(
     store_path: &Path,
     rows: &[crate::fleet::HeadRow],
+    archived: bool,
 ) -> Result<HashSet<String>, String> {
     if !crate::store::exists(store_path) || rows.is_empty() {
         return Ok(HashSet::new());
@@ -4848,7 +4853,7 @@ fn panel_rows(
     let store = crate::store::open_read(store_path, "session", None)
         .map_err(|e| format!("{}: {e}", store_path.display()))?;
     let top: HashSet<String> = store
-        .list_sessions()
+        .list_sessions_archived(crate::fleet::archived_filter(archived))
         .map_err(|e| e.to_string())?
         .iter()
         .filter(|s| {
