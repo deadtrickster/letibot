@@ -110,8 +110,17 @@ pub fn drive(
     board: &dyn Board,
     say: &mut dyn FnMut(&str),
 ) -> Result<End, String> {
-    let _ = (run, module, runner, board, say);
-    Err("not built yet".into())
+    Driver {
+        run,
+        module,
+        runner,
+        board,
+        say,
+        started: HashSet::new(),
+        processes: HashMap::new(),
+        board_said: false,
+    }
+    .drive()
 }
 
 struct Driver<'a> {

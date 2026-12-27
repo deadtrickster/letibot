@@ -70,8 +70,13 @@ pub fn look(dir: &Path) -> Seen {
 /// The runner's whole life: take the step, run it, leave the result. A step another runner has
 /// taken is left to it.
 pub fn exec(dir: &Path) -> Result<(), String> {
-    let _ = dir;
-    Err("not built yet".into())
+    let spec: Spec = read_json(&dir.join("spec.json"))?;
+    if !claim(dir)? {
+        return Ok(());
+    }
+    let outcome =
+        run(dir, &spec).unwrap_or_else(|(error, why)| Outcome::Error(StepError { error, why }));
+    write_json(&dir.join("result.json"), &outcome)
 }
 
 /// Take the step, for one runner only. A hard link is an exclusive create of a file that already
