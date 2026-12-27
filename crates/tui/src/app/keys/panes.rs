@@ -82,6 +82,14 @@ impl App {
                 if s == Surface::Rooms && self.rooms_cursor_drop() {
                     return ControlFlow::Break(None);
                 }
+                // A note being typed on the branch pane is dropped before the pane is: the notes
+                // written so far stay, and the next Esc closes it.
+                if s == Surface::Branch && self.branch.marked.take().is_some() {
+                    self.say(
+                        "the marked line is dropped - the notes stay; esc again closes the pane",
+                    );
+                    return ControlFlow::Break(None);
+                }
                 // A plugin's pane leaving the screen is the daemon's business too (`PaneClose`):
                 // the host keeps a refresh clock per open pane, and a dashboard nobody is looking
                 // at must stop reading files. The pop below is silent, hence a step of its own.
@@ -180,7 +188,21 @@ impl App {
             Act::Model => self.subagents_model(),
             // `O` on a child's row: the explicit reopen from the store. Enter only looks.
             Act::Resume => self.subagents_resume(),
-            Act::Hand => self.skill_hand(),
+            // The skills pane's `s`: hand the skill to the session. The daemon loads the body and
+            // writes the message, so the head never holds one. The branch pane's: hand the batch
+            // of notes over, as one message the head does hold (`app::branch`).
+            Act::Hand => {
+                if s == Surface::Branch {
+                    self.branch_send()
+                } else {
+                    self.skill_hand()
+                }
+            }
+            // The branch pane's own three: mark the line under the cursor, drop the note under
+            // it, read the branch again.
+            Act::Mark => self.branch_mark(),
+            Act::DropNote => self.branch_drop_note(),
+            Act::ReadAgain => self.branch_read_again(),
             // `o` goes into the reviewer's session: the row under the cursor, or the one opened
             // whole.
             Act::Reviewer => ControlFlow::Break(self.go_to_reviewer()),
@@ -346,6 +368,14 @@ impl App {
                 }
                 self.monitors_sel = mv(self.monitors_sel.min(n - 1), n);
                 self.scroll_into_view(self.monitors_row_of());
+            }
+            Surface::Branch => {
+                let n = self.branch_stops().len();
+                if n == 0 {
+                    return ControlFlow::Continue(());
+                }
+                self.branch.sel = mv(self.branch.sel.min(n - 1), n);
+                self.scroll_into_view(self.branch_row_of());
             }
             // A plugin's pane: the cursor walks its STOPS - the lines and rows with an id, the
             // markdown items and the findings (C3) - and the window follows it.

@@ -171,48 +171,70 @@ family (`crates/wire/fixtures/corpus.json`) so letichat's rc checks the same byt
 ## 6. The TUI pane
 
 State, all of it the head's own (`app/branch.rs`): the diff or the sentence why there is none, the
-job reading it (`std::sync::mpsc`, polled beside `refresh_fleet` in `driver.rs`), the cursor, the
-record of where each stop was drawn, the notes so far (`Vec<DiffNote>`), and the marked line a
-note is being typed for.
+thread reading it (`std::sync::mpsc`, collected by `refresh_branch` beside `refresh_fleet` in
+`driver.rs` - the git field's rule: git runs on a thread, never from a paint or a keypress, and a
+test can hold the reader down), the cursor, the record of where each stop was drawn, the notes so
+far (`Vec<Note>`), and the marked line a note is being typed for. The notes outlive the pane and
+go when they are sent.
 
-Rows (`ui/panes/branch.rs`), one screen row per diff line, cut at the width:
+Rows (`ui/panes/branch.rs`), one screen row per file and per diff line, cut at the width - the
+picture `the_pane_draws_the_branch_against_its_base_and_pins_its_picture` pins, with one note
+written:
 
 ```
-branch — pk/75675768/idea-diff-notes-2 against origin/main (merge base 82de940d) · 3 commits · +120 −30 in 5 files
+branch — topic against origin/main (merge base 2b685f73) · 1 commit · +2 −0 in 2 files
 
-▸ crates/bridge/src/diff.rs · modified · +10 −2
-    @@ -40,7 +41,9 @@
-   40  41     /// The diff, as the tool answers it. `error` is present instead of the fields when the folder is
-   41  42     pub fn diff(worktree: &Path, full: bool) -> serde_json::Value {
-   42      -     return serde_json::json!({
-        43  +     let out = branch::read(worktree);
-      ✎ the base rule moved to letibot_wire::branch; read through it
+▸ a.txt · modified · +1 −0
+    @@ -5,6 +5,7 @@
+   5  5   l05
+   6  6   l06
+   7  7   l07
+      8 + l07 and a half
+        ✎ should be None
+   8  9   l08
+   9 10   l09
+  10 11   l10
+  new.txt · added · +1 −0
+    @@ -0,0 +1,1 @@
+      1 + hello
 
-▸ bin.dat · modified · binary
+1 note to hand over - s hands them to the session as one message, del on one drops it
 ```
 
-Stops are the file rows and every line row; a note's row is a stop too, so `del` can name it. An
-added line is `Role::Added` under a `+` in `Success`, a removed one `Role::Removed` under a `-` in
-`Failure`, the gutters and context `Faint`. While the diff is being read the pane says so; when
-the folder is no repository, or has no base, it says git's sentence in full.
+Stops are the file rows and every line row; a note's first row is a stop too, so `del` can name it. A
+note's words wrap whole under its line, continuation rows indented to the note's text column - the
+one row in this pane never cut to the width, because it is the operator's own. An added line is
+`Role::Added` under a `+` in `Success`, a removed one `Role::Removed` under a `-` in `Failure`, a
+note `UserAccent`. A path that does not fit keeps its END - `…` where the head went, then the
+file's name, and in the marked line's foot the line number: a reader needs the name and never the
+first directories. Both gutters are as wide as the widest line number, so the text column stands
+still. While the diff is being read the pane says so; when the folder is no repository, or has no
+base, it says git's sentence in full.
 
 Keys, from the surface's table:
 
 | key | does |
 |---|---|
 | `↑ ↓`, `pgup/pgdn`, the wheel | move, page, scroll |
-| `n` | marks the line under the cursor; the foot says `note for <file>:<line> — type it, enter adds it, esc drops it` |
+| `c` | marks the line under the cursor; the foot says `note for <file>:<line> - type it, enter adds it, esc drops it` |
 | typed text + `enter` | adds the note for the marked line (the pane does not own Enter, like the picker and the rooms) |
-| `s` | sends the batch: one prompt through `App::submit`'s prompt path, the notes cleared, `N notes sent` |
+| `s` | hands the batch to the session: one prompt through `App::prompt_line`, the door every typed line leaves by; the pane closes, and the conversation is where the answer arrives |
 | `del` | on a note's row, drops it |
-| `r` | reads the branch again (a commit made since the pane opened) |
+| `f` | reads the branch again (a commit made since the pane opened) |
 | `?` | the key card |
 | `esc` | a marked line is dropped first; then the pane closes |
+
+`c` and not `n`, `f` and not `r`: a letter means one act on every surface
+(`every_pane_keeps_the_verb_table`), `n` is the rooms' search step and `r` the queue's restart.
+And `s` is the skills pane's own `Act::Hand`, because handing something to the session is one act:
+there a skill's body, here the batch.
 
 While a line is marked, the pane's letters wait: every plain-letter binding carries
 `Guard::EmptyComposer`, and the pane's guard reads the composer as occupied while a note is being
 typed, or the first letter of "should be None" would be `s`. Enter with text and no marked line
-holds the line and says what `n` does. `s` with no notes says so.
+holds the line and says what `c` does. `s` with no notes says so. A batch whose notes were read at
+a head that has moved is refused by the message writer (D4): nothing is sent, the notes stay, and
+`f` reads again.
 
 What the pane joins, as every new screen does (AGENTS.md, "Patterns that recur"): the `Surface`
 enum and its exhaustive tables (`bindings`, `is_list`, `short_name`, `key_name`, `verb`, `about`,
@@ -222,7 +244,10 @@ three tests that walk `Surface::ALL`.
 
 ## 7. Tests, red first
 
-Each step's test is committed before the code that passes it, and fails on lab1x2 before it passes.
+One commit per step, each with its test written first and seen red on lab1x2 (`rcheck-iso.sh`, the
+per-crate log surviving at `/tmp/rcheck-<id>-<crate>.log`) before the code that passes it was
+kept. The wire step's red run named thirteen failing tests and forty passing; the generated
+TypeScript and schema, written by hand where the generator could not run, matched it byte for byte.
 
 1. **wire.** `branch::read` on a fixture repository: a branch of two commits over `main` answers
    the merge base, the counts, one `BranchFile` per changed file with its status, and hunks whose
@@ -234,10 +259,11 @@ Each step's test is committed before the code that passes it, and fails on lab1x
    and is the owner's alone; `POST …/diff/notes` sends ONE prompt whose text is the corpus's
    message, as the fake provider's last request shows, and answers after the daemon's `Accepted`;
    `head_moved` sends nothing; a bad note names itself.
-3. **TUI.** `/branch` opens the pane and it draws the fixture's rows (pinned as the picture below);
-   `n`, a typed line and Enter add a note and draw its row; `s` yields one `Action::Prompt` whose
-   text is the same message and the notes are gone; `del` drops the note; Esc drops the mark before
-   the pane; the three `Surface::ALL` walks hold.
+3. **TUI.** `/branch` opens the pane and it draws the fixture's rows (pinned as the picture above);
+   `c`, a typed line and Enter add a note and draw its row; `s` yields one `Action::Prompt` whose
+   text is the same message, the notes are gone and the pane is closed; `del` drops the note; Esc
+   drops the mark before the pane; a moved head is refused and `f` reads again; a folder that is no
+   repository says so; and the tests that walk `Surface::ALL` hold for the new surface too.
 
 ## 8. Not in this package
 

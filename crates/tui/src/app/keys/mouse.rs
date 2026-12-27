@@ -435,6 +435,7 @@ impl App {
                 }
                 Surface::Jobs => self.jobs_sel = k,
                 Surface::Monitors => self.monitors_sel = k,
+                Surface::Branch => self.branch.sel = k,
                 Surface::PluginPane => self.plugin_sel = k,
                 Surface::Standing => self.standing_sel = k,
                 Surface::Config => self.config_sel = k,

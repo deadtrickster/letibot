@@ -60,6 +60,7 @@ pub const HOST_VERBS: &[&str] = &[
     // spelling of a verb the head answers, so it shadows just as surely.
     "archive",
     "asks",
+    "branch",
     "cells",
     "close",
     "compact",

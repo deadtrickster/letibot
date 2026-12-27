@@ -1224,6 +1224,9 @@ pub struct App {
     pub(crate) fleet_unlisted: usize,
     pub(crate) fleet_job: Option<std::sync::mpsc::Receiver<letibot_sessionlog::Fleet>>,
     pub(crate) fleet_read: u64,
+    /// The `/branch` pane: the branch against its base as last read, the notes on its lines, and
+    /// the line a note is being typed for (`app::branch`).
+    pub(crate) branch: BranchPane,
     /// The workspace's repositories as last read: one for an ordinary workspace, several for a
     /// folder of them (`gitfield::repos_in`).
     pub(crate) git_repos: Vec<std::path::PathBuf>,
@@ -2045,6 +2048,7 @@ impl App {
             fleet_unlisted: 0,
             fleet_job: None,
             fleet_read: 0,
+            branch: BranchPane::shipped(),
             git_repos: Vec::new(),
             git_dir: None,
             gh_refs: None,
@@ -2347,6 +2351,7 @@ mod asks;
 mod attachments;
 mod attention;
 mod background;
+mod branch;
 pub(crate) mod cards_plugin;
 pub(crate) mod chat_adapter;
 pub(crate) mod chat_input;
@@ -2413,6 +2418,10 @@ mod waiting;
 pub use action::*;
 pub(crate) use asks::*;
 pub(crate) use attention::*;
+pub(crate) use branch::BranchPane;
+// The stops are the pane's own; a test names them.
+#[cfg(test)]
+pub(crate) use branch::BranchStop;
 pub(crate) use cards_plugin::*;
 pub(crate) use commands::*;
 pub use editor::*;

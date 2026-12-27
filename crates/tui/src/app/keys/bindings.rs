@@ -122,7 +122,8 @@ pub(crate) enum Act {
     /// Open a conversation's subagents in the picker (→), or close them (←).
     Expand,
     Collapse,
-    /// The skills pane's `s`: hand the skill under the cursor to the session.
+    /// The skills pane's and the branch pane's `s`: hand it to the session - the skill's body, or
+    /// the batch of notes as one message ([`App::branch_send`]).
     Hand,
     /// The queue's other view.
     View,
@@ -182,6 +183,15 @@ pub(crate) enum Act {
     RoomSearchStep(bool),
     /// The pane's `?`: the card listing every key the pane takes.
     Keys,
+    /// The `/branch` pane's `c`: mark the line under the cursor for a note. The note is typed, and
+    /// Enter adds it to the batch ([`App::branch_mark`]).
+    Mark,
+    /// The `/branch` pane's `del`: the note under the cursor leaves the batch
+    /// ([`App::branch_drop_note`]).
+    DropNote,
+    /// The `/branch` pane's `f`: read the branch again, for a commit made since the pane opened
+    /// ([`App::branch_read_again`]).
+    ReadAgain,
 }
 
 /// The verb a shared key stands for. [`VERBS`] gives each shared key one class, and every list pane
@@ -224,9 +234,12 @@ impl Act {
             Act::Page => Class::Page,
             Act::Filter => Class::Filter,
             Act::Open | Act::ResendSend => Class::Open,
-            Act::Remove | Act::Verb(Verb::Rm) | Act::KillJob | Act::Retire | Act::DismissSend => {
-                Class::Remove
-            }
+            Act::Remove
+            | Act::Verb(Verb::Rm)
+            | Act::KillJob
+            | Act::Retire
+            | Act::DismissSend
+            | Act::DropNote => Class::Remove,
             Act::View | Act::RoomCursor => Class::NextView,
             _ => Class::Own,
         }
@@ -562,6 +575,38 @@ const MONITORS: &[Binding] = &[
     LIST_PAGE,
     WHEEL,
 ];
+// The branch pane: what acts on the row under the cursor first, then the batch, then `?` - a bar
+// at eighty columns keeps its head.
+const BRANCH: &[Binding] = &[
+    LIST,
+    b(
+        &[On::Char('c')],
+        Empty,
+        Act::Mark,
+        Text("marks the line under the cursor for a note"),
+    ),
+    b(
+        &[On::Char('s')],
+        Empty,
+        Act::Hand,
+        Text("hands the notes to the session as one message"),
+    ),
+    b(
+        &[On::Delete],
+        Empty,
+        Act::DropNote,
+        Text("drops the note under the cursor"),
+    ),
+    b(
+        &[On::Char('f')],
+        Empty,
+        Act::ReadAgain,
+        Text("reads the branch again"),
+    ),
+    b(&[On::Char('?')], Empty, Act::Keys, Text("keys")),
+    LIST_PAGE,
+    WHEEL,
+];
 const JOB_OUT: &[Binding] = &[
     b(UPDOWN, Always, Act::Scroll, Text("scroll")),
     b(&[On::Right], Empty, Act::PageOut, Text("next page")),
@@ -714,6 +759,7 @@ impl Surface {
             Surface::Jobs => JOBS,
             Surface::JobOut => JOB_OUT,
             Surface::Monitors => MONITORS,
+            Surface::Branch => BRANCH,
             Surface::PluginPane => PLUGIN,
             Surface::PluginDetail => PLUGIN_DETAIL,
             Surface::Listing => LISTING,
@@ -750,6 +796,7 @@ impl Surface {
             | Surface::Subagents
             | Surface::Jobs
             | Surface::Monitors
+            | Surface::Branch
             | Surface::PluginPane
             | Surface::Listing
             | Surface::Search
@@ -783,6 +830,7 @@ impl Surface {
             Surface::Jobs => "jobs",
             Surface::JobOut => "job's output",
             Surface::Monitors => "monitors",
+            Surface::Branch => "branch",
             Surface::PluginPane => "pane",
             Surface::PluginDetail => "row read whole",
             Surface::Listing => "listing",
@@ -811,6 +859,7 @@ impl Surface {
             Surface::Jobs => "jobs",
             Surface::JobOut => "jobout",
             Surface::Monitors => "monitors",
+            Surface::Branch => "branch",
             Surface::PluginPane => "pane",
             Surface::PluginDetail => "detail",
             Surface::Listing => "listing",
@@ -834,6 +883,7 @@ impl Surface {
             Surface::Todos => Some("/todo rm N removes one of yours"),
             Surface::Rooms => Some("type to post · >N text replies · /dm NAME text"),
             Surface::Skills => Some("/skills NAME text hands it with a line"),
+            Surface::Branch => Some("type a note for the marked line · enter adds it"),
             _ => None,
         }
     }
@@ -871,6 +921,7 @@ impl Surface {
             Surface::Subagents => Some("/subagents"),
             Surface::Jobs => Some("/jobs"),
             Surface::Monitors => Some("/monitors"),
+            Surface::Branch => Some("/branch"),
             Surface::PluginPane => Some("/pane NAME"),
             Surface::SubOut => Some("/peek ID"),
             Surface::Rooms => Some("/rooms"),
@@ -937,14 +988,23 @@ impl Surface {
             }
             Surface::PluginDetail => "one row of a plugin's pane, read whole",
             Surface::Keys => "every key the pane under it takes, and what each one does",
+            Surface::Branch => {
+                "this session's branch against its base, file by file and line by line: `c` marks \
+                 a line, the note you type and Enter add it to the batch, `s` hands the batch to \
+                 the session as one message"
+            }
         }
     }
 }
 
 impl App {
-    /// The binding a key reaches on surface `s`, guard and all - the dispatch's question.
+    /// The binding a key reaches on surface `s`, guard and all - the dispatch's question. A note
+    /// being typed on the branch pane takes every letter: the pane's letters wait for an empty
+    /// composer as though the line were there already, or the first letter of "should be None"
+    /// would be `s`.
     pub(crate) fn binding_for(&self, s: Surface, k: &Key) -> Option<Binding> {
-        let empty = self.editor.text().is_empty();
+        let empty = self.editor.text().is_empty()
+            && !(s == Surface::Branch && self.branch.marked.is_some());
         s.bindings().iter().copied().find(|b| {
             (b.guard == Guard::Always || empty)
                 && b.on

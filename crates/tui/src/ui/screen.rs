@@ -1405,6 +1405,13 @@ impl App {
                 let kept = self.monitor_hits().len();
                 self.filtered_window(rows, room, kept)
             }
+            // The branch against its base, one row per file and per diff line, through `pane_window`
+            // so it scrolls and pages like every long pane. The diff was read on a thread; the paint
+            // only lays it out.
+            Drawn::Surface(Surface::Branch) => {
+                let rows = self.branch_lines(w);
+                self.pane_window(rows, room)
+            }
             // A plugin's pane, drawn through `pane_window` like every other: its own
             // document is as long as a project's plan is, so it scrolls and pages with the
             // keys the bar names.

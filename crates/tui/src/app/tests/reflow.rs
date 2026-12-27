@@ -169,6 +169,10 @@ pub(super) fn cases() -> Vec<Case> {
             name: "rooms",
             build: rooms,
         },
+        Case {
+            name: "branch",
+            build: branch,
+        },
     ]
 }
 
@@ -863,6 +867,22 @@ fn rooms() -> (App, Expect) {
             // The older pin has a row of its own only where the pane is tall enough to give it one.
             .vis_from("#1 s-a:", 0, 24)
             .cut(PINNED_LINE),
+    )
+}
+
+/// The branch pane (`/branch`): a path long enough to cut at every width, two notes - one long
+/// enough to wrap at eighty - and a line marked for a third, at four-digit line numbers: the
+/// gutters at their widest. The fixture is `tests/branch.rs`'s, the one its two goldens read.
+fn branch() -> (App, Expect) {
+    (
+        super::branch::picture(),
+        Expect::default()
+            .vis_from("why eight lines of context here?", 80, 24)
+            // The file's name, whatever the width gives up of its path.
+            .vis_from("branch_pane_picture.rs", 80, 24)
+            .vis_from("branch_pane_picture.rs:1239", 200, 60)
+            .cut(super::branch::LONG_PATH)
+            .cut(super::branch::LONG_NOTE),
     )
 }
 

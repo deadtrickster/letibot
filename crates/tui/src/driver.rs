@@ -501,6 +501,8 @@ impl Link {
         app.warm_at_files();
         app.refresh_github_refs();
         app.refresh_fleet();
+        // The `/branch` pane's reading of the branch, for the same reason: it runs git.
+        app.refresh_branch();
         // And the model check a held message waits on (`app::reach`) - collected here for the
         // same reason: a probe is a network round trip, and the loop never waits on one.
         app.poll_reach();

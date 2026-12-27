@@ -1,0 +1,60 @@
+  one@lab2x1  ~/Projects/letibot/letibot                                                                                                                                    1/1 · qwen-3.8-flash-next?
+  branch — pk/75675768/idea-diff-notes-2 against origin/main (merge base 82de940d) · 7 commits · +6104 −3 in 3 files
+
+    crates/tui/src/app/tests/data/some/very/long/directory/path/that/is/cut/at/eighty/columns/branch_pane_picture.rs · modified · +2 −1
+      @@ -1234,8 +1234,9 @@
+    1234 1234   fn read_with(dir: &Path, limits: &Limits) -> Result<BranchDiff, ReadError> {
+              ✎ why eight lines of context here?
+    1235 1235       let head = head(dir)?;
+    1236      -     let text = text_of(dir, &path)?;
+         1236 +     let text = show(dir, rev, path)?;
+              ✎ this should be Option<&str>: the reader answers a borrowed line and nobody owns it, so by value every caller clones the whole file's text for nothing
+    1237 1237       let mut files = Vec::new();
+    1238 1238       for (i, c) in counts.iter().enumerate() {
+  ▸      1239 +         // a removed line is the base's, numbered on the base's side
+    1239 1240           let binary = c.added.is_none() || c.removed.is_none();
+    crates/wire/src/diffnotes.rs · modified · +1 −0
+      @@ -46,2 +46,3 @@
+      46   46   pub fn message(dir: &Path, diff: &BranchDiff, notes: &[Note]) -> Result<String, NoteError> {
+           47 +     check(notes)?;
+      47   48       let now = branch::head_of(dir)?;
+    docs/diff-notes.md · modified · +6100 −0
+        6100 changed lines - over the pane's budget, not shown
+
+  note for crates/tui/src/app/tests/data/some/very/long/directory/path/that/is/cut/at/eighty/columns/branch_pane_picture.rs:1239 - type it, enter adds it, esc drops it · 2 notes to hand over
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ›                                                                                                                                                                                                │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+          ↑↓ moves · c marks the line under the cursor for a note · s hands the notes to the session as one message · del drops the note under the cursor · f reads the branch again · ? keys

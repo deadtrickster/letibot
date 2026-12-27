@@ -387,8 +387,8 @@ fn every_listed_slash_command_is_one_this_head_answers() {
         // The observable for a pane toggle is the pane: `ctrl-p` and `/subagents` return `None` and
         // say nothing, because a screen appearing or disappearing is its own feedback. So "something
         // happened" is an action, a line said, or a pane changing state - checked by diffing flags.
-        let panes = |a: &App| {
-            (
+        let panes = |a: &App| -> Vec<bool> {
+            vec![
                 a.is_open(Surface::Help),
                 a.is_open(Surface::Stats),
                 a.is_open(Surface::Picker),
@@ -396,18 +396,17 @@ fn every_listed_slash_command_is_one_this_head_answers() {
                 a.is_open(Surface::Subagents),
                 a.is_open(Surface::Jobs),
                 a.is_open(Surface::Config),
+                a.is_open(Surface::Branch),
                 a.pick == Some(Pick::Mode),
                 a.pick == Some(Pick::Model),
                 // The card has two settings, so a verb that opens one
                 // is a verb that did something - and this closure is where "something"
                 // is defined for the self-documentation check.
                 a.pick == Some(Pick::Verbosity),
-                // And the repo card, which `/repo` and a click on the git field open - one
-                // entry with the diff card's, both the head's own, because a tuple compares only
-                // up to twelve.
+                // And the repo card, which `/repo` and a click on the git field open.
                 matches!(a.pick, Some(Pick::Diff | Pick::Repo)),
                 a.slash_out.is_some(),
-            )
+            ]
         };
         let before = panes(&a);
         let action = a.submit(format!("/{name}"));

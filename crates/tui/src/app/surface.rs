@@ -55,6 +55,10 @@ pub(crate) enum Surface {
     /// Every key the pane under it takes, one row each - the pane's `?`. A reading surface: the
     /// rows are the surface's own table, so the card cannot name a key the pane does not take.
     Keys,
+    /// This session's branch against its base, line by line, with the person's notes on its
+    /// lines - `/branch`. `c` marks a line, the note is typed and Enter adds it, `s` hands the
+    /// batch to the session as one message (`app::branch`).
+    Branch,
     /// A conversation search's hits over the project's sessions - the find bar's wider scope. The
     /// bar still owns the keys; this draws what it found, and Enter opens the conversation.
     Search,
@@ -76,14 +80,18 @@ impl Surface {
     }
 
     /// Does this surface take Enter even when the Enter has nothing to do with it. Every surface
-    /// owns Enter except the two where a TYPED LINE is the answer - the session picker and the
-    /// todos list - and `submit` routes the words to those, so a stray line cannot be sent instead.
+    /// owns Enter except the three where a TYPED LINE is the answer - the session picker, the
+    /// todos list and the rooms - and the branch pane, where the typed line is the note for the
+    /// marked line; `submit` routes the words to those, so a stray line cannot be sent instead.
     pub(crate) fn owns_enter(self) -> bool {
-        !matches!(self, Surface::Picker | Surface::Todos | Surface::Rooms)
+        !matches!(
+            self,
+            Surface::Picker | Surface::Todos | Surface::Rooms | Surface::Branch
+        )
     }
 
     /// Every surface, for the tests and the generated help that walk them.
-    pub(crate) const ALL: [Surface; 21] = [
+    pub(crate) const ALL: [Surface; 22] = [
         Surface::Help,
         Surface::Stats,
         Surface::Picker,
@@ -104,6 +112,7 @@ impl Surface {
         Surface::Listing,
         Surface::Rooms,
         Surface::Keys,
+        Surface::Branch,
         Surface::Search,
     ];
 }
@@ -433,6 +442,11 @@ impl App {
             Surface::Skills => Some(Action::ListSkills),
             // The first poll goes out now and the view polls on while it is on the stack.
             Surface::Rooms => self.open_rooms(),
+            // The branch is read from the loop on a thread; the opening only asks for a fresh read.
+            Surface::Branch => {
+                self.branch_open();
+                None
+            }
             Surface::Subagents => {
                 self.fold_subagents();
                 None

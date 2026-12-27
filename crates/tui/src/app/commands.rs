@@ -782,6 +782,9 @@ impl App {
             }
             // What this session is watching - the monitors the model armed.
             "monitors" => self.toggle_surface(Surface::Monitors),
+            // What this session's branch did against its base, line by line, with notes on its
+            // lines that go back to the session as one message (`app::branch`).
+            "branch" => self.toggle_surface(Surface::Branch),
             // The plugin panes this session has - C3/C4's `pane_` hooks. Bare, it is the
             // list of them by title, and Enter or a click on a row opens it; `/pane NAME` opens
             // one through the same door, asking the daemon for a fresh look as it opens.
@@ -1657,6 +1660,7 @@ pub(crate) const SLASH_COMMANDS: &[(&str, &str)] = &[
     ("jobs", "verb.jobs"),
     ("asks", "verb.asks"),
     ("monitors", "verb.monitors"),
+    ("branch", "verb.branch"),
     ("pane", "verb.pane"),
     ("plugin", "verb.plugin"),
     ("queue", "verb.queue"),

@@ -118,6 +118,11 @@ impl App {
         if self.focused_surface() == Some(Surface::Picker) {
             return self.pick(text.trim());
         }
+        // The `/branch` pane takes the line as the note for the line `c` marked (`app::branch`):
+        // not a prompt, and not spent as one.
+        if self.focused_surface() == Some(Surface::Branch) {
+            return self.branch_note_typed(&text);
+        }
         // In the rooms view a line is a message to the selected channel - or, when a chat layer
         // owns the input surface, whatever that layer answers `command_chat` with.
         if self.focused_surface() == Some(Surface::Rooms) {
@@ -154,6 +159,15 @@ impl App {
             );
             return None;
         }
+        self.prompt_line(text)
+    }
+
+    /// The tail of [`App::submit`]: a line as a prompt, with everything that means here - held
+    /// while there is no daemon, while a command waits on the person, or while the model is out of
+    /// reach; the chips and the contexts read; the echo kept until the transcript takes the words
+    /// over. The `/branch` pane's batch of notes leaves through this same door (`app::branch`): one
+    /// message the person wrote, if not typed.
+    pub(crate) fn prompt_line(&mut self, text: String) -> Option<Action> {
         // A line typed into a head with no daemon must not look sent. Everything else a key does is local, so this is
         // the one place a detached head could lie quietly.
         if self.detached() {
