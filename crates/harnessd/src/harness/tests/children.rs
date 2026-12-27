@@ -2254,6 +2254,7 @@ fn a_stop_takes_the_sessions_children_before_it_takes_the_session() {
         // falls back to `message from session `<id>`` - see `message_from_a_session`.
         parent: None,
         at_boundary: false,
+        opening: false,
         cheap: false,
         switch_ask: None,
         blobs: None,
@@ -2282,6 +2283,7 @@ fn a_stop_takes_the_sessions_children_before_it_takes_the_session() {
         // falls back to `message from session `<id>`` - see `message_from_a_session`.
         parent: None,
         at_boundary: false,
+        opening: false,
         cheap: false,
         switch_ask: None,
         blobs: None,
@@ -2766,6 +2768,7 @@ fn a_parents_message_is_the_childs_steering_and_not_the_operators_words() {
         // falls back to `message from session `<id>`` - see `message_from_a_session`.
         parent: None,
         at_boundary: false,
+        opening: false,
         cheap: false,
         switch_ask: None,
         blobs: None,
@@ -2838,6 +2841,7 @@ fn a_handed_back_message_comes_out_of_the_next_poll_still_the_operators() {
         // falls back to `message from session `<id>`` - see `message_from_a_session`.
         parent: None,
         at_boundary: false,
+        opening: false,
         cheap: false,
         switch_ask: None,
         blobs: None,
