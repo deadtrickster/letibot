@@ -3416,6 +3416,9 @@ impl ToolRuntime {
         // it lands in the corpus, and an approval re-probes the boundary for the NEXT call; this
         // one is not retried, because its output is already written.
         let mut invocation = invocation;
+        if let Some(note) = self.backend.take_note() {
+            invocation = invocation.with_note(note);
+        }
         // One line, on the result, saying what the row is. The model called `bash` and the
         // transcript says `write`; a difference it cannot account for is one it reads as a
         // harness bug and works around.

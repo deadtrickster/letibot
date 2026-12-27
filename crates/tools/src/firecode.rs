@@ -14,6 +14,7 @@ pub mod boot;
 pub mod cli;
 pub mod held;
 pub mod keep;
+mod revive;
 
 /// Where the `firecode` CLI is. `$FIRECODE_BIN`, else `firecode` on `PATH`.
 pub fn firecode_bin() -> PathBuf {
@@ -79,8 +80,11 @@ struct Live {
     session: String,
     bin: PathBuf,
     project: PathBuf,
-    run: String,
+    run: revive::Run,
     mounted: bool,
+    /// What it was booted with, to boot it again.
+    spec: Arc<FirecodeSpec>,
+    revivals: Arc<revive::Revivals>,
 }
 
 /// The VMs this process's live backends hold. A backend registers when its VM is up and leaves when
@@ -99,21 +103,26 @@ pub fn down_all() {
                 // Bounded: this runs at the daemon's last act, and a `down` whose client never
                 // answers would hold the stop for ever - which is the whole reason they are run
                 // at once.
-                let _ = crate::rpc::run_bounded(
-                    &vm.bin,
-                    &[
-                        "down".to_string(),
-                        "--project".to_string(),
-                        vm.project.display().to_string(),
-                    ],
-                    CLIENT_TIMEOUT,
-                );
+                down_client(&vm.bin, &vm.project);
             })
         })
         .collect();
     for d in downs {
         let _ = d.join();
     }
+}
+
+/// `firecode down` on `project`, bounded.
+fn down_client(bin: &Path, project: &Path) {
+    let _ = crate::rpc::run_bounded(
+        bin,
+        &[
+            "down".to_string(),
+            "--project".to_string(),
+            project.display().to_string(),
+        ],
+        CLIENT_TIMEOUT,
+    );
 }
 
 /// Whether a VM this process booted for `session` is still up.
@@ -220,15 +229,7 @@ impl Drop for Unwind<'_> {
             // Bounded, because this is an undo and an undo that never returns is a placement that
             // never fails: a client waiting on a reply that is not coming is exactly the shape
             // [`CLIENT_TIMEOUT`] exists for.
-            let _ = crate::rpc::run_bounded(
-                self.bin,
-                &[
-                    "down".to_string(),
-                    "--project".to_string(),
-                    self.project.display().to_string(),
-                ],
-                CLIENT_TIMEOUT,
-            );
+            down_client(self.bin, self.project);
         }
         if self.remove {
             let _ = std::fs::remove_dir_all(self.project);
@@ -290,6 +291,7 @@ impl Confinement for FirecodeConfinement {
     }
 
     fn wrap(&self, plan: &ConfinePlan<'_>) -> Result<Vec<String>, ExecError> {
+        revive::ensure_up(&self.project).map_err(ExecError::Spawn)?;
         Ok(self.prefix(plan.cwd))
     }
 
@@ -309,8 +311,10 @@ pub struct FirecodeBackend {
     writable: bool,
     /// The sibling directory `down` will leave the guest's tree in, once known.
     landed: std::sync::Mutex<Option<PathBuf>>,
-    /// The run id, from `firecode info --json`, for a listing.
-    run: String,
+    /// The run, from `firecode info --json`: its id is a listing's, and a revival changes it.
+    run: revive::Run,
+    /// The revivals this session has been told of.
+    told: revive::Told,
     /// Why the copy has none of its source's layers, when it has none - a `layer inherit`
     /// this firecode does not have, or one that refused. Said in [`ExecBackend::describe`].
     layers: Option<String>,
@@ -700,6 +704,178 @@ fn firecode_env(spec: &FirecodeSpec) -> Vec<(String, String)> {
     out
 }
 
+/// This boot's place in the box's queue, and the deadlines the load gives it.
+fn admit(spec: &FirecodeSpec) -> Result<boot::Admitted, BackendError> {
+    match &spec.boot {
+        Some(q) => q
+            .admit(&spec.name, &boot::LoadSample::read)
+            .map_err(BackendError::Io),
+        None => Ok(boot::Admitted::unqueued(boot::LoadSample::read())),
+    }
+}
+
+/// Boot a VM on `project` as it stands. Answers the run, and why it has no inherited layers.
+fn boot(
+    spec: &FirecodeSpec,
+    bin: &Path,
+    project: &Path,
+    mounted: bool,
+    admitted: &boot::Admitted,
+    unwind: &mut Unwind<'_>,
+) -> Result<(String, Option<String>), BackendError> {
+    // Layers are attached to a PATH, and the copy has a path of its own: the source's
+    // toolchain layers are what the guest needs to build this tree. A firecode without the
+    // verb still boots the copy on its base image. Mounted, there is nothing to inherit onto.
+    let layers = if mounted {
+        None
+    } else {
+        let args = vec![
+            "layer".to_string(),
+            "inherit".to_string(),
+            spec.source.display().to_string(),
+            "--project".to_string(),
+            project.display().to_string(),
+        ];
+        match crate::rpc::run_bounded(bin, &args, LAYER_TIMEOUT) {
+            crate::rpc::Ended::Answered(out) if out.status.success() => None,
+            crate::rpc::Ended::Answered(out) => {
+                let said = String::from_utf8_lossy(&out.stderr).into_owned();
+                let why = if said.contains("usage:") && !said.contains("inherit") {
+                    "this firecode has no `layer inherit`".to_string()
+                } else {
+                    format!("`layer inherit` refused: {}", said.trim())
+                };
+                Some(format!(
+                    "no layer inheritance ({why}); the guest builds on base-image toolchains"
+                ))
+            }
+            crate::rpc::Ended::TimedOut => Some(format!(
+                "no layer inheritance (`layer inherit` did not answer within {} s, and was \
+                 killed with everything it had started); the guest builds on base-image \
+                 toolchains",
+                LAYER_TIMEOUT.as_secs()
+            )),
+            crate::rpc::Ended::Unstartable(why) => Some(format!(
+                "no layer inheritance ({why}); the guest builds on base-image toolchains"
+            )),
+        }
+    };
+
+    let mut args = vec![
+        "up".to_string(),
+        "--project".to_string(),
+        project.display().to_string(),
+    ];
+    // The dependency sources the guest has not got: read-only at their own paths, so a
+    // `~/.cargo/git/checkouts/...` read resolves inside the VM as it does out here. Before
+    // the caller's own words, which are the operator's and may repeat a flag.
+    for dir in &spec.dep_sources {
+        args.push("--add-dir".to_string());
+        args.push(dir.display().to_string());
+    }
+    args.extend(spec.up_args.iter().cloned());
+    // Item 1: every run letibot starts says who owns it, in which project, and what for - the
+    // flags a firecode that has them reads, and the pairs beside them for one that has not.
+    if let Some(stamp) = spec.stamp() {
+        args.extend(stamp.flags());
+    }
+    if spec.mount_rw {
+        args.push("--mount-rw".to_string());
+    }
+    if let Some(check) = &spec.verify {
+        args.push("--verify".to_string());
+        args.push(check.clone());
+    }
+    let stop = || spec.stop.hit();
+    let up = match crate::rpc::run_bounded_env_until(
+        bin,
+        &args,
+        admitted.up,
+        &firecode_env(spec),
+        &stop,
+    ) {
+        crate::rpc::Ended::Answered(out) => out,
+        // A stop reached the boot in flight: the client was killed with everything it started,
+        // so the run is told to go down and the copy goes with it, and the answer says which
+        // of the two endings this was rather than blaming a deadline that never passed.
+        crate::rpc::Ended::TimedOut if spec.stop.hit() => {
+            unwind.vm = true;
+            return Err(BackendError::Io(
+                crate::builtins::task::stopped_while_opening("booting the VM"),
+            ));
+        }
+        crate::rpc::Ended::TimedOut => {
+            // A boot nobody can see the end of is not a VM to hand to a session. The run
+            // may exist, so the unwind below is told to bring one down - bounded since
+            // [`CLIENT_TIMEOUT`] is what `down` is given - and the copy goes with it.
+            unwind.vm = true;
+            return Err(BackendError::Io(format!(
+                "`firecode up` did not answer within {} s ({}): it was killed together with \
+                 everything it had started, the VM it may have booted is being brought down, \
+                 and {} it was booted on is {}. Nothing was placed",
+                admitted.up.as_secs(),
+                admitted.said(),
+                if unwind.remove {
+                    format!("the copy of {}", spec.source.display())
+                } else {
+                    format!("the tree {}", project.display())
+                },
+                if unwind.remove { "removed" } else { "kept" },
+            )));
+        }
+        crate::rpc::Ended::Unstartable(why) => return Err(BackendError::Io(why)),
+    };
+    if !up.status.success() {
+        return Err(BackendError::Io(format!(
+            "firecode up refused ({}, at {}): {}",
+            up.status,
+            admitted.said(),
+            String::from_utf8_lossy(&up.stderr).trim()
+        )));
+    }
+    // A stop that landed in the instant between the client answering and here: the VM is up,
+    // so the unwind brings it down rather than leaving it for a session that never opens.
+    if spec.stop.hit() {
+        unwind.vm = true;
+        return Err(BackendError::Io(
+            crate::builtins::task::stopped_while_opening("booting the VM"),
+        ));
+    }
+    unwind.vm = true;
+    let run = run_id(bin, project).unwrap_or_default();
+    // The stamp, again in firecode's own run directory: `--owner` is the newer door, and this
+    // file is what a discovery pass with no store reads.
+    if let Some(stamp) = spec.stamp()
+        && let Some(runs) = held::runs_dir(bin)
+    {
+        let _ = std::fs::write(runs.join(&run).join("owner"), stamp.owner());
+    }
+    Ok((run, layers))
+}
+
+/// One command in the guest of `project`'s VM, with stdout and stderr apart.
+fn guest_command(
+    bin: &Path,
+    project: &Path,
+    cwd: &Path,
+    command: &str,
+    within: Duration,
+) -> Result<std::process::Output, BackendError> {
+    let args = vec![
+        "in".to_string(),
+        "--project".to_string(),
+        project.display().to_string(),
+        "--cwd".to_string(),
+        cwd.display().to_string(),
+        command.to_string(),
+    ];
+    match crate::rpc::run_bounded(bin, &args, within) {
+        crate::rpc::Ended::Answered(out) => Ok(out),
+        crate::rpc::Ended::TimedOut => Err(BackendError::Io(guest_lost_its_reply(cwd, within))),
+        crate::rpc::Ended::Unstartable(why) => Err(BackendError::Io(format!("firecode in: {why}"))),
+    }
+}
+
 impl FirecodeBackend {
     /// Copy the workspace, boot a VM on the copy, and wait until it takes
     /// commands. Every failure names the door: the copy, the boot, or the first
@@ -740,19 +916,18 @@ impl FirecodeBackend {
         }
         // The slot is held through the copy, the boot and the first command, and released when
         // `admitted` drops, on every path out of here.
-        let admitted = match &spec.boot {
-            Some(q) => q
-                .admit(&spec.name, &boot::LoadSample::read)
-                .map_err(BackendError::Io)?,
-            None => boot::Admitted::unqueued(boot::LoadSample::read()),
-        };
+        let admitted = admit(spec)?;
         let mounted = spec.mount_rw || mounts(&spec.source);
         let project = if mounted {
             spec.source.clone()
         } else {
             spec.cache.join(&spec.name)
         };
-        if !mounted && project.exists() {
+        // A session's own copy is named by its id, so an earlier run on it is this session's.
+        let reopened = !mounted
+            && spec.owner.as_ref() == Some(&spec.name)
+            && revive::reopen(&bin, &project).map_err(BackendError::Io)?;
+        if !mounted && !reopened && project.exists() {
             return Err(BackendError::Io(format!(
                 "{} already exists; a child's copy is made once and named by its session",
                 project.display()
@@ -769,9 +944,9 @@ impl FirecodeBackend {
             project: &project,
             vm: false,
             armed: true,
-            remove: !mounted,
+            remove: !mounted && !reopened,
         };
-        if !mounted {
+        if !mounted && !reopened {
             copy_tree(
                 &spec.source,
                 &project,
@@ -799,128 +974,8 @@ impl FirecodeBackend {
             ));
         }
 
-        // Layers are attached to a PATH, and the copy has a path of its own: the source's
-        // toolchain layers are what the guest needs to build this tree. A firecode without the
-        // verb still boots the copy on its base image. Mounted, there is nothing to inherit onto.
-        let layers = if mounted {
-            None
-        } else {
-            let args = vec![
-                "layer".to_string(),
-                "inherit".to_string(),
-                spec.source.display().to_string(),
-                "--project".to_string(),
-                project.display().to_string(),
-            ];
-            match crate::rpc::run_bounded(&bin, &args, LAYER_TIMEOUT) {
-                crate::rpc::Ended::Answered(out) if out.status.success() => None,
-                crate::rpc::Ended::Answered(out) => {
-                    let said = String::from_utf8_lossy(&out.stderr).into_owned();
-                    let why = if said.contains("usage:") && !said.contains("inherit") {
-                        "this firecode has no `layer inherit`".to_string()
-                    } else {
-                        format!("`layer inherit` refused: {}", said.trim())
-                    };
-                    Some(format!(
-                        "no layer inheritance ({why}); the guest builds on base-image toolchains"
-                    ))
-                }
-                crate::rpc::Ended::TimedOut => Some(format!(
-                    "no layer inheritance (`layer inherit` did not answer within {} s, and was \
-                     killed with everything it had started); the guest builds on base-image \
-                     toolchains",
-                    LAYER_TIMEOUT.as_secs()
-                )),
-                crate::rpc::Ended::Unstartable(why) => Some(format!(
-                    "no layer inheritance ({why}); the guest builds on base-image toolchains"
-                )),
-            }
-        };
-
-        let mut args = vec![
-            "up".to_string(),
-            "--project".to_string(),
-            project.display().to_string(),
-        ];
-        // The dependency sources the guest has not got: read-only at their own paths, so a
-        // `~/.cargo/git/checkouts/...` read resolves inside the VM as it does out here. Before
-        // the caller's own words, which are the operator's and may repeat a flag.
-        for dir in &spec.dep_sources {
-            args.push("--add-dir".to_string());
-            args.push(dir.display().to_string());
-        }
-        args.extend(spec.up_args.iter().cloned());
-        // Item 1: every run letibot starts says who owns it, in which project, and what for - the
-        // flags a firecode that has them reads, and the pairs beside them for one that has not.
-        if let Some(stamp) = spec.stamp() {
-            args.extend(stamp.flags());
-        }
-        if spec.mount_rw {
-            args.push("--mount-rw".to_string());
-        }
-        if let Some(check) = &spec.verify {
-            args.push("--verify".to_string());
-            args.push(check.clone());
-        }
-        let stop = || spec.stop.hit();
-        let up = match crate::rpc::run_bounded_env_until(
-            &bin,
-            &args,
-            admitted.up,
-            &firecode_env(spec),
-            &stop,
-        ) {
-            crate::rpc::Ended::Answered(out) => out,
-            // A stop reached the boot in flight: the client was killed with everything it started,
-            // so the run is told to go down and the copy goes with it, and the answer says which
-            // of the two endings this was rather than blaming a deadline that never passed.
-            crate::rpc::Ended::TimedOut if spec.stop.hit() => {
-                unwind.vm = true;
-                return Err(BackendError::Io(
-                    crate::builtins::task::stopped_while_opening("booting the VM"),
-                ));
-            }
-            crate::rpc::Ended::TimedOut => {
-                // A boot nobody can see the end of is not a VM to hand to a session. The run
-                // may exist, so the unwind below is told to bring one down - bounded since
-                // [`CLIENT_TIMEOUT`] is what `down` is given - and the copy goes with it.
-                unwind.vm = true;
-                return Err(BackendError::Io(format!(
-                    "`firecode up` did not answer within {} s ({}): it was killed together with \
-                     everything it had started, the VM it may have booted is being brought down, \
-                     and the copy of {} it was booted on is removed. Nothing was placed",
-                    admitted.up.as_secs(),
-                    admitted.said(),
-                    spec.source.display()
-                )));
-            }
-            crate::rpc::Ended::Unstartable(why) => return Err(BackendError::Io(why)),
-        };
-        if !up.status.success() {
-            return Err(BackendError::Io(format!(
-                "firecode up refused ({}, at {}): {}",
-                up.status,
-                admitted.said(),
-                String::from_utf8_lossy(&up.stderr).trim()
-            )));
-        }
-        // A stop that landed in the instant between the client answering and here: the VM is up,
-        // so the unwind brings it down rather than leaving it for a session that never opens.
-        if spec.stop.hit() {
-            unwind.vm = true;
-            return Err(BackendError::Io(
-                crate::builtins::task::stopped_while_opening("booting the VM"),
-            ));
-        }
-        unwind.vm = true;
-        let run = run_id(&bin, &project).unwrap_or_default();
-        // The stamp, again in firecode's own run directory: `--owner` is the newer door, and this
-        // file is what a discovery pass with no store reads.
-        if let Some(stamp) = spec.stamp()
-            && let Some(runs) = held::runs_dir(&bin)
-        {
-            let _ = std::fs::write(runs.join(&run).join("owner"), stamp.owner());
-        }
+        let (run, layers) = boot(spec, &bin, &project, mounted, &admitted, &mut unwind)?;
+        let run = revive::Run::new(run);
 
         let processes = if spec.exec {
             let confine =
@@ -944,6 +999,12 @@ impl FirecodeBackend {
             project: project.clone(),
             run: run.clone(),
             mounted,
+            // The stop was the opening's: a revival is a call of the open session.
+            spec: Arc::new(FirecodeSpec {
+                stop: crate::builtins::task::Stop::none(),
+                ..spec.clone()
+            }),
+            revivals: Arc::default(),
         });
         let mut b = FirecodeBackend {
             bin,
@@ -952,6 +1013,7 @@ impl FirecodeBackend {
             processes,
             writable: spec.writable,
             landed: std::sync::Mutex::new(None),
+            told: revive::Told::default(),
             run,
             layers,
             verify: spec.verify.clone(),
@@ -1007,7 +1069,10 @@ impl FirecodeBackend {
             }
             None => firecode_available().map_err(BackendError::Io)?,
         };
-        let run = run_id(&bin, &project).unwrap_or_default();
+        // Shared with the parent when this process holds its VM, so a revival moves both.
+        let run = revive::run_of(&project)
+            .unwrap_or_else(|| revive::Run::new(run_id(&bin, &project).unwrap_or_default()));
+        let told = revive::told_so_far(&project);
         let processes = if exec {
             // The parent's VM, booted with whatever this box binds: this process answers for the
             // same box, so the job's account names the same sources the boot did.
@@ -1027,6 +1092,7 @@ impl FirecodeBackend {
             processes,
             writable,
             landed: std::sync::Mutex::new(None),
+            told,
             run,
             layers: None,
             verify: None,
@@ -1067,6 +1133,7 @@ impl FirecodeBackend {
             processes: None,
             writable: false,
             landed: std::sync::Mutex::new(None),
+            told: revive::Told::default(),
             run: live.run,
             layers: None,
             verify: None,
@@ -1130,8 +1197,8 @@ impl FirecodeBackend {
         self.processes.as_ref()
     }
 
-    pub fn run_id(&self) -> &str {
-        &self.run
+    pub fn run_id(&self) -> String {
+        self.run.id()
     }
 
     /// The deadline this backend gives one control command in the guest, as a test may set
@@ -1170,28 +1237,21 @@ impl FirecodeBackend {
         command: &str,
         within: Duration,
     ) -> Result<(Vec<u8>, i32), BackendError> {
-        let args = vec![
-            "in".to_string(),
-            "--project".to_string(),
-            self.project.display().to_string(),
-            "--cwd".to_string(),
-            cwd.display().to_string(),
-            command.to_string(),
-        ];
-        match crate::rpc::run_bounded(&self.bin, &args, within) {
-            crate::rpc::Ended::Answered(out) => {
-                let code = out.status.code().unwrap_or(-1);
-                let mut bytes = out.stdout;
-                if !out.stderr.is_empty() {
-                    bytes.extend_from_slice(&out.stderr);
-                }
-                Ok((bytes, code))
-            }
-            crate::rpc::Ended::TimedOut => Err(BackendError::Io(guest_lost_its_reply(cwd, within))),
-            crate::rpc::Ended::Unstartable(why) => {
-                Err(BackendError::Io(format!("firecode in: {why}")))
-            }
+        let ask = || guest_command(&self.bin, &self.project, cwd, command, within);
+        revive::ensure_up(&self.project).map_err(BackendError::Io)?;
+        let mut out = ask()?;
+        // The VM went between the look and the call. No guest saw the command, so it is safe to
+        // send again.
+        if !out.status.success()
+            && revive::found_no_vm(&out.stderr)
+            && revive::stopped(&self.project)
+        {
+            revive::ensure_up(&self.project).map_err(BackendError::Io)?;
+            out = ask()?;
         }
+        let mut bytes = out.stdout;
+        bytes.extend_from_slice(&out.stderr);
+        Ok((bytes, out.status.code().unwrap_or(-1)))
     }
 
     /// A path as the guest sees it: absolute stays, relative is under the copy.
@@ -1245,15 +1305,17 @@ impl FirecodeBackend {
     }
 
     fn run_dir(&self) -> Option<PathBuf> {
-        if self.run.is_empty() {
+        let run = self.run.id();
+        if run.is_empty() {
             return None;
         }
         let real = std::fs::canonicalize(&self.bin).ok()?;
-        Some(real.parent()?.parent()?.join("runs").join(&self.run))
+        Some(real.parent()?.parent()?.join("runs").join(&run))
     }
 
     fn run_finished(&self) -> bool {
-        if self.run.is_empty() {
+        let run = self.run.id();
+        if run.is_empty() {
             return false;
         }
         let Ok(real) = std::fs::canonicalize(&self.bin).or_else(|_| {
@@ -1271,7 +1333,7 @@ impl FirecodeBackend {
         };
         real.parent()
             .and_then(|bin| bin.parent())
-            .map(|root| root.join("runs").join(&self.run).join("result").is_file())
+            .map(|root| root.join("runs").join(&run).join("result").is_file())
             .unwrap_or(false)
     }
 
@@ -1303,15 +1365,7 @@ impl FirecodeBackend {
         // Bounded: `down` is a client waiting on a reply, and a teardown that never returns holds
         // the daemon's worker. A `down` killed at its deadline changes nothing about the answer
         // below, which is firecode's own copy-out record.
-        let _ = crate::rpc::run_bounded(
-            &self.bin,
-            &[
-                "down".to_string(),
-                "--project".to_string(),
-                self.project.display().to_string(),
-            ],
-            CLIENT_TIMEOUT,
-        );
+        down_client(&self.bin, &self.project);
         // firecode's own record decides, for as long as it says the copy-out is running: while it
         // says `pending` this waits, up to COPY_OUT_CAP; `done <path>` is where the work is;
         // `none` is a guest that changed nothing; `failed` keeps the copy, which is the only copy.
@@ -1384,7 +1438,7 @@ impl FirecodeBackend {
                 format!(
                     "the session ran in a VM it joined (run {}), with {} mounted read-write: the \
                      VM stays up for the session that started it, and nothing was copied back",
-                    self.joined.as_deref().unwrap_or(&self.run),
+                    self.joined.as_deref().unwrap_or(&self.run.id()),
                     self.project.display()
                 )
             } else {
@@ -1468,7 +1522,7 @@ impl FirecodeBackend {
         eprintln!("letibot: {line}");
         let record = cli::Unextracted {
             name: self.name(),
-            run: self.run.clone(),
+            run: self.run.id(),
             project: self.project.display().to_string(),
             hint: released.hint.clone(),
             attempts: 0,
@@ -1506,13 +1560,20 @@ impl FirecodeBackend {
         Some(line)
     }
 
+    /// The run's id as a sentence prints it.
+    fn run_word(&self) -> String {
+        Some(self.run.id())
+            .filter(|r| !r.is_empty())
+            .unwrap_or_else(|| "?".into())
+    }
+
     /// What this VM is called, when a name is a thing firecode knows: its project's own last
     /// segment (the session id a copy is named by).
     fn name(&self) -> String {
         self.project
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| self.run.clone())
+            .unwrap_or_else(|| self.run.id())
     }
 
     /// The copy the VM was booted on, gone once its work has landed - and never a mounted
@@ -1867,6 +1928,10 @@ impl ExecBackend for FirecodeBackend {
             .map(|p| p as Arc<dyn crate::exec::ProcessHost>)
     }
 
+    fn take_note(&self) -> Option<String> {
+        revive::untold(&self.project, &self.told)
+    }
+
     /// A session that ran no turn: down with `--discard`, and nothing copied back.
     fn discard(&self) -> Option<String> {
         self.abandon()
@@ -1892,7 +1957,7 @@ impl ExecBackend for FirecodeBackend {
                     "the session ran in a VM it joined (run {}), with {} mounted read-write: \
                      everything it did is already there. The VM stays up for the session that \
                      started it",
-                    self.joined.as_deref().unwrap_or(&self.run),
+                    self.joined.as_deref().unwrap_or(&self.run.id()),
                     self.project.display()
                 )
             } else {
@@ -2092,7 +2157,7 @@ impl ExecBackend for FirecodeBackend {
             .as_deref()
             .filter(|s| !s.trim().is_empty())
             .map(str::to_string)
-            .unwrap_or_else(|| self.run.clone());
+            .unwrap_or_else(|| self.run.id());
         Some(format!(
             "{} in a firecode VM",
             if name.is_empty() { "?" } else { &name }
@@ -2107,7 +2172,7 @@ impl ExecBackend for FirecodeBackend {
                  lands on the host as it is made.{} Apart from the project and what is named \
                  there, no other file, process or device of this box is reachable. Everything is \
                  allowed inside{}",
-                if self.run.is_empty() { "?" } else { &self.run },
+                self.run_word(),
                 if self.joined.is_some() {
                     ", joined - started by another session"
                 } else {
@@ -2129,7 +2194,7 @@ impl ExecBackend for FirecodeBackend {
                  main checkout is mounted read-only, the repository's .git read-write.{} Apart \
                  from the project and what is named there, no other file, process or device of \
                  this box is reachable. {}{}",
-                if self.run.is_empty() { "?" } else { &self.run },
+                self.run_word(),
                 self.project.display(),
                 dep_sources_disclosure(&self.dep_sources),
                 if self.writable {
@@ -2150,7 +2215,7 @@ impl ExecBackend for FirecodeBackend {
              other file, process or device of this box is reachable; the network is the guest's. \
              {}{}. Files are the guest's and reach the host as a sibling of the copy at \
              down",
-            if self.run.is_empty() { "?" } else { &self.run },
+            self.run_word(),
             self.source.display(),
             self.project.display(),
             dep_sources_disclosure(&self.dep_sources),

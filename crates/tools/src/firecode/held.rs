@@ -242,17 +242,26 @@ impl Reaped {
     }
 }
 
+/// Whether `pid` is alive and still a firecode process, as a run's launcher is.
+pub fn launches(proc_root: &Path, pid: u32) -> bool {
+    alive(proc_root, pid)
+        && cmdline(proc_root, pid).is_some_and(|a| a.iter().any(|w| w.contains("firecode")))
+}
+
+/// Whether `pid` is alive and still the firecracker of `run`: a pid may have been reused.
+pub fn serves(proc_root: &Path, pid: u32, run: &str) -> bool {
+    alive(proc_root, pid)
+        && cmdline(proc_root, pid)
+            .and_then(|a| firecracker_run(&a))
+            .is_some_and(|r| r == run)
+}
+
 /// The pids of `vm` still alive and still the firecracker for its run.
 fn still_there(vm: &HeldVm, proc_root: &Path) -> Vec<u32> {
     vm.pids
         .iter()
         .copied()
-        .filter(|&p| {
-            alive(proc_root, p)
-                && cmdline(proc_root, p)
-                    .and_then(|a| firecracker_run(&a))
-                    .is_some_and(|r| r == vm.run)
-        })
+        .filter(|&p| serves(proc_root, p, &vm.run))
         .collect()
 }
 

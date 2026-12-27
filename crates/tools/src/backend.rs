@@ -364,6 +364,12 @@ pub trait ExecBackend: Send + Sync {
         false
     }
 
+    /// A fact about this backend the model has to know and no result says, once: the runtime puts it
+    /// on the call it is found after.
+    fn take_note(&self) -> Option<String> {
+        None
+    }
+
     /// The session is over: release what the backend holds and say where its work went, if
     /// anywhere a caller should know about. `None` by default. A firecode backend brings its VM
     /// down and names the sibling directory the guest's tree landed in.
