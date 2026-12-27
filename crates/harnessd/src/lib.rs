@@ -95,6 +95,7 @@ pub mod github;
 pub mod grants;
 pub mod guard_via;
 pub mod harness;
+pub mod headsize;
 pub mod httphead;
 pub mod instruments;
 pub mod jobwatch;

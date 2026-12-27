@@ -242,6 +242,8 @@ pub fn instructions_whole(
 pub struct PromptSections {
     pub shared: Option<String>,
     pub late: Option<String>,
+    /// What the two tiers were assembled from, by name.
+    pub parts: Vec<(String, String)>,
 }
 
 /// [`section_with_skills`] split into the prompt's two stability tiers. Instruction paths under
@@ -265,6 +267,11 @@ pub fn section_tiers(
         || rules.is_some()
         || preloaded.is_some()
         || !notes.is_empty();
+    let mut named: Vec<(String, String)> = Vec::new();
+    let mut add = |body: &mut String, name: String, entry: String| {
+        push(body, &entry);
+        named.push((name, entry));
+    };
     let shared = if !any_shared {
         None
     } else {
@@ -276,43 +283,50 @@ pub fn section_tiers(
                 .map(|rel| rel.to_string_lossy().replace('\\', "/"))
                 .filter(|rel| !rel.is_empty())
                 .unwrap_or_else(|| path.display().to_string());
-            match form {
-                Form::Verbatim => push(&mut body, &whole_entry_named(&name, text)),
-                Form::Indexed => push(
-                    &mut body,
-                    &index_entry_named(&name, text, reader.readable(path)),
-                ),
-                Form::Counted => {}
-            }
+            let entry = match form {
+                Form::Verbatim => whole_entry_named(&name, text),
+                Form::Indexed => index_entry_named(&name, text, reader.readable(path)),
+                Form::Counted => continue,
+            };
+            add(&mut body, name, entry);
         }
         if let Some(index) = index {
-            push(&mut body, &index);
+            add(&mut body, "skills index".into(), index);
         }
         if let Some(rules) = rules {
-            push(&mut body, &rules);
+            add(&mut body, "policy skills".into(), rules);
         }
         if let Some(preloaded) = preloaded {
-            push(&mut body, preloaded);
+            add(&mut body, "declared skills".into(), preloaded.to_string());
         }
         Some(envelope(&body))
     };
     let mut late_body = String::new();
     let mut counted = 0usize;
     for ((path, text), form) in notes.iter().zip(forms.iter().skip(instructions.len())) {
-        match form {
-            Form::Verbatim => push(&mut late_body, &whole_entry(path, text)),
-            Form::Indexed => push(
-                &mut late_body,
-                &index_entry(path, text, reader.readable(path)),
-            ),
-            Form::Counted => counted += 1,
-        }
+        let entry = match form {
+            Form::Verbatim => whole_entry(path, text),
+            Form::Indexed => index_entry(path, text, reader.readable(path)),
+            Form::Counted => {
+                counted += 1;
+                continue;
+            }
+        };
+        add(&mut late_body, path.display().to_string(), entry);
     }
     if counted > 0 {
-        push(&mut late_body, &counted_out(counted));
+        add(
+            &mut late_body,
+            "notes counted out".into(),
+            counted_out(counted),
+        );
     }
     let late = (!late_body.is_empty()).then_some(late_body);
-    PromptSections { shared, late }
+    PromptSections {
+        shared,
+        late,
+        parts: named,
+    }
 }
 
 /// The envelope the old single section carried, kept byte for byte around the shared tier.

@@ -285,6 +285,7 @@ pub const VERB_WORDS: &[&str] = &[
     "log-level",
     "migrate",
     "notes",
+    "prompt-head",
     "release",
     "rooms",
     "schedule",
@@ -547,6 +548,8 @@ fn main() -> ExitCode {
                     boundary::run(&tail())
                 } else if word == "notes" {
                     notes::run(&tail())
+                } else if word == "prompt-head" {
+                    letibot_harnessd::headsize::run(&tail())
                 } else if word == "shadow" {
                     letibot_harnessd::shadow::replay::run(&tail())
                 } else if word == "browser" {
@@ -651,6 +654,8 @@ VERBS
   stats [VERB]                read metrics.db: today, waits, deliveries, tools, models,
                               turns, feedback, session ID, sql
   boundary [--mode NAME]      what a command gets: paths, network, env, hidden
+  prompt-head [--vocab GGUF]  what a new session's prompt costs before its first message,
+                              part by part (docs/prompt-head.md)
   notes path|push             the notes checkout, and the one step that pushes it
   shadow replay SESSION|DIR   score a shadow job against logged sessions, read-only;
                               --job turn_end|during|permission, --model M

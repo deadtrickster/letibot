@@ -1424,23 +1424,33 @@ pub fn default_system(f: &SeatFacts) -> String {
 /// box shares its bytes and one server preamble checkpoint serves them all.
 pub fn head_system() -> String {
     static HEAD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    HEAD.get_or_init(|| {
-        let facts = SeatFacts::with_tools(letibot_tools::head::names().iter().cloned());
-        // The head is the build's fixed sections with the fixed `working` rules only; a
-        // seat's own `working` lines ride in the late tier (`seat_working`).
-        let mut sections: Vec<String> = Vec::new();
-        for name in SECTION_NAMES {
+    HEAD.get_or_init(|| join_parts(&head_sections())).clone()
+}
+
+/// [`head_system`]'s sections by name, before they are joined.
+pub(crate) fn head_sections() -> Vec<(&'static str, String)> {
+    let facts = SeatFacts::with_tools(letibot_tools::head::names().iter().cloned());
+    // The head is the build's fixed sections with the fixed `working` rules only; a
+    // seat's own `working` lines ride in the late tier (`seat_working`).
+    SECTION_NAMES
+        .iter()
+        .filter_map(|name| {
             let part = match *name {
                 "working" => Some(format_working(working_head_rules(&facts))),
                 _ => default_section(name, &facts),
             };
-            if let Some(part) = part {
-                sections.push(part);
-            }
-        }
-        sections.join("\n\n")
-    })
-    .clone()
+            part.map(|part| (*name, part))
+        })
+        .collect()
+}
+
+/// Labelled prompt parts as the prompt carries them.
+fn join_parts(parts: &[(&'static str, String)]) -> String {
+    parts
+        .iter()
+        .map(|(_, text)| text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 /// What a session is given ON TOP of its seat, composed at open with the rest - see
@@ -3021,20 +3031,20 @@ impl Config {
         shared_notes: Option<&str>,
         late_notes: Option<&str>,
     ) -> String {
-        let mut late: Vec<String> = Vec::new();
+        let mut late: Vec<(&'static str, String)> = Vec::new();
         if let Some(proposals) = seat_proposals(seat) {
-            late.push(proposals);
+            late.push(("proposals", proposals));
         }
         if let Some(seat) = seat_working(seat) {
-            late.push(seat);
+            late.push(("seat working rules", seat));
         }
         if let Some(notes) = shared_notes.filter(|n| !n.trim().is_empty()) {
-            late.push(notes.to_string());
+            late.push(("standing", notes.to_string()));
         }
         if let Some(notes) = late_notes.filter(|n| !n.trim().is_empty()) {
-            late.push(notes.to_string());
+            late.push(("notes", notes.to_string()));
         }
-        late.join("\n\n")
+        join_parts(&late)
     }
 
     /// The composition in its two stability tiers: the head is the build's one fixed base
@@ -3049,55 +3059,69 @@ impl Config {
         shared_notes: Option<&str>,
         late_notes: Option<&str>,
     ) -> (String, String) {
+        let late = self.late_parts(seat, overlay, shared_notes, late_notes);
+        (head_system(), join_parts(&late))
+    }
+
+    /// The late tier's parts by name, in the order the prompt carries them.
+    pub(crate) fn late_parts(
+        &self,
+        seat: &SeatFacts,
+        overlay: &SeatOverlay,
+        shared_notes: Option<&str>,
+        late_notes: Option<&str>,
+    ) -> Vec<(&'static str, String)> {
         let name = self.prompt_model_name();
-        let head = head_system();
-        let mut late: Vec<String> = Vec::new();
+        let mut late: Vec<(&'static str, String)> = Vec::new();
         if let Some(proposals) = seat_proposals(seat) {
-            late.push(proposals);
+            late.push(("proposals", proposals));
         }
         if let Some(seat) = seat_working(seat) {
-            late.push(seat);
+            late.push(("seat working rules", seat));
         }
         if let Some(overrides) = self.prompts.overrides_text(&name) {
-            late.push(overrides);
+            late.push(("prompts.toml", overrides));
         }
         if let Some(profile) = &overlay.profile
             && !profile.overlay.is_empty()
         {
-            late.push(profile.overlay.trim().to_string());
+            late.push(("role overlay", profile.overlay.trim().to_string()));
         }
         if let Some(tools) = &overlay.tool_notes
             && !tools.trim().is_empty()
         {
-            late.push(tools.trim().to_string());
+            late.push(("tool notes", tools.trim().to_string()));
         }
         if let Some(notes) = shared_notes.filter(|n| !n.trim().is_empty()) {
-            late.push(notes.to_string());
+            late.push(("standing", notes.to_string()));
         }
         if let Some(own) = &overlay.own {
-            late.push(own.trim_start_matches('\n').to_string());
+            late.push(("own paragraph", own.trim_start_matches('\n').to_string()));
         }
         if let Some(notes) = late_notes.filter(|n| !n.trim().is_empty()) {
-            late.push(notes.to_string());
+            late.push(("notes", notes.to_string()));
         }
         if let Some(fabric) = &overlay.fabric {
-            late.push(fabric.render(seat.fabric_reach()));
+            late.push(("fabric", fabric.render(seat.fabric_reach())));
         }
         // Few values (unconfined, or one sandbox shape): after everything shared, before the
         // per-session lines.
         if let Some(view) = self.prompts.section(&name, "view", seat) {
-            late.push(view);
+            late.push(("view", view));
         }
         if let Some(scratch) = self.prompts.section(&name, "scratch", seat) {
-            late.push(scratch);
+            late.push(("scratch", scratch));
         }
         if let Some(own_late) = &overlay.own_late {
-            late.push(own_late.trim_start_matches('\n').to_string());
+            late.push((
+                "own paragraph, late",
+                own_late.trim_start_matches('\n').to_string(),
+            ));
         }
         if !self.workspace.as_os_str().is_empty() {
             // The tree the TOOLS read, where they run: a session placed elsewhere is told the path that
             // exists there, never the placing box's.
-            late.push(match self.tools_workspace.as_deref() {
+            let line = match self.tools_workspace.as_deref() {
                 Some(there) => format!(
                     "Session `{}` works in `{}`{}: every tool call of this session runs there and reads \
                      that tree, so spell paths relative to it.",
@@ -3110,9 +3134,10 @@ impl Config {
                     self.session_id,
                     self.workspace.display()
                 ),
-            });
+            };
+            late.push(("workspace", line));
         }
-        (head, late.join("\n\n"))
+        late
     }
 
     /// Every setting this session runs under, one row each, for the head's config pane (`/config`):

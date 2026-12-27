@@ -2922,6 +2922,21 @@ impl Harness {
         self.wall_count(self.tokens().len() as u64)
     }
 
+    /// The prompt before the first message - the head and the late tier - in the units
+    /// [`Harness::shown_ledger_tokens`] prints. No fold makes it smaller.
+    pub fn head_tokens(&self) -> u64 {
+        let late = self.session.late_tokens().len() as u64;
+        self.cfg.shown_ledger_tokens(
+            self.prefix_tokens().len() as u64 + late,
+            self.engine.vocab().is_bytes(),
+        )
+    }
+
+    /// The tool schemas of this session's head, as the prompt carries them.
+    pub(crate) fn prefix_tools(&self) -> &[String] {
+        &self.prefix.tools_json
+    }
+
     /// What the raw ledger ids are called in a line that prints them: bytes on a byte vocabulary,
     /// tokens on a real one. Never the same word for both.
     pub fn ledger_unit(&self) -> &'static str {

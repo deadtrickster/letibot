@@ -1476,18 +1476,7 @@ impl Harness {
     /// Tier 3 as this build would compose it now, with the notes listing re-read and the same
     /// session facts `compose_for_seat` had.
     fn late_with_live_notes_measured(&self, vocab: &letibot_tokencore::Vocab) -> String {
-        let declared = crate::standing_notes::preloaded(self.skills.as_ref(), &self.cfg.skills);
-        let files = crate::standing_notes::Reader::new(&*self.runtime.backend, &self.cfg.workspace)
-            .with_notes(self.cfg.project_notes())
-            .with_guidance(open::role_guidance(&self.cfg));
-        let notes = crate::standing_notes::section_tiers(
-            &files,
-            &self.cfg.global_notes(),
-            &self.cfg.box_dirs,
-            vocab,
-            Some(self.skills.as_ref()),
-            declared.as_deref(),
-        );
+        let notes = self.live_standing(vocab);
         // A session with no seat overlay seats the same late tier `open` did - its seat's
         // own working rules, the standing instruction index and the notes listing.
         let seat = self.cfg.seat_facts.clone().unwrap_or_default();
@@ -1504,6 +1493,55 @@ impl Harness {
             notes.shared.as_deref(),
             notes.late.as_deref(),
         )
+    }
+
+    /// The standing material as the disk has it now, in its two tiers.
+    fn live_standing(
+        &self,
+        vocab: &letibot_tokencore::Vocab,
+    ) -> crate::standing_notes::PromptSections {
+        let declared = crate::standing_notes::preloaded(self.skills.as_ref(), &self.cfg.skills);
+        let files = crate::standing_notes::Reader::new(&*self.runtime.backend, &self.cfg.workspace)
+            .with_notes(self.cfg.project_notes())
+            .with_guidance(open::role_guidance(&self.cfg));
+        crate::standing_notes::section_tiers(
+            &files,
+            &self.cfg.global_notes(),
+            &self.cfg.box_dirs,
+            vocab,
+            Some(self.skills.as_ref()),
+            declared.as_deref(),
+        )
+    }
+
+    /// The late tier in named parts, the standing section split into its files and indexes.
+    pub(crate) fn late_parts_now(&self) -> Vec<(String, String)> {
+        let standing = self.live_standing(self.engine.vocab());
+        let seat = self.cfg.seat_facts.clone().unwrap_or_default();
+        let overlay = self.cfg.seat_overlay.clone().unwrap_or_default();
+        let parts = self.cfg.late_parts(
+            &seat,
+            &overlay,
+            standing.shared.as_deref(),
+            standing.late.as_deref(),
+        );
+        let mut out: Vec<(String, String)> = Vec::new();
+        for (name, text) in parts {
+            match name {
+                "standing" => {
+                    let mut envelope = text;
+                    for (_, entry) in &standing.parts {
+                        envelope = envelope.replacen(entry.as_str(), "", 1);
+                    }
+                    out.push(("standing envelope".into(), envelope));
+                    out.extend(standing.parts.iter().cloned());
+                }
+                // Already listed file by file.
+                "notes" => {}
+                name => out.push((name.into(), text)),
+            }
+        }
+        out
     }
 
     fn late_with_live_notes(&self) -> String {
