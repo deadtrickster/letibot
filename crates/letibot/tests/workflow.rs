@@ -47,12 +47,13 @@ impl Box_ {
         let b = Box_ {
             home: TempDir::new(tag),
         };
-        std::fs::create_dir_all(b.data()).unwrap();
+        std::fs::create_dir_all(b.store()).unwrap();
         std::fs::create_dir_all(b.repo()).unwrap();
         b
     }
-    fn data(&self) -> PathBuf {
-        self.home.path().join("data/letibot")
+    /// Not the data directory: a store that was moved is where the runs and their board go.
+    fn store(&self) -> PathBuf {
+        self.home.path().join("store")
     }
     fn repo(&self) -> PathBuf {
         self.home.path().join("repo")
@@ -63,6 +64,7 @@ impl Box_ {
             .env("HOME", self.home.path())
             .env("XDG_DATA_HOME", self.home.path().join("data"))
             .env("XDG_CONFIG_HOME", self.home.path().join("config"))
+            .env("LETIBOT_STORE", self.store())
             .env("GIT_CONFIG_NOSYSTEM", "1");
         for (k, v) in [("NAME", "t"), ("EMAIL", "t@example.invalid")] {
             c.env(format!("GIT_AUTHOR_{k}"), v)
@@ -94,7 +96,7 @@ fn the_example_workflow_runs_from_wasm_to_a_result_a_journal_and_a_board() {
     b.git(&["init", "-q"]);
     b.git(&["commit", "-q", "--allow-empty", "-m", "one"]);
     b.git(&["commit", "-q", "--allow-empty", "-m", "two"]);
-    let store = Store::open_set(&b.data(), "000000000000").unwrap();
+    let store = Store::open_set(&b.store(), "000000000000").unwrap();
     let wasm = module().display().to_string();
     let manifest = example().join("workflow.toml").display().to_string();
 
