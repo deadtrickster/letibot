@@ -44,6 +44,8 @@ pub struct Posted {
     pub prefilled: usize,
     /// Its `x-llama-priority` header.
     pub priority: Option<String>,
+    /// Its `x-session-id` header.
+    pub session: Option<String>,
 }
 
 #[derive(Default)]
@@ -219,6 +221,7 @@ fn answer(state: &Mutex<State>, head: &str, raw: &[u8]) -> Reply {
     let body: Value = serde_json::from_slice(raw).unwrap_or_default();
     let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
     let priority = header_of(head, "x-llama-priority");
+    let session = header_of(head, "x-session-id");
     let prefill_only = body.get("max_tokens").and_then(Value::as_u64) == Some(0);
     let messages = body["messages"].as_array().cloned().unwrap_or_default();
     let previous = body
@@ -235,6 +238,7 @@ fn answer(state: &Mutex<State>, head: &str, raw: &[u8]) -> Reply {
                     id: String::new(),
                     prefilled: 0,
                     priority,
+                    session,
                 });
                 return miss("unknown_id");
             };
@@ -269,6 +273,7 @@ fn answer(state: &Mutex<State>, head: &str, raw: &[u8]) -> Reply {
             id: String::new(),
             prefilled: 0,
             priority,
+            session,
         });
         let first = json!({"id": id, "choices": [{"delta": {}}]});
         return Reply::Stall(format!("data: {first}\n\n"));
@@ -279,7 +284,7 @@ fn answer(state: &Mutex<State>, head: &str, raw: &[u8]) -> Reply {
         Kept {
             hash: sha(hashed_span(raw)),
             conversation: conversation.clone(),
-            session: header_of(head, "x-session-id"),
+            session: session.clone(),
         },
     );
     let state_v = json!({"response_id": id, "tier": "seat", "age_s": 0, "hit": hit,
@@ -291,6 +296,7 @@ fn answer(state: &Mutex<State>, head: &str, raw: &[u8]) -> Reply {
         id: id.clone(),
         prefilled: messages.len(),
         priority,
+        session,
     });
     let headers = format!("x-llama-delta-hit: {hit}\r\n");
     let text = if prefill_only { "" } else { "ok" };

@@ -737,6 +737,70 @@ fn a_miss_on_the_shadow_drops_it_and_the_swap_falls_back() {
     );
 }
 
+/// A request with no `X-Session-Id` leaves state on the server that no release reaches, so each door
+/// built for a session names it: its turns, a move's fold, a chunk piece, a warm-up and the shadow,
+/// full and delta.
+#[test]
+fn every_door_of_a_session_sends_its_id() {
+    let dir = Scratch::new("rc-session-id");
+    let door = delta_door::start();
+    let id = "s-names-itself";
+    let (mut h, _asked) = session(&dir, id, false);
+    let file = dir.0.join("providers.toml");
+    std::fs::write(
+        &file,
+        format!(
+            "[provider.lab]\nprotocol = \"chat-completions\"\nmodel = \"m\"\nurl = \"{}\"\n\
+             hosting = \"self\"\ndelta_turns = true\n",
+            door.url
+        ),
+    )
+    .unwrap();
+    let pc = crate::config::ProviderConfig {
+        name: "lab".into(),
+        model: None,
+        api_key: None,
+        thinking: false,
+    };
+    h.cfg.providers_file = Some(file);
+    h.cfg.provider = Some(pc.clone());
+    h.rolling.door = None;
+
+    let user = |text: &str| TranscriptItem::User {
+        speaker: Default::default(),
+        parts: vec![UserPart::Text { text: text.into() }],
+    };
+    let ask = |p: &dyn letibot_backend::MessagesBackend, items: &[TranscriptItem]| {
+        let req = letibot_backend::TurnRequest {
+            system: "be terse",
+            tools_json: &[],
+            items,
+            tail: &[],
+            max_output_tokens: Some(16),
+            thinking: None,
+            json: false,
+        };
+        p.complete(&req, &mut |_| letibot_backend::StreamFlow::Continue)
+            .expect("the door answers");
+    };
+    let (one, two) = ([user("a")], [user("a"), user("b")]);
+    let turns = h.built_door(&pc).expect("the session's door");
+    let shadow = h.shadow_door().expect("the shadow's door");
+    for p in [&*turns, &*shadow] {
+        ask(p, &one);
+        ask(p, &two);
+    }
+    ask(&*h.rolling_door().expect("a piece's door"), &one);
+    ask(&*h.warm_door(&pc).expect("a warm-up's door"), &one);
+
+    let posted = door.posted();
+    let deltas = posted.iter().filter(|p| p.previous.is_some()).count();
+    assert_eq!((posted.len(), deltas), (6, 2), "{posted:#?}");
+    for p in &posted {
+        assert_eq!(p.session.as_deref(), Some(id), "{p:#?}");
+    }
+}
+
 // The switch: `[rolling_compaction]` in the user's leticode.toml, per door, with the daemon's
 // `LETIBOT_ROLLING_COMPACTION` over it.
 

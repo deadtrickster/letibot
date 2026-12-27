@@ -477,7 +477,7 @@ impl Harness {
 
     /// The door a piece goes to: a fresh build of the session's provider, claimed as background
     /// work, so its header and body say `batch` / `"priority": "background"`.
-    fn rolling_door(&self) -> Option<Arc<dyn MessagesBackend>> {
+    pub(crate) fn rolling_door(&self) -> Option<Arc<dyn MessagesBackend>> {
         if let Some(d) = &self.rolling.door {
             return Some(d.clone());
         }

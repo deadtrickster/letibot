@@ -226,11 +226,16 @@ pub struct Local {
     /// The door's `HOST:PORT`, as every other read of this server takes it (`/slots`,
     /// `/metrics.json` — see `crate::harness::prefill_watch`).
     pub endpoint: letibot_http::Endpoint,
+    /// The session whose prompt is asked about, as its requests' `X-Session-Id` names it.
+    session: String,
 }
 
 impl Local {
-    pub fn new(endpoint: letibot_http::Endpoint) -> Local {
-        Local { endpoint }
+    pub fn new(endpoint: letibot_http::Endpoint, session: &str) -> Local {
+        Local {
+            endpoint,
+            session: session.to_string(),
+        }
     }
 
     /// The probe's address, as the log line and a row write it.
@@ -252,6 +257,7 @@ impl Local {
         let mut ep = self.endpoint.clone();
         ep.connect_timeout = CONNECT_TIMEOUT;
         ep.read_timeout = READ_TIMEOUT;
+        let _ = &self.session;
         match letibot_http::post_json(&ep, PROBE_PATH, &body) {
             Ok(b) => match b.read_to_string() {
                 Ok(text) => verdict(&text),
@@ -496,7 +502,7 @@ pub fn for_session(
         .filter(|a| !a.trim().is_empty())
         .and_then(|a| letibot_http::Endpoint::parse(&a).ok())
         .unwrap_or_else(|| cfg.endpoint.clone());
-    Arc::new(Local::new(endpoint))
+    Arc::new(Local::new(endpoint, &cfg.session_id))
 }
 
 #[cfg(test)]
@@ -786,7 +792,7 @@ mod tests {
         // actionable with that.
         assert!(Remote.describe().contains("provider API"));
         assert!(
-            Local::new(letibot_http::Endpoint::new("127.0.0.1", 8080))
+            Local::new(letibot_http::Endpoint::new("127.0.0.1", 8080), "s-1")
                 .describe()
                 .contains(PROBE_PATH)
         );
@@ -829,7 +835,7 @@ mod tests {
                     .unwrap_or_else(|e| e.into_inner())
                     .push(format!(
                         "{} {}",
-                        String::from_utf8_lossy(&head).lines().next().unwrap_or(""),
+                        String::from_utf8_lossy(&head),
                         String::from_utf8_lossy(&body)
                     ));
                 let (code, payload) = replies.next().unwrap_or((404, String::new()));
@@ -845,7 +851,8 @@ mod tests {
     }
 
     fn local(at: &str) -> Local {
-        Local::new(letibot_http::Endpoint::parse(at).expect("the stub's address"))
+        let at = letibot_http::Endpoint::parse(at).expect("the stub's address");
+        Local::new(at, "s-1")
     }
 
     /// A door that accepts the question and says nothing: a server that is up and stuck, and the
@@ -908,6 +915,13 @@ mod tests {
         assert!(
             asked[0].starts_with("POST /v1/cache/probe HTTP/1.1"),
             "{}",
+            asked[0]
+        );
+        assert!(
+            asked[0]
+                .to_ascii_lowercase()
+                .contains("x-session-id: s-1\r\n"),
+            "the probe names its session: {}",
             asked[0]
         );
         // Byte for byte the body that was handed in: same fields, same order, nothing added.

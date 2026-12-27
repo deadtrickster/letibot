@@ -371,6 +371,17 @@ impl Harness {
         ok
     }
 
+    #[cfg(test)]
+    pub(crate) fn warm_door(
+        &self,
+        pc: &crate::config::ProviderConfig,
+    ) -> Option<Box<dyn letibot_backend::MessagesBackend>> {
+        match self.provider_warm_job(pc)? {
+            Job::Provider(p) => Some(p.backend),
+            Job::Local(_) => None,
+        }
+    }
+
     /// The request a background warm-up carries for this door: the system prefix, the tool
     /// definitions and the transcript as they stand. `None` when the door cannot be built at all.
     fn provider_warm_job(&self, pc: &crate::config::ProviderConfig) -> Option<Job> {

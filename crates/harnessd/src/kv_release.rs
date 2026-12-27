@@ -182,17 +182,28 @@ fn first_time(door: &str) -> bool {
 /// One door's answer, for a person.
 pub fn said(r: &Released) -> String {
     match &r.outcome {
-        Outcome::Freed(f) if f.deferred => {
-            format!("`{}` drops its KV when the turn in flight ends", r.door)
+        Outcome::Freed(f) => {
+            let mut line = if f.deferred {
+                format!("`{}` drops its KV when the turn in flight ends", r.door)
+            } else {
+                format!(
+                    "`{}` dropped its KV: {} freed ({} cell(s), {} seat(s), {} in ram, {} on disk)",
+                    r.door,
+                    letibot_tools::lifecycle::human_bytes(f.bytes_freed),
+                    f.cells,
+                    f.seats,
+                    f.ram_entries,
+                    f.disk_records
+                )
+            };
+            if f.backends_failed > 0 {
+                line.push_str(&format!(
+                    "; {} of its {} server(s) did not release",
+                    f.backends_failed, f.backends
+                ));
+            }
+            line
         }
-        Outcome::Freed(f) => format!(
-            "`{}` dropped its KV: {} freed ({} seat(s), {} in ram, {} on disk)",
-            r.door,
-            letibot_tools::lifecycle::human_bytes(f.bytes_freed),
-            f.seats,
-            f.ram_entries,
-            f.disk_records
-        ),
         Outcome::Unsupported(status) => format!(
             "`{}` has no session release (HTTP {status}), so its KV ages out there",
             r.door

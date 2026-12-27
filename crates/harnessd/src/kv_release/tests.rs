@@ -184,6 +184,9 @@ fn the_answer_is_a_metrics_row_with_the_bytes_freed() {
             disk_records: 3,
             bytes_freed: 4096,
             deferred: true,
+            cells: 2048,
+            backends: 3,
+            backends_failed: 1,
             ..Default::default()
         }),
         took: Duration::from_millis(7),
@@ -194,4 +197,9 @@ fn the_answer_is_a_metrics_row_with_the_bytes_freed() {
     assert_eq!(r.kind, letibot_metrics::kind::KV_RELEASE);
     assert_eq!(r.outcome.as_deref(), Some("deferred"));
     assert_eq!(r.n, [Some(4096), Some(1), Some(3)]);
+    for (key, n) in [("cells", 2048u64), ("backends", 3), ("backends_failed", 1)] {
+        assert_eq!(r.get(key), Some(&n.into()), "{key}");
+    }
+    let line = said(&sent[0]);
+    assert!(line.contains("1 of its 3 server(s)"), "{line}");
 }

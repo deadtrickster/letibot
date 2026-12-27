@@ -95,7 +95,7 @@ impl Harness {
 
     /// The shadow's door: the session's own, built as background work on the shadow chain, which
     /// drops itself on a miss instead of resending.
-    fn shadow_door(&self) -> Option<Arc<dyn MessagesBackend>> {
+    pub(crate) fn shadow_door(&self) -> Option<Arc<dyn MessagesBackend>> {
         if let Some(d) = &self.rolling.shadow.door {
             return Some(d.clone());
         }

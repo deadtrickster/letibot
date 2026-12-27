@@ -8,9 +8,19 @@ conversation's KV. Code: `crates/provider/src/release.rs` (the wire and the reco
 
 `DELETE <door base>/v1/sessions/<X-Session-Id>`: the id every request of the session carried, on the
 door's own base URL (its `url` without `/chat/completions`). It is idempotent and answers 200 with
-`{"seats","ram_entries","disk_records","lineage","bytes_freed","deferred"}`. A turn in flight is not
-cut: `deferred` is true and the server drops the state when the turn ends. Shared preamble records
+`{"seats","ram_entries","disk_records","lineage","cells","bytes_freed","backends",
+"backends_failed","deferred"}`. A turn in flight is not cut: `deferred` is true and the server drops
+the state when the turn ends; nothing polls for it. `backends_failed` counts the servers behind a
+router that did not release (older builds); it is logged and not retried. Shared preamble records
 stay.
+
+A request with no id leaves state no release reaches, so every request of a session carries it:
+turns full and delta, the shadow lineage, folds, chunk pieces, warm-ups and the cache probe. The side
+calls carry their own ids (`<session>-guard`, `<daemon session>-suggest`, `letibot-judge`), which no
+session's end releases; their state ages out.
+
+A released session that is taken up again names a response id the server dropped. It answers 409
+`resend_full` with the reason `unknown_id`, and the full body goes in the same turn.
 
 A connection error or a 5xx is retried once. 404 and 405 mean a server without the route: ignored,
 logged once per door.

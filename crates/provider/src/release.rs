@@ -92,6 +92,10 @@ pub struct Freed {
     pub disk_records: u64,
     pub lineage: u64,
     pub bytes_freed: u64,
+    pub cells: u64,
+    /// Servers behind the door that were asked, and how many of them did not release.
+    pub backends: u64,
+    pub backends_failed: u64,
     /// A turn was in flight: the server drops the state when it ends.
     pub deferred: bool,
 }

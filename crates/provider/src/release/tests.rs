@@ -7,6 +7,7 @@ use letibot_backend::{MessagesBackend, StreamFlow, TurnRequest};
 use letibot_transcript::{TranscriptItem, UserPart};
 
 use super::{HeldDoors, Outcome, Releaser, session_url};
+use crate::delta_turns::{Chain, DeltaTurns};
 use crate::openai::OpenAiProvider;
 use crate::registry;
 use crate::testing::delta_door::{self, Deleted, DeltaDoor, STATE_BYTES};
@@ -57,14 +58,21 @@ fn turn(name: &str, file: &Path, held: &HeldDoors) {
         .with_self_hosted(registry::self_hosted(name, Some(file)))
         .with_session(SESSION)
         .with_held_doors(Some(held.clone()));
-    let items = [TranscriptItem::User {
+    ask(&p, &[user("hi")]);
+}
+
+fn user(text: &str) -> TranscriptItem {
+    TranscriptItem::User {
         speaker: Default::default(),
-        parts: vec![UserPart::Text { text: "hi".into() }],
-    }];
+        parts: vec![UserPart::Text { text: text.into() }],
+    }
+}
+
+fn ask(p: &OpenAiProvider, items: &[TranscriptItem]) {
     let req = TurnRequest {
         system: "be terse",
         tools_json: &[],
-        items: &items,
+        items,
         tail: &[],
         max_output_tokens: Some(64),
         thinking: None,
@@ -113,6 +121,48 @@ fn an_ended_session_is_released_once_under_the_id_its_turns_carried() {
         2,
         "a turn after the release is a new end"
     );
+}
+
+/// The ids a released session held are gone, so a session taken up again falls back to the full
+/// body in the same turn and continues from the new state.
+#[test]
+fn a_session_resumed_after_its_release_sends_the_full_body() {
+    let (b, door) = (Box_::new("resume"), delta_door::start());
+    let file = b.providers(&entry("lab", &door.url, "hosting = \"self\""));
+    let preset = registry::lookup("lab", Some(&file)).unwrap();
+    let creds = crate::keys::resolve(preset, None, Some(&file)).unwrap();
+    let p = OpenAiProvider::new(preset, None, creds)
+        .with_self_hosted(true)
+        .with_session(SESSION)
+        .with_held_doors(Some(b.held()))
+        .with_delta_turns(Some(DeltaTurns {
+            chain: Chain::at(b.dir.join("delta-chain.json")),
+            sink: None,
+            resend_on_miss: true,
+        }));
+    let say = |n: usize| {
+        let items: Vec<TranscriptItem> = (0..n).map(|i| user(&format!("line {i}"))).collect();
+        ask(&p, &items);
+    };
+    say(1);
+    say(2);
+    assert!(door.posted()[1].previous.is_some(), "a delta turn");
+
+    let said = Releaser::default().ended(&b.held(), SESSION, Some(&file));
+    assert_eq!(said[0].outcome.word(), "freed", "{said:?}");
+    say(3);
+    say(4);
+    let posted = door.posted();
+    assert_eq!(posted.len(), 5, "{posted:#?}");
+    assert!(posted[2].id.is_empty(), "the old id is not held");
+    assert_eq!(posted[3].previous, None, "the full body follows");
+    let texts = posted[3]
+        .conversation
+        .iter()
+        .filter(|m| m["role"] == "user");
+    assert_eq!(texts.count(), 3);
+    assert_eq!(posted[4].previous.as_ref(), Some(&posted[3].id));
+    assert!(posted.iter().all(|p| p.session.as_deref() == Some(SESSION)));
 }
 
 #[test]
