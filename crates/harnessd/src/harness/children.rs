@@ -3992,6 +3992,9 @@ impl HarnessTaskRunner {
     ) -> Option<Result<crate::claude_engine::Choice, String>> {
         use letibot_tools::builtins::task::Placement;
         let want = self.the_word_this_spawn_names(spec, profile)?;
+        if let Some(why) = crate::claude_engine::Choice::refusal(want.trim()) {
+            return Some(Err(format!("nothing was spawned: {why}")));
+        }
         let choice = crate::claude_engine::Choice::parse(want.trim())?;
         let downgrade = match &profile.access {
             Some(access) => self.base.downgrade.and(&spec.downgrade).and(access),
@@ -5677,10 +5680,16 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
         // `/models`'s refusal, fix line included.
         // Claude Code first, since the resolver reads `claude` as the metered API. The child's own
         // `/models` checks the seat it has; this checks what the parent can see of it.
-        let claude = match want.as_deref() {
-            Some(m) => crate::claude_engine::Choice::parse(&format!("{provider}/{m}")),
-            None => crate::claude_engine::Choice::parse(&provider),
+        let claude_word = match want.as_deref() {
+            Some(m) => format!("{provider}/{m}"),
+            None => provider.clone(),
         };
+        if let Some(why) = crate::claude_engine::Choice::refusal(&claude_word) {
+            return Err(format!(
+                "`{handle}` was not moved: {why}. Nothing was queued."
+            ));
+        }
+        let claude = crate::claude_engine::Choice::parse(&claude_word);
         if let Some(choice) = &claude {
             let point = self.point();
             let seat = crate::claude_engine::Seat {

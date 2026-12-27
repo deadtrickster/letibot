@@ -84,6 +84,111 @@ impl Engine {
 pub const FACTS: &str =
     "Claude Code (`claude -p`): runs its own tools, on the operator's Claude plan";
 
+/// The Claude Code models a `/models` word may name by a friendly name, and the id each is sent to
+/// `claude --model` as. A version the table lacks still resolves by the same rule
+/// ([`model_id`]): `opus4.1` is `claude-opus-4-1`.
+pub const MODELS: &[(&str, &str)] = &[
+    ("opus5.6", "claude-opus-5-6"),
+    ("opus5.5", "claude-opus-5-5"),
+    ("sonnet5.6", "claude-sonnet-5-6"),
+    ("haiku5.5", "claude-haiku-5-5"),
+    ("fable5.2", "claude-fable-5-2"),
+];
+
+/// The families a friendly name is a version of; a bare one is Claude Code's own alias for its
+/// latest, passed through as it is.
+const FAMILIES: &[&str] = &["opus", "sonnet", "haiku", "fable"];
+
+/// What a model word means to Claude Code: its `--model`. A bare alias (`opus`, `sonnet[1m]`), a
+/// full `claude-*` id, or a family with a version (`opus5.6`, `opus-4-1`) as the id it spells.
+/// `None` for a word none of those read as: the caller refuses it by name ([`Choice::refusal`]).
+pub fn model_id(word: &str) -> Option<String> {
+    let w = word.trim().to_ascii_lowercase();
+    let (base, window) = match w.split_once('[') {
+        Some((b, rest)) if rest.ends_with(']') && !b.is_empty() => (b, &w[b.len()..]),
+        _ => (w.as_str(), ""),
+    };
+    let id = match base {
+        b if FAMILIES.contains(&b) || b == "opusplan" => b.to_string(),
+        b if b.starts_with("claude-") => b.to_string(),
+        _ => {
+            let family = FAMILIES.iter().find(|f| base.starts_with(**f))?;
+            let version = &base[family.len()..];
+            let version = version.strip_prefix(['-', '.', '_']).unwrap_or(version);
+            let parts: Vec<&str> = version
+                .split(['-', '.', '_'])
+                .filter(|p| !p.is_empty())
+                .collect();
+            if parts.is_empty() || !parts.iter().all(|p| p.bytes().all(|b| b.is_ascii_digit())) {
+                return None;
+            }
+            format!("claude-{family}-{}", parts.join("-"))
+        }
+    };
+    Some(id + window)
+}
+
+/// The friendly spelling of a Claude Code model id, for the word a session is switched by and a
+/// picker lists: the table's name, else the family and version the id spells, else the id itself.
+/// Every id [`model_id`] answers with comes back as one word `model_id` takes again.
+pub fn friendly(id: &str) -> String {
+    if let Some((name, _)) = MODELS.iter().find(|(_, known)| *known == id) {
+        return (*name).to_string();
+    }
+    let (base, window) = match id.split_once('[') {
+        Some((b, _)) => (b, &id[b.len()..]),
+        None => (id, ""),
+    };
+    let Some(rest) = base.strip_prefix("claude-") else {
+        return id.to_string();
+    };
+    let Some(family) = FAMILIES.iter().find(|f| rest.starts_with(**f)) else {
+        return id.to_string();
+    };
+    let parts: Vec<&str> = rest[family.len()..].split('-').collect();
+    if parts.is_empty()
+        || !parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return id.to_string();
+    }
+    format!("{family}{}{window}", parts.join("."))
+}
+
+/// One row a picker lists for Claude Code: the word `/models` switches by, what the row is called,
+/// and the line beside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub name: String,
+    pub label: String,
+    pub facts: &'static str,
+}
+
+/// The picker's rows: Claude Code on its own default model, then one per friendly name in
+/// [`MODELS`]. Empty on a box with no `claude` to run.
+pub fn entries() -> Vec<Entry> {
+    if !available() {
+        return Vec::new();
+    }
+    listed()
+}
+
+/// [`entries`] whatever this box has.
+fn listed() -> Vec<Entry> {
+    let mut out = vec![Entry {
+        name: "claude".into(),
+        label: "Claude Code".into(),
+        facts: FACTS,
+    }];
+    out.extend(MODELS.iter().map(|(name, _)| Entry {
+        name: format!("claude/{name}"),
+        label: format!("Claude Code · {name}"),
+        facts: FACTS,
+    }));
+    out
+}
+
 /// What a session may never run, as Claude Code rule patterns: under `-p` auto mode these ran
 /// without an ask. Refused by rule before the classifier sees them.
 pub const DENY: &[&str] = &[
@@ -128,7 +233,10 @@ pub fn permission_mode(mode: &letibot_tools::mode::Mode) -> &'static str {
     }
 }
 
-/// A `/models` word or a stored choice naming Claude Code: `claude[/model][#session-uuid]`.
+/// A `/models` word or a stored choice naming Claude Code: `claude[/model]`, `claude:model`, each
+/// with an optional `#session-uuid`. The model is kept as the id Claude Code is given (`opus5.5`
+/// is `claude-opus-5-5`), and spelled back by its friendly name ([`Choice::name`]), so one model
+/// has one word however it was typed.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Choice {
     /// Claude Code's own `--model`; `None` is its default.
@@ -139,28 +247,72 @@ pub struct Choice {
 }
 
 impl Choice {
-    pub fn parse(word: &str) -> Option<Choice> {
+    /// The engine word and the model word a choice's head splits into, with the session taken off.
+    fn split(word: &str) -> Option<(&str, Option<&str>, Option<&str>)> {
         let (head, session) = match word.split_once('#') {
-            Some((h, s)) => (h, Some(s.trim().to_ascii_lowercase())),
+            Some((h, s)) => (h, Some(s.trim())),
             None => (word, None),
         };
-        if session
-            .as_deref()
-            .is_some_and(|s| !letibot_claude::is_session_id(s))
-        {
+        if session.is_some_and(|s| !letibot_claude::is_session_id(s)) {
             return None;
         }
-        let model = match head.split_once('/') {
-            Some(("claude", m)) => Some(m.trim().to_string()).filter(|m| !m.is_empty()),
-            None if head == "claude" => None,
-            _ => return None,
+        let (engine, model) = match head.split_once('/').or_else(|| head.split_once(':')) {
+            Some((e, m)) => (e, Some(m.trim())),
+            None => (head, None),
         };
-        Some(Choice { model, session })
+        Some((engine, model, session))
+    }
+
+    /// Whether the word is Claude Code's shape at all - `claude`, `claude/…`, `claude:…` - whatever
+    /// it names as a model. The provider resolver reads `claude` as the metered API, so every door
+    /// asks this before it asks the resolver.
+    pub fn names(word: &str) -> bool {
+        Self::split(word.trim()).is_some_and(|(engine, _, _)| engine == "claude")
+    }
+
+    pub fn parse(word: &str) -> Option<Choice> {
+        let (engine, model, session) = Self::split(word.trim())?;
+        if engine != "claude" {
+            return None;
+        }
+        let model = match model.filter(|m| !m.is_empty()) {
+            Some(m) => Some(model_id(m)?),
+            None => None,
+        };
+        Some(Choice {
+            model,
+            session: session.map(str::to_ascii_lowercase),
+        })
+    }
+
+    /// Why a word that is Claude Code's shape names no model Claude Code has, naming the word and
+    /// the names it takes; `None` for a word that names one, or is not Claude Code's at all.
+    pub fn refusal(word: &str) -> Option<String> {
+        let (engine, model, _) = Self::split(word.trim())?;
+        let model = model.filter(|m| engine == "claude" && !m.is_empty())?;
+        model_id(model).map_or_else(
+            || {
+                let names: Vec<String> = std::iter::once("`claude`".to_string())
+                    .chain(MODELS.iter().map(|(name, _)| format!("`claude/{name}`")))
+                    .collect();
+                Some(format!(
+                    "`{model}` names no Claude Code model; it takes {}, a bare alias ({}) or \
+                     a full id such as `claude-opus-5-5`",
+                    names.join(", "),
+                    FAMILIES
+                        .iter()
+                        .map(|f| format!("`{f}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ))
+            },
+            |_| None,
+        )
     }
 
     pub fn name(&self) -> String {
         let mut s = match &self.model {
-            Some(m) => format!("claude/{m}"),
+            Some(m) => format!("claude/{}", friendly(m)),
             None => "claude".to_string(),
         };
         if let Some(id) = &self.session {

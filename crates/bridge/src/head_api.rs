@@ -6308,7 +6308,11 @@ fn claude_model(
         }
     }
     let mut word = match model.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
-        Some(m) => format!("claude/{m}"),
+        Some(m) => match m.split_once(['/', ':']) {
+            // A chat may spell the model the daemon's `/models` does: `claude:opus5.5`, `claude/opus`.
+            Some(("claude", _)) => m.to_string(),
+            _ => format!("claude/{m}"),
+        },
         None => "claude".to_string(),
     };
     if let Some(id) = session.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -6320,6 +6324,10 @@ fn claude_model(
         }
         word.push('#');
         word.push_str(&id.to_ascii_lowercase());
+    }
+    // A model Claude Code has not is refused here, by name, before a session is opened for it.
+    if let Some(why) = letibot_harnessd::claude_engine::Choice::refusal(&word) {
+        return Err(("unknown_model", why));
     }
     Ok(Some(word))
 }
@@ -6358,6 +6366,17 @@ mod claude_start_tests {
         assert_eq!(
             claude_model(None, s("gpt"), None).unwrap_err().0,
             "unknown_engine"
+        );
+        // The daemon's own spellings: the colon form, a friendly name, and a refusal by name.
+        assert_eq!(
+            claude_model(s("claude:opus5.5"), s("claude"), None),
+            Ok(s("claude:opus5.5"))
+        );
+        let (code, why) = claude_model(s("gpt5"), s("claude"), None).unwrap_err();
+        assert_eq!(code, "unknown_model");
+        assert!(
+            why.contains("`gpt5`") && why.contains("`claude/opus5.5`"),
+            "{why}"
         );
         let want = start_want(
             br#"{"folder":"/work/project","host":"local","engine":"claude","claude_session":"053ad213-08e0-49ae-9dba-cc3fe46a282f"}"#,
