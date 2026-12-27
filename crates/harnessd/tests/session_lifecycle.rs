@@ -1602,9 +1602,10 @@ fn an_idle_package_whose_repo_names_its_own_daemon_still_closes() {
         .to_string(),
     )
     .expect("the record");
-    let was = std::env::var_os("XDG_RUNTIME_DIR");
-    // SAFETY: `serial()` holds every test in this binary that reads the runtime dir.
-    unsafe { std::env::set_var("XDG_RUNTIME_DIR", &runtime) };
+    // The runtime dir is this test's own for its whole run: the reap pass resolves it under the
+    // one env lock, so a parallel test cannot move it between the record and the pass.
+    let mut env = letibot_testenv::EnvGuard::lock();
+    env.set("XDG_RUNTIME_DIR", &runtime);
 
     let now = letibot_metrics::now_ms() as i64;
     let ttl = 10 * 60 * 1000;
@@ -1618,11 +1619,6 @@ fn an_idle_package_whose_repo_names_its_own_daemon_still_closes() {
     store.put_owner(&owner).expect("the owner row");
     let first = letibot_harnessd::reap_pass::pass(&store, Some(&d.registry), "daemon test");
     let second = letibot_harnessd::reap_pass::pass(&store, Some(&d.registry), "daemon test");
-    match was {
-        // SAFETY: as above.
-        Some(v) => unsafe { std::env::set_var("XDG_RUNTIME_DIR", v) },
-        None => unsafe { std::env::remove_var("XDG_RUNTIME_DIR") },
-    }
     assert_eq!(
         store.owner(ROOT).unwrap().unwrap().state,
         letibot_tokencore::store::OwnerState::Closed,

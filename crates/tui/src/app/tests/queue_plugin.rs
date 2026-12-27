@@ -686,12 +686,11 @@ fn a_rebuilt_layer_in_the_sessions_plugin_directory_redraws_the_pane() {
         .expect("this binary carries the queue layer");
     std::fs::write(layer.join("plugin.wasm"), builtin.wasm).expect("the module");
     std::fs::write(layer.join("plugin.toml"), builtin.manifest).expect("the manifest");
-    // `XDG_DATA_HOME` is how `session_plugins_dir` finds it - set for this test only, and put
-    // back at the end, because it is process-wide and a leaked one would point every other test's
-    // session scope at a temp directory.
-    let was = std::env::var_os("XDG_DATA_HOME");
-    // SAFETY: this test is the only one that touches it, and it restores it below.
-    unsafe { std::env::set_var("XDG_DATA_HOME", &data) };
+    // `XDG_DATA_HOME` is how `session_plugins_dir` finds it - set for this test only, under the
+    // one env lock held to the end: it is process-wide, and a leaked or half-moved one would point
+    // every other test's session scope at a temp directory.
+    let mut env = letibot_testenv::EnvGuard::lock();
+    env.set("XDG_DATA_HOME", &data);
 
     let mut a = a_head_with_a_queue();
     a.session_id = session.into();
@@ -758,10 +757,7 @@ fn a_rebuilt_layer_in_the_sessions_plugin_directory_redraws_the_pane() {
         );
     }
 
-    match was {
-        Some(v) => unsafe { std::env::set_var("XDG_DATA_HOME", v) },
-        None => unsafe { std::env::remove_var("XDG_DATA_HOME") },
-    }
+    drop(env);
     std::fs::remove_dir_all(&data).ok();
 }
 

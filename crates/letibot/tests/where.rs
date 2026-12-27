@@ -101,18 +101,17 @@ fn where_prints_the_bridges_socket_and_ensure_starts_that_daemon() {
     let mode = std::fs::Permissions::from_mode(0o755);
     std::fs::set_permissions(&me, mode).expect("the copy is executable");
 
-    // SAFETY (Rust 2024's `unsafe` on `set_var`): this binary holds one test and no thread that
-    // reads the environment has started. Every value is a path in the fixture — `$HOME`
-    // included — so nothing here can reach the operator's own store, log or runtime directory.
-    unsafe {
-        std::env::set_var("HOME", &home);
+    // Every value is a path in the fixture - `$HOME` included - so nothing here can reach the
+    // operator's own store, log or runtime directory. Held under the one env lock for the test's
+    // run, so the other test of this binary never sees them half-moved, and put back on drop.
+    let mut env = letibot_testenv::EnvGuard::lock();
+    env.set("HOME", &home)
         // Read before `$HOME/.config`, so an outer one would hide the fixture's.
-        std::env::remove_var("XDG_CONFIG_HOME");
-        std::env::set_var("XDG_RUNTIME_DIR", &rundir);
-        std::env::remove_var("LETIBOT_SOCKET");
-        std::env::remove_var("LETIBOT_LOG");
-        std::env::remove_var("LETIBOT_STORE");
-    }
+        .remove("XDG_CONFIG_HOME")
+        .set("XDG_RUNTIME_DIR", &rundir)
+        .remove("LETIBOT_SOCKET")
+        .remove("LETIBOT_LOG")
+        .remove("LETIBOT_STORE");
     let d = daemon::resolve(&worktree).expect("the folder's daemon resolves");
 
     // 1. Nothing is listening: `--where --json` says where, and that it is down.

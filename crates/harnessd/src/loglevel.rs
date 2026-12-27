@@ -111,8 +111,14 @@ pub fn at_least(level: Level) -> bool {
 /// dir); `Ok` when it holds one word; `Err` when it holds something that is not a level - a
 /// fault, not an absence, so the read form says so rather than reporting the default.
 pub fn read_persisted() -> Option<Result<Level, String>> {
-    let path = persist_path()?;
-    let text = match std::fs::read_to_string(&path) {
+    persist_path().and_then(|path| read_persisted_at(&path))
+}
+
+/// What the file AT `path` says: the half of [`read_persisted`] that needs no environment. A
+/// test hands in its own path, so testing what a persist file says no longer moves [`FILE_ENV`]
+/// for the whole process and sits on a lock while it does.
+pub fn read_persisted_at(path: &Path) -> Option<Result<Level, String>> {
+    let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
         Err(e) => return Some(Err(format!("{}: {e}", path.display()))),
@@ -159,25 +165,22 @@ pub fn save_to(path: &Path, level: Level) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
-    /// The level and the persist-file door are process-wide state and these tests run in one
-    /// process: the lock is what makes "the default is warn" a true sentence while they run,
-    /// and every test that moves the level or the door takes it and puts them back.
+    /// The level is process-wide state and these tests run in one process: the lock is what makes
+    /// "the default is warn" a true sentence while they run, and every test that moves the level
+    /// takes it and puts it back. The persist file is read through [`read_persisted_at`] at an
+    /// explicit path, so no test in here moves the process environment.
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    /// Holds [`LOCK`], leaves the level at `Warn`, and takes the persist-file door back.
+    /// Holds [`LOCK`] and leaves the level at `Warn`.
     struct Guard {
         _lock: std::sync::MutexGuard<'static, ()>,
     }
 
     impl Guard {
         fn new() -> Guard {
-            let lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-            // SAFETY: under LOCK, which every test that touches the environment holds, and no
-            // other thread of this binary reads these variables while it is held.
-            unsafe {
-                std::env::remove_var(FILE_ENV);
+            Guard {
+                _lock: LOCK.lock().unwrap_or_else(|e| e.into_inner()),
             }
-            Guard { _lock: lock }
         }
     }
 
@@ -263,15 +266,14 @@ mod tests {
             "debug\n",
             "the file is the word and nothing else"
         );
-        // `read_persisted` reads THE door, so the round trip through it moves the door.
-        // SAFETY: under the guard's lock, as every env change here is.
-        unsafe { std::env::set_var(FILE_ENV, &path) };
-        match read_persisted() {
+        // The round trip is through the file itself: `read_persisted_at` names the path, so the
+        // persist-file door of the process is not this test's to move.
+        match read_persisted_at(&path) {
             Some(Ok(Level::Debug)) => {}
             other => panic!("the persisted level read back: {other:?}"),
         }
         std::fs::write(&path, "nonsense\n").expect("a broken file");
-        match read_persisted() {
+        match read_persisted_at(&path) {
             Some(Err(why)) => assert!(why.contains("not a level"), "{why}"),
             other => panic!("a broken file is a fault, not an absence: {other:?}"),
         }

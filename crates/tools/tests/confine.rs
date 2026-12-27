@@ -31,10 +31,10 @@ const CGROUP: &str = "a cgroup v2 subtree this user may write (the process-lifet
 const BOUNDARY: &str =
     "a usable confinement boundary (bwrap, an unprivileged user namespace, a cgroup v2 subtree)";
 
-/// The one test in this file that sets a PROCESS-WIDE variable, and libtest runs this file's tests
-/// on threads of one process: without a guard a sibling could spawn while the token is set, which is
-/// the shape `std::env::set_var` is `unsafe` for.
-static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// The one env lock of this binary, shared with every sibling test that spawns or reads the
+/// environment: `libtest` runs this file's tests on threads of one process, and an unguarded
+/// write is what `std::env::set_var` is `unsafe` for.
+use letibot_testenv::EnvGuard;
 
 /// A skip the require-switch can refuse: through `apparatus::absent` the skip is loud
 /// without `LETIBOT_REQUIRE_APPARATUS` and a failure with it.
@@ -184,10 +184,10 @@ fn a_session_that_asks_for_a_boundary_and_has_none_refuses_and_never_runs_unconf
     // bubblewrap looks like from inside the code.
     let e = Bwrap::probe(ViewSpec::project_only("/"), Egress::Denied);
     // Guard the fact, not the proxy: point the lookup at nothing and re-probe.
-    // SAFETY: this test does not spawn threads before restoring the variable.
-    unsafe { std::env::set_var(BWRAP_ENV, "/nonexistent/bwrap") };
+    let mut env = EnvGuard::lock();
+    env.set(BWRAP_ENV, "/nonexistent/bwrap");
     let refused = Bwrap::probe(ViewSpec::project_only("/tmp"), Egress::Denied);
-    unsafe { std::env::remove_var(BWRAP_ENV) };
+    env.remove(BWRAP_ENV);
     drop(e);
 
     let err = refused.expect_err("a helper that is not there cannot confine");
@@ -807,10 +807,11 @@ fn there_is_no_grant_that_puts_a_private_key_in_the_view() {
     let key = dir.join("id_rsa");
     std::fs::write(&key, "-----BEGIN OPENSSH PRIVATE KEY-----\n").expect("key");
 
-    // SAFETY: no threads are spawned in this test between set and remove.
-    unsafe { std::env::set_var("SSH_AUTH_SOCK", &key) };
+    // The variable is this test's for the whole run, under the one env lock.
+    let mut env = EnvGuard::lock();
+    env.set("SSH_AUTH_SOCK", &key);
     let e = Grant::agent_from_env("the operator said `ssh build-box`").unwrap_err();
-    unsafe { std::env::remove_var("SSH_AUTH_SOCK") };
+    env.remove("SSH_AUTH_SOCK");
     let m = format!("{e}");
     assert!(m.contains("not a socket"), "{m}");
     assert!(
@@ -976,7 +977,7 @@ fn a_cwd_outside_the_view_refuses_before_anything_is_started() {
 
 #[test]
 fn the_environment_is_cleared_so_a_token_is_absent_rather_than_filtered() {
-    let _only_one = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let mut env = EnvGuard::lock();
     // Absence beats denial, applied to the environment. An unset-list would have to
     // name every secret-bearing variable anybody will ever invent; a keep-list is
     // wrong in one direction only, and that direction is a visible failure.
@@ -995,7 +996,7 @@ fn the_environment_is_cleared_so_a_token_is_absent_rather_than_filtered() {
     };
     // SAFETY: the guard above is held for this whole body, so no other test of this binary is
     // running, and the variable is removed before the guard is dropped.
-    unsafe { std::env::set_var("LETIBOT_TEST_FAKE_TOKEN", "s3cr3t-value") };
+    env.set("LETIBOT_TEST_FAKE_TOKEN", "s3cr3t-value");
     let id = host
         .spawn(&SpawnRequest {
             command: "echo path=${PATH:+set}; echo token=${LETIBOT_TEST_FAKE_TOKEN:-absent}; \
@@ -1019,7 +1020,7 @@ fn the_environment_is_cleared_so_a_token_is_absent_rather_than_filtered() {
         .output(&id, 0, usize::MAX)
         .map(|o| o.text())
         .unwrap_or_default();
-    unsafe { std::env::remove_var("LETIBOT_TEST_FAKE_TOKEN") };
+    env.remove("LETIBOT_TEST_FAKE_TOKEN");
     let _ = std::fs::remove_dir_all(&dir);
 
     assert!(
@@ -1038,7 +1039,7 @@ fn the_environment_is_cleared_so_a_token_is_absent_rather_than_filtered() {
 /// which every user on the box reads with `ps`: it travels on `--args` from a descriptor.
 #[test]
 fn a_secret_crosses_the_boundary_without_being_on_the_command_line() {
-    let _only_one = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _env = EnvGuard::lock();
     let dir = std::env::temp_dir().join(format!("letibot-secret-fd-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("dir");
     let secret = (

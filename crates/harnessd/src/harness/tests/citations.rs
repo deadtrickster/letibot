@@ -111,8 +111,12 @@ fn an_opened_pull_request_gets_its_watches() {
     // `[ $# -eq 0 ] && exit 0`, because the real stub sleeps five seconds: `write_stub`'s probe
     // runs it with no arguments, and a probe that slept would be the test's own clock.
     letibot_tools::testing::write_stub(&gh, "#!/bin/sh\n[ $# -eq 0 ] && exit 0\nsleep 5\n");
-    // SAFETY: read only by a GitHub condition's constructor, below, in this test.
-    unsafe { std::env::set_var("LETIBOT_GH", &gh) };
+    // The stub is this session's `gh` for the whole test: the one env lock is held from here to
+    // the end, so no parallel test moves `LETIBOT_GH` (or `HOME`) between the GitHub condition's
+    // constructor and the session's own reads, and the value is put back even if an assertion
+    // below panics.
+    let mut env = letibot_testenv::EnvGuard::lock();
+    env.set("LETIBOT_GH", &gh);
     let mut cfg = Config::for_this_box(&dir.0);
     cfg.dialect = crate::Dialect::Qwen;
     cfg.seat = crate::config::Seat::Leticode;
@@ -139,5 +143,4 @@ fn an_opened_pull_request_gets_its_watches() {
         !again.contains("is now watched"),
         "nothing new to arm: {again}"
     );
-    unsafe { std::env::remove_var("LETIBOT_GH") };
 }
