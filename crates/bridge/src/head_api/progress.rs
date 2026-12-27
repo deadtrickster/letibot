@@ -709,6 +709,38 @@ mod tests {
         );
     }
 
+    /// The place a door reports for this request outranks a bar the daemon guessed before it, and
+    /// a guess that arrives while the place stands.
+    #[test]
+    fn a_place_outranks_a_guessed_frame() {
+        let guess = || {
+            let mut f = frame(40);
+            f.estimated = true;
+            progress_frame(f)
+        };
+        let mut d = Drive::new();
+        d.say(testing::turn_started("t1")).say(first_byte());
+        d.say(guess());
+        assert_eq!(d.fold.current().unwrap().phase, Phase::Prefill);
+        for event in [
+            SessionEvent::DoorQueue {
+                host: "127.0.0.1:8090".into(),
+                queued: 3,
+                place: Some(letibot_sessionlog::DoorPlace::Queued {
+                    position: 3,
+                    depth: Some(3),
+                }),
+            },
+            guess(),
+        ] {
+            d.say(event);
+            assert_eq!(d.fold.current().unwrap().phase, Phase::Seat);
+            assert_eq!(d.fold.current().unwrap().prefill, None);
+        }
+        d.say(door_queue(0)).say(guess());
+        assert_eq!(d.fold.current().unwrap().phase, Phase::Prefill);
+    }
+
     /// A counter that moves before any delta is the round's first byte too (R523): the wait row
     /// comes down, with or without a send the head saw, and the first delta names the channel.
     #[test]

@@ -1762,6 +1762,54 @@ fn a_door_that_reports_our_place_says_it_and_the_restore() {
     assert!(!row.contains("restoring"), "seated: {row}");
 }
 
+/// A door that answers its headers late: the daemon has drawn a guessed bar by the time the place
+/// comes. The place is the door's word, so the guess gives the row up and does not take it back.
+#[test]
+fn a_place_that_comes_after_the_guessed_bar_takes_the_row() {
+    let (mut a, _hub) = conversation(true);
+    let host = "127.0.0.1:8090";
+    let mut seq = a.seq;
+    let mut say = |a: &mut App, at: u64, event: SessionEvent| {
+        seq += 1;
+        a.clock(at);
+        a.apply(ServerFrame::Event(env_at(seq, at, event)));
+        a.turn_status(W)
+    };
+    let guess = |time_ms: u64| SessionEvent::PromptProgress {
+        turn_id: "t1".into(),
+        progress: letibot_sessionlog::event::PromptProgress {
+            total: 72_400,
+            cache: 0,
+            processed: 0,
+            time_ms,
+            estimated: true,
+        },
+    };
+    let place =
+        |place: Option<letibot_sessionlog::DoorPlace>, queued: u64| SessionEvent::DoorQueue {
+            host: host.into(),
+            queued,
+            place,
+        };
+    let row = say(&mut a, 2_500, guess(1_500));
+    assert!(row.contains("prefill"), "the guess is drawn first: {row}");
+    let third = letibot_sessionlog::DoorPlace::Queued {
+        position: 3,
+        depth: Some(3),
+    };
+    let row = say(&mut a, 18_000, place(Some(third), 3));
+    assert!(row.contains("queued #3 of 3"), "{row}");
+    assert!(!row.contains("prefill"), "{row}");
+    // A guess already on its way when the place was said.
+    let row = say(&mut a, 18_100, guess(17_100));
+    assert!(row.contains("queued #3 of 3"), "{row}");
+    // Out of the line, the bar may come back.
+    let row = say(&mut a, 60_000, place(None, 0));
+    assert!(!row.contains("queued"), "{row}");
+    let row = say(&mut a, 61_000, guess(60_000));
+    assert!(row.contains("prefill"), "{row}");
+}
+
 /// A fresh SEND is a new prompt out of the door, so a depth read for the attempt before it is a
 /// sentence about a request that is no longer the one waiting. The door says the line again if it
 /// is still holding requests.
