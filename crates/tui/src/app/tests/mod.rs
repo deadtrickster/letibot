@@ -546,6 +546,7 @@ fn item_rendered(
         tools: Fold::Open,
         raw: true,
         targets: &targets,
+        command: None,
         // One row on its own: there is no round above it to read a call's rows from.
         asked: &[],
         // Nor a call to open the whole of, for the same reason.
@@ -1488,6 +1489,7 @@ mod asks;
 mod attention;
 mod background;
 mod bang_run;
+mod bash_grammar;
 mod bindings;
 mod board_question;
 mod bottom;
@@ -1610,8 +1612,8 @@ mod summary;
 mod surfaces;
 mod taskcard;
 mod thinkhover;
-mod thinkpreview;
 mod thinkindent;
+mod thinkpreview;
 mod thinkrail;
 mod todo_layer;
 mod todos;

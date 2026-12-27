@@ -85,6 +85,9 @@ pub(crate) struct ItemCtx<'a> {
     pub(crate) raw: bool,
     /// Display targets for this row's round, keyed by call id.
     pub(crate) targets: &'a std::collections::HashMap<String, String>,
+    /// The command this row's bash call ran (`tool_result::command_run`), which alone decides
+    /// whether its output is drawn as code. `None` draws it plain.
+    pub(crate) command: Option<&'a str>,
     /// The rows this row's call asked for, when the call did not succeed and its arguments carried
     /// a list of them. Read off the round's assistant row by `tool_result::rows_asked`, because a
     /// result row says how a call ended and never what was written into it. Empty for every

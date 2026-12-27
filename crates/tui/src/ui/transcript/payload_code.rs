@@ -217,42 +217,94 @@ fn lang_of(sample: &str, named: Option<&str>) -> Option<Lang> {
     }
 }
 
-/// The language a command names: the first word that is a file rano's table knows, by name
-/// (`Makefile`) or `name.ext`, then [`CPP_FAMILY`]. `detect` gets no sample, so it never reads
-/// contents; a command naming nothing (`cargo test`) leaves the answer to the shape probe.
+/// The language a call's target names. A `read` call's is a file with its numbers either side
+/// (`src/x.cpp 40 337`): the first word that is a file rano's table knows, then [`CPP_FAMILY`].
+/// Anything else is read as a command line, by [`command_lang`].
 fn named_lang(named: &str) -> Option<Lang> {
-    read_paths(named).into_iter().find_map(lang_of_name)
+    let a_file = named
+        .split_whitespace()
+        .all(|w| w.bytes().all(|b| b.is_ascii_digit()) || lang_of_name(w).is_some() || is_path(w));
+    if a_file {
+        return named_paths(named).into_iter().find_map(lang_of_name);
+    }
+    command_lang(named)
 }
 
-/// The commands whose output is the text of the files they name. `python3 x.py`, `wc -l *.jsonl`
-/// and `scp a.jsonl .` name a file too, but print a program's output, and a grammar drawing that
-/// colours the digits of a hash and the columns of a table.
-const READERS: &[&str] = &[
-    "cat", "head", "tail", "sed", "nl", "bat", "less", "more", "grep", "egrep", "fgrep", "rg",
-    "ag", "awk", "cut", "tac", "sort", "uniq", "view",
-];
-
-/// The file names a command line gives to a [`READERS`] verb: each `&&`, `||`, `;` or `|`
-/// segment's first word that is not an `X=y` assignment, its own `/`-prefix dropped.
-fn read_paths(command: &str) -> Vec<&str> {
-    // A `read` call's target (`src/x.cpp 40 337`, or its numbers first) is a file and its body
-    // that file's text: every word a number or a file name, and no verb.
-    if command
-        .split_whitespace()
-        .all(|w| w.bytes().all(|b| b.is_ascii_digit()) || lang_of_name(w).is_some() || is_path(w))
-    {
-        return named_paths(command);
+/// The language of a command's output: `Some` only when the output is one named file's own text.
+/// A chain, a pipe or a second file prints more than one text, and no grammar reads that.
+pub(crate) fn command_lang(command: &str) -> Option<Lang> {
+    let command = command.trim();
+    // `display_target` quotes a command with spaces in it.
+    let mut rest = command
+        .strip_prefix('"')
+        .and_then(|c| c.strip_suffix('"'))
+        .unwrap_or(command);
+    // `cd DIR &&` prints nothing.
+    while let Some((cd, then)) = rest.split_once("&&") {
+        let dir = plain_words(cd)?;
+        if dir.len() != 2 || dir[0] != "cd" {
+            return None;
+        }
+        rest = then;
     }
-    command
-        .split(['&', '|', ';', '\n'])
-        .filter(|seg| {
-            seg.split_whitespace()
-                .find(|w| !w.contains('='))
-                .map(|w| w.rsplit('/').next().unwrap_or(w))
-                .is_some_and(|verb| READERS.contains(&verb))
-        })
-        .flat_map(named_paths)
-        .collect()
+    let words = plain_words(rest)?;
+    let (verb, args) = words.split_first()?;
+    let (flags, mut files): (Vec<&str>, Vec<&str>) = args
+        .iter()
+        .map(String::as_str)
+        .partition(|a| a.starts_with('-'));
+    match verb.rsplit('/').next()? {
+        "cat" => {}
+        // `-n 20`: the count is a word of its own.
+        "head" | "tail" if args.len() > 2 && matches!(args[0].as_str(), "-n" | "-c") => {
+            files.remove(0);
+        }
+        "head" | "tail" => {}
+        // Without `-n`, or with a script that edits, the text is not the file's.
+        "sed" if flags == ["-n"] && files.first().is_some_and(|s| prints_lines(s)) => {
+            files.remove(0);
+        }
+        _ => return None,
+    }
+    match files[..] {
+        [file] => lang_of_name(file),
+        _ => None,
+    }
+}
+
+/// Whether a `sed -n` script only prints by line number: `10,20p`, `5p;9p`, `$p`.
+fn prints_lines(script: &str) -> bool {
+    script.contains('p')
+        && script
+            .chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, ',' | ';' | '$' | 'p' | ' '))
+}
+
+/// One simple command's words with their quotes off, or `None` where the shell would do more than
+/// split it: an operator, a redirect, an expansion, a glob, a second line, an open quote.
+fn plain_words(command: &str) -> Option<Vec<String>> {
+    let mut words = Vec::new();
+    let mut word: Option<String> = None;
+    let mut quote: Option<char> = None;
+    for c in command.trim().chars() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some('"') if matches!(c, '$' | '`' | '\\') => return None,
+            Some(_) => word.get_or_insert_default().push(c),
+            None if matches!(c, '\'' | '"') => {
+                quote = Some(c);
+                word.get_or_insert_default();
+            }
+            None if matches!(c, ' ' | '\t') => words.extend(word.take()),
+            None if "\n\r;&|<>()$`\\*?[]{}#!".contains(c) => return None,
+            None => word.get_or_insert_default().push(c),
+        }
+    }
+    if quote.is_some() {
+        return None;
+    }
+    words.extend(word);
+    Some(words)
 }
 
 /// The language one word of a command names: rano's table first, then [`CPP_FAMILY`]. A `.h` is
@@ -959,10 +1011,10 @@ impl Pty {
         );
     }
 
-    /// The words fall out of the command where a shell puts its punctuation, and a glob names the
-    /// language of the files it stands for.
+    /// The words fall out of the command where a shell puts its punctuation, and a grep's listing is
+    /// matches out of many files, not one file's text.
     #[test]
-    fn a_glob_and_a_quoted_pattern_name_the_language_of_their_files() {
+    fn a_target_splits_into_words_and_a_grep_names_no_language() {
         assert_eq!(
             named_paths(SED),
             [
@@ -981,44 +1033,59 @@ impl Pty {
             ["head", "-3", "../src/x.rs", "120"],
             "a `:NN` rides beside its path, and `../` is part of it"
         );
-        assert_eq!(named_lang("grep -n \"func \" *.go"), Some(Lang::Go));
-        assert_eq!(
-            lang_of(BUILD_LOG, Some("grep -n \"func \" *.go")),
-            Some(Lang::Go)
-        );
+        assert_eq!(named_lang("grep -n \"func \" *.go"), None);
         assert!(
-            roles(&drawn_named(GO, Some("grep -n \"func \" *.go"))[2]).contains(&Role::Keyword),
+            roles(&drawn_named(GO, Some("cat main.go"))[2]).contains(&Role::Keyword),
             "`func` is drawn in Go's own roles"
         );
     }
 
-    /// The first name rano knows wins, and a name it does not know is passed over — so a command
-    /// naming two files of different languages answers with the one it read first.
+    /// One reader of one file names its language; whatever prints more than that file names none.
     #[test]
-    fn the_first_name_rano_knows_wins() {
-        assert_eq!(named_lang("cat a.py b.rs"), Some(Lang::Python));
-        // A command that RUNS or counts a file prints its output, not its text.
-        assert_eq!(
-            named_lang("cd bench && python3 analyse_v3.py a.jsonl | tail -40"),
-            None
-        );
-        assert_eq!(named_lang("wc -l v3_s_*.jsonl"), None);
-        assert_eq!(
-            named_lang("scp -q lab1x1:/b/v3.jsonl . && wc -l v3.jsonl"),
-            None
-        );
-        assert_eq!(named_lang("cd src && sed -n '1,9p' x.rs"), Some(Lang::Rust));
-        assert_eq!(named_lang("LC_ALL=C grep -n fn *.go"), Some(Lang::Go));
-        assert_eq!(
-            named_lang("cat notes.txt b.rs"),
-            Some(Lang::Rust),
-            "`.txt` is no grammar's, so the next word answers"
-        );
-        assert_eq!(
-            named_lang("cat Makefile"),
-            Some(Lang::Make),
-            "a name is a statement too, and not only an extension"
-        );
+    fn a_command_names_a_language_only_for_one_files_text() {
+        for (command, want) in [
+            ("cat Cargo.toml", Lang::Toml),
+            ("  cat Cargo.toml\n", Lang::Toml),
+            ("/bin/cat -n 'my dir/a.py'", Lang::Python),
+            ("cat Makefile", Lang::Make),
+            ("cat /etc/systemd/system/x.service", Lang::Ini),
+            ("head src/x.rs", Lang::Rust),
+            ("head -20 src/x.rs", Lang::Rust),
+            ("head -n 20 src/x.rs", Lang::Rust),
+            ("tail -n +5 src/x.rs", Lang::Rust),
+            ("sed -n 5p x.rs", Lang::Rust),
+            ("sed -n '10,$p' x.rs", Lang::Rust),
+            ("cd src && sed -n '1,9p' x.rs", Lang::Rust),
+        ] {
+            assert_eq!(command_lang(command), Some(want), "{command}");
+        }
+        for command in [
+            "",
+            "cat",
+            "cat notes.txt",
+            "cat a.py b.rs",
+            "cat a.toml; systemctl status x.service",
+            "cat a.toml\ncat b.toml",
+            "cat a.toml || true",
+            "cat a.toml | sort",
+            "cat a.toml 2>&1",
+            "cat *.toml",
+            "cat $(ls *.toml)",
+            "cat \"$HOME/a.toml\"",
+            "cat 'a.toml",
+            "make x.rs && cat a.toml",
+            "sed 's/a/b/' x.rs",
+            "sed -n 's/a/b/p' x.rs",
+            "sed -n -i '1p' x.rs",
+            "grep -n fn x.rs",
+            "systemctl status x.service",
+            "journalctl -u x.service",
+            "ssh box cat a.toml",
+            "wc -l v3.jsonl",
+            "./build.sh",
+        ] {
+            assert_eq!(command_lang(command), None, "{command}");
+        }
     }
 
     /// A command naming no file leaves the payload to its shape, exactly as before this rung
@@ -1127,9 +1194,9 @@ impl Pty {
                           ?? crates/harnessd/src/mergequeue/new.rs\n\
                           M Cargo.toml\n";
 
-    /// The command that made it a Rust block: the last word of a `git status` names a `.rs`, and
-    /// `named_lang` believes a statement over everything the lines look like.
-    const STATUS_CMD: &str = "grep -n harness crates/harnessd/src/harness.rs";
+    /// A command that makes any body a Rust block: it reads one `.rs`, and `named_lang` believes a
+    /// statement over everything the lines look like.
+    const STATUS_CMD: &str = "head -n 40 crates/harnessd/src/harness.rs";
 
     /// The role of every span one drawn line has, with the columns it covers.
     fn covers(line: &Line) -> Vec<(usize, usize, Role)> {
@@ -1293,7 +1360,7 @@ impl Pty {
                              check-fmt: 2 files checked\n";
 
     /// The command, which names `todo.rs` last: `named_lang` believes it over the lines.
-    const CHECK_FMT_CMD: &str = "cd /Users/dead/Projects/letibot/letibot && grep -n check \
+    const CHECK_FMT_CMD: &str = "cd /Users/dead/Projects/letibot/letibot && sed -n '1,9p' \
                                  crates/tools/src/builtins/todo.rs";
 
     /// The spans that cover the columns `from..to`, in order — the instrument for *is this word one
@@ -1512,9 +1579,9 @@ impl Pty {
     /// An AQL read: a clause keyword, a filter and a return — the vendored grammar rano carries.
     const AQL_READ: &str = "FOR u IN users\n    FILTER u.active == true\n    RETURN u.name";
 
-    /// The `.h` card's, and the `grep` that found the same file: both name a C++ extension.
+    /// The `.h` card's, and the `sed` that prints the same file.
     const HEADER_TARGET: &str = "src/llama-kv-cache.h 60 36";
-    const HEADER_GREP: &str = "grep -n llama_kv_cache src/*.h src/*.hpp";
+    const HEADER_SED: &str = "sed -n '60,95p' src/llama-kv-cache.h";
 
     /// The operator's `task_message` result, verbatim from the card: one long line of prose with two
     /// backticked spans in it.
@@ -1584,13 +1651,9 @@ impl Pty {
         // A `.m` is Objective-C, rano's own grammar since ba749e9, and never a C++ spelling.
         assert_eq!(named_lang("src/x.m"), Some(Lang::Objc));
         assert_eq!(named_lang("src/x.txt"), None);
-        // A glob, the head's own `Read … offset count` spelling and the same target with
+        // A command, the head's own `Read … offset count` spelling and the same target with
         // `display_target`'s sorted keys (the numbers first) all answer.
-        assert_eq!(
-            named_lang(HEADER_GREP),
-            Some(Lang::C),
-            "the first `.h` is C"
-        );
+        assert_eq!(named_lang(HEADER_SED), Some(Lang::C), "a `.h` is C");
         assert_eq!(named_lang(CPP_TARGET), Some(Lang::Cpp));
         assert_eq!(named_lang("50 40 src/x.cpp"), Some(Lang::Cpp));
         assert_eq!(
@@ -1697,18 +1760,18 @@ impl Pty {
         }
     }
 
-    /// **The inconsistency, written down**: the same file read by `Read` and found by `grep` is
+    /// **The inconsistency, written down**: the same file read by `Read` and by `sed -n` is
     /// drawn in the same columns. Before this, a `.h` Read was C and its sibling `.cpp` had no
     /// language at all.
     #[test]
-    fn a_read_and_a_grep_of_one_cpp_file_are_drawn_the_same() {
+    fn a_read_and_a_sed_of_one_cpp_file_are_drawn_the_same() {
         let read = drawn_named(HEADER_READ, Some(HEADER_TARGET));
-        let grep = drawn_named(HEADER_READ, Some(HEADER_GREP));
-        assert_eq!(read, grep, "one file, one set of columns, two doors");
+        let sed = drawn_named(HEADER_READ, Some(HEADER_SED));
+        assert_eq!(read, sed, "one file, one set of columns, two doors");
         let cpp = drawn_named(CPP_READ, Some(CPP_TARGET));
         assert_eq!(
             cpp,
-            drawn_named(CPP_READ, Some("grep -n state_read src/*.cpp")),
+            drawn_named(CPP_READ, Some("cat src/llama-memory-hybrid-idx.cpp")),
             "and the `.cpp` doors agree too"
         );
         // The header's own tokens: the struct, its type, a local and a keyword — and the `//`s.
