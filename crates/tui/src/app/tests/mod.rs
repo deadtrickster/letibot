@@ -1603,6 +1603,7 @@ mod skills;
 mod slugs;
 mod standing;
 mod statusrow;
+mod stop_line;
 mod stream_pace;
 mod subagents;
 mod summary;
