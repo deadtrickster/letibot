@@ -1571,6 +1571,57 @@ fn a_copied_worktree_gets_a_repository_of_its_own() {
     );
 }
 
+/// A guest has no path to the source's objects, so the copy's repository must hold all of its own:
+/// one made from a worktree, and one whose source already borrowed another repository's objects.
+#[test]
+fn a_copys_repository_works_where_the_source_is_not() {
+    let root = tmp("own-objects");
+    let src = root.join("host/src");
+    std::fs::create_dir_all(&src).unwrap();
+    git_in(&src, &["init", "-q", "-b", "main"]);
+    file(&src.join("one"), 8);
+    git_in(&src, &["add", "-A"]);
+    git_in(&src, &["commit", "-q", "-m", "one"]);
+    let wt = root.join("host/wt");
+    let wt_at = wt.to_string_lossy();
+    git_in(&src, &["worktree", "add", "-q", "-b", "pk/topic", &wt_at]);
+    // On no branch: only this worktree's HEAD reaches the commit.
+    git_in(&wt, &["checkout", "-q", "--detach"]);
+    file(&wt.join("two"), 8);
+    git_in(&wt, &["add", "-A"]);
+    git_in(&wt, &["commit", "-q", "-m", "two"]);
+    let borrowed = root.join("host/borrowed");
+    let borrowed_at = borrowed.to_string_lossy();
+    git_in(&src, &["clone", "-q", "--shared", ".", &borrowed_at]);
+
+    let mut copies = Vec::new();
+    for from in [&wt, &borrowed] {
+        let head = git_in(from, &["rev-parse", "HEAD"]);
+        let copy = root.join(format!("copy-{}", copies.len()));
+        let out = std::process::Command::new("cp")
+            .arg("-a")
+            .arg(from)
+            .arg(&copy)
+            .output()
+            .expect("cp runs");
+        assert!(out.status.success(), "cp: {out:?}");
+        own_git(&copy, from).expect("the copy is given a repository of its own");
+        copies.push((copy, head));
+    }
+
+    // What the guest sees: the copy at its path, and none of the host's.
+    std::fs::rename(root.join("host"), root.join("not-in-the-guest")).unwrap();
+    for (copy, head) in &copies {
+        assert_eq!(&git_in(copy, &["rev-parse", "HEAD"]), head);
+        git_in(copy, &["log", "--stat"]);
+        git_in(copy, &["fsck", "--connectivity-only"]);
+        file(&copy.join("three"), 8);
+        git_in(copy, &["add", "-A"]);
+        git_in(copy, &["commit", "-q", "-m", "the guest's work"]);
+        assert_eq!(git_in(copy, &["status", "--porcelain"]), "");
+    }
+}
+
 /// A second boot on a box whose one slot is held waits for it instead of failing, and the
 /// backend it gets names the wait; with the slot never freed it is refused naming the load.
 #[test]
