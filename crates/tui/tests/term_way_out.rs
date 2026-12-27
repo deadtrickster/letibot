@@ -302,7 +302,7 @@ fn ctrl_backslash_detaches_through_the_drivers_loop() {
     assert!(
         frame.iter().any(|r| r.contains("a pane is running")
             && r.contains("!term nano")
-            && r.contains("`!term close` ends it")),
+            && r.contains("!term close ends it")),
         "the screen says the program is still running and names both ways on: {frame:?}"
     );
     assert!(

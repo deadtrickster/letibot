@@ -338,10 +338,19 @@ impl App {
         let stopping = self.stopping_line(w);
         // A pane this head is not drawing, and the fact that it is still running: a statement about now, drawn
         // while true and gone when it stops. Nothing is drawn while the pane is on the screen, since the pane
-        // itself is the fact. See [`App::pane_behind`].
-        let pane = self
-            .pane_behind()
-            .map(|line| row(&screens::pane_behind(&line, w), self.cfg.palette()));
+        // itself is the fact. See [`App::pane_behind`]. Composed here rather than by rano's
+        // `screens::pane_behind`, which spells the two verbs in raw backticks on a real terminal.
+        let pane = self.pane_behind().map(|line| {
+            let said = trim_to(
+                &format!("a pane is running: {line} - !term attaches, !term close ends it"),
+                w,
+            );
+            let said = rano::render::Line::new(vec![rano::render::Span::role(
+                said,
+                rano::style::Role::Pending,
+            )]);
+            row(&said, self.cfg.palette())
+        });
         // The turn's status is a row of its own immediately above the composer, and it is COMPOSED after
         // the body: its hold banner counts the lines below, which only the body's arithmetic knows. The
         // row is reserved here (`notice_at`) and filled in once `main_area` has run.

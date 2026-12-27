@@ -158,7 +158,7 @@ fn the_panes_keys_go_down_verbatim_and_ctrl_backslash_detaches() {
     assert!(
         frame.iter().any(|r| r.contains("a pane is running")
             && r.contains("!term mc")
-            && r.contains("`!term close` ends it")),
+            && r.contains("!term close ends it")),
         "the screen says the program is still running, and names both ways on: {frame:?}"
     );
     assert!(
