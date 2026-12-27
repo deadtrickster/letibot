@@ -1813,20 +1813,16 @@ impl TaskTool {
 
     /// `task`'s own opening prose: static, so it stays in the shared prefix.
     fn description_head() -> &'static str {
-        "Start a subagent subtask. Give `prompt`; optionally `role` (permitted roles below), \
-         `access` (narrow below your permissions: `read-only`, or comma-separated \
-         `no-write`, `no-exec`, `no-network`; never widens), `where` (`host` default, \
-         `firecode` VM, or `host:NAME`), and `model` (`local` or `PROVIDER/MODEL`; unknown \
-         names refuse at spawn). Returns at once with a handle while the child runs. "
+        "Start a subagent subtask from a `prompt`. Returns at once with a handle while the \
+         child runs. "
     }
 
     /// `task`'s own closing prose: static too.
     fn description_tail() -> String {
         format!(
             "{} `task_result` shows its state or re-reads its answer. When the work is in \
-              ANOTHER repository, give `worktree`: the child opens there as its own project, \
-              read-write with no card, and that repository's main checkout is readable; in \
-              yours every file of its work would be outside its view. **A child that writes \
+              ANOTHER repository, give `worktree`: in yours every file of its work would be \
+              outside its view. **A child that writes \
               code must be told to END with the repository's own format check (`sh \
               scripts/check-fmt.sh <the ref it was cut from>` in this tree)**, and `cargo test \
               --workspace --no-run` when it changes a type's SHAPE: a tested child can still \
@@ -2488,10 +2484,7 @@ impl TaskStartTool {
         ToolSchema::new(
             "task_start",
             "Arrange a subagent's placement BEFORE spawn: create a git worktree, then start it \
-             there. Give `prompt`; optionally `role`, `access`, `where`, `model` as for `task`, \
-             plus `base` (cut from: `target` default, `head` or a ref), `slug` (worktree/branch name, derived \
-             from prompt), `main_tree` (use the main checkout; the exception), `worktree`, \
-             `branch` and `repo`. By default the child gets a fresh worktree `agent-<slug>` — \
+             there. By default the child gets a fresh worktree `agent-<slug>` — \
              under the project's `worktrees` folder when the repository lives in one, else \
              `.claude/worktrees` — on branch `agent/<slug>`, sharing the main tree's cargo build \
              cache; an existing path refuses by name and spawns nothing. The branch is NEVER \
