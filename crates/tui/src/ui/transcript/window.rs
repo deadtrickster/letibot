@@ -420,6 +420,9 @@ impl App {
         // Whether the daemon is restoring this session, asked here for `lifted`'s reason: a prompt
         // queued now waits on the restore, and the echo below says so. See [`App::restore_in_flight`].
         let restoring = self.restore_in_flight().is_some();
+        // The pacer's held thinking: the folded block's look-ahead.
+        let think_ahead = self.pace.held(crate::stream_pace::Channel::Reasoning);
+        let think_behind = self.pace.behind(self.now_ms);
         // Disjoint field borrows, so the history can be lent to the frame while the
         // block caches are still being written to.
         let App {
@@ -615,6 +618,8 @@ impl App {
                 vis,
                 superseded,
                 lifted,
+                &think_ahead,
+                think_behind,
             );
         }
 

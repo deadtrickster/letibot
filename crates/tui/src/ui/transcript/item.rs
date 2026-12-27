@@ -2,7 +2,7 @@
 //! lines, under the visibility, folds and budgets the frame was asked for.
 
 use crate::app::*;
-use crate::ui::render::{RenderConfig, trim_to, visible_width};
+use crate::ui::render::{RenderConfig, visible_width};
 use crate::ui::*;
 use letibot_sessionlog::view::SnapshotItem;
 use letibot_transcript::TranscriptItem;
@@ -22,16 +22,6 @@ pub(crate) fn card_cfg(cfg: &RenderConfig, fold: Fold) -> card::CardConfig {
         budget: card::Budget::GENERIC,
         show_id: false,
     }
-}
-
-/// The last non-empty line of a growing document, trimmed to fit.
-pub(crate) fn last_line(raw: &str, cfg: &RenderConfig) -> String {
-    let l = raw
-        .lines()
-        .rev()
-        .find(|l| !l.trim().is_empty())
-        .unwrap_or("");
-    trim_to(l.trim(), cfg.width.saturating_sub(4))
 }
 
 /// The columns everything the model does is set in, under everything anybody says. The question

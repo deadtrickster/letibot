@@ -28,6 +28,8 @@ const TARGET_S: f64 = 0.8;
 const CATCH_UP: f64 = 2.0;
 /// The most text held back, in seconds of arrival: past it the excess is released at once.
 const MAX_LAG_S: f64 = 2.0;
+/// Backlog, in seconds of arrival, past which the pane is behind. Steady pacing holds about 0.7.
+const BEHIND_S: f64 = 1.5;
 /// How often the loop should come back while text is held.
 pub const PACE_MS: u64 = 25;
 /// How long after the last arrival the loop keeps the fast pace, so a stall's first frames are timely.
@@ -128,6 +130,30 @@ impl Pacer {
 
     pub fn backlog(&self) -> usize {
         self.backlog
+    }
+
+    /// The held text of `channel`, in order: what the pane will show next.
+    pub fn held(&self, channel: Channel) -> String {
+        self.queue
+            .iter()
+            .filter(|(c, _)| *c == channel)
+            .map(|(_, s)| s.as_str())
+            .collect()
+    }
+
+    /// Whether more is held than steady pacing keeps: over [`BEHIND_S`] of arrival.
+    pub fn behind(&self, now_ms: u64) -> bool {
+        let recent = self
+            .arrivals
+            .iter()
+            .filter(|(t, _)| now_ms.saturating_sub(*t) <= WINDOW_MS);
+        let (first, chars) = recent.fold((None, 0), |(f, n), (t, c)| (f.or(Some(*t)), n + c));
+        let Some(first) = first else {
+            return false;
+        };
+        let span = now_ms.saturating_sub(first).max(MIN_SPAN_MS) as f64 / 1000.0;
+        let cps = (chars as f64 / span).max(FLOOR_CPS);
+        self.backlog as f64 > cps * BEHIND_S
     }
 
     /// How long the loop may sleep before the next release, or `None` when nothing is held and

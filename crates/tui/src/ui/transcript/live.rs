@@ -19,6 +19,8 @@ pub(crate) fn push_turn_pane<'a>(
     vis: Visibility,
     superseded: bool,
     lifted: Option<Show>,
+    ahead: &str,
+    behind: bool,
 ) -> Vec<(usize, String)> {
     // Every row of every call card this pane draws, and the call it belongs to - the record a click
     // is answered from (`App::call_rows`). A card is drawn here and nowhere else, so this is the one
@@ -45,6 +47,8 @@ pub(crate) fn push_turn_pane<'a>(
         reasoning,
         text_cache,
         reasoning_cache,
+        reasoning_base,
+        think_preview,
         calls,
         settled_calls,
         raw_call,
@@ -78,12 +82,21 @@ pub(crate) fn push_turn_pane<'a>(
             segs.push(Seg::Borrowed(stable));
             segs.push(Seg::Borrowed(tail));
         } else {
-            // Folded, but a *running* turn still shows the last line, so
-            // "it is thinking" and "it is stuck" do not look the same.
+            // Folded, but a *running* turn still shows a line, so "it is thinking" and "it is
+            // stuck" do not look the same. Which line: `think_preview`.
             let d = reasoning_decor(cfg);
-            segs.push(Seg::Owned(vec![
-                d.apply(&last_line(reasoning.raw(), &rcfg)),
-            ]));
+            let line = think_preview.pick(
+                reasoning.raw(),
+                *reasoning_base,
+                ahead,
+                crate::think_preview::short_below(rcfg.width),
+                head_now_ms,
+                behind,
+            );
+            segs.push(Seg::Owned(vec![d.apply(&crate::ui::render::trim_to(
+                &line,
+                rcfg.width.saturating_sub(4),
+            ))]));
         }
         segs.push(Seg::Owned(vec![String::new()]));
     }
