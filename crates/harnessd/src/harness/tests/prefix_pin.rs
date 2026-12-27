@@ -214,58 +214,35 @@ fn notes_updates(h: &Harness) -> Vec<String> {
         .collect()
 }
 
-/// Notes live in the late tier on every path, never in the head. A note written while the
-/// daemon was down refreshes the late tier at the next open; the head stays the build's one fixed
-/// text, and the change is not a stale prefix because neither the head nor the tools moved.
+/// A note written while the daemon was down does not move the late tier at the next open: the
+/// resumed request shares the previous one's bytes through the history. The next fold re-reads the
+/// notes, and what the fold seated is what a later restart speaks.
 #[test]
-fn a_resumed_session_keeps_the_fixed_head_and_refreshes_notes_late() {
-    let dir = Scratch::new("pin-notes");
-    std::fs::write(dir.0.join("AGENTS.md"), "note-one: the first generation\n").unwrap();
-
+fn a_resumed_session_speaks_the_late_tier_it_was_seated_with() {
+    let dir = Scratch::new("pin-late");
+    let note = |text: &str| std::fs::write(dir.0.join("AGENTS.md"), text).unwrap();
+    note("note-one: the first generation\n");
     let sent = Sent::default();
     {
         let (mut h, _) = opened(&dir, QUEUE);
-        assert_eq!(h.config().system, crate::config::head_system());
         assert!(
             h.late_system().contains("note-one"),
             "the fixture must carry the note it wrote in its late tier"
         );
         turn(&mut h, &sent, "first");
     }
-    let was = sent.rounds();
-    assert_eq!(was.len(), 1, "one round on the first open");
-
     // The edit, while nothing holds the session.
-    std::fs::write(dir.0.join("AGENTS.md"), "note-two: a later generation\n").unwrap();
+    note("note-two: a later generation\n");
 
     let (mut h, registry) = opened(&dir, QUEUE);
     assert!(h.resumed().is_some(), "the seeded session must resume");
-    assert_eq!(
-        h.config().system,
-        h.prefix.system,
-        "the prompt the harness CLAIMS is the one it sends: message 0 is frozen"
-    );
-    assert_eq!(
-        h.prefix.system,
-        crate::config::head_system(),
-        "a resume speaks the one fixed head"
-    );
-    assert!(
-        !h.config().system.contains("note-one") && !h.config().system.contains("note-two"),
-        "no note is in the head: {}",
-        h.config().system
-    );
-    assert!(
-        h.late_system().contains("note-two"),
-        "the note written while down is in the late tier: {}",
-        h.late_system()
-    );
+    assert_eq!(h.config().system, crate::config::head_system());
+    assert_eq!(h.config().system, h.prefix.system);
     assert_eq!(
         registry.stale_prefix(QUEUE),
         None,
         "a note is not a stale prefix: the head and tools did not move"
     );
-
     turn(&mut h, &sent, "second");
     let now = sent.rounds();
     assert_eq!(now.len(), 2, "{now:?}");
@@ -273,27 +250,32 @@ fn a_resumed_session_keeps_the_fixed_head_and_refreshes_notes_late() {
     let (head0, late0) = letibot_transcript::split_late_system(&now[0].0);
     let (head1, late1) = letibot_transcript::split_late_system(&now[1].0);
     assert_eq!(head0, head1, "the head bytes are the same on both rounds");
-    assert!(
-        late0.unwrap_or("").contains("note-one") && !late0.unwrap_or("").contains("note-two"),
-        "the first round's late tier carried note-one"
-    );
-    assert!(
-        late1.unwrap_or("").contains("note-two"),
-        "the resumed round's late tier carries note-two"
+    assert_eq!(
+        late1, late0,
+        "a restart rewrote the first user turn: the whole history goes cold"
     );
     assert_eq!(
-        notes_updates(&h),
-        Vec::<String>::new(),
-        "nothing about the prompt moved, so nothing may say it did: {:?}",
-        notes_updates(&h)
+        h.config().system_late,
+        h.late_system(),
+        "the config claims the tier the session speaks"
     );
-
-    // The head never moved for a note, so there is nothing to re-seat.
+    assert_eq!(notes_updates(&h), Vec::<String>::new());
     assert!(
         h.reseat_target().expect("probing").is_none(),
         "a note is not a reason to re-seat"
     );
-    assert!(h.late_system().contains("note-two"));
+
+    h.compact().expect("the fold lands");
+    assert!(
+        h.late_system().contains("note-two") && !h.late_system().contains("note-one"),
+        "the fold re-reads the notes: {}",
+        h.late_system()
+    );
+    let folded = h.late_system().to_string();
+    drop(h);
+    note("note-three: written after the fold\n");
+    let (h, _) = opened(&dir, QUEUE);
+    assert_eq!(h.late_system(), folded, "a fold moves the pin");
 }
 
 /// A deploy that changes the fixed head tool list - here an earlier build seated a tool this one

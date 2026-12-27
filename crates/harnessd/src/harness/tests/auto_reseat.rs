@@ -335,7 +335,7 @@ fn a_refused_reseat_runs_on_the_old_prompt_and_is_said_once() {
 }
 
 /// The skill pins ride the late tier with the standing notes, so a reopened session keeps
-/// the fixed head and its late tier carries the pin the box now names.
+/// the fixed head and the late tier it was seated with: a new pin waits for a base rebuild.
 fn repinned(dir: &Scratch, id: &str) -> Harness {
     let mut h = open(dir, id, None);
     h.submit_operator("first").expect("the first turn runs");
@@ -351,8 +351,8 @@ fn repinned(dir: &Scratch, id: &str) -> Harness {
         "and the pin is not in the head bytes either"
     );
     assert!(
-        h.late_system().contains("`ghost-skill`"),
-        "the pin is in the late tier: {}",
+        !h.late_system().contains("`ghost-skill`"),
+        "the reopen speaks the late tier it was seated with: {}",
         h.late_system()
     );
     h
@@ -385,8 +385,14 @@ fn a_changed_skill_pin_is_not_sent_until_the_rebuild() {
         h.reseat_target().expect("probing").is_none(),
         "a pin change moves nothing in the head"
     );
+    assert!(!h.late_system().contains("`ghost-skill`"));
+    h.compact().expect("the compaction runs");
     assert!(!h.prefix.system.contains("`ghost-skill`"));
-    assert!(h.late_system().contains("`ghost-skill`"));
+    assert!(
+        h.late_system().contains("`ghost-skill`"),
+        "the rebuild seats the pin: {}",
+        h.late_system()
+    );
 }
 
 #[test]

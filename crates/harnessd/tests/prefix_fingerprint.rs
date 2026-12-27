@@ -319,7 +319,7 @@ fn a_tool_that_arrived_is_named_in_the_sentence() {
 
 /// A note written between two opens is not a stale prefix and never enters the head: the head is
 /// the build's one fixed text, and the notes index lives in the late tier and is re-read where a
-/// base rebuild happens (a compaction, a re-seat), not on the turn path.
+/// base rebuild happens (a compaction, a re-seat), not at an open or on the turn path.
 #[test]
 fn a_note_written_between_two_opens_is_not_a_stale_prefix() {
     let dir = TempDir::new("notes");
@@ -379,11 +379,12 @@ fn a_note_written_between_two_opens_is_not_a_stale_prefix() {
         "a note is not a stale prefix: it lives in the late tier, never in the head"
     );
 
-    // The rebuild is where the late tier's notes listing is re-read.
+    // The late tier is the one the session was seated with; asking for the next base moves nothing.
     h.reseat_target().expect("the rebuild seam");
     assert!(
-        h.late_system().contains("note-two"),
-        "a base rebuild refreshes the late notes listing"
+        h.late_system().contains("note-one") && !h.late_system().contains("note-two"),
+        "the note waits for a fold: {}",
+        h.late_system()
     );
     assert_eq!(
         h.config().system,

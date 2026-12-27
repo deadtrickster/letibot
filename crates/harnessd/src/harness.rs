@@ -2775,8 +2775,9 @@ impl Harness {
         }
     }
 
-    /// Install the late block on both the harness and its session. Failure to tokenize leaves the
-    /// prompt as it stood - a late block is not worth refusing a session for.
+    /// Install the late block on both the harness and its session, and pin it on the session's row
+    /// so a restart speaks the same bytes. Failure to tokenize seats no late block - it is not worth
+    /// refusing a session for.
     pub(crate) fn set_late_system(&mut self, text: String) {
         self.late_system = text.clone();
         self.cfg.system_late = text.clone();
@@ -2791,6 +2792,9 @@ impl Harness {
         if self.session.set_late(&self.engine, items).is_err() {
             self.late_system.clear();
             self.cfg.system_late.clear();
+        }
+        if let Some(store) = &self.store {
+            let _ = store.set_late_system(&self.cfg.session_id, Some(&self.late_system));
         }
     }
 

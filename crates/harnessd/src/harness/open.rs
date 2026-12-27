@@ -4587,7 +4587,8 @@ impl Harness {
         // lines) late.
         // The seat's tool-policy block is pinned on the session's row: a resumed session
         // speaks the bytes it was seated with - a deploy's new wording and the box's doors wait
-        // for a re-seat - while the notes still refresh from disk.
+        // for a re-seat. `session.late_system` pins the whole tier; this one is what a row from
+        // before that column composes from.
         let mut tool_notes_to_pin: Option<String> = None;
         match cfg.seat_overlay.clone() {
             Some(mut overlay) => {
@@ -4641,7 +4642,6 @@ impl Harness {
                 );
             }
         }
-        let late_system = cfg.system_late.clone();
         cfg.seat_facts = Some(seat_facts);
         let prefix = StablePrefix {
             system: cfg.system.clone(),
@@ -4674,11 +4674,30 @@ impl Harness {
             &mut notes,
         )?;
         // The prompt this session SPEAKS is `prefix`, and `cfg.system` is made to say the same thing:
-        // on a resume that is the STORED head bytes. the notes are re-read in the late tier
-        // (`late_with_live_notes`), so no note moves message 0; the composition itself is kept: it
-        // is what the next stale check compares against.
+        // on a resume that is the STORED head bytes. The composition itself is kept: it is what the
+        // next stale check compares against.
         let base_system = cfg.system.clone();
         cfg.system = prefix.system.clone();
+        // The late tier sits in front of the history, so a resume speaks the bytes it was seated
+        // with and the next fold re-reads the notes. A resume that forked onto a new transcript
+        // prefills cold anyway, and takes the tier composed now.
+        let same_transcript = resume.is_some()
+            && stored
+                .as_ref()
+                .is_some_and(|s| s.transcript_id.as_deref() == Some(transcript_id.as_str()));
+        let pinned = store
+            .as_ref()
+            .filter(|_| same_transcript)
+            .and_then(|s| s.late_system(&cfg.session_id).ok().flatten());
+        match pinned {
+            Some(late) => cfg.system_late = late,
+            None => {
+                if let Some(store) = &store {
+                    let _ = store.set_late_system(&cfg.session_id, Some(&cfg.system_late));
+                }
+            }
+        }
+        let late_system = cfg.system_late.clone();
         if !late_system.trim().is_empty() {
             session
                 .set_late(

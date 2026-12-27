@@ -587,6 +587,20 @@ fn settle(
     // row's symlink spelling stays its workspace and still shares the folder's names.
     let workspace = into.workspace.as_str();
     let canon = crate::store::canonical_folder(workspace);
+    // The pinned late tier names the folder the session works in, so a move to another folder drops
+    // it and the next open composes one.
+    if table_columns(tx, "session")?
+        .iter()
+        .any(|c| c == "late_system")
+    {
+        let (table, row) = transfer.session_row()?;
+        if string_cell(table, row, "workspace_root")? != workspace {
+            tx.execute(
+                "UPDATE session SET late_system = NULL WHERE id = ?1",
+                rusqlite::params![id],
+            )?;
+        }
+    }
     if table_columns(tx, "session")?
         .iter()
         .any(|c| c == "workspace_canon")
@@ -1367,6 +1381,29 @@ mod tests {
         assert_eq!(
             to.session_mode("sess-1").unwrap().map(|(m, _)| m),
             Some("writes-allowed".into())
+        );
+    }
+
+    /// The pinned late tier names the workspace, so it moves only with a session whose folder stays.
+    #[test]
+    fn a_move_to_another_folder_drops_the_late_tier_pin() {
+        let from = Store::open_in_memory().unwrap();
+        seeded(&from);
+        from.set_late_system("sess-1", Some("works in `/w`"))
+            .unwrap();
+        let transfer = from.export_session("sess-1").unwrap();
+
+        let moved = Store::open_in_memory().unwrap();
+        moved.import_session(&transfer, &into()).unwrap();
+        assert_eq!(moved.late_system("sess-1").unwrap(), None);
+
+        let kept = Store::open_in_memory().unwrap();
+        let workspace = from.session("sess-1").unwrap().unwrap().workspace_root;
+        kept.import_session(&transfer, &ImportInto { workspace })
+            .unwrap();
+        assert_eq!(
+            kept.late_system("sess-1").unwrap().as_deref(),
+            Some("works in `/w`")
         );
     }
 

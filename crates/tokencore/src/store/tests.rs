@@ -5570,6 +5570,37 @@ fn a_store_before_remote_control_migrates_to_off() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A store from before the late-tier pin (schema 80) migrates to 81 additively: its rows carry no
+/// pin, the pin round-trips, and an empty tier stays distinct from no pin.
+#[test]
+fn a_v80_store_gains_the_late_system_column() {
+    let dir = letibot_testenv::TempDir::new("letibot-migrate-v80");
+    let path = dir.join("sessions.db");
+    {
+        let s = Store::open(&path).unwrap();
+        let _ = seeded(&s);
+        s.connection()
+            .execute_batch(
+                "ALTER TABLE session DROP COLUMN late_system;
+                 UPDATE schema_version SET version = 80;",
+            )
+            .unwrap();
+    }
+    let s = Store::open(&path).expect("a store at 80 migrates up");
+    assert_eq!(s.stored_schema_version().unwrap(), SCHEMA_VERSION);
+    assert_eq!(s.late_system("sess-1").unwrap(), None);
+    s.set_late_system("sess-1", Some("the tier")).unwrap();
+    assert_eq!(
+        s.late_system("sess-1").unwrap().as_deref(),
+        Some("the tier")
+    );
+    s.set_late_system("sess-1", Some("")).unwrap();
+    assert_eq!(s.late_system("sess-1").unwrap().as_deref(), Some(""));
+    s.set_late_system("sess-1", None).unwrap();
+    assert_eq!(s.late_system("sess-1").unwrap(), None);
+    assert!(s.set_late_system("no-such", Some("x")).is_err());
+}
+
 /// `n` sessions of `items` rows each in a SPLIT SET, which is the shape this box's daemon has:
 /// an index file and one project file per project, so a listing fills four columns per row from
 /// the project file with one query each.
