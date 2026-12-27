@@ -76,6 +76,7 @@ fn build_schemas() -> Vec<ToolSchema> {
         Arc::new(builtins::lsp::LspConfig::default()),
         builtins::task::TaskReach::anywhere(),
         true,
+        None, // no close guard: a head holds no facts to refuse a close with
     )
     .expect("the session tools register once");
     reg.register(Box::new(builtins::task::TaskResumeTool::new(task)))

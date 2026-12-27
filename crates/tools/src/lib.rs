@@ -183,6 +183,9 @@ pub fn with_session_tools(
     // `[tools] todo_write_partial`: a write with some bad entries keeps the good rows. The tool's
     // default is the same, so only a `false` in the operator's file travels.
     todo_partial: bool,
+    // The runtime's close guard: a row marked done while its work is still open is refused from
+    // the facts the runtime holds. `None` is a runtime with no facts, which refuses nothing.
+    close_guard: Option<std::sync::Arc<dyn builtins::todo::CloseGuard>>,
 ) -> Result<Registry, RegisterError> {
     // Both tools read the one board, so the read cannot answer about a different list than the
     // write moved: a session's plan has one holder, and these are its two doors.
@@ -202,6 +205,10 @@ pub fn with_session_tools(
     // Additive the same way - without it the wait is refused by name rather than written.
     let todo = match boards {
         Some(boards) => todo.with_boards(boards),
+        None => todo,
+    };
+    let todo = match close_guard {
+        Some(guard) => todo.with_close_guard(guard),
         None => todo,
     };
     reg.register(Box::new(todo))?;
@@ -424,6 +431,7 @@ mod tests {
             std::sync::Arc::new(builtins::lsp::LspConfig::default()),
             builtins::task::TaskReach::anywhere(),
             true, // `[tools] todo_write_partial`, the default
+            None,
         )
         .expect("the session tools register")
     }

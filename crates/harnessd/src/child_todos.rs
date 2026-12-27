@@ -333,6 +333,12 @@ impl ChildTodos for ParentTodos {
         }
         Ok(brief.session_id)
     }
+
+    /// The close guard's child fact: whether the session `id` is running a turn, as the daemon's
+    /// registry reads it. `None` for a session this daemon does not hold.
+    fn child_running(&self, id: &str) -> Option<bool> {
+        self.registry.brief(id).map(|b| b.status.running)
+    }
 }
 
 #[cfg(test)]

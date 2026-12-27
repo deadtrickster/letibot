@@ -322,6 +322,7 @@ mod ask;
 mod board;
 mod cap;
 mod children;
+mod close_guard;
 mod external;
 mod free_heads;
 mod inner_wait;

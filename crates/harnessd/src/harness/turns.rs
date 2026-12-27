@@ -6408,6 +6408,17 @@ impl Harness {
     }
 
     pub(crate) fn flush_todos(&mut self) -> Result<(), HarnessError> {
+        // A row closed with `force` is announced once, in the reason the board recorded: the row
+        // itself keeps nothing about the force.
+        for forced in self.todos.take_forced() {
+            self.hub.warn(
+                "todo_forced_done",
+                format!(
+                    "`{}` was marked done while its work was still open: {}",
+                    forced.content, forced.reason
+                ),
+            );
+        }
         let v = self.todos.version();
         if v == self.todos_version {
             return Ok(());

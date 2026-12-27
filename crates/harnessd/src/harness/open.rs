@@ -3227,6 +3227,11 @@ impl Harness {
             // queue's own session, the reviewers it was handed and no other session.
             reach,
             cfg.leticode.todo_write_partial(),
+            // The close guard: a row marked done while its work is still open is refused, from
+            // the queue, the children and the jobs this daemon holds.
+            Some(Arc::new(crate::todo_close::StoreCloseGuard::new(
+                cfg.store_at(),
+            ))),
         )
         .map_err(|e| HarnessError::Setup(format!("registering the todo tool: {e}")))?;
         registry
