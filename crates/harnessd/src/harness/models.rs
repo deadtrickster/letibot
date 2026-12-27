@@ -1995,15 +1995,17 @@ impl Harness {
             return Vec::new();
         };
         let now = self.model_name();
+        let now = letibot_sessionlog::protocol::model_word(&now);
         let mut out: Vec<String> = Vec::new();
         // Read once, and only if a stored choice is a bare preset: most boxes store `preset/model`.
         let mut catalogue: Option<std::sync::Arc<letibot_provider::catalogue::Catalogue>> = None;
         for choice in stored {
+            let choice = letibot_sessionlog::protocol::model_word(&choice).to_string();
             let name = match choice.split_once('/') {
                 Some((_, model)) if !model.is_empty() => choice.clone(),
                 // `preset/` names no model; the card would draw a switch the daemon refuses.
                 Some(_) => continue,
-                None if choice == "local" => choice.clone(),
+                None if choice == "local" || choice == "claude" => choice.clone(),
                 None => match letibot_provider::registry::lookup(
                     &choice,
                     self.cfg.providers_file.as_deref(),

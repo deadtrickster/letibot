@@ -482,6 +482,29 @@ fn a_session_id_maps_to_one_stable_claude_id() {
     );
 }
 
+/// The session is the stored spelling's alone: what is shown and what a picker lists leave it out.
+#[test]
+fn a_resumed_choice_is_shown_by_its_model_and_never_by_its_session() {
+    const ID: &str = "811f8160-b7eb-4a53-b24e-2d043d017698";
+    for (stored, word, shown) in [
+        (format!("claude#{ID}"), "claude", "Claude Code"),
+        (
+            format!("claude/opus5.5#{ID}"),
+            "claude/opus5.5",
+            "Claude Code · opus5.5",
+        ),
+    ] {
+        let c = Choice::parse(&stored).expect("a choice");
+        assert_eq!(c.name(), stored, "the stored word still resumes");
+        assert_eq!(c.word(), word);
+        assert_eq!(c.shown(), shown);
+        assert_eq!(letibot_sessionlog::protocol::model_shown(&stored), shown);
+    }
+    for other in ["glm/glm-5.3", "local", "claude/claude-opus-5-5"] {
+        assert_eq!(letibot_sessionlog::protocol::model_shown(other), other);
+    }
+}
+
 /// Another door's model is not Claude Code's to refuse.
 #[test]
 fn only_claude_codes_own_words_are_refused_as_its_models() {

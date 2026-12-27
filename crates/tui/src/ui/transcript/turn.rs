@@ -25,7 +25,16 @@ pub(crate) fn turn_footer(cfg: &RenderConfig, state: &TurnState) -> Vec<String> 
             model,
             until_ms,
             retry_at_ms,
-        } => return notice(cfg, park_line(model, *until_ms, *retry_at_ms)),
+        } => {
+            return notice(
+                cfg,
+                park_line(
+                    &letibot_sessionlog::protocol::model_shown(model),
+                    *until_ms,
+                    *retry_at_ms,
+                ),
+            );
+        }
         TurnState::Interrupted { reason, .. } if is_park_reason(reason) => {
             return notice(
                 cfg,

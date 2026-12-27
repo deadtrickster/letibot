@@ -200,7 +200,7 @@ impl App {
                     // named still draws its short id alone.
                     session: s.name(),
                     role: s.role.clone(),
-                    model: s.model.clone(),
+                    model: letibot_sessionlog::protocol::model_shown(&s.model),
                     generating: s.generating,
                     answer: s.answer.as_deref().map(one_plain_line),
                 })

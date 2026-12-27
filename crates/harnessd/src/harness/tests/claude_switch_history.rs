@@ -483,6 +483,29 @@ fn the_colon_form_switches_the_engine_and_an_unknown_model_is_refused_by_name() 
     assert_eq!(h.config().claude.name(), "claude/opus5.5", "nothing moved");
 }
 
+/// A resumed session's `model` row is the word a picker lists, with the session beside it as a
+/// detail; another model for it keeps the conversation it resumes.
+#[test]
+fn a_resumed_sessions_model_row_has_no_uuid_and_a_new_model_keeps_the_session() {
+    const ID: &str = "811f8160-b7eb-4a53-b24e-2d043d017698";
+    let (_own, _bin, cfg) = a_seat("shown-word");
+    let mut h = open(&cfg);
+    let reply = h.apply_a_models_line(&format!("models claude#{ID}"));
+    assert!(reply.ok, "{:?}", reply.lines);
+    let reply = h.apply_a_models_line("models claude/opus");
+    assert!(reply.ok, "{:?}", reply.lines);
+    assert_eq!(h.config().claude.name(), format!("claude/opus#{ID}"));
+
+    let rows = h.config().settings("", false, &[]);
+    let row = |key: &str| rows.iter().find(|r| r.key == key).expect("the row");
+    let model = row("model");
+    assert_eq!(model.value, "claude/opus");
+    assert!(model.source.contains(ID), "{}", model.source);
+    let at = model.choices.iter().position(|c| c == "claude/opus");
+    let labels = row(letibot_sessionlog::protocol::MODEL_LABELS_KEY);
+    assert_eq!(labels.choices[at.expect("listed")], "Claude Code · opus");
+}
+
 /// `max_turns=` is this session's cap: it reaches `claude -p`, survives a restart, ends a turn with
 /// the row that names it, and `/retry` then goes on with a prompt of its own.
 #[test]

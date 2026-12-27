@@ -5997,7 +5997,7 @@ fn session_llm(brief: Option<&SessionBrief>, row: Option<&StoredSession>) -> Str
     .flatten()
     {
         if !name.trim().is_empty() {
-            return name.to_string();
+            return letibot_sessionlog::protocol::model_word(name).to_string();
         }
     }
     String::new()
@@ -7528,12 +7528,12 @@ fn models_json(rows: &[SettingRow]) -> Result<Value, String> {
         let available = !down.contains(door);
         let label = labels
             .get(i)
-            .map(String::as_str)
             .filter(|l| !l.is_empty())
-            .unwrap_or(name);
+            .cloned()
+            .unwrap_or_else(|| letibot_sessionlog::protocol::model_shown(name));
         let mut row = json!({
             "id": name,
-            "label": if available { label.to_string() } else { format!("{label} (down)") },
+            "label": if available { label } else { format!("{label} (down)") },
             "window": facts
                 .and_then(|f| f.choices.get(i))
                 .and_then(|line| window_of(line)),
@@ -7579,7 +7579,7 @@ fn session_models_route(stream: &mut TcpStream, server: &Server, model: &str) {
                 None,
                 &json!({
                     "current": current,
-                    "models": [{ "id": current, "label": current, "current": true }],
+                    "models": [{ "id": current, "label": letibot_sessionlog::protocol::model_shown(&current), "current": true }],
                     "live": false,
                 }),
             );

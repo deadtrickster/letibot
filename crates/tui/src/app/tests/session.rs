@@ -3255,6 +3255,28 @@ fn the_header_marks_a_model_it_has_only_from_attach() {
     assert_eq!(a.header_view().model, "glm/glm-5.3");
 }
 
+/// The model line names Claude Code and its model, whichever way the daemon spelled it, and never
+/// the session it resumes. No price window reads the model as its words.
+#[test]
+fn the_header_shows_claude_code_by_its_label_and_never_its_session() {
+    const ID: &str = "811f8160-b7eb-4a53-b24e-2d043d017698";
+    for (value, shown) in [
+        (format!("claude#{ID}"), "Claude Code"),
+        (format!("claude/opus5.5#{ID}"), "Claude Code · opus5.5"),
+        ("claude/opus5.5".to_string(), "Claude Code · opus5.5"),
+    ] {
+        let mut a = app();
+        a.apply(model_settings(&value, &[&value]));
+        assert_eq!(a.header_view().model, shown);
+        let line = a.header_line(120);
+        assert!(line.contains(shown), "{line}");
+        assert!(!line.contains("811f8160"), "{line}");
+    }
+    let mut a = app();
+    a.wiring.model = format!("claude/opus5.5#{ID}");
+    assert_eq!(a.header_view().model, "Claude Code · opus5.5?");
+}
+
 /// Nothing pushes the session list, so the head re-asks it on its own clock once a minute after a
 /// first answer, and at most once per minute.
 #[test]

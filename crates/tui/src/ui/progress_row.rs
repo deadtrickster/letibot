@@ -175,7 +175,10 @@ impl App {
                 if self.model.is_empty() {
                     "Compacting · summary turn".to_string()
                 } else {
-                    format!("Compacting · summary turn on {}", self.model)
+                    format!(
+                        "Compacting · summary turn on {}",
+                        letibot_sessionlog::protocol::model_shown(&self.model)
+                    )
                 }
             } else {
                 format!("Compacting half {} of {}", c.half, c.halves)
