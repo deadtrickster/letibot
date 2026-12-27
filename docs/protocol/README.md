@@ -3,9 +3,9 @@
 The contract between a letibot box and anything that drives it from outside the terminal:
 LibreChat, Claude Code, a phone app, another agent.
 
-This directory describes what **IS**, with cites into this checkout — a crate path and the item
-at it (`crates/<crate>/src/<file>.rs::Item`) — and what is **PROPOSED**, marked as such. Nothing here is a promise a server makes until the code
-says so.
+This directory describes what **IS**, with cites into this checkout - a crate path and the item at
+it (`crates/<crate>/src/<file>.rs::Item`) - and what is **PROPOSED**, marked as such. Nothing here
+is a promise a server makes until the code says so.
 
 ## Layers
 
@@ -40,9 +40,9 @@ L3 and L4 are both translators onto L1, and neither stores anything a client nee
 ```
 
 One daemon per workspace folder. Its socket is `<rundir>/<sha256(workspace)[..12]>.sock`, where
-`rundir` is `$XDG_RUNTIME_DIR/letibot` (`crates/bridge/src/daemon.rs::socket_in`, `::key`, `::rundir`). head-api
-holds no daemon: it reads the session store and dials whichever socket a row names
-(`crates/bridge/src/head_api.rs::exposed`).
+`rundir` is `$XDG_RUNTIME_DIR/letibot` (`crates/bridge/src/daemon.rs::socket_in`, `::key`,
+`::rundir`). head-api holds no daemon: it reads the session store and dials whichever socket a row
+names (`crates/bridge/src/head_api.rs::exposed`).
 
 ## Who is who
 
@@ -71,15 +71,16 @@ Today:
   name. Between the floor and the daemon's version the daemon translates what it can
   (`crates/sessionlog/src/compat.rs`) and the head gets a snapshot it can decode.
 * **L1, additive features.** The head's `Caps.features` names the features it wants; the daemon
-  answers `ServerFrame::Features {accepted}` once per attach, after `Hello` (`crates/sessionlog/src/protocol.rs::ServerFrame::Features`).
-  A head must not use a feature that is not in that list.
+  answers `ServerFrame::Features {accepted}` once per attach, after `Hello`
+  (`crates/sessionlog/src/protocol.rs::ServerFrame::Features`). A head must not use a feature that
+  is not in that list.
 * **L2.** `hello {protocol, …}` / `welcome`; outside `11..=19` the coordinator answers `Bye` with
   `protocol_refusal` (`crates/room/src/wire.rs::protocol_refusal`).
 * **L3.** Nothing to negotiate, and nothing to guess either: every response carries
   `X-Letibot-Protocol: 1` and `X-Letibot-Build`, and `GET /v1/info` - unauthenticated - answers the
   version, the floor, the build, the fence versions and the route names (`versioning.md`). A route
-  this build does not have is still `404
-  {"error":{"message":"no route <path>","type":"invalid_request_error"}}` (`crates/bridge/src/head_api.rs::handle`,
+  this build does not have is still `404 {"error":{"message":"no route
+  <path>","type":"invalid_request_error"}}` (`crates/bridge/src/head_api.rs::handle`,
   `openai_error`).
 * **L3, blocks.** Each fenced block says which shape it is with `version`, so an unknown block is
   a json code block a client ignores rather than a parse failure.

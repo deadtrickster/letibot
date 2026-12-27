@@ -126,7 +126,7 @@ IS. The HTTP surface carries its own number. What a client has:
 
   `oldest_client` is a field of its own (the floor below), the `letibot-tool` fence is **1**, and
   `scopes_supported` is still answered empty even though `media:read` is enforced on the media byte
-  routes (`SCOPE_MEDIA_READ`) — the answer has not caught up with the code.
+  routes (`SCOPE_MEDIA_READ`) - the answer has not caught up with the code.
   `routes` is a set of stable names, not paths, so a path can move under a client that knows the
   name (`crates/wire/src/lib.rs::ROUTE_NAMES`). This is the L3 equivalent of `ServerFrame::Features`
   (`crates/sessionlog/src/protocol.rs::ServerFrame::Features`) and of the room's `rooms` frame. Q15.
@@ -149,7 +149,7 @@ IS. The HTTP surface carries its own number. What a client has:
 * **A daemon-version door on three routes**: the queue read (`queue_route`) and take-back
   (`queue_withdraw_route`) answer `502 daemon_too_old` when the daemon holding the session speaks
   below `QUEUE_READ_SINCE`, and the visibility route (`session_visibility_route`) answers it below
-  `HEAD_VISIBILITY_SINCE` — a different L1 number
+  `HEAD_VISIBILITY_SINCE` - a different L1 number
   (`crates/bridge/src/head_api.rs::queue_route`, `::queue_withdraw_route`,
   `::session_visibility_route`). That
   is L1's number leaking into L3 because the bridge cannot ask a daemon a frame it cannot parse.
