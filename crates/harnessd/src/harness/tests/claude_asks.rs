@@ -265,3 +265,51 @@ fn a_billing_variable_in_the_daemons_environment_never_reaches_the_child() {
         "everything else is inherited: {env}"
     );
 }
+
+/// A request the CLI is waiting to send again is said live: a limit is the typed provider trouble
+/// with its reset, so a waiter sleeps on it instead of reading a hung session.
+#[test]
+fn a_retry_that_waits_out_a_limit_is_said_live_with_its_reset() {
+    let (_own, _bin, cfg) = a_seat("retry");
+    let (mut h, hub) = open(&cfg);
+    let reply = turn(&mut h, "FAKE-RETRY");
+    assert_eq!(reply.text, "FAKE-CLAUDE-ANSWER");
+    let log = said(&hub);
+    let trouble = log.iter().find_map(|e| match e {
+        SessionEvent::ProviderTrouble {
+            kind,
+            detail,
+            reset_ms,
+            count,
+            ..
+        } => Some((kind.clone(), detail.clone(), *reset_ms, *count)),
+        _ => None,
+    });
+    let Some((kind, detail, reset, count)) = trouble else {
+        panic!("the retry was said as trouble: {log:?}")
+    };
+    assert_eq!(kind, "rate_limit");
+    assert_eq!(detail, "seven_day limit");
+    assert_eq!(count, 1);
+    let reset = reset.expect("the CLI said when it lifts");
+    let now = letibot_sessionlog::event::now_ms();
+    assert!(
+        reset > now && reset <= now + 3_600_000,
+        "an hour out, in millis: {reset} against {now}"
+    );
+    let warned: Vec<String> = log
+        .iter()
+        .filter_map(|e| match e {
+            SessionEvent::Warning { code, detail, .. } if code == "claude_retry" => {
+                Some(detail.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    assert!(
+        warned[0].contains("rate_limit") && warned[0].contains("waiting out the seven_day limit"),
+        "{}",
+        warned[0]
+    );
+}

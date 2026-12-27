@@ -369,6 +369,24 @@ place the inherited environment goes through; letibot sets none of them on purpo
 it is set on the command, beside its reason. The engine's own label, "on the operator's Claude plan", is then
 true of every child.
 
+### Limits and retries, read as structure
+
+A limit is read off the stream, not off the words of the result. `fixtures/api-refused.jsonl` is the real CLI
+(2.1.358) refused by a local stub with a 429, with a 529, and run with no login:
+
+- `system` `api_retry`: `attempt`, `max_retries`, `retry_delay_ms`, `error_status` and `error` (`rate_limit`,
+  `overloaded`). `rate_limit_type` and `resets_at` (seconds) are there only while the retry waits for the account's
+  usage limit to reset; that form is from the CLI's own schema text, not recorded.
+- `rate_limit_event`: `status` is `allowed`, `allowed_warning` or `rejected`. Only the top-level `rejected` means
+  requests are refused; one window `rejected` alone does not, nor does a limit paid extra usage carries on past.
+  Also from the schema text: the recordings only hold `allowed`.
+- `result`: `api_error_type` (`rate_limit_error`) with `api_error_status`, or `api_error: "no_credential"`.
+
+A retry is said on the session as `claude_retry` the moment it happens, so a turn waiting one out is not drawn as
+hung. A limit is the typed `ProviderTrouble` a provider's is, with its reset when the CLI gave one, which is what a
+waiter sleeps on. A turn that got through after a retry ends with no limit. `limit_of` keeps the words as the
+fallback for an older CLI. No login is said as `claude_login`.
+
 ## The queue, from the orchestrator's side (B5)
 
 - **A package's worker never touches the queue** (Q1): its job ends at a commit on its branch.
