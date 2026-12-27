@@ -234,6 +234,12 @@ fn ask(tool: &str, input: Value) -> Ask {
     }
 }
 
+fn scratch(tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("letibot-ce-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a scratch directory");
+    dir
+}
+
 fn response(line: &str) -> Value {
     let v: Value = serde_json::from_str(line).unwrap();
     assert_eq!(v["type"], "control_response");
@@ -351,6 +357,53 @@ fn a_question_set_keeps_what_was_and_was_not_answered() {
     let mut none = set();
     assert!(none.next_question(&no()));
     assert_eq!(response(&none.answer_line(&no()))["behavior"], "deny");
+}
+
+/// The three editing tools preview against the file on disk; a new file is one, a path outside the
+/// folder keeps its full name, and any other tool draws nothing.
+#[test]
+fn an_editing_ask_previews_its_change() {
+    let own = scratch("edits");
+    std::fs::write(own.join("a.txt"), "one\ntwo\n").unwrap();
+    let at = own.join("a.txt").display().to_string();
+    let one = |tool: &str, input: Value| {
+        let edits = ask(tool, input).edits(&own);
+        assert_eq!(edits.len(), 1, "{tool}");
+        edits.into_iter().next().unwrap()
+    };
+    let multi = one(
+        "MultiEdit",
+        json!({"file_path": at, "edits": [
+            {"old_string": "one", "new_string": "1"},
+            {"old_string": "two", "new_string": "2"}]}),
+    );
+    assert_eq!(
+        (multi.before.as_str(), multi.after.as_str()),
+        ("one\ntwo", "1\n2")
+    );
+    assert_eq!(multi.path, "a.txt");
+    let whole = one("Write", json!({"file_path": at, "content": "new\n"}));
+    assert_eq!(
+        (whole.before.as_str(), whole.after.as_str()),
+        ("one\ntwo", "new")
+    );
+    let made = own.join("sub/b.txt").display().to_string();
+    for made in [
+        one("Write", json!({"file_path": made, "content": "hi\n"})),
+        one(
+            "Edit",
+            json!({"file_path": made, "old_string": "", "new_string": "hi\n"}),
+        ),
+    ] {
+        assert!(made.created && made.after == "hi", "{made:?}");
+    }
+    let outside = own.with_extension("elsewhere").display().to_string();
+    let named = one("Write", json!({"file_path": outside, "content": "x"}));
+    assert_eq!(named.path, outside);
+    assert!(ask("Bash", json!({"command": "ls"})).edits(&own).is_empty());
+    let dir = json!({"file_path": own.display().to_string(), "content": "x"});
+    assert!(ask("Write", dir).edits(&own).is_empty());
+    std::fs::remove_dir_all(&own).unwrap();
 }
 
 /// Background work opens and settles by task id; a subagent's own shell is not the session's.

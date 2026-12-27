@@ -832,7 +832,10 @@ impl Harness {
         sink: &Arc<dyn AnswerSink>,
         ask: Ask,
     ) {
-        let card = ask.card(letibot_sessionlog::event::now_ms());
+        let mut card = ask.card(letibot_sessionlog::event::now_ms());
+        if let SessionEvent::DecisionRequested { edits, .. } = &mut card {
+            *edits = ask.edits(&self.cfg.workspace);
+        }
         if self.hub.post_relayed(card, sink.clone()) {
             open.insert(ask.req_id(), Open::Ask(Box::new(ask), Instant::now()));
         } else {
