@@ -17,7 +17,8 @@ use letibot_turn::{EventSink, FinishReason, SteeringSource, TurnEvent, TurnMetri
 
 use super::*;
 use crate::claude_engine::{
-    Ask, AskKind, Engine, Finish, Launch, Out, Proc, Spend, claude_id, has_transcript, user_message,
+    Ask, AskKind, Engine, Finish, Launch, Out, Proc, Spend, card_id, claude_id, has_transcript,
+    user_message,
 };
 use crate::harness::turns::CapturingSink;
 
@@ -539,6 +540,15 @@ impl Harness {
                                     self.claude_pose(proc, &mut open, &sink, ask);
                                 }
                             }
+                            // Claude Code took the ask back (an interrupt, a subagent stopped): the
+                            // card comes down now, and nothing is ever answered for it.
+                            Out::Withdrawn(request_id) => {
+                                let id = card_id(&request_id);
+                                if open.remove(&id).is_some() {
+                                    self.hub
+                                        .withdraw_relayed(&id, "Claude Code withdrew the ask");
+                                }
+                            }
                             Out::Finished(f) => done = Some(f),
                         }
                     }
@@ -616,7 +626,15 @@ impl Harness {
         sink: &Arc<dyn AnswerSink>,
         ask: Ask,
     ) {
-        let card = ask.card(letibot_sessionlog::event::now_ms());
+        let mut card = ask.card(letibot_sessionlog::event::now_ms());
+        // A subagent's card names the session it is posted to as its root.
+        if let SessionEvent::DecisionRequested {
+            subagent: Some(who),
+            ..
+        } = &mut card
+        {
+            who.root = self.cfg.session_id.clone();
+        }
         if self.hub.post_relayed(card, sink.clone()) {
             open.insert(ask.req_id(), Open::Ask(Box::new(ask), Instant::now()));
         } else {

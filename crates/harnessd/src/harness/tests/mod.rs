@@ -202,6 +202,7 @@ mod childcap;
 mod children;
 mod children_announced;
 mod citations;
+mod claude_asks;
 mod claude_children;
 mod claude_continue;
 mod claude_switch_history;

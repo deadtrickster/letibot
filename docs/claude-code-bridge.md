@@ -340,6 +340,15 @@ host wrote back, in order. `claude_engine::tests` replays it through `Mapper` an
 - `echo` alone is read-only to Claude Code and is never asked about; a `touch`, or a write through
   `tee`, is.
 
+### Asks Claude Code takes back, and asks from its own subagents
+
+`control_cancel_request` (after an interrupt, a subagent stopped, a reconnect) takes the card down at once,
+saying "Claude Code withdrew the ask", and nothing is ever answered for a withdrawn request id. A
+`can_use_tool` from one of Claude Code's own subagents carries `agent_id`: the card is that subagent's
+(`subagent.handle` is the id, its `task` the CLI's `title`), not the main conversation's. `decision_reason`
+(or `decision_reason_type`, the real CLI's spelling on a piped command: `subcommandResults`) and
+`blocked_path` are on the card's detail, so a routine ask is told from an auto-mode pause.
+
 ## The queue, from the orchestrator's side (B5)
 
 - **A package's worker never touches the queue** (Q1): its job ends at a commit on its branch.

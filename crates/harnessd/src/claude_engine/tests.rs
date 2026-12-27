@@ -18,6 +18,9 @@ const FAKE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/src/claude_engine/fixtures/fake-claude"
 );
+/// One real ask from an earlier recording (2026-12-27): a piped command, which the CLI asks about
+/// with a `decision_reason_type` and the path it turns on.
+const PIPED_ASK: &str = include_str!("fixtures/can-use-tool-piped-ask.json");
 /// The session the recording ran under, on every line of it.
 const REAL_SESSION: &str = "b67a1d66-5e5e-4907-b61b-ccadedf16d3d";
 
@@ -493,6 +496,10 @@ fn ask(tool: &str, input: Value) -> Ask {
         description: "Remove old.txt".into(),
         suggestions: json!([{"type": "addRules", "behavior": "allow", "destination": "session",
                               "rules": [{"toolName": "Bash", "ruleContent": "rm old.txt"}]}]),
+        agent_id: None,
+        decision_reason: None,
+        title: None,
+        blocked_path: None,
     }
 }
 
@@ -765,4 +772,76 @@ fn a_letibot_point_maps_onto_a_claude_permission_mode() {
     let line: Value = serde_json::from_str(&set_mode_line("m1", "plan")).unwrap();
     assert_eq!(line["request"]["subtype"], json!("set_permission_mode"));
     assert_eq!(line["request"]["mode"], json!("plan"));
+}
+
+/// Claude Code takes an ask back with `control_cancel_request`: the mapper says so by the request's
+/// id, which is the card's id without its prefix.
+#[test]
+fn a_cancelled_ask_is_a_withdrawal_of_its_request() {
+    let mut m = Mapper::new("x");
+    let ask = r#"{"type":"control_request","request_id":"req-7","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"},"tool_use_id":"toolu_1"}}"#;
+    assert!(
+        matches!(m.line(ask).as_slice(), [Out::Approval(a)] if a.request_id == "req-7"),
+        "the ask"
+    );
+    assert_eq!(
+        m.line(r#"{"type":"control_cancel_request","request_id":"req-7"}"#),
+        vec![Out::Withdrawn("req-7".into())]
+    );
+    assert_eq!(card_id("req-7"), "cc-req-7", "the card the turn takes down");
+    // A cancel for an id never seen is still said: the turn ignores one it holds no card for.
+    assert_eq!(
+        m.line(r#"{"type":"control_cancel_request","request_id":"req-none"}"#),
+        vec![Out::Withdrawn("req-none".into())]
+    );
+}
+
+/// An ask says why Claude Code asked (`decision_reason`, or its type) and the path it turns on; one
+/// of Claude Code's own subagents' asks (`agent_id`) is that subagent's card, titled as the CLI
+/// titled it, and never the main conversation's.
+#[test]
+fn a_subagents_ask_is_its_card_and_every_ask_says_why_claude_code_asked() {
+    let mut m = Mapper::new(REAL_SESSION);
+    let piped = m.line(PIPED_ASK);
+    let [Out::Approval(piped)] = piped.as_slice() else {
+        panic!("the recorded ask")
+    };
+    let SessionEvent::DecisionRequested {
+        subagent,
+        detail,
+        target,
+        ..
+    } = piped.card(0)
+    else {
+        panic!("a card")
+    };
+    assert!(subagent.is_none(), "the main conversation's own ask");
+    assert_eq!(target, "echo G1-SESSION | tee g1-session.txt");
+    assert_eq!(
+        detail,
+        "Write G1-SESSION to a file\nClaude Code asked because: subcommandResults"
+    );
+    let agent = r#"{"type":"control_request","request_id":"req-8","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"},"tool_use_id":"toolu_2","agent_id":"agent-abc","title":"Look around","description":"List the folder","decision_reason":"auto mode paused after 3 blocks in a row","blocked_path":"/work/src/a.txt"}}"#;
+    let agent = m.line(agent);
+    let [Out::Approval(a)] = agent.as_slice() else {
+        panic!("the subagent's ask")
+    };
+    let SessionEvent::DecisionRequested {
+        req_id,
+        subagent: who,
+        detail,
+        ..
+    } = a.card(0)
+    else {
+        panic!("a card")
+    };
+    assert_eq!(req_id, "cc-req-8");
+    let who = who.expect("the subagent's card");
+    assert_eq!(who.handle, "agent-abc");
+    assert_eq!(who.task, "Look around");
+    assert_eq!(
+        detail,
+        "Look around\nList the folder\nClaude Code asked because: auto mode paused after 3 blocks in \
+         a row\npath: /work/src/a.txt"
+    );
 }
