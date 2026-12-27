@@ -1081,6 +1081,8 @@ pub struct SeatFacts {
     pub subagent: bool,
     /// The workspace is a linked git worktree, whose branch the merge queue lands.
     pub worktree: bool,
+    /// The tools run in a VM: [`seat_vm`] says how work leaves it.
+    pub vm: bool,
     /// The filesystem view a confined session's COMMANDS run inside, in the boundary's own
     /// words ([`letibot_tools::exec::Boundary::model_brief`]). `None` where commands run on this
     /// machine's disk: for those a section would have to deny a view the session has not got.
@@ -1386,6 +1388,31 @@ fn format_working(rules: Vec<String>) -> String {
 pub fn seat_working(f: &SeatFacts) -> Option<String> {
     let rules = working_seat_rules(f);
     (!rules.is_empty()).then(|| format_working(rules))
+}
+
+/// How work leaves a VM and what the guest lacks, for the late tier of a session placed in one. A
+/// session that is not told probes the host's network and `.git` for a way to push.
+pub fn seat_vm(f: &SeatFacts) -> Option<String> {
+    if !f.vm {
+        return None;
+    }
+    let mut s = String::from(
+        "Your tools run in a VM that holds a copy of this project:\n\
+         - Commit here. The commits come back to the host when the VM stops, and the session that \
+         started you collects and pushes them. You cannot push from here: when the brief says to \
+         push, commit and say in your reply that it is not pushed.\n\
+         - Test in the VM, with its own `cargo`. A check that runs on the host or on another \
+         machine cannot see commits made here: leave it to the session that collects them.\n\
+         - A host file a message names is here only if it was copied in, read-only at the same \
+         path. When one is missing, say so in your reply and go on without it.",
+    );
+    if f.has("host") {
+        s.push_str(
+            "\n- `host` is for a host command the brief names. Do not use it to look for files, a \
+             network, a `.git` or a way to push.",
+        );
+    }
+    Some(s)
 }
 
 /// How to offer text the person may edit before it is used: a ```proposal fence, which the heads
@@ -3025,8 +3052,11 @@ impl Config {
         if let Some(proposals) = seat_proposals(seat) {
             late.push(proposals);
         }
-        if let Some(seat) = seat_working(seat) {
-            late.push(seat);
+        if let Some(working) = seat_working(seat) {
+            late.push(working);
+        }
+        if let Some(vm) = seat_vm(seat) {
+            late.push(vm);
         }
         if let Some(notes) = shared_notes.filter(|n| !n.trim().is_empty()) {
             late.push(notes.to_string());
@@ -3055,8 +3085,11 @@ impl Config {
         if let Some(proposals) = seat_proposals(seat) {
             late.push(proposals);
         }
-        if let Some(seat) = seat_working(seat) {
-            late.push(seat);
+        if let Some(working) = seat_working(seat) {
+            late.push(working);
+        }
+        if let Some(vm) = seat_vm(seat) {
+            late.push(vm);
         }
         if let Some(overrides) = self.prompts.overrides_text(&name) {
             late.push(overrides);

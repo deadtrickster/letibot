@@ -3578,6 +3578,7 @@ impl Harness {
             subagent: cfg.parent_session_id.is_some(),
             // A linked worktree's `.git` is a file naming the main repository's gitdir.
             worktree: cfg.workspace.join(".git").is_file(),
+            vm: cfg.in_a_guest(),
             // What a command here can reach, measured rather than assumed: `None` for a backend
             // with no view, so an unconfined session's prompt is the bytes it always was.
             view: view_brief(backend_boundary.as_ref())
