@@ -17,6 +17,12 @@ fn the_edge_names_a_fault_in_plain_words() {
             "this seat carries no `GITHUB_TOKEN`: run `gh auth login`",
             "failed: this seat carries no GITHUB_TOKEN · /status",
         ),
+        // The reason and the whole path, on a terminal 80 columns wide.
+        (
+            "catalogue_refresh_failed",
+            "permission denied writing ~/.cache/letibot/models.json",
+            "failed: permission denied writing ~/.cache/letibot/models.json · /status",
+        ),
     ] {
         let mut a = app();
         a.session_id = "s1".into();
@@ -29,7 +35,7 @@ fn the_edge_names_a_fault_in_plain_words() {
             },
         )));
         assert_eq!(a.alarm_word().as_deref(), Some(said), "{code}");
-        let screen = a.screen(120, 24).join("\n");
+        let screen = a.screen(80, 24).join("\n");
         assert!(
             screen.contains("⚠ failed: ") && screen.contains(&said["failed: ".len()..]),
             "{code}: the edge does not carry the fault's words:\n{screen}"

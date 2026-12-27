@@ -299,7 +299,7 @@ impl App {
                 false => c.is_refused(),
             }
         })?;
-        plain_words(&f.detail, 44)
+        plain_words(&f.detail, 56)
     }
 
     /// The codes behind a fault counter, newest first and deduped, read off the STANDING faults:
