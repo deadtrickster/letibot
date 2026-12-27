@@ -18,7 +18,16 @@ type Hub = std::sync::Arc<letibot_sessionlog::Hub>;
 /// fake logs every line it is written beside itself, which is what "what Claude Code was told" is
 /// read from.
 fn a_seat(tag: &str) -> (OwnBox, std::path::PathBuf, Config) {
-    let (own, bin) = a_box_with_claude(tag);
+    a_seat_with(tag, |_| {})
+}
+
+/// The same, after `env` has set what the daemon's environment holds for the turn.
+fn a_seat_with(
+    tag: &str,
+    env: impl FnOnce(&mut letibot_testenv::EnvGuard),
+) -> (OwnBox, std::path::PathBuf, Config) {
+    let (mut own, bin) = a_box_with_claude(tag);
+    env(own.env());
     let mut cfg = Config::for_this_box(own.workspace());
     cfg.mode = Mode::ALLOW_ALL_HERE;
     cfg.session_id = format!("s-asks-{tag}");
@@ -233,4 +242,26 @@ fn a_process_that_dies_under_the_turn_fails_it_with_what_it_said_on_stderr() {
         _ => None,
     });
     assert_eq!(warned.as_deref(), Some(failure.as_str()));
+}
+
+/// A billing variable in the daemon's own environment never reaches the child: what `Proc::spawn`
+/// hands the CLI is the daemon's environment through `child_env`. The fake says whether it saw
+/// each one, never a value.
+#[test]
+fn a_billing_variable_in_the_daemons_environment_never_reaches_the_child() {
+    let (_own, bin, cfg) = a_seat_with("billing", |env| {
+        env.set("ANTHROPIC_API_KEY", "sk-fake-not-a-key");
+        env.set("CLAUDE_CODE_USE_BEDROCK", "1");
+    });
+    let (mut h, _hub) = open(&cfg);
+    let reply = turn(&mut h, "say hi");
+    assert_eq!(reply.text, "FAKE-CLAUDE-ANSWER");
+    let env = std::fs::read_to_string(bin.join("env")).expect("the fake logs what it saw");
+    assert!(env.contains("ANTHROPIC_API_KEY=unset\n"), "{env}");
+    assert!(!env.contains("=set\n"), "none of them: {env}");
+    let home = std::env::var("HOME").expect("the box sets HOME");
+    assert!(
+        env.contains(&format!("HOME={home}\n")),
+        "everything else is inherited: {env}"
+    );
 }

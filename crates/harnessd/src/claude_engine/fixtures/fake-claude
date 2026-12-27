@@ -12,6 +12,19 @@
 dir=$(dirname "$0")
 printf '%s\n' "$*" >>"$dir/argv"
 printf '%s\n' "$$" >>"$dir/pids"
+# Which of the variables a test reads were set, never their values; HOME and CLAUDE_CONFIG_DIR are
+# paths, and are logged as such.
+{
+	for v in ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN; do
+		if printenv "$v" >/dev/null 2>&1; then
+			printf '%s=set\n' "$v"
+		else
+			printf '%s=unset\n' "$v"
+		fi
+	done
+	printf 'HOME=%s\n' "${HOME:-}"
+	printf 'CLAUDE_CONFIG_DIR=%s\n' "${CLAUDE_CONFIG_DIR:-}"
+} >"$dir/env"
 sid=00000000-0000-0000-0000-000000000000
 while [ $# -gt 0 ]; do
 	case $1 in
