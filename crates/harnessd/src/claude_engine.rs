@@ -8,10 +8,11 @@
 //! card builders turn a `can_use_tool` ask into this session's own card and an answer back. The
 //! wire shapes are proved against the real CLI by `fixtures/can-use-tool.jsonl`, a recording.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -1101,6 +1102,96 @@ pub type Ring = Arc<dyn Fn() + Send + Sync>;
 /// Said on the session when the reaper ends a process with background work still open.
 pub type Say = Arc<dyn Fn(String) + Send + Sync>;
 
+/// How many of the child's stderr lines are kept, for the turn it dies under.
+pub const STDERR_LINES: usize = 40;
+
+/// The child's last stderr lines, newest last, and whether its stderr has ended: the process is
+/// gone and every line was read. Claude Code says a bad flag, a failed login and a dying background
+/// task on stderr, and nowhere else.
+#[derive(Default)]
+pub struct StderrTail {
+    lines: Mutex<VecDeque<String>>,
+    ended: AtomicBool,
+}
+
+impl StderrTail {
+    /// One more line of the child's stderr, kept unless it may hold a credential.
+    fn keep(&self, line: String) {
+        if looks_secret(&line) {
+            return;
+        }
+        let mut lines = self.lines.lock().unwrap_or_else(|e| e.into_inner());
+        if lines.len() >= STDERR_LINES {
+            lines.pop_front();
+        }
+        lines.push_back(line);
+    }
+
+    fn end(&self) {
+        self.ended.store(true, Ordering::SeqCst);
+    }
+
+    /// The lines kept so far, with any that may hold a credential left out.
+    pub fn lines(&self) -> Vec<String> {
+        self.lines
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .cloned()
+            .collect()
+    }
+
+    /// Whether the child's stderr has ended: nothing more will be kept.
+    pub fn ended(&self) -> bool {
+        self.ended.load(Ordering::SeqCst)
+    }
+}
+
+/// Whether a line of the child's stderr may hold a credential. Such a line is dropped and never
+/// shown: a diagnostic is not worth a key on a transcript. A word that names one, or a run of 40
+/// key-shaped characters with no separator (a hex digest, a token segment: a session id is 36 with
+/// hyphens, and a path has `/` and `.`).
+pub fn looks_secret(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    const WORDS: &[&str] = &[
+        "api_key",
+        "apikey",
+        "auth_token",
+        "oauth",
+        "secret",
+        "password",
+        "bearer ",
+        "sk-ant-",
+        "token",
+        "authorization",
+        "credential",
+    ];
+    if WORDS.iter().any(|w| lower.contains(w)) {
+        return true;
+    }
+    let mut run = 0usize;
+    line.chars().any(|c| {
+        if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+' | '=') {
+            run += 1;
+            run >= 40
+        } else {
+            run = 0;
+            false
+        }
+    })
+}
+
+/// What the turn says when the process dies under it: the fact, and the child's last words on
+/// stderr when it left any.
+pub fn mid_turn_exit(tail: &[String]) -> String {
+    let mut said = String::from("`claude -p` exited in the middle of the turn");
+    if !tail.is_empty() {
+        said.push_str("; its last lines on stderr:\n");
+        said.push_str(&tail.join("\n"));
+    }
+    said
+}
+
 /// One session's `claude -p`, its stdin, and its stdout as lines on a channel.
 pub struct Proc {
     child: Arc<Mutex<Child>>,
@@ -1111,6 +1202,8 @@ pub struct Proc {
     pub live: Arc<Mutex<Live>>,
     /// The `--permission-mode` the process runs at now.
     pub mode: String,
+    /// The last lines its stderr carried.
+    stderr: Arc<StderrTail>,
     asks: u64,
 }
 
@@ -1139,7 +1232,7 @@ impl Proc {
             .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()?;
         let stdin = child
             .stdin
@@ -1149,6 +1242,10 @@ impl Proc {
             .stdout
             .take()
             .ok_or_else(|| std::io::Error::other("no stdout"))?;
+        let err = child
+            .stderr
+            .take()
+            .ok_or_else(|| std::io::Error::other("no stderr"))?;
         let live = Arc::new(Mutex::new(Live {
             in_turn: false,
             open_tasks: HashSet::new(),
@@ -1193,6 +1290,19 @@ impl Proc {
                     }
                 }
             })?;
+        let stderr = Arc::new(StderrTail::default());
+        {
+            let stderr = stderr.clone();
+            std::thread::Builder::new()
+                .name("claude-stderr".into())
+                .spawn(move || {
+                    for line in BufReader::new(err).lines() {
+                        let Ok(line) = line else { break };
+                        stderr.keep(line);
+                    }
+                    stderr.end();
+                })?;
+        }
         let child = Arc::new(Mutex::new(child));
         let stdin = Arc::new(Mutex::new(Some(stdin)));
         let (reap_child, reap_stdin, reap_live) = (child.clone(), stdin.clone(), live.clone());
@@ -1237,12 +1347,40 @@ impl Proc {
             claude_id: launch.claude_id.clone(),
             live,
             mode: launch.mode.clone(),
+            stderr,
             asks: 0,
         };
         // The SDK's handshake, first on stdin. Not waited for: the CLI answers it on its own
         // clock, and a process that cannot take it says so at the next write.
         let _ = proc.write(&initialize_line(INITIALIZE_ID));
         Ok(proc)
+    }
+
+    /// The child's last stderr lines, newest last, with any that may hold a credential left out.
+    pub fn stderr_tail(&self) -> Vec<String> {
+        self.stderr.lines()
+    }
+
+    /// Wait up to `patience` for the process to end and its stderr to be read to the last line, so
+    /// [`Proc::stderr_tail`] is whole. `false` when either is still going.
+    pub fn wait_exit(&mut self, patience: Duration) -> bool {
+        let deadline = Instant::now() + patience;
+        loop {
+            let running = matches!(
+                self.child
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .try_wait(),
+                Ok(None)
+            );
+            if !running && self.stderr.ended() {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// Running, with its stdin still open: a process the reaper closed is not one to write to.

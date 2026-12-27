@@ -845,3 +845,83 @@ fn a_subagents_ask_is_its_card_and_every_ask_says_why_claude_code_asked() {
          a row\npath: /work/src/a.txt"
     );
 }
+
+/// The failure of a turn the process died under carries the child's last stderr lines; a line that
+/// may hold a credential is dropped, and a plain diagnostic (a path, a session id) is kept.
+#[test]
+fn the_mid_turn_exit_carries_the_childs_last_stderr_lines_and_never_a_secret() {
+    assert_eq!(
+        mid_turn_exit(&[]),
+        "`claude -p` exited in the middle of the turn"
+    );
+    let tail: Vec<String> = ["Error: unknown option '--nope'", "and then it stopped"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    assert_eq!(
+        mid_turn_exit(&tail),
+        "`claude -p` exited in the middle of the turn; its last lines on stderr:\nError: unknown \
+         option '--nope'\nand then it stopped"
+    );
+    for secret in [
+        "ANTHROPIC_API_KEY=sk-ant-fake-never-shown",
+        "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+        "the oauth token was refreshed",
+        "a4f9c2e7b1d8e3f6a0c5b9d2e7f4a1c8b3d6e9f0a2c5b7d1e4f6a8c0b3d9e1f4a7",
+    ] {
+        assert!(looks_secret(secret), "{secret}");
+    }
+    for plain in [
+        "Error: unknown option '--nope'",
+        "Not logged in \u{b7} Please run /login",
+        "session 3e940de5-5946-4153-b424-88a2a9e43458 ended",
+        "/home/dead/.cache/letibot/gc/lab2x1/s-1798374474043260666/tmp/spill/g1/run",
+    ] {
+        assert!(!looks_secret(plain), "{plain}");
+    }
+}
+
+/// A process that dies under its turn leaves its last stderr lines with the process that read it,
+/// and the line shaped like a key is not among them.
+#[test]
+fn a_process_that_dies_leaves_its_last_stderr_lines_sans_any_key() {
+    let dir = std::env::temp_dir().join(format!("claude-engine-die-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("the fake's directory");
+    let program = dir.join("claude");
+    std::fs::copy(FAKE, &program).expect("the fake claude");
+    let launch = Launch {
+        claude_id: "00000000-0000-0000-0000-000000000002".into(),
+        resume: false,
+        mode: "default".into(),
+        model: None,
+        deny: Vec::new(),
+        extra: Vec::new(),
+        rm_guard: None,
+        session: "s-die".into(),
+        room_name: None,
+    };
+    let ring: Ring = Arc::new(|| {});
+    let say: Say = Arc::new(|_| {});
+    let mut proc = Proc::start(&program, &dir, &launch, ring, say).expect("the fake starts");
+    proc.write(&user_line("FAKE-DIE"))
+        .expect("the words are written");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        match proc.lines.recv_timeout(Duration::from_millis(200)) {
+            Ok(_) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                assert!(Instant::now() < deadline, "the fake never died")
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    assert!(proc.wait_exit(Duration::from_secs(10)), "the fake is gone");
+    assert_eq!(
+        proc.stderr_tail(),
+        vec!["Error: unknown option '--fake-die'".to_string()],
+        "the diagnostic, and not the key-shaped line"
+    );
+    drop(proc);
+    let _ = std::fs::remove_dir_all(&dir);
+}
