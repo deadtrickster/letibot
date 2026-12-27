@@ -85,6 +85,10 @@ pub(crate) struct TurnPane {
     /// byte offset into [`TurnPane::reasoning`]: `IncrementalMarkdown` freezes its settled half, so a
     /// slice after byte N is a different document. One buffer, so the count and the fold cannot disagree.
     pub(crate) reasoned_rows: usize,
+    /// Bytes of this round's thinking handed to rows: where [`TurnPane::reasoning`] starts.
+    pub(crate) reasoning_base: usize,
+    /// Which line the folded block shows while the thinking streams.
+    pub(crate) think_preview: crate::think_preview::Preview,
     /// The transcript row count when this prompt's turn opened, when a new prompt closed the
     /// previous block. Rows below it belong to this turn; runs ending at or before it never carry
     /// this turn's live work.
@@ -181,6 +185,7 @@ impl TurnPane {
         // the document it was given, and this is not that document any more.
         self.reasoning_cache = BlockCache::new();
         self.reasoned_rows = cursor;
+        self.reasoning_base += landed;
         true
     }
 
