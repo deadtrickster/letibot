@@ -290,15 +290,22 @@ fn single_test_binary(rel: &str, tests_in_file: usize) -> bool {
 fn raw_writers(rel: &str, src: &str) -> Vec<(usize, String)> {
     let code = code_only(src);
     let all = fns(&code);
-    // `at` is a CHAR index into `code`; `is_test` slices the source by BYTE, so one table of
-    // byte offsets turns the first into the second.
+    // `at` is a CHAR index into `code`; `is_test` slices the source by BYTE, so one table of byte
+    // offsets turns the first into the second. It is read off the SOURCE's chars: `code` has the
+    // same char count but blanks a multi-byte `…` into a one-byte space, and a table built from
+    // it drifts from the source at the first such character and slices inside a char.
     let mut bytes = Vec::with_capacity(code.len() + 1);
     let mut n = 0usize;
-    for c in &code {
+    for c in src.chars() {
         bytes.push(n);
         n += c.len_utf8();
     }
     bytes.push(n);
+    assert_eq!(
+        bytes.len(),
+        code.len() + 1,
+        "the blanked copy keeps the source's char count"
+    );
     let tests_in_file = all.iter().filter(|f| is_test(src, bytes[f.at])).count();
     if single_test_binary(rel, tests_in_file) {
         return Vec::new();
@@ -318,7 +325,8 @@ fn raw_writers(rel: &str, src: &str) -> Vec<(usize, String)> {
         if reaches_the_guard(&code, &all, f.body) {
             continue;
         }
-        let line = src[..bytes[f.at]].lines().count();
+        // The `fn`'s own line: one past the newlines before it.
+        let line = src[..bytes[f.at]].matches('\n').count() + 1;
         out.push((line, f.name.clone()));
     }
     out
@@ -365,7 +373,29 @@ fn the_lint_sees_a_raw_writer_and_passes_a_guarded_one() {
                unsafe { std::env::set_var(\"K\", \"v\") };\n    }\n}\n";
     let bad = raw_writers("crates/demo/src/tests.rs", raw);
     assert_eq!(bad.len(), 1, "a raw writer is named: {bad:?}");
-    assert_eq!(bad[0].1, "writes_it");
+    assert_eq!(
+        bad[0],
+        (3, "writes_it".to_string()),
+        "named at its own line"
+    );
+
+    // A multi-byte character BEFORE the write (an ellipsis in a doc comment, a non-ASCII word in
+    // a string): the source is sliced by byte offsets taken off the source, never off the blanked
+    // copy, so the slice lands on a char boundary and the line is still the fn's own.
+    let unicode = "/// It is not there — … — then it is. 漢字 émoji 🦀\n#[test]\nfn writes_it() {\n    \
+                   let s = \"héllo … 漢 🦀\";\n    unsafe { std::env::set_var(s, \"…\") };\n}\n";
+    let bad = raw_writers("crates/demo/src/tests.rs", unicode);
+    assert_eq!(
+        bad,
+        vec![(3, "writes_it".to_string())],
+        "a non-ASCII source is read at char boundaries"
+    );
+    let unicode_ignored = "// … before the attribute\n#[test]\n#[ignore]\nfn never_runs() {\n    \
+                          unsafe { std::env::set_var(\"K\", \"…\") };\n}\n";
+    assert!(
+        raw_writers("crates/demo/src/tests.rs", unicode_ignored).is_empty(),
+        "an ignored test is read off the source's bytes too"
+    );
 
     let guarded = "mod t {\n    #[test]\n    fn writes_it() {\n        \
                    let mut g = letibot_testenv::EnvGuard::lock();\n        \
