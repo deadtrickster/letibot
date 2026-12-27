@@ -258,3 +258,25 @@ fn every_question_of_a_set_is_asked_and_answered() {
     );
     assert!(s.hub.snapshot().open_decisions.is_empty());
 }
+
+/// An edit's card draws the change it asks about, from the file as it is now.
+#[test]
+fn an_edit_card_shows_the_diff() {
+    let mut s = Seat::new("edit", Mode::ALWAYS_ASK);
+    std::fs::write(s.workspace.join("notes.txt"), "one\ntwo\nthree\n").expect("the file");
+    let cards = s.play(
+        include_str!("../../claude_engine/fixtures/ask-edit.jsonl"),
+        vec![Answer::Permission {
+            option_id: "allow_once".into(),
+            pattern: None,
+            note: None,
+            bounded: false,
+        }],
+    );
+    let edits = &cards[0].edits;
+    assert_eq!(edits.len(), 1, "{:?}", cards[0]);
+    assert_eq!(edits[0].path, "notes.txt");
+    assert_eq!(edits[0].before, "one\ntwo\nthree");
+    assert_eq!(edits[0].after, "one\nTWO\nthree");
+    assert_eq!(edits[0].note, "");
+}

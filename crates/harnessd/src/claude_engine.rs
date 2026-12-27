@@ -24,7 +24,9 @@ use letibot_claude::{Event, LineReader};
 use letibot_sessionlog::SessionEvent;
 use letibot_sessionlog::event::{DecisionOption, OnTimeout, OptionKind, SubagentAsk};
 use letibot_sessionlog::hub::Reply;
-use letibot_transcript::{TranscriptItem, UserPart, blob, media};
+use letibot_tools::builtins::grep::FILE_CEILING;
+use letibot_tools::edit_preview::preview;
+use letibot_transcript::{ToolEditExcerpt, TranscriptItem, UserPart, blob, media};
 use letibot_turn::DeltaTarget;
 use serde_json::{Value, json};
 
@@ -996,6 +998,42 @@ impl Ask {
             }
         }
         self.input.to_string().chars().take(400).collect()
+    }
+
+    /// What an `Edit`, `Write` or `MultiEdit` would change, read from the file as it is now, by the
+    /// preview letibot's own cards are drawn from. Empty for any other tool, and for a file that is
+    /// not a plain one of a size the tools open.
+    pub fn edits(&self, cwd: &Path) -> Vec<ToolEditExcerpt> {
+        let Some(path) = self.input["file_path"].as_str() else {
+            return Vec::new();
+        };
+        let file = cwd.join(path);
+        let read = |_: &str| match std::fs::metadata(&file) {
+            Ok(m) if m.is_file() && m.len() <= FILE_CEILING => {
+                std::fs::read(&file).map(Some).map_err(|e| e.to_string())
+            }
+            Ok(_) => Err("not a file a card can draw".to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.to_string()),
+        };
+        let shown = file
+            .strip_prefix(cwd)
+            .unwrap_or(&file)
+            .display()
+            .to_string();
+        let mut args = self.input.clone();
+        args["path"] = json!(shown);
+        let tool = match self.tool.as_str() {
+            "Write" => "write",
+            // Claude Code makes a file with an edit that replaces nothing.
+            "Edit" if self.input["old_string"] == "" => {
+                args["content"] = self.input["new_string"].clone();
+                "write"
+            }
+            "Edit" | "MultiEdit" => "edit",
+            _ => return Vec::new(),
+        };
+        preview(tool, &args, read).into_iter().collect()
     }
 
     /// This ask as the session's own card.

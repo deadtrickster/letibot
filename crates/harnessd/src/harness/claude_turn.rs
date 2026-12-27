@@ -830,7 +830,11 @@ impl Harness {
             false => (self.hub.clone(), None),
         };
         let mut handle = self.cfg.session_id.clone();
-        if let SessionEvent::DecisionRequested { subagent, .. } = &mut card {
+        if let SessionEvent::DecisionRequested {
+            subagent, edits, ..
+        } = &mut card
+        {
+            *edits = ask.edits(&self.cfg.workspace);
             // Claude Code's own subagent keeps its name; the card's root is where it is posted.
             match subagent {
                 Some(who) => who.root = hub.session_id(),
