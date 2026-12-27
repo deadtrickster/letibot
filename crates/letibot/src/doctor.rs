@@ -1405,7 +1405,10 @@ pub fn health(addr: &str) -> Result<(), String> {
         std::net::TcpStream::connect_timeout(&sa, PROBE_BOUND).map_err(|e| e.to_string())?;
     s.set_read_timeout(Some(PROBE_BOUND)).ok();
     s.set_write_timeout(Some(PROBE_BOUND)).ok();
-    write!(s, "GET /health HTTP/1.0\r\nHost: {addr}\r\n\r\n").map_err(|e| e.to_string())?;
+    // One write: `write!` on a socket sends each piece alone, and a server that answers and closes
+    // after the first one fails the rest with a broken pipe.
+    let ask = format!("GET /health HTTP/1.0\r\nHost: {addr}\r\n\r\n");
+    s.write_all(ask.as_bytes()).map_err(|e| e.to_string())?;
     let mut buf = [0u8; 64];
     let n = s.read(&mut buf).map_err(|e| e.to_string())?;
     let head = String::from_utf8_lossy(&buf[..n]);
