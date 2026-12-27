@@ -11,9 +11,11 @@
 # A line with FAKE-ROOM-REPLY, when $FAKE_CLAUDE_MCP names letibot-mcp, first calls its `room_dm` to $FAKE_CLAUDE_REPLY_TO the
 # way the plugin's server is called from inside Claude Code.
 # A line with FAKE-PLAY answers with the recorded stream in the file `play` beside the fake,
-# waiting for one stdin line after each ask.
+# waiting for one stdin line after each ask and at a FAKE-READ line, and for the file `release` at a
+# FAKE-WAIT line.
 dir=$(dirname "$0")
 printf '%s\n' "$*" >>"$dir/argv"
+printf '%s\n' "${CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS:-}" >>"$dir/state-events"
 printf '%s\n' "$$" >>"$dir/pids"
 # Which of the variables a test reads were set, never their values; HOME and CLAUDE_CONFIG_DIR are
 # paths, and are logged as such.
@@ -128,9 +130,16 @@ while IFS= read -r line; do
 	case $line in
 	*FAKE-PLAY*)
 		while IFS= read -r played <&3; do
-			printf '%s\n' "$played" | sed "s|@SID@|$sid|g; s|@CWD@|$PWD|g"
 			case $played in
-			'{"type":"control_request"'*)
+			FAKE-WAIT)
+				while [ ! -e "$dir/release" ]; do sleep 0.1; done
+				continue
+				;;
+			FAKE-READ) ;;
+			*) printf '%s\n' "$played" | sed "s|@SID@|$sid|g; s|@CWD@|$PWD|g" ;;
+			esac
+			case $played in
+			FAKE-READ | '{"type":"control_request"'*)
 				IFS= read -r answer || exit 0
 				printf '%s\n' "$answer" >>"$dir/stdin"
 				;;

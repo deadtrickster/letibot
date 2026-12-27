@@ -341,3 +341,76 @@ fn the_effort_is_claude_codes_own_and_reaches_its_launch() {
     let argv = std::fs::read_to_string(s.bin.join("argv")).expect("the fake logged its argv");
     assert!(!argv.lines().last().unwrap_or("").contains("--effort"));
 }
+
+const QUEUED_WORDS: &str = include_str!("../../claude_engine/fixtures/queued-words.jsonl");
+
+/// Whether Claude Code has a line no turn read, once the reader has had time to take it.
+fn left_unread(s: &Seat) -> bool {
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    s.h.claude_has_unread()
+}
+
+/// Words said mid-turn are answered after a `result` of their own, with no `idle` between: one
+/// turn, which counts both, and which leaves no line behind to ring a wake.
+#[test]
+fn a_turn_ends_when_claude_code_says_it_is_idle() {
+    let mut s = Seat::new("idle", Mode::ALLOW_ALL_HERE);
+    std::fs::write(s.bin.join("play"), QUEUED_WORDS).expect("the stream to play");
+    let reply = s.say("FAKE-PLAY");
+    assert_eq!(reply.text, "SECOND");
+    assert_eq!(reply.metrics.len(), 1);
+    assert_eq!(reply.metrics[0].predicted_tokens, 535 + 6);
+    assert_eq!(reply.metrics[0].lifetime_cost_micros_usd, Some(814));
+    assert!(!left_unread(&s));
+    let asked = std::fs::read_to_string(s.bin.join("state-events")).expect("the fake's env");
+    assert_eq!(asked, "1\n");
+}
+
+/// Claude Code is not idle while a background agent runs. The turn ends all the same, and what the
+/// agent brings is a turn of its own.
+#[test]
+fn a_background_agent_does_not_hold_the_turn_open() {
+    let mut s = Seat::new("agent", Mode::ALLOW_ALL_HERE);
+    let stream = include_str!("../../claude_engine/fixtures/agent-holds-idle.jsonl");
+    std::fs::write(s.bin.join("play"), stream).expect("the stream to play");
+    // Lets the agent finish if the turn does wait for it, so that is a failure and not a hang.
+    let release = s.bin.join("release");
+    let late = release.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(8));
+        let _ = std::fs::write(late, "");
+    });
+    assert_eq!(s.say("FAKE-PLAY").text, "STARTED");
+    assert!(!release.exists(), "the turn waited for the agent");
+    std::fs::write(&release, "").expect("the agent finishes");
+    let woken = s.h.claude_wake().expect("the wake runs");
+    assert_eq!(woken.map(|r| r.text).as_deref(), Some("SEEN"));
+    assert!(!left_unread(&s));
+}
+
+/// A stop ends the turn it was pressed in; the words queued behind it are the next one.
+#[test]
+fn a_stopped_turn_does_not_run_on_into_the_queued_words() {
+    let mut s = Seat::new("stop", Mode::ALLOW_ALL_HERE);
+    let stream = QUEUED_WORDS.replacen(
+        "{\"type\":\"result\",\"subtype\":\"success\"",
+        "FAKE-READ\n{\"type\":\"result\",\"subtype\":\"error_during_execution\"",
+        1,
+    );
+    assert!(stream.contains("FAKE-READ"));
+    std::fs::write(s.bin.join("play"), stream).expect("the stream to play");
+    let head = s.hub.attach("tui", "operator", Caps::default(), 0).head_id;
+    let kind = CommandKind::Interrupt {
+        reason: "esc".into(),
+        by: letibot_sessionlog::stop::StopCause::Person,
+    };
+    s.hub.submit(&head, "stop", 0, kind);
+    let reply = s.say("FAKE-PLAY");
+    assert_eq!(reply.text, "FIRST");
+    assert_eq!(
+        reply.metrics[0].finish_reason,
+        letibot_turn::FinishReason::Aborted
+    );
+    let woken = s.h.claude_wake().expect("the wake runs");
+    assert_eq!(woken.map(|r| r.text).as_deref(), Some("SECOND"));
+}

@@ -1235,3 +1235,27 @@ fn a_rate_limit_event_is_a_limit_only_when_requests_are_refused() {
     assert_eq!(finished(&m.line(words)).limit, Some(refused));
     assert_eq!(finished(&m.line(words)).limit, None, "taken by its result");
 }
+
+/// Two answers under one idle: what a turn that ran on into queued words ends with.
+#[test]
+fn queued_words_are_two_results_and_one_idle() {
+    let out = run(include_str!("fixtures/queued-words.jsonl"));
+    let ends: Vec<&Out> = out
+        .iter()
+        .filter(|o| matches!(o, Out::State { .. } | Out::Finished(_)))
+        .collect();
+    let [
+        Out::State { idle: false },
+        Out::Finished(first),
+        Out::Finished(second),
+        Out::State { idle: true },
+    ] = ends[..]
+    else {
+        panic!("{ends:?}");
+    };
+    let both = first.clone().then(second.clone());
+    assert_eq!(both.text, "SECOND");
+    assert_eq!(both.output_tokens, 541);
+    assert_eq!(both.cache_read, 2 * 21426);
+    assert_eq!(both.cost_usd, second.cost_usd, "a running total, not a sum");
+}

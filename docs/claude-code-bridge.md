@@ -620,6 +620,10 @@ A Claude engine turn carries pictures as well as words (png, jpeg, gif and webp,
 one that cannot go is named in a row. Each question of an `AskUserQuestion` is a card of its own, one
 after another, and an edit's permission card shows its diff.
 
+A turn on it ends when Claude Code says it is idle, so words said mid-turn are answered in the same
+turn. A background agent keeps it from idle: that turn ends at its answer, and what the agent brings
+is a turn of its own.
+
 `/effort default|low|medium|high|xhigh|max` sets Claude Code's own `--effort`, and so does the `effort`
 row in `/config`. It starts a new process on the same transcript at the next turn, once background work
 has ended, and does not outlive a daemon restart.

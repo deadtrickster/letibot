@@ -265,7 +265,9 @@ pub enum Out {
     Model { model: String, window: u64 },
     /// The permission mode Claude Code says it runs at: at `init`, and when it moves by itself.
     Mode(String),
-    /// A turn's end.
+    /// Claude Code says whether it is idle. A background agent keeps it from idle, a shell does not.
+    State { idle: bool },
+    /// One answer's end. Words queued behind it are answered next, before Claude Code is idle.
     Finished(Finish),
 }
 
@@ -361,6 +363,22 @@ pub struct Finish {
     pub duration_ms: u64,
 }
 
+impl Finish {
+    /// This answer and the one that ran on from it, as one ending: the counts add up, and the last
+    /// one says how it ended. The cost is a running total already.
+    pub fn then(self, next: Finish) -> Finish {
+        Finish {
+            cost_usd: next.cost_usd.or(self.cost_usd),
+            input_tokens: self.input_tokens + next.input_tokens,
+            cache_read: self.cache_read + next.cache_read,
+            cache_write: self.cache_write + next.cache_write,
+            output_tokens: self.output_tokens + next.output_tokens,
+            duration_ms: self.duration_ms + next.duration_ms,
+            ..next
+        }
+    }
+}
+
 /// The line-by-line reader. One per session process: a result names its call by id, and the call
 /// was on an earlier line.
 pub struct Mapper {
@@ -412,9 +430,13 @@ impl Mapper {
                     self.limit = Some(r.limit());
                 }
                 let mode = v["permissionMode"].as_str().map(|m| Out::Mode(m.into()));
+                let state = (v["subtype"] == "session_state_changed").then(|| Out::State {
+                    idle: v["state"] == "idle",
+                });
                 model
                     .into_iter()
                     .chain(mode)
+                    .chain(state)
                     .chain(task(&v))
                     .chain(done)
                     .chain(retry.map(Out::Retrying))
@@ -1627,6 +1649,8 @@ pub struct Proc {
     stderr: Arc<StderrTail>,
     /// The `--effort` it was started with; only a new process runs at another.
     pub effort: Option<String>,
+    /// It reports its state, so a `result` alone does not end the turn. An older one never does.
+    pub tells_state: bool,
     asks: u64,
     home: Option<home::Projected>,
 }
@@ -1660,6 +1684,7 @@ impl Proc {
             .env_clear()
             .envs(child_env(inherited))
             .env(ROOM_SESSION_ENV, &launch.session)
+            .env("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1")
             .env_remove("LETIBOT_ROOM_NAME");
         if let Some(name) = &launch.room_name {
             cmd.env("LETIBOT_ROOM_NAME", name);
@@ -1788,6 +1813,7 @@ impl Proc {
             mode: launch.mode.clone(),
             stderr,
             effort: launch.effort.clone(),
+            tells_state: false,
             asks: 0,
             home: launch.home.clone(),
         };
