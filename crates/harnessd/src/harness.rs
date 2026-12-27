@@ -597,6 +597,8 @@ pub struct Harness {
     retry_request: Option<RetryRequest>,
     /// The last turn ended on Claude Code's `--max-turns`, which `/retry` continues.
     claude_cap_hit: bool,
+    /// Claude Code's background tasks, listed beside the process host's jobs.
+    claude_tasks: Arc<crate::claude_engine::tasks::Tasks>,
     /// The self-hosted door that is out: while the turn waits it out, and after the window ran
     /// out the after-turn watch that offers `/retry` when the door answers again.
     provider_down: Option<comeback::Down>,
@@ -3617,7 +3619,8 @@ pub(crate) use error::said_failure;
 pub use hub_io::{HubAdmissions, HubDenials, HubSteering};
 pub use job_window::{JobFate, JobWindow};
 pub(crate) use job_window::{
-    VM_LOST, due_notice, live_job_output, progress_lines, vm_child_finish, vm_jobs_lost_line,
+    VM_LOST, claude_task_window, due_notice, live_job_output, progress_lines, vm_child_finish,
+    vm_jobs_lost_line,
 };
 #[cfg(test)]
 pub(crate) use job_window::{

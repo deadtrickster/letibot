@@ -345,7 +345,8 @@ impl Bridge {
                 self.heads.clone(),
             )
             .with_window(self.seat_window)
-            .with_folder(folder),
+            .with_folder(folder)
+            .speaking_for(crate::rooms::speaks_for()),
         );
         *g = Some(seat.clone());
         Ok(seat)

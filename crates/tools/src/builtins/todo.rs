@@ -5295,8 +5295,8 @@ fn waits_said(
              child's goes: `needs` is restated whole.\n",
         );
     }
-    // And a wait on one of the seat's own background tasks: nothing here can see the task end,
-    // so the model has to know that its own report is what releases the row, and by which door.
+    // And a wait on one of the seat's own background tasks: only a bridge inside a letibot session
+    // sees the task end, so any other seat has to know that its own report releases the row.
     if plan
         .iter()
         .any(|(_, w)| matches!(w, Wait::On(TodoNeed::Job { handle }) if seat_task_shaped(handle)))
@@ -5304,7 +5304,8 @@ fn waits_said(
     {
         out.push_str(
             "A row waiting on one of YOUR OWN background tasks (`b…`, `k…`) is not asked about \
-             until you report it done with `task_done`, because nothing here can see it end: \
+             until the task ends. Inside a letibot session its end is seen and the row is freed; \
+             anywhere else you report it with `task_done`: \
              `todo_write {\"task_done\": [\"<the task id>\"]}` takes the wait off that row, and \
              the row is asked about again. `detach` takes it off too.\n",
         );

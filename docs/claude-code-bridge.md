@@ -501,6 +501,24 @@ it. A chat sets it with `max_turns` on `POST /v1/sessions`. With none of them th
 turn that reaches the cap ends with "Claude Code stopped at its turn cap (N); /retry continues", and
 `/retry` sends one more prompt under the same cap.
 
+### Claude Code's background tasks as jobs
+
+Each task Claude Code puts in the background (a shell, a subagent, a monitor) is a row in the
+session's job table under Claude Code's own task id. It is in the jobs list (ctrl-q), in `/job`, and
+in `/job ID`, which shows the summary and the end of the output file once the task has ended. A
+subagent's own background work is not listed. The row settles on the task's notification with the
+status Claude Code gave (`completed`, `failed`, `stopped`), or as "ended with Claude Code's process"
+when the process went first. A daemon restart ends them too: the row then reads "lost at restart".
+
+A board row waits on one with `wait_on {"job": "<task id>"}` and is freed when the task's
+notification arrives. This covers the session's board and the board Claude Code writes through the
+bridge.
+
+`del` in the jobs list, or `/job kill ID`, ends that task alone: letibot writes a `stop_task` control
+request on Claude Code's stdin and the row settles when Claude Code says so. Stop of the turn works
+as before: it asks first while background work is open, because Claude Code's interrupt also ends
+background agents.
+
 ## What is measured
 
 `crates/bridge/tests/transcript.rs` and `crates/bridge/tests/mode_consent.rs` drive the daemon's own

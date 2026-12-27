@@ -9,12 +9,12 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use letibot_tokencore::store::{Store, TodoItem, TodoNeed, TodoStatus};
+use letibot_tokencore::store::{JobRecord, Store, TodoItem, TodoNeed, TodoStatus};
 use letibot_tools::builtins::jobs::{Found, JobLookup, JobTable, SeatTasks, TASK_ID_SHAPE};
 use letibot_tools::builtins::todo::{
     Board, Boards, ChildSessions, ChildTodos, RunningChild, RunningJobs, TodoBoard, TodoNagClock,
-    TodoWriteTool, board_of, check_names_no_act, resolved_waits_note, the_plan_as_checked,
-    unfinished_plan, wait_ended,
+    TodoWriteTool, board_of, check_names_no_act, job_ended_words, resolved_waits_note,
+    the_plan_as_checked, unfinished_plan, wait_ended,
 };
 use letibot_tools::exec::procs;
 use letibot_tools::runtime::Invocation;
@@ -74,6 +74,10 @@ pub struct Seat {
     /// Code session's `b…` and `k…`, which nothing here can see run or end. Kept for this process
     /// alone - a restarted bridge has lost them, and their rows are the check's again.
     tasks: Arc<Mutex<SeatTasks>>,
+    /// The letibot session whose engine this bridge runs in, and its job rows as last read: the
+    /// daemon sees Claude Code's background tasks start and end, and writes them there.
+    session: Option<String>,
+    session_jobs: Mutex<Vec<JobRecord>>,
     /// The seat's channel: the nags and its own jobs' endings, kept so a client that reconnects is
     /// told what it missed. Created by the first [`Seat::watch`].
     outbox: Mutex<Option<Arc<Outbox>>>,
@@ -124,6 +128,8 @@ impl Seat {
             folder: None,
             jobs,
             tasks: Arc::new(Mutex::new(SeatTasks::default())),
+            session: None,
+            session_jobs: Mutex::new(Vec::new()),
             outbox: Mutex::new(None),
             nag,
             notes: AtomicU64::new(0),
@@ -148,6 +154,32 @@ impl Seat {
     pub fn with_folder(mut self, folder: impl Into<PathBuf>) -> Seat {
         self.folder = Some(folder.into());
         self
+    }
+
+    /// The session this bridge speaks for, whose Claude Code tasks a `job` wait may name.
+    pub fn speaking_for(mut self, session: Option<String>) -> Seat {
+        self.session = session;
+        self
+    }
+
+    /// Read the session's job rows again. A store that does not answer leaves the last reading:
+    /// an absence is not an ending.
+    fn read_session_jobs(&self) {
+        let Some(session) = &self.session else {
+            return;
+        };
+        let read = crate::store::open_read(&self.store, "job", self.folder.as_deref())
+            .and_then(|s| s.jobs(session).map_err(|e| e.to_string()));
+        if let Ok(rows) = read {
+            *self.session_jobs.lock().unwrap_or_else(|e| e.into_inner()) = rows;
+        }
+    }
+
+    fn session_jobs(&self) -> Vec<JobRecord> {
+        self.session_jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Another board as this seat reads it, opened per call and read-only: the store is the daemon's
@@ -235,6 +267,7 @@ impl Seat {
         // The store's half: a row that waits on another board - a session's of this project - is
         // read in the call that writes it, so an unknown name is refused rather than stored.
         .with_boards(Arc::new(self.boards()));
+        self.read_session_jobs();
         let jobs = self.open_jobs();
         let invocation = tool.write(args, Some(&jobs));
         self.settled(invocation)
@@ -244,13 +277,15 @@ impl Seat {
     /// gone, and say how each ended. The seat's half of the daemon's wait sweep: a seat has no
     /// daemon and no idle turn of its own, so its watcher is where a freed wait is noticed.
     fn free_waits(&self) -> Option<String> {
+        self.read_session_jobs();
+        let session_jobs = self.session_jobs();
         let held = |row: &TodoItem| {
             !matches!(row.status, TodoStatus::Completed | TodoStatus::Cancelled)
                 && row.needs.iter().any(|n| {
                     matches!(
                         n,
                         TodoNeed::Todo { .. } | TodoNeed::Queue { .. } | TodoNeed::Placement { .. }
-                    )
+                    ) || matches!(n, TodoNeed::Job { .. } if !session_jobs.is_empty())
                 })
         };
         if !self.board.snapshot().iter().any(held) {
@@ -304,6 +339,11 @@ impl Seat {
                         }
                     }
                 }
+                // A task of Claude Code's own that the daemon saw end.
+                TodoNeed::Job { handle } => session_jobs
+                    .iter()
+                    .find(|j| &j.handle == handle && j.state != "running")
+                    .map(|j| job_ended_words(handle, Some(&j.state), None)),
                 // A queued start whose follower is gone (a bridge restart): asked once per sweep.
                 TodoNeed::Placement { id, .. } => {
                     use crate::placement::{Asked, by_hold, socket};
@@ -339,6 +379,18 @@ impl Seat {
                 Some(TodoStatus::Completed)
             },
         );
+        let ended: Vec<String> = resolved
+            .iter()
+            .map(|r| r.handle.clone())
+            .filter(|h| session_jobs.iter().any(|j| &j.handle == h))
+            .collect();
+        if !ended.is_empty() {
+            self.tasks
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .end(&ended);
+            let _ = self.persisted(json!({}));
+        }
         let note = (!resolved.is_empty()).then(|| resolved_waits_note(&resolved));
         if !closed.is_empty() {
             let _ = self.persisted(json!({}));
@@ -693,6 +745,14 @@ impl Seat {
                 .running(job.handle.clone())
                 .about(job.handle.clone(), job.command.clone());
         }
+        for job in self.session_jobs() {
+            if job.state == "running" {
+                signature.push_str(&format!("|session:{}", job.handle));
+                jobs = jobs
+                    .running(job.handle.clone())
+                    .about(job.handle, job.command);
+            }
+        }
         // And its own background tasks, which only the seat can see end: running from the call that
         // attached a wait on one to the call that reports it done, and in the signature for the same
         // reason a job is - their leaving it is what makes the row askable again.
@@ -737,6 +797,12 @@ impl Seat {
             open.extend(head.snapshot().jobs_open);
         }
         open.extend(self.jobs.open().into_iter().map(|j| j.handle));
+        open.extend(
+            self.session_jobs()
+                .into_iter()
+                .filter(|j| j.state == "running")
+                .map(|j| j.handle),
+        );
         open.sort();
         open.dedup();
         PackageJobs {
@@ -1866,6 +1932,54 @@ mod tests {
             );
             assert!(said.is_none(), "so the check says nothing: {said:?}");
         }
+    }
+
+    /// A bridge inside a session's own Claude Code: the daemon wrote the task's start and its end
+    /// into the session's job rows, so the wait opens on the first and is freed by the second.
+    #[test]
+    fn a_claude_code_task_the_daemon_saw_end_frees_its_wait() {
+        let dir = std::env::temp_dir().join(format!("seat-session-task-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("sessions.db");
+        let store = Store::open(&path).expect("the store");
+        let task = |state: &str| {
+            store
+                .put_job(
+                    "s-1",
+                    &JobRecord {
+                        handle: "a6f211fc1".into(),
+                        command: "tiny agent".into(),
+                        how: "Claude Code subagent".into(),
+                        state: state.into(),
+                        produced: 0,
+                        elapsed_ms: 5,
+                        redirect: None,
+                    },
+                )
+                .expect("the job row");
+        };
+        task("running");
+        let heads = Arc::new(Mutex::new(HashMap::new()));
+        let seat =
+            Seat::new("s-1", "lab/s-1", path.clone(), heads).speaking_for(Some("s-1".into()));
+        seat.write(&json!({
+            "todos": [{"content": "read the agent", "status": "in_progress"}],
+            "wait_on": [{"content": "read the agent", "job": "a6f211fc1"}],
+        }))
+        .expect("a wait on the session's own task");
+        assert_eq!(
+            seat.rows()[0].needs,
+            vec![TodoNeed::Job {
+                handle: "a6f211fc1".into()
+            }]
+        );
+        assert!(seat.free_waits().is_none(), "the task still runs");
+        task("completed");
+        let said = seat.free_waits().expect("the ending is said");
+        assert!(said.contains("a6f211fc1 ended (completed)"), "{said}");
+        assert!(seat.rows()[0].needs.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A row with several waits is quiet while any one of them is still running. Its dead pid and

@@ -190,9 +190,9 @@ and answers a handle, its output goes to a file under this bridge's rundir, `sea
 with the state each ended in, and `seat_job_kill` ends one by SIGKILL. A row that waits on a job
 (`wait_on {job: "<handle>"}`) is quiet until it ends, and its ending arrives as the `job_ended`
 channel event the packages' jobs use. A row waits the same way on one of YOUR OWN background
-tasks (`wait_on {job: "b…"}`, the id your task tools handed back): nothing here can see it end, so
-the row stays quiet until you report it with `todo_write {"task_done": ["b…"]}`, which takes the
-wait off and makes the row the check's again. `todo_answer` records the operator's own words on the
+tasks (`wait_on {job: "b…"}`, the id your task tools handed back). Inside a letibot session its end
+is seen and frees the row. Anywhere else the row stays quiet until you report it with `todo_write
+{"task_done": ["b…"]}`, which takes the wait off and makes the row the check's again. `todo_answer` records the operator's own words on the
 row that waits for them.
 
 `dashboard_start {work}` gives a seat job, a session's job, a board row, a session or a monitor a

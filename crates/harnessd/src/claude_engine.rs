@@ -10,7 +10,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -23,6 +23,9 @@ use letibot_sessionlog::protocol::{CLAUDE_CODE, model_word};
 use letibot_transcript::TranscriptItem;
 use letibot_turn::DeltaTarget;
 use serde_json::{Value, json};
+
+pub mod tasks;
+use tasks::{Stdin, Tasks};
 
 /// Which engine a session's turns run on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -1166,7 +1169,7 @@ pub type Say = Arc<dyn Fn(String) + Send + Sync>;
 /// One session's `claude -p`, its stdin, and its stdout as lines on a channel.
 pub struct Proc {
     child: Arc<Mutex<Child>>,
-    stdin: Arc<Mutex<Option<ChildStdin>>>,
+    stdin: Stdin,
     pub lines: Receiver<String>,
     pub mapper: Mapper,
     pub claude_id: String,
@@ -1177,7 +1180,13 @@ pub struct Proc {
 }
 
 impl Proc {
-    pub fn spawn(cwd: &Path, launch: &Launch, ring: Ring, say: Say) -> std::io::Result<Proc> {
+    pub fn spawn(
+        cwd: &Path,
+        launch: &Launch,
+        ring: Ring,
+        say: Say,
+        tasks: Arc<Tasks>,
+    ) -> std::io::Result<Proc> {
         let mut cmd = Command::new("claude");
         cmd.args(launch.args())
             .env(ROOM_SESSION_ENV, &launch.session)
@@ -1199,6 +1208,8 @@ impl Proc {
             .stdout
             .take()
             .ok_or_else(|| std::io::Error::other("no stdout"))?;
+        let stdin: Stdin = Arc::new(Mutex::new(Some(stdin)));
+        let process = tasks.attach(stdin.clone());
         let live = Arc::new(Mutex::new(Live {
             in_turn: false,
             open_tasks: HashSet::new(),
@@ -1213,20 +1224,25 @@ impl Proc {
             .spawn(move || {
                 for line in BufReader::new(stdout).lines() {
                     let Ok(line) = line else { break };
+                    let v = serde_json::from_str::<Value>(&line).ok();
+                    let moved = v.as_ref().and_then(|v| tasks.see(process, v));
+                    let system = v.filter(|v| v["type"] == "system");
                     let idle = {
                         let mut l = reader_live.lock().unwrap_or_else(|e| e.into_inner());
                         l.last_line = Instant::now();
                         l.unread += 1;
-                        let system = serde_json::from_str::<Value>(&line)
-                            .ok()
-                            .filter(|v| v["type"] == "system");
                         if let Some(v) = &system
                             && v["subtype"] == "init"
                             && let Some(id) = v["session_id"].as_str()
                         {
                             l.session = Some(id.to_string());
                         }
-                        if let Some(Out::Task { id, open }) = system.as_ref().and_then(task) {
+                        // The table's word first: it also knows a call moved to the background.
+                        let told = match system.as_ref().and_then(task) {
+                            Some(Out::Task { id, open }) => Some((id, open)),
+                            _ => None,
+                        };
+                        if let Some((id, open)) = moved.or(told) {
                             if open {
                                 l.open_tasks.insert(id);
                             } else {
@@ -1242,9 +1258,9 @@ impl Proc {
                         ring();
                     }
                 }
+                tasks.process_ended(process);
             })?;
         let child = Arc::new(Mutex::new(child));
-        let stdin = Arc::new(Mutex::new(Some(stdin)));
         let (reap_child, reap_stdin, reap_live) = (child.clone(), stdin.clone(), live.clone());
         std::thread::Builder::new()
             .name("claude-reaper".into())

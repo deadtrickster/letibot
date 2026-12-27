@@ -114,6 +114,7 @@ impl Harness {
                     .collect(),
                 None => Vec::new(),
             };
+        out.extend(self.claude_tasks.rows().iter().map(|t| t.entry()));
         append_child_jobs(&mut out, self.subagents.as_ref());
         out
     }
@@ -158,17 +159,17 @@ impl Harness {
     }
 
     /// Install this session's live job-output read, which answers a head's `ReadJobOutput` while
-    /// the worker is busy with a turn. It holds the process host only, so a job the host does not
-    /// hold answers `None` and the read is queued to the store.
+    /// the worker is busy with a turn. It holds the process host and Claude Code's tasks, so a job
+    /// neither holds answers `None` and the read is queued to the store.
     pub(crate) fn install_job_output_source(&self) {
-        let Some(host) = self.runtime.backend.processes_arc() else {
-            return;
-        };
+        let host = self.runtime.backend.processes_arc();
         let list = host.clone();
+        let (claude, claude_list) = (self.claude_tasks.clone(), self.claude_tasks.clone());
         self.session_registry.set_job_output_source(
             &self.cfg.session_id,
-            Arc::new(move |job, offset| {
-                live_job_output(host.as_ref(), job, offset, JOB_OUTPUT_WINDOW)
+            Arc::new(move |job, offset| match claude.get(job) {
+                Some(t) => Some(claude_task_window(&t, offset, JOB_OUTPUT_WINDOW).into_event(job)),
+                None => live_job_output(host.as_deref()?, job, offset, JOB_OUTPUT_WINDOW),
             }),
         );
         // The list too: a head asks the moment it sees a job event, which is before the worker
@@ -178,11 +179,12 @@ impl Harness {
             &self.cfg.session_id,
             Arc::new(move || {
                 let mut rows: Vec<letibot_sessionlog::protocol::JobEntry> = list
-                    .jobs()
                     .iter()
-                    .filter(|j| Harness::worth_listing(j))
-                    .map(Harness::job_entry)
+                    .flat_map(|host| host.jobs())
+                    .filter(Harness::worth_listing)
+                    .map(|j| Harness::job_entry(&j))
                     .collect();
+                rows.extend(claude_list.rows().iter().map(|t| t.entry()));
                 // The same table the model reads, or the pane and the session describe one tree two
                 // ways — which is the defect this row of code exists to close.
                 append_child_jobs(&mut rows, tasks.as_ref());
@@ -242,6 +244,28 @@ impl Harness {
     }
 
     pub fn job_lines(&self) -> Vec<String> {
+        let mut out = self.host_job_lines();
+        let tasks = self.claude_tasks.rows();
+        if !tasks.is_empty() {
+            out.push(String::new());
+            out.push(format!(
+                "{} background task(s) of Claude Code's.",
+                tasks.len()
+            ));
+            out.extend(tasks.iter().map(|t| {
+                format!(
+                    "  {}  {}  {}  {}",
+                    t.id,
+                    t.state,
+                    t.kind,
+                    Self::one_line(&t.what(), 60)
+                )
+            }));
+        }
+        out
+    }
+
+    fn host_job_lines(&self) -> Vec<String> {
         let Some(host) = self.runtime.backend.processes() else {
             return vec!["this session has no process host, so it has no jobs".into()];
         };
@@ -303,6 +327,18 @@ impl Harness {
             lines: vec![line],
             ok: false,
         };
+        if self.claude_tasks.get(job).is_some() {
+            return match self.claude_tasks.stop(job) {
+                Ok(()) => crate::slash::SlashReply {
+                    lines: vec![format!(
+                        "asked Claude Code to stop `{job}`; its row settles when Claude Code says \
+                         it ended"
+                    )],
+                    ok: true,
+                },
+                Err(why) => fail(why),
+            };
+        }
         let Some(host) = self.runtime.backend.processes() else {
             return fail("this session has no process host, so it has no jobs".into());
         };
@@ -334,6 +370,14 @@ impl Harness {
     }
 
     pub fn job_output(&self, job: &str, offset: u64, limit: usize) -> Result<Vec<String>, String> {
+        if let Some(t) = self.claude_tasks.get(job) {
+            let w = claude_task_window(&t, offset, limit);
+            let mut out = w.lines;
+            if let Some(next) = w.next {
+                out.push(format!("more: /job {job} --offset {next}"));
+            }
+            return Ok(out);
+        }
         let Some(host) = self.runtime.backend.processes() else {
             return Err("this session has no process host, so it has no jobs".into());
         };

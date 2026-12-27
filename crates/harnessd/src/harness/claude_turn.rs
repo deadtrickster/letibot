@@ -16,6 +16,7 @@ use letibot_sessionlog::hub::{AnswerSink, Hub, Reply as HubReply};
 use letibot_turn::{EventSink, FinishReason, SteeringSource, TurnEvent, TurnMetrics};
 
 use super::*;
+use crate::claude_engine::tasks::{News, Tasks};
 use crate::claude_engine::{
     Ask, AskKind, Engine, Finish, Launch, Out, Proc, Spend, claude_id, has_transcript, user_message,
 };
@@ -26,6 +27,57 @@ use crate::harness::turns::CapturingSink;
 fn procs() -> &'static Mutex<HashMap<String, Proc>> {
     static P: OnceLock<Mutex<HashMap<String, Proc>>> = OnceLock::new();
     P.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// One task table per session, kept as long as its process is: a harness opened again over a live
+/// process finds the rows it left.
+fn tables() -> &'static Mutex<HashMap<String, Arc<Tasks>>> {
+    static T: OnceLock<Mutex<HashMap<String, Arc<Tasks>>>> = OnceLock::new();
+    T.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The session's table, its moves written to the store and said to the heads from here on.
+pub(crate) fn task_table(cfg: &Config, hub: &Arc<Hub>) -> Arc<Tasks> {
+    let session = cfg.session_id.clone();
+    let tasks = tables()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(session.clone())
+        .or_default()
+        .clone();
+    let (at, hub) = (cfg.store_at(), Arc::downgrade(hub));
+    tasks.tell(Arc::new(move |news: &News| {
+        let hub = hub.upgrade();
+        let row = match news {
+            News::Started(row) | News::Settled(row) => row,
+            News::StopRefused(id, why) => {
+                if let Some(h) = &hub {
+                    h.warn(
+                        "claude_task_stop_refused",
+                        format!("Claude Code did not stop `{id}`: {why}"),
+                    );
+                }
+                return;
+            }
+        };
+        if let Some(store) = at.as_ref().and_then(|at| at.open_existing().ok()) {
+            let _ = store.put_job(&session, &row.record());
+            // Claude Code tells its own model: nothing is owed at a restart.
+            if !row.running() {
+                let _ = store.deliver_job(&session, &row.id);
+            }
+        }
+        if let Some(h) = hub.filter(|_| !row.running()) {
+            h.publish(SessionEvent::JobSettled {
+                job: row.id.clone(),
+                state: row.state.clone(),
+                produced: row.produced(),
+                elapsed_ms: row.elapsed_ms(),
+                edits: Vec::new(),
+            });
+        }
+    }));
+    tasks
 }
 
 /// Close a session's process: the engine was switched away, or the session closed.
@@ -405,7 +457,14 @@ impl Harness {
                 h.warn("claude_reaped", s);
             }
         });
-        let proc = Proc::spawn(&self.cfg.workspace, &launch, ring, say).map_err(|e| {
+        let proc = Proc::spawn(
+            &self.cfg.workspace,
+            &launch,
+            ring,
+            say,
+            self.claude_tasks.clone(),
+        )
+        .map_err(|e| {
             HarnessError::Setup(format!("could not start `claude -p` for this session: {e}"))
         })?;
         self.claude_take_room_name();
@@ -583,6 +642,13 @@ impl Harness {
                     }
                     self.claude_answers(proc, &answers, &mut open, &mut stopped);
                     self.claude_expire(proc, &mut open);
+                    // A task's stop is worth asking for while the turn runs.
+                    self.answer_queued_slashes(|line| {
+                        matches!(
+                            crate::slash::Slash::parse(line),
+                            crate::slash::Slash::JobKill(_) | crate::slash::Slash::Job { .. }
+                        )
+                    });
                     while let Some(m) = steering.try_next() {
                         if m.urgent && self.stopped.load(Ordering::SeqCst) {
                             self.claude_stop(proc, &mut open, &sink, &mut stopped);

@@ -5,7 +5,8 @@
 # waits for the file `release` beside the fake before it answers. A line with FAKE-CAP ends on
 # Claude Code's turn cap. A line with FAKE-ROOM-REPLY,
 # when $FAKE_CLAUDE_MCP names letibot-mcp, first calls its `room_dm` to $FAKE_CLAUDE_REPLY_TO the
-# way the plugin's server is called from inside Claude Code.
+# way the plugin's server is called from inside Claude Code. A line with FAKE-TASK starts the
+# background shell `bfake1`, which ends on a stop_task or once the file `task-done` is beside the fake.
 dir=$(dirname "$0")
 printf '%s\n' "$*" >>"$dir/argv"
 printf '%s\n' "$$" >>"$dir/pids"
@@ -19,6 +20,9 @@ while [ $# -gt 0 ]; do
 	esac
 	shift
 done
+task_ended() {
+	printf '{"type":"system","subtype":"task_notification","task_id":"bfake1","tool_use_id":"toolu_fake1","status":"%s","output_file":"%s/bfake1.output","summary":"Background command \\"long nap\\" %s"}\n' "$1" "$dir" "$1"
+}
 n=0
 while IFS= read -r line; do
 	n=$((n + 1))
@@ -27,6 +31,9 @@ while IFS= read -r line; do
 	*'"type":"control_request"'*)
 		rid=$(printf '%s' "$line" | sed 's/.*"request_id":"\([^"]*\)".*/\1/')
 		printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{}}}\n' "$rid"
+		case $line in
+		*'"subtype":"stop_task"'*) task_ended stopped ;;
+		esac
 		continue
 		;;
 	esac
@@ -59,6 +66,22 @@ while IFS= read -r line; do
 	esac
 	printf '{"type":"system","subtype":"init","session_id":"%s","model":"claude-fake","permissionMode":"auto","cwd":"%s"}\n' "$sid" "$PWD"
 	printf '{"type":"assistant","message":{"model":"claude-fake","id":"msg_fake%s","type":"message","role":"assistant","content":[{"type":"text","text":"FAKE-CLAUDE-ANSWER"}],"usage":{"input_tokens":3,"output_tokens":2}},"parent_tool_use_id":null,"session_id":"%s","uuid":"6b16bd96-0bac-44cc-b3da-00000000a%03d"}\n' "$n" "$sid" "$n"
+	case $line in
+	*FAKE-TASK*)
+		printf '{"type":"assistant","message":{"model":"claude-fake","id":"msg_task","type":"message","role":"assistant","content":[{"type":"tool_use","id":"toolu_fake1","name":"Bash","input":{"command":"sleep 300","description":"long nap","run_in_background":true}}],"usage":{"input_tokens":3,"output_tokens":2}},"parent_tool_use_id":null,"session_id":"%s","uuid":"6b16bd96-0bac-44cc-b3da-00000000c%03d"}\n' "$sid" "$n"
+		printf '{"type":"system","subtype":"task_started","task_id":"bfake1","tool_use_id":"toolu_fake1","description":"long nap","is_backgrounded":true,"task_type":"local_bash"}\n'
+		(
+			while kill -0 "$$" 2>/dev/null; do
+				if [ -e "$dir/task-done" ]; then
+					echo napped >"$dir/bfake1.output"
+					task_ended completed
+					exit
+				fi
+				sleep 0.1
+			done
+		) &
+		;;
+	esac
 	case $line in
 	*FAKE-CAP*)
 		printf '{"type":"result","subtype":"error_max_turns","is_error":true,"session_id":"%s","num_turns":7,"usage":{"input_tokens":3,"output_tokens":2}}\n' "$sid"

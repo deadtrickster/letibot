@@ -437,6 +437,8 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // Claude Code ended a turn on `--max-turns`: the bound the operator set did its job, and the
     // sentence says how to go on.
     ("claude_turn_cap", Class::Routine, Action::Nothing),
+    // The stop the operator asked for did not happen; the sentence carries Claude Code's reason.
+    ("claude_task_stop_refused", Class::Refused, Action::Nothing),
     ("provider_timeout", Class::Routine, Action::Nothing),
     ("provider_stall", Class::Routine, Action::Nothing),
     // The ladder is out and the session moved to the first name in `[fallback]` that answers: a
@@ -1677,6 +1679,7 @@ pub const STATUS: &[&str] = &[
     "mode_unknown",
     "mode_set_refused",
     "job_output_refused",
+    "claude_task_stop_refused",
     "reseat_refused",
     "import_no_session",
     "import_no_db",
