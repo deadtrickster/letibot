@@ -256,6 +256,9 @@ pub fn build_timed(
             prefill_poll: std::time::Duration::from_secs(
                 crate::leticode_config::DEFAULT_PREFILL_POLL_SECS,
             ),
+            queue_stall: std::time::Duration::from_secs(
+                crate::leticode_config::DEFAULT_QUEUE_STALL_SECS,
+            ),
         };
         // A judge's refusal is the judge's answer, not the session's log: it is said where the
         // judge's verdict is read. It is still asked out of band, with no conversation behind it -

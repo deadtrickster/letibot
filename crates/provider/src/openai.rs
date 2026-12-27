@@ -55,6 +55,8 @@ pub struct OpenAiProvider {
     /// The gap an OPEN stream may go quiet for - a third deadline, not the first byte's: on a door
     /// we host the wait for a first byte is minutes and a stalled answer is a minute.
     stream_silence: Duration,
+    /// How long a door's queue may stand still before the wait is reported as stalled.
+    queue_stall: Duration,
     /// Ask the provider to think out loud, where it has a switch for it.
     pub thinking: bool,
     /// `temperature` and friends, passed through verbatim.
@@ -110,7 +112,7 @@ pub struct OpenAiProvider {
 /// What a provider learned that a person has to read. The KIND is here rather than in the
 /// sentence because the daemon owns the warning table and its codes: this crate says which FACT,
 /// the daemon says what it is called and how loud it is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Heard {
     /// A picture, a PDF or a model that takes no picture: filed as `model_refused_images`.
     RefusedImages,
@@ -126,6 +128,10 @@ pub enum Heard {
     /// A delta-turn door re-prefilled the whole conversation: a 409 `resend_full`, a delta the
     /// server did not take, or a history that changed since the last turn. `model_full_reprefill`.
     FullReprefill,
+    /// Where a request stands in a door's queue, on every change. The sentence is the head's line.
+    Queue(crate::queue_position::Place),
+    /// A request that waited in a door's queue is over: the metrics row.
+    QueueWait(crate::queue_position::Report),
 }
 
 /// How much of the history is sent the empty `reasoning_content` field it has no thought for, for
@@ -162,6 +168,7 @@ impl OpenAiProvider {
             first_byte: DEFAULT_FIRST_BYTE,
             answer: DEFAULT_ANSWER_TIMEOUT,
             stream_silence: DEFAULT_STREAM_SILENCE,
+            queue_stall: crate::queue_position::DEFAULT_STALL,
             thinking: false,
             sampling: json!({}),
             notes: None,
@@ -385,6 +392,13 @@ impl OpenAiProvider {
     /// we host needs for a cold prefill - must not widen the patience for a stalled answer.
     pub fn with_stream_silence(mut self, silence: Duration) -> Self {
         self.stream_silence = silence;
+        self
+    }
+
+    /// How long a queue the door reports may stand still before the wait fails as a stall, over
+    /// [`crate::queue_position::DEFAULT_STALL`]. Zero waits on a still queue for ever.
+    pub fn with_queue_stall(mut self, stall: Duration) -> Self {
+        self.queue_stall = stall;
         self
     }
 
@@ -1291,10 +1305,16 @@ impl OpenAiProvider {
                 }
                 // The one case a request carries its own deadline: a cold prefill of a long prompt
                 // is slow, and expiring on it re-posts the prompt and starts that work again.
+                // No body total from ureq: a door's queue has none, and `round` keeps the answer's
+                // budget itself, from the seat when the door announces one.
                 let posted = if head > agent_head {
-                    posted.config().timeout_recv_response(Some(head)).build()
-                } else {
                     posted
+                        .config()
+                        .timeout_recv_response(Some(head))
+                        .timeout_recv_body(None)
+                        .build()
+                } else {
+                    posted.config().timeout_recv_body(None).build()
                 };
                 match posted.send(sent.as_bytes()) {
                     Ok(resp) => break Ok(resp),
@@ -1305,6 +1325,20 @@ impl OpenAiProvider {
                 }
             }
         })?
+    }
+
+    /// A non-2xx answer's body. Bounded by the stream's silence, since the request carries no body
+    /// total, and by ureq's own 10 MB.
+    fn error_text(&self, body: ureq::Body) -> String {
+        use std::io::Read as _;
+        let mut bytes = Vec::new();
+        match silent_body(body.into_reader(), self.stream_silence.min(self.answer))
+            .take(10 * 1024 * 1024)
+            .read_to_end(&mut bytes)
+        {
+            Ok(_) => String::from_utf8_lossy(&bytes).into_owned(),
+            Err(e) => format!("(unreadable body: {e})"),
+        }
     }
 
     /// A non-2xx answer as the refusal the caller reads, recorded whole first.
@@ -1471,10 +1505,10 @@ impl OpenAiProvider {
             );
             let again = if status == dt::MISS_STATUS {
                 let headers = crate::refusals::headers_of(resp.headers());
-                let text = resp
-                    .body_mut()
-                    .read_to_string()
-                    .unwrap_or_else(|e| format!("(unreadable body: {e})"));
+                let text = self.error_text(std::mem::replace(
+                    resp.body_mut(),
+                    ureq::Body::builder().data(Vec::new()),
+                ));
                 miss_reason = dt::miss_reason(&text);
                 if !dt::is_resend_full(status, &text) {
                     let sent = sent_body.as_ref().unwrap_or(&body);
@@ -1530,7 +1564,6 @@ impl OpenAiProvider {
                 });
             }
             if let Some(again) = again {
-                drop(resp);
                 wasted = sent_payload.len();
                 outcome = Some(again);
                 sent_body = None;
@@ -1554,10 +1587,7 @@ impl OpenAiProvider {
             .find(|(k, _)| k.eq_ignore_ascii_case("retry-after"))
             .and_then(|(_, v)| v.trim().parse::<u64>().ok());
         if !(200..300).contains(&status) {
-            let text = resp
-                .into_body()
-                .read_to_string()
-                .unwrap_or_else(|e| format!("(unreadable body: {e})"));
+            let text = self.error_text(resp.into_body());
             let sent = sent_body.as_ref().unwrap_or(&body);
             return Err(self.refused(status, headers, text, sent, sent_payload.len(), budget));
         }
@@ -1577,7 +1607,42 @@ impl OpenAiProvider {
         // The response's `id` and its `delta_state`, which the next delta turn continues from.
         let mut response_id: Option<String> = None;
         let mut reported: Option<dt::Reported> = None;
+        let mut queue = Queue::start(self, &headers);
+        // The last line that was not a queue signal: after `: seated` the stream's silence bound
+        // is counted from it, since the door may keep restating the seat.
+        let mut last_said = Instant::now();
+        let silence = self.stream_silence.min(self.answer);
         loop {
+            let now = Instant::now();
+            if queue.wait.stalled(now) {
+                return Err(queue.stall(now));
+            }
+            if queue.wait.seated()
+                && !silence.is_zero()
+                && now.saturating_duration_since(last_said.max(queue.wait.answer_from())) >= silence
+            {
+                return Err(BackendError::unreachable(
+                    format!(
+                        "mid-stream: the stream went silent for {} ms after the door seated the \
+                         request",
+                        silence.as_millis()
+                    ),
+                    Some(std::io::ErrorKind::TimedOut),
+                ));
+            }
+            // The answer's budget, kept here rather than by ureq: no budget runs while the door
+            // says the request is still in its queue.
+            if !queue.wait.waiting()
+                && now.saturating_duration_since(queue.wait.answer_from()) >= self.answer
+            {
+                return Err(BackendError::unreachable(
+                    format!(
+                        "mid-stream: the answer ran past its budget of {}s",
+                        self.answer.as_secs()
+                    ),
+                    Some(std::io::ErrorKind::Other),
+                ));
+            }
             let line = match lines.recv_timeout(BEAT) {
                 Ok(Some(line)) => line,
                 Ok(None) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
@@ -1589,9 +1654,24 @@ impl OpenAiProvider {
                     continue;
                 }
             };
-            let line = line.map_err(|e| {
-                BackendError::unreachable(format!("mid-stream: {e}"), Some(e.kind()))
-            })?;
+            let line = match line {
+                Ok(line) => line,
+                // A silent socket mid-queue: a re-send would join the back of the line.
+                Err(_) if queue.wait.waiting() => return Err(queue.stall(Instant::now())),
+                Err(e) => {
+                    return Err(BackendError::unreachable(
+                        format!("mid-stream: {e}"),
+                        Some(e.kind()),
+                    ));
+                }
+            };
+            if let Some(seen) = crate::queue_position::comment(&line) {
+                queue.observe(seen);
+                continue;
+            }
+            if !line.trim().is_empty() {
+                last_said = Instant::now();
+            }
             let Some(data) = line.strip_prefix("data:") else {
                 continue;
             };
@@ -1602,6 +1682,9 @@ impl OpenAiProvider {
             }
             let chunk: Value = serde_json::from_str(data)
                 .map_err(|e| BackendError::Malformed(format!("{e} in chunk {data}")))?;
+            if let Some(ms) = crate::queue_position::queued_ms_of(&chunk) {
+                queue.wait.note_server_queued_ms(ms);
+            }
             if delta.is_some() {
                 if let Some(id) = chunk
                     .get("id")
@@ -1639,6 +1722,9 @@ impl OpenAiProvider {
         }
         if aborted {
             return Err(BackendError::Aborted);
+        }
+        if ended || acc.finish.is_some() {
+            queue.outcome = "answered";
         }
         if !ended && acc.finish.is_none() {
             // A half answer is not an answer: recorded as `Stop` with zero usage it was billed as
@@ -1719,6 +1805,78 @@ impl OpenAiProvider {
             self.preset,
             &self.catalogue.get(),
         ))
+    }
+}
+
+/// One round's place in a door's queue, and the record it leaves however the round ends.
+struct Queue<'a> {
+    wait: crate::queue_position::Wait,
+    host: String,
+    notes: Option<&'a Notes>,
+    /// `answered` once the stream ended whole, `stalled` from [`Queue::stall`], else `failed`.
+    outcome: &'static str,
+}
+
+impl<'a> Queue<'a> {
+    /// The wait from the response head on, with the admission headers already read.
+    fn start(p: &'a OpenAiProvider, headers: &[(String, String)]) -> Queue<'a> {
+        use crate::queue_position as qp;
+        let get = |name: &str| {
+            headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                .map(|(_, v)| v.as_str())
+        };
+        let mut q = Queue {
+            wait: qp::Wait::new(p.queue_stall, Instant::now()),
+            host: p.authority(),
+            notes: p.notes.as_ref(),
+            outcome: "failed",
+        };
+        if let Some(seen) = qp::from_headers(get(qp::POSITION_HEADER), get(qp::DEPTH_HEADER)) {
+            q.observe(seen);
+        }
+        q
+    }
+
+    fn observe(&mut self, seen: crate::queue_position::Seen) {
+        if self.wait.observe(&seen, Instant::now())
+            && let Some(notes) = self.notes
+        {
+            let said = seen.said();
+            notes(
+                Heard::Queue(crate::queue_position::Place {
+                    host: self.host.clone(),
+                    seen,
+                }),
+                said,
+            );
+        }
+    }
+
+    fn stall(&mut self, now: Instant) -> BackendError {
+        self.outcome = "stalled";
+        BackendError::unreachable(
+            self.wait.stall_said(now),
+            Some(crate::queue_position::STALL_KIND),
+        )
+    }
+}
+
+impl Drop for Queue<'_> {
+    fn drop(&mut self) {
+        use crate::queue_position as qp;
+        let Some(notes) = self.notes.filter(|_| self.wait.signalled()) else {
+            return;
+        };
+        let now = Instant::now();
+        let wait = std::mem::replace(&mut self.wait, qp::Wait::new(Duration::ZERO, now));
+        let r = wait.report(&self.host, self.outcome, now);
+        let said = format!(
+            "{} at {}: queued {} ms, restoring {} ms, max position {}",
+            r.outcome, r.host, r.queued_ms, r.restore_ms, r.max_position
+        );
+        notes(Heard::QueueWait(r), said);
     }
 }
 

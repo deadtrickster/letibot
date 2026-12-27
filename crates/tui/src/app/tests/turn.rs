@@ -2737,6 +2737,7 @@ fn a_queued_self_hosted_door_says_queued_behind_n_at_the_door() {
         SessionEvent::DoorQueue {
             host: "127.0.0.1:8090".into(),
             queued: 2,
+            place: None,
         },
     )));
     a.clock(3_000);

@@ -288,7 +288,7 @@ fn depths(hub: &Hub, from: usize) -> Vec<(String, u64)> {
         .into_iter()
         .skip(from)
         .filter_map(|e| match e.event {
-            SessionEvent::DoorQueue { host, queued } => Some((host, queued)),
+            SessionEvent::DoorQueue { host, queued, .. } => Some((host, queued)),
             _ => None,
         })
         .collect()

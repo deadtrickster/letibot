@@ -955,6 +955,26 @@ pub fn delta_turn(session: &str, t: &letibot_provider::delta_turns::Turn) {
         .emit();
 }
 
+/// One request's wait in a door's own queue.
+pub fn queue_wait(session: &str, r: &letibot_provider::queue_position::Report) {
+    if !letibot_metrics::enabled() {
+        return;
+    }
+    let turn = now_of(session).and_then(|(t, _)| t).unwrap_or_default();
+    Event::new(kind::QUEUE_WAIT)
+        .session(session)
+        .turn(&turn, None)
+        .name(r.host.as_str())
+        .outcome(r.outcome)
+        .n1(r.queued_ms)
+        .n2(r.restore_ms)
+        .n3(r.max_position)
+        .attr_opt("seat_ms", r.seat_ms)
+        .attr_opt("tier", r.tier.clone())
+        .attr_opt("server_queued_ms", r.server_queued_ms)
+        .emit();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

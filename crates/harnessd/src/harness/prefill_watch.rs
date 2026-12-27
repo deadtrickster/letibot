@@ -51,6 +51,36 @@ fn remember(door: &str, plan: Plan) {
     }
 }
 
+/// Sessions whose door reports the request's own place (`x-llama-queue-position`), by
+/// `(session, door)`: `true` while in line. The endpoint's depth is anyone's, so it stands down.
+fn placed() -> &'static Mutex<BTreeMap<(String, String), bool>> {
+    static PLACED: OnceLock<Mutex<BTreeMap<(String, String), bool>>> = OnceLock::new();
+    PLACED.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+pub(crate) fn door_said_its_place(session: &str, place: &letibot_provider::queue_position::Place) {
+    use letibot_provider::queue_position::Seen;
+    let in_line = matches!(place.seen, Seen::Queued { .. } | Seen::Restoring { .. });
+    if let Ok(mut p) = placed().lock() {
+        p.insert((session.to_string(), place.host.clone()), in_line);
+    }
+}
+
+pub(crate) fn door_place_over(session: &str, door: &str) {
+    if let Ok(mut p) = placed().lock() {
+        p.remove(&(session.to_string(), door.to_string()));
+    }
+}
+
+/// `Some(in_line)` when the door reports this session's place itself.
+fn place_said(session: &str, door: &str) -> Option<bool> {
+    placed()
+        .lock()
+        .ok()?
+        .get(&(session.to_string(), door.to_string()))
+        .copied()
+}
+
 /// The queue endpoint for a door whose progress is on its stream: a separate decision so the
 /// stream's own plan is not overwritten, and asked once for the door's life.
 fn queue_decided() -> &'static Mutex<BTreeMap<String, Plan>> {
@@ -339,10 +369,14 @@ impl PrefillWatch {
                 let hub = hub.clone();
                 let door = door.clone();
                 move |queued: u64| {
+                    if place_said(&hub.session_id(), &door).is_some() {
+                        return;
+                    }
                     said.store(true, Ordering::SeqCst);
                     hub.publish(SessionEvent::DoorQueue {
                         host: door.clone(),
                         queued,
+                        place: None,
                     });
                 }
             };
@@ -534,6 +568,7 @@ fn silent_stream(s: Silent, round: Round, started: Instant) {
                 // on a stream door, and its own stream is the source of truth. Said here, the depth
                 // the door reports next tick is somebody else's.
                 Ok(Some(Pick::Reading(_))) => queued = false,
+                Ok(Some(Pick::Queued(_))) if place_said(&hub.session_id(), &door).is_some() => {}
                 Ok(Some(Pick::Queued(n))) => {
                     queued = true;
                     if seen != Some(n) {
@@ -542,6 +577,7 @@ fn silent_stream(s: Silent, round: Round, started: Instant) {
                         hub.publish(SessionEvent::DoorQueue {
                             host: door.clone(),
                             queued: n,
+                            place: None,
                         });
                     }
                 }
@@ -550,9 +586,11 @@ fn silent_stream(s: Silent, round: Round, started: Instant) {
         }
         if Instant::now() >= next {
             next = Instant::now() + ESTIMATE_TICK;
+            // No guessed bar while the door itself says the request is still in line.
+            let in_line = place_said(&hub.session_id(), &door) == Some(true);
             if let Some(f) = prefill_estimate::frame(
                 estimate,
-                !measured(&round) && !queued,
+                !measured(&round) && !queued && !in_line,
                 started.elapsed(),
                 rate,
             ) {

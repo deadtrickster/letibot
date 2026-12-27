@@ -23,6 +23,7 @@ pub mod openai;
 pub mod presets;
 pub mod pricing;
 pub mod priority;
+pub mod queue_position;
 pub mod reach;
 pub mod refresh;
 pub mod refusals;

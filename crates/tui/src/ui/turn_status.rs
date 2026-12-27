@@ -14,7 +14,11 @@ pub(crate) const TRANSIENT_MIN: usize = 12;
 
 /// The door's own wait, as the row shows it: `Queued` wins whenever the door has named a depth.
 enum DoorWait<'a> {
-    Queued { queued: u64, door: &'a str },
+    Queued {
+        queued: u64,
+        door: &'a str,
+        place: Option<&'a letibot_sessionlog::DoorPlace>,
+    },
     Waiting(&'a FirstByteWait),
 }
 
@@ -147,9 +151,14 @@ impl App {
                 None => match (self.live_retry(), door_wait) {
                     (Some(r), _) => retry_line(r, self.first_byte.as_ref(), self.now_ms, w),
                     (None, door_wait) => match door_wait {
-                        Some(DoorWait::Queued { queued, door }) => queued_line(
+                        Some(DoorWait::Queued {
                             queued,
                             door,
+                            place,
+                        }) => queued_line(
+                            queued,
+                            door,
+                            place,
                             self.first_byte.as_ref(),
                             status.elapsed_ms,
                             self.now_ms,
@@ -807,10 +816,11 @@ impl App {
         {
             return None;
         }
-        if let Some((queued, door)) = self.door_queue.as_ref() {
+        if let Some((queued, door, place)) = self.door_queue.as_ref() {
             return Some(DoorWait::Queued {
                 queued: *queued,
                 door,
+                place: place.as_ref(),
             });
         }
         self.first_byte.as_ref().map(DoorWait::Waiting)
@@ -924,6 +934,7 @@ fn retry_line(r: &crate::app::Retry, wait: Option<&FirstByteWait>, now_ms: u64, 
 fn queued_line(
     queued: u64,
     door: &str,
+    place: Option<&letibot_sessionlog::DoorPlace>,
     wait: Option<&FirstByteWait>,
     elapsed_ms: Option<u64>,
     now_ms: u64,
@@ -931,14 +942,31 @@ fn queued_line(
     slow: bool,
 ) -> Line {
     let tone = if slow { Role::Pending } else { Role::Success };
-    let head = format!("queued behind {queued} at {door}");
-    let short = format!("{queued} queued");
+    use letibot_sessionlog::DoorPlace;
+    // The door's own place for this request, when it says one: no first-byte deadline runs then.
+    let (head, short) = match place {
+        Some(DoorPlace::Queued { position, depth }) => {
+            let of = depth.map(|d| format!(" of {d}")).unwrap_or_default();
+            let short = format!("queued #{position}{of}");
+            (format!("{short} at {door}"), short)
+        }
+        Some(DoorPlace::Restoring { done, total, .. }) => {
+            let short = format!("restoring {}/{} tokens", tokens(*done), tokens(*total));
+            (format!("{short} at {door}"), short)
+        }
+        None => (
+            format!("queued behind {queued} at {door}"),
+            format!("{queued} queued"),
+        ),
+    };
     let clock = match wait {
         Some(wait) => {
             let elapsed = now_ms.saturating_sub(wait.since_ms);
             Some(match wait.deadline_ms {
-                Some(limit) => format!("{a} of {b}", a = span(elapsed), b = span(limit)),
-                None => span(elapsed),
+                Some(limit) if place.is_none() => {
+                    format!("{a} of {b}", a = span(elapsed), b = span(limit))
+                }
+                _ => span(elapsed),
             })
         }
         None => elapsed_ms.map(rano::agent::text::duration),
@@ -969,23 +997,20 @@ fn queued_line(
             })
             .unwrap_or_default()
     };
+    // Beside the head only when the head does not already say it.
+    let also = (!head.contains(&short)).then(|| short.clone());
     let candidates = vec![
         join(&[
             Some(head.clone()),
-            Some(short.clone()),
+            also.clone(),
             size.clone(),
             attempt.clone(),
             clock.clone(),
         ]),
-        join(&[Some(head.clone()), Some(short.clone()), size, clock.clone()]),
-        join(&[
-            Some(head.clone()),
-            Some(short.clone()),
-            attempt,
-            clock.clone(),
-        ]),
-        join(&[Some(head.clone()), Some(short.clone()), clock.clone()]),
-        join(&[Some(head.clone()), Some(short.clone())]),
+        join(&[Some(head.clone()), also.clone(), size, clock.clone()]),
+        join(&[Some(head.clone()), also.clone(), attempt, clock.clone()]),
+        join(&[Some(head.clone()), also.clone(), clock.clone()]),
+        join(&[Some(head.clone()), also]),
         join(&[Some(short.clone()), clock.clone()]),
         short,
         join(&[Some(head), clock.clone()]),

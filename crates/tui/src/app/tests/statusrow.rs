@@ -1612,6 +1612,7 @@ fn a_door_holding_our_prompt_says_what_stands_ahead_of_it() {
         SessionEvent::DoorQueue {
             host: "127.0.0.1:12345".into(),
             queued: 3,
+            place: None,
         },
     )));
     let row = a.turn_status(W);
@@ -1631,6 +1632,7 @@ fn a_door_holding_our_prompt_says_what_stands_ahead_of_it() {
         SessionEvent::DoorQueue {
             host: "127.0.0.1:12345".into(),
             queued: 5,
+            place: None,
         },
     )));
     let row = a.turn_status(W);
@@ -1659,6 +1661,7 @@ fn a_door_holding_our_prompt_says_what_stands_ahead_of_it() {
         SessionEvent::DoorQueue {
             host: "127.0.0.1:12345".into(),
             queued: 0,
+            place: None,
         },
     )));
     let row = a.turn_status(W);
@@ -1685,6 +1688,78 @@ fn a_door_holding_our_prompt_says_what_stands_ahead_of_it() {
     let row = a.turn_status(W);
     assert!(!row.contains("queued"), "the bar has the row now: {row}");
     assert!(!row.contains("waiting for"), "the wait row is down: {row}");
+}
+
+/// A door that reports this request's own place: the row says where it stands and how far a
+/// cache restore has got, and drops the first-byte deadline the headers already answered.
+#[test]
+fn a_door_that_reports_our_place_says_it_and_the_restore() {
+    let (mut a, _hub) = conversation(true);
+    let seq = a.seq;
+    a.clock(1_000);
+    a.apply(ServerFrame::Event(env_at(
+        seq + 1,
+        1_000,
+        SessionEvent::FirstByte {
+            model: "darwin/darwin".into(),
+            host: "192.168.1.79:8084".into(),
+            tokens: 137_000,
+            cold: false,
+            attempt: 1,
+            of: 3,
+            deadline_ms: Some(120_000),
+        },
+    )));
+    a.clock(61_000);
+    a.apply(ServerFrame::Event(env_at(
+        seq + 2,
+        61_000,
+        SessionEvent::DoorQueue {
+            host: "192.168.1.79:8084".into(),
+            queued: 3,
+            place: Some(letibot_sessionlog::DoorPlace::Queued {
+                position: 3,
+                depth: Some(7),
+            }),
+        },
+    )));
+    let row = a.turn_status(W);
+    assert!(row.contains("queued #3 of 7"), "{row}");
+    assert!(!row.contains("3 queued"), "said once: {row}");
+    assert!(row.contains("1m00s"), "{row}");
+    assert!(
+        !row.contains("of 2m00s"),
+        "no first-byte deadline runs: {row}"
+    );
+    let narrow = a.turn_status(40);
+    assert!(narrow.contains("queued #3 of 7"), "{narrow}");
+    a.apply(ServerFrame::Event(env_at(
+        seq + 3,
+        61_000,
+        SessionEvent::DoorQueue {
+            host: "192.168.1.79:8084".into(),
+            queued: 0,
+            place: Some(letibot_sessionlog::DoorPlace::Restoring {
+                tier: "disk".into(),
+                done: 41_000,
+                total: 137_000,
+            }),
+        },
+    )));
+    let row = a.turn_status(W);
+    assert!(row.contains("restoring 41k/137k tokens"), "{row}");
+    assert!(!row.contains("queued"), "{row}");
+    a.apply(ServerFrame::Event(env_at(
+        seq + 4,
+        61_000,
+        SessionEvent::DoorQueue {
+            host: "192.168.1.79:8084".into(),
+            queued: 0,
+            place: None,
+        },
+    )));
+    let row = a.turn_status(W);
+    assert!(!row.contains("restoring"), "seated: {row}");
 }
 
 /// A fresh SEND is a new prompt out of the door, so a depth read for the attempt before it is a
@@ -1714,6 +1789,7 @@ fn a_retry_does_not_keep_the_depth_of_the_send_it_replaced() {
         SessionEvent::DoorQueue {
             host: "127.0.0.1:12345".into(),
             queued: 3,
+            place: None,
         },
     )));
     assert!(a.turn_status(W).contains("3 queued"));
@@ -1780,6 +1856,7 @@ fn a_first_byte_wait_holds_one_state_and_tone_across_its_events() {
         SessionEvent::DoorQueue {
             host: "192.168.1.79:8090".into(),
             queued: 1,
+            place: None,
         },
     )));
     let (text, role) = wait_row(&a);
@@ -1858,6 +1935,7 @@ fn a_first_byte_wait_holds_one_state_and_tone_across_its_events() {
         SessionEvent::DoorQueue {
             host: "192.168.1.79:8090".into(),
             queued: 0,
+            place: None,
         },
     )));
     let (text, role) = wait_row(&a);
