@@ -33,6 +33,7 @@ older daemon).
 | metrics | event table and the one way to send an event |
 | flowy, room | fabric seat as a monitor, per-tag rooms |
 | plugins, plugin-sdk, builtins | wasm panes and hooks, guest SDK, layers compiled into the binary |
+| workflow, workflow-host | workflows in wasm: the guest SDK and its wire types; the journal, the driver and the step runner |
 | tui, ui | the head (`app/` is the brain), editor and drawing pieces |
 | leticode-config, claude, opencode | instruction files a seat reads, and the two conversation importers |
 | bridge, letibot | Claude Code bridge tools, the `letibot` CLI |
