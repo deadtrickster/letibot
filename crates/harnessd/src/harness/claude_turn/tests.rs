@@ -1,4 +1,5 @@
 use super::*;
+use crate::claude_engine::user_message;
 use letibot_transcript::{Speaker, UserPart};
 
 fn user(speaker: Speaker, text: &str) -> TranscriptItem {

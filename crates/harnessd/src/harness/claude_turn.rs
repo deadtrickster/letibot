@@ -17,7 +17,8 @@ use letibot_turn::{EventSink, FinishReason, SteeringSource, TurnEvent, TurnMetri
 
 use super::*;
 use crate::claude_engine::{
-    Ask, AskKind, Engine, Finish, Launch, Out, Proc, Spend, claude_id, has_transcript, user_message,
+    Ask, AskKind, Engine, Finish, Launch, Out, Proc, Spend, claude_id, has_transcript, pictures,
+    user_message_with,
 };
 use crate::harness::turns::CapturingSink;
 
@@ -187,8 +188,10 @@ impl Harness {
 
     /// A turn opened by somebody's words.
     pub(crate) fn claude_rounds(&mut self) -> Result<Reply, HarnessError> {
+        let (pictures, refused) = pictures(trailing_parts(self.items()));
+        self.claude_pictures_refused(&refused)?;
         let (context, words) = trailing_rows(self.items());
-        if words.trim().is_empty() && context.is_empty() {
+        if words.trim().is_empty() && context.is_empty() && pictures.is_empty() {
             return Err(HarnessError::Setup(
                 "a Claude Code turn needs words to send".into(),
             ));
@@ -201,7 +204,7 @@ impl Harness {
             sent.push(block.clone());
         }
         sent.extend(context);
-        let line = user_message(&sent, &words);
+        let line = user_message_with(&sent, &words, &pictures);
         let out = self.claude_drive(Some(line))?;
         // Paid for once the bytes went. A turn that failed before writing owes it still, and the
         // next turn carries it.
@@ -209,6 +212,22 @@ impl Harness {
             self.claude_carry_paid();
         }
         out.ok_or_else(|| HarnessError::Setup("Claude Code opened no turn".into()))
+    }
+
+    /// The pictures this turn cannot send, as one row beside the words: the operator sees it and it
+    /// goes to Claude Code with the turn. A retry of the same rows finds it there already.
+    fn claude_pictures_refused(&mut self, refused: &[String]) -> Result<(), HarnessError> {
+        let Some(row) = refused_row(refused) else {
+            return Ok(());
+        };
+        if self.items()[trailing_start(self.items())..].contains(&row) {
+            return Ok(());
+        }
+        let mut sink = CapturingSink::new(self.hub.clone());
+        let rows = std::slice::from_ref(&row);
+        self.session.append_items(&self.engine, rows, &mut sink)?;
+        self.reconcile(&mut sink, rows);
+        self.persist()
     }
 
     /// Mark this session's switch owed, and say what the first turn will do about it. `None` when
@@ -562,9 +581,24 @@ impl Harness {
                     while let Some(m) = steering.try_next() {
                         if m.urgent && self.stopped.load(Ordering::SeqCst) {
                             self.claude_stop(proc, &mut open, &sink, &mut stopped);
-                        } else if !m.text.trim().is_empty() {
+                        } else {
                             // stdin streaming: words said mid-turn are Claude Code's next turn.
-                            let _ = proc.write(&user_message(&[], &m.text));
+                            let (pictures, refused) = pictures(m.extra.iter());
+                            if let Some(row) = refused_row(&refused) {
+                                self.session.append_items(
+                                    &self.engine,
+                                    std::slice::from_ref(&row),
+                                    &mut events,
+                                )?;
+                                drawn.appended.push(row);
+                            }
+                            if !m.text.trim().is_empty()
+                                || !pictures.is_empty()
+                                || !refused.is_empty()
+                            {
+                                let line = user_message_with(&refused, &m.text, &pictures);
+                                let _ = proc.write(&line);
+                            }
                         }
                     }
                 }
@@ -1039,6 +1073,27 @@ fn trailing_rows(items: &[TranscriptItem]) -> (Vec<String>, String) {
         }
     }
     (context, words.join("\n\n"))
+}
+
+/// Every part of the trailing user rows, for what they carry beside their text.
+fn trailing_parts(items: &[TranscriptItem]) -> impl Iterator<Item = &letibot_transcript::UserPart> {
+    items[trailing_start(items)..]
+        .iter()
+        .filter_map(|i| match i {
+            TranscriptItem::User { parts, .. } => Some(parts),
+            _ => None,
+        })
+        .flatten()
+}
+
+/// The row that says which pictures were left out, or `None` when all of them go.
+fn refused_row(refused: &[String]) -> Option<TranscriptItem> {
+    (!refused.is_empty()).then(|| TranscriptItem::User {
+        speaker: letibot_transcript::Speaker::Agent,
+        parts: vec![letibot_transcript::UserPart::Text {
+            text: refused.join("\n"),
+        }],
+    })
 }
 
 /// Where the trailing rows begin. Everything before this index is the conversation a switch carries

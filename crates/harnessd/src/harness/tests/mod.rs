@@ -204,6 +204,7 @@ mod children_announced;
 mod citations;
 mod claude_children;
 mod claude_continue;
+mod claude_gaps;
 mod claude_switch_history;
 mod claude_view;
 mod clear;

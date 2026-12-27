@@ -19,7 +19,7 @@ use letibot_claude::{Event, LineReader};
 use letibot_sessionlog::SessionEvent;
 use letibot_sessionlog::event::{DecisionOption, OnTimeout, OptionKind};
 use letibot_sessionlog::hub::Reply;
-use letibot_transcript::TranscriptItem;
+use letibot_transcript::{TranscriptItem, UserPart, blob, media};
 use letibot_turn::DeltaTarget;
 use serde_json::{Value, json};
 
@@ -496,9 +496,89 @@ fn finish(v: &Value) -> Finish {
 /// operator's own say-so.
 pub const CONTEXT_MARK: &str = "[letibot context, not the operator's words]";
 
+/// The biggest picture sent. Claude Code scales a picture down itself before its request, and was
+/// checked to take one of this size; past it nothing says what it does.
+pub const MAX_PICTURE_BYTES: u64 = 20 * 1024 * 1024;
+
+/// The picture types the Messages API takes.
+const PICTURE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+/// A picture as Claude Code's `image` block carries it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picture {
+    pub media_type: String,
+    pub base64: String,
+}
+
+/// The pictures among `parts`, in order, and one line for each that cannot be sent, saying why.
+pub fn pictures<'a>(parts: impl Iterator<Item = &'a UserPart>) -> (Vec<Picture>, Vec<String>) {
+    let (mut sent, mut refused) = (Vec::new(), Vec::new());
+    let images = parts.filter_map(|p| match p {
+        UserPart::Image {
+            media_type,
+            data_ref,
+        } => Some((media_type, data_ref)),
+        _ => None,
+    });
+    for (i, (media_type, data_ref)) in images.enumerate() {
+        match picture(media_type, data_ref) {
+            Ok(p) => sent.push(p),
+            Err(why) => refused.push(format!(
+                "[picture {} was not sent to Claude Code: {why}]",
+                i + 1
+            )),
+        }
+    }
+    (sent, refused)
+}
+
+fn picture(media_type: &str, data_ref: &str) -> Result<Picture, String> {
+    if !PICTURE_TYPES.contains(&media_type) {
+        return Err(format!(
+            "it takes png, jpeg, gif and webp, not {media_type}"
+        ));
+    }
+    let gone = || "its bytes are not on this box any more".to_string();
+    let id = blob::data_ref_blob(data_ref);
+    // The size first: a picture that is refused is never read into memory.
+    let bytes = match id {
+        Some(id) => blob::path_of(id)
+            .and_then(|p| std::fs::metadata(p).ok())
+            .ok_or_else(gone)?
+            .len(),
+        None => {
+            let payload = media::wire_payload(data_ref).trim_end_matches('=');
+            payload.len() as u64 * 3 / 4
+        }
+    };
+    if bytes > MAX_PICTURE_BYTES {
+        return Err(format!(
+            "{:.1} MiB, and it takes up to {} MiB",
+            bytes as f64 / (1024.0 * 1024.0),
+            MAX_PICTURE_BYTES / (1024 * 1024)
+        ));
+    }
+    let base64 = match id {
+        Some(id) => blob::base64_of(id).ok_or_else(gone)?,
+        None => media::wire_payload(data_ref).to_string(),
+    };
+    if base64.is_empty() {
+        return Err("it is empty".into());
+    }
+    Ok(Picture {
+        media_type: media_type.to_string(),
+        base64,
+    })
+}
+
 /// The user line a prompt is written as: the context rows as one marked block, then the words, in
 /// one message, so Claude Code reads them as one turn.
 pub fn user_message(context: &[String], words: &str) -> String {
+    user_message_with(context, words, &[])
+}
+
+/// [`user_message`] with pictures after the words, in order: the words name them by their chips.
+pub fn user_message_with(context: &[String], words: &str, pictures: &[Picture]) -> String {
     let mut blocks = Vec::new();
     let context: Vec<&str> = context
         .iter()
@@ -510,9 +590,13 @@ pub fn user_message(context: &[String], words: &str) -> String {
             json!({"type": "text", "text": format!("{CONTEXT_MARK}\n{}", context.join("\n\n"))}),
         );
     }
-    if !words.trim().is_empty() || blocks.is_empty() {
+    if !words.trim().is_empty() || (blocks.is_empty() && pictures.is_empty()) {
         blocks.push(json!({"type": "text", "text": words}));
     }
+    blocks.extend(pictures.iter().map(|p| {
+        json!({"type": "image", "source":
+            {"type": "base64", "media_type": p.media_type, "data": p.base64}})
+    }));
     json!({"type": "user", "message": {"role": "user", "content": blocks}}).to_string()
 }
 
