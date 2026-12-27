@@ -84,9 +84,19 @@ pub fn beat_sentence(beats: bool) -> &'static str {
     }
 }
 
+/// What a package is told of its project's room, which every other package of the project shares.
+pub const PACKAGE_RULE: &str = "You are a package. Do not post plans, progress or an `fyi` to the \
+    project room: every package of the project reads it. Report by dm to the seat that started \
+    you; post in the room only what another seat must act on, naming that seat.";
+
 /// The session's room link state, for the late tier: the fixed head schema names no beat.
-pub fn head_context(beats: bool) -> String {
-    format!("Room in this session: {}", beat_sentence(beats))
+pub fn head_context(beats: bool, package: bool) -> String {
+    let mut said = format!("Room in this session: {}", beat_sentence(beats));
+    if package {
+        said.push(' ');
+        said.push_str(PACKAGE_RULE);
+    }
+    said
 }
 
 fn room_schema(beat: &str) -> ToolSchema {
@@ -811,6 +821,13 @@ mod tests {
         assert_eq!(s.description.matches(STANDING_RULE).count(), 1);
         assert!(!s.parameters.to_string().contains("end the turn"));
         assert!(STANDING_RULE.len() <= 220, "{} bytes", STANDING_RULE.len());
+    }
+
+    /// Only a package is told to keep its plans out of the project room.
+    #[test]
+    fn a_package_is_told_not_to_post_plans_to_the_project_room() {
+        assert!(head_context(true, true).ends_with(PACKAGE_RULE));
+        assert!(!head_context(true, false).contains("package"));
     }
 
     /// An ask is settled by its own verb and by nothing else: `answer` and `decline` name the ask and
