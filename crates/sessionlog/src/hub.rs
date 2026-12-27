@@ -273,6 +273,8 @@ pub enum CommandKind {
     SetOperatorTodos {
         items: Vec<crate::event::TodoEntry>,
         moved: Vec<crate::event::TodoState>,
+        /// The rows this write closes over open work, with the operator's reasons.
+        forced: Vec<crate::event::TodoForcedClose>,
     },
     /// A driving head's rows, upserted under its handle in the order given.
     DriverTodos {
@@ -2621,7 +2623,7 @@ impl Hub {
                 (CommandKind::WithdrawPrompt { target }, _) => {
                     format!("`{target}` was taken off the queue")
                 }
-                (CommandKind::SetOperatorTodos { items, moved }, _) => {
+                (CommandKind::SetOperatorTodos { items, moved, .. }, _) => {
                     // The moves are counted too: a frame whose whole content is one state move is a
                     // frame the operator is owed an answer about, and "0 todo(s) sent" would read
                     // as *nothing happened*.

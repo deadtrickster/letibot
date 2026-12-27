@@ -696,6 +696,7 @@ impl App {
     /// ```text
     /// /todo finish the parity row        add it, at the end
     /// /todo done 2                       mark the second of MY rows complete
+    /// /todo done 2 force merged by hand  the same over open work, with the reason recorded
     /// /todo rm 2                         strike it off: it STAYS, marked `[c]`
     /// /todo postpone 2                   set it aside: it stays, and nothing nags about it
     /// /todo resume 2                     put it back in the list
@@ -823,6 +824,7 @@ impl App {
         self.queued.push(Action::SetOperatorTodos {
             items: mine,
             moved: Vec::new(),
+            forced: Vec::new(),
         });
         // The count, and then every item that was too long to be a title, by name - one notice,
         // because `say` replaces what it last said: two calls would leave only the refusals on the

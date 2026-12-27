@@ -241,6 +241,9 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Class::Failure,
         Action::Do("call the tool again"),
     ),
+    // A row marked done over a live worker, an open PR or a wait, with the reason given: the
+    // close was asked for and taken, and this is its record.
+    ("todo_forced_done", Class::Routine, Action::Nothing),
     (
         "todos_not_stored",
         Class::Failure,
@@ -2337,12 +2340,12 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_152_routine_18_refused_and_142_failures() {
+    fn the_table_is_153_routine_18_refused_and_142_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 312, "the table's size");
-        // 152: housekeeping, a command's own answer, and a hiccup already being handled.
-        assert_eq!(count(Class::Routine), 152, "the limits are routine");
+        assert_eq!(TABLE.len(), 313, "the table's size");
+        // 153: housekeeping, a command's own answer, and a hiccup already being handled.
+        assert_eq!(count(Class::Routine), 153, "the limits are routine");
         assert_eq!(count(Class::Refused), 18, "the eighteen in READER_INPUT");
         // 142, and 152 + 18 + 142 is the 312 above: every row sits in exactly one register.
         assert_eq!(count(Class::Failure), 142);

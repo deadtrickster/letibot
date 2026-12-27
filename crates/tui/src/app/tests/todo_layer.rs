@@ -190,7 +190,7 @@ fn the_builtin_layer_answers_the_operators_title_and_body() {
 
     let act = a.command(r#"todo title:"a" body:"b""#);
     match act {
-        Some(Action::SetOperatorTodos { items, moved }) => {
+        Some(Action::SetOperatorTodos { items, moved, .. }) => {
             assert_eq!(items.len(), 1, "exactly one row: {items:?}");
             assert_eq!(items[0].content, "a — b", "the guest's join: {items:?}");
             assert_eq!(items[0].by, letibot_sessionlog::event::TodoBy::Operator);

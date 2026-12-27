@@ -5415,7 +5415,11 @@ impl<'a> Sessions<'a> {
             // A take-back reaching the worker means the turn ended before the steering poll saw it
             // whatever prompts it named have run or are about to. Quietly nothing - a warning here
             // would be noise about a no-op.
-            CommandKind::SetOperatorTodos { items, moved } => {
+            CommandKind::SetOperatorTodos {
+                items,
+                moved,
+                forced,
+            } => {
                 let converted: Vec<letibot_tokencore::store::TodoItem> = items
                     .iter()
                     .map(|e| letibot_tokencore::store::TodoItem {
@@ -5565,6 +5569,24 @@ impl<'a> Sessions<'a> {
                     .get(session_id)
                     .map(|h| h.todo_list())
                     .unwrap_or_default();
+                // The head refused the close until it was forced; the reason is recorded here, once,
+                // and only for a row this write really closed.
+                let done = |rows: &[letibot_tokencore::store::TodoItem], content: &str| {
+                    rows.iter().any(|t| {
+                        t.content.trim() == content.trim()
+                            && t.status == letibot_tokencore::store::TodoStatus::Completed
+                    })
+                };
+                if let Some(hub) = &hub {
+                    for f in forced {
+                        if done(&after, &f.content) && !done(&before, &f.content) {
+                            hub.warn(
+                                "todo_forced_done",
+                                letibot_sessionlog::lane::forced_said(&f.content, &f.reason),
+                            );
+                        }
+                    }
+                }
                 if the_operator_added(&before, &after) {
                     self.rearm_todo_nag_after_an_operator_add(session_id);
                 } else {

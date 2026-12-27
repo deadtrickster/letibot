@@ -4,6 +4,7 @@
 
 use super::bindings::Act;
 use super::*;
+use crate::app::board_lanes::close_refused_said;
 use crate::app::chat_nav::Jump;
 use crate::ui::panes::queue::{Selected, Verb, verb_moves};
 use std::ops::ControlFlow;
@@ -665,6 +666,13 @@ impl App {
             TodoStop::Mine(content) => {
                 use letibot_sessionlog::event::TodoStatus;
                 let mut mine = self.operator_todos();
+                if let Some(at) = mine.iter().position(|t| t.content == content)
+                    && mine[at].status != TodoStatus::Completed
+                    && let Some(open) = self.close_refusal(&mine[at])
+                {
+                    self.say(&close_refused_said(at + 1, &open));
+                    return ControlFlow::Break(None);
+                }
                 if let Some(t) = mine.iter_mut().find(|t| t.content == content) {
                     t.status = if t.status == TodoStatus::Completed {
                         TodoStatus::Pending
@@ -685,6 +693,7 @@ impl App {
                 ControlFlow::Break(Some(Action::SetOperatorTodos {
                     items: mine,
                     moved: Vec::new(),
+                    forced: Vec::new(),
                 }))
             }
             TodoStop::Repo(i) => {

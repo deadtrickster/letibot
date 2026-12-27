@@ -2415,6 +2415,7 @@ pub fn serve_conn_on(
                 expected_seq,
                 items,
                 moved,
+                forced,
             }) => {
                 // Not gated and not a decision: the operator's own list is their own authoring,
                 // the same trust as a prompt. `moved` is the same act one row over - a state on
@@ -2423,7 +2424,11 @@ pub fn serve_conn_on(
                     &seat.head_id,
                     client_request_id,
                     expected_seq,
-                    CommandKind::SetOperatorTodos { items, moved },
+                    CommandKind::SetOperatorTodos {
+                        items,
+                        moved,
+                        forced,
+                    },
                 );
                 writer.lock().unwrap().write(&f)?;
             }

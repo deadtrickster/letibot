@@ -173,9 +173,9 @@ pub mod suggest;
 pub mod supervise;
 pub mod tasks;
 pub mod term;
-pub mod todo_close;
 #[cfg(test)]
 pub(crate) mod testing;
+pub mod todo_close;
 pub mod transcript_source;
 pub mod turn_tail;
 pub mod vm_reap;

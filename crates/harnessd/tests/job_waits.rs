@@ -273,6 +273,7 @@ fn the_nag_tick_resolves_a_wait_no_job_end_reached() {
                     }],
                 }],
                 moved: Vec::new(),
+                forced: Vec::new(),
             },
         },
     );

@@ -231,6 +231,15 @@ pub struct TodoState {
     pub status: TodoStatus,
 }
 
+/// One row the operator marked done although its work was still open, and why. It rides the write
+/// that closes the row; the row itself keeps nothing about it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TodoForcedClose {
+    /// The row's own words, exactly as the board shows them.
+    pub content: String,
+    pub reason: String,
+}
+
 /// What a row waits on, as the WIRE spells it: a copy of the store's `TodoNeed`, not a re-export,
 /// for `TodoCondition`'s reason.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

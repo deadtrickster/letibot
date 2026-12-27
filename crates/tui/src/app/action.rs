@@ -169,6 +169,8 @@ pub enum Action {
     SetOperatorTodos {
         items: Vec<letibot_sessionlog::event::TodoEntry>,
         moved: Vec<letibot_sessionlog::event::TodoState>,
+        /// The rows this write closes over open work, with the operator's reasons.
+        forced: Vec<letibot_sessionlog::event::TodoForcedClose>,
     },
     /// Ask the daemon for its job table. The head renders the answer; it does
     /// not decide what is in it.

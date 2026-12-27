@@ -199,6 +199,7 @@ fn a_paused_session_is_neither_armed_nor_checked() {
                 needs: Vec::new(),
             }],
             moved: Vec::new(),
+            forced: Vec::new(),
         }),
     );
     assert!(matches!(out, Outcome::Ignored));

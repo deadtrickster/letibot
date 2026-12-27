@@ -348,6 +348,7 @@ fn a_waiting_row_is_announced_survives_a_refusal_and_a_restart() {
                         }],
                     }],
                     moved: Vec::new(),
+                    forced: Vec::new(),
                 },
             },
         );

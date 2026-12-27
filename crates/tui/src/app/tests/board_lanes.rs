@@ -209,3 +209,118 @@ fn the_row_overlay_names_the_lane() {
         "the overlay says the lane: {overlay}"
     );
 }
+
+/// The person's own row tied to a running package, on an open board.
+fn tied_to_a_running_package() -> App {
+    let mut a = app();
+    a.session_id = "s1".into();
+    a.now_ms = NOW;
+    let mut package = brief(PACKAGE, "fix-login", true);
+    package.moved_ms = NOW - 1_000;
+    a.sessions = vec![package];
+    let mut mine = row(
+        "collect the package",
+        TodoStatus::InProgress,
+        vec![TodoNeed::Child { id: PACKAGE.into() }],
+    );
+    mine.by = TodoBy::Operator;
+    board(&mut a, vec![mine], Vec::new());
+    a
+}
+
+#[test]
+fn todo_done_is_refused_while_the_rows_package_is_running() {
+    let mut a = tied_to_a_running_package();
+    assert_eq!(a.command("todo done 1"), None);
+    let said = a.notice.clone().unwrap_or_default();
+    assert!(said.contains("is still running"), "{said}");
+    assert!(said.contains("/todo done 1 force <reason>"), "{said}");
+    assert_eq!(a.todos[0].status, TodoStatus::InProgress);
+
+    assert_eq!(a.command("todo done 1 force"), None);
+    let said = a.notice.clone().unwrap_or_default();
+    assert!(said.contains("needs a reason"), "{said}");
+    assert_eq!(a.todos[0].status, TodoStatus::InProgress);
+}
+
+#[test]
+fn todo_done_force_closes_the_row_and_sends_the_reason() {
+    let mut a = tied_to_a_running_package();
+    match a.command("todo done 1 force merged by hand") {
+        Some(Action::SetOperatorTodos { items, forced, .. }) => {
+            assert_eq!(items[0].status, TodoStatus::Completed);
+            assert_eq!(forced.len(), 1, "{forced:?}");
+            assert_eq!(forced[0].content, "collect the package");
+            assert_eq!(forced[0].reason, "merged by hand");
+        }
+        other => panic!("expected the forced close, got {other:?}"),
+    }
+}
+
+/// `force` on a row with nothing open behind it is a plain close: no reason is recorded for it.
+#[test]
+fn todo_done_force_over_finished_work_records_nothing() {
+    let mut a = tied_to_a_running_package();
+    a.sessions[0].status.running = false;
+    match a.command("todo done 1 force merged by hand") {
+        Some(Action::SetOperatorTodos { items, forced, .. }) => {
+            assert_eq!(items[0].status, TodoStatus::Completed);
+            assert!(forced.is_empty(), "{forced:?}");
+        }
+        other => panic!("expected the close, got {other:?}"),
+    }
+}
+
+/// `x` refuses the same close, and still reopens a row that is done.
+#[test]
+fn the_x_toggle_refuses_to_close_over_open_work_and_still_reopens() {
+    let mut a = tied_to_a_running_package();
+    a.key(Key::CtrlT);
+    a.todos_fold_done = false;
+    a.todos_sel = a
+        .todos_stops()
+        .iter()
+        .position(|s| *s == TodoStop::Mine("collect the package".into()))
+        .expect("the row is a stop");
+    assert_eq!(a.key(Key::Char('x')), None);
+    let said = a.notice.clone().unwrap_or_default();
+    assert!(said.contains("is still running"), "{said}");
+    assert_eq!(a.todos[0].status, TodoStatus::InProgress);
+
+    a.todos[0].status = TodoStatus::Completed;
+    a.todos_sel = a
+        .todos_stops()
+        .iter()
+        .position(|s| *s == TodoStop::Mine("collect the package".into()))
+        .expect("the done row is a stop");
+    match a.key(Key::Char('x')) {
+        Some(Action::SetOperatorTodos { items, .. }) => {
+            assert_eq!(items[0].status, TodoStatus::Pending);
+        }
+        other => panic!("expected the reopen, got {other:?}"),
+    }
+}
+
+/// The lane and the refusal fit a narrow and a wide terminal: no drawn line is wider than it, and
+/// what is still open is readable at both. The way to force it is a click away on the narrow one.
+#[test]
+fn the_lane_and_the_refusal_reflow_at_80_and_200_columns() {
+    for w in [80, 200] {
+        let mut a = tied_to_a_running_package();
+        a.key(Key::CtrlT);
+        assert_eq!(a.command("todo done 1"), None);
+        let screen = a.screen(w, 40);
+        for line in &screen {
+            assert!(visible_width(line) <= w, "{w}: {line:?}");
+        }
+        let flat = screen
+            .join(" ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(flat.contains("building"), "{w}: {flat}");
+        assert!(flat.contains("is not done"), "{w}: {flat}");
+        assert!(flat.contains("is still running"), "{w}: {flat}");
+        assert_eq!(flat.contains("force <reason>"), w == 200, "{w}: {flat}");
+    }
+}

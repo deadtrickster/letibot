@@ -876,6 +876,34 @@ pub fn close_blockers(
     out
 }
 
+/// [`close_blockers`] for one wire row about to be marked done on `board`: the one call every door
+/// makes, so no door reads a row's edges its own way.
+pub fn row_blockers(row: &TodoEntry, board: &[TodoEntry], facts: &dyn CloseFacts) -> Vec<Blocker> {
+    let rows: Vec<CloseRow<'_>> = board
+        .iter()
+        .map(|t| CloseRow {
+            content: t.content.as_str(),
+            done: !is_open(t.status),
+        })
+        .collect();
+    close_blockers(
+        true,
+        &close_edges(&row.needs),
+        when_job_of(row),
+        &rows,
+        facts,
+    )
+}
+
+/// The record of a forced close, one sentence for every door that says it.
+pub fn forced_said(content: &str, reason: &str) -> String {
+    format!(
+        "`{}` was marked done while its work was still open: {}",
+        content.trim(),
+        reason.trim()
+    )
+}
+
 fn push_blocker(out: &mut Vec<Blocker>, kind: BlockerKind, detail: String) {
     if !out.iter().any(|b| b.kind == kind && b.detail == detail) {
         out.push(Blocker { kind, detail });
@@ -1480,6 +1508,40 @@ mod tests {
     }
 
     #[test]
+    fn a_wire_row_is_read_with_its_edges_its_job_and_the_board() {
+        let mut waits = row(
+            TodoStatus::InProgress,
+            vec![
+                TodoNeed::Child { id: "s-1".into() },
+                TodoNeed::Row {
+                    content: "the other".into(),
+                },
+            ],
+        );
+        waits.when = Some(TodoCondition::Job {
+            handle: "j1".into(),
+        });
+        let mut other = row(TodoStatus::Pending, Vec::new());
+        other.content = "the other".into();
+        let seen = Seen {
+            child: Some(true),
+            job: Some(true),
+            ..Default::default()
+        };
+        let said = blockers_said(&row_blockers(
+            &waits,
+            &[waits.clone(), other.clone()],
+            &seen,
+        ));
+        assert_eq!(
+            said,
+            "child s-1 is still running; job j1 is still running; waits on row `the other`"
+        );
+        other.status = TodoStatus::Completed;
+        assert!(row_blockers(&waits, &[other], &Seen::default()).is_empty());
+    }
+
+    #[test]
     fn a_running_child_blocks_done() {
         let seen = Seen {
             child: Some(true),
@@ -1524,7 +1586,14 @@ mod tests {
             ..Default::default()
         };
         assert!(
-            close_blockers(true, &[CloseEdge::Job("j1".into())], Some("j9"), &[], &ended).is_empty()
+            close_blockers(
+                true,
+                &[CloseEdge::Job("j1".into())],
+                Some("j9"),
+                &[],
+                &ended
+            )
+            .is_empty()
         );
     }
 
@@ -1691,9 +1760,7 @@ mod tests {
                 room: "project".into(),
                 question: "q".into(),
             },
-            TodoNeed::Monitor {
-                name: "m".into(),
-            },
+            TodoNeed::Monitor { name: "m".into() },
             TodoNeed::Room {
                 item: 4,
                 working: true,

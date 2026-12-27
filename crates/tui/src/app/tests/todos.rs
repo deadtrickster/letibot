@@ -783,7 +783,7 @@ fn a_row_the_model_wrote_can_be_set_aside_by_its_words() {
     a.key(Key::CtrlT);
 
     match a.command("todo postpone operator: paste the token") {
-        Some(Action::SetOperatorTodos { items, moved }) => {
+        Some(Action::SetOperatorTodos { items, moved, .. }) => {
             assert_eq!(
                 items.len(),
                 1,
@@ -831,7 +831,7 @@ fn a_row_the_model_wrote_can_be_set_aside_by_its_words() {
     // A NUMBER still means the operator's own row, even though the model's row is first in
     // the union - the pane prints numbers for that half and for nothing else.
     match a.command("todo postpone 1") {
-        Some(Action::SetOperatorTodos { items, moved }) => {
+        Some(Action::SetOperatorTodos { items, moved, .. }) => {
             assert_eq!(items[0].content, "mine", "row 1 of YOUR rows: {items:?}");
             assert_eq!(items[0].status, TodoStatus::Postponed);
             assert!(moved.is_empty(), "a number never reaches the model's half");

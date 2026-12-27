@@ -316,7 +316,7 @@ fn a_bang_run_in_flight_leaves_the_worker_free() {
             // itself.
             std::thread::sleep(Duration::from_millis(900));
             client
-                .set_operator_todos(0, vec![probe_todo()], Vec::new())
+                .set_operator_todos(0, vec![probe_todo()], Vec::new(), Vec::new())
                 .expect("the probe is accepted");
             let mut rec = Record::default();
             watch(&rx, &hub, &mut rec, |rec| {

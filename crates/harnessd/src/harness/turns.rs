@@ -6413,10 +6413,7 @@ impl Harness {
         for forced in self.todos.take_forced() {
             self.hub.warn(
                 "todo_forced_done",
-                format!(
-                    "`{}` was marked done while its work was still open: {}",
-                    forced.content, forced.reason
-                ),
+                letibot_sessionlog::lane::forced_said(&forced.content, &forced.reason),
             );
         }
         let v = self.todos.version();

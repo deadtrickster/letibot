@@ -9233,7 +9233,7 @@ fn read_board(live: &mut Live) -> Result<Vec<TodoEntry>, String> {
 fn write_board(live: &mut Live, items: Vec<TodoEntry>) -> Result<(), (u16, String, String)> {
     let req = live
         .client
-        .set_operator_todos(0, items, Vec::new())
+        .set_operator_todos(0, items, Vec::new(), Vec::new())
         .map_err(|e| {
             (
                 502,

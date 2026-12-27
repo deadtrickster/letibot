@@ -176,6 +176,7 @@ impl App {
                     return ControlFlow::Break(Some(Action::SetOperatorTodos {
                         items: mine,
                         moved: Vec::new(),
+                        forced: Vec::new(),
                     }));
                 }
                 Key::Esc | Key::CtrlC => {

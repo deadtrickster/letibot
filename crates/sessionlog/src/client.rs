@@ -423,6 +423,7 @@ impl HeadClient {
         expected_seq: u64,
         items: Vec<crate::event::TodoEntry>,
         moved: Vec<crate::event::TodoState>,
+        forced: Vec<crate::event::TodoForcedClose>,
     ) -> Result<String, ClientError> {
         let client_request_id = self.next_id();
         self.writer.write(&ClientFrame::SetOperatorTodos {
@@ -430,6 +431,7 @@ impl HeadClient {
             expected_seq,
             items,
             moved,
+            forced,
         })?;
         Ok(client_request_id)
     }

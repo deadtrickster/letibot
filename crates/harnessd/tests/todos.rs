@@ -149,7 +149,9 @@ impl Drop for TempDir {
 
 use letibot_harnessd::Sessions;
 use letibot_harnessd::sessions::Outcome;
-use letibot_sessionlog::event::{TodoBy as WireTodoBy, TodoEntry, TodoStatus as WireTodoStatus};
+use letibot_sessionlog::event::{
+    TodoBy as WireTodoBy, TodoEntry, TodoForcedClose, TodoStatus as WireTodoStatus,
+};
 use letibot_sessionlog::hub::{CommandKind, QueuedCommand};
 use letibot_sessionlog::registry::Registry;
 
@@ -288,6 +290,7 @@ fn a_row_the_operator_adds_to_an_idle_session_arms_the_clock() {
                 needs: Vec::new(),
             }],
             moved: Vec::new(),
+            forced: Vec::new(),
         },
     };
     let outcome = sessions.dispatch(&session_id, &cmd);
@@ -336,6 +339,7 @@ fn a_row_the_operator_adds_arms_the_check_sooner_than_the_idle_window() {
                 needs: Vec::new(),
             }],
             moved: Vec::new(),
+            forced: Vec::new(),
         },
     };
 
@@ -445,4 +449,66 @@ fn a_plan_the_store_refuses_is_said_on_the_hub() {
         codes.iter().any(|c| c == "todo_move_unresolved"),
         "a move naming no row was dropped with a stderr line only: {codes:?}"
     );
+}
+
+/// A close the operator forced is recorded once, with the reason: the row keeps nothing about it.
+#[test]
+fn a_close_the_operator_forced_is_recorded_with_its_reason() {
+    let Some(_) = letibot_harnessd::vocab_gguf() else {
+        return;
+    };
+    let (_dir, path, session_id) = a_session_with_an_open_plan("forced-close");
+    let cfg = config(&path, &session_id);
+    let parts = Parts::load(&cfg).expect("the vocabulary must load");
+    let registry = Registry::new();
+    let hub = registry
+        .create(&session_id, "", Sessions::wiring(&cfg))
+        .expect("the session is in the registry");
+    let mut sessions =
+        Sessions::open_first(&parts, cfg.clone(), registry.clone()).expect("the session opens");
+    let push = |status: WireTodoStatus, forced: Vec<TodoForcedClose>| QueuedCommand {
+        head_id: "test-head".into(),
+        identity: "dead".into(),
+        client_request_id: "req-1".into(),
+        at_seq: 0,
+        enqueued_ms: 0,
+        kind: CommandKind::SetOperatorTodos {
+            items: vec![TodoEntry {
+                content: "land the port".into(),
+                status,
+                by: WireTodoBy::Operator,
+                when: None,
+                needs: Vec::new(),
+            }],
+            moved: Vec::new(),
+            forced,
+        },
+    };
+    let said = || -> Vec<String> {
+        hub.retained()
+            .iter()
+            .filter_map(|e| match &e.event {
+                letibot_sessionlog::SessionEvent::Warning { code, detail, .. }
+                    if code == "todo_forced_done" =>
+                {
+                    Some(detail.clone())
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let force = vec![TodoForcedClose {
+        content: "land the port".into(),
+        reason: "merged by hand".into(),
+    }];
+    sessions.dispatch(
+        &session_id,
+        &push(WireTodoStatus::InProgress, force.clone()),
+    );
+    assert!(said().is_empty(), "nothing was closed: {:?}", said());
+    sessions.dispatch(&session_id, &push(WireTodoStatus::Completed, force.clone()));
+    assert_eq!(said().len(), 1, "{:?}", said());
+    assert!(said()[0].contains("merged by hand"), "{:?}", said());
+    sessions.dispatch(&session_id, &push(WireTodoStatus::Completed, force));
+    assert_eq!(said().len(), 1, "a re-push closes nothing: {:?}", said());
 }

@@ -615,6 +615,35 @@ fn a_set_operator_todos_frame_without_items_is_an_empty_half_not_a_malformed_fra
     );
 }
 
+/// `forced` is additive: an older head's frame has no key and forces nothing.
+#[test]
+fn a_forced_close_rides_set_operator_todos_and_an_older_frame_forces_nothing() {
+    let old: ClientFrame = serde_json::from_str(
+        r#"{"frame":"set_operator_todos","client_request_id":"r1","expected_seq":1}"#,
+    )
+    .expect("an older head's frame still parses");
+    let ClientFrame::SetOperatorTodos { forced, .. } = &old else {
+        panic!("not a set_operator_todos: {old:?}");
+    };
+    assert!(forced.is_empty(), "{forced:?}");
+
+    let f: ClientFrame = serde_json::from_str(
+        r#"{"frame":"set_operator_todos","client_request_id":"r2","expected_seq":2,
+                 "forced":[{"content":"land the port","reason":"merged by hand"}]}"#,
+    )
+    .expect("a forced close parses");
+    let ClientFrame::SetOperatorTodos { forced, .. } = f else {
+        panic!("not a set_operator_todos");
+    };
+    assert_eq!(
+        forced,
+        vec![crate::event::TodoForcedClose {
+            content: "land the port".into(),
+            reason: "merged by hand".into(),
+        }]
+    );
+}
+
 #[test]
 fn a_reseat_frame_without_the_field_is_the_lossless_kind() {
     let f: ClientFrame = serde_json::from_str(

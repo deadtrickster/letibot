@@ -737,8 +737,13 @@ impl Link {
                     // The person's half of the board, on its way out: the head sends the WHOLE list, since
                     // there is no per-row frame and no delta, so a head cannot accumulate a difference between
                     // its copy and the store. A state move for the model's rows rides the same frame.
-                    Action::SetOperatorTodos { items, moved } => {
-                        self.client.set_operator_todos(app.seq, items, moved)?;
+                    Action::SetOperatorTodos {
+                        items,
+                        moved,
+                        forced,
+                    } => {
+                        self.client
+                            .set_operator_todos(app.seq, items, moved, forced)?;
                     }
                     Action::Interrupt(reason) => {
                         self.client.interrupt(app.seq, &reason)?;

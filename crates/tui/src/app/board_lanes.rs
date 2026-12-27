@@ -1,11 +1,32 @@
 //! A board row's lane: the state of the package or merge-queue row it is tied to, computed from
 //! the facts this head already holds. See `docs/board-lanes.md`.
 
-use letibot_sessionlog::event::TodoEntry;
-use letibot_sessionlog::lane::{LaneFacts, LaneJob, LaneSession, RowLane, lane_of};
+use letibot_sessionlog::event::{TodoEntry, TodoNeed};
+use letibot_sessionlog::lane::{
+    LaneFacts, LaneJob, LaneSession, RowLane, blockers_said, lane_of, row_blockers,
+};
 use letibot_sessionlog::protocol::JobEntry;
 
 use super::*;
+
+/// A refused close, with the typed door that takes it anyway. `at` is the row's own number.
+pub(crate) fn close_refused_said(at: usize, open: &str) -> String {
+    format!("row {at} is not done: {open}. `/todo done {at} force <reason>` closes it anyway")
+}
+
+/// `N` or `N force <reason>`, the two shapes `/todo done` takes: the number, and the reason when the
+/// word `force` is there (empty when nothing follows it).
+pub(crate) fn done_words(arg: &str) -> (&str, Option<&str>) {
+    let Some((n, rest)) = arg.split_once(char::is_whitespace) else {
+        return (arg, None);
+    };
+    let rest = rest.trim();
+    match rest.split_once(char::is_whitespace) {
+        Some(("force", reason)) => (n, Some(reason.trim())),
+        None if rest == "force" => (n, Some("")),
+        _ => (arg, None),
+    }
+}
 
 impl App {
     /// The facts a lane is computed from: the queue snapshot, the session list and the job table.
@@ -46,6 +67,22 @@ impl App {
     /// One row's lane, from the facts this head holds.
     pub(crate) fn row_lane(&self, t: &TodoEntry, facts: &LaneFacts<'_>) -> Option<RowLane> {
         lane_of(t, facts)
+    }
+
+    /// What is still open behind a row about to be marked done, as one line; `None` lets it close.
+    pub(crate) fn close_refusal(&self, t: &TodoEntry) -> Option<String> {
+        let open = row_blockers(t, &self.todos, &self.lane_facts());
+        if open.is_empty() {
+            return None;
+        }
+        // The pane's own name for a child: a whole session id pushes the reason off a narrow notice.
+        let mut said = blockers_said(&open);
+        for n in &t.needs {
+            if let TodoNeed::Child { id } = n {
+                said = said.replace(id.as_str(), &self.wait_label(&WaitOn::Child(id.clone())));
+            }
+        }
+        Some(said)
     }
 
     /// The session a job belongs to: the child its `child` tag names (a slug or a session id), or

@@ -969,6 +969,10 @@ pub enum ClientFrame {
         /// a person, set aside or lifted again.
         #[serde(default)]
         moved: Vec<crate::event::TodoState>,
+        /// The rows this write closes although their work is still open, with the operator's
+        /// reasons. Defaulted, so an older head's frame forces nothing.
+        #[serde(default)]
+        forced: Vec<crate::event::TodoForcedClose>,
     },
     /// An agent head driving the session writes rows under its own handle: an upsert in `rows`
     /// order, so a row it names again moves to that place. Refused from a head that may not decide.

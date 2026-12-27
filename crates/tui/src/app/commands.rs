@@ -1,6 +1,7 @@
 //! The slash commands: `/verbosity`, `/notes`, `/todo`, a door tool run by the head, and
 //! the dispatcher that reads the rest.
 
+use super::board_lanes::{close_refused_said, done_words};
 use super::*;
 
 /// The verbs `/todo` answers itself: the four that move a row, plus `when`. Everything else goes to the
@@ -1162,6 +1163,7 @@ impl App {
         // `postpone|resume` arm below, which is the only verb that can make one. Sent beside the
         // half, in one frame, because both are the board as the operator wants it.
         let mut moved: Vec<letibot_sessionlog::event::TodoState> = Vec::new();
+        let mut forced: Vec<letibot_sessionlog::event::TodoForcedClose> = Vec::new();
         // `done N` and `rm N` - a number is what the pane prints beside each of these rows.
         let (verb, arg) = match rest.split_once(char::is_whitespace) {
             Some((v, a)) => (v, a.trim()),
@@ -1206,6 +1208,10 @@ impl App {
         }
         match (verb, arg) {
             ("done" | "rm", n) if !n.is_empty() => {
+                let (n, force) = match verb {
+                    "done" => done_words(n),
+                    _ => (n, None),
+                };
                 let Ok(at) = n.parse::<usize>() else {
                     self.say(&format!("`{n}` is not a row number — `/todo` lists yours"));
                     return None;
@@ -1226,8 +1232,36 @@ impl App {
                          model still sees it; `/todo resume {at}` puts it back"
                     ));
                 } else {
-                    mine[at - 1].status = letibot_sessionlog::event::TodoStatus::Completed;
-                    self.say(&format!("row {at} is done"));
+                    use letibot_sessionlog::event::{TodoForcedClose, TodoStatus};
+                    if force == Some("") {
+                        self.say(&format!(
+                            "`force` needs a reason: `/todo done {at} force <reason>`"
+                        ));
+                        return None;
+                    }
+                    let row = &mine[at - 1];
+                    let open = match row.status {
+                        TodoStatus::Completed => None,
+                        _ => self.close_refusal(row),
+                    };
+                    match (open, force) {
+                        (None, _) => self.say(&format!("row {at} is done")),
+                        (Some(open), None) => {
+                            self.say(&close_refused_said(at, &open));
+                            return None;
+                        }
+                        (Some(open), Some(reason)) => {
+                            forced.push(TodoForcedClose {
+                                content: row.content.clone(),
+                                reason: reason.to_string(),
+                            });
+                            self.say(&format!(
+                                "row {at} is done, forced over open work ({open}); the reason is \
+                                 recorded"
+                            ));
+                        }
+                    }
+                    mine[at - 1].status = TodoStatus::Completed;
                 }
             }
             // `postpone N` and `resume N`: the state the person owns, over the same numbers every other verb uses and
@@ -1389,7 +1423,11 @@ impl App {
             }
         }
         self.echo_operator_todos(mine.clone());
-        Some(Action::SetOperatorTodos { items: mine, moved })
+        Some(Action::SetOperatorTodos {
+            items: mine,
+            moved,
+            forced,
+        })
     }
 
     /// One row on the person's own half of the board: the single door an add goes through, whichever half parsed the
@@ -1422,7 +1460,11 @@ impl App {
             self.say(&why);
         }
         self.echo_operator_todos(mine.clone());
-        Some(Action::SetOperatorTodos { items: mine, moved })
+        Some(Action::SetOperatorTodos {
+            items: mine,
+            moved,
+            forced: Vec::new(),
+        })
     }
 
     /// One `/` line the head has not got, offered to `command_<verb>` before the daemon. The outer
