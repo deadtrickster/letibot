@@ -910,7 +910,7 @@ mod tests {
     use super::*;
 
     fn temp(tag: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!(
+        let path = letibot_testenv::temp_dir().join(format!(
             "letibot-scaffold-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()

@@ -110,7 +110,7 @@ struct Rig {
 
 impl Rig {
     fn new(tag: &str) -> Rig {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = letibot_testenv::temp_dir().join(format!(
             "letibot-egress-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -263,7 +263,7 @@ fn a_narrowing_takes_the_network_away_from_the_argv() {
 /// spending a probe.
 #[test]
 fn a_host_with_no_view_answers_nothing() {
-    let backend = HostBackend::writable(std::env::temp_dir()).expect("a plain backend");
+    let backend = HostBackend::writable(letibot_testenv::temp_dir()).expect("a plain backend");
     assert_eq!(
         backend.reseat_egress(Egress::Denied).expect("no view"),
         None

@@ -7,7 +7,7 @@ use letibot_tools::exec::{HostProcesses, ProcessHost, ScopeKind, SpawnRequest};
 /// A root of its own, so two hosts in one process are two trees - which is the fact that makes
 /// a re-derived cgroup directory useless and a handed-over one necessary.
 fn root(tag: &str) -> std::path::PathBuf {
-    let p = std::env::temp_dir().join(format!(
+    let p = letibot_testenv::temp_dir().join(format!(
         "letibot-handover-{}-{tag}-{}",
         std::process::id(),
         std::time::SystemTime::now()

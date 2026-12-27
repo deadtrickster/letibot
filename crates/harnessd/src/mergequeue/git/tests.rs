@@ -1022,7 +1022,7 @@ fn a_dirty_checkout_stops_every_checkout_from_following() {
 }
 
 fn folder(name: &str, repos: &[&str]) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("hr-{name}-{}", std::process::id()));
+    let d = letibot_testenv::temp_dir().join(format!("hr-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     for r in repos {
         std::fs::create_dir_all(d.join(r).join(".git")).unwrap();

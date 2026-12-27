@@ -195,7 +195,7 @@ fn a_server_templated_door(origin: &str) -> letibot_provider::OpenAiProvider {
         std::process::id(),
         N.fetch_add(1, Ordering::Relaxed)
     );
-    let file = std::env::temp_dir()
+    let file = letibot_testenv::temp_dir()
         .join(format!("letibot-r588-{name}"))
         .join("providers.toml");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();

@@ -3760,7 +3760,8 @@ mod gatekeeper_reviews {
     /// refusal when its root is in no repository.
     #[test]
     fn the_repositories_under_a_root_are_named() {
-        let root = std::env::temp_dir().join(format!("letibot-repos-under-{}", std::process::id()));
+        let root =
+            letibot_testenv::temp_dir().join(format!("letibot-repos-under-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for d in [
             "app/.git",
@@ -3906,7 +3907,8 @@ mod gatekeeper_reviews {
     #[test]
     fn the_keepers_brief_begins_with_the_mark() {
         use letibot_tools::notes_keeper::{KeeperRequest, NoSupersession, TITLE_PREFIX};
-        let root = std::env::temp_dir().join(format!("letibot-keeper-seat-{}", std::process::id()));
+        let root =
+            letibot_testenv::temp_dir().join(format!("letibot-keeper-seat-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join(".letibot/notes")).expect("mkdir");
         let note = root.join(".letibot/notes/x.md");

@@ -56,7 +56,7 @@ mod tests {
     /// The record is one JSON line, it names the session, and the answer is in it verbatim.
     #[test]
     fn a_refusal_is_one_line_of_json_in_the_sessions_log() {
-        let dir = std::env::temp_dir().join(format!("refusals-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir().join(format!("refusals-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let log = log_at(&dir, "s-1");
         let said = "{\"error\":{\"code\":\"1210\",\"message\":\"Invalid API parameter\"}}";

@@ -8,7 +8,7 @@ struct Scratch(std::path::PathBuf);
 
 impl Scratch {
     fn new(tag: &str) -> Scratch {
-        let p = std::env::temp_dir().join(format!(
+        let p = letibot_testenv::temp_dir().join(format!(
             "letibot-room-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -501,7 +501,8 @@ fn a_refusal_from_the_room_is_a_sentence_and_not_a_panic() {
 fn a_sessions_unaddressed_chat_wakes_every_other_session() {
     let me_id = "s-a-chatwake";
     let other_id = "s-b-chatwake";
-    let dir = std::env::temp_dir().join(format!("letibot-room-chatwake-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-room-chatwake-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("room.sock");
     let server =
@@ -593,7 +594,8 @@ fn a_sessions_unaddressed_chat_wakes_every_other_session() {
 /// rather than letting NOT COVERED stand in for every line.
 #[test]
 fn a_read_can_check_the_rooms_claims_against_the_queues_rows() {
-    let dir = std::env::temp_dir().join(format!("letibot-room-check-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-room-check-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("room.sock");
@@ -677,7 +679,8 @@ fn a_host_line_between_others_does_not_wake_a_project_session() {
     let same_id = "s-a2-routing";
     let other_id = "s-b-routing";
     let (key_a, key_b) = ("aaaaaaaaaaaa", "bbbbbbbbbbbb");
-    let dir = std::env::temp_dir().join(format!("letibot-room-routing-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-room-routing-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("room.sock");
     let server =
@@ -814,7 +817,7 @@ fn an_event_about_a_session_rings_its_bell_and_a_reader_is_not_rung() {
     // sentences landed in THIS test's queue.
     let me_id = "s-a-wake";
     let other_id = "s-b-wake";
-    let dir = std::env::temp_dir().join(format!("letibot-room-link-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-room-link-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("room.sock");
     let server =
@@ -931,7 +934,7 @@ fn an_event_about_a_session_rings_its_bell_and_a_reader_is_not_rung() {
 /// NOTES; only the question rings. And another tag's traffic does not reach it at all.
 #[test]
 fn a_tags_agent_is_note_woken_by_its_queue_and_rung_only_by_a_dispute() {
-    let dir = std::env::temp_dir().join(format!("letibot-room-tag-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-room-tag-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("room.sock");
     let server =
@@ -1119,7 +1122,7 @@ fn a_panes_entry_and_verb_become_a_frame() {
 /// and the room is what decides.
 #[test]
 fn the_four_controls_reach_the_room_and_change_it() {
-    let dir = std::env::temp_dir().join(format!("letibot-room-acts-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-room-acts-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("room.sock");
     let server =
@@ -1212,7 +1215,7 @@ fn the_four_controls_reach_the_room_and_change_it() {
 /// The pane's picture of the room is read off the socket, and the identity comes with it.
 #[test]
 fn the_feed_snapshot_carries_the_rooms_identity_and_its_items() {
-    let dir = std::env::temp_dir().join(format!("letibot-room-snap-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-room-snap-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("room.sock");
     let server =
@@ -1348,7 +1351,8 @@ fn a_refused_restart_is_a_sentence_and_leaves_no_note() {
         }
     }
 
-    let dir = std::env::temp_dir().join(format!("letibot-room-norestart-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-room-norestart-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("room.sock");
     let server =
@@ -1380,7 +1384,8 @@ fn a_refused_restart_is_a_sentence_and_leaves_no_note() {
 /// the launcher starts coordinators, and the room's own daemon is never given one.
 #[test]
 fn a_host_with_no_supervisor_refuses_the_restart_in_words() {
-    let dir = std::env::temp_dir().join(format!("letibot-room-nosup-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-room-nosup-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("room.sock");
     let server =
@@ -1408,7 +1413,8 @@ fn a_host_with_no_supervisor_refuses_the_restart_in_words() {
 /// leaves when it is not answering.
 #[test]
 fn an_instance_that_changes_with_nobody_asking_is_a_crash_and_an_act_is_not_overwritten() {
-    let dir = std::env::temp_dir().join(format!("letibot-room-crash-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-room-crash-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("room.sock");
     let server =
@@ -1468,7 +1474,8 @@ fn an_instance_that_changes_with_nobody_asking_is_a_crash_and_an_act_is_not_over
 #[test]
 fn a_say_with_an_attachment_uploads_it_and_references_it() {
     let id = "s-a-attach";
-    let dir = std::env::temp_dir().join(format!("letibot-room-attach-link-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir()
+        .join(format!("letibot-room-attach-link-{}", std::process::id()));
     // A killed run leaves a socket file behind, and binding it again is a refusal rather than a
     // fresh room: the fixture starts from nothing.
     let _ = std::fs::remove_dir_all(&dir);
@@ -1536,7 +1543,8 @@ fn a_say_with_an_attachment_uploads_it_and_references_it() {
 #[test]
 fn a_missed_mention_is_in_the_sentence_and_the_note_once() {
     let id = "s-a-missed-mention";
-    let dir = std::env::temp_dir().join(format!("letibot-room-missed-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-room-missed-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("room.sock");

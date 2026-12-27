@@ -2165,7 +2165,7 @@ mod tests {
     /// its total; a frozen one says so.
     #[test]
     fn a_job_row_shows_the_bytes_it_wrote() {
-        let dir = std::env::temp_dir().join(format!("letibot-iorow-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir().join(format!("letibot-iorow-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("cgroup.procs"), "").unwrap();
         std::fs::write(
@@ -2835,8 +2835,8 @@ mod tests {
     impl FakeCgroup {
         /// The brief's live case: 73 `v3rpc.test` fuzz workers under one `go` under one `timeout`.
         fn new(tag: &str) -> FakeCgroup {
-            let root =
-                std::env::temp_dir().join(format!("letibot-job-row-{tag}-{}", std::process::id()));
+            let root = letibot_testenv::temp_dir()
+                .join(format!("letibot-job-row-{tag}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
             let cgroup = root.join("cgroup");
             let proc_root = root.join("proc");

@@ -59,7 +59,8 @@ struct Fixture {
 
 impl Fixture {
     fn new(tag: &str) -> Fixture {
-        let dir = std::env::temp_dir().join(format!("letibot-kept-{tag}-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-kept-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("build/letibot-r114")).unwrap();
         let at = StoreAt::File(dir.join("store.db"));

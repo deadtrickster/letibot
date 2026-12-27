@@ -347,7 +347,7 @@ mod shape_cache_tests {
     /// them about the same `grep` after a restart - because the pieces were never joined up.
     #[test]
     fn a_shape_approved_before_a_restart_survives_it() {
-        let dir = std::env::temp_dir().join(format!("letibot-shape-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir().join(format!("letibot-shape-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("tmp dir");
         let path = dir.join("sessions.db");
@@ -455,7 +455,8 @@ mod shape_cache_tests {
     /// back as a standing approval.
     #[test]
     fn a_once_answer_is_not_warm_started() {
-        let dir = std::env::temp_dir().join(format!("letibot-shape-once-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-shape-once-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("tmp dir");
         let path = dir.join("sessions.db");

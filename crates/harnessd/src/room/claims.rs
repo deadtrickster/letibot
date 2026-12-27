@@ -147,7 +147,8 @@ mod tests {
     /// claim SUPPORTED, and a repository's own gate is read for the row's target only.
     #[test]
     fn the_rows_come_out_of_the_store_itself() {
-        let dir = std::env::temp_dir().join(format!("letibot-claim-facts-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-claim-facts-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("sessions.db");

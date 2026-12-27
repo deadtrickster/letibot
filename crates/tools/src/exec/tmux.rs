@@ -180,7 +180,7 @@ mod tests {
     /// whose directory is gone and keeps the rest - including one nothing names.
     #[test]
     fn a_short_base_whose_session_directory_is_gone_is_swept() {
-        let tmp = std::env::temp_dir().join(format!("tmux-sweep-{}", std::process::id()));
+        let tmp = letibot_testenv::temp_dir().join(format!("tmux-sweep-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         let live = tmp.join("live-session");
         std::fs::create_dir_all(&live).unwrap();

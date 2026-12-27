@@ -79,7 +79,7 @@ mod tests {
     /// read again until it moves, and a make the disk refuses is asked again at the next check.
     #[test]
     fn nothing_is_made_again_until_the_file_moves() {
-        let dir = std::env::temp_dir().join(format!("file-stamp-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir().join(format!("file-stamp-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("the scratch directory");
         let file = dir.join("file");

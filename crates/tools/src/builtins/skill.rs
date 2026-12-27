@@ -1637,7 +1637,7 @@ mod tests {
         assert!(!pane.body.trim_start().starts_with("---"));
 
         // A skill on disk of the same name wins, and there is still only one of it.
-        let dir = std::env::temp_dir().join(format!(
+        let dir = letibot_testenv::temp_dir().join(format!(
             "letibot-skills-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -1669,7 +1669,8 @@ mod tests {
     /// come from there too: the offer row's click opened empty for one added mid-session.
     #[test]
     fn a_skill_added_after_the_registry_was_built_has_a_body() {
-        let dir = std::env::temp_dir().join(format!("letibot-skill-late-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-skill-late-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("a skills dir");
         let dirs = SkillDirs {
@@ -1751,7 +1752,8 @@ mod tests {
     /// the index's labels exist for, over real directories.
     #[test]
     fn a_project_skill_is_found_and_an_installed_one_is_not_labelled_the_operators() {
-        let root = std::env::temp_dir().join(format!("letibot-skilldirs-{}", std::process::id()));
+        let root =
+            letibot_testenv::temp_dir().join(format!("letibot-skilldirs-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let project = root.join("project/.letibot/skills/release");
         let installed = root.join("installed/review");
@@ -1806,7 +1808,8 @@ mod tests {
     /// presentation" - the pair no one-line `description` connects.
     #[test]
     fn the_whole_frontmatter_is_the_document_and_the_body_is_not() {
-        let root = std::env::temp_dir().join(format!("letibot-skilldoc-{}", std::process::id()));
+        let root =
+            letibot_testenv::temp_dir().join(format!("letibot-skilldoc-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let dir = root.join("slides");
         std::fs::create_dir_all(&dir).expect("a skill dir");
@@ -1848,7 +1851,8 @@ mod tests {
     /// asserted.
     #[test]
     fn a_pane_request_reaches_the_pane_skill_and_not_an_html_one() {
-        let root = std::env::temp_dir().join(format!("letibot-skill-html-{}", std::process::id()));
+        let root =
+            letibot_testenv::temp_dir().join(format!("letibot-skill-html-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let html = root.join("instrument-dashboard");
         std::fs::create_dir_all(&html).expect("a skill dir");
@@ -2055,7 +2059,8 @@ mod tests {
     /// started with, `None` when none of them declares one.
     #[test]
     fn allowed_tools_is_a_ceiling_and_never_a_permission() {
-        let root = std::env::temp_dir().join(format!("letibot-skilltools-{}", std::process::id()));
+        let root =
+            letibot_testenv::temp_dir().join(format!("letibot-skilltools-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let dir = root.join("strict");
         std::fs::create_dir_all(&dir).expect("a skill dir");
@@ -2213,7 +2218,8 @@ mod tests {
     }
 
     fn temp_root(tag: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("letibot-skill-{tag}-{}", std::process::id()));
+        let root =
+            letibot_testenv::temp_dir().join(format!("letibot-skill-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         root
     }

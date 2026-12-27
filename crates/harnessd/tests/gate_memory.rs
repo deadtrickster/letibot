@@ -78,7 +78,8 @@ fn inner() {
         .as_ref()
         .expect("started in a delegated scope of its own, so the daemon's leaf must take")
         .clone();
-    let wt = std::env::temp_dir().join(format!("letibot-gate-memory-{}", std::process::id()));
+    let wt =
+        letibot_testenv::temp_dir().join(format!("letibot-gate-memory-{}", std::process::id()));
     std::fs::create_dir_all(&wt).unwrap();
     let stop = AtomicBool::new(false);
     let alive = || true;

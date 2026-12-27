@@ -145,7 +145,7 @@ impl Gate for Admit {
 /// commands are given a `PATH` whose first entry holds a stub `ssh`, so a watch on a line
 /// naming another machine answers at once instead of waiting out this box's `ssh`.
 fn runtime() -> (ToolRuntime, Arc<Monitors>) {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = letibot_testenv::temp_dir().join(format!(
         "r511-{}-{:?}",
         std::process::id(),
         std::time::SystemTime::now()
@@ -277,7 +277,7 @@ fn the_loop_it_prints_stays_a_loop_for_a_line_with_semicolons() {
 #[test]
 fn until_true_watches_a_condition_that_is_not_true_yet_and_fires_when_it_is() {
     let (rt, monitors) = runtime();
-    let wanted = std::env::temp_dir().join(format!("r511-appears-{}", std::process::id()));
+    let wanted = letibot_testenv::temp_dir().join(format!("r511-appears-{}", std::process::id()));
     let _ = std::fs::remove_file(&wanted);
     let r = declare(
         &rt,

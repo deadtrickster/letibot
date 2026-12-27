@@ -229,7 +229,7 @@ fn the_facts_are_the_open_rows_that_name_the_handle() {
 }
 
 fn scratch(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = letibot_testenv::temp_dir().join(format!(
         "{tag}-{}-{}-{}",
         std::process::id(),
         SystemTime::now()

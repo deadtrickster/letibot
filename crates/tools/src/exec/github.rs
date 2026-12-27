@@ -928,7 +928,7 @@ mod tests {
     /// that shows the change, and a `gh` that is not logged in fires with that.
     #[test]
     fn a_stub_gh_is_asked_and_answers() {
-        let dir = std::env::temp_dir().join(format!("letibot-gh-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir().join(format!("letibot-gh-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let gh = dir.join("gh");

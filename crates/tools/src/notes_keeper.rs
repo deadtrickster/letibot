@@ -843,7 +843,7 @@ mod tests {
     use super::*;
 
     fn workspace(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!(
+        let root = letibot_testenv::temp_dir().join(format!(
             "letibot-notes-keeper-{}-{name}",
             std::process::id()
         ));

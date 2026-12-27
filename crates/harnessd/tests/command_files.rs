@@ -22,7 +22,7 @@ struct Fixture {
 
 fn fixture(tag: &str) -> Fixture {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let dir = std::env::temp_dir().join(format!(
+    let dir = letibot_testenv::temp_dir().join(format!(
         "harnessd-command-files-{tag}-{}-{}",
         std::process::id(),
         N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)

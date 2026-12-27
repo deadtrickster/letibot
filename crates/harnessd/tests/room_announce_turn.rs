@@ -26,7 +26,8 @@ use support::qwen::a_plain_answer_turn;
 use support::wait::PATIENCE;
 
 fn scratch(what: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("letibot-announce-{what}-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-announce-{what}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a directory of this test's own");
     dir

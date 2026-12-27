@@ -41,7 +41,7 @@ pub(crate) struct TempDir(pub(crate) PathBuf);
 impl TempDir {
     pub(crate) fn new(tag: &str) -> Self {
         static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let p = std::env::temp_dir().join(format!(
+        let p = letibot_testenv::temp_dir().join(format!(
             "letibot-r61-{tag}-{}-{}",
             std::process::id(),
             N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -3688,7 +3688,7 @@ fn served(store: &Store, desk: &ReviewDesk, me: &str) -> crate::mergequeue::revi
         deliver: &deliver,
         settings: &settings,
         live: &|_: &str| true,
-        clones: std::env::temp_dir(),
+        clones: letibot_testenv::temp_dir(),
         slots: &Vec::new,
         claude: None,
         layers: None,

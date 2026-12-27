@@ -63,7 +63,8 @@ fn answer(req: &Value) -> Value {
 }
 
 fn bridge(tag: &str) -> Bridge {
-    let path = std::env::temp_dir().join(format!("lb-tab-{tag}-{}.sock", std::process::id()));
+    let path =
+        letibot_testenv::temp_dir().join(format!("lb-tab-{tag}-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let l = UnixListener::bind(&path).expect("binds");
     let seen: Arc<Mutex<Vec<Value>>> = Arc::default();
@@ -181,7 +182,7 @@ fn no_grant_no_bridge_no_session_and_a_bad_scheme_are_refused_plainly() {
         "only the shot reached the bridge"
     );
 
-    let gone = std::env::temp_dir().join(format!("lb-tab-none-{}.sock", std::process::id()));
+    let gone = letibot_testenv::temp_dir().join(format!("lb-tab-none-{}.sock", std::process::id()));
     let mut h = seat(Some("s-op"), &gone);
     let r = tab(&mut h, json!({"act": "read"}));
     assert!(r.payload.contains("letibot browser"), "{}", r.payload);

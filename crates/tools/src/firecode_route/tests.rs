@@ -303,7 +303,7 @@ fn a_listed_background_call_is_refused_not_run() {
 }
 
 fn repo() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = letibot_testenv::temp_dir().join(format!(
         "fc-guard-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
@@ -434,7 +434,7 @@ fn only_node_modules_and_the_manifests_survive_a_call() {
 
 #[test]
 fn a_tree_that_is_not_a_git_repository_is_not_routed() {
-    let dir = std::env::temp_dir().join(format!("fc-nogit-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("fc-nogit-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let rec = Arc::new(Recorder(Mutex::new(Vec::new())));
     let vm = GuardedVm::one(dir.clone(), rec.clone());
@@ -500,7 +500,7 @@ impl Vm for Fixed {
 fn a_call_routes_to_the_repository_its_cwd_is_in() {
     let a = repo();
     let b = repo();
-    let ws = std::env::temp_dir().join(format!("fc-ws-{}", std::process::id()));
+    let ws = letibot_testenv::temp_dir().join(format!("fc-ws-{}", std::process::id()));
     std::fs::create_dir_all(&ws).unwrap();
     let ws = ws.canonicalize().unwrap();
     std::fs::rename(&a, ws.join("a")).unwrap();

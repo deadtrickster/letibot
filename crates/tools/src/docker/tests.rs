@@ -20,7 +20,8 @@ struct Fixture(PathBuf);
 
 impl Fixture {
     fn new(name: &str) -> Fixture {
-        let dir = std::env::temp_dir().join(format!("lb-docker-{name}-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("lb-docker-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("fixture dir");
         Fixture(dir)

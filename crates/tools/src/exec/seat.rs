@@ -610,7 +610,7 @@ mod tests {
 
     #[test]
     fn only_what_exists_under_the_home_is_granted() {
-        let home = std::env::temp_dir().join(format!("letibot-seat-{}", std::process::id()));
+        let home = letibot_testenv::temp_dir().join(format!("letibot-seat-{}", std::process::id()));
         std::fs::create_dir_all(home.join(".cargo")).expect("a fixture home");
         std::fs::write(home.join(".gitconfig"), "").expect("a gitconfig");
         let got = present_under(&home);
@@ -625,7 +625,8 @@ mod tests {
     /// the one exception, because a commit writes it and nothing else here.
     #[test]
     fn a_childs_protections_are_every_ref_but_its_own_and_the_files_that_move_a_checkout() {
-        let root = std::env::temp_dir().join(format!("letibot-gitdirs-{}", std::process::id()));
+        let root =
+            letibot_testenv::temp_dir().join(format!("letibot-gitdirs-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let common = root.join("repo/.git");
         let wt = root.join("wt");
@@ -688,7 +689,8 @@ mod tests {
     /// A branch only in `packed-refs` has no file, so it is protected by name.
     #[test]
     fn a_packed_only_branch_is_protected_by_name() {
-        let root = std::env::temp_dir().join(format!("letibot-packed-{}", std::process::id()));
+        let root =
+            letibot_testenv::temp_dir().join(format!("letibot-packed-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let common = root.join("repo/.git");
         let wt = root.join("wt");
@@ -743,7 +745,8 @@ mod tests {
     /// the operator has out.
     #[test]
     fn a_plain_checkout_grants_nothing_and_protects_its_head() {
-        let root = std::env::temp_dir().join(format!("letibot-plaingit-{}", std::process::id()));
+        let root =
+            letibot_testenv::temp_dir().join(format!("letibot-plaingit-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join(".git/refs/heads")).expect("a fixture checkout");
         std::fs::write(root.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();

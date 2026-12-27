@@ -12,7 +12,7 @@ fn profile(name: &str) -> letibot_tools::Profile {
 /// A CHILD's config, as `children.rs` builds one: the profile's seat, its overlay, and the parent's
 /// own tool table as a ceiling.
 fn a_child(name: &str, ceiling: Vec<String>) -> crate::config::Config {
-    let mut cfg = crate::config::Config::for_this_box(std::env::temp_dir());
+    let mut cfg = crate::config::Config::for_this_box(letibot_testenv::temp_dir());
     cfg.session_id = format!("s-child-{name}");
     cfg.parent_session_id = Some("s-parent".into());
     cfg.seat = crate::config::Seat::parse(profile(name).seat()).expect("a seat");
@@ -86,7 +86,7 @@ fn a_role_cannot_hand_over_a_tool_its_parent_lacks() {
 /// table. The narrowing is a thing the ROLE does, and no role means no narrowing.
 #[test]
 fn a_session_with_no_role_keeps_its_seat() {
-    let mut cfg = crate::config::Config::for_this_box(std::env::temp_dir());
+    let mut cfg = crate::config::Config::for_this_box(letibot_testenv::temp_dir());
     cfg.allow_bash = true;
     cfg.seat = crate::config::Seat::Coder;
     let plain = super::super::open::role_for(&cfg);
@@ -139,7 +139,7 @@ fn a_roles_overlay_reaches_the_prompt_and_only_its_own() {
 fn a_rows_role_is_the_profile_it_was_seated_as() {
     let child = a_child("explore", Vec::new());
     assert_eq!(crate::profiles::role_name(&child), "explore");
-    let mut root = crate::config::Config::for_this_box(std::env::temp_dir());
+    let mut root = crate::config::Config::for_this_box(letibot_testenv::temp_dir());
     root.seat = crate::config::Seat::Planner;
     assert_eq!(crate::profiles::role_name(&root), "planner");
 }
@@ -177,7 +177,7 @@ fn a_reviewer_refuses_whole_suites_unless_its_project_opts_in() {
 fn a_seat_refused_a_shell_keeps_the_job_verbs() {
     use crate::config::Seat;
     for seat in [Seat::Coder, Seat::Runner, Seat::Gatekeeper] {
-        let mut cfg = crate::config::Config::for_this_box(std::env::temp_dir());
+        let mut cfg = crate::config::Config::for_this_box(letibot_testenv::temp_dir());
         cfg.allow_bash = false;
         cfg.seat = seat;
         let role = super::super::open::role_for(&cfg);

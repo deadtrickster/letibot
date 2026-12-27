@@ -20,8 +20,8 @@ const ROOT: &str = "s-split-paths";
 fn private_runtime_dir() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        let run =
-            std::env::temp_dir().join(format!("letibot-split-paths-run-{}", std::process::id()));
+        let run = letibot_testenv::temp_dir()
+            .join(format!("letibot-split-paths-run-{}", std::process::id()));
         std::fs::create_dir_all(&run).expect("the runtime dir");
         // SAFETY: every test makes its Fixture first and waits on this Once, so no thread of
         // this binary is reading the environment for a session yet.
@@ -44,8 +44,8 @@ impl Fixture {
         static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         private_runtime_dir();
-        let dir =
-            std::env::temp_dir().join(format!("letibot-split-paths-{}-{n}", std::process::id()));
+        let dir = letibot_testenv::temp_dir()
+            .join(format!("letibot-split-paths-{}-{n}", std::process::id()));
         let workspace = dir.join("ws");
         let data = dir.join("data");
         std::fs::create_dir_all(&workspace).expect("the folder the daemon serves");

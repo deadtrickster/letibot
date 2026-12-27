@@ -15,7 +15,7 @@ const ELSEWHERE: &str = "kappa lambda mu nu";
 
 /// A directory that removes itself, for the log.
 fn logs(name: &str) -> PathBuf {
-    let p = std::env::temp_dir().join(format!(
+    let p = letibot_testenv::temp_dir().join(format!(
         "harnessd-done-offer-{name}-{}-{}",
         std::process::id(),
         now_secs()

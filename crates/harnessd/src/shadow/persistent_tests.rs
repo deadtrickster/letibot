@@ -681,7 +681,7 @@ fn ask_turn_end(s: &super::runner::Shadow, rx: &mpsc::Receiver<Outcome>, from: u
 
 fn stored_watched(tag: &str) -> std::path::PathBuf {
     use letibot_tokencore::store::{SessionRecord, StablePrefixRecord, Store};
-    let d = std::env::temp_dir().join(format!("letibot-r257-{}-{tag}", std::process::id()));
+    let d = letibot_testenv::temp_dir().join(format!("letibot-r257-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     let path = d.join("sessions.db");

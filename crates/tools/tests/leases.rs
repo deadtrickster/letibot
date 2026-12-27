@@ -61,7 +61,7 @@ impl Leases for Book {
 
 /// A store on disk, in a directory of the test's own.
 fn store_at(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = letibot_testenv::temp_dir().join(format!(
         "letibot-lease-store-{tag}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()

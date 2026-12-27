@@ -75,8 +75,8 @@ impl Scratch {
         use std::sync::atomic::AtomicU64;
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let n = NEXT.fetch_add(1, Ordering::SeqCst);
-        let p =
-            std::env::temp_dir().join(format!("letibot-bell-{what}-{}-{n}", std::process::id()));
+        let p = letibot_testenv::temp_dir()
+            .join(format!("letibot-bell-{what}-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&p).expect("a scratch directory");
         Scratch(p)
     }

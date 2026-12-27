@@ -31,7 +31,7 @@ const THE_ANSWER: &str = "census-answer-marker-read-it";
 /// A temp directory, a real git repository in it, and a store - the census keys rows by the
 /// repository git resolves, so a fixture that named a path that is not one would measure nothing.
 fn seeded(tag: &str) -> (std::path::PathBuf, std::path::PathBuf, String, String) {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = letibot_testenv::temp_dir().join(format!(
         "harnessd-queue-census-{tag}-{}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()

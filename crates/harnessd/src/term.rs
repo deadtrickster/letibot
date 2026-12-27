@@ -686,7 +686,7 @@ mod tests {
 
     impl Faked {
         fn new(tag: &str) -> Faked {
-            let root = std::env::temp_dir().join(format!(
+            let root = letibot_testenv::temp_dir().join(format!(
                 "letibot-panes-{tag}-{}-{}",
                 std::process::id(),
                 letibot_sessionlog::registry::now_ms()

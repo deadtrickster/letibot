@@ -98,8 +98,8 @@ fn files(dir: &Path) -> Vec<PathBuf> {
 }
 
 fn temp(name: &str) -> Fixture {
-    let dir =
-        std::env::temp_dir().join(format!("store-split-migrate-{name}-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir()
+        .join(format!("store-split-migrate-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a scratch directory");
     Fixture {

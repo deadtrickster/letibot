@@ -30,7 +30,7 @@ struct TempDir {
 
 impl TempDir {
     fn new(tag: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
+        let path = letibot_testenv::temp_dir().join(format!(
             "{tag}-{}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -1522,7 +1522,7 @@ fn refuse(fx: &Fixture, id: &str, reasons: &[&str]) {
     // A real directory, because `verdict` asks whether the tree a reviewer was given is still
     // there: a fixture naming "" would assert a verdict about a tree that does not exist, which is
     // now a WAIT.
-    let judged_tree = std::env::temp_dir();
+    let judged_tree = letibot_testenv::temp_dir();
     desk.opened(
         "s-gk",
         "s-gk-sub-1",

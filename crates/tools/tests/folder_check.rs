@@ -15,7 +15,7 @@ fn run(folder: &str, home: &std::path::Path) -> FolderFacts {
 
 #[test]
 fn a_folder_is_resolved_on_the_box_with_its_home() {
-    let dir = std::env::temp_dir().join(format!("folder-check-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("folder-check-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let home = dir.canonicalize().unwrap();

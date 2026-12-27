@@ -556,7 +556,7 @@ mod tests {
                 ("TERM".to_string(), "xterm-256color".to_string()),
                 ("PATH".to_string(), "/usr/bin:/bin".to_string()),
             ],
-            cwd: std::env::temp_dir(),
+            cwd: letibot_testenv::temp_dir(),
             cols: 80,
             rows: 24,
             scope: None,
@@ -675,7 +675,7 @@ mod tests {
                 ("TERM".to_string(), "xterm-256color".to_string()),
                 ("PATH".to_string(), "/usr/bin:/bin".to_string()),
             ],
-            cwd: std::env::temp_dir(),
+            cwd: letibot_testenv::temp_dir(),
             cols: 80,
             rows: 24,
             scope: Some(scope.clone()),
@@ -1089,7 +1089,7 @@ mod tests {
                       \"$HOME\" \"$PATH\" \"$CARGO_MANIFEST_DIR\""
                 .to_string(),
             env: env(),
-            cwd: std::env::temp_dir(),
+            cwd: letibot_testenv::temp_dir(),
             cols: 80,
             rows: 24,
             scope: None,
@@ -1153,8 +1153,8 @@ mod tests {
     #[cfg(target_os = "linux")]
     fn a_confined_pane_sees_only_its_view_and_keeps_its_terminal() {
         use super::super::confine::{Bwrap, ConfinePlan, Confinement};
-        let root =
-            std::env::temp_dir().join(format!("letibot-term-confine-{}", std::process::id()));
+        let root = letibot_testenv::temp_dir()
+            .join(format!("letibot-term-confine-{}", std::process::id()));
         let project = root.join("project");
         let beside = root.join("beside");
         std::fs::create_dir_all(&project).unwrap();

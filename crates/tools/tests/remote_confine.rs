@@ -50,7 +50,7 @@ impl Rig {
     /// `readback` is the shell fragment the fake helper prints when asked to measure the boundary;
     /// `with_bwrap` is whether it pretends to be a helper at all.
     fn new(tag: &str, readback: &str, with_bwrap: bool) -> Rig {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = letibot_testenv::temp_dir().join(format!(
             "letibot-confine-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()

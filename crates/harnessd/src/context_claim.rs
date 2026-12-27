@@ -1035,7 +1035,7 @@ mod tests {
     /// The log line carries what tunes the floor.
     #[test]
     fn a_finding_is_logged_with_its_score_and_fill() {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = letibot_testenv::temp_dir().join(format!(
             "context-claim-log-{}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -1101,11 +1101,14 @@ mod tests {
             words_only < FLOOR,
             "the words alone scored {words_only:.3}, so there is a gap to show"
         );
-        let data =
-            std::env::temp_dir().join(format!("context-claim-tier-{}-{}", std::process::id(), {
+        let data = letibot_testenv::temp_dir().join(format!(
+            "context-claim-tier-{}-{}",
+            std::process::id(),
+            {
                 static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
                 N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            }));
+            }
+        ));
         let tier = letibot_embeddings::testing::planted(
             &data,
             &[&["full", "brimming"], &["stop", "halt"], &["will", "shall"]],

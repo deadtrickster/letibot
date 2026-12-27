@@ -353,7 +353,7 @@ mod tests {
         );
         assert!(!identity.as_str().contains(here.to_str().unwrap_or("")));
         // A folder that is not a repository is nobody, and not a guess.
-        let tmp = std::env::temp_dir().join(format!("lb-peer-id-{}", std::process::id()));
+        let tmp = letibot_testenv::temp_dir().join(format!("lb-peer-id-{}", std::process::id()));
         std::fs::create_dir_all(&tmp).unwrap();
         assert_eq!(identity_of(&tmp), None);
         assert_eq!(identity_of(Path::new("")), None);

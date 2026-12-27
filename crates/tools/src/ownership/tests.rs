@@ -232,7 +232,7 @@ struct Tree {
 }
 
 fn tree(tag: &str) -> Tree {
-    let root = std::env::temp_dir().join(format!("r423-{tag}-{}", std::process::id()));
+    let root = letibot_testenv::temp_dir().join(format!("r423-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("real/s-1/tmp/session")).expect("a scratch");
     std::fs::create_dir_all(root.join("outside")).expect("a directory");

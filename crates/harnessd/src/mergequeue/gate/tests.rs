@@ -17,7 +17,7 @@ fn step_said(run: &GateRun) -> String {
 /// reads the file the step is writing while it writes it.
 #[test]
 fn a_running_steps_tail_grows_between_two_reads() {
-    let dir = std::env::temp_dir().join(format!("letibot-gate-tail-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-gate-tail-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("the fixture's directory");
     let wt = dir.join("landing");
     std::fs::create_dir_all(&wt).expect("the landing tree");
@@ -94,7 +94,8 @@ fn a_running_steps_tail_grows_between_two_reads() {
 /// the whole file would be a `cargo test` log in a head's memory.
 #[test]
 fn the_tail_of_a_long_log_is_its_end_and_only_its_end() {
-    let dir = std::env::temp_dir().join(format!("letibot-gate-tailcap-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-gate-tailcap-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("the directory");
     let log = dir.join("step.log");
     let mut text = String::new();
@@ -128,7 +129,7 @@ fn the_tail_of_a_long_log_is_its_end_and_only_its_end() {
 /// rather than saying nothing (`tests/gate_memory.rs` covers the other half).
 #[test]
 fn a_steps_row_says_what_its_memory_did_and_uncapped_when_there_is_no_tree() {
-    let wt = std::env::temp_dir().join(format!("letibot-gate-unit-{}", std::process::id()));
+    let wt = letibot_testenv::temp_dir().join(format!("letibot-gate-unit-{}", std::process::id()));
     std::fs::create_dir_all(&wt).unwrap();
     let stop = AtomicBool::new(false);
     let alive = || true;
@@ -542,7 +543,8 @@ fn a_panic_quoting_the_refusal_phrases_is_red_not_infra() {
 /// it, and the run is unjudged, not red.
 #[test]
 fn a_step_that_refuses_writes_the_gates_refusals_file() {
-    let wt = std::env::temp_dir().join(format!("letibot-gate-refused-{}", std::process::id()));
+    let wt =
+        letibot_testenv::temp_dir().join(format!("letibot-gate-refused-{}", std::process::id()));
     std::fs::create_dir_all(&wt).unwrap();
     let stop = AtomicBool::new(false);
     let alive = || true;
@@ -600,7 +602,7 @@ fn the_row_names_every_apparatus_the_step_demanded() {
 /// the fact the 79c32c1 row did not keep.
 #[test]
 fn a_step_killed_by_a_signal_is_unjudged_and_its_row_says_the_signal() {
-    let wt = std::env::temp_dir().join(format!("letibot-gate-sig-{}", std::process::id()));
+    let wt = letibot_testenv::temp_dir().join(format!("letibot-gate-sig-{}", std::process::id()));
     std::fs::create_dir_all(&wt).unwrap();
     let stop = AtomicBool::new(false);
     let alive = || true;
@@ -753,7 +755,8 @@ fn a_steps_scratch_is_short_on_a_real_disk_and_gone_when_the_run_ends() {
     );
     // The scratch the production path makes, and what the step is told: a directory, outside the
     // tree, short, and gone when the run ends. Every one of those is a fact about the code.
-    let wt = std::env::temp_dir().join(format!("letibot-gate-scratch-{}", std::process::id()));
+    let wt =
+        letibot_testenv::temp_dir().join(format!("letibot-gate-scratch-{}", std::process::id()));
     std::fs::create_dir_all(&wt).unwrap();
     run_a_scratch_step(&wt);
 
@@ -771,7 +774,7 @@ fn a_steps_scratch_is_short_on_a_real_disk_and_gone_when_the_run_ends() {
     // there, or the scratch could not be made under it.
     let candidates = [
         PathBuf::from(GATE_TMP_ROOT),
-        std::env::temp_dir(),
+        letibot_testenv::temp_dir(),
         PathBuf::from("/var/tmp"),
         PathBuf::from("/tmp"),
     ];
@@ -846,7 +849,7 @@ fn the_builds_jobs_come_from_the_cap_and_never_exceed_the_cores() {
 /// under `uncapped` nothing at all (so a cargo step falls back to its own default).
 #[test]
 fn a_step_is_told_how_many_jobs_its_cap_pays_for() {
-    let wt = std::env::temp_dir().join(format!("letibot-gate-jobs-{}", std::process::id()));
+    let wt = letibot_testenv::temp_dir().join(format!("letibot-gate-jobs-{}", std::process::id()));
     std::fs::create_dir_all(&wt).unwrap();
     let stop = AtomicBool::new(false);
     let alive = || true;
@@ -935,7 +938,7 @@ fn a_step_and_everything_it_forks_keep_no_core() {
         "the box's hard limit is zero, so this test could not tell the gate's zero from the box's"
     );
 
-    let wt = std::env::temp_dir().join(format!("letibot-gate-core-{}", std::process::id()));
+    let wt = letibot_testenv::temp_dir().join(format!("letibot-gate-core-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&wt);
     std::fs::create_dir_all(&wt).unwrap();
     let stop = AtomicBool::new(false);
@@ -987,7 +990,7 @@ fn a_step_gives_itself_a_deliberate_oom_score() {
             "`/proc/self/oom_score_adj` readable, where both halves of this are read",
         );
     };
-    let wt = std::env::temp_dir().join(format!("letibot-gate-oom-{}", std::process::id()));
+    let wt = letibot_testenv::temp_dir().join(format!("letibot-gate-oom-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&wt);
     std::fs::create_dir_all(&wt).unwrap();
     let stop = AtomicBool::new(false);
@@ -1320,7 +1323,8 @@ fn a_machine_that_ran_out_of_descriptors_is_named_wherever_it_was_printed() {
 /// names the test, the target and the counts.
 #[test]
 fn a_failed_step_keeps_the_failure_that_was_hundreds_of_lines_above_its_end() {
-    let wt = std::env::temp_dir().join(format!("letibot-gate-excerpt-{}", std::process::id()));
+    let wt =
+        letibot_testenv::temp_dir().join(format!("letibot-gate-excerpt-{}", std::process::id()));
     std::fs::create_dir_all(&wt).unwrap();
     let stop = AtomicBool::new(false);
     let alive = || true;
@@ -1396,7 +1400,8 @@ fn a_row_whose_end_is_as_big_as_the_cap_allows_still_fits_beside_the_gate_note()
     text.push_str(&"x".repeat(EVIDENCE_BYTES));
     text.push('\n');
 
-    let log = std::env::temp_dir().join(format!("letibot-gate-cap-{}.log", std::process::id()));
+    let log =
+        letibot_testenv::temp_dir().join(format!("letibot-gate-cap-{}.log", std::process::id()));
     std::fs::write(&log, &text).unwrap();
     let row = judge(
         "cargo test --workspace --no-fail-fast",
@@ -1771,7 +1776,8 @@ fn the_end_of_a_stream_that_names_nothing_is_within_the_cap() {
 #[test]
 fn the_gate_env_passes_exactly_the_apparatus_and_nothing_else() {
     use std::collections::BTreeMap;
-    let root = std::env::temp_dir().join(format!("letibot-gate-apparatus-{}", std::process::id()));
+    let root =
+        letibot_testenv::temp_dir().join(format!("letibot-gate-apparatus-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let home = root.join("box-home");
     let file = |rel: &str| {
@@ -1914,7 +1920,7 @@ fn gate_step_env_is_isolated() {
         );
         return;
     }
-    let wt = std::env::temp_dir().join(format!("letibot-gate-env-{}", std::process::id()));
+    let wt = letibot_testenv::temp_dir().join(format!("letibot-gate-env-{}", std::process::id()));
     std::fs::create_dir_all(&wt).unwrap();
     let stop = AtomicBool::new(false);
     let alive = || true;
@@ -1976,7 +1982,8 @@ fn pids_in(path: &Path, log: &Path) -> Vec<u32> {
 fn a_step_whose_owner_is_sigkilled_leaves_no_orphan() {
     const CHILD: &str = "LETIBOT_TEST_GATE_ORPHAN_CHILD";
     const DIR: &str = "LETIBOT_TEST_GATE_ORPHAN_DIR";
-    let dir = std::env::temp_dir().join(format!("letibot-gate-orphan-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-gate-orphan-{}", std::process::id()));
     if std::env::var_os(CHILD).is_none() {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("the fixture");
@@ -2056,7 +2063,8 @@ const TICK_MS: u64 = 100;
 /// itself to the crates a branch touched.
 #[test]
 fn a_step_is_told_the_base_it_is_compared_against_and_what_changed() {
-    let dir = std::env::temp_dir().join(format!("letibot-gate-subject-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-gate-subject-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let steps = vec![
@@ -2100,7 +2108,8 @@ fn a_step_is_told_the_base_it_is_compared_against_and_what_changed() {
 /// failure when the base is one git cannot answer for (a rewritten target).
 #[test]
 fn a_subject_is_the_paths_two_commits_differ_by() {
-    let dir = std::env::temp_dir().join(format!("letibot-gate-subjset-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-gate-subjset-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     letibot_tools::testing::git(&dir)
@@ -2141,8 +2150,10 @@ fn a_subject_is_the_paths_two_commits_differ_by() {
 #[test]
 fn a_scratch_with_a_read_only_directory_in_it_is_still_removed() {
     use std::os::unix::fs::PermissionsExt;
-    let root = std::env::temp_dir().join(format!("letibot-scratch-ro-{}", std::process::id()));
-    let tree = std::env::temp_dir().join(format!("letibot-scratch-ro-wt-{}", std::process::id()));
+    let root =
+        letibot_testenv::temp_dir().join(format!("letibot-scratch-ro-{}", std::process::id()));
+    let tree =
+        letibot_testenv::temp_dir().join(format!("letibot-scratch-ro-wt-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     std::fs::create_dir_all(&tree).unwrap();
     let made = GateScratch::for_run_in(&root, &tree).expect("a scratch");
@@ -2166,7 +2177,7 @@ fn a_scratch_with_a_read_only_directory_in_it_is_still_removed() {
 /// gate host uses, and never started.
 #[test]
 fn a_local_step_demanding_absent_apparatus_is_not_started() {
-    let wt = std::env::temp_dir().join(format!("letibot-gate-noapp-{}", std::process::id()));
+    let wt = letibot_testenv::temp_dir().join(format!("letibot-gate-noapp-{}", std::process::id()));
     std::fs::create_dir_all(&wt).unwrap();
     let stop = AtomicBool::new(false);
     let alive = || true;
@@ -2194,7 +2205,7 @@ fn a_local_step_demanding_absent_apparatus_is_not_started() {
 /// for more, and sets 8 rather than leaving cargo's core-count default when it is uncapped.
 #[test]
 fn the_queues_gate_never_raises_the_build_jobs_above_the_default() {
-    let wt = std::env::temp_dir().join(format!("letibot-gate-qjobs-{}", std::process::id()));
+    let wt = letibot_testenv::temp_dir().join(format!("letibot-gate-qjobs-{}", std::process::id()));
     std::fs::create_dir_all(&wt).unwrap();
     let stop = AtomicBool::new(false);
     let alive = || true;
@@ -2220,7 +2231,8 @@ fn the_queues_gate_never_raises_the_build_jobs_above_the_default() {
 /// under the gate's tmp root, and an io budget or a plain sentence when io is not delegated.
 #[test]
 fn a_gate_step_runs_at_nice_19_bounded_jobs_threads_and_io() {
-    let wt = std::env::temp_dir().join(format!("letibot-gate-limits-{}", std::process::id()));
+    let wt =
+        letibot_testenv::temp_dir().join(format!("letibot-gate-limits-{}", std::process::id()));
     std::fs::create_dir_all(&wt).unwrap();
     let stop = AtomicBool::new(false);
     let alive = || true;

@@ -327,7 +327,8 @@ mod tests {
 
     #[test]
     fn a_missing_bridge_is_said_plainly() {
-        let gone = std::env::temp_dir().join(format!("lb-no-bridge-{}.sock", std::process::id()));
+        let gone =
+            letibot_testenv::temp_dir().join(format!("lb-no-bridge-{}.sock", std::process::id()));
         let e = ask(&gone, &json!({})).unwrap_err();
         assert!(
             matches!(&e.outcome, letibot_transcript::ToolOutcome::Failed { reason, .. }

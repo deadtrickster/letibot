@@ -304,7 +304,7 @@ mod tests {
     use super::*;
 
     fn scratch(tag: &str) -> PathBuf {
-        let p = std::env::temp_dir().join(format!(
+        let p = letibot_testenv::temp_dir().join(format!(
             "letibot-gate-cache-policy-{tag}-{}",
             std::process::id()
         ));

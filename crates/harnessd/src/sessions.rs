@@ -8350,7 +8350,7 @@ mod operator_run_failures {
         let Some(gguf) = crate::vocab_gguf() else {
             return;
         };
-        let dir = std::env::temp_dir().join(format!(
+        let dir = letibot_testenv::temp_dir().join(format!(
             "letibot-bang-settle-{}-{}",
             std::process::id(),
             letibot_sessionlog::registry::now_ms()
@@ -8436,7 +8436,7 @@ mod seat_slots {
         let Some(gguf) = crate::vocab_gguf() else {
             return;
         };
-        let dir = std::env::temp_dir().join(format!(
+        let dir = letibot_testenv::temp_dir().join(format!(
             "letibot-seat-slots-{}-{}",
             std::process::id(),
             letibot_sessionlog::registry::now_ms()
@@ -8716,7 +8716,7 @@ mod models_at_the_slash_door {
     /// The config of a session sitting between turns with a door to be switched FROM: its own
     /// store, its own providers file, and an endpoint nothing serves.
     fn an_idle_session_cfg(tag: &str) -> (std::path::PathBuf, Config) {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = letibot_testenv::temp_dir().join(format!(
             "letibot-{tag}-{}-{}",
             std::process::id(),
             letibot_sessionlog::registry::now_ms()

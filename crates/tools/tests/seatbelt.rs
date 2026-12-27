@@ -20,7 +20,7 @@ struct Fixture {
 
 impl Fixture {
     fn new(tag: &str) -> Fixture {
-        let root = std::env::temp_dir().join(format!(
+        let root = letibot_testenv::temp_dir().join(format!(
             "letibot-seatbelt-{}-{tag}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -424,10 +424,11 @@ fn the_profile_is_written_outside_the_checkout() {
 
 #[test]
 fn a_session_tmp_spelled_through_a_symlink_is_writable() {
-    // `std::env::temp_dir()` is `/var/folders/..`, a symlink into `/private/var`, and the
+    // `letibot_testenv::temp_dir()` is `/var/folders/..`, a symlink into `/private/var`, and the
     // kernel matches the resolved path. A session tmp is handed over in the spelled form.
     let f = Fixture::new("symtmp");
-    let spelled = std::env::temp_dir().join(format!("letibot-symtmp-{}", std::process::id()));
+    let spelled =
+        letibot_testenv::temp_dir().join(format!("letibot-symtmp-{}", std::process::id()));
     let view = ViewSpec::project_only(f.project())
         .with_home(HomeView::Dir(f.home()))
         .with_tmp(TmpView::Session(spelled.clone()));

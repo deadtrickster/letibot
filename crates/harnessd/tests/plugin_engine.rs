@@ -45,7 +45,7 @@ fn host(tmp: &Path) -> Arc<PluginHost> {
 }
 
 fn tempdir(what: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!(
+    let path = letibot_testenv::temp_dir().join(format!(
         "letibot-plugin-engine-{what}-{}",
         std::process::id()
     ));

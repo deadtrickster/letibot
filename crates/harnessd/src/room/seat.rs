@@ -397,7 +397,8 @@ mod tests {
     #[test]
     fn a_links_facts_and_status_reach_the_rooms_roster() {
         let id = "s-seat-link";
-        let dir = std::env::temp_dir().join(format!("letibot-seat-link-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-seat-link-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("room.sock");
         let server = letibot_room::Server::serve(&path, letibot_room::Room::new())
@@ -438,7 +439,8 @@ mod tests {
     /// line rings the owner only when it names the scope; otherwise it waits as a note.
     #[test]
     fn a_passing_line_rings_only_the_seat_whose_scope_it_names() {
-        let dir = std::env::temp_dir().join(format!("letibot-seat-ring-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-seat-ring-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("room.sock");
         let _server = letibot_room::Server::serve(&path, letibot_room::Room::new())
@@ -527,7 +529,8 @@ mod tests {
 
     #[test]
     fn the_place_is_read_from_git_files_for_a_checkout_and_a_worktree() {
-        let root = std::env::temp_dir().join(format!("letibot-seat-git-{}", std::process::id()));
+        let root =
+            letibot_testenv::temp_dir().join(format!("letibot-seat-git-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let main = root.join("letibot");
         let wt = root.join("wt-x");
@@ -568,7 +571,8 @@ mod tests {
     /// nobody's, and a seat there publishes no branch rather than a child's.
     #[test]
     fn a_parent_holding_two_repositories_gives_the_seat_no_branch() {
-        let root = std::env::temp_dir().join(format!("letibot-seat-two-{}", std::process::id()));
+        let root =
+            letibot_testenv::temp_dir().join(format!("letibot-seat-two-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for name in ["alpha", "beta"] {
             let repo = root.join(name);

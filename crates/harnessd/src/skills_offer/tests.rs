@@ -99,7 +99,7 @@ fn a_load(name: &str) -> ToolCall {
 
 /// A directory that removes itself, for the log.
 fn logs(name: &str) -> PathBuf {
-    let p = std::env::temp_dir().join(format!(
+    let p = letibot_testenv::temp_dir().join(format!(
         "harnessd-skills-offer-{name}-{}-{}",
         std::process::id(),
         now_secs()
@@ -136,7 +136,7 @@ fn a_subject_in_none_of_the_skills_words_is_offered_by_the_second_tier() {
         "the words share nothing with any frontmatter"
     );
 
-    let data = std::env::temp_dir().join(format!(
+    let data = letibot_testenv::temp_dir().join(format!(
         "harnessd-skills-tier-{}-{}",
         std::process::id(),
         now_secs()
@@ -517,7 +517,7 @@ fn a_skill_the_seat_cannot_use_is_not_offered() {
         for o in &offers.open {
             seen.push(o.name.clone());
         }
-        let logs = std::env::temp_dir().join(format!(
+        let logs = letibot_testenv::temp_dir().join(format!(
             "harnessd-skills-seat-{}-{}",
             std::process::id(),
             now_secs()
@@ -637,7 +637,7 @@ fn an_offer_skips_the_skill_whose_capability_this_seat_lacks() {
     assert_eq!(names, ["plugin-pane"], "the page is not offered: {names:?}");
 
     // And the refusal is measured, not silent: the log carries the seat's own sentence.
-    let logs = std::env::temp_dir().join(format!(
+    let logs = letibot_testenv::temp_dir().join(format!(
         "harnessd-skills-when-{}-{}",
         std::process::id(),
         now_secs()
@@ -1303,7 +1303,7 @@ fn the_shadows_picks_are_the_offers_under_the_same_rules() {
     let tail = format!("{:?}", offers.tail());
     assert!(tail.contains("shadow reviewer picked it"), "{tail}");
     assert!(tail.contains("make the talk slides"), "{tail}");
-    let logs = std::env::temp_dir().join(format!(
+    let logs = letibot_testenv::temp_dir().join(format!(
         "harnessd-skills-adopt-{}-{}",
         std::process::id(),
         now_secs()

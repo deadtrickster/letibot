@@ -168,7 +168,7 @@ pub mod fixture {
     impl Dir {
         pub fn new(tag: &str) -> Dir {
             static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let p = std::env::temp_dir().join(format!(
+            let p = letibot_testenv::temp_dir().join(format!(
                 "harnessd-embeddings-{tag}-{}-{}-{}",
                 std::process::id(),
                 letibot_metrics::now_ms(),

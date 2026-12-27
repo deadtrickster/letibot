@@ -112,7 +112,7 @@ fn a_command_that_exits_125_ran_and_did_not_fail_to_join_its_scope() {
 /// written is a launcher failure and the command is not run.
 #[test]
 fn a_scope_that_cannot_be_joined_still_says_the_command_never_ran() {
-    let dir = std::env::temp_dir().join(format!("letibot-notscoped-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-notscoped-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("scratch");
     let host = HostProcesses::with_tree(&dir, Box::new(Unjoinable))
         .with_shell(vec!["/bin/sh".into(), "-c".into()]);
@@ -192,7 +192,7 @@ impl ScopeTree for Unjoinable {
         Ok(ScopeId {
             kind,
             name: name.to_string(),
-            path: std::env::temp_dir().join(format!("letibot-unjoinable-{name}")),
+            path: letibot_testenv::temp_dir().join(format!("letibot-unjoinable-{name}")),
         })
     }
     fn members(&self, _scope: &ScopeId) -> Result<Vec<u32>, ExecError> {

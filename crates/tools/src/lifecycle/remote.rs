@@ -1680,7 +1680,8 @@ mod tests {
     /// checkout is one only because of the `.git` in it.
     #[test]
     fn the_listing_names_a_checkout_and_a_fanout_dir_and_no_mirror() {
-        let dir = std::env::temp_dir().join(format!("letibot-listing-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-listing-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let root = dir.join("root");
         let at = |rel: &str, file: Option<&str>| {
@@ -1775,7 +1776,7 @@ mod tests {
     /// and the sizes it reports are what it freed.
     #[test]
     fn sweeping_a_home_frees_the_build_output_and_keeps_the_stamp() {
-        let dir = std::env::temp_dir().join(format!("letibot-sweep-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir().join(format!("letibot-sweep-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let home = dir.join("root/.letibot-home/s-1");
         for (at, bytes) in [
@@ -1844,7 +1845,8 @@ mod tests {
     /// them, and a sweep that finds nothing removes what it was told to keep.
     #[test]
     fn a_sweep_refuses_while_a_process_carries_the_placements_mark() {
-        let dir = std::env::temp_dir().join(format!("letibot-live-mark-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-live-mark-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let home = dir.join("root/.letibot-home/s-9");
         std::fs::create_dir_all(home.join("target")).unwrap();
@@ -1882,7 +1884,7 @@ mod tests {
     /// The renewal changes the one field and leaves the rest of the stamp where it was.
     #[test]
     fn renewing_a_lease_edits_one_field() {
-        let dir = std::env::temp_dir().join(format!("letibot-renew-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir().join(format!("letibot-renew-{}", std::process::id()));
         let root = dir.join("root");
         let home = owner_root(&root, "s-1");
         std::fs::create_dir_all(&home).unwrap();

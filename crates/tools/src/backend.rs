@@ -1942,7 +1942,7 @@ mod tests {
     /// is right; the accessor answers where the boundary is, not where the session works.
     #[test]
     fn a_seat_rooted_at_the_host_still_reports_its_own_workspace() {
-        let dir = std::env::temp_dir()
+        let dir = letibot_testenv::temp_dir()
             .canonicalize()
             .expect("a canonical temp dir");
         // `writable` rather than `executable`: the same root and the same `with_cwd`,

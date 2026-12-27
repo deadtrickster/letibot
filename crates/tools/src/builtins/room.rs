@@ -665,8 +665,8 @@ mod tests {
     /// bytes on the session's behalf, so the directory it may read from is the one it works in.
     #[test]
     fn an_attachment_outside_the_workspace_is_refused() {
-        let root =
-            std::env::temp_dir().join(format!("letibot-room-attach-tool-{}", std::process::id()));
+        let root = letibot_testenv::temp_dir()
+            .join(format!("letibot-room-attach-tool-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let ws = root.join("ws");
         std::fs::create_dir_all(ws.join("shots")).expect("a workspace");

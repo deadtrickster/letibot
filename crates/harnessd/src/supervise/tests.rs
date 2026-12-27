@@ -553,7 +553,7 @@ fn a_tick_that_cannot_read_its_records_is_reported_rather_than_looking_quiet() {
 /// pass
 #[test]
 fn the_ssh_probe_reads_a_job_directory_in_one_pass() {
-    let root = std::env::temp_dir().join(format!(
+    let root = letibot_testenv::temp_dir().join(format!(
         "letibot-supervise-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
@@ -649,7 +649,7 @@ fn a_host(name: &str) -> Option<(std::path::PathBuf, Arc<letibot_tools::exec::Ho
         "a process-lifetime tree (cgroup v2; process groups on macOS)",
         letibot_tools::host_tree().is_ok(),
     )?;
-    let root = std::env::temp_dir().join(format!(
+    let root = letibot_testenv::temp_dir().join(format!(
         "letibot-supervise-host-{name}-{pid}",
         pid = std::process::id()
     ));
@@ -861,7 +861,7 @@ fn a_restarted_host_adopts_a_live_job_from_its_record() {
 /// other, and the refusal names the pattern.
 #[test]
 fn a_never_touch_process_survives_a_teardown_and_the_pattern_is_named() {
-    let dir = std::env::temp_dir().join(format!("letibot-never-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-never-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("scratch");
     let file = dir.join("hosts.toml");
@@ -931,7 +931,8 @@ fn a_never_touch_process_survives_a_teardown_and_the_pattern_is_named() {
 /// RH9 left open, closed.
 #[test]
 fn a_never_touch_process_on_this_box_survives_a_teardown_and_a_deadline() {
-    let dir = std::env::temp_dir().join(format!("letibot-never-local-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-never-local-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("scratch");
     let file = dir.join("hosts.toml");
@@ -1016,7 +1017,8 @@ fn a_never_touch_process_on_this_box_survives_a_teardown_and_a_deadline() {
 fn a_local_record_with_no_list_is_not_refused() {
     let mut r = rec("s-a", "j1", None, 4242);
     r.command = "/usr/local/bin/etcd-fuzz".into();
-    let dir = std::env::temp_dir().join(format!("letibot-never-nolist-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-never-nolist-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("scratch");
     let file = dir.join("hosts.toml");
@@ -1067,7 +1069,7 @@ fn stamp(home: &std::path::Path) -> letibot_tools::lifecycle::RemoteOwner {
 /// owner whose daemon is gone renews nothing: an abandoned home has to age out.
 #[test]
 fn a_session_with_no_open_job_still_renews_the_lease_on_its_host() {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = letibot_testenv::temp_dir().join(format!(
         "letibot-supervise-renew-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()

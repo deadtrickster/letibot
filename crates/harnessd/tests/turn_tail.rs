@@ -122,7 +122,7 @@ fn seed(path: &std::path::Path, session_id: &str) {
 }
 
 fn temp_dir(tag: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = letibot_testenv::temp_dir().join(format!(
         "{tag}-{}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()

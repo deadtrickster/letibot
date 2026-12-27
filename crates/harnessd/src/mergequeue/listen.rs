@@ -178,7 +178,7 @@ mod tests {
     use super::*;
 
     fn folder(tag: &str) -> (std::path::PathBuf, Store) {
-        let dir = std::env::temp_dir().join(format!("listen-{tag}-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir().join(format!("listen-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         for n in ["a", "b", "c"] {
             let p = dir.join(n);

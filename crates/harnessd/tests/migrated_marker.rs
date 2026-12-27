@@ -74,7 +74,7 @@ fn store_with_a_moved_session(path: &std::path::Path) -> Store {
 /// back is what removes the mark.
 #[test]
 fn the_listing_names_the_host_a_moved_session_lives_on() {
-    let dir = std::env::temp_dir().join(format!("letibot-marker-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-marker-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a scratch dir");
     let path = dir.join("sessions.db");
@@ -121,7 +121,8 @@ fn the_listing_names_the_host_a_moved_session_lives_on() {
 /// the model would be answering in.
 #[test]
 fn a_session_that_lives_on_a_host_is_refused_by_name() {
-    let dir = std::env::temp_dir().join(format!("letibot-marker-open-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-marker-open-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a scratch dir");
     let path = dir.join("sessions.db");

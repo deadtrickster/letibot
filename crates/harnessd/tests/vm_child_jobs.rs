@@ -118,7 +118,7 @@ exit 0
 fn fake_firecode() -> PathBuf {
     static BIN: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     BIN.get_or_init(|| {
-        let dir = std::env::temp_dir().join(format!("r173-firecode-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir().join(format!("r173-firecode-{}", std::process::id()));
         let bin = dir.join("bin").join("firecode");
         std::fs::create_dir_all(bin.parent().expect("a bin directory")).expect("the fake's bin");
         letibot_tools::testing::write_stub(&bin, FIRECODE);
@@ -187,7 +187,7 @@ exec "${cmd[@]}"
 fn fake_bwrap() -> PathBuf {
     static BIN: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     BIN.get_or_init(|| {
-        let dir = std::env::temp_dir().join(format!("r173-firecode-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir().join(format!("r173-firecode-{}", std::process::id()));
         let bin = dir.join("bin").join("bwrap");
         std::fs::create_dir_all(bin.parent().expect("a bin directory")).expect("the fake's bin");
         letibot_tools::testing::write_stub(&bin, &BWRAP.replace("READBACK", FAKE_READBACK));

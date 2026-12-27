@@ -672,8 +672,8 @@ mod tests {
     use letibot_tools::builtins::external::mcp::McpCatalog;
 
     fn checkout(test: &str) -> std::path::PathBuf {
-        let d =
-            std::env::temp_dir().join(format!("letibot-mcp-json-{}-{test}", std::process::id()));
+        let d = letibot_testenv::temp_dir()
+            .join(format!("letibot-mcp-json-{}-{test}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(
             d.join(".mcp.json"),
@@ -748,8 +748,8 @@ mod tests {
 
     #[cfg(unix)]
     fn token_dir(test: &str) -> PathBuf {
-        let d =
-            std::env::temp_dir().join(format!("letibot-mcp-token-{}-{test}", std::process::id()));
+        let d = letibot_testenv::temp_dir()
+            .join(format!("letibot-mcp-token-{}-{test}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         d
     }
@@ -985,8 +985,8 @@ mod tests {
 
     /// A session config whose user file is `file` under a fresh directory.
     fn live_cfg(test: &str, body: &str) -> (Config, PathBuf) {
-        let d =
-            std::env::temp_dir().join(format!("letibot-mcp-live-{}-{test}", std::process::id()));
+        let d = letibot_testenv::temp_dir()
+            .join(format!("letibot-mcp-live-{}-{test}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let file = d.join("leticode.toml");

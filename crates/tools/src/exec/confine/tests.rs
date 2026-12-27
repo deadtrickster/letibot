@@ -305,7 +305,7 @@ fn no_confinement_refuses_and_names_what_is_missing() {
 /// whose parent is absent gets none, because bwrap would make the parents in the real tree.
 #[test]
 fn a_protected_path_that_is_not_there_is_still_bound_read_only() {
-    let dir = std::env::temp_dir().join(format!("letibot-protect-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-protect-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("common/present")).expect("a fixture tree");
     let view = ViewSpec::project_only(&dir)
@@ -350,7 +350,7 @@ fn a_protected_path_that_is_not_there_is_still_bound_read_only() {
 /// of it. Nothing is bound twice, and the mask is the whole of what the view hides.
 #[test]
 fn a_wide_view_binds_the_machine_and_masks_the_stores_it_is_given() {
-    let dir = std::env::temp_dir().join(format!("letibot-wide-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-wide-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let home = dir.join("home");
     std::fs::create_dir_all(home.join(".ssh")).expect("a fake store");
@@ -434,7 +434,7 @@ fn a_wide_view_binds_the_machine_and_masks_the_stores_it_is_given() {
 /// cannot make a mount point in that read-only tmpfs: no mount is emitted for it.
 #[test]
 fn nothing_is_mounted_inside_a_directory_masked_as_empty() {
-    let dir = std::env::temp_dir().join(format!("letibot-wide-in-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-wide-in-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let home = dir.join("home");
     let store = home.join(".local/share/letibot");
@@ -471,7 +471,8 @@ fn nothing_is_mounted_inside_a_directory_masked_as_empty() {
 /// with a token inside a data directory covered and a top-level secret not mounted at all.
 #[test]
 fn the_masked_store_mounts_its_data_read_only_and_covers_its_secrets() {
-    let dir = std::env::temp_dir().join(format!("letibot-store-data-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-store-data-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let home = dir.join("home");
     let store = home.join(".local/share/letibot");
@@ -531,7 +532,8 @@ fn the_masked_store_mounts_its_data_read_only_and_covers_its_secrets() {
 /// far machine.
 #[test]
 fn the_masked_config_dir_mounts_the_ssh_pair_and_a_granted_key_and_denies_the_rest() {
-    let dir = std::env::temp_dir().join(format!("letibot-config-dir-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-config-dir-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let home = dir.join("home");
     let config = home.join(".config/letibot");
@@ -596,7 +598,7 @@ fn the_masked_config_dir_mounts_the_ssh_pair_and_a_granted_key_and_denies_the_re
 #[test]
 fn the_wide_seats_masks_are_the_list_the_macos_seat_denies() {
     use crate::exec::seat;
-    let dir = std::env::temp_dir().join(format!("letibot-parity-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-parity-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let home = dir.join("operator");
     let mut want: Vec<PathBuf> = crate::exec::seatbelt::deny_under_home(true)
@@ -666,7 +668,7 @@ fn the_wide_seats_masks_are_the_list_the_macos_seat_denies() {
 /// One socket in a directory is not a socket a view masks by name.
 #[test]
 fn a_runtime_directory_is_covered_and_only_the_temp_roots_socket_is_masked() {
-    let dir = std::env::temp_dir().join(format!("letibot-dsock-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-dsock-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let run = dir.join("run/letibot");
     std::fs::create_dir_all(&run).unwrap();
@@ -703,7 +705,7 @@ fn a_runtime_directory_is_covered_and_only_the_temp_roots_socket_is_masked() {
 /// attached to, and no bwrap argument names a socket that its owner could have removed.
 #[test]
 fn the_wide_seat_reaches_only_the_socket_it_was_given() {
-    let dir = std::env::temp_dir().join(format!("letibot-dwide-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-dwide-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let run = dir.join("run/letibot");
     std::fs::create_dir_all(&run).unwrap();
@@ -736,7 +738,7 @@ fn the_wide_seat_reaches_only_the_socket_it_was_given() {
 /// the socket's owner removes it first, which is this bug.
 #[test]
 fn a_covered_directory_is_one_mount_and_names_no_socket_inside_it() {
-    let dir = std::env::temp_dir().join(format!("letibot-cover-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-cover-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let run = dir.join("run/letibot");
     std::fs::create_dir_all(&run).unwrap();
@@ -796,7 +798,7 @@ fn a_covered_directory_is_one_mount_and_names_no_socket_inside_it() {
 #[test]
 fn the_wide_seats_persistence_and_history_rules_hold_in_both_renderings() {
     use crate::exec::{seat, seatbelt};
-    let dir = std::env::temp_dir().join(format!("letibot-persist-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-persist-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let home = dir.join("operator");
     std::fs::create_dir_all(home.join(".config/git")).expect("a fake home");
@@ -878,7 +880,7 @@ fn the_wide_seats_persistence_and_history_rules_hold_in_both_renderings() {
 #[test]
 fn a_grant_reaches_a_store_and_the_store_is_masked_and_the_toolchain_is_not() {
     use crate::exec::seat;
-    let dir = std::env::temp_dir().join(format!("letibot-grantmask-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-grantmask-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let home = dir.join("operator");
     let cargo = home.join(".cargo");
@@ -1029,11 +1031,13 @@ fn an_absence_note_names_the_boundary_key_or_says_none_grants_it() {
 
 #[test]
 fn a_hidden_file_inside_the_view_is_replaced_by_dev_null_and_one_outside_is_left_alone() {
-    let dir = std::env::temp_dir().join(format!("letibot-hidden-argv-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-hidden-argv-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let sock = dir.join("room-x.sock");
     std::fs::write(&sock, "").unwrap();
-    let outside = std::env::temp_dir().join(format!("elsewhere-room-{}.sock", std::process::id()));
+    let outside =
+        letibot_testenv::temp_dir().join(format!("elsewhere-room-{}.sock", std::process::id()));
     let _ = std::fs::write(&outside, "");
     let view = ViewSpec::project_only(&dir)
         .hiding(&sock)
@@ -1459,7 +1463,8 @@ fn a_program_outside(view: &ViewSpec) -> (String, PathBuf) {
 /// `ENOENT` inside, which reads as "no such file" about a file that is right there on the host.
 #[test]
 fn a_launch_binds_the_program_the_view_does_not_hold() {
-    let project = std::env::temp_dir().join(format!("confine-program-{}", std::process::id()));
+    let project =
+        letibot_testenv::temp_dir().join(format!("confine-program-{}", std::process::id()));
     std::fs::create_dir_all(&project).expect("a project directory");
     let view = ViewSpec {
         system: Vec::new(),
@@ -1505,7 +1510,7 @@ fn a_launch_binds_the_program_the_view_does_not_hold() {
 /// starts its server from one that ends as soon as the start returns.
 #[test]
 fn a_launch_its_client_owns_does_not_die_with_the_thread_that_started_it() {
-    let project = std::env::temp_dir().join(format!("confine-owned-{}", std::process::id()));
+    let project = letibot_testenv::temp_dir().join(format!("confine-owned-{}", std::process::id()));
     std::fs::create_dir_all(&project).expect("a project directory");
     let boundary = Boundary {
         view: ViewSpec::project_only(&project),
@@ -1551,7 +1556,7 @@ fn on_path(name: &str) -> Option<PathBuf> {
 #[test]
 #[should_panic(expected = "no program on this PATH is outside the fixture's view")]
 fn a_fixture_that_finds_no_program_outside_fails_instead_of_passing() {
-    let mut view = ViewSpec::project_only(std::env::temp_dir());
+    let mut view = ViewSpec::project_only(letibot_testenv::temp_dir());
     for dir in std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()) {
         view = view.granting(Grant::ReadOnly {
             path: dir,
@@ -1565,7 +1570,7 @@ fn a_fixture_that_finds_no_program_outside_fails_instead_of_passing() {
 fn an_absence_note_names_the_grant_that_would_allow_the_path_in() {
     // The grant is the only thing that changes the answer, so a note that stops at "absent"
     // leaves the model with no move but to ask again.
-    let project = std::env::temp_dir().join(format!("letibot-view-{}", std::process::id()));
+    let project = letibot_testenv::temp_dir().join(format!("letibot-view-{}", std::process::id()));
     std::fs::create_dir_all(&project).expect("fixture project");
     let b = a_boundary_over(&project);
     let real = a_dir_outside(&b.view);
@@ -1594,7 +1599,8 @@ fn an_absence_note_names_the_grant_that_would_allow_the_path_in() {
 fn a_missing_program_is_named_as_the_path_the_view_does_not_contain() {
     // `cargo: command not found` names no path at all, so the scan found nothing and the
     // model was left reading the boundary as a broken toolchain.
-    let project = std::env::temp_dir().join(format!("letibot-view-cmd-{}", std::process::id()));
+    let project =
+        letibot_testenv::temp_dir().join(format!("letibot-view-cmd-{}", std::process::id()));
     std::fs::create_dir_all(&project).expect("fixture project");
     let b = a_boundary_over(&project);
     let (name, program) = a_program_outside(&b.view);
@@ -1623,7 +1629,8 @@ fn a_missing_program_is_named_as_the_path_the_view_does_not_contain() {
 /// `docker run -v /tmp:/hosttmp` must not ask the operator to grant `/hosttmp/c-*`.
 #[test]
 fn a_path_this_host_does_not_have_raises_no_grant_card() {
-    let project = std::env::temp_dir().join(format!("letibot-view-host-{}", std::process::id()));
+    let project =
+        letibot_testenv::temp_dir().join(format!("letibot-view-host-{}", std::process::id()));
     std::fs::create_dir_all(&project).expect("fixture project");
     let b = a_boundary_over(&project);
     for said in [
@@ -1639,7 +1646,8 @@ fn a_path_this_host_does_not_have_raises_no_grant_card() {
 /// decision nobody was asked for.
 #[test]
 fn a_missing_program_is_a_path_the_grant_card_is_raised_for() {
-    let project = std::env::temp_dir().join(format!("letibot-view-grant-{}", std::process::id()));
+    let project =
+        letibot_testenv::temp_dir().join(format!("letibot-view-grant-{}", std::process::id()));
     std::fs::create_dir_all(&project).expect("fixture project");
     let b = a_boundary_over(&project);
     let (name, program) = a_program_outside(&b.view);
@@ -1668,7 +1676,7 @@ fn a_missing_program_is_a_path_the_grant_card_is_raised_for() {
 fn an_agent_socket_is_forwardable_and_a_key_file_is_not() {
     // The subtle credential case as a test: the mechanism accepts a socket and refuses
     // anything else, because usable-without-readable is a property of the socket.
-    let dir = std::env::temp_dir().join(format!("letibot-agent-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-agent-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     let key = dir.join("id_rsa");
     std::fs::write(&key, "-----BEGIN OPENSSH PRIVATE KEY-----\n").expect("fixture key");
@@ -1894,7 +1902,7 @@ fn the_argv_seals_the_boundary_and_asserts_the_seal_took() {
 fn a_helper_setup_failure_is_not_reported_as_the_commands_answer() {
     // The shape that is easy to miss: the wrong answer here is not `ok`, it is "the
     // command ran and exited non-zero".
-    let dir = std::env::temp_dir();
+    let dir = letibot_testenv::temp_dir();
     let b = Bwrap {
         helper: PathBuf::from("/usr/bin/bwrap"),
         boundary: Boundary {
@@ -1920,7 +1928,7 @@ fn a_views_own_paths_are_made_real_so_a_mask_never_hangs_off_a_link() {
     // bwrap creates a mount's DESTINATION through the spelling it is handed, so one mask hanging
     // off a link refuses the whole argv with `Can't mkdir parents`, e.g. a `$HOME` under a scratch
     // root's `/tmp/lbt-<pid>` link.
-    let dir = std::env::temp_dir().join(format!("letibot-realpaths-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-realpaths-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let real = dir.join("real");
     std::fs::create_dir_all(real.join("home")).expect("a home");
@@ -1955,7 +1963,7 @@ fn a_name_a_view_keeps_inside_a_covered_dir_is_kept_as_the_program_spells_it() {
     // The last component of a `kept` entry is often a symlink (an agent socket under
     // `/run/user/<uid>/…`, `~/.cargo` -> `/data/cargo`). Canonicalising the WHOLE path would move
     // the bind to the target, and the name the tools use would answer ENOENT.
-    let dir = std::env::temp_dir().join(format!("letibot-keepname-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-keepname-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let project = dir.join("project");
     std::fs::create_dir_all(&project).expect("a project");
@@ -2008,7 +2016,7 @@ fn every_bind_in_a_wide_view_has_a_source_that_is_there() {
     // bwrap refuses the whole argv when a bind's SOURCE is missing, so one dotfile the operator
     // does not have would stop the session from opening: nothing may be bound from itself.
     use crate::exec::seat;
-    let dir = std::env::temp_dir().join(format!("letibot-missdot-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-missdot-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let home = dir.join("operator");
     std::fs::create_dir_all(&home).expect("a bare home");
@@ -2102,7 +2110,7 @@ fn a_missing_helper_is_a_refusal_that_names_the_kernel_policy_too() {
 /// accept inside the view's user namespace, where the host's root is nobody.
 #[test]
 fn a_drop_in_directory_is_emptied_only_when_it_holds_only_systemds() {
-    let dir = std::env::temp_dir().join(format!("letibot-dropins-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-dropins-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let systemd = dir.join("systemd");
     let operator = dir.join("operator");
@@ -2178,7 +2186,8 @@ fn a_drop_in_directory_is_emptied_only_when_it_holds_only_systemds() {
 /// that `ssh -G` then parses inside the view, is the Linux test below.
 #[test]
 fn the_argv_carries_the_drop_in_mount_the_decision_chose() {
-    let dir = std::env::temp_dir().join(format!("letibot-dropin-argv-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-dropin-argv-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let systemd = dir.join("systemd");
     let operator = dir.join("operator");
@@ -2229,7 +2238,8 @@ fn the_argv_carries_the_drop_in_mount_the_decision_chose() {
 /// not there: bwrap would make the missing mount point in the operator's `/etc`.
 #[test]
 fn cover_empty_mounts_only_a_directory_that_is_there() {
-    let dir = std::env::temp_dir().join(format!("letibot-cover-empty-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-cover-empty-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("there")).expect("a directory");
     let mut a: Vec<Piece> = Vec::new();
@@ -2267,7 +2277,7 @@ fn cover_empty_mounts_only_a_directory_that_is_there() {
 #[cfg(target_os = "linux")]
 #[test]
 fn ssh_g_parses_in_the_wide_views_argv() {
-    let dir = std::env::temp_dir().join(format!("letibot-ssh-g-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-ssh-g-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let home = dir.join("operator");
     std::fs::create_dir_all(&home).expect("a bare home");
@@ -2402,7 +2412,7 @@ struct Ground {
 
 impl Ground {
     fn new(tag: &str) -> Ground {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = letibot_testenv::temp_dir().join(format!(
             "letibot-read-narrowing-{}-{tag}",
             std::process::id()
         ));
@@ -2887,7 +2897,8 @@ fn a_read_grant_at_or_under_the_views_own_filesystems_adds_no_mount() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_read_grant_over_the_workspace_still_writes_inside_a_real_boundary() {
-    let dir = std::env::temp_dir().join(format!("letibot-grant-write-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-grant-write-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let work = dir.join("work");
     std::fs::create_dir_all(&work).expect("a workspace");
@@ -2948,7 +2959,8 @@ fn a_read_grant_over_the_workspace_still_writes_inside_a_real_boundary() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_gone_writable_root_does_not_refuse_the_argv_it_is_released_in() {
-    let dir = std::env::temp_dir().join(format!("letibot-grant-gone-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-grant-gone-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let work = dir.join("work");
     std::fs::create_dir_all(&work).expect("a workspace");

@@ -6290,7 +6290,7 @@ mod unconfined_by_inheritance_tests {
     /// A store holding `rows` - `(id, role, parent)`, in order - and the id of the LAST
     /// one, which is the session the walk is asked about.
     fn chain(tag: &str, rows: &[(&str, Option<&str>, Option<&str>)]) -> (Store, String) {
-        let path = std::env::temp_dir().join(format!(
+        let path = letibot_testenv::temp_dir().join(format!(
             "letibot-inherit-{tag}-{}-{}.db",
             std::process::id(),
             letibot_sessionlog::registry::now_ms()
@@ -6949,7 +6949,8 @@ mod mac_default_seat_tests {
     use super::*;
 
     fn checkout() -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("letibot-macseat-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-macseat-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a checkout");
         dir.canonicalize().expect("a checkout path")
     }
@@ -7009,7 +7010,7 @@ mod mac_default_seat_tests {
         let (p, _) = placed(true);
         let dir = checkout();
         let outside =
-            std::env::temp_dir().join(format!("letibot-macseat-out-{}", std::process::id()));
+            letibot_testenv::temp_dir().join(format!("letibot-macseat-out-{}", std::process::id()));
         std::fs::create_dir_all(&outside).expect("a directory outside the checkout");
         let run = |script: String| {
             p.backend
@@ -7051,7 +7052,8 @@ mod mac_default_seat_tests {
             return letibot_tokencore::apparatus::absent("a seatbelt boundary the probe accepts");
         }
         let (p, _) = placed_in(true, Some(letibot_tools::mode::Mode::WRITES_ALLOWED));
-        let extra = std::env::temp_dir().join(format!("letibot-macseat-g-{}", std::process::id()));
+        let extra =
+            letibot_testenv::temp_dir().join(format!("letibot-macseat-g-{}", std::process::id()));
         std::fs::create_dir_all(&extra).expect("a directory to grant");
         p.backend
             .grant_into_view(&extra.canonicalize().expect("path"), false, "test")
@@ -7131,7 +7133,8 @@ mod embedder_warning_tests {
 
     #[test]
     fn a_failed_embedder_and_a_first_fetch_are_warnings_on_the_hub() {
-        let base = std::env::temp_dir().join(format!("embedder-warn-{}", std::process::id()));
+        let base =
+            letibot_testenv::temp_dir().join(format!("embedder-warn-{}", std::process::id()));
         std::fs::create_dir_all(&base).expect("a scratch dir");
         let cfg = Config::for_this_box(&base);
 
@@ -7163,7 +7166,8 @@ mod no_boundary_tests {
     /// head gets a warning and the prompt gets the whole-host sentence.
     #[test]
     fn a_session_with_no_boundary_says_so_on_the_hub_and_in_its_brief() {
-        let dir = std::env::temp_dir().join(format!("letibot-noboundary-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-noboundary-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a fixture workspace");
         let mut cfg = Config::for_this_box(&dir);
         cfg.seat = Seat::Leticode;
@@ -7217,7 +7221,8 @@ mod no_boundary_tests {
         // The test reads `$HOME` and so does the backend it places: held still, or a test that
         // moves it between the two reads fences another home than the one asserted.
         let _env = letibot_testenv::EnvGuard::lock();
-        let dir = std::env::temp_dir().join(format!("letibot-noshell-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-noshell-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("a fixture workspace");
         std::fs::write(dir.join("main.rs"), "fn main() {}\n").expect("a source file");
@@ -7287,7 +7292,8 @@ mod no_boundary_tests {
     #[test]
     fn a_child_is_built_with_its_parents_view_grants() {
         use letibot_tools::view::ViewAccess;
-        let dir = std::env::temp_dir().join(format!("letibot-viewgrants-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-viewgrants-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a fixture workspace");
         let mut cfg = Config::for_this_box(&dir);
         cfg.seat = Seat::Leticode;
@@ -7403,7 +7409,8 @@ mod no_boundary_tests {
         use letibot_tools::Gate as _;
         use letibot_tools::runtime::ViewGrant;
         use letibot_tools::view::ViewAccess;
-        let dir = std::env::temp_dir().join(format!("letibot-treegrant-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-treegrant-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("pg-fuzz")).expect("the folder a card granted");
         let at = crate::config::StoreAt::File(dir.join("store.db"));
@@ -7495,7 +7502,8 @@ mod no_boundary_tests {
     #[test]
     fn a_child_reopened_after_a_restart_binds_its_trees_kept_views() {
         use letibot_tools::grant_ledger::{GrantLedger as _, Kept, Scope};
-        let dir = std::env::temp_dir().join(format!("letibot-treerestart-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-treerestart-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("dbtest")).expect("the folder a card granted");
         let at = crate::config::StoreAt::File(dir.join("store.db"));
@@ -7548,7 +7556,8 @@ mod no_boundary_tests {
     fn a_read_only_card_grants_its_directory_read_only_into_the_next_opens_view() {
         use letibot_tools::Gate as _;
         use letibot_tools::exec::confine::Grant;
-        let dir = std::env::temp_dir().join(format!("letibot-readgrant-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-readgrant-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let logs = dir.join("home/Library/Logs/letibot");
         std::fs::create_dir_all(&logs).expect("the log directory");
@@ -7674,7 +7683,8 @@ mod no_boundary_tests {
         use letibot_tools::Gate as _;
         use letibot_tools::grant_ledger::Scope;
         use letibot_tools::view::ViewAccess;
-        let dir = std::env::temp_dir().join(format!("letibot-treewriter-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-treewriter-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("pg-fuzz")).expect("the folder a card granted");
         let at = crate::config::StoreAt::File(dir.join("store.db"));
@@ -7729,7 +7739,8 @@ mod linux_wide_seat_tests {
     /// and opens with one line naming cause and fix. Every ending is asserted.
     #[test]
     fn a_leticode_session_with_a_shell_is_bounded_or_refused_and_never_whole_host() {
-        let dir = std::env::temp_dir().join(format!("letibot-linuxwide-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-linuxwide-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("a fixture workspace");
         let mut cfg = Config::for_this_box(&dir);
@@ -7843,7 +7854,7 @@ mod linux_wide_seat_tests {
                 "leticode.toml:2: [boundary] grants_ro",
             ),
         ] {
-            let dir = std::env::temp_dir().join(format!(
+            let dir = letibot_testenv::temp_dir().join(format!(
                 "letibot-boundary-refused-{n}-{}",
                 std::process::id()
             ));

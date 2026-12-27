@@ -190,7 +190,8 @@ fn the_boundary_says_what_a_grant_costs() {
     let tc = Toolchain::of_this_run();
     // A real directory: `probe` measures the boundary it is given, so a path that does not
     // exist takes the "no usable boundary" branch and this test passes having measured nothing.
-    let dir = std::env::temp_dir().join(format!("letibot-grant-desc-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-grant-desc-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a project to be confined to");
     let mut v = ViewSpec::project_only(&dir);
     let granted = tc.grants();

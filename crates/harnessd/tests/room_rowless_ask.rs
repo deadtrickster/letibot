@@ -38,7 +38,8 @@ fn room(h: &Harness, arguments: serde_json::Value) -> ToolResult {
 
 #[test]
 fn a_rowless_ask_survives_the_pass_and_its_answer_wakes_the_asker_saying_so() {
-    let dir = std::env::temp_dir().join(format!("letibot-room-rowless-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-room-rowless-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a directory of this test's own");
     let socket = dir.join("room.sock");

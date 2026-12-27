@@ -864,7 +864,8 @@ fn a_placement_round_trips_and_a_host_keeps_its_case() {
 fn a_placeholder_acceptance_check_is_refused_and_named() {
     use crate::runtime::{Registry, ToolRuntime};
     use letibot_transcript::ToolCall;
-    let stub = std::env::temp_dir().join(format!("letibot-firecode-verify-{}", std::process::id()));
+    let stub =
+        letibot_testenv::temp_dir().join(format!("letibot-firecode-verify-{}", std::process::id()));
     crate::testing::write_stub(&stub, "#!/bin/sh\n");
     let runner: Arc<dyn TaskRunner> = Arc::new(Echo::default());
     let d = crate::backend::tempdir::TempDir::new();
@@ -961,7 +962,8 @@ fn the_tool_parses_access_and_where_and_refuses_the_unknown() {
     // A host that has firecode: the tool is told the CLI is a program that is there. Named to the
     // tool, not put in `$FIRECODE_BIN`, because a variable set here is read by every other test in
     // this binary that looks at firecode while this one runs.
-    let stub = std::env::temp_dir().join(format!("letibot-firecode-stub-{}", std::process::id()));
+    let stub =
+        letibot_testenv::temp_dir().join(format!("letibot-firecode-stub-{}", std::process::id()));
     crate::testing::write_stub(&stub, "#!/bin/sh\n");
     let runner: Arc<dyn TaskRunner> = Arc::new(Echo::default());
     let d = crate::backend::tempdir::TempDir::new();
@@ -1658,7 +1660,7 @@ fn a_task_start_in_a_vm_is_refused_before_anything_is_arranged() {
 
     // The firecode CLI is named to the tool, not put in `$FIRECODE_BIN`, which every other
     // reader of it in this binary would see.
-    let stub = std::env::temp_dir().join(format!(
+    let stub = letibot_testenv::temp_dir().join(format!(
         "letibot-firecode-stub-task-start-{}",
         std::process::id()
     ));
@@ -2612,7 +2614,7 @@ fn a_task_result_reads_the_childs_model_after_its_wait() {
 /// repositories in its own `worktrees/<repo>`, anything else in `.claude/worktrees` as before.
 #[test]
 fn a_worktree_goes_where_the_layout_says() {
-    let root = std::env::temp_dir().join(format!("letibot-wthome-{}", std::process::id()));
+    let root = letibot_testenv::temp_dir().join(format!("letibot-wthome-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let named = root.join("letibot/letibot");
     std::fs::create_dir_all(named.join(".git")).unwrap();

@@ -218,7 +218,8 @@ mod tests {
     /// frame the supervisor RECEIVED rather than the fact that something was run.
     #[test]
     fn the_launcher_is_asked_with_both_verbs_and_handed_the_frame() {
-        let dir = std::env::temp_dir().join(format!("letibot-room-sup-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-room-sup-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let log = dir.join("calls");
         let script = dir.join("letibot");
@@ -265,7 +266,8 @@ mod tests {
     /// the start, because a stop that did not stop is not a restart.
     #[test]
     fn a_launcher_that_refuses_is_a_sentence_and_not_a_silence() {
-        let dir = std::env::temp_dir().join(format!("letibot-room-sup-no-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-room-sup-no-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("letibot");
         // The same written-then-exec'd rule as above; this one is harmless under its probe because

@@ -88,7 +88,7 @@ fn free() -> TodoItem {
 }
 
 fn seeded(tag: &str, items: Vec<TodoItem>) -> (std::path::PathBuf, std::path::PathBuf, String) {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = letibot_testenv::temp_dir().join(format!(
         "harnessd-nag-quiet-{tag}-{}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()

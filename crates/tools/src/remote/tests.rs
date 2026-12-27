@@ -3,7 +3,7 @@
 /// `build` dirs holding 35G of objects without a word.
 #[test]
 fn a_tree_under_a_placement_root_is_named_with_what_the_reaper_takes() {
-    let dir = std::env::temp_dir().join(format!("letibot-root-note-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-root-note-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let root = dir.join("letibot-remote");
     std::fs::create_dir_all(root.join("myrepo")).expect("a tree");
@@ -53,7 +53,7 @@ fn a_status_poll_is_never_given_less_than_the_floor() {
 /// by [`grouped`] for this very file, so a rewritten file cannot aim the kill at a neighbour.
 #[test]
 fn a_pgid_file_naming_someone_elses_process_signals_nothing() {
-    let dir = std::env::temp_dir().join(format!("letibot-cancel-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-cancel-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let alive = |pid: u32| {
@@ -127,7 +127,7 @@ user     = "root"
 /// A test's own home and config directory, with a key for `host` and its host key already
 /// accepted - the two facts [`Ssh::connect`] refuses without.
 fn paths_for(tag: &str, host: &str, hostname: &str) -> (PathBuf, Paths) {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = letibot_testenv::temp_dir().join(format!(
         "letibot-policy-{tag}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
@@ -850,7 +850,7 @@ fn a_stable_tree_is_spelled_two_ways_and_a_prefix_does_not_fool_either() {
 /// does not exist yet: the rule is about the bytes, not the spelling.
 #[test]
 fn a_path_that_resolves_into_the_ssh_directory_is_refused_by_name() {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = letibot_testenv::temp_dir().join(format!(
         "letibot-policy-link-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
@@ -887,7 +887,7 @@ fn the_walk_prints_what_tree_in_walk_order_parses() {
     // The format is firecode's `find -printf '%y\t%s\t%p'` by another hand, so the one parser
     // serves both substrates, and the walk runs on the far side of an ssh, where GNU's `find`
     // may not be.
-    let dir = std::env::temp_dir().join(format!(
+    let dir = letibot_testenv::temp_dir().join(format!(
         "letibot-walk-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
@@ -938,7 +938,7 @@ struct PollRig {
 
 impl PollRig {
     fn new(tag: &str, status: &str) -> PollRig {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = letibot_testenv::temp_dir().join(format!(
             "letibot-poll-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -1280,7 +1280,7 @@ struct MemRig {
 
 impl MemRig {
     fn new(tag: &str) -> MemRig {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = letibot_testenv::temp_dir().join(format!(
             "letibot-meminfo-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()

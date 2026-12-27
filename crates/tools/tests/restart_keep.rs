@@ -14,7 +14,7 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(tag: &str) -> Scratch {
-        let p = std::env::temp_dir().join(format!(
+        let p = letibot_testenv::temp_dir().join(format!(
             "letibot-keep-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -35,7 +35,7 @@ impl Drop for Scratch {
 
 /// A host with a real cgroup tree writing its jobs' files into `scratch`, or `None` said out loud.
 fn host(scratch: &Path) -> Option<HostProcesses> {
-    match HostProcesses::new(std::env::temp_dir()) {
+    match HostProcesses::new(letibot_testenv::temp_dir()) {
         Ok(h) => {
             h.set_scratch_dir(scratch);
             Some(h)

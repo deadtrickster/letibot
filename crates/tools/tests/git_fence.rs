@@ -127,7 +127,8 @@ fn tight_seat_env(home: &Path) -> Vec<(String, String)> {
 /// that finds no password is measuring the seat's env and not a broken fixture.
 #[test]
 fn the_fixture_helper_answers_without_the_seats_reset() {
-    let root = std::env::temp_dir().join(format!("letibot-gitfence-ctl-{}", std::process::id()));
+    let root =
+        letibot_testenv::temp_dir().join(format!("letibot-gitfence-ctl-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let home = operator_home(&root);
     let fresh = root.join("fresh");
@@ -155,7 +156,8 @@ fn the_fixture_helper_answers_without_the_seats_reset() {
 /// The helper the seat's grant carries in has to be dead in the child.
 #[test]
 fn a_credential_helper_in_the_operators_gitconfig_is_not_honoured_in_a_child() {
-    let root = std::env::temp_dir().join(format!("letibot-gitfence-global-{}", std::process::id()));
+    let root =
+        letibot_testenv::temp_dir().join(format!("letibot-gitfence-global-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let home = operator_home(&root);
     let fresh = root.join("fresh");
@@ -177,7 +179,8 @@ fn a_credential_helper_in_the_operators_gitconfig_is_not_honoured_in_a_child() {
 /// A helper in the repository the child commits to, which it holds read-write.
 #[test]
 fn a_credential_helper_in_a_granted_repository_is_not_honoured_in_a_child() {
-    let root = std::env::temp_dir().join(format!("letibot-gitfence-repo-{}", std::process::id()));
+    let root =
+        letibot_testenv::temp_dir().join(format!("letibot-gitfence-repo-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let home = operator_home(&root);
     let repo = repository_with_a_helper(&root);
@@ -196,7 +199,8 @@ fn a_credential_helper_in_a_granted_repository_is_not_honoured_in_a_child() {
 /// reachable, and which the env's reset has to cover by precedence rather than by absence.
 #[test]
 fn a_credential_helper_in_the_system_config_is_not_honoured_in_a_child() {
-    let root = std::env::temp_dir().join(format!("letibot-gitfence-system-{}", std::process::id()));
+    let root =
+        letibot_testenv::temp_dir().join(format!("letibot-gitfence-system-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let home = operator_home(&root);
     let system = system_config_with_a_helper(&root);

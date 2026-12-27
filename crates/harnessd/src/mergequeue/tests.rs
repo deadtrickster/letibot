@@ -11,7 +11,7 @@ use super::gate;
 /// A store with one approved branch whose landing row is `gating`, and a gate that is running a
 /// step in `wt` - the state a person asks about.
 fn gating_row(tag: &str) -> (Store, std::path::PathBuf, String) {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = letibot_testenv::temp_dir().join(format!(
         "letibot-snapshot-{tag}-{}-{}",
         std::process::id(),
         gate::now_ms()

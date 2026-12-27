@@ -80,7 +80,8 @@ fn the_spill_the_gate_owns_is_the_one_the_backend_answered() {
     let args = write_to(&format!("{SPILL}/job-j1.out"));
 
     // The local substrate answers the directory it was opened with, and that is what the gate owns.
-    let local = crate::backend::HostBackend::new(std::env::temp_dir()).expect("a root that exists");
+    let local =
+        crate::backend::HostBackend::new(letibot_testenv::temp_dir()).expect("a root that exists");
     let local = local.with_scratch_dir(SPILL);
     assert_eq!(
         local.scratch_dir().as_deref(),

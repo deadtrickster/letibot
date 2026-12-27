@@ -289,7 +289,7 @@ fn a_subagents_ask_is_addressed_to_the_tree_root_and_not_to_its_parent() {
 /// an output pane means, and any other offset is a forward window so a walk to the end of a long log still works.
 #[test]
 fn a_redirected_jobs_window_is_the_tail_of_its_file() {
-    let dir = std::env::temp_dir().join(format!("letibot-tail-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-tail-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("scratch");
     let path = dir.join("build.log");
     let body: String = (0..40).map(|i| format!("line {i}\n")).collect();
@@ -381,7 +381,7 @@ mod job_tail {
             "a process-lifetime tree (cgroup v2; process groups on macOS)",
             letibot_tools::host_tree().is_ok(),
         )?;
-        let root = std::env::temp_dir().join(format!(
+        let root = letibot_testenv::temp_dir().join(format!(
             "letibot-jobtail-{name}-{pid}",
             pid = std::process::id()
         ));

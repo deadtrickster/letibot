@@ -382,7 +382,7 @@ mod tests {
     impl Dir {
         fn new(tag: &str) -> Dir {
             static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let p = std::env::temp_dir().join(format!(
+            let p = letibot_testenv::temp_dir().join(format!(
                 "letibot-similarity-{tag}-{}-{}-{}",
                 std::process::id(),
                 std::time::SystemTime::now()

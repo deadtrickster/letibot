@@ -308,7 +308,7 @@ fn a_paraphrase_with_no_shared_word_is_refused_by_the_second_tier() {
     assert!(notes.join("mutex-stall.md").exists());
 
     // And the same writer with the box's second tier: the meaning is what the gate needed.
-    let data = std::env::temp_dir().join(format!("notes-tier-{}", std::process::id()));
+    let data = letibot_testenv::temp_dir().join(format!("notes-tier-{}", std::process::id()));
     let tier = letibot_embeddings::testing::planted(
         &data,
         &[
@@ -778,8 +778,8 @@ fn read_reaches_the_box_wide_dir_and_a_miss_lists_what_exists() {
 #[test]
 fn the_access_class_is_write_and_the_read_verbs_narrow() {
     let scope: Arc<dyn NotesScope> = Arc::new(FixtureScope {
-        workspace: std::env::temp_dir(),
-        global: std::env::temp_dir(),
+        workspace: letibot_testenv::temp_dir(),
+        global: letibot_testenv::temp_dir(),
     });
     let tool = NotesTool::new(scope.clone());
     assert_eq!(tool.schema().access, Access::Write);
@@ -1084,8 +1084,8 @@ fn the_derived_abstract_stops_at_a_proper_sentence_end() {
 #[test]
 fn search_narrows_to_a_read_like_the_other_read_verbs() {
     let scope: Arc<dyn NotesScope> = Arc::new(FixtureScope {
-        workspace: std::env::temp_dir(),
-        global: std::env::temp_dir(),
+        workspace: letibot_testenv::temp_dir(),
+        global: letibot_testenv::temp_dir(),
     });
     let tool = NotesTool::new(scope);
     assert_eq!(

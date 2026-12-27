@@ -10,7 +10,7 @@ use super::*;
 use crate::placement_service::readers::tests::FakeFleet;
 
 pub(crate) fn temp_socket(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = letibot_testenv::temp_dir().join(format!(
         "letibot-placement-{tag}-{}-{}",
         std::process::id(),
         now_ms()

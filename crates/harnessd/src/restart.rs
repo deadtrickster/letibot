@@ -1663,8 +1663,8 @@ mod tests {
 
     /// A tier that calls every sentence alike, as a tier whose cosines sit high does.
     fn a_tier_that_finds_everything_alike(tag: &str) -> letibot_embeddings::Tier {
-        let data =
-            std::env::temp_dir().join(format!("restart-promise-{tag}-{}", std::process::id()));
+        let data = letibot_testenv::temp_dir()
+            .join(format!("restart-promise-{tag}-{}", std::process::id()));
         letibot_embeddings::testing::planted(
             &data,
             &[&[
@@ -2556,7 +2556,8 @@ mod journal_tests {
     /// it back, and once taken it is not put back a second time.
     #[test]
     fn a_queued_prompt_survives_a_killed_daemon() {
-        let dir = std::env::temp_dir().join(format!("letibot-journal-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-journal-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("sessions.db");
@@ -2602,7 +2603,8 @@ mod journal_tests {
     /// snapshot holds it with its own detail and clock, and a routine note is not kept.
     #[test]
     fn a_warning_detail_survives_restart() {
-        let dir = std::env::temp_dir().join(format!("letibot-disclosure-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-disclosure-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("sessions.db");
@@ -2637,8 +2639,8 @@ mod journal_tests {
     /// must find the prompt again.
     #[test]
     fn a_taken_prompt_survives_a_kill_before_persist() {
-        let dir =
-            std::env::temp_dir().join(format!("letibot-journal-taken-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir()
+            .join(format!("letibot-journal-taken-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("sessions.db");
@@ -2680,7 +2682,8 @@ mod journal_tests {
     #[test]
     fn a_queued_prompt_keeps_its_lane_and_sender_across_restart() {
         use letibot_sessionlog::protocol::PromptDelivery;
-        let dir = std::env::temp_dir().join(format!("letibot-journal-lane-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir()
+            .join(format!("letibot-journal-lane-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("sessions.db");
@@ -2733,8 +2736,8 @@ mod journal_tests {
     /// and a repeat load of it still collapses into the restored one.
     #[test]
     fn a_queued_skill_load_survives_a_killed_daemon() {
-        let dir =
-            std::env::temp_dir().join(format!("letibot-journal-skill-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir()
+            .join(format!("letibot-journal-skill-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("sessions.db");
@@ -2793,7 +2796,8 @@ mod journal_tests {
         use letibot_tools::exec::scope::{ScopeId, ScopeKind};
         use std::io::Write as _;
 
-        let dir = std::env::temp_dir().join(format!("r458-monitor-ends-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("r458-monitor-ends-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("sessions.db");
@@ -2869,7 +2873,7 @@ mod journal_tests {
     #[test]
     fn a_spilled_jobs_notice_names_its_file_and_never_says_gone() {
         use letibot_tokencore::store::JobRecord;
-        let dir = std::env::temp_dir().join(format!("restart-spill-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir().join(format!("restart-spill-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let job = JobRecord {
             handle: "j9".into(),

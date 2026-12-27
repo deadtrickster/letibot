@@ -103,7 +103,7 @@ fn a_nag_turn_arms_the_sweep_that_closes_a_call_it_stranded() {
     let Some(_) = letibot_harnessd::vocab_gguf() else {
         return;
     };
-    let dir = std::env::temp_dir().join(format!(
+    let dir = letibot_testenv::temp_dir().join(format!(
         "harnessd-nag-sweep-{}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()

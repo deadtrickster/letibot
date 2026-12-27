@@ -143,7 +143,8 @@ mod tests {
     /// A store on disk - `StoreBook` opens a path, so an in-memory one would not exercise the thing
     /// under test.
     fn store_path(tag: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("letibot-book-{tag}-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-book-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("scratch");
         let path = dir.join("sessions.db");

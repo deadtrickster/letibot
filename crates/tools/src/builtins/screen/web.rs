@@ -685,7 +685,8 @@ exit 0
     #[test]
     fn the_script_falls_back_when_a_page_holds_a_stream_open() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("screen-web-test-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("screen-web-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let fake = dir.join("fake-chrome");
         std::fs::write(&fake, FAKE_CHROME).unwrap();
@@ -707,7 +708,7 @@ exit 0
                 .env("SCREEN_CAP_LOAD", "4")
                 .env("SCREEN_DOM_BYTES", "4096")
                 .env("SCREEN_FAKE_PNG", &png_path)
-                .env("TMPDIR", std::env::temp_dir())
+                .env("TMPDIR", letibot_testenv::temp_dir())
                 .output()
                 .expect("sh");
             String::from_utf8_lossy(&out.stdout).into_owned()
@@ -808,7 +809,7 @@ exit 0
             .env("SCREEN_CAP_SETTLE", "1")
             .env("SCREEN_CAP_LOAD", "2")
             .env("SCREEN_DOM_BYTES", "4096")
-            .env("TMPDIR", std::env::temp_dir())
+            .env("TMPDIR", letibot_testenv::temp_dir())
             .env_remove("LETIBOT_SCREEN_BROWSER")
             .env_remove("SCREEN_CHROME");
         for (k, v) in envs {
@@ -820,8 +821,8 @@ exit 0
 
     #[test]
     fn discovery_prefers_a_playwright_headless_shell_over_google_chrome() {
-        let dir =
-            std::env::temp_dir().join(format!("screen-web-test-{}-discovery", std::process::id()));
+        let dir = letibot_testenv::temp_dir()
+            .join(format!("screen-web-test-{}-discovery", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let home = dir.join("home");
         let bin = dir.join("bin");
@@ -853,8 +854,8 @@ exit 0
 
     #[test]
     fn a_fake_browser_writing_a_blank_picture_falls_back_to_the_next_browser() {
-        let dir =
-            std::env::temp_dir().join(format!("screen-web-test-{}-blank", std::process::id()));
+        let dir = letibot_testenv::temp_dir()
+            .join(format!("screen-web-test-{}-blank", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let home = dir.join("home");
         let bin = dir.join("bin");
@@ -901,8 +902,8 @@ exit 0
 
     #[test]
     fn the_browser_env_override_wins() {
-        let dir =
-            std::env::temp_dir().join(format!("screen-web-test-{}-override", std::process::id()));
+        let dir = letibot_testenv::temp_dir()
+            .join(format!("screen-web-test-{}-override", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let home = dir.join("home");
         let bin = dir.join("bin");

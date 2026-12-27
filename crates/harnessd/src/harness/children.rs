@@ -7906,7 +7906,8 @@ mod subagent_model_tests {
         sub_cfg.sampling = serde_json::json!({"temperature": 0.0, "top_k": 1, "seed": 7});
         sub_cfg.context_window = Some(57_344);
 
-        let dir = std::env::temp_dir().join(format!("letibot-leticode-sub-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir()
+            .join(format!("letibot-leticode-sub-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("scratch");
         let path = dir.join(crate::leticode_config::FILE_NAME);
         std::fs::write(&path, "[roles.coder]\ntemperature = 1.0\n").expect("write");
@@ -7952,7 +7953,8 @@ mod subagent_model_tests {
     }
 
     fn providers(tag: &str, body: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("letibot-sub-{}-{tag}", std::process::id()));
+        let d =
+            letibot_testenv::temp_dir().join(format!("letibot-sub-{}-{tag}", std::process::id()));
         std::fs::create_dir_all(&d).expect("scratch");
         let f = d.join("providers.toml");
         std::fs::write(&f, body).expect("write");
@@ -8027,7 +8029,7 @@ mod subagent_model_tests {
     /// spawned on a model id that is a provider's name. The catalogue is a fixture file.
     #[test]
     fn a_bare_config_key_resolves_like_the_command_line() {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = letibot_testenv::temp_dir().join(format!(
             "harnessd-child-model-{}-{:?}",
             std::process::id(),
             std::thread::current().id()
@@ -8093,7 +8095,7 @@ mod subagent_model_tests {
     /// `/models` resolves against, so the suggestion is a name `/models` takes.
     #[test]
     fn a_window_refusal_suggests_the_nearest_model_the_door_carries() {
-        let d = std::env::temp_dir().join(format!(
+        let d = letibot_testenv::temp_dir().join(format!(
             "letibot-nearest-{}-{:?}",
             std::process::id(),
             std::thread::current().id()
@@ -8258,7 +8260,7 @@ mod opening_kill_tests {
     /// The kill is recorded on the slot, and the spawn reads it and ends with no turn run.
     #[test]
     fn a_kill_between_spawn_and_registration_ends_the_child_with_no_turn() {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = letibot_testenv::temp_dir().join(format!(
             "letibot-opening-kill-{}-{}",
             std::process::id(),
             letibot_sessionlog::registry::now_ms()

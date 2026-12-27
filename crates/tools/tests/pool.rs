@@ -212,7 +212,7 @@ fn a_stop_mid_group_runs_only_what_had_started() {
         state: Mutex::new(0),
         cv: std::sync::Condvar::new(),
     });
-    let dir = std::env::temp_dir().join(format!("pool-stop-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("pool-stop-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let backend = letibot_tools::backend::HostBackend::writable(&dir).expect("fixture root");
     let backend = backend.with_interrupt_probe({

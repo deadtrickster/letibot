@@ -13,7 +13,7 @@ struct Box_ {
 impl Box_ {
     fn new(tag: &str) -> Box_ {
         static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let root = std::env::temp_dir().join(format!(
+        let root = letibot_testenv::temp_dir().join(format!(
             "letibot-reap-{tag}-{}-{}",
             std::process::id(),
             N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)

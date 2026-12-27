@@ -47,7 +47,7 @@ fn asking(content: &str, question: &str) -> TodoItem {
 /// Four rows, each asking the operator something - one per shape of answer - and one row that
 /// asks nobody anything.
 fn seeded(tag: &str) -> (std::path::PathBuf, String) {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = letibot_testenv::temp_dir().join(format!(
         "harnessd-operator-ask-{tag}-{}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()

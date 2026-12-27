@@ -670,7 +670,7 @@ mod tests {
     /// A salt of this test's own, in a directory of this test's own. The real
     /// `~/.config/rt-trace/salt` is never read by a test — and never written by one either.
     fn fixture_dir(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!(
+        let d = letibot_testenv::temp_dir().join(format!(
             "letibot-placement-{}-{tag}-{}",
             std::process::id(),
             now_ms()

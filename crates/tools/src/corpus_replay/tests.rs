@@ -199,7 +199,7 @@ fn a_missing_corpus_is_an_error_and_not_an_empty_report() {
 /// that reported on a truncated corpus would be a number nobody could act on.
 #[test]
 fn a_file_that_is_not_a_decision_array_is_refused() {
-    let path = std::env::temp_dir().join(format!(
+    let path = letibot_testenv::temp_dir().join(format!(
         "gate-corpus-not-an-array-{}.json",
         std::process::id()
     ));
@@ -247,8 +247,8 @@ fn the_r98_column_ignores_what_the_mode_settled_and_what_is_not_project_code() {
 /// overstate the cost by the population that mostly runs the switch.
 #[test]
 fn a_standing_settle_at_allow_all_is_not_a_card_the_switch_costs() {
-    let path =
-        std::env::temp_dir().join(format!("gate-corpus-unasked-{}.json", std::process::id()));
+    let path = letibot_testenv::temp_dir()
+        .join(format!("gate-corpus-unasked-{}.json", std::process::id()));
     let row = |id: &str, mode: &str, command: &str| {
         format!(
             "{{\"request_id\":\"{id}\",\"session_id\":\"s-u\",\"decided_ms\":1,\
@@ -294,8 +294,8 @@ fn a_standing_answer_over_a_runner_is_counted_by_its_bucket() {
               \"arguments_json\":\"{{\\\"command\\\":\\\"{command}\\\"}}\"}}"
         )
     };
-    let path =
-        std::env::temp_dir().join(format!("gate-corpus-unasked2-{}.json", std::process::id()));
+    let path = letibot_testenv::temp_dir()
+        .join(format!("gate-corpus-unasked2-{}.json", std::process::id()));
     std::fs::write(
         &path,
         format!(

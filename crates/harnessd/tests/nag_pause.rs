@@ -32,7 +32,7 @@ fn config(store: &std::path::Path, session_id: &str) -> Config {
 
 /// A store holding one session with an unfinished plan - `todos.rs`'s fixture.
 fn seeded(tag: &str) -> (std::path::PathBuf, std::path::PathBuf, String) {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = letibot_testenv::temp_dir().join(format!(
         "harnessd-nag-pause-{tag}-{}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()

@@ -4937,7 +4937,7 @@ mod compaction_trigger_tests {
     /// `should_compact` true before a conversation has said anything.
     #[test]
     fn the_headroom_never_swallows_the_window_it_reserves_in() {
-        let mut cfg = Config::for_this_box(std::env::temp_dir());
+        let mut cfg = Config::for_this_box(letibot_testenv::temp_dir());
         for w in [262144u64, 131072, 32768, 16000, 8192, 4096, 2048, 1024] {
             cfg.context_window = Some(w);
             let h = cfg.headroom();
@@ -4965,7 +4965,7 @@ mod compaction_trigger_tests {
     /// window (`n_tokens 262143`, `truncated=1`).
     #[test]
     fn a_round_reserves_its_own_generation_and_the_results_in_hand() {
-        let mut cfg = Config::for_this_box(std::env::temp_dir());
+        let mut cfg = Config::for_this_box(letibot_testenv::temp_dir());
         // The door the failure was measured on: the operator's own llama-server, whose body carries
         // no `n_predict` at all, so one round's generation is bounded by the window alone.
         cfg.context_window = Some(262_144);
@@ -5001,7 +5001,7 @@ mod compaction_trigger_tests {
     /// request that overruns it is refused cheaply. Only a door the operator runs gets the eighth.
     #[test]
     fn a_metered_door_keeps_the_turn_s_reserve() {
-        let mut cfg = Config::for_this_box(std::env::temp_dir());
+        let mut cfg = Config::for_this_box(letibot_testenv::temp_dir());
         // No providers file of this box's own: a built-in door with no `hosting = "self"`.
         cfg.providers_file = Some(std::path::PathBuf::from("/nonexistent/providers.toml"));
         cfg.provider = Some(ProviderConfig {
@@ -5024,7 +5024,7 @@ mod compaction_trigger_tests {
     /// default, binding because we never named ours.
     #[test]
     fn a_main_turn_names_the_doors_reserve_and_a_metered_door_names_nothing() {
-        let mut cfg = Config::for_this_box(std::env::temp_dir());
+        let mut cfg = Config::for_this_box(letibot_testenv::temp_dir());
         // The window the measured turn ran on. An eighth of it is 4096: above the 2000 that cut
         // the answer off, and exactly what `round_reserve` already leaves free for the round.
         cfg.context_window = Some(32_768);
@@ -5063,7 +5063,7 @@ mod compaction_trigger_tests {
     /// constant it is checking.
     #[test]
     fn a_self_hosted_door_s_tail_is_smaller_and_the_files_can_say_otherwise() {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = letibot_testenv::temp_dir().join(format!(
             "letibot-tail-share-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -5137,7 +5137,7 @@ mod compaction_trigger_tests {
     /// allocated whole; `fleet_model` is the only thing that tells them apart.
     #[test]
     fn a_named_entry_s_tail_is_the_self_hosted_share_and_the_daemon_s_own_is_not() {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = letibot_testenv::temp_dir().join(format!(
             "letibot-fleet-tail-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -5200,7 +5200,7 @@ mod compaction_trigger_tests {
     /// would take.
     #[test]
     fn a_provider_entry_before_a_prices_table_is_still_a_self_hosted_door() {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = letibot_testenv::temp_dir().join(format!(
             "letibot-mac-shape-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -5305,7 +5305,7 @@ mod compaction_trigger_tests {
     /// `/props`, and inventing a number would compact conversations that had room.
     #[test]
     fn an_unknown_window_never_triggers() {
-        let mut cfg = Config::for_this_box(std::env::temp_dir());
+        let mut cfg = Config::for_this_box(letibot_testenv::temp_dir());
         cfg.context_window = None;
         assert!(!cfg.should_compact(u64::MAX));
         // The estimate has no window to be judged against either, and gets none invented.
@@ -5476,7 +5476,7 @@ mod compaction_trigger_tests {
     /// the flag would see room that is not there. The headroom boundary is exclusive.
     #[test]
     fn the_wall_continuation_gate_measures_the_window_not_the_flag() {
-        let mut cfg = Config::for_this_box(std::env::temp_dir());
+        let mut cfg = Config::for_this_box(letibot_testenv::temp_dir());
         cfg.context_window = Some(10_000);
         let h = cfg.headroom();
         assert!(h > 0 && h < 10_000, "{h}");
@@ -5550,7 +5550,8 @@ mod reference_tests {
     /// Every listed key loads in both layers.
     #[test]
     fn every_listed_key_loads() {
-        let dir = std::env::temp_dir().join(format!("letibot-promptsref-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-promptsref-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("prompts.toml");
         let paths: Vec<&str> = PROMPTS.tables.iter().map(|t| t.path).collect();

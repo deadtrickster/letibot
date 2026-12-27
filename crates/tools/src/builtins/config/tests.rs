@@ -22,7 +22,7 @@ struct DirDesk {
 
 impl DirDesk {
     fn new() -> DirDesk {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = letibot_testenv::temp_dir().join(format!(
             "letibot-config-tool-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()

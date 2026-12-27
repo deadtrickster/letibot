@@ -1588,7 +1588,8 @@ mod git_fixture {
     /// left to whatever the box says - red until [`repo_config`] said it in the repository.
     #[test]
     fn a_fixture_repository_commits_under_a_box_that_signs() {
-        let dir = std::env::temp_dir().join(format!("letibot-git-fixture-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-git-fixture-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let repo = dir.join("repo");
         std::fs::create_dir_all(&repo).expect("a directory for the repository");
@@ -1689,7 +1690,8 @@ mod tests {
     /// holder keeps the descriptor across its own exec. Linux only, since `ETXTBSY` is its own.
     #[test]
     fn a_stub_a_forked_child_holds_is_waited_for() {
-        let dir = std::env::temp_dir().join(format!("letibot-write-stub-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-write-stub-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("a directory for the stub");
         let stub = dir.join("held");

@@ -26,7 +26,8 @@ fn the_operators_line_on_the_wide_seat_reads_a_bash_four_rc_without_complaint() 
     ) else {
         return;
     };
-    let root = std::env::temp_dir().join(format!("letibot-opconsole-{}", std::process::id()));
+    let root =
+        letibot_testenv::temp_dir().join(format!("letibot-opconsole-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let home = root.join("home");
     let project = root.join("project");

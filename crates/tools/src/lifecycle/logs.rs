@@ -609,7 +609,8 @@ mod tests {
 
     impl Dir {
         fn new(tag: &str) -> Dir {
-            let p = std::env::temp_dir().join(format!("letibot-logs-{tag}-{}", std::process::id()));
+            let p = letibot_testenv::temp_dir()
+                .join(format!("letibot-logs-{tag}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&p);
             std::fs::create_dir_all(&p).unwrap();
             Dir(p)

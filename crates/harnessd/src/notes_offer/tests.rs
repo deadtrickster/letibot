@@ -19,8 +19,8 @@ struct Fixture {
 
 impl Fixture {
     fn new(name: &str) -> Fixture {
-        let base =
-            std::env::temp_dir().join(format!("harnessd-offer-{name}-{}", std::process::id()));
+        let base = letibot_testenv::temp_dir()
+            .join(format!("harnessd-offer-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let ws = base.join("ws");
         let global = base.join("global");

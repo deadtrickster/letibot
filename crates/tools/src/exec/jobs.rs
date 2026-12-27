@@ -1299,7 +1299,8 @@ mod tests {
     /// The file stops at its bound with a problem that says so; the window keeps the newest bytes.
     #[test]
     fn a_capture_file_stops_at_its_bound() {
-        let dir = std::env::temp_dir().join(format!("letibot-spill-bound-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-spill-bound-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a directory to spill into");
         let path = dir.join("job-jb.out");
         let mut cap = Capture::new(8);
@@ -1328,7 +1329,7 @@ mod tests {
     /// dropped bytes gets a file that says which byte it starts at.
     #[test]
     fn a_spilled_capture_keeps_every_byte_while_the_window_drops_the_head() {
-        let dir = std::env::temp_dir().join(format!("letibot-spill-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir().join(format!("letibot-spill-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a directory to spill into");
         let path = dir.join("job-j1.out");
 
@@ -1398,7 +1399,7 @@ mod tests {
     /// pipe splits on its own byte boundaries, so a slice-per-output mask leaves the tail behind.
     #[test]
     fn a_token_split_across_two_reads_is_masked_in_the_window_and_in_the_file() {
-        let dir = std::env::temp_dir().join(format!("letibot-split-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir().join(format!("letibot-split-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a directory to spill into");
         let path = dir.join("job-j3.out");
         let token = "gho_fixtureFIXTUREfixture0000000000000000";

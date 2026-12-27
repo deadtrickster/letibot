@@ -226,7 +226,7 @@ fn a_host_with_no_confinement_refuses_every_spawn_and_starts_nothing() {
     // And through the substrate: a host whose confinement refuses starts nothing,
     // and the scope it opened on the way is taken back.
     let Ok(host) = HostProcesses::confined(
-        std::env::temp_dir(),
+        letibot_testenv::temp_dir(),
         Box::new(NoConfinement::new("no boundary on this host")),
     ) else {
         // The confinement refusal is still asserted above.
@@ -270,7 +270,7 @@ fn a_host_with_no_confinement_refuses_every_spawn_and_starts_nothing() {
 #[test]
 fn a_bash_call_on_a_refusing_boundary_says_nothing_ran_and_is_not_a_denial() {
     let Ok(host) = HostProcesses::confined(
-        std::env::temp_dir(),
+        letibot_testenv::temp_dir(),
         Box::new(NoConfinement::new(
             "`bwrap` is not on `PATH` in this fixture",
         )),
@@ -365,7 +365,7 @@ fn a_partial_boundary_describes_itself_as_partial_through_the_whole_stack() {
 
     // Built from a real measurement where possible, so the partial case is a real boundary
     // minus one namespace rather than an invention.
-    let mut b = match Bwrap::project(std::env::temp_dir()) {
+    let mut b = match Bwrap::project(letibot_testenv::temp_dir()) {
         Ok(real) => real.boundary().expect("measured").clone(),
         Err(e) => {
             no_boundary(&e, "a_partial_boundary_describes_itself");
@@ -379,7 +379,8 @@ fn a_partial_boundary_describes_itself_as_partial_through_the_whole_stack() {
         },
     );
 
-    let Ok(host) = HostProcesses::confined(std::env::temp_dir(), Box::new(PartiallyConfined(b)))
+    let Ok(host) =
+        HostProcesses::confined(letibot_testenv::temp_dir(), Box::new(PartiallyConfined(b)))
     else {
         return absent(CGROUP);
     };
@@ -397,7 +398,7 @@ fn the_backend_disclosure_no_longer_hard_codes_a_confinement_claim() {
     // Two different confinements must produce two different disclosures: a constant
     // asserting a session property passes a one-armed test.
     use letibot_tools::backend::{ExecBackend, HostBackend};
-    let dir = std::env::temp_dir().join(format!("letibot-describe-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-describe-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("dir");
 
     // The unconfined exec backend: it must say so, in the disclosure the daemon
@@ -451,7 +452,7 @@ fn the_backend_disclosure_no_longer_hard_codes_a_confinement_claim() {
 fn unconfined_is_a_declared_state_and_not_an_absent_one() {
     // The third of the three states, and it must be distinguishable from "asked for and
     // missing": the difference has to reach a reader.
-    let Ok(host) = HostProcesses::new(std::env::temp_dir()) else {
+    let Ok(host) = HostProcesses::new(letibot_testenv::temp_dir()) else {
         return absent(CGROUP);
     };
     let d = ProcessHost::describe(&host);
@@ -487,7 +488,8 @@ fn a_secret_outside_the_project_is_absent_rather_than_denied() {
     // to refuse. The secret is a fixture, because naming the operator's own ssh directory in
     // a command is refused before the boundary is reached and the boundary would go unmeasured.
     let mut h = confined!("a_secret_outside_the_project_is_absent");
-    let outside = std::env::temp_dir().join(format!("letibot-secret-{}", std::process::id()));
+    let outside =
+        letibot_testenv::temp_dir().join(format!("letibot-secret-{}", std::process::id()));
     std::fs::create_dir_all(&outside).expect("outside dir");
     std::fs::write(
         outside.join("credential.pem"),
@@ -664,7 +666,7 @@ fn a_declared_egress_is_a_decision_in_the_record_and_not_a_broken_boundary() {
     // The case that must not be reported as a defect: `Egress::Host` shares the host's network
     // namespace on purpose, so the record says decision rather than not entered, or an
     // authorised `git push` reads as a boundary failure.
-    let view = ViewSpec::project_only(std::env::temp_dir());
+    let view = ViewSpec::project_only(letibot_testenv::temp_dir());
     let b = match Bwrap::probe(
         view,
         Egress::Host {
@@ -802,7 +804,7 @@ fn there_is_no_grant_that_puts_a_private_key_in_the_view() {
     // `ssh` legitimately reads a private key, so the key is never made readable: an agent
     // socket is forwarded instead, usable without being readable into context. Asserted on
     // the API surface, because the decision is a property of what can be spelled.
-    let dir = std::env::temp_dir().join(format!("letibot-cred-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-cred-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("dir");
     let key = dir.join("id_rsa");
     std::fs::write(&key, "-----BEGIN OPENSSH PRIVATE KEY-----\n").expect("key");
@@ -839,7 +841,7 @@ fn there_is_no_grant_that_puts_a_private_key_in_the_view() {
 fn a_forwarded_agent_socket_is_in_the_view_at_a_fixed_path_and_the_key_is_not() {
     // What the mechanism actually does, run: the socket appears, `SSH_AUTH_SOCK`
     // points at it, and the directory the real key lives in is still absent.
-    let dir = std::env::temp_dir().join(format!("letibot-agent-run-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-agent-run-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("dir");
     let keydir = dir.join("keys");
     std::fs::create_dir_all(&keydir).expect("keydir");
@@ -946,7 +948,7 @@ fn the_cgroup_still_owns_a_confined_process_and_reaps_it() {
 
 #[test]
 fn a_cwd_outside_the_view_refuses_before_anything_is_started() {
-    let b = match Bwrap::project(std::env::temp_dir()) {
+    let b = match Bwrap::project(letibot_testenv::temp_dir()) {
         Ok(b) => b,
         Err(e) => return no_boundary(&e, "a_cwd_outside_the_view_refuses"),
     };
@@ -981,7 +983,7 @@ fn the_environment_is_cleared_so_a_token_is_absent_rather_than_filtered() {
     // Absence beats denial, applied to the environment. An unset-list would have to
     // name every secret-bearing variable anybody will ever invent; a keep-list is
     // wrong in one direction only, and that direction is a visible failure.
-    let dir = std::env::temp_dir().join(format!("letibot-env-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-env-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("dir");
     let b = match Bwrap::project(&dir) {
         Ok(b) => b,
@@ -1110,7 +1112,8 @@ fn a_secret_crosses_the_boundary_without_being_on_the_command_line() {
 /// the session's stdin fills before the command runs.
 #[test]
 fn a_remote_render_names_the_descriptor_and_never_a_secret() {
-    let dir = std::env::temp_dir().join(format!("letibot-far-secret-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-far-secret-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("dir");
     let b = match Bwrap::project(&dir) {
         Ok(b) => b,
@@ -1160,7 +1163,7 @@ fn a_file_written_to_tmp_in_one_confined_call_is_there_for_the_next() {
     // The two-call scratch idiom: with a fresh tmpfs per command a file written by one call is gone by the
     // next, and the shell's complaint reads as a broken shell rather than as the boundary. Run through a
     // plain `/bin/sh`, because a cgroup subtree is different apparatus.
-    let dir = std::env::temp_dir().join(format!("letibot-tmp-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-tmp-{}", std::process::id()));
     let project = dir.join("project");
     let session_tmp = dir.join("session-tmp");
     std::fs::create_dir_all(&project).expect("project");
@@ -1215,7 +1218,8 @@ fn a_file_written_to_tmp_in_one_confined_call_is_there_for_the_next() {
 
     // The HOST's `/tmp` is still absent: the view binds the session's directory, never the
     // machine's, which holds other programs' sockets and whatever the operator was doing.
-    let host_only = std::env::temp_dir().join(format!("letibot-host-{}", std::process::id()));
+    let host_only =
+        letibot_testenv::temp_dir().join(format!("letibot-host-{}", std::process::id()));
     std::fs::write(&host_only, "host bytes").expect("a file of the host's");
     let (absent, _) = run(&bound, &project, &format!("cat {}", host_only.display()));
     assert!(
@@ -1245,7 +1249,7 @@ fn a_sessions_tmp_is_created_at_open_and_removed_at_close() {
     use letibot_tools::backend::{ExecBackend, HostBackend};
     use letibot_tools::exec::NoScopes;
 
-    let dir = std::env::temp_dir().join(format!("letibot-stmp-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-stmp-{}", std::process::id()));
     let project = dir.join("project");
     let session_tmp = dir.join("session-tmp");
     std::fs::create_dir_all(&project).expect("project");
@@ -1294,7 +1298,7 @@ fn a_sessions_tmp_is_created_at_open_and_removed_at_close() {
 
 #[test]
 fn a_tmpfs_home_is_declared_with_its_cost_and_a_declared_home_persists() {
-    let dir = std::env::temp_dir().join(format!("letibot-home-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-home-{}", std::process::id()));
     let project = dir.join("project");
     let home = dir.join("home");
     std::fs::create_dir_all(&project).expect("project");
@@ -1381,7 +1385,7 @@ fn run_boxed(view: ViewSpec, cwd: &Path, command: &str) -> Option<String> {
 
 #[test]
 fn a_command_inside_the_boundary_cannot_connect_to_or_see_the_room_coordinator() {
-    let dir = std::env::temp_dir().join(format!("letibot-roomhide-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-roomhide-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let dir = dir.canonicalize().unwrap();
@@ -1610,7 +1614,8 @@ fn a_loaded_skills_own_scripts_run_from_its_folder_with_no_view_ask() {
     use letibot_tools::builtins::skill::{SkillRegistry, SkillTool};
     use std::os::unix::fs::PermissionsExt;
     let mut h = confined!("a_loaded_skills_own_scripts_run");
-    let home = std::env::temp_dir().join(format!("letibot-skill-dir-{}", std::process::id()));
+    let home =
+        letibot_testenv::temp_dir().join(format!("letibot-skill-dir-{}", std::process::id()));
     let dir = home.join("pane-shot");
     std::fs::create_dir_all(dir.join("scripts")).expect("skill dir");
     std::fs::write(

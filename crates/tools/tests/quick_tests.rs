@@ -15,8 +15,8 @@ fn root() -> PathBuf {
 
 /// What the script would run for these changed paths - as it prints it, `--print`.
 fn planned(tag: &str, paths: &[&str]) -> String {
-    let dir =
-        std::env::temp_dir().join(format!("letibot-quick-tests-{tag}-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir()
+        .join(format!("letibot-quick-tests-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let changed = dir.join("changed.txt");
@@ -114,7 +114,8 @@ fn a_manifest_runs_everything_and_prose_runs_nothing() {
 /// a step that cannot read the list has no fact at all.
 #[test]
 fn a_run_with_no_list_is_refused() {
-    let dir = std::env::temp_dir().join(format!("letibot-quick-nolist-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-quick-nolist-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let empty = dir.join("empty.txt");
@@ -150,7 +151,8 @@ fn printed_command(
     paths: &[&str],
     env: &[(&str, Option<&str>)],
 ) -> (Vec<String>, String) {
-    let dir = std::env::temp_dir().join(format!("letibot-quick-cmd-{tag}-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-quick-cmd-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let changed = dir.join("changed.txt");
@@ -192,7 +194,8 @@ fn printed_command(
 /// main unseen. The gate profile is the other half: it is what kills a test that hangs.
 #[test]
 fn the_command_carries_the_feature_set_and_the_profile_that_bounds_it() {
-    let gguf = std::env::temp_dir().join(format!("letibot-quick-gguf-{}", std::process::id()));
+    let gguf =
+        letibot_testenv::temp_dir().join(format!("letibot-quick-gguf-{}", std::process::id()));
     std::fs::write(&gguf, "").unwrap();
     let (words, said) = printed_command(
         "features",
@@ -251,7 +254,7 @@ fn the_gate_profile_kills_a_test_that_hangs() {
 #[test]
 fn a_box_without_the_vocabulary_says_what_is_missing_and_demands_nothing() {
     let empty_home =
-        std::env::temp_dir().join(format!("letibot-quick-home-{}", std::process::id()));
+        letibot_testenv::temp_dir().join(format!("letibot-quick-home-{}", std::process::id()));
     std::fs::create_dir_all(&empty_home).unwrap();
     let (words, said) = printed_command(
         "noapparatus",
@@ -280,7 +283,7 @@ fn a_box_without_the_vocabulary_says_what_is_missing_and_demands_nothing() {
 #[test]
 fn a_run_that_already_demands_the_apparatus_is_left_alone() {
     let empty_home =
-        std::env::temp_dir().join(format!("letibot-quick-home2-{}", std::process::id()));
+        letibot_testenv::temp_dir().join(format!("letibot-quick-home2-{}", std::process::id()));
     std::fs::create_dir_all(&empty_home).unwrap();
     let (words, said) = printed_command(
         "demanded",
@@ -306,7 +309,8 @@ fn a_run_that_already_demands_the_apparatus_is_left_alone() {
 /// aimed set for real, which is the one thing a preview must never do.
 #[test]
 fn a_flag_the_step_does_not_take_is_refused() {
-    let dir = std::env::temp_dir().join(format!("letibot-quick-flag-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-quick-flag-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let changed = dir.join("changed.txt");

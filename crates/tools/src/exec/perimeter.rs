@@ -926,7 +926,8 @@ mod tests {
     /// token, a child has none, and a value a file or a command gives is a secret too.
     #[test]
     fn secrets_follow_the_perimeter() {
-        let home = std::env::temp_dir().join(format!("letibot-perimeter-s-{}", std::process::id()));
+        let home =
+            letibot_testenv::temp_dir().join(format!("letibot-perimeter-s-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).expect("a fixture home");
         std::fs::write(home.join("token"), "s3cr3t-from-a-file\n").expect("a token");
@@ -979,7 +980,8 @@ mod tests {
     /// absence. A named `secrets` grant is in neither list - it is the seat's injection.
     #[test]
     fn a_placements_pairs_are_split_by_provenance_and_a_refusal_is_said() {
-        let home = std::env::temp_dir().join(format!("letibot-perimeter-e-{}", std::process::id()));
+        let home =
+            letibot_testenv::temp_dir().join(format!("letibot-perimeter-e-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).expect("a fixture home");
         std::fs::write(home.join("token"), "s3cr3t-from-a-file\n").expect("a token");

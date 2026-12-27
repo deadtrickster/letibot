@@ -8,7 +8,8 @@ use std::path::PathBuf;
 fn dir(tag: &str) -> PathBuf {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let d = std::env::temp_dir().join(format!("letibot-catfresh-{tag}-{}-{n}", std::process::id()));
+    let d = letibot_testenv::temp_dir()
+        .join(format!("letibot-catfresh-{tag}-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).expect("a scratch directory");
     d

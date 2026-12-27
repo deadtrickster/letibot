@@ -161,7 +161,7 @@ fn a_vm_placement_makes_the_gate_a_guest_seat() {
 fn the_shell_is_declared_pinned_only_where_an_exec_backend_exists() {
     // The wiring: the pin claim rides on the host spawn's env hygiene, which `letibot-tools` holds, so a seat with an
     // exec backend declares it and one without leaves `Unknown`, under which a bare name is `not_run`.
-    let mut cfg = Config::for_this_box(std::env::temp_dir());
+    let mut cfg = Config::for_this_box(letibot_testenv::temp_dir());
     cfg.seat = Seat::Runner;
     match surroundings_for(&cfg).shell {
         letibot_tools::ShellTrust::Pinned { how } => {
@@ -200,7 +200,7 @@ fn the_gate_is_told_the_configured_workspace_and_not_a_root() {
 /// from this box's `$HOME`, `PATH` and build pairs reads a command as placed on another machine.
 #[test]
 fn a_placement_that_is_not_this_box_seeds_no_environment() {
-    let mut cfg = Config::for_this_box(std::env::temp_dir());
+    let mut cfg = Config::for_this_box(letibot_testenv::temp_dir());
     cfg.seat = Seat::Runner;
     cfg.build_env = vec![("LT_BUILD".to_string(), "/w/target".to_string())];
     let here = surroundings_for(&cfg);
@@ -253,7 +253,7 @@ fn a_placement_that_is_not_this_box_seeds_no_environment() {
 /// (`an_unconfined_command_carries_the_user_bus_and_can_open_a_scope`).
 #[test]
 fn the_seed_names_the_user_bus_only_for_a_top_level_session() {
-    let mut cfg = Config::for_this_box(std::env::temp_dir());
+    let mut cfg = Config::for_this_box(letibot_testenv::temp_dir());
     cfg.seat = Seat::Runner;
     let here = surroundings_for(&cfg);
     let rd = here

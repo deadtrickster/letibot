@@ -24,8 +24,8 @@ impl Fixture {
     fn new() -> Fixture {
         static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("letibot-continue-split-{}-{n}", std::process::id()));
+        let dir = letibot_testenv::temp_dir()
+            .join(format!("letibot-continue-split-{}-{n}", std::process::id()));
         let data = dir.join("data");
         std::fs::create_dir_all(&data).expect("the data directory");
         let xdg = dir.join("xdg-data");

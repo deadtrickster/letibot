@@ -169,7 +169,8 @@ mod tests {
     use letibot_tokencore::store::Store;
 
     fn store_at(tag: &str) -> (std::path::PathBuf, Store) {
-        let dir = std::env::temp_dir().join(format!("letibot-leases-{tag}-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir()
+            .join(format!("letibot-leases-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("scratch");
         let path = dir.join("sessions.db");

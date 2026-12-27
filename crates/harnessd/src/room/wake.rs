@@ -1023,7 +1023,8 @@ mod tests {
     #[test]
     fn a_closing_session_keeps_the_notes_it_never_took() {
         let s = "s-room-keep";
-        let dir = std::env::temp_dir().join(format!("letibot-room-kept-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-room-kept-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         push(s, "one".into());
         push_chat(s, 12, letibot_room::chat::Reach::Addressed, "two".into());

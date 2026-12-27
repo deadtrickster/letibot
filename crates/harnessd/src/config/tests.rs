@@ -3,7 +3,8 @@
 /// sentence kept for the next session's open rather than a silence.
 #[test]
 fn the_embedder_section_is_read_from_the_project_level_then_the_users() {
-    let base = std::env::temp_dir().join(format!("config-embeddings-{}", std::process::id()));
+    let base =
+        letibot_testenv::temp_dir().join(format!("config-embeddings-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).expect("a scratch dir");
     let project = base.join("project.toml");
@@ -40,7 +41,8 @@ fn the_embedder_section_is_read_from_the_project_level_then_the_users() {
 /// model that is not on disk is the refusal this tree already had, and never a fetch.
 #[test]
 fn a_section_that_turns_the_download_off_keeps_the_refusal() {
-    let base = std::env::temp_dir().join(format!("config-no-download-{}", std::process::id()));
+    let base =
+        letibot_testenv::temp_dir().join(format!("config-no-download-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).expect("a scratch dir");
     let user = base.join("user.toml");
@@ -66,7 +68,8 @@ fn a_section_that_turns_the_download_off_keeps_the_refusal() {
 fn a_first_use_fetch_does_not_hold_the_daemon_start() {
     use letibot_embeddings::{Cache, Embedder, Engine, Planted};
 
-    let base = std::env::temp_dir().join(format!("config-fetch-thread-{}", std::process::id()));
+    let base =
+        letibot_testenv::temp_dir().join(format!("config-fetch-thread-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).expect("a scratch dir");
     let data = base.join("data");
@@ -145,7 +148,8 @@ fn a_vm_placement_copies_the_sessions_own_source_when_it_has_one() {
 /// The fixture is that box in miniature: a folder NAMED after the repository inside it.
 #[test]
 fn a_vm_placement_on_a_folder_of_repositories_copies_the_one_repository() {
-    let parent = std::env::temp_dir().join(format!("letibot-vm-copy-{}", std::process::id()));
+    let parent =
+        letibot_testenv::temp_dir().join(format!("letibot-vm-copy-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&parent);
     // The daemon's workspace - a folder named after the repository inside it - and two sibling
     // worktrees beside that repository, which is what makes the folder a FOLDER of them.
@@ -203,7 +207,8 @@ fn a_repository(at: &Path) {
 /// parent folder and in the checkout shares one folder of notes rather than two.
 #[test]
 fn a_parent_folder_and_its_repository_share_one_notes_key() {
-    let parent = std::env::temp_dir().join(format!("letibot-notes-key-{}", std::process::id()));
+    let parent =
+        letibot_testenv::temp_dir().join(format!("letibot-notes-key-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&parent);
     let repo = parent.join("letibot");
     a_repository(&repo);
@@ -215,7 +220,8 @@ fn a_parent_folder_and_its_repository_share_one_notes_key() {
     // And two repositories under one parent are no one repository, so that parent keys by its own
     // path. A SECOND parent: the key is asked once per workspace and remembered, so the first one
     // still answers with the key it was given while it held one repository.
-    let two = std::env::temp_dir().join(format!("letibot-notes-key-two-{}", std::process::id()));
+    let two =
+        letibot_testenv::temp_dir().join(format!("letibot-notes-key-two-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&two);
     let other = two.join("other");
     a_repository(&other);
@@ -337,7 +343,7 @@ fn the_model_row_lists_claude_code_and_its_models_when_claude_is_on_the_path() {
 /// server is gone is dropped; a self-hosted door or `local` that is down stays and is named down.
 #[test]
 fn self_hosted_doors_are_ours_and_a_dead_fleet_block_is_dropped() {
-    let dir = std::env::temp_dir().join(format!("config-hosted-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("config-hosted-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("providers.toml");
@@ -572,7 +578,7 @@ fn the_box_publishes_which_providers_it_holds_a_key_for() {
     // The box's keys are a fixture: one key in a scratch providers.toml, none in the env, and no
     // opencode auth.json, so the operator's own keys decide nothing here.
     let mut env = letibot_testenv::EnvGuard::lock();
-    let scratch = std::env::temp_dir().join(format!("config-keyed-{}", std::process::id()));
+    let scratch = letibot_testenv::temp_dir().join(format!("config-keyed-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&scratch);
     std::fs::create_dir_all(scratch.join("config/letibot")).unwrap();
     std::fs::write(
@@ -766,7 +772,7 @@ fn the_planning_window_follows_the_measured_ledger_to_provider_ratio() {
 /// `/props` only when there is no provider, and `None` is no window at all, which never compacts.
 #[test]
 fn a_metered_provider_takes_its_window_from_the_catalogue() {
-    let dir = std::env::temp_dir().join(format!("letibot-cat-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-cat-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     let path = dir.join("models.json");
     std::fs::write(
@@ -1011,7 +1017,11 @@ fn print_the_main_prompts() {
 /// A temp dir for a `prompts.toml` fixture, unique per test so parallel tests
 /// do not share a file. The caller removes it.
 fn prompts_dir(test: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("letibot-prompts-{}-{}", std::process::id(), test));
+    let dir = letibot_testenv::temp_dir().join(format!(
+        "letibot-prompts-{}-{}",
+        std::process::id(),
+        test
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("temp dir");
     dir
@@ -2604,7 +2614,7 @@ fn only_the_vm_placed_session_itself_mounts_its_workspace() {
 /// is a keyed subdirectory of it, never a path in the tree.
 #[test]
 fn the_notes_repo_is_outside_the_tree_and_configurable() {
-    let base = std::env::temp_dir().join(format!("config-notes-{}", std::process::id()));
+    let base = letibot_testenv::temp_dir().join(format!("config-notes-{}", std::process::id()));
     let ws = base.join("proj");
     std::fs::create_dir_all(&ws).expect("a scratch dir");
     let mut cfg = Config::for_this_box(&ws);
@@ -2640,7 +2650,7 @@ fn the_notes_repo_is_outside_the_tree_and_configurable() {
 /// and has no verb, a `/listen` one is checked with one, the rest are unchecked.
 #[test]
 fn a_folder_projects_repositories_are_listen_rows() {
-    let dir = std::env::temp_dir().join(format!("listen-rows-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("listen-rows-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     for n in ["a", "b", "c"] {
         let p = dir.join(n);
@@ -2765,7 +2775,8 @@ fn the_prose_nudge_is_picked_per_model_and_the_flag_overrides_it() {
 /// past turns, the way a child is offered no skills: its brief is the subject it was given.
 #[test]
 fn a_package_is_offered_no_recall() {
-    let base = std::env::temp_dir().join(format!("harnessd-offer-recall-{}", std::process::id()));
+    let base =
+        letibot_testenv::temp_dir().join(format!("harnessd-offer-recall-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();
     let mut cfg = Config::for_this_box(&base);
@@ -2786,7 +2797,8 @@ fn a_package_is_offered_no_recall() {
 /// operator's own session always does.
 #[test]
 fn a_child_session_is_offered_no_skills_by_default() {
-    let base = std::env::temp_dir().join(format!("harnessd-offer-children-{}", std::process::id()));
+    let base =
+        letibot_testenv::temp_dir().join(format!("harnessd-offer-children-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();
     let mut cfg = Config::for_this_box(&base);

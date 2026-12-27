@@ -822,7 +822,7 @@ mod tests {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_nanos())
                 .unwrap_or(0);
-            let base = std::env::temp_dir()
+            let base = letibot_testenv::temp_dir()
                 .join(format!("letibot-listing-{}-{stamp}", std::process::id()));
             let dirs = vec![base.join("a"), base.join("b")];
             for d in &dirs {

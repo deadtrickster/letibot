@@ -306,8 +306,8 @@ mod tests {
     use super::*;
 
     fn workspace(tag: &str, body: &str) -> std::path::PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("letibot-perimeter-{tag}-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir()
+            .join(format!("letibot-perimeter-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("a workspace");
         std::fs::write(dir.join("leticode.toml"), body).expect("a config");
@@ -521,8 +521,8 @@ mod tests {
     fn a_user_files_network_grant_opens_a_child_and_a_projects_is_refused() {
         use letibot_tools::exec::confine::Egress;
         let mut env = letibot_testenv::EnvGuard::lock();
-        let base =
-            std::env::temp_dir().join(format!("letibot-perimeter-net-{}", std::process::id()));
+        let base = letibot_testenv::temp_dir()
+            .join(format!("letibot-perimeter-net-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(base.join("user/letibot")).expect("a config dir");
         std::fs::create_dir_all(base.join("empty")).expect("an empty config dir");
@@ -585,7 +585,7 @@ mod tests {
     /// given its own identity and no signing, because a box whose git signs commits would
     /// otherwise fail a fixture over a key this test has no business holding.
     fn repo_and_worktree(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
-        let base = std::env::temp_dir().join(format!(
+        let base = letibot_testenv::temp_dir().join(format!(
             "letibot-main-checkout-{tag}-{}",
             std::process::id()
         ));

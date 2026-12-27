@@ -798,8 +798,8 @@ mod tests {
     /// git of. The fixture is a real repository because a fixture that is not one would test
     /// the `Uncheckable` path and nothing else.
     fn tree(name: &str) -> PathBuf {
-        let root =
-            std::env::temp_dir().join(format!("letibot-references-{}-{name}", std::process::id()));
+        let root = letibot_testenv::temp_dir()
+            .join(format!("letibot-references-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("crates/tools/src")).expect("mkdir");
         std::fs::write(
@@ -1035,8 +1035,8 @@ mod tests {
     /// still resolve (they need no git), and the symbols and shas say nobody looked.
     #[test]
     fn without_a_repository_a_symbol_is_unchecked_rather_than_stale() {
-        let root =
-            std::env::temp_dir().join(format!("letibot-references-{}-norepo", std::process::id()));
+        let root = letibot_testenv::temp_dir()
+            .join(format!("letibot-references-{}-norepo", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("crates")).expect("mkdir");
         std::fs::write(root.join("crates/here.rs"), "one\n").expect("write");
@@ -1086,8 +1086,8 @@ mod tests {
     /// every path in every note stale.
     #[test]
     fn a_workspace_holding_a_repository_resolves_against_it() {
-        let outer =
-            std::env::temp_dir().join(format!("letibot-references-{}-outer", std::process::id()));
+        let outer = letibot_testenv::temp_dir()
+            .join(format!("letibot-references-{}-outer", std::process::id()));
         let _ = std::fs::remove_dir_all(&outer);
         let repo = outer.join("letibot");
         std::fs::create_dir_all(repo.join("crates/tools/src")).expect("mkdir");

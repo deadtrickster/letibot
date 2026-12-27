@@ -34,7 +34,7 @@ struct Tmp {
 fn the_books_path() -> &'static Path {
     static BOOK: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     BOOK.get_or_init(|| {
-        let path = std::env::temp_dir().join(format!(
+        let path = letibot_testenv::temp_dir().join(format!(
             "letibot-plugins-tool-trust-{}.json",
             std::process::id()
         ));

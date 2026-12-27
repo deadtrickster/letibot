@@ -180,7 +180,8 @@ fn a_tight_seat_command_cannot_reach_loopback() {
     // has no business with.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
     let port = listener.local_addr().expect("an address").port();
-    let dir = std::env::temp_dir().join(format!("letibot-tightegress-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-tightegress-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a fixture project");
     let b = match Bwrap::probe(ViewSpec::project_only(&dir), seat.egress.clone()) {

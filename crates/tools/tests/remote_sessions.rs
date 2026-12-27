@@ -39,7 +39,7 @@ fn fixture_name(tag: &str) -> String {
 impl Fake {
     fn new(tag: &str, body: &str) -> Fake {
         let name = fixture_name(tag);
-        let dir = std::env::temp_dir().join(format!(
+        let dir = letibot_testenv::temp_dir().join(format!(
             "letibot-ssh-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()

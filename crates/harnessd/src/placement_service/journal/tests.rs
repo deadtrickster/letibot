@@ -66,7 +66,7 @@ fn a_need_class_is_joined_from_the_start_row_and_a_start_ends_at_its_next_turn()
 }
 
 fn dir(tag: &str) -> std::path::PathBuf {
-    let d = std::env::temp_dir().join(format!(
+    let d = letibot_testenv::temp_dir().join(format!(
         "letibot-pjournal-{tag}-{}-{}",
         std::process::id(),
         crate::placement::now_ms()

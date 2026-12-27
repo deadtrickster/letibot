@@ -32,7 +32,8 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Fixture {
-        let root = std::env::temp_dir().join(format!("letibot-sockrace-{}", std::process::id()));
+        let root =
+            letibot_testenv::temp_dir().join(format!("letibot-sockrace-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let f = Fixture { root };
         std::fs::create_dir_all(f.project()).expect("a project");

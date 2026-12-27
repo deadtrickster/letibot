@@ -218,7 +218,8 @@ mod monitor_rows {
     /// in the order they ended.
     #[test]
     fn live_monitors_come_first_and_ended_ones_say_how_they_ended() {
-        let dir = std::env::temp_dir().join(format!("letibot-monrows-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-monrows-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let scope = ScopeId {

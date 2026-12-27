@@ -37,7 +37,7 @@ impl Fixture {
         // only says the pid is one directory both of them carve.
         static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
+        let dir = letibot_testenv::temp_dir().join(format!(
             "letibot-split-carve-{name}-{}-{n}",
             std::process::id()
         ));

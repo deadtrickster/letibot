@@ -537,7 +537,7 @@ mod tests {
     /// the flush that keep the child's pane current and the rows alive past a restart.
     #[test]
     fn a_write_is_published_and_persisted() {
-        let dir = std::env::temp_dir().join(format!("child-todos-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir().join(format!("child-todos-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("sessions.db");
         let _ = std::fs::remove_file(&db);

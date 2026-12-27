@@ -216,7 +216,8 @@ fn a_match_all_over_the_project_reaches_for_digest() {
 /// line either way - which is what the floor is tuned from.
 #[test]
 fn the_call_the_hint_named_is_the_take_up_and_it_is_logged() {
-    let logs = std::env::temp_dir().join(format!("harnessd-recall-log-{}", std::process::id()));
+    let logs =
+        letibot_testenv::temp_dir().join(format!("harnessd-recall-log-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&logs);
     std::fs::create_dir_all(&logs).expect("a log directory");
     let mut offers = seated();
@@ -347,7 +348,7 @@ fn a_source_passed_over_three_times_is_left_alone() {
 
 /// A log directory holding `n` offers of this session, all taken: the cap counts offers, not misses.
 fn rows(n: usize) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = letibot_testenv::temp_dir().join(format!(
         "harnessd-recall-cap-{}-{n}-{}",
         std::process::id(),
         std::time::SystemTime::now()
@@ -370,7 +371,7 @@ fn rows(n: usize) -> std::path::PathBuf {
 
 /// A log directory holding `n` offers of this session from `source`, none of them taken.
 fn log_of(source: &str, n: usize) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = letibot_testenv::temp_dir().join(format!(
         "harnessd-recall-source-{}-{n}-{}",
         std::process::id(),
         std::time::SystemTime::now()
@@ -393,7 +394,8 @@ fn log_of(source: &str, n: usize) -> std::path::PathBuf {
 
 #[test]
 fn an_untaken_offer_is_logged_and_is_not_made_twice() {
-    let logs = std::env::temp_dir().join(format!("harnessd-recall-untaken-{}", std::process::id()));
+    let logs =
+        letibot_testenv::temp_dir().join(format!("harnessd-recall-untaken-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&logs);
     std::fs::create_dir_all(&logs).expect("a log directory");
     let mut offers = seated();
@@ -412,7 +414,8 @@ fn an_untaken_offer_is_logged_and_is_not_made_twice() {
 /// The memory is the log, so a session that restarts does not offer the same unit again.
 #[test]
 fn the_log_is_the_memory_of_what_was_already_offered() {
-    let logs = std::env::temp_dir().join(format!("harnessd-recall-memory-{}", std::process::id()));
+    let logs =
+        letibot_testenv::temp_dir().join(format!("harnessd-recall-memory-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&logs);
     std::fs::create_dir_all(&logs).expect("a log directory");
     let words = "remember how we built the etcd archives?";
@@ -586,7 +589,8 @@ fn the_date_is_the_day_the_turn_was_written() {
 /// what makes the meaning reachable, and a unit without one is scored on its words.
 #[test]
 fn a_stored_vector_carries_a_paraphrase_no_word_of_which_the_unit_has() {
-    let data = std::env::temp_dir().join(format!("harnessd-recall-planted-{}", std::process::id()));
+    let data =
+        letibot_testenv::temp_dir().join(format!("harnessd-recall-planted-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data);
     std::fs::create_dir_all(&data).expect("a data dir");
     let tier = letibot_embeddings::testing::planted(

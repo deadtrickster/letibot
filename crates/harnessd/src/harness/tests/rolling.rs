@@ -405,7 +405,7 @@ fn the_chunk_request_shares_the_live_prompt_byte_for_byte() {
 
 fn hosted_door() -> letibot_provider::OpenAiProvider {
     let name = format!("rc-l1-stub-{}", std::process::id());
-    let file = std::env::temp_dir()
+    let file = letibot_testenv::temp_dir()
         .join(format!("letibot-{name}"))
         .join("providers.toml");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();

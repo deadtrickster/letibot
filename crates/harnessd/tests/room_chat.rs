@@ -40,7 +40,8 @@ fn todo(content: &str, status: TodoStatus) -> TodoEntry {
 
 #[test]
 fn sessions_the_operator_and_the_daemons_facts_share_the_rooms() {
-    let dir = std::env::temp_dir().join(format!("letibot-chat-daemon-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-chat-daemon-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("room.sock");
     let server = Server::serve(&path, Room::new()).expect("a coordinator");
@@ -204,7 +205,7 @@ fn sessions_the_operator_and_the_daemons_facts_share_the_rooms() {
 /// in the host room as `@x ...` with kind `fyi`.
 #[test]
 fn an_fyi_rings_only_the_session_it_names() {
-    let dir = std::env::temp_dir().join(format!("letibot-chat-fyi-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-chat-fyi-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("room.sock");
     let server = Server::serve(&path, Room::new()).expect("a coordinator");
@@ -291,7 +292,8 @@ fn an_fyi_rings_only_the_session_it_names() {
 /// operator's own seat is neither of them.
 #[test]
 fn a_record_is_read_whole_in_the_sessions_own_name() {
-    let dir = std::env::temp_dir().join(format!("letibot-chat-record-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-chat-record-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("room.sock");
     let server = Server::serve(&path, Room::new()).expect("a coordinator");

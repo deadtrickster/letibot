@@ -2557,7 +2557,7 @@ fn toolchain_probes_are_reads_and_builds_are_not() {
 /// are ordinary work in a worktree letibot cut - which is how a package is meant to run them.
 #[test]
 fn the_live_checkouts_destructive_git_verbs_ask_and_a_worktrees_do_not() {
-    let d = std::env::temp_dir().join(format!("letibot-live-{}", std::process::id()));
+    let d = letibot_testenv::temp_dir().join(format!("letibot-live-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     // A main checkout: `.git` is a DIRECTORY.
     let live = d.join("live");

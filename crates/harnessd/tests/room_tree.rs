@@ -16,7 +16,8 @@ use support::wait::{PATIENCE, wait_until};
 
 /// A directory of this test's own, under the temp dir rather than a shared path.
 fn scratch(what: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("letibot-roomtree-{what}-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-roomtree-{what}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a directory of this test's own");
     dir

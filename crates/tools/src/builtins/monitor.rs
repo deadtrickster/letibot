@@ -1125,7 +1125,7 @@ mod tests {
         let scope = ScopeId {
             kind: ScopeKind::Session,
             name: "s".into(),
-            path: std::env::temp_dir(),
+            path: letibot_testenv::temp_dir(),
         };
         let first = github_watch(&serde_json::json!({
             "repo": "stroppy-io/stroppy", "pr": 226, "until": "review"
@@ -1360,7 +1360,7 @@ mod tests {
             scope: ScopeId {
                 kind: ScopeKind::Session,
                 name: "s".into(),
-                path: std::env::temp_dir(),
+                path: letibot_testenv::temp_dir(),
             },
         });
         let rt = crate::runtime::ToolRuntime::new(reg, Box::new(PlacedVmBackend { processes }))
@@ -1583,7 +1583,7 @@ mod tests {
                 scope: ScopeId {
                     kind: ScopeKind::Session,
                     name: "s".into(),
-                    path: std::env::temp_dir(),
+                    path: letibot_testenv::temp_dir(),
                 },
             })
         };
@@ -1651,7 +1651,8 @@ mod tests {
         let mut reg = crate::runtime::Registry::new();
         reg.register(Box::new(Monitor)).unwrap();
         let monitors = std::sync::Arc::new(Monitors::new());
-        let dir = std::env::temp_dir().join(format!("r458-declaring-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("r458-declaring-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let processes = std::sync::Arc::new(PlacedProcesses {
             monitors: monitors.clone(),
@@ -1688,7 +1689,7 @@ mod tests {
     #[test]
     fn a_command_monitor_runs_through_a_shell_and_keeps_running() {
         let (rt, monitors) = declaring_runtime();
-        let dir = std::env::temp_dir().join(format!("r458-loop-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir().join(format!("r458-loop-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("lines");
@@ -1835,7 +1836,7 @@ mod tests {
     /// file nothing writes.
     #[test]
     fn a_relative_path_watch_resolves_against_the_cwd_not_the_hosts_root() {
-        let dir = std::env::temp_dir().join(format!("r489-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir().join(format!("r489-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let cwd = dir.join("session");
         std::fs::create_dir_all(&cwd).unwrap();

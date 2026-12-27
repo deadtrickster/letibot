@@ -2,7 +2,7 @@ use super::*;
 
 fn tmp(name: &str) -> PathBuf {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let d = std::env::temp_dir().join(format!(
+    let d = letibot_testenv::temp_dir().join(format!(
         "letibot-held-{name}-{}-{}",
         std::process::id(),
         N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)

@@ -37,7 +37,7 @@ fn a_child_that_hit_the_wall_hands_its_parent_a_move_and_not_its_numbers() {
 #[test]
 fn a_worktree_is_arranged_with_its_branch_and_the_main_tree_untouched() {
     // A throwaway repo, the same shape `detect.rs`'s tests use.
-    let root = std::env::temp_dir().join(format!(
+    let root = letibot_testenv::temp_dir().join(format!(
         "letibot-task-start-{}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
@@ -419,7 +419,7 @@ fn a_later_turns_answer_is_written_beside_the_first_one() {
     use letibot_tokencore::store::{Store, SubagentRun};
     use letibot_tools::builtins::task::TaskStatus;
 
-    let dir = std::env::temp_dir().join(format!(
+    let dir = letibot_testenv::temp_dir().join(format!(
         "letibot-later-answer-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
@@ -651,10 +651,11 @@ fn a_switch_writes_the_slot_a_child_reads() {
 /// children left. The branch keeps its commits, and a tree with uncommitted work is kept.
 #[test]
 fn a_failed_child_leaves_no_worktree_and_keeps_its_branch() {
-    let root = std::env::temp_dir().join(format!("letibot-reap-{}-{}", std::process::id(), {
-        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    }));
+    let root =
+        letibot_testenv::temp_dir().join(format!("letibot-reap-{}-{}", std::process::id(), {
+            static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        }));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("mkdir");
     let git = |args: &[&str]| {
@@ -795,10 +796,11 @@ fn a_failed_child_leaves_no_worktree_and_keeps_its_branch() {
 /// reap here would resume a child into a directory that is gone.
 #[test]
 fn a_child_the_orderly_stop_ended_keeps_its_worktree() {
-    let root = std::env::temp_dir().join(format!("letibot-keep-{}-{}", std::process::id(), {
-        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    }));
+    let root =
+        letibot_testenv::temp_dir().join(format!("letibot-keep-{}-{}", std::process::id(), {
+            static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        }));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("mkdir");
     let git = |args: &[&str]| {
@@ -2893,7 +2895,7 @@ fn a_handed_back_message_comes_out_of_the_next_poll_still_the_operators() {
 
 #[test]
 fn flowy_is_a_door_for_every_root_session_and_for_no_subagent() {
-    let mut cfg = Config::for_this_box(std::env::temp_dir());
+    let mut cfg = Config::for_this_box(letibot_testenv::temp_dir());
     cfg.seat = Seat::Leticode;
     cfg.allow_bash = true;
     // Seat or no seat: the door is there, so `/flowy login` can fill it.
@@ -3157,7 +3159,7 @@ fn recorded_slots(tag: &str, count: usize, later: &str) -> Vec<(String, Arc<Task
 }
 
 fn recorded_store_dir(tag: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("{tag}-{}", std::process::id()))
+    letibot_testenv::temp_dir().join(format!("{tag}-{}", std::process::id()))
 }
 
 fn reply(text: &str) -> Reply {
@@ -3222,7 +3224,7 @@ fn a_child_that_still_holds_an_open_process_is_waiting_and_not_done() {
     use letibot_tokencore::store::{Check, ProcState, ProcessRecord, Store};
     use letibot_tools::builtins::task::TaskStatus;
 
-    let dir = std::env::temp_dir().join(format!(
+    let dir = letibot_testenv::temp_dir().join(format!(
         "letibot-child-wait-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
@@ -3524,7 +3526,7 @@ fn a_later_turn_that_fails_leaves_the_first_outcome_in_the_record() {
     use letibot_tokencore::store::{Store, SubagentRun};
     use letibot_tools::builtins::task::TaskStatus;
 
-    let dir = std::env::temp_dir().join(format!(
+    let dir = letibot_testenv::temp_dir().join(format!(
         "letibot-later-fails-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()

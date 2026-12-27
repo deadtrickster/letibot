@@ -664,7 +664,7 @@ mod tests {
     /// built-in but not the project's.
     #[test]
     fn a_files_copy_replaces_a_built_in_and_the_project_beats_the_operator() {
-        let root = std::env::temp_dir().join(format!("roles-{}", std::process::id()));
+        let root = letibot_testenv::temp_dir().join(format!("roles-{}", std::process::id()));
         let project = root.join("project/.letibot/roles");
         let config = root.join("config");
         std::fs::create_dir_all(&project).expect("project roles");

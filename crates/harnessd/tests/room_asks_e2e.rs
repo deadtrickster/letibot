@@ -20,7 +20,8 @@ mod support;
 use support::wait::{PATIENCE, wait_until};
 
 fn scratch(what: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("letibot-room-{what}-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-room-{what}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a directory of this test's own");
     dir

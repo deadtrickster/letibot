@@ -54,8 +54,8 @@ impl Fixture {
 
     /// `packed`: every ref is packed and pruned before the view is read, so no branch has a file.
     fn build(name: &str, packed: bool) -> Option<Fixture> {
-        let root =
-            std::env::temp_dir().join(format!("letibot-gitchild-{name}-{}", std::process::id()));
+        let root = letibot_testenv::temp_dir()
+            .join(format!("letibot-gitchild-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let repo = root.join("repo");
         let worktree = root.join("wt");

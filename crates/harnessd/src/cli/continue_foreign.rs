@@ -303,7 +303,7 @@ mod tests {
     }
 
     fn target(stored: &[StoredSession], typed: &str) -> Result<Target, String> {
-        let here = std::env::temp_dir();
+        let here = letibot_testenv::temp_dir();
         let list = [
             meta(ID, &here.to_string_lossy()),
             meta(TWIN, "/gone/folder"),
@@ -316,7 +316,7 @@ mod tests {
         let t = target(&[], ID).unwrap();
         assert_eq!(t.id, format!("claude-{ID}"));
         assert!(t.fresh);
-        assert_eq!(t.folder, std::env::temp_dir().to_string_lossy());
+        assert_eq!(t.folder, letibot_testenv::temp_dir().to_string_lossy());
         assert_eq!(t.title, "mac build");
         assert_eq!(target(&[], "E9032").unwrap(), t, "a prefix, any case");
         assert_eq!(

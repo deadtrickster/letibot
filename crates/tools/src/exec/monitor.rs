@@ -1716,7 +1716,7 @@ mod tests {
     }
 
     fn tmp() -> PathBuf {
-        let d = std::env::temp_dir().join(format!(
+        let d = letibot_testenv::temp_dir().join(format!(
             "letibot-mon-{}-{:?}-{}",
             std::process::id(),
             std::time::SystemTime::now()

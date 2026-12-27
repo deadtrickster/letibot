@@ -305,7 +305,8 @@ mod tests {
 
     #[test]
     fn the_state_carries_the_session_count() {
-        let dir = std::env::temp_dir().join(format!("lb-rooms-state-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("lb-rooms-state-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("room.state");
         let st = State {

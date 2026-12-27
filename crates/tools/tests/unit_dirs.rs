@@ -25,7 +25,8 @@ struct Probe(PathBuf);
 
 impl Probe {
     fn new(name: &str) -> Probe {
-        let dir = std::env::temp_dir().join(format!("letibot-units-{name}-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir()
+            .join(format!("letibot-units-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("p/src")).unwrap();
         std::fs::write(

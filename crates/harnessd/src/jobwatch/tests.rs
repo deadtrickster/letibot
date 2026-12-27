@@ -8,7 +8,8 @@ use std::time::Instant;
 /// released after a restart. The refusal here is the foreign key: no session row.
 #[test]
 fn a_row_the_store_refuses_is_said_on_the_hub() {
-    let dir = std::env::temp_dir().join(format!("letibot-recorder-refused-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir()
+        .join(format!("letibot-recorder-refused-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("sessions.db");
@@ -35,7 +36,7 @@ fn a_row_the_store_refuses_is_said_on_the_hub() {
 /// that runs everywhere.
 #[test]
 fn a_settlement_is_written_into_the_store_and_a_subagent_is_not() {
-    let dir = std::env::temp_dir().join(format!("letibot-recorder-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-recorder-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("sessions.db");
@@ -160,7 +161,7 @@ fn a_settlement_is_written_into_the_store_and_a_subagent_is_not() {
 /// A host over a temp root, the way `exec::host`'s own tests build one: the box needs a cgroup v2
 /// subtree to delegate.
 fn a_host() -> Arc<HostProcesses> {
-    let root = std::env::temp_dir().join(format!("letibot-jobwatch-{}", std::process::id()));
+    let root = letibot_testenv::temp_dir().join(format!("letibot-jobwatch-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     Arc::new(HostProcesses::new(&root).expect("this box has a cgroup v2 tree"))
 }
@@ -1066,7 +1067,8 @@ fn wait_for(w: &JobWatchers, drain: fn(&JobWatchers) -> Vec<JobCompletion>) -> J
 /// started
 #[test]
 fn a_jobs_process_record_reads_running_then_done() {
-    let dir = std::env::temp_dir().join(format!("letibot-recorder-proc-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-recorder-proc-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("sessions.db");
@@ -1349,7 +1351,8 @@ fn slice_of(
 /// waiting on while the thing runs
 #[test]
 fn a_job_of_jobs_settles_through_the_jobs_channel_and_carries_its_table() {
-    let root = std::env::temp_dir().join(format!("letibot-fanout-watch-{}", std::process::id()));
+    let root =
+        letibot_testenv::temp_dir().join(format!("letibot-fanout-watch-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     // A host that starts nothing, because a job of jobs starts nothing here: `hold` is a map
@@ -1611,7 +1614,7 @@ fn a_parent_closing_while_a_child_settles_strands_nothing() {
 /// brings it back.
 #[test]
 fn a_read_settlement_is_delivered_in_the_store_only_when_its_turn_ends() {
-    let dir = std::env::temp_dir().join(format!("letibot-delivered-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-delivered-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("sessions.db");
@@ -1758,7 +1761,7 @@ fn the_dead_soon_warning_names_the_job_both_numbers_and_the_way_out() {
 /// rewrite, and the queue's own read.
 #[test]
 fn a_jobs_spawn_snapshot_is_read_at_its_settlement() {
-    let dir = std::env::temp_dir().join(format!("letibot-job-sweep-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-job-sweep-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("mkdir");
     let git = |args: &[&str]| {
@@ -1827,7 +1830,7 @@ fn a_jobs_spawn_snapshot_is_read_at_its_settlement() {
 /// is the report the parent reads as a finish.
 #[test]
 fn a_job_killed_with_its_substrate_settles_as_the_kill_and_not_its_exit() {
-    let root = std::env::temp_dir().join(format!("letibot-vm-lost-{}", std::process::id()));
+    let root = letibot_testenv::temp_dir().join(format!("letibot-vm-lost-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     // A host that starts nothing: this job is a table of one handle, so the settle is the test's

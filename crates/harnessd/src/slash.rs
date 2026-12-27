@@ -2296,7 +2296,7 @@ mod tests {
 
     impl Scratch {
         fn new(tag: &str) -> Scratch {
-            let d = std::env::temp_dir().join(format!(
+            let d = letibot_testenv::temp_dir().join(format!(
                 "letibot-slash-{tag}-{}-{}",
                 std::process::id(),
                 std::time::SystemTime::now()
@@ -2320,7 +2320,8 @@ mod tests {
     }
 
     fn tmp_file(tag: &str, body: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("letibot-slash-{}-{tag}", std::process::id()));
+        let d =
+            letibot_testenv::temp_dir().join(format!("letibot-slash-{}-{tag}", std::process::id()));
         std::fs::create_dir_all(&d).expect("scratch");
         let f = d.join("providers.toml");
         std::fs::write(&f, body).expect("write");
@@ -2655,7 +2656,7 @@ mod tests {
     fn a_running_turn_takes_the_childrens_scope_whatever_the_target_is() {
         // The fleet is a FIXTURE: a name that is one only on the operator's box would make this a test
         // of that box's `providers.toml`.
-        let dir = std::env::temp_dir().join(format!(
+        let dir = letibot_testenv::temp_dir().join(format!(
             "letibot-mid-turn-{}-{:?}",
             std::process::id(),
             std::thread::current().id()
@@ -2686,7 +2687,7 @@ mod tests {
     /// Switching a session writes no standing choice into the operator's `providers.toml`.
     #[test]
     fn switching_a_session_leaves_providers_toml_alone() {
-        let d = std::env::temp_dir().join(format!(
+        let d = letibot_testenv::temp_dir().join(format!(
             "letibot-split-{}-{:?}",
             std::process::id(),
             std::thread::current().id()
@@ -3509,7 +3510,8 @@ mod a_grant_reaches_the_session_it_was_made_for {
     const ARGS: &str = r#"{"command":"cat > /var/tmp/msg-tmuxsock.txt <<'EOF'\nhi\nEOF\ngit commit -am wip\ncargo test"}"#;
 
     fn rig(tag: &str, session: &str) -> (crate::config::StoreAt, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("letibot-late-{tag}-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-late-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("tmp dir");
         let path = dir.join("sessions.db");

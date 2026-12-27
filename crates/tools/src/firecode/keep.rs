@@ -236,7 +236,8 @@ mod tests {
     /// The package brief alone is no work to rescue, and beside real work it stays out of the wip.
     #[test]
     fn the_rescue_wip_leaves_the_package_brief_out() {
-        let root = std::env::temp_dir().join(format!("letibot-keep-pkg-{}", std::process::id()));
+        let root =
+            letibot_testenv::temp_dir().join(format!("letibot-keep-pkg-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let tree = root.join("tree");
         std::fs::create_dir_all(tree.join("pkg")).unwrap();

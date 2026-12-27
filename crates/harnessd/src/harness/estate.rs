@@ -389,7 +389,7 @@ mod tests {
     /// delegate cannot own a process, and that is a fact about the box rather than a failed
     /// assertion.
     fn host(tag: &str) -> Option<letibot_tools::exec::HostProcesses> {
-        let root = std::env::temp_dir().join(format!(
+        let root = letibot_testenv::temp_dir().join(format!(
             "letibot-estate-{}-{tag}-{}",
             std::process::id(),
             std::time::SystemTime::now()

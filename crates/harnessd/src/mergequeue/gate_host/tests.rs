@@ -7,7 +7,7 @@ use crate::mergequeue::gate::{GateRunner, gate_host, run_gate};
 /// A temporary home with the key and the host key `Ssh::connect` insists on, and a host named
 /// `lab` declared in a `hosts.toml` of this rig's own.
 fn rig(name: &str) -> (PathBuf, Ssh) {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = letibot_testenv::temp_dir().join(format!(
         "letibot-gate-host-unit-{}-{}",
         std::process::id(),
         name
@@ -473,7 +473,8 @@ fn the_host_line_is_for_the_operator_and_not_the_model() {
 /// writes `blocked`, the tip is unjudged, and the sentence names the file and the hosts it does know.
 #[test]
 fn an_undeclared_host_is_unjudged_with_a_sentence_that_names_the_file() {
-    let wt = std::env::temp_dir().join(format!("letibot-gate-host-none-{}", std::process::id()));
+    let wt =
+        letibot_testenv::temp_dir().join(format!("letibot-gate-host-none-{}", std::process::id()));
     std::fs::create_dir_all(&wt).expect("a tree");
     let stop = std::sync::atomic::AtomicBool::new(false);
     let alive = || true;
@@ -507,7 +508,8 @@ fn an_unset_host_runs_the_gate_here_and_a_set_one_does_not() {
     // parallel fixture may have moved: held, the probe reads this box's own.
     let _env = letibot_testenv::EnvGuard::lock();
     assert_eq!(gate_host(), None, "nothing set this process's host");
-    let wt = std::env::temp_dir().join(format!("letibot-gate-host-seam-{}", std::process::id()));
+    let wt =
+        letibot_testenv::temp_dir().join(format!("letibot-gate-host-seam-{}", std::process::id()));
     std::fs::create_dir_all(&wt).expect("a tree");
     let stop = std::sync::atomic::AtomicBool::new(false);
     let alive = || true;
@@ -581,7 +583,8 @@ fn an_unset_host_runs_the_gate_here_and_a_set_one_does_not() {
 /// the mapping from *ssh said 255* to *the gate could not run* without a network.
 #[test]
 fn an_unreachable_host_is_a_sentence_about_the_machine() {
-    let dir = std::env::temp_dir().join(format!("letibot-gate-host-down-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-gate-host-down-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a rig");
     let bin = dir.join("ssh");
@@ -683,7 +686,8 @@ fn the_deadline_sentence_names_the_bound_the_last_poll_was_given() {
 /// The directory one repository gets on a host is the one it gets on this box.
 #[test]
 fn the_host_directory_is_named_like_the_landing_directory() {
-    let repo = std::env::temp_dir().join(format!("letibot-gate-host-name-{}", std::process::id()));
+    let repo =
+        letibot_testenv::temp_dir().join(format!("letibot-gate-host-name-{}", std::process::id()));
     std::fs::create_dir_all(&repo).expect("a repo");
     let _ = letibot_tools::testing::git(&repo)
         .args(["init", "-q", "-b", "main"])

@@ -18,7 +18,7 @@ struct Fake {
 
 impl Fake {
     fn new(tag: &str) -> Fake {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = letibot_testenv::temp_dir().join(format!(
             "letibot-sweep-queue-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()

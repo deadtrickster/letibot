@@ -275,7 +275,7 @@ fn no_script_holds_a_copy_of_the_gate() {
 /// zero does that as surely as `remove_var`. The guard reads both, in every spelling a fixture uses.
 #[test]
 fn a_fixture_that_switches_the_apparatus_demand_off_is_refused() {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = letibot_testenv::temp_dir().join(format!(
         "letibot-attrs-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()

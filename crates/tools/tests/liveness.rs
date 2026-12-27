@@ -36,7 +36,7 @@ fn spawn_run(host: &HostProcesses, command: &str, tty: bool) -> JobId {
 
 /// A host with a real cgroup tree and one short window, or `None` with the reason said out loud.
 fn host(window: Duration) -> Option<HostProcesses> {
-    match HostProcesses::new(std::env::temp_dir()) {
+    match HostProcesses::new(letibot_testenv::temp_dir()) {
         Ok(h) => {
             h.set_dead_after(Some(window));
             Some(h)

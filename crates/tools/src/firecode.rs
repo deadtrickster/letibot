@@ -2824,7 +2824,7 @@ mod keep_mode_tests {
     /// and a new file keeps the mode it was written with.
     #[test]
     fn a_replaced_script_keeps_its_x_bit() {
-        let dir = std::env::temp_dir().join(format!("keep-mode-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir().join(format!("keep-mode-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let target = dir.join("run.sh");

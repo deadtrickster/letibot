@@ -48,7 +48,8 @@ fn holding(name: &str, value: &str) -> Surroundings {
 
 /// A scratch directory per test and per process, so no two tests share one.
 fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("letibot-session-env-{}-{name}", std::process::id()));
+    let d = letibot_testenv::temp_dir()
+        .join(format!("letibot-session-env-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).expect("a scratch directory");
     d

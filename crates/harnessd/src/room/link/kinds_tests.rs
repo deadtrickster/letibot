@@ -12,7 +12,7 @@ struct Scratch(std::path::PathBuf);
 
 impl Scratch {
     fn new(tag: &str) -> Scratch {
-        let p = std::env::temp_dir().join(format!(
+        let p = letibot_testenv::temp_dir().join(format!(
             "letibot-room-kinds-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()

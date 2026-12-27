@@ -8531,7 +8531,7 @@ mod endpoint_retry {
     #[test]
     fn the_silence_notice_uses_the_providers_configured_threshold() {
         use letibot_sessionlog::SessionEvent;
-        let dir = std::env::temp_dir().join(format!("silence-cfg-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir().join(format!("silence-cfg-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("leticode.toml");
         std::fs::write(
@@ -8591,7 +8591,7 @@ mod endpoint_retry {
     /// byte never outlasts the answer.
     #[test]
     fn the_provider_gets_both_deadlines_from_the_config() {
-        let dir = std::env::temp_dir().join(format!("deadline-cfg-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir().join(format!("deadline-cfg-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("leticode.toml");
         std::fs::write(

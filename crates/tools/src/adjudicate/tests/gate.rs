@@ -801,7 +801,7 @@ fn the_never_write_list_is_about_paths_and_not_prose() {
 
     // A symlink into the store is the store, for every file tool, and nothing in the arguments
     // says so.
-    let dir = std::env::temp_dir().join(format!(
+    let dir = letibot_testenv::temp_dir().join(format!(
         "letibot-gate-ssh-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()

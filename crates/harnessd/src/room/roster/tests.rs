@@ -242,7 +242,8 @@ fn a_stopped_session_leaves_the_roster_after_a_day_and_rejoins() {
 /// empty or missing workspace is the box's room.
 #[test]
 fn a_workspace_outside_a_repository_is_its_own_project() {
-    let dir = std::env::temp_dir().join(format!("letibot-roster-norepo-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-roster-norepo-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a temp dir");
     let roster = Roster::new(letibot_sessionlog::registry::Registry::new());
     let found = roster.project_of(&dir.display().to_string());
@@ -275,7 +276,8 @@ fn a_workspace_outside_a_repository_is_its_own_project() {
 /// folder's. A top-level session in a plain folder is its own project.
 #[test]
 fn a_child_and_a_gatekeeper_join_their_roots_project_room() {
-    let base = std::env::temp_dir().join(format!("letibot-roster-root-{}", std::process::id()));
+    let base =
+        letibot_testenv::temp_dir().join(format!("letibot-roster-root-{}", std::process::id()));
     let project = base.join("proj");
     let clone = base.join("clone");
     std::fs::create_dir_all(&project).expect("a project");
@@ -325,7 +327,8 @@ fn a_child_and_a_gatekeeper_join_their_roots_project_room() {
 /// does not place it anywhere.
 #[test]
 fn a_package_and_its_children_are_in_the_projects_room() {
-    let base = std::env::temp_dir().join(format!("letibot-roster-package-{}", std::process::id()));
+    let base =
+        letibot_testenv::temp_dir().join(format!("letibot-roster-package-{}", std::process::id()));
     let project = base.join("proj");
     let clone = base.join("review-clone");
     std::fs::create_dir_all(&project).expect("a project");
@@ -472,7 +475,7 @@ mod cached {
     }
 
     fn world(stored: usize) -> World {
-        let dir = std::env::temp_dir()
+        let dir = letibot_testenv::temp_dir()
             .join(format!(
                 "letibot-roster-cache-{}-{stored}",
                 std::process::id()
@@ -480,7 +483,7 @@ mod cached {
             .join("proj");
         std::fs::create_dir_all(&dir).expect("a project");
         let dir = dir.display().to_string();
-        let other = std::env::temp_dir().display().to_string();
+        let other = letibot_testenv::temp_dir().display().to_string();
         let mut rows: Vec<StoredBrief> = (0..stored)
             .map(|i| brief(&format!("s-old-{i}"), "", &other))
             .collect();

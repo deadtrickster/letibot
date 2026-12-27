@@ -76,7 +76,7 @@ fn left_after_reap(host: &HostProcesses, job: &letibot_tools::exec::JobId) -> Ve
 
 /// A host with a real cgroup tree, or `None` with the reason said out loud.
 fn host() -> Option<HostProcesses> {
-    match HostProcesses::new(std::env::temp_dir()) {
+    match HostProcesses::new(letibot_testenv::temp_dir()) {
         Ok(h) => Some(h),
         Err(e) => {
             // A host without a delegated cgroup v2 subtree is a real thing, and an `#[ignore]`

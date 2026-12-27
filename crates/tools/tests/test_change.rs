@@ -13,7 +13,7 @@ use letibot_tools::testchange::{self, TestChangeKind};
 
 /// A repository of its own, so one test's flags cannot answer another's.
 fn scratch(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("test-change-{tag}-{}", std::process::id()));
+    let d = letibot_testenv::temp_dir().join(format!("test-change-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d

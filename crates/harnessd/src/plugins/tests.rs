@@ -86,7 +86,7 @@ impl Builder for FileBuilder {
 static N: AtomicU64 = AtomicU64::new(0);
 
 fn tempdir(tag: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!(
+    let path = letibot_testenv::temp_dir().join(format!(
         "letibot-plugins-{tag}-{}-{}",
         std::process::id(),
         N.fetch_add(1, Ordering::Relaxed)

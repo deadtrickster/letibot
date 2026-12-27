@@ -24,7 +24,8 @@ fn git(root: &std::path::Path, args: &[&str]) {
 
 /// A repository with two committed files, and a workspace that is its root.
 fn repo(name: &str) -> std::path::PathBuf {
-    let root = std::env::temp_dir().join(format!("letibot-sweep-{}-{name}", std::process::id()));
+    let root =
+        letibot_testenv::temp_dir().join(format!("letibot-sweep-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("fuzz")).expect("mkdir");
     std::fs::write(root.join("a.txt"), "one\ntwo\n").expect("write");
@@ -269,8 +270,8 @@ fn a_rewrite_that_leaves_the_same_bytes_draws_nothing() {
 /// Outside a git tree the sweep is off and the result is exactly what it was: no note, no card.
 #[test]
 fn a_workspace_in_no_git_tree_attaches_nothing() {
-    let root =
-        std::env::temp_dir().join(format!("letibot-sweep-not-a-repo-{}", std::process::id()));
+    let root = letibot_testenv::temp_dir()
+        .join(format!("letibot-sweep-not-a-repo-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("mkdir");
     std::fs::write(root.join("a.txt"), "one\n").expect("write");

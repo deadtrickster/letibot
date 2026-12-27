@@ -2472,7 +2472,8 @@ mod tests {
     /// every host in a process: a prune leaves it, and takes an empty one that has been quiet.
     #[test]
     fn a_prune_leaves_a_scope_made_moments_ago() {
-        let root = std::env::temp_dir().join(format!("letibot-prune-{}", std::process::id()));
+        let root =
+            letibot_testenv::temp_dir().join(format!("letibot-prune-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (young, old) = (root.join("young"), root.join("old"));
         std::fs::create_dir_all(&young).unwrap();
@@ -2510,7 +2511,8 @@ mod tests {
     /// `oom_group_kill`, not `oom` - and `memory.max`'s `max` is an uncapped scope.
     #[test]
     fn memory_events_are_read_for_oom_kill_alone() {
-        let dir = std::env::temp_dir().join(format!("letibot-memevents-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-memevents-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let cap: u64 = 26_735_965_388;
         let peak: u64 = 25_877_001_011;
@@ -2555,7 +2557,8 @@ mod tests {
     /// is pressure it reclaims under with no kill at all. Both are written where the bound is.
     #[test]
     fn a_capped_job_is_one_group_kill_and_an_owner_is_only_throttled() {
-        let dir = std::env::temp_dir().join(format!("letibot-oomgroup-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-oomgroup-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         // A kernel whose controller has no such file is no group kill to ask for, and a cap must
@@ -2720,7 +2723,7 @@ mod tests {
                 Ok(ScopeId {
                     kind,
                     name: name.into(),
-                    path: std::env::temp_dir().join(name),
+                    path: letibot_testenv::temp_dir().join(name),
                 })
             }
             fn members(&self, _scope: &ScopeId) -> Result<Vec<u32>, ExecError> {
@@ -2749,7 +2752,7 @@ mod tests {
         let scope = ScopeId {
             kind: ScopeKind::Session,
             name: "job-broadcast".into(),
-            path: std::env::temp_dir().join("job-broadcast"),
+            path: letibot_testenv::temp_dir().join("job-broadcast"),
         };
         let (seen, left) = ask_to_stop(&Broadcasts, &scope, Duration::from_millis(1));
         assert_eq!(
@@ -2832,7 +2835,8 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn a_dead_daemons_empty_root_is_swept_and_a_live_ones_is_kept() {
-        let parent = std::env::temp_dir().join(format!("letibot-sweep-{}", std::process::id()));
+        let parent =
+            letibot_testenv::temp_dir().join(format!("letibot-sweep-{}", std::process::id()));
         // pid 0 is never a user process; this process is certainly alive.
         let dead = parent.join("letibot.0.0/session.s");
         let live = parent.join(format!("letibot.{}.99/session.s", std::process::id()));
@@ -2892,7 +2896,7 @@ mod tests {
     /// `0`, and a missing directory is a dead scope, not a quiet one.
     #[test]
     fn a_scopes_process_count_is_read_from_the_kernels_own_files() {
-        let dir = std::env::temp_dir().join(format!("letibot-pids-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir().join(format!("letibot-pids-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("pids.current"), "7\n").unwrap();

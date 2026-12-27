@@ -405,7 +405,7 @@ mod tests {
 
     /// A throwaway repository with one commit.
     pub(crate) fn repo(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = letibot_testenv::temp_dir().join(format!(
             "letibot-git-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()

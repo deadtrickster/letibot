@@ -160,7 +160,7 @@ mod tests {
 
     /// A fixture config with no workspace and no config dir: the built-in table and nothing else.
     fn a_config() -> Config {
-        Config::for_this_box(std::env::temp_dir())
+        Config::for_this_box(letibot_testenv::temp_dir())
     }
 
     #[test]

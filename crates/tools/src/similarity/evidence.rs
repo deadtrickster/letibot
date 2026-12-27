@@ -196,7 +196,7 @@ mod tests {
 
     /// A common-English list as the data dir holds it: one word per line, in a temp file.
     fn fixture_list() -> Words {
-        let path = std::env::temp_dir().join(format!(
+        let path = letibot_testenv::temp_dir().join(format!(
             "evidence-wordfreq-{}-{:?}.txt",
             std::process::id(),
             std::thread::current().id()

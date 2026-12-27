@@ -283,7 +283,8 @@ mod tests {
     /// that is not split, or naming another file, it is told nothing.
     #[test]
     fn a_command_on_the_old_file_of_a_split_store_is_told_the_layout() {
-        let dir = std::env::temp_dir().join(format!("store-split-note-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("store-split-note-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let cmd = "sqlite3 ~/.local/share/letibot/sessions.db 'select id from session'";

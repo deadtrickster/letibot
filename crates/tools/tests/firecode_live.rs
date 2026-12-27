@@ -11,7 +11,7 @@ fn a_vm_backend_reads_writes_lists_runs_and_lands_its_work() {
         eprintln!("SKIPPED: FIRECODE_LIVE is not 1 — the check did not run and this is not a pass");
         return;
     }
-    let src = std::env::temp_dir().join(format!("letibot-fc-src-{}", std::process::id()));
+    let src = letibot_testenv::temp_dir().join(format!("letibot-fc-src-{}", std::process::id()));
     std::fs::create_dir_all(src.join("sub")).unwrap();
     std::fs::write(src.join("a.txt"), "hello\n").unwrap();
     std::fs::write(src.join("sub/b.bin"), [0u8, 255, 10, 13, 128, 7]).unwrap();
@@ -19,7 +19,8 @@ fn a_vm_backend_reads_writes_lists_runs_and_lands_its_work() {
     std::fs::create_dir_all(src.join("target")).unwrap();
     std::fs::write(src.join("target/big"), "should not be copied").unwrap();
 
-    let cache = std::env::temp_dir().join(format!("letibot-fc-cache-{}", std::process::id()));
+    let cache =
+        letibot_testenv::temp_dir().join(format!("letibot-fc-cache-{}", std::process::id()));
     // NOT /tmp for a real session (it evaporates); fine for a test that ends.
     let mut spec = FirecodeSpec::new(&src, "child-1");
     spec.cache = cache.clone();
@@ -145,10 +146,12 @@ fn a_vm_backends_acceptance_check_decides_what_close_says() {
         eprintln!("SKIPPED: FIRECODE_LIVE is not 1 — the check did not run and this is not a pass");
         return;
     }
-    let src = std::env::temp_dir().join(format!("letibot-fc-gate-src-{}", std::process::id()));
+    let src =
+        letibot_testenv::temp_dir().join(format!("letibot-fc-gate-src-{}", std::process::id()));
     std::fs::create_dir_all(&src).unwrap();
     std::fs::write(src.join("a.txt"), "hello\n").unwrap();
-    let cache = std::env::temp_dir().join(format!("letibot-fc-gate-cache-{}", std::process::id()));
+    let cache =
+        letibot_testenv::temp_dir().join(format!("letibot-fc-gate-cache-{}", std::process::id()));
 
     for (name, write, says) in [
         ("gate-fails", false, "ACCEPTANCE CHECK FAILED"),
@@ -189,7 +192,7 @@ fn a_vm_backend_on_a_worktree_works_in_it_directly() {
         eprintln!("SKIPPED: FIRECODE_LIVE is not 1 — the check did not run and this is not a pass");
         return;
     }
-    let base = std::env::temp_dir().join(format!("letibot-fc-wt-{}", std::process::id()));
+    let base = letibot_testenv::temp_dir().join(format!("letibot-fc-wt-{}", std::process::id()));
     let repo = base.join("repo");
     let wt = base.join("repo-feat");
     std::fs::create_dir_all(&repo).unwrap();
@@ -245,7 +248,7 @@ fn a_folder_vm_is_mounted_shared_and_joined() {
         eprintln!("SKIPPED: FIRECODE_LIVE is not 1 — the check did not run and this is not a pass");
         return;
     }
-    let base = std::env::temp_dir().join(format!("letibot-fc-org-{}", std::process::id()));
+    let base = letibot_testenv::temp_dir().join(format!("letibot-fc-org-{}", std::process::id()));
     let folder = base.join("org");
     std::fs::create_dir_all(folder.join("repo")).unwrap();
     std::fs::write(folder.join("repo/a.txt"), "base\n").unwrap();

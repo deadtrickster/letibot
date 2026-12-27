@@ -179,7 +179,8 @@ mod tests {
     #[test]
     fn this_builds_record_reads_back_and_another_build_is_told_apart() {
         assert_eq!(mine(), env!("LETIBOT_BUILD_STAMP"));
-        let dir = std::env::temp_dir().join(format!("exe-stamp-build-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("exe-stamp-build-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
         let bin = dir.join("bin");
         let mut bytes = vec![b'x'; (1 << 20) - 8];
@@ -211,7 +212,7 @@ mod tests {
 
     #[test]
     fn a_file_renamed_over_is_replaced_and_a_missing_one_is_not() {
-        let dir = std::env::temp_dir().join(format!("exe-stamp-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir().join(format!("exe-stamp-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
         let bin = dir.join("bin");
         std::fs::write(&bin, "old").expect("write");

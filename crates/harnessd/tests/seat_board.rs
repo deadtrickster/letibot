@@ -15,7 +15,7 @@ fn store_path(tag: &str) -> std::path::PathBuf {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    std::env::temp_dir().join(format!(
+    letibot_testenv::temp_dir().join(format!(
         "harnessd-seat-board-{tag}-{}-{n}.db",
         std::process::id()
     ))

@@ -758,7 +758,8 @@ fn a_relayed_card_shows_no_line_and_no_wait_when_the_shadow_times_out() {
 
 /// A fresh store file for one test.
 fn grant_store(tag: &str) -> crate::config::StoreAt {
-    let dir = std::env::temp_dir().join(format!("letibot-grants-{tag}-{}", std::process::id()));
+    let dir =
+        letibot_testenv::temp_dir().join(format!("letibot-grants-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a store dir");
     crate::config::StoreAt::File(dir.join("store.db"))

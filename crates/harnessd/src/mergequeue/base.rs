@@ -117,7 +117,7 @@ mod tests {
     /// A repository whose one local branch is `main`, then a side branch checked out one commit
     /// ahead: the checkout's HEAD is `side`, the target is `main`.
     fn repo_on_a_side_branch(tag: &str) -> (PathBuf, String, String) {
-        let root = std::env::temp_dir().join(format!(
+        let root = letibot_testenv::temp_dir().join(format!(
             "letibot-package-base-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -240,7 +240,7 @@ mod tests {
     /// the fallback.
     #[test]
     fn the_target_comes_from_origin_after_a_fetch() {
-        let root = std::env::temp_dir().join(format!(
+        let root = letibot_testenv::temp_dir().join(format!(
             "letibot-package-origin-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()

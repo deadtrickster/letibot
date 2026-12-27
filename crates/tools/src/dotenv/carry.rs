@@ -210,7 +210,7 @@ mod tests {
     use super::*;
 
     fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = letibot_testenv::temp_dir().join(format!(
             "letibot-dotenv-{tag}-{}-{:?}",
             std::process::id(),
             std::thread::current().id()

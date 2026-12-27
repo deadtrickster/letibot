@@ -15,7 +15,8 @@ use super::verdict::{self, Decision, Drift, Reminder, Shown, Verdict};
 use super::{Job, prompts};
 
 fn dir(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("letibot-shadow-{}-{tag}", std::process::id()));
+    let d =
+        letibot_testenv::temp_dir().join(format!("letibot-shadow-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
@@ -1865,7 +1866,7 @@ fn a_read_the_shadow_grants_never_reaches_a_secret_or_a_directory_above_one() {
 #[test]
 fn read_passes_resolves_symlinks_and_refuses_agent_stores() {
     use super::guard::read_passes;
-    let root = std::env::temp_dir().join(format!("letibot-guard-{}", std::process::id()));
+    let root = letibot_testenv::temp_dir().join(format!("letibot-guard-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let home = root.join("home");
     std::fs::create_dir_all(home.join(".ssh")).unwrap();
@@ -1936,7 +1937,8 @@ fn a_write_into_temp_space_is_not_outside_the_workspace() {
 #[test]
 fn a_symlink_out_of_temp_space_is_judged_where_it_points() {
     use super::guard::{Pushes, allow_passes};
-    let root = std::env::temp_dir().join(format!("letibot-guard-tmp-{}", std::process::id()));
+    let root =
+        letibot_testenv::temp_dir().join(format!("letibot-guard-tmp-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let home = root.join("home");
     std::fs::create_dir_all(home.join(".ssh")).unwrap();

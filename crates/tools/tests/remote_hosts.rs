@@ -62,7 +62,7 @@ struct Rig {
 
 impl Rig {
     fn new(tag: &str) -> Rig {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = letibot_testenv::temp_dir().join(format!(
             "letibot-remote-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -1284,7 +1284,7 @@ fn two_placements_at_once_never_read_each_others_bundle() {
 /// name the near-miss is the one that costs an hour.
 #[test]
 fn the_hosts_file_is_the_only_place_a_host_can_come_from() {
-    let file = std::env::temp_dir().join(format!(
+    let file = letibot_testenv::temp_dir().join(format!(
         "letibot-hosts-{}-{}.toml",
         std::process::id(),
         std::time::SystemTime::now()
@@ -1327,7 +1327,7 @@ struct Fake {
 impl Fake {
     fn new(tag: &str, body: &str) -> Fake {
         let name = fixture_name(tag);
-        let dir = std::env::temp_dir().join(format!(
+        let dir = letibot_testenv::temp_dir().join(format!(
             "letibot-fake-ssh-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -2055,7 +2055,7 @@ fn the_sessions_own_job_directory_is_excluded_from_the_tree() {
 /// and two intervals that intersect cannot have run one after the other.
 #[test]
 fn the_hosts_tool_probes_two_hosts_in_parallel() {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = letibot_testenv::temp_dir().join(format!(
         "letibot-hosts-probe-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
@@ -2145,7 +2145,7 @@ fn the_hosts_tool_probes_two_hosts_in_parallel() {
 /// hosts that do answer.
 #[test]
 fn an_unreachable_host_is_reported_and_does_not_hold_the_others() {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = letibot_testenv::temp_dir().join(format!(
         "letibot-hosts-unreachable-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
@@ -2207,7 +2207,7 @@ fn an_unreachable_host_is_reported_and_does_not_hold_the_others() {
 /// two commands that make the key.
 #[test]
 fn a_host_with_no_key_is_refused_before_anything_connects() {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = letibot_testenv::temp_dir().join(format!(
         "letibot-hosts-nokey-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
@@ -3064,7 +3064,7 @@ fn a_note_written_in_a_placed_session_lands_in_the_notes_checkout() {
     let mut rig = Rig::new("notes");
     let backend = rig.place();
     let worktree = rig.worktree.clone();
-    let local = std::env::temp_dir().join(format!(
+    let local = letibot_testenv::temp_dir().join(format!(
         "letibot-notes-local-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
@@ -3111,7 +3111,7 @@ fn a_note_written_in_a_placed_session_lands_in_the_notes_checkout() {
 fn a_placed_session_reads_its_note_corpus_without_a_call_per_note() {
     let mut rig = Rig::new("notes-pages");
     let backend = rig.place();
-    let local = std::env::temp_dir().join(format!(
+    let local = letibot_testenv::temp_dir().join(format!(
         "letibot-notes-pages-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()

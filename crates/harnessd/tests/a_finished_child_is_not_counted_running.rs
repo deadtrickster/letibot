@@ -53,8 +53,8 @@ fn write_429(mut stream: TcpStream, secs: u32) -> std::io::Result<()> {
 fn the_stub() -> &'static str {
     static URL: OnceLock<String> = OnceLock::new();
     URL.get_or_init(|| {
-        let dir =
-            std::env::temp_dir().join(format!("letibot-finished-child-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir()
+            .join(format!("letibot-finished-child-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("letibot")).expect("the stub's config dir");
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind a port for the stub");
         let url = format!(
@@ -144,7 +144,7 @@ struct AChild {
 
 fn a_child(tag: &str, with_parent: bool) -> AChild {
     let _ = the_stub();
-    let dir = std::env::temp_dir().join(format!(
+    let dir = letibot_testenv::temp_dir().join(format!(
         "letibot-finished-child-{tag}-{}",
         std::process::id()
     ));

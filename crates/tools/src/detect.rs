@@ -432,8 +432,8 @@ mod tests {
     }
 
     fn repo(name: &str) -> std::path::PathBuf {
-        let root =
-            std::env::temp_dir().join(format!("letibot-detect-{}-{name}", std::process::id()));
+        let root = letibot_testenv::temp_dir()
+            .join(format!("letibot-detect-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).expect("mkdir");
         // Canonical, because `git rev-parse --show-toplevel` answers the RESOLVED path: a Mac's temp
@@ -575,7 +575,8 @@ mod tests {
     /// rather than by guessing at mtimes.
     #[test]
     fn outside_a_repo_there_is_no_sweep() {
-        let root = std::env::temp_dir().join(format!("letibot-detect-bare-{}", std::process::id()));
+        let root =
+            letibot_testenv::temp_dir().join(format!("letibot-detect-bare-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).expect("mkdir");
         let base = before(&root);
@@ -597,8 +598,8 @@ mod tests {
         );
         assert_eq!(tree(&root).as_deref(), Some(root.as_path()));
         // Outside one there is no tree to sweep, which is what switches the sweep off.
-        let outside =
-            std::env::temp_dir().join(format!("letibot-detect-not-a-repo-{}", std::process::id()));
+        let outside = letibot_testenv::temp_dir()
+            .join(format!("letibot-detect-not-a-repo-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&outside);
         std::fs::create_dir_all(&outside).expect("mkdir");
         assert!(

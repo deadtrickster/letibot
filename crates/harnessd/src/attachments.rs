@@ -178,7 +178,7 @@ mod tests {
     /// A directory of this test's own, made fresh, named for the test so a rerun does not read
     /// the previous one's files.
     fn dir(tag: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!(
+        let d = letibot_testenv::temp_dir().join(format!(
             "letibot-attach-{}-{tag}-{}",
             std::process::id(),
             std::time::SystemTime::now()

@@ -682,7 +682,7 @@ mod tests {
     /// A name on `PATH` is denied as written, as its real file, and as the package behind it.
     #[test]
     fn firecode_only_denies_the_link_its_target_and_the_package() {
-        let root = std::env::temp_dir().join(format!("fc-paths-{}", std::process::id()));
+        let root = letibot_testenv::temp_dir().join(format!("fc-paths-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let pkg = root.join("Cellar/node/9.9/lib/node_modules/npm/bin");
         std::fs::create_dir_all(&pkg).unwrap();
@@ -720,7 +720,7 @@ mod tests {
 
     #[test]
     fn project_bins_finds_launchers_without_walking_into_packages() {
-        let root = std::env::temp_dir().join(format!("fc-bins-{}", std::process::id()));
+        let root = letibot_testenv::temp_dir().join(format!("fc-bins-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("web/node_modules/.bin")).unwrap();
         std::fs::create_dir_all(root.join("node_modules/a/node_modules/.bin")).unwrap();
@@ -918,7 +918,8 @@ mod tests {
     /// `gh` readable and its token whatever is hidden.
     #[test]
     fn config_grants_and_hides_reach_the_seat_and_gh_stays() {
-        let dir = std::env::temp_dir().join(format!("letibot-boundary-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-boundary-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let home = dir.join("home");
         let data = home.join("datasets");
@@ -1038,7 +1039,7 @@ mod tests {
     #[test]
     fn a_hidden_path_inside_a_grant_is_masked_after_the_bind() {
         use crate::exec::confine::{ConfinePlan, Egress, Session, ViewSpec, build_argv_with};
-        let dir = std::env::temp_dir().join(format!("letibot-hide-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir().join(format!("letibot-hide-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let home = dir.join("home");
         let data = home.join("datasets");

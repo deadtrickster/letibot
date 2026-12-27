@@ -22,7 +22,7 @@ fn room(h: &Harness, args: serde_json::Value) -> (ToolOutcome, String) {
 
 #[test]
 fn a_session_links_when_the_coordinator_starts_after_it() {
-    let dir = std::env::temp_dir().join(format!("letibot-room-late-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-room-late-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a directory of this test's own");
     let socket = dir.join("room.sock");

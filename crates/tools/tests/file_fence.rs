@@ -21,8 +21,8 @@ struct Fixture {
 
 impl Fixture {
     fn new(tag: &str) -> Fixture {
-        let root =
-            std::env::temp_dir().join(format!("letibot-filefence-{tag}-{}", std::process::id()));
+        let root = letibot_testenv::temp_dir()
+            .join(format!("letibot-filefence-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let f = Fixture { root };
         let store = f.store();

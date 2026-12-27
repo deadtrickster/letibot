@@ -127,8 +127,8 @@ struct World {
 
 impl World {
     fn new(tag: &str) -> World {
-        let dir =
-            std::env::temp_dir().join(format!("letibot-readgrant-{}-{tag}", std::process::id()));
+        let dir = letibot_testenv::temp_dir()
+            .join(format!("letibot-readgrant-{}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let home = dir.join("home");
         let work = dir.join("work");

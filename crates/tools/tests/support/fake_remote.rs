@@ -25,7 +25,7 @@ pub struct Rig {
 impl Rig {
     /// A rig declaring `names`, each a `[host.<name>]` block pointing at the same fake home.
     pub fn new(tag: &str, names: &[&str]) -> Rig {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = letibot_testenv::temp_dir().join(format!(
             "letibot-fleet-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()

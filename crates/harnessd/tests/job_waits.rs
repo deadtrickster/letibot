@@ -60,7 +60,7 @@ fn row(content: &str, jobs: &[&str]) -> TodoItem {
 }
 
 fn seeded(tag: &str, todos: &[TodoItem], jobs: &[JobRecord]) -> (std::path::PathBuf, String) {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = letibot_testenv::temp_dir().join(format!(
         "harnessd-job-waits-{tag}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()

@@ -204,7 +204,7 @@ mod tests {
     #[test]
     fn a_workspace_outside_a_repository_is_an_empty_answer() {
         assert_eq!(repository_of(Path::new("/definitely/not/here")), "");
-        let dir = std::env::temp_dir().join(format!("letibot-feed-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir().join(format!("letibot-feed-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a temp dir");
         assert_eq!(
             repository_of(&dir),
@@ -218,7 +218,8 @@ mod tests {
     /// `--git-common-dir` is asked instead of `--show-toplevel`.
     #[test]
     fn a_worktrees_repository_is_the_checkout_not_the_worktree() {
-        let root = std::env::temp_dir().join(format!("letibot-feed-git-{}", std::process::id()));
+        let root =
+            letibot_testenv::temp_dir().join(format!("letibot-feed-git-{}", std::process::id()));
         let repo = root.join("proj");
         let tree = root.join("proj").join("worktrees").join("agent-x");
         std::fs::create_dir_all(&tree).expect("the tree");

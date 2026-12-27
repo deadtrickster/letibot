@@ -84,7 +84,8 @@ impl Fixture {
     fn new(tag: &str) -> Fixture {
         static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = N.fetch_add(1, Ordering::Relaxed);
-        let made = std::env::temp_dir().join(format!("ltb-{tag}-{}-{n}", std::process::id()));
+        let made =
+            letibot_testenv::temp_dir().join(format!("ltb-{tag}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&made);
         std::fs::create_dir_all(&made).expect("the fixture root");
         // Canonical, because a project key is a hash of the path's SPELLING: the launcher passes

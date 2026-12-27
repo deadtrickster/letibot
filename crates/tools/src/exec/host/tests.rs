@@ -173,7 +173,7 @@ fn a_job(scope: &ScopeId) -> Arc<Job> {
 /// A clock that never moves is a dead job: the check ends it, says so, and records why.
 #[test]
 fn a_job_whose_cpu_and_output_never_move_is_ended_as_dead() {
-    let root = std::env::temp_dir().join(format!("letibot-dead-{}", std::process::id()));
+    let root = letibot_testenv::temp_dir().join(format!("letibot-dead-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let tree = Arc::new(FakeTree {
         root: root.clone(),
@@ -217,7 +217,8 @@ fn a_job_whose_cpu_and_output_never_move_is_ended_as_dead() {
 /// window, and kept running - so the check must count the client.
 #[test]
 fn a_job_waiting_on_a_live_ssh_child_is_not_dead() {
-    let root = std::env::temp_dir().join(format!("letibot-remote-child-{}", std::process::id()));
+    let root =
+        letibot_testenv::temp_dir().join(format!("letibot-remote-child-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     let tree = Arc::new(FakeTree {
@@ -303,7 +304,7 @@ fn a_job_waiting_on_a_live_ssh_child_is_not_dead() {
 /// itself, after each move, so a starved test thread cannot pass for a silent job.
 #[test]
 fn a_job_that_burns_cpu_or_keeps_printing_is_never_ended() {
-    let root = std::env::temp_dir().join(format!("letibot-alive-{}", std::process::id()));
+    let root = letibot_testenv::temp_dir().join(format!("letibot-alive-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let tree = Arc::new(FakeTree {
         root: root.clone(),
@@ -361,7 +362,7 @@ fn a_jobs_stamps_hold_the_commands_own_run() {
     ) else {
         return;
     };
-    let root = std::env::temp_dir().join(format!("letibot-stamps-{}", std::process::id()));
+    let root = letibot_testenv::temp_dir().join(format!("letibot-stamps-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let h = HostProcesses::new(&root).expect("this box has a cgroup v2 tree");
     let id = h
@@ -405,7 +406,7 @@ fn a_jobs_stamps_hold_the_commands_own_run() {
 /// says it one time.
 #[test]
 fn the_dead_checks_warning_comes_once_and_is_taken_once() {
-    let root = std::env::temp_dir().join(format!("letibot-warn-{}", std::process::id()));
+    let root = letibot_testenv::temp_dir().join(format!("letibot-warn-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let tree = Arc::new(FakeTree {
         root: root.clone(),
@@ -440,7 +441,7 @@ fn the_dead_checks_warning_comes_once_and_is_taken_once() {
 /// check off for is nobody's: two ways for a silent-but-working job to be left alone.
 #[test]
 fn a_bounded_job_and_a_host_with_the_check_off_are_left_alone() {
-    let root = std::env::temp_dir().join(format!("letibot-spared-{}", std::process::id()));
+    let root = letibot_testenv::temp_dir().join(format!("letibot-spared-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let tree = Arc::new(FakeTree {
         root: root.clone(),
@@ -619,7 +620,8 @@ fn a_host_with_no_scope_tree_refuses_to_spawn() {
 /// and a stand-in that existed would be a live process this test then had to kill.
 #[test]
 fn a_scope_whose_reap_left_a_process_is_looked_at_again_by_the_next_spawn() {
-    let root = std::env::temp_dir().join(format!("letibot-kept-scope-{}", std::process::id()));
+    let root =
+        letibot_testenv::temp_dir().join(format!("letibot-kept-scope-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("tree")).expect("a root");
     let dirty = Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -872,7 +874,7 @@ impl ScopeTree for PlainTree {
 /// tree with the cap and the counter where a kernel keeps them.
 #[test]
 fn a_job_that_forks_past_its_process_cap_is_ended_while_its_neighbour_survives() {
-    let root = std::env::temp_dir().join(format!("letibot-tasks-{}", std::process::id()));
+    let root = letibot_testenv::temp_dir().join(format!("letibot-tasks-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     let h = HostProcesses::with_tree(&root, PlainTree::over(root.join("tree")));
@@ -952,7 +954,7 @@ fn the_records_of_what_a_host_did_are_bounded_and_the_oldest_go_first() {
     ) else {
         return;
     };
-    let root = std::env::temp_dir().join(format!("letibot-records-{}", std::process::id()));
+    let root = letibot_testenv::temp_dir().join(format!("letibot-records-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let h = HostProcesses::new(&root).expect("this box has a cgroup v2 tree");
     let scope = |name: &str| super::ScopeId {
@@ -998,7 +1000,7 @@ fn settled_captures_are_held_to_a_budget_and_the_oldest_go_first() {
     ) else {
         return;
     };
-    let root = std::env::temp_dir().join(format!("letibot-budget-{}", std::process::id()));
+    let root = letibot_testenv::temp_dir().join(format!("letibot-budget-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let h = HostProcesses::new(&root).expect("this box has a cgroup v2 tree");
     let spawn = |command: &str| {
@@ -1162,11 +1164,13 @@ fn a_background_job_has_a_file_from_its_spawn_and_a_foreground_one_does_not() {
     ) else {
         return;
     };
-    let root = std::env::temp_dir().join(format!("letibot-spawn-spill-{}", std::process::id()));
+    let root =
+        letibot_testenv::temp_dir().join(format!("letibot-spawn-spill-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     // A fixture scratch directory, never the box's own: the same rule the promotion tests
     // follow, and the reason `set_scratch_dir` takes one at all.
-    let scratch = std::env::temp_dir().join(format!("letibot-spill-dir-{}", std::process::id()));
+    let scratch =
+        letibot_testenv::temp_dir().join(format!("letibot-spill-dir-{}", std::process::id()));
     std::fs::create_dir_all(&scratch).unwrap();
     let h = HostProcesses::new(&root)
         .expect("this box has a cgroup v2 tree")
@@ -1264,10 +1268,11 @@ fn a_promotion_does_not_truncate_the_file_a_background_job_already_has() {
     ) else {
         return;
     };
-    let root = std::env::temp_dir().join(format!("letibot-repromote-{}", std::process::id()));
+    let root =
+        letibot_testenv::temp_dir().join(format!("letibot-repromote-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let scratch =
-        std::env::temp_dir().join(format!("letibot-repromote-out-{}", std::process::id()));
+        letibot_testenv::temp_dir().join(format!("letibot-repromote-out-{}", std::process::id()));
     std::fs::create_dir_all(&scratch).unwrap();
     let h = HostProcesses::new(&root).expect("this box has a cgroup v2 tree");
     h.set_scratch_dir(&scratch);
@@ -1333,7 +1338,7 @@ fn a_promotion_does_not_truncate_the_file_a_background_job_already_has() {
 /// the file stayed for the life of the machine: one per killed job.
 #[test]
 fn a_job_killed_before_it_ends_leaves_no_join_token_behind() {
-    let root = std::env::temp_dir().join(format!("letibot-joined-{}", std::process::id()));
+    let root = letibot_testenv::temp_dir().join(format!("letibot-joined-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     // The plain tree, and a command that ends by itself a second later: the kill marks the
     // job `Killed` while the process still runs, which is the state the token leaked in.
@@ -1376,9 +1381,10 @@ fn a_job_killed_before_it_ends_leaves_no_join_token_behind() {
 #[test]
 fn a_spill_file_holds_no_secret() {
     let token = "gho_fixtureFIXTUREfixture0000000000000000";
-    let root = std::env::temp_dir().join(format!("letibot-mask-{}", std::process::id()));
+    let root = letibot_testenv::temp_dir().join(format!("letibot-mask-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
-    let scratch = std::env::temp_dir().join(format!("letibot-mask-out-{}", std::process::id()));
+    let scratch =
+        letibot_testenv::temp_dir().join(format!("letibot-mask-out-{}", std::process::id()));
     std::fs::create_dir_all(&scratch).unwrap();
     // The plain tree: this measures what reaches the file, not the kernel, and a fixture that
     // skipped on a box without a delegated cgroup would be a green that measured nothing.
@@ -1520,7 +1526,7 @@ fn a_slug_is_made_unique_within_the_session_and_never_invented() {
     ) else {
         return;
     };
-    let root = std::env::temp_dir().join(format!("letibot-slug-{}", std::process::id()));
+    let root = letibot_testenv::temp_dir().join(format!("letibot-slug-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let h = HostProcesses::new(&root).expect("this box has a cgroup v2 tree");
     let spawn = |slug: Option<&str>| {
@@ -1573,7 +1579,7 @@ fn a_bash_env_planted_in_the_parent_never_reaches_the_child() {
     ) else {
         return;
     };
-    let root = std::env::temp_dir().join(format!("letibot-r10-{}", std::process::id()));
+    let root = letibot_testenv::temp_dir().join(format!("letibot-r10-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     // Planted for the spawn below only: `env_clear()` in the spawn path undoes them for every
     // child this host starts, and the guard puts them back on drop if an assertion panics first.
@@ -1656,7 +1662,7 @@ fn an_unconfined_command_carries_the_user_bus_and_can_open_a_scope() {
         letibot_tokencore::apparatus::absent("the user manager delegates a scope to this process");
         return;
     }
-    let root = std::env::temp_dir().join(format!("letibot-userbus-{}", std::process::id()));
+    let root = letibot_testenv::temp_dir().join(format!("letibot-userbus-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let h = HostProcesses::new(&root).expect("this box has a cgroup v2 tree");
     let rd = bus[0].1.clone();
@@ -1714,7 +1720,7 @@ fn the_operators_own_run_has_a_stdin_a_line_can_be_sent_to() {
     ) else {
         return;
     };
-    let root = std::env::temp_dir().join(format!("letibot-stdin-{}", std::process::id()));
+    let root = letibot_testenv::temp_dir().join(format!("letibot-stdin-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let h = HostProcesses::new(&root)
         .expect("this box has a cgroup v2 tree")
@@ -1853,7 +1859,7 @@ impl super::super::scope::ScopeTree for DirScopes {
 /// hold is one every wait and kill fails to find.
 #[test]
 fn an_adopted_job_is_found_by_its_id() {
-    let dir = std::env::temp_dir().join(format!("letibot-by-id-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-by-id-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("the scope root");
     let h = HostProcesses::with_tree("/tmp", Box::new(DirScopes(dir.clone())));
@@ -1898,7 +1904,7 @@ fn an_adopted_job_is_found_by_its_id() {
 /// A root for one test, and a host over it: a directory per scope, because a real cgroup is
 /// apparatus these three facts do not need.
 fn host_and_root(tag: &str) -> (HostProcesses, PathBuf) {
-    let dir = std::env::temp_dir().join(format!("letibot-{tag}-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("the scope root");
     (
@@ -2041,7 +2047,8 @@ fn an_export_in_one_call_reaches_the_next_spawn() {
     ) else {
         return;
     };
-    let root = std::env::temp_dir().join(format!("letibot-env-chain-{}", std::process::id()));
+    let root =
+        letibot_testenv::temp_dir().join(format!("letibot-env-chain-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("a root");
     let h = HostProcesses::with_tree(&root, PlainTree::over(root.join("tree")));
@@ -2124,7 +2131,8 @@ fn an_export_in_one_call_reaches_the_next_spawn() {
 /// report rather than a different command. The run is exactly the one the model wrote.
 #[test]
 fn a_command_that_is_not_a_whole_program_gets_no_trailer_and_runs_as_written() {
-    let root = std::env::temp_dir().join(format!("letibot-env-partial-{}", std::process::id()));
+    let root =
+        letibot_testenv::temp_dir().join(format!("letibot-env-partial-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("a root");
     let h = HostProcesses::with_tree(&root, PlainTree::over(root.join("tree")));
@@ -2226,7 +2234,7 @@ fn adopt_sleep(h: &HostProcesses, handle: &str) -> (std::process::Child, JobId) 
 /// A kill that left a process must not be reported as a kill, by `job_kill` or by a scope's end.
 #[test]
 fn a_kill_that_left_a_process_says_so_and_the_job_stays_running() {
-    let dir = std::env::temp_dir().join(format!("letibot-stubborn-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-stubborn-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("root");
     let mut probe = std::process::Command::new("sleep")
@@ -2268,7 +2276,8 @@ fn a_kill_that_left_a_process_says_so_and_the_job_stays_running() {
 #[test]
 fn a_job_kill_reaches_a_process_a_restarted_daemon_never_saw() {
     use std::os::unix::process::CommandExt;
-    let parent = std::env::temp_dir().join(format!("letibot-restart-{}", std::process::id()));
+    let parent =
+        letibot_testenv::temp_dir().join(format!("letibot-restart-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&parent);
     let mut child = std::process::Command::new("sleep")
         .arg("30")
@@ -2312,7 +2321,7 @@ fn a_job_kill_reaches_a_process_a_restarted_daemon_never_saw() {
 #[cfg(unix)]
 #[test]
 fn a_process_a_job_backgrounded_dies_with_the_job_where_no_cgroup_exists() {
-    let root = std::env::temp_dir().join(format!("letibot-job-reap-{}", std::process::id()));
+    let root = letibot_testenv::temp_dir().join(format!("letibot-job-reap-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let tree = super::super::scope::ProcessGroups::probe_under(&root.join("scopes"))
         .expect("the process-group tree, the macOS one");
@@ -2420,7 +2429,8 @@ fn a_process_a_job_backgrounded_dies_with_the_job_where_no_cgroup_exists() {
 #[cfg(unix)]
 #[test]
 fn a_session_close_reaps_every_group_it_owns_and_spares_only_the_detached_job() {
-    let root = std::env::temp_dir().join(format!("letibot-session-close-{}", std::process::id()));
+    let root =
+        letibot_testenv::temp_dir().join(format!("letibot-session-close-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let tree = super::super::scope::ProcessGroups::probe_under(&root.join("scopes"))
         .expect("the process-group tree, the macOS one");
@@ -2583,7 +2593,7 @@ impl Confinement for Carried {
 /// firecode session, and the model read that as running on the host.
 #[test]
 fn a_command_carried_into_a_vm_is_not_capped_on_the_host() {
-    let root = std::env::temp_dir().join(format!("letibot-carried-{}", std::process::id()));
+    let root = letibot_testenv::temp_dir().join(format!("letibot-carried-{}", std::process::id()));
     std::fs::create_dir_all(&root).expect("a root");
     let h = HostProcesses::with_tree(&root, PlainTree::over(root.join("tree")))
         .with_confinement(Box::new(Carried));
@@ -2611,7 +2621,8 @@ fn a_command_carried_into_a_vm_is_not_capped_on_the_host() {
 /// bound that makes the kernel slow an owner down instead of letting it starve the box first.
 #[test]
 fn the_owner_is_throttled_at_the_cgroup_its_commands_join() {
-    let root = std::env::temp_dir().join(format!("letibot-owner-high-{}", std::process::id()));
+    let root =
+        letibot_testenv::temp_dir().join(format!("letibot-owner-high-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let session_dir = |tree: &std::path::Path| {
         std::fs::read_dir(tree)
@@ -2668,7 +2679,7 @@ fn the_owner_is_throttled_at_the_cgroup_its_commands_join() {
 /// where a test's own program runs - reports it.
 #[test]
 fn a_job_and_everything_under_it_keep_no_core_dump() {
-    let root = std::env::temp_dir().join(format!("letibot-no-core-{}", std::process::id()));
+    let root = letibot_testenv::temp_dir().join(format!("letibot-no-core-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let h = HostProcesses::with_tree(&root, PlainTree::over(root.join("tree")));
     let id = h
@@ -2726,7 +2737,7 @@ fn a_job_gives_itself_a_deliberate_oom_score_and_its_children_keep_it() {
             "`/proc/self/oom_score_adj` readable, where both halves of this are read",
         );
     };
-    let root = std::env::temp_dir().join(format!("letibot-oom-adj-{}", std::process::id()));
+    let root = letibot_testenv::temp_dir().join(format!("letibot-oom-adj-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let h = HostProcesses::with_tree(&root, PlainTree::over(root.join("tree")));
     // The job's own process and a grandchild: the score survives `exec` and passes down `fork`, so
@@ -2849,7 +2860,8 @@ fn a_job_past_its_cap_is_killed_whole_while_its_neighbour_survives() {
 }
 
 fn cap_whole_inner() {
-    let root = std::env::temp_dir().join(format!("letibot-cap-whole-{}", std::process::id()));
+    let root =
+        letibot_testenv::temp_dir().join(format!("letibot-cap-whole-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     // The jobs run with the root as their cwd, and a spawn into a missing cwd is ENOENT.
     std::fs::create_dir_all(&root).unwrap();
@@ -2930,7 +2942,8 @@ fn cap_whole_inner() {
 #[test]
 fn the_prefixed_path_asks_the_daemon_to_bring_its_shims_up_to_date_first() {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    let root = std::env::temp_dir().join(format!("letibot-shims-fresh-{}", std::process::id()));
+    let root =
+        letibot_testenv::temp_dir().join(format!("letibot-shims-fresh-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("a root");
     let h = HostProcesses::with_tree(&root, PlainTree::over(root.join("tree")));

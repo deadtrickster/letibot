@@ -39,8 +39,8 @@ struct Pair {
 
 impl Pair {
     fn new(name: &str) -> Pair {
-        let base =
-            std::env::temp_dir().join(format!("letibot-stash-{}-{name}", std::process::id()));
+        let base = letibot_testenv::temp_dir()
+            .join(format!("letibot-stash-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).expect("mkdir base");
         // Canonical, because a Mac's temp dir is a symlink and the refusal quotes paths back.
@@ -563,8 +563,8 @@ fn the_same_repository_from_another_tree_is_the_same_list() {
         assert!(why.contains("s-bbb"), "{why}");
     }
     // Another repository is not this rule's: a different shared list, a different set of sessions.
-    let other =
-        std::env::temp_dir().join(format!("letibot-stash-{}-other-repo", std::process::id()));
+    let other = letibot_testenv::temp_dir()
+        .join(format!("letibot-stash-{}-other-repo", std::process::id()));
     let _ = std::fs::remove_dir_all(&other);
     std::fs::create_dir_all(&other).expect("mkdir other");
     git(&other, &["init", "-q"]);

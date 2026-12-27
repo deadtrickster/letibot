@@ -570,7 +570,7 @@ mod tests {
     /// A test's own home, config directory and hosts file, with a key for the hosts that have one
     /// and both host keys accepted - or not, per `known`.
     fn fixture(tag: &str, file: &str, keys: &[&str], known: &[&str]) -> (PathBuf, Paths) {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = letibot_testenv::temp_dir().join(format!(
             "letibot-hosts-tool-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()

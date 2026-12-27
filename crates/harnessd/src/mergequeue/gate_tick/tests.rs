@@ -8,7 +8,8 @@ use std::process::{Child, Command, Stdio};
 use std::time::Instant;
 
 fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("letibot-gate-tick-{name}-{}", std::process::id()));
+    let d = letibot_testenv::temp_dir()
+        .join(format!("letibot-gate-tick-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d

@@ -327,11 +327,15 @@ fn a_sessions_fallback_list_replaces_the_boxs_and_carries_its_budget() {
 /// row needs - and the two forms, because a script should not parse a table.
 #[test]
 fn the_claude_listing_names_the_id_the_model_and_the_first_ask() {
-    let dir = std::env::temp_dir().join(format!("letibot-cli-claude-{}-{}", std::process::id(), {
-        use std::sync::atomic::{AtomicU32, Ordering};
-        static N: AtomicU32 = AtomicU32::new(0);
-        N.fetch_add(1, Ordering::Relaxed)
-    }));
+    let dir = letibot_testenv::temp_dir().join(format!(
+        "letibot-cli-claude-{}-{}",
+        std::process::id(),
+        {
+            use std::sync::atomic::{AtomicU32, Ordering};
+            static N: AtomicU32 = AtomicU32::new(0);
+            N.fetch_add(1, Ordering::Relaxed)
+        }
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("proj")).unwrap();
     let id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
@@ -561,7 +565,7 @@ impl TempDir {
     /// in one process, and macOS's `SystemTime` has microsecond resolution
     fn new() -> Self {
         static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let p = std::env::temp_dir().join(format!(
+        let p = letibot_testenv::temp_dir().join(format!(
             "harnessd-scope-{}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()

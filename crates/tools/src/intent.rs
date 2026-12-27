@@ -7504,7 +7504,8 @@ mod known_and_seen_hosts {
 
     #[test]
     fn the_hosts_the_operators_tooling_is_logged_into_are_seen_from_the_start() {
-        let d = std::env::temp_dir().join(format!("letibot-known-hosts-{}", std::process::id()));
+        let d =
+            letibot_testenv::temp_dir().join(format!("letibot-known-hosts-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let home = d.join("home");
         let ws = d.join("ws");

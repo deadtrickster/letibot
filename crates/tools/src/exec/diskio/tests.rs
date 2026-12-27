@@ -11,7 +11,7 @@ use std::time::SystemTime;
 const FIXTURE_DEV: u64 = (4095 << 8) | 1;
 
 fn temp(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!(
+    let d = letibot_testenv::temp_dir().join(format!(
         "letibot-diskio-{tag}-{}-{:?}",
         std::process::id(),
         std::thread::current().id()

@@ -17,7 +17,7 @@ struct Silent {
 
 impl Silent {
     fn new(tag: &str) -> Silent {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = letibot_testenv::temp_dir().join(format!(
             "letibot-sweep-sentence-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()

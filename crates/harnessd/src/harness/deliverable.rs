@@ -169,7 +169,7 @@ mod tests {
 
     fn repo(tag: &str) -> Repo {
         static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let root = std::env::temp_dir().join(format!(
+        let root = letibot_testenv::temp_dir().join(format!(
             "letibot-deliverable-{tag}-{}-{}",
             std::process::id(),
             N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -463,7 +463,7 @@ mod tests {
     #[test]
     fn an_unreadable_tree_is_not_called_dirty() {
         let gone = Deliverable {
-            path: std::env::temp_dir()
+            path: letibot_testenv::temp_dir()
                 .join("letibot-deliverable-no-such-tree")
                 .display()
                 .to_string(),

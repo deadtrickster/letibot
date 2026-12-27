@@ -263,7 +263,8 @@ fn daemons_and_gates_are_counted_per_host() {
 
 #[test]
 fn a_vision_key_marks_a_self_hosted_door() {
-    let dir = std::env::temp_dir().join(format!("letibot-placement-vision-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir()
+        .join(format!("letibot-placement-vision-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("providers.toml");
     std::fs::write(

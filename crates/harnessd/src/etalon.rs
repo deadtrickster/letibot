@@ -408,7 +408,8 @@ mod tests {
     /// to put each in its own cell and name the rule on the catch.
     #[test]
     fn the_table_crosses_outcome_with_todays_read_and_names_the_rule() {
-        let dir = std::env::temp_dir().join(format!("letibot-etalon-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-etalon-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("etalon.jsonl");
         std::fs::write(

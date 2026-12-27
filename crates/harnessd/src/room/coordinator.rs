@@ -406,7 +406,8 @@ mod tests {
         let mut env = letibot_testenv::EnvGuard::lock();
         let mut cfg = Config::for_this_box(std::path::PathBuf::from("/tmp"));
         // A socket somewhere this test owns, so nothing touches the box's data directory.
-        let dir = std::env::temp_dir().join(format!("letibot-room-cfg-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-room-cfg-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let socket = dir.join("room.sock");
         env.set(super::super::SOCKET_ENV, &socket);
@@ -500,7 +501,8 @@ mod tests {
     #[test]
     fn a_coordinator_serves_a_question_to_its_arbiter_and_takes_the_ruling() {
         let mut env = letibot_testenv::EnvGuard::lock();
-        let dir = std::env::temp_dir().join(format!("letibot-room-coord-{}", std::process::id()));
+        let dir =
+            letibot_testenv::temp_dir().join(format!("letibot-room-coord-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let socket = dir.join("room.sock");
         env.set(super::super::SOCKET_ENV, &socket);

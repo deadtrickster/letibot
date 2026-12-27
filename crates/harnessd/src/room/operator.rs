@@ -315,8 +315,8 @@ mod tests {
     use super::*;
 
     fn serve(name: &str) -> (letibot_room::server::Server, PathBuf) {
-        let dir =
-            std::env::temp_dir().join(format!("letibot-opseat-{name}-{}", std::process::id()));
+        let dir = letibot_testenv::temp_dir()
+            .join(format!("letibot-opseat-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let sock = dir.join("room.sock");
         let server = letibot_room::server::Server::serve(&sock, letibot_room::Room::new()).unwrap();

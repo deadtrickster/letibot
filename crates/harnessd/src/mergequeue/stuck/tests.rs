@@ -445,7 +445,7 @@ fn queue_constants_come_from_config_with_todays_defaults() {
 
     // The two keys through the reader, and the plan-check's four alongside them: `[nag]` over
     // `NagTimings::default`, with the census's repeat coming from `[queue]`.
-    let dir = std::env::temp_dir().join(format!("letibot-k9-queue-{}", std::process::id()));
+    let dir = letibot_testenv::temp_dir().join(format!("letibot-k9-queue-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join(crate::leticode_config::FILE_NAME);

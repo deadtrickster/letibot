@@ -16,7 +16,7 @@ const HOUR: u64 = 3_600_000;
 const DAY: u64 = 24 * HOUR;
 
 fn scratch(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!(
+    let d = letibot_testenv::temp_dir().join(format!(
         "letibot-sched-{tag}-{}-{}",
         std::process::id(),
         now_ms()

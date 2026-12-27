@@ -58,7 +58,7 @@ const NEW: &str = "new";
 /// no record at all
 #[test]
 fn a_row_the_spawn_could_not_write_is_written_when_the_child_settles() {
-    let path = std::env::temp_dir().join(format!(
+    let path = letibot_testenv::temp_dir().join(format!(
         "letibot-record-pending-{}-{}.db",
         std::process::id(),
         letibot_sessionlog::registry::now_ms()
@@ -110,7 +110,7 @@ fn a_row_the_spawn_could_not_write_is_written_when_the_child_settles() {
 /// fragment as the child's last word - the reading `settled` already refuses for the first turn.
 #[test]
 fn a_later_answer_the_shutdown_interrupted_is_not_recorded() {
-    let path = std::env::temp_dir().join(format!(
+    let path = letibot_testenv::temp_dir().join(format!(
         "letibot-record-stopping-{}-{}.db",
         std::process::id(),
         letibot_sessionlog::registry::now_ms()
@@ -609,7 +609,8 @@ fn a_vm_child_is_not_resumed_on_a_fresh_copy() {
 /// its edits survive the restart. Through both doors.
 #[test]
 fn a_vm_child_in_its_mounted_worktree_is_resumed_and_one_on_a_copy_is_not() {
-    let base = std::env::temp_dir().join(format!("letibot-vm-resume-{}", std::process::id()));
+    let base =
+        letibot_testenv::temp_dir().join(format!("letibot-vm-resume-{}", std::process::id()));
     let wt = base.join("agent-fix");
     std::fs::create_dir_all(&wt).unwrap();
     std::fs::write(

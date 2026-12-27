@@ -15,7 +15,7 @@ struct Dir(PathBuf);
 
 impl Dir {
     fn new(tag: &str) -> Dir {
-        let p = std::env::temp_dir().join(format!(
+        let p = letibot_testenv::temp_dir().join(format!(
             "letibot-autoarchive-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()

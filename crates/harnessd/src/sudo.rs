@@ -315,7 +315,8 @@ mod tests {
 
     #[test]
     fn the_shim_adds_dash_a_and_leaves_a_probe_alone() {
-        let d = std::env::temp_dir().join(format!("letibot-sudo-shim-{}", std::process::id()));
+        let d =
+            letibot_testenv::temp_dir().join(format!("letibot-sudo-shim-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let fake = d.join("real-sudo");
         letibot_tools::testing::write_stub(&fake, "#!/bin/sh\nprintf '%s\\n' \"$*\"\n");
@@ -335,7 +336,8 @@ mod tests {
 
     #[test]
     fn ssh_to_a_declared_host_reads_letibot_config_and_anything_else_is_plain() {
-        let d = std::env::temp_dir().join(format!("letibot-ssh-shim-{}", std::process::id()));
+        let d =
+            letibot_testenv::temp_dir().join(format!("letibot-ssh-shim-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let fake = d.join("real-ssh");
         letibot_tools::testing::write_stub(&fake, "#!/bin/sh\nprintf '%s\\n' \"$*\"\n");
@@ -366,7 +368,8 @@ mod tests {
 
     #[test]
     fn scp_to_or_from_a_declared_host_reads_letibot_config_and_a_local_copy_is_plain() {
-        let d = std::env::temp_dir().join(format!("letibot-scp-shim-{}", std::process::id()));
+        let d =
+            letibot_testenv::temp_dir().join(format!("letibot-scp-shim-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let fake = d.join("real-scp");
         letibot_tools::testing::write_stub(&fake, "#!/bin/sh\nprintf '%s\\n' \"$*\"\n");
@@ -395,7 +398,8 @@ mod tests {
     #[test]
     fn the_client_config_names_each_host_with_a_key_and_skips_one_without() {
         use letibot_tools::remote::{Hosts, Paths, client_config};
-        let home = std::env::temp_dir().join(format!("letibot-ssh-cfg-{}", std::process::id()));
+        let home =
+            letibot_testenv::temp_dir().join(format!("letibot-ssh-cfg-{}", std::process::id()));
         let paths = Paths::in_home(&home);
         std::fs::create_dir_all(paths.keys()).unwrap();
         std::fs::write(paths.default_key("lab2x1"), "k").unwrap();
@@ -464,7 +468,8 @@ mod tests {
     #[test]
     fn a_hosts_file_that_moved_is_followed_at_the_next_check() {
         use letibot_tools::remote::Paths;
-        let home = std::env::temp_dir().join(format!("letibot-ssh-follow-{}", std::process::id()));
+        let home =
+            letibot_testenv::temp_dir().join(format!("letibot-ssh-follow-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         let paths = Paths::in_home(&home);
         let shims = home.join("shims");
@@ -524,7 +529,8 @@ mod tests {
     #[test]
     fn a_hosts_file_that_will_not_parse_keeps_the_last_good_shims() {
         use letibot_tools::remote::Paths;
-        let home = std::env::temp_dir().join(format!("letibot-ssh-broken-{}", std::process::id()));
+        let home =
+            letibot_testenv::temp_dir().join(format!("letibot-ssh-broken-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         let paths = Paths::in_home(&home);
         let shims = home.join("shims");

@@ -4,7 +4,7 @@
 use super::*;
 
 fn temp(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!(
+    let dir = letibot_testenv::temp_dir().join(format!(
         "letibot-config-desk-{name}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()

@@ -181,7 +181,7 @@ mod tests {
     use super::*;
 
     fn store(tag: &str) -> (Store, std::path::PathBuf) {
-        let p = std::env::temp_dir().join(format!(
+        let p = letibot_testenv::temp_dir().join(format!(
             "letibot-waits-{tag}-{}-{}.db",
             std::process::id(),
             now_ms()

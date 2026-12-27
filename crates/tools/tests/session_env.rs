@@ -46,7 +46,8 @@ fn shell() -> Option<Vec<String>> {
 }
 
 fn tmp(name: &str) -> std::path::PathBuf {
-    let d = std::env::temp_dir().join(format!("letibot-env-e2e-{}-{name}", std::process::id()));
+    let d =
+        letibot_testenv::temp_dir().join(format!("letibot-env-e2e-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).expect("a scratch directory");
     d.canonicalize().expect("a canonical directory")

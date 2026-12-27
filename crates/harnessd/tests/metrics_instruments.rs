@@ -20,7 +20,7 @@ struct TempDir(std::path::PathBuf);
 
 impl TempDir {
     fn new(tag: &str) -> Self {
-        let p = std::env::temp_dir().join(format!(
+        let p = letibot_testenv::temp_dir().join(format!(
             "{tag}-{}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()

@@ -27,11 +27,12 @@ const MIB: u64 = 1 << 20;
 /// A host on the tree macOS runs on: the host, the same tree for the test to read through, and
 /// the temp dir that roots it (kept alive by the caller).
 fn mac_like_host(tag: &str) -> (HostProcesses, ProcessGroups, PathBuf) {
-    let parent = std::env::temp_dir().join(format!("letibot-memcap-{tag}-{}", std::process::id()));
+    let parent =
+        letibot_testenv::temp_dir().join(format!("letibot-memcap-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&parent).expect("a temp parent for the tree");
     let tree = ProcessGroups::probe_under(&parent).expect("a process-group tree");
     let reader = tree.clone();
-    let host = HostProcesses::with_tree(std::env::temp_dir(), Box::new(tree));
+    let host = HostProcesses::with_tree(letibot_testenv::temp_dir(), Box::new(tree));
     (host, reader, parent)
 }
 
