@@ -1341,10 +1341,7 @@ fn attach_live_as(
             s.open_decisions.clone(),
             s.open_secrets.clone(),
             turn_in_flight(s),
-            s.turn
-                .as_ref()
-                .filter(|t| t.state.is_running())
-                .map(|t| t.turn_id.clone()),
+            running_turn(s),
             s.activity.clone(),
         ),
         None => (Vec::new(), Vec::new(), false, None, Activity::Quiet),
@@ -1525,6 +1522,14 @@ fn turn_in_flight(s: &Snapshot) -> bool {
             false
         }
     })
+}
+
+/// The id of the turn in flight, tool calls included: what a steer joins and an interrupt stops.
+fn running_turn(s: &Snapshot) -> Option<String> {
+    s.turn
+        .as_ref()
+        .filter(|_| turn_in_flight(s))
+        .map(|t| t.turn_id.clone())
 }
 
 /// One rung of a permission card's ladder, as the chat reads it.
@@ -10948,6 +10953,32 @@ pub fn run(options: Options) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A round that ended on tool calls left its turn in flight, and the fence and the stop name it.
+    #[test]
+    fn the_running_turn_is_named_while_its_tools_run() {
+        let hub = letibot_sessionlog::hub::Hub::new("s-1");
+        let ended = |ends_turn| SessionEvent::TurnFinished {
+            turn_id: "t1".into(),
+            finish_reason: letibot_sessionlog::event::FinishReason::Eos,
+            usage: Default::default(),
+            timings: Default::default(),
+            ends_turn,
+            prefix_check: None,
+            dialect_template_sha: String::new(),
+        };
+        hub.publish(SessionEvent::TurnStarted {
+            turn_id: "t1".into(),
+            model: String::new(),
+            ledger_head: String::new(),
+            began_ms: None,
+        });
+        assert_eq!(running_turn(&hub.snapshot()).as_deref(), Some("t1"));
+        hub.publish(ended(false));
+        assert_eq!(running_turn(&hub.snapshot()).as_deref(), Some("t1"));
+        hub.publish(ended(true));
+        assert_eq!(running_turn(&hub.snapshot()), None);
+    }
 
     fn setting(key: &str, value: &str, choices: &[&str]) -> SettingRow {
         SettingRow {
