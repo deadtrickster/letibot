@@ -40,6 +40,9 @@ enum MissAs {
     Status(u16),
     /// Early queue headers, then the error as an event: what darwin sends to a queued request.
     QueuedEvent,
+    /// The contract's in-stream form: the queue comments, then the error with the `status` it
+    /// would have had as the stream's one event, then the end.
+    StatusEvent,
     /// The hit header (`gone`) on a 200, then the error as an event.
     Event,
     /// An error event on a 200 with none of the server's headers.
@@ -63,6 +66,16 @@ impl MissAs {
                 format!(": queued 3/3\n\n: seated\n\n{event}"),
                 SSE,
             ),
+            MissAs::StatusEvent => {
+                let mut error: Value = serde_json::from_str(&error).unwrap();
+                error["error"]["status"] = 409.into();
+                (
+                    200,
+                    QUEUED.into(),
+                    format!(": queued 3/3\n\n: queued 1/3\n\ndata: {error}\n\n"),
+                    SSE,
+                )
+            }
             MissAs::Event => (200, "x-llama-delta-hit: gone\r\n".into(), event, SSE),
             MissAs::BareEvent => (200, String::new(), event, SSE),
             MissAs::Json => (200, QUEUED.into(), error, JSON),
@@ -811,6 +824,7 @@ fn a_resend_full_in_any_form_sends_the_full_body_once_and_is_never_a_refusal() {
         (MissAs::Status(400), "resend_full", Some("unknown_id")),
         (MissAs::Status(503), "resend_full", Some("unknown_id")),
         (MissAs::QueuedEvent, "resend_full", Some("unknown_id")),
+        (MissAs::StatusEvent, "resend_full", Some("unknown_id")),
         (MissAs::Event, "resend_full", Some("unknown_id")),
         (MissAs::Json, "resend_full", Some("unknown_id")),
         (MissAs::BareEvent, "not_honoured", None),
@@ -848,7 +862,12 @@ fn a_resend_full_in_any_form_sends_the_full_body_once_and_is_never_a_refusal() {
 
 #[test]
 fn a_shadow_chain_never_resends_whatever_form_the_miss_takes() {
-    for form in [MissAs::Status(409), MissAs::QueuedEvent, MissAs::Json] {
+    for form in [
+        MissAs::Status(409),
+        MissAs::QueuedEvent,
+        MissAs::StatusEvent,
+        MissAs::Json,
+    ] {
         let (d, chain, rows, heard) = setup(Mode::Delta);
         *d.miss_as.lock().unwrap() = form;
         let p = provider_with(&d, &chain, &rows, &heard, false);
