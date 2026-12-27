@@ -1976,7 +1976,8 @@ fn a_chats_prompt_is_the_operators_words_and_not_its_identitys() {
 fn a_chats_steer_into_a_running_turn_is_the_operators_words() {
     let _env = lock_env();
     const PAIRED: &str = "tok-paired-not-a-real-one";
-    let world = World::start_with_rules("steersp", sleep_then_answer(), bash_allowed());
+    let gate = Gate::new();
+    let world = World::start("steersp", held_tool_turn(&gate));
     expose(&world);
     let addr = start_server_tokens(
         &world,
@@ -1994,13 +1995,16 @@ fn a_chats_steer_into_a_running_turn_is_the_operators_words() {
         Some(&chat_lane_body(&model, "open a long turn", None)),
     );
     wait_running_turn(addr, &model);
-    let (status, body) = call(
+    let steer = request(
         addr,
         "POST",
         PATH_CHAT,
         Some(PAIRED),
         Some(&chat_lane_body(&model, "STEER-PLUM", Some("steer"))),
     );
+    wait_queue_len(addr, &model, 1);
+    gate.release();
+    let (status, body) = read_all(steer);
     assert_eq!(status, 200, "{body}");
     let _ = read_all(first);
     assert_eq!(
@@ -7647,20 +7651,21 @@ fn allow_all_from_a_chat_is_refused_by_the_daemon() {
 // readable, retractable list.
 // ---------------------------------------------------------------------------
 
-/// A ruleset that lets the model run a shell command unasked. The lane tests need a tool round
-/// long enough to post a second message beside it, and `sleep 2` is that round.
-fn bash_allowed() -> letibot_tools::permission::Ruleset {
-    use letibot_tools::permission::{Action, Rule};
-    vec![Rule::new("bash", "*", Action::Allow)]
-}
-
-/// One long tool round: `bash sleep 2`, then the turn's answer.
-fn sleep_then_answer() -> Vec<Script> {
+/// A turn held in its first round until `gate` opens, then one tool call and the turn's answer.
+/// The gate, not a slow command, keeps the turn running: this world's seat has no shell.
+fn held_tool_turn(gate: &Gate) -> Vec<Script> {
     vec![
-        Script::ToolCall {
-            id: "call_sleep_1".into(),
-            name: "bash".into(),
-            arguments: json!({"command": "sleep 2"}),
+        Script::HoldAfterFirst {
+            first: String::new(),
+            rest: vec![
+                json!({"choices":[{"delta":{"tool_calls":[{
+                    "index": 0,
+                    "id": "call_glob_1",
+                    "function": { "name": "glob", "arguments": "{\"pattern\":\"*.none\"}" },
+                }]}}]}),
+                json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}]}),
+            ],
+            gate: gate.clone(),
         },
         Script::Text("first-turn-answer".into()),
     ]
@@ -7736,7 +7741,8 @@ fn wait_queue_len(addr: SocketAddr, model: &str, want: usize) -> Vec<Value> {
 #[test]
 fn a_steer_joins_the_running_turn_and_says_so_first() {
     let _env = lock_env();
-    let world = World::start_with_rules("steerin", sleep_then_answer(), bash_allowed());
+    let gate = Gate::new();
+    let world = World::start("steerin", held_tool_turn(&gate));
     expose(&world);
     let addr = start_server(&world);
     let model = model_id(&world);
@@ -7748,7 +7754,7 @@ fn a_steer_joins_the_running_turn_and_says_so_first() {
         Some(&chat_lane_body(&model, "open a long turn", None)),
     );
     let turn_id = wait_running_turn(addr, &model);
-    let (status, body) = call(
+    let steer = request(
         addr,
         "POST",
         PATH_CHAT,
@@ -7759,6 +7765,9 @@ fn a_steer_joins_the_running_turn_and_says_so_first() {
             Some("steer"),
         )),
     );
+    wait_queue_len(addr, &model, 1);
+    gate.release();
+    let (status, body) = read_all(steer);
     assert_eq!(status, 200, "{body}");
     let (first_status, first_body) = read_all(first);
     assert_eq!(first_status, 200);
@@ -7799,7 +7808,15 @@ fn a_steer_joins_the_running_turn_and_says_so_first() {
         !first_content.contains("letibot-delivery"),
         "the fence belongs to the steer's stream, not to the turn's: {first_content}"
     );
-    assert_golden("completion-steer.sse", &normalise(&body, &volatile(&world)));
+    // The call's own line is the turn's, and other goldens pin it.
+    let events: String = body
+        .split_inclusive("\n\n")
+        .filter(|e| !e.contains("```letibot-tool"))
+        .collect();
+    assert_golden(
+        "completion-steer.sse",
+        &normalise(&events, &volatile(&world)),
+    );
 }
 
 /// The default lane waits: while the turn runs the row sits on the queue - listed, previewed,
@@ -7807,9 +7824,10 @@ fn a_steer_joins_the_running_turn_and_says_so_first() {
 #[test]
 fn a_queued_prompt_waits_behind_the_turn_then_runs_as_its_own() {
     let _env = lock_env();
-    let mut script = sleep_then_answer();
+    let gate = Gate::new();
+    let mut script = held_tool_turn(&gate);
     script.push(Script::Text("queued-turn-answer".into()));
-    let world = World::start_with_rules("queuewait", script, bash_allowed());
+    let world = World::start("queuewait", script);
     expose(&world);
     let addr = start_server(&world);
     let model = model_id(&world);
@@ -7854,6 +7872,7 @@ fn a_queued_prompt_waits_behind_the_turn_then_runs_as_its_own() {
         &reply(200, &normalise(&q_body, &volatile(&world))),
     );
 
+    gate.release();
     let (first_status, first_body) = read_all(first);
     assert_eq!(first_status, 200);
     assert!(streamed_content(&sse_chunks(&first_body)).contains("first-turn-answer"));
@@ -7894,7 +7913,8 @@ fn a_queued_prompt_waits_behind_the_turn_then_runs_as_its_own() {
 #[test]
 fn a_queued_row_taken_back_before_its_turn_never_reaches_the_model() {
     let _env = lock_env();
-    let world = World::start_with_rules("queueback", sleep_then_answer(), bash_allowed());
+    let gate = Gate::new();
+    let world = World::start("queueback", held_tool_turn(&gate));
     expose(&world);
     // A short patience: the withdrawn stream must close fast, not on the two-minute default.
     let addr = start_server_patience(&world, Some(Duration::from_secs(4)));
@@ -7931,6 +7951,7 @@ fn a_queued_row_taken_back_before_its_turn_never_reaches_the_model() {
         &reply(200, &normalise(&body, &volatile(&world))),
     );
 
+    gate.release();
     let (first_status, first_body) = read_all(first);
     assert_eq!(first_status, 200);
     assert!(streamed_content(&sse_chunks(&first_body)).contains("first-turn-answer"));
@@ -7969,9 +7990,10 @@ fn a_queued_row_taken_back_before_its_turn_never_reaches_the_model() {
 #[test]
 fn a_row_whose_turn_started_is_not_queued() {
     let _env = lock_env();
-    let mut script = sleep_then_answer();
+    let gate = Gate::new();
+    let mut script = held_tool_turn(&gate);
     script.push(Script::Text("queued-turn-answer".into()));
-    let world = World::start_with_rules("queuelate", script, bash_allowed());
+    let world = World::start("queuelate", script);
     expose(&world);
     let addr = start_server(&world);
     let model = model_id(&world);
@@ -7995,6 +8017,7 @@ fn a_row_whose_turn_started_is_not_queued() {
         .expect("a row id")
         .to_string();
     // Let the turn end: the row starts, and from that moment it is not queued.
+    gate.release();
     let (first_status, _) = read_all(first);
     assert_eq!(first_status, 200);
     wait_queue_len(addr, &model, 0);
@@ -8084,11 +8107,7 @@ fn the_delivery_field_refuses_by_name() {
 #[test]
 fn a_steer_on_an_idle_session_answers_without_a_fence() {
     let _env = lock_env();
-    let world = World::start_with_rules(
-        "steeridle",
-        vec![Script::Text("steer-answer".into())],
-        bash_allowed(),
-    );
+    let world = World::start("steeridle", vec![Script::Text("steer-answer".into())]);
     expose(&world);
     let addr = start_server(&world);
     let model = model_id(&world);
