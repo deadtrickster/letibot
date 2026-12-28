@@ -124,6 +124,7 @@ fn activity(busy: bool) -> Activity {
         served_by: None,
         starting: false,
         remote_control: false,
+        working: false,
     }
 }
 
@@ -159,13 +160,24 @@ fn the_notice_is_five_minutes_ahead_of_the_close() {
     assert_eq!(notice_at(&held, &a, closes_at - NOTICE_LEAD_MS), None);
 }
 
-/// A hard TTL fires whatever the owner is doing: it is the backstop a missing call bound needs.
+/// A job alone does not hold off the hard TTL: it is the backstop a missing call bound needs. A
+/// working owner does, and so does a daemon that has not opened its sessions yet.
 #[test]
-fn a_hard_ttl_does_not_care_what_the_owner_is_doing() {
+fn a_hard_ttl_fires_over_a_job_and_waits_for_work() {
     let mut o = package("s-1", 0, 60_000);
     o.hard_ttl_ms = Some(3_600_000);
     let busy = activity(true);
     assert!(close_due(&o, &busy, 3_600_000).is_some());
+    let working = Activity {
+        working: true,
+        ..activity(true)
+    };
+    assert_eq!(close_due(&o, &working, 3_600_000), None);
+    let starting = Activity {
+        starting: true,
+        ..activity(false)
+    };
+    assert_eq!(close_due(&o, &starting, 3_600_000), None);
 }
 
 /// The hard TTL runs from the last return to live, not from creation: otherwise every resume of
@@ -1023,6 +1035,7 @@ fn a_daemon_that_took_an_owner_over_is_not_closed_by_a_pass_read_before_it() {
         &quick("test"),
         &read_by_the_pass,
         now,
+        &|_| false,
         &mut out,
     );
     let after_other = s.owner("s-1").unwrap().unwrap();

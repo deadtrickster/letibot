@@ -599,15 +599,17 @@ is up: a reaper in another process reads none of its heads, turns or jobs.
 The close order, stated once so no invariant has to guess it: the operator's hold stops every
 trigger outright; then a parent's close and the hard TTL fire before the busy check, by design —
 a child does not outlive its parent's compute, and the hard TTL is the backstop a missing caller
-bound needs — and the owner's own jobs end on such a close, because a hard close drains. Only
+bound needs — and the owner's own jobs end on such a close, because a hard close drains. The hard
+TTL waits for work: a turn in flight or owed, a running subagent, or a job, a card or a limit that
+a session with a head attached waits on. Only the daemon serving the owner sees those, so another
+daemon's pass leaves it alone while its lease is fresh. A job with no head holds nothing off. Only
 then does idleness get a say, and it never fires with a turn in flight or a job running. The
 lease (`lease_ms`) is the clock the idle TTL is measured from and is renewed by activity; the
-hold (`held_until_ms`) is the operator's opt-out and renews nothing. A busy owner is still
-closed by the two hard triggers; an idle one is never closed for being busy.
+hold (`held_until_ms`) is the operator's opt-out and renews nothing.
 
 Start grace: a daemon that came up less than 5 minutes ago judges no owner idle or orphaned. Its
-first pass runs before its session is opened, on the lease the previous daemon left. Hard TTL and
-a closed parent still apply.
+first pass runs before its session is opened, on the lease the previous daemon left. The hard TTL
+waits out the grace too; a closed parent still applies.
 
 The reaper's stop of a daemon keeps the host jobs, as `letibot --restart` does (d.5, "Jobs across a
 restart"): it leaves the restart marker beside the daemon's socket before its SIGTERM, and the next
@@ -1026,9 +1028,9 @@ first and never runs from a daemon's pass.
 | Reaper dies half way | Every act is journaled and each holding's state is advanced only after absence is verified. The next pass reads `reaping` rows and repeats the step. All steps are idempotent: kill of an empty cgroup, `down` of a VM that is down, `update-ref` to the same sha, remove of a missing path. |
 | Archive step fails (repo locked, disk full) | Holding goes `stuck` after two attempts. Its removal never runs. Compute and caches of the same owner still go. |
 | Daemon crashed or was SIGKILLed | Its owners' compute is found by the next live daemon's pass, or `letibot gc --now`: stale beat, no `harnessd` at the pid, so `closing`. Until then a package's `RuntimeMaxSec` is the only bound. Cgroups are killed by path. The VM by `held::reap`. `Drop` is not relied on anywhere. |
-| Daemon wedged, still beating | The owner's idle and hard TTL still fire in another daemon's pass, because they are read from the store and the cgroup, not asked of the daemon. `RuntimeMaxSec` is the last bound. |
+| Daemon wedged, still beating | Its owners' leases go stale, and past the idle TTL the hard TTL fires in another daemon's pass. The idle TTL does not: only the serving daemon judges idleness. `RuntimeMaxSec` is the last bound. |
 | Store cannot be opened | Fail closed for work and cache: nothing is removed. Compute bounds still hold through `RuntimeMaxSec` and, on the reaper's side, through `owner.json`: an owner root whose lease is past its hard TTL has its cgroup killed. Said in the room. |
-| Two reapers | `flock` per box, compare-and-set per holding. |
+| Two reapers | `flock` per box, compare-and-set per holding, and `flock` on a daemon's runtime record while it is stopped, so it gets one SIGTERM. |
 | Pid reuse | Never signal a bare pid. Cgroup first; else `(pid, identity)` as the supervisor does; firecracker's `--id` rechecked (`held.rs:246-256`). |
 | Remote host unreachable | Holdings there become `lost` (the word `process` already uses) and are retried. Not built: no host-local reaper runs there (decision 12), so a partitioned host keeps its holdings until the home box reaches it again. |
 | A remote owner's lease expired and its settle never reached the host | The host's own pass frees its build output (`target*`, `build`, `tmp`, `.cache`), writes a bundle of its work into `<root>/.letibot-archive/<owner>.bundle`, and takes the checkout only when that bundle was written and the tree is clean. The home box's next pass fetches the bundle into `refs/letibot/archive/<owner>/remote/` and removes it; a home box that never comes back leaves the bundle, which is the copy. |

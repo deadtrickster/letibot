@@ -459,7 +459,7 @@ impl Found {
 pub const PACKAGE_IDLE_TTL_MS: i64 = 30 * 60 * 1000;
 /// A gate run's own: its work is done the moment its landing ends, so it is closed sooner.
 pub const GATE_IDLE_TTL_MS: i64 = 10 * 60 * 1000;
-/// The hard bound on a package, whatever it is doing - the backstop a missing call bound needs.
+/// The hard bound on a package that is not working - the backstop a missing call bound needs.
 pub const PACKAGE_HARD_TTL_MS: i64 = 24 * 60 * 60 * 1000;
 /// And a gate run's.
 pub const GATE_HARD_TTL_MS: i64 = 6 * 60 * 60 * 1000;
