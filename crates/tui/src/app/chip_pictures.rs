@@ -155,18 +155,117 @@ impl App {
 }
 
 /// A chip's file as a thumbnail, or `None` — the text chip: a file that cannot be read, a
-/// picture too big to be worth decoding, and bytes that do not decode at all.
+/// paste too big to be worth decoding on the frame, and bytes that do not decode at all.
 fn read_chip_thumbnail(path: &str) -> Option<(u32, u32, Vec<u8>)> {
-    let _ = path;
-    None
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_READ_BYTES {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    chip_thumbnail(&bytes)
 }
 
-/// Decode, box-sample down to [`THUMB_MAX_PX`] when larger, re-encode as an RGBA PNG. Always
-/// re-encodes: the bytes handed to the terminal are ones this function produced, so a file
-/// that only announces itself as a PNG never reaches it.
+/// Decode, box-sample down into [`THUMB_MAX_PX`] when larger, re-encode as an RGBA PNG.
+/// Always re-encodes: the bytes handed to the terminal are ones this function produced, so a
+/// file that only announces itself as a PNG never reaches it. The decode streams row by row,
+/// so a 4K paste costs time - bounded by [`MAX_DECODE_PIXELS`] - and not a second image.
 pub(crate) fn chip_thumbnail(png: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
-    let _ = png;
-    None
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
+    // One output shape for every input: 8-bit channels, alpha where the file had one.
+    decoder.set_transformations(
+        png::Transformations::EXPAND | png::Transformations::STRIP_16 | png::Transformations::ALPHA,
+    );
+    let mut reader = decoder.read_info().ok()?;
+    let info = reader.info();
+    let (w, h) = (info.width, info.height);
+    if w == 0 || h == 0 || u64::from(w) * u64::from(h) > MAX_DECODE_PIXELS {
+        return None;
+    }
+    // An interlaced file hands its rows over in passes rather than top to bottom, which this
+    // walk is not; no screenshot paste is interlaced and one that is keeps its text chip.
+    if info.interlaced {
+        return None;
+    }
+    let (colour, depth) = reader.output_color_type();
+    if depth != png::BitDepth::Eight {
+        return None;
+    }
+    let channels: usize = match colour {
+        png::ColorType::Rgba => 4,
+        png::ColorType::Rgb => 3,
+        png::ColorType::GrayscaleAlpha => 2,
+        png::ColorType::Grayscale => 1,
+        _ => return None,
+    };
+    let (tw, th) = fit_px(w, h);
+    // Box-sample: each source row falls in exactly one target row (`th <= h` by `fit_px`), and
+    // each target column takes the mean of the source columns under it. Sums are u64 because a
+    // 24-megapixel paste onto one cell would overflow a u32 lane.
+    let cells = tw as usize * th as usize;
+    let mut acc = vec![0u64; cells * 4];
+    let mut cnt = vec![0u32; cells];
+    let mut y = 0u32;
+    while let Some(row) = reader.next_row().ok()? {
+        let data = row.data();
+        if data.len() < channels * w as usize {
+            return None;
+        }
+        let ty = ((y as usize * th as usize) / h as usize).min(th as usize - 1);
+        for tx in 0..tw as usize {
+            let x0 = tx * w as usize / tw as usize;
+            let x1 = ((tx + 1) * w as usize / tw as usize).max(x0 + 1);
+            let (mut r, mut g, mut b, mut a) = (0u64, 0u64, 0u64, 0u64);
+            for px in data[channels * x0..channels * x1].chunks_exact(channels) {
+                let (pr, pg, pb, pa) = match channels {
+                    4 => (px[0], px[1], px[2], px[3]),
+                    3 => (px[0], px[1], px[2], 255),
+                    2 => (px[0], px[0], px[0], px[1]),
+                    _ => (px[0], px[0], px[0], 255),
+                };
+                r += u64::from(pr);
+                g += u64::from(pg);
+                b += u64::from(pb);
+                a += u64::from(pa);
+            }
+            let at = ty * tw as usize + tx;
+            acc[at * 4] += r;
+            acc[at * 4 + 1] += g;
+            acc[at * 4 + 2] += b;
+            acc[at * 4 + 3] += a;
+            cnt[at] += (x1 - x0) as u32;
+        }
+        y += 1;
+    }
+    let mut rgba = Vec::with_capacity(cells * 4);
+    for cell in 0..cells {
+        let n = u64::from(cnt[cell].max(1));
+        for k in 0..4 {
+            rgba.push((acc[cell * 4 + k] / n).min(255) as u8);
+        }
+    }
+    let mut encoded = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut encoded, tw, th);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().ok()?;
+        writer.write_image_data(&rgba).ok()?;
+    }
+    Some((tw, th, encoded))
+}
+
+/// The thumbnail's pixel size: the picture as it is when already inside the cap, else the
+/// largest aspect-true fit within it.
+fn fit_px(w: u32, h: u32) -> (u32, u32) {
+    if w <= THUMB_MAX_PX.0 && h <= THUMB_MAX_PX.1 {
+        return (w, h);
+    }
+    let s =
+        (f64::from(THUMB_MAX_PX.0) / f64::from(w)).min(f64::from(THUMB_MAX_PX.1) / f64::from(h));
+    (
+        (f64::from(w) * s).round().max(1.0) as u32,
+        (f64::from(h) * s).round().max(1.0) as u32,
+    )
 }
 
 /// The cell box a `w`x`h` thumbnail draws in: [`rano::term::graphics::image_cells`]' aspect at
@@ -174,6 +273,10 @@ pub(crate) fn chip_thumbnail(png: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
 /// terminal fits the picture into the box it is given, so a cut box letterboxes rather than
 /// stretches.
 pub(crate) fn thumb_cells(w: u32, h: u32) -> (u32, u32) {
-    let _ = (w, h);
-    (1, 1)
+    let (cols, rows) = rano::term::graphics::image_cells(Some(w), Some(h), THUMB_COLS);
+    if rows <= THUMB_ROWS {
+        return (cols, rows.max(1));
+    }
+    let cols = ((cols as u64 * u64::from(THUMB_ROWS)) / u64::from(rows.max(1))).max(1) as u32;
+    (cols.min(THUMB_COLS), THUMB_ROWS)
 }
