@@ -770,6 +770,31 @@ mod tests {
         dir
     }
 
+    /// The book says which layers the box runs, so it is written private: another account must not
+    /// be able to pin one, and a failed rename must not leave a group-readable copy behind.
+    #[test]
+    fn the_book_is_written_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempdir("mode");
+        let dir = layer(&root, "one", b"m");
+        let file = root.join("plugin-trust.json");
+        let pin = Trust::open(&file).pin("one", &dir).expect("a pin");
+        assert_eq!(pin.name, "one", "the book was written");
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&file), 0o600, "the book the gate reads");
+        assert_eq!(mode(&root.join("plugin-trust.lock")), 0o600, "its lock");
+        let left = std::fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        assert!(
+            left.iter().all(|n| !n.contains(".tmp")),
+            "no temp left: {left:?}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn nothing_pinned_is_nothing_free_and_a_pin_frees_the_bytes_it_was_taken_on() {
         let root = tempdir("pin");

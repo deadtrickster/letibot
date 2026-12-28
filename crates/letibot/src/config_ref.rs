@@ -191,6 +191,34 @@ temperature=0.6\n\
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The `.bak` is a copy of a file that holds keys, so it is created private even when the file
+    /// it was made from is group-readable. The file itself keeps the mode its owner gave it.
+    #[test]
+    fn the_backup_copy_is_private_even_when_the_file_is_not() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir =
+            std::env::temp_dir().join(format!("letibot-config-mode-copy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("providers.toml");
+        std::fs::write(&path, ODD).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o664)).unwrap();
+        let f = cref::find("providers.toml").unwrap();
+        assert!(write_header(&path, f).unwrap());
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            mode(&path),
+            0o664,
+            "the operator's file keeps the mode it had"
+        );
+        assert_eq!(
+            mode(&dir.join("providers.toml.bak")),
+            0o600,
+            "the copy does not inherit the leak"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The header round trip on a hand-edited file: `.bak` holds the old bytes, the new file is
     /// the block plus the old bytes, a second run writes nothing, and the TOML still parses.
     #[test]

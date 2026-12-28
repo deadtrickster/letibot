@@ -1613,6 +1613,30 @@ mod tests {
         assert_eq!(evaluate_bash("sort -o out x", &[&d, &mine]), Action::Allow);
     }
 
+    /// The rules file is the one the gate trusts: both the installed seed and an appended rule are
+    /// written private, so another account on the box cannot write what the gate admits.
+    #[test]
+    fn the_rules_file_is_written_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &std::path::Path| {
+            std::fs::metadata(p).map_or(0, |m| m.permissions().mode() & 0o777)
+        };
+        let dir = crate::backend::tempdir::TempDir::new();
+        let seed_path = dir.path().join("letibot").join("permission.json");
+        assert!(install_seed(&seed_path).unwrap());
+        assert_eq!(mode(&seed_path), 0o600, "the seed the box runs on");
+        let appended = dir.path().join("appended.json");
+        append_to_file(&appended, &Rule::new("bash", "cargo run*", Action::Allow)).unwrap();
+        assert_eq!(mode(&appended), 0o600, "a rule an always-answer wrote");
+        assert!(
+            std::fs::read_dir(dir.path().join("letibot"))
+                .unwrap()
+                .flatten()
+                .all(|e| !e.file_name().to_string_lossy().contains(".tmp")),
+            "no temp of a failed rename left with the rules in it"
+        );
+    }
+
     #[test]
     fn the_file_round_trips_and_an_append_keeps_the_rest() {
         let dir = crate::backend::tempdir::TempDir::new();

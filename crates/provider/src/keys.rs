@@ -1874,6 +1874,24 @@ mod reference_tests {
         assert_eq!(resolve_file_key(&f), Some("sk-x".to_string()));
     }
 
+    /// The key file is private and the temp it is written through is not left behind: the file is
+    /// created with its mode rather than chmodded into it a moment later.
+    #[test]
+    fn a_written_key_file_is_private_and_leaves_no_temp() {
+        use std::os::unix::fs::PermissionsExt;
+        let f = fixture("write-mode", "");
+        store_key(Some(&f), "glm", "sk-fake-key").unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&f), 0o600, "the file holds the keys");
+        assert!(
+            std::fs::read_dir(f.parent().unwrap())
+                .unwrap()
+                .flatten()
+                .all(|e| !e.file_name().to_string_lossy().contains("tmp")),
+            "no temp of the write left behind"
+        );
+    }
+
     fn resolve_file_key(f: &Path) -> Option<String> {
         parse_file(f)
             .ok()?
