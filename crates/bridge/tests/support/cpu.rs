@@ -38,14 +38,13 @@ pub fn procs_reading() -> Option<Duration> {
     of_pid(std::process::id())
 }
 
-/// The stretch a settle adds up - one second, added up as a TOTAL rather than as a run of
-/// shorter slices: a bursty tail puts a few quarter-second slices under 5 ms each, so *two quiet
-/// slices in a row* was satisfied while the work went on. Every settle costs at least this long.
+/// The stretch a settle adds up, added up as a total rather than as a run of shorter slices: a
+/// bursty tail puts a few quarter-second slices under the line each, so two quiet slices in a row
+/// was satisfied while the work went on. Every settle costs at least this long.
 pub const SPAN: Duration = Duration::from_secs(1);
 
-/// The settle's line: 1% of a core - [`SPAN`] / 100, i.e. 10 ms of CPU in a second. Low enough
-/// that the rate it admits cannot breach the window's budget (at 10%, a slow opening sat just under
-/// the settle and just over the window: 144 ms against 300), high enough that waiting is far under it.
+/// The settle's line: 1% of a core - [`SPAN`] / 100. Low enough that the rate it admits cannot
+/// breach the window's budget, high enough that waiting to settle is far under the line.
 pub fn settle_budget() -> Duration {
     SPAN / 100
 }

@@ -1,9 +1,6 @@
-//! A bridge's hold is its SEAT's, not its process's. `/mcp` reconnect starts `letibot-mcp` again
-//! under the same seat id, and the sessions the previous process started are still that seat's -
-//! so `leticode_send` and `leticode_stop` work again with no `leticode_attach`.
-//!
-//! The reconnect here is the real door: a second `mcp::serve` over a whole handshake, on a new
-//! `Bridge`, with the store as the only thing the two processes share.
+//! A bridge's hold is its seat's, not its process's: `/mcp` reconnect starts `letibot-mcp` again
+//! under the same seat id, and the sessions the previous process started are still that seat's, so
+//! `leticode_send` and `leticode_stop` work again with no `leticode_attach`.
 
 #[path = "support/world.rs"]
 mod world;
@@ -93,10 +90,9 @@ fn a_reconnected_bridge_keeps_the_holds_its_seat_started() {
             world.registry.get(&session).is_some(),
             "the session is open at the daemon"
         );
-        // WHOSE IT IS, in the store, before the seat exists as a process again. The row it is written
-        // on is the daemon WORKER's and lands seconds after the id does (4 to 6 s here), so the
-        // bridge writes it off the caller's thread and this waits for the record - a start that
-        // returns at once must not mean a hold that is never written down.
+        // Whose it is, in the store, before the seat exists as a process again. The row is the
+        // daemon worker's and lands after the id does, so the bridge writes it off the caller's
+        // thread: a start that returns at once must not mean a hold never written down.
         let recorded = || {
             let store = letibot_bridge::store::open_read(&world.store(), "session", None).ok()?;
             store.session_starter(&session).ok().flatten()

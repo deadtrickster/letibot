@@ -1,13 +1,6 @@
-//! The box's rooms for a chat: the operator's own door onto the room coordinator.
-//!
-//! The TUI's room pane reaches the room through its daemon's operator seat (`Seat::Operator`, the
-//! token the coordinator writes beside its socket). head-api has no daemon of its own and the rooms
-//! are not one session's, so it opens that same seat itself and speaks with the operator's voice —
-//! never a seat's, and never a word of another principal's: the author is the connection's.
-//!
-//! Reading moves nothing. `Request::Read` is a read in the room's own rule, so the operator's inbox
-//! cursor stands where the TUI left it; only a live stream advances it, because the coordinator
-//! marks what it pushes to a non-session seat as seen — which is what it does to the TUI's seat too.
+//! The box's rooms for a chat: the operator's own door onto the room coordinator. head-api has no
+//! daemon of its own and the rooms are not one session's, so it opens the same seat the TUI's room
+//! pane does and speaks with the operator's voice. Reading moves nothing; a live stream advances.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};

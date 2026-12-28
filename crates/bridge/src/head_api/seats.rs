@@ -1,12 +1,6 @@
-//! The seats a chat may read and write - who the coordinator knows across boxes, each
-//! seat's board, and the operator's direct-message thread with it.
-//!
-//! The list and the DM thread come from the coordinator's operator seat (`rooms::Rooms`); the
-//! boards come from this box's store, where the daemon and the bridge write them. A seat on
-//! another box has no board in this store and its `open_rows` says `null` rather than an empty
-//! board it did not read. Live updates ride `GET /v1/seats/events`: DMs from the hub and board
-//! changes by reading the store, since a Claude Code seat's board is written by its bridge and
-//! never reaches the coordinator.
+//! The seats a chat may read and write - who the coordinator knows across boxes, each seat's board,
+//! and the operator's direct-message thread with it. A seat on another box has no board in this
+//! store, so its `open_rows` says `null` rather than an empty board it did not read.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::TcpStream;
@@ -694,9 +688,8 @@ pub fn todos_route(stream: &mut TcpStream, server: &Server, id: &str, path_and_q
 pub const FILED_ROW_MAX: usize = 400;
 
 /// `POST /v1/seats/{id}/todos {"content", "room"?, "seq"?}` (owner-only): one row on the seat's
-/// board, written as the operator's. With `room` and `seq` the row names the line it came from
-/// and a thread reply there names the row, so each side links to the other. A letibot session's
-/// board is written through its daemon; a Claude Code seat's through its bridge's filed folder.
+/// board, written as the operator's. With `room` and `seq` the row names the line it came from and
+/// a thread reply there names the row. A letibot board is written through its daemon.
 pub fn todos_post_route(
     stream: &mut TcpStream,
     server: &Server,
@@ -831,10 +824,8 @@ fn todo_ref_id(seat: &str, content: &str) -> String {
 // ----------------------------------------------------------------------------------------------
 
 /// The answer a row's question takes, from the body of `POST /v1/seats/{id}/todos/answer`, in the
-/// words `POST /v1/cards/answer` already speaks: `content` is the row's exact words, `question` the
-/// edge being answered, and one of `choice` (1-based, with an optional `note`), `text` or `abstain`.
-/// Two of them together are refused before any board is read: which half a person meant is not
-/// the route's to decide.
+/// words `POST /v1/cards/answer` already speaks: `content`, `question`, and one of `choice`
+/// (1-based, with an optional `note`), `text` or `abstain`. Two of them together are refused.
 fn answer_of(v: &Value) -> Result<(String, String, QuestionAnswer), Refusal> {
     let bad = |why: &str| (400u16, "invalid_request".to_string(), why.to_string());
     let content = v["content"]
@@ -1035,13 +1026,8 @@ fn wire_options<'a>(row: &'a TodoEntry, question: &str) -> Option<&'a [String]> 
 }
 
 /// `POST /v1/seats/{id}/todos/answer` (owner-only): the operator's answer to the question a board
-/// row waits on - the act the TUI's question card performs (`ClientFrame::AnswerTodo`), and never a
-/// chat message, which answers nothing. A session seat's answer goes through its daemon while the
-/// session is open there, and onto the stored board when it is not, as a relayed card's answer
-/// does; a Claude Code seat's board is the store's, which its bridge adopts. A question already
-/// answered answers `200` with `already: true` and the reply that stands, so a repeat writes
-/// nothing; a row that is not waiting on that question is `409 no_question`, a missing row
-/// `404 no_row`, and an answer the question's options refuse `400 invalid_answer`.
+/// row waits on - the act the TUI's question card performs, never a chat message. A question
+/// already answered answers `200` with `already: true`, so a repeat writes nothing.
 pub fn todos_answer_route(
     stream: &mut TcpStream,
     server: &Server,
@@ -1164,9 +1150,8 @@ fn answer_a_seat(
 }
 
 /// A session seat: while its daemon holds the session the answer is the TUI head's own frame
-/// (`AnswerTodo`, applied by the daemon and told to the model); when it does not, the stored board
-/// is settled the way a relayed card's answer is, and the session reads it when it next opens -
-/// unless another live process holds the session, and then the board is that process's.
+/// (`AnswerTodo`, applied by the daemon); when it does not, the stored board is settled the way a
+/// relayed card's answer is, unless another live process holds the session.
 fn answer_a_session(
     server: &Server,
     board: &SeatBoard,
@@ -1251,8 +1236,7 @@ fn held_said(
 
 /// The answer on a session its daemon holds: validated against the row's own options, sent as the
 /// TUI's `AnswerTodo`, and read back off the board before it is said to have landed - the daemon
-/// applies it in its worker or at the running turn's next boundary, and a refusal is said, not
-/// guessed at.
+/// applies it in its worker or at the next turn boundary.
 fn answer_live(
     live: &mut super::Live,
     content: &str,
@@ -1369,14 +1353,8 @@ fn wait_answered(
 }
 
 /// `PATCH /v1/seats/{id}/todos {"content","status"}` (owner-only): the state of one of the
-/// operator's own rows - `completed` to mark it done, `pending` to open it again - the act the
-/// TUI's `x` toggle and `/todo done N` perform. On a Claude Code seat a model's row takes only
-/// `postponed` and back to `pending` (`/todo postpone`); any other move of it is `403 not_yours`.
-/// A row the board lacks is `404 no_row`; a row already in that state is accepted again with
-/// `changed: false` and nothing is written. A session seat's half is replaced through
-/// its daemon (`502 no_daemon` when none stands); a Claude Code seat's row is dropped in its
-/// bridge's filed folder and joins the board on its next sweep. `202`, because the write is
-/// accepted and `GET …/todos` is where it is read back.
+/// operator's own rows - `completed` or `pending` - the act the TUI's `x` toggle performs. `202`,
+/// because the write is accepted; `GET …/todos` is where it is read back.
 pub fn todos_move_route(
     stream: &mut TcpStream,
     server: &Server,
@@ -1698,8 +1676,8 @@ fn board_snapshot(server: &Server, host: &str) -> BoardSnapshot {
 }
 
 /// `GET /v1/seats/events` (owner-only): DMs as `event: message` and board changes as
-/// `event: board`, with a keepalive comment every 15 s. The DMs come from the hub; the boards are
-/// read from the store, because a bridge's board never reaches the coordinator.
+/// `event: board`, with a keepalive comment. The DMs come from the hub; the boards are read from
+/// the store, because a bridge's board never reaches the coordinator.
 pub fn events_route(stream: &mut TcpStream, server: &Server) {
     let (id, rx) = server.rooms.subscribe_seats();
     let _off = SeatStream { server, id };

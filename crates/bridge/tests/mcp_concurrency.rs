@@ -1,12 +1,6 @@
-//! No tool call holds the stdio loop. A request that takes its time must not delay the
-//! answer to the next line, because a client answers that with a dropped connection.
-//!
-//! The seam is the wire itself: two requests on ONE stdin, and the order their answers come back
-//! on. A serial loop can only answer the first before the second; a served-in-parallel one answers
-//! whichever finishes first, and each answer still carries the id its caller pairs it by.
-//!
-//! One test per binary: the fixture writes its own config and data directories before anything
-//! reads one.
+//! No tool call holds the stdio loop: a request that takes its time must not delay the answer to
+//! the next line, because a client answers that with a dropped connection. The seam is the wire:
+//! two requests on one stdin, and the order their answers come back on.
 
 use std::io::Cursor;
 use std::path::{Path, PathBuf};

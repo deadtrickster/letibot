@@ -83,10 +83,9 @@ fn a_stop_closes_the_session_here_so_its_placement_can_settle() {
                     id, SESSION,
                     "the close names the session the bridge stopped"
                 );
-                // A bridge's head is the operator's on the socket and NOT a person: the stop
-                // it sends is nobody's act, which is still FINAL - what it ends stays ended rather
-                // than coming back on a resume - and does not name a hand that was not there. The
-                // daemon's own word (`daemon:close`) is what it would say if it were the reaper's.
+                // A bridge's head is the operator's on the socket and not a person: the stop it
+                // sends is nobody's act, which is still final, and names no hand that was not there
+                // - what it ends stays ended rather than coming back on a resume.
                 assert_eq!(
                     by,
                     letibot_sessionlog::stop::StopCause::Unsaid,

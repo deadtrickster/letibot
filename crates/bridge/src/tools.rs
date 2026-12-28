@@ -1,7 +1,6 @@
 //! The ten verbs, and the map of sessions the bridge holds (`docs/claude-code-bridge.md`).
-//! `leticode_start` keeps the head, `leticode_attach` joins and does not start, and
-//! `leticode_answer` sends the protocol's `Answer` so the decision is attributed, and says what the
-//! daemon did with it. Nothing here talks to a model.
+//! `leticode_start` keeps the head and `leticode_attach` joins and does not start; nothing here
+//! talks to a model.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -27,17 +26,14 @@ pub const DEFAULT_MODE: &str = "writes-allowed";
 /// that produced more has produced more than a caller reads in one go.
 pub const EVENTS_LIMIT: usize = 50;
 
-/// How long `leticode_mode` waits for the confirmation it asked for. Two minutes: long
-/// enough for a person to read the card and answer it, short enough that a tool call does not
-/// look hung. Past it the question is taken back (`ClientFrame::ModeWithdraw`), so nothing is
-/// left open for a retry or a late answer to settle.
+/// How long `leticode_mode` waits for the confirmation it asked for: long enough for a person to
+/// read the card and answer it, short enough that a tool call does not look hung. Past it the
+/// question is taken back (`ClientFrame::ModeWithdraw`).
 pub const MODE_PATIENCE: Duration = Duration::from_secs(120);
 
 /// How long the bridge keeps asking the store to record a session's starter, measured from the
-/// start that opened it. The row it is written on is the daemon WORKER's, and the answer to a
-/// new-session is the registry's: on this box the row lands 4 to 6 seconds after the id does, so
-/// the writer runs off the caller's thread and this bound is generous rather than a deadline
-/// anybody waits on. See [`Bridge::record_starter`].
+/// start that opened it. The row belongs to the daemon worker, not to the new-session answer, so
+/// the writer runs off the caller's thread and this bound is generous rather than a deadline.
 const STARTER_PATIENCE: Duration = Duration::from_secs(300);
 
 /// How long the writer waits between two attempts: long enough that a slow open costs a handful of
@@ -108,10 +104,9 @@ pub struct Bridge {
     seat_id: Mutex<Option<String>>,
 }
 
-/// A session dropped because its daemon ended it, with what a reopen needs.
-/// The session a bridge whose seat is `seat` speaks for: the seat's own local half when that seat is
-/// a bridge's (`<host>/cc-<Claude Code session id>`), and nothing for a seat that is not one - a
-/// bridge that cannot say who asked leaves the session a root, which is what that is.
+/// The session a bridge whose seat is `seat` speaks for: the seat's own local half when that seat
+/// is a bridge's (`<host>/cc-<Claude Code session id>`), and nothing for a seat that is not one -
+/// a bridge that cannot say who asked leaves the session a root.
 fn seated_caller(seat: &str) -> Option<String> {
     let id = letibot_room::SeatId::parse(seat)?;
     id.is_bridge().then_some(id.local)
@@ -360,13 +355,9 @@ impl Bridge {
         }
     }
 
-    /// Tell the room what this seat is on: the folder it works in (which the room keeps as its
-    /// project's root), the repository, the branch, and the row its board has in progress. A
-    /// Claude Code bridge is a seat with no daemon, so nothing else says any of it - and a peer's
-    /// roster without it draws a bare id, no project and `(no branch)`.
-    ///
-    /// Best effort: a room that is not running is an ordinary state, and a room this build cannot
-    /// speak is already said once by the link itself.
+    /// Tell the room what this seat is on: the folder it works in, the repository, the branch,
+    /// and the row its board has in progress. Best effort: a room that is not running is an
+    /// ordinary state.
     pub fn say_what_im_on(&self) {
         let folder = self.folder();
         let task = self.seat().map(|s| s.in_progress_row()).unwrap_or_default();
@@ -395,11 +386,9 @@ impl Bridge {
         }
     }
 
-    /// The session a call this bridge serves is made FOR, or `None` when nothing names one: the
-    /// local half of this bridge's seat, `cc-<the Claude Code session id>`, the id the
-    /// conversation's transcript is imported under. Asked once, then kept. Derived from
-    /// [`Bridge::seat_id`] so the starter row and the parent edge [`Bridge::started`] reads always
-    /// name one seat.
+    /// The session a call this bridge serves is made for, or `None` when nothing names one: the
+    /// local half of this bridge's seat, `cc-<the Claude Code session id>`. Asked once, then kept.
+    /// Derived from [`Bridge::seat_id`] so the starter row and the parent edge name one seat.
     pub fn caller(&self) -> Option<String> {
         let mut g = self.caller.lock().unwrap_or_else(|e| e.into_inner());
         g.get_or_insert_with(|| seated_caller(&self.seat_id()))
@@ -433,8 +422,7 @@ impl Bridge {
 
     /// The seat this process already speaks as, without minting one: the id a test said, else the
     /// conversation Claude Code named (`CLAUDE_CODE_SESSION_ID`), else the seat this folder was
-    /// given before. `None` when answering would WRITE a new seat down - and a reconnect's
-    /// re-derivation, or a client's handshake, is no place to decide a folder's identity.
+    /// given before. `None` when answering would write a new seat down.
     fn known_seat(&self) -> Option<String> {
         if let Some(id) = self
             .seat_id
@@ -549,11 +537,9 @@ impl Bridge {
             None => worktree.to_string(),
         };
         let id = prepared.as_ref().map(|p| p.id.clone());
-        // The host is checked before anything is done: a name this file does not declare is
-        // refused by the operator's rule, listing the names it does, and no daemon is started
-        // for it. And where this session runs comes with it: a package has no head, so
-        // `[seat] default` places it - a VM unless the file says otherwise - with this machine
-        // as the fallback and one warning saying why.
+        // The host is checked before anything is done: a name the operator's file does not declare
+        // is refused, listing the names it does, and no daemon is started for it. The same call
+        // places the session: `[seat] default`, with this machine as the fallback and one warning.
         let (placement, fell_back) = place_start(Path::new(&worktree), model.as_deref(), host, vm)?;
         let d = daemon::ensure_with(
             Path::new(&worktree),
@@ -562,10 +548,9 @@ impl Bridge {
             &placement,
             id.as_deref(),
         )?;
-        // A section in the user's `leticode.toml` this build skipped is a fact about every
-        // session the daemon opens, and no other line of this answer carries it. A level that
-        // did not parse and kept its last good copy is the same kind of fact: the session runs
-        // on settings the file no longer says, and the caller is owed the warning once.
+        // A section in the user's `leticode.toml` this build skipped is a fact about every session
+        // the daemon opens, and no other line of this answer carries it. A level that did not parse
+        // and kept its last good copy is the same kind of fact, owed the caller once.
         let (skipped, config_fallbacks) = config_notes(Path::new(&worktree));
         // From here on, a failure is the daemon's doing when it has ended in the meantime, and
         // is said with how it ended.
@@ -853,10 +838,9 @@ impl Bridge {
                 }
             }
         }
-        // Before the brief, so the first tool call runs at the asked point. This seat owns a
-        // session it started (its parent edge), so the daemon may set its mode at start,
-        // `allow-all` included, without a head; the claim rides `ModeConfirm`. A VM or remote
-        // worker still opening queues it behind the model and ahead of the brief.
+        // Before the brief, so the first tool call runs at the asked point. This seat owns the
+        // session it started, so the daemon may set its mode at start without a head; the claim
+        // rides `ModeConfirm`, and a worker still opening queues it ahead of the brief.
         let seat = who.starter();
         let set = if d.started || placement.is_vm() {
             h.set_mode(mode)
@@ -1202,12 +1186,8 @@ impl Bridge {
     }
 
     /// [`Bridge::send`] that also reaches a session this bridge does not hold, citing `because`,
-    /// the seq of the operator's message it acts on, when the session is another project's, and on
-    /// the lane asked for: `Queue` waits for the running turn to end and opens one of its own.
-    ///
-    /// A line that begins with a verb is a COMMAND, not a prompt: its words are meant for the
-    /// daemon, and delivering them as a turn's next row asks a model to read an instruction nobody
-    /// sent it. See [`slash_line`] for which verbs run and which are refused.
+    /// the seq of the operator's message it acts on, and on the lane asked for. A line that begins
+    /// with a verb is a command, not a prompt: see [`slash_line`] for which verbs run.
     pub fn send_because(
         &self,
         session: &str,
@@ -1224,12 +1204,9 @@ impl Bridge {
         )
     }
 
-    /// A prompt a SCHEDULE row is sending, where `schedule` is `<project>/<name>`: the row IS the
-    /// operator's word, so it stands in place of a message seq, and it is also who the session sees
-    /// as the author. The room only takes it from the process that row started.
-    ///
-    /// A row beginning with a verb is refused rather than run: a schedule has no head to ride, and
-    /// a daemon verb is not what a `prompt:` field was written to mean.
+    /// A prompt a schedule row is sending, where `schedule` is `<project>/<name>`: the row is the
+    /// operator's word, standing in for a message seq, and is who the session sees as author. A row
+    /// beginning with a verb is refused: a schedule has no head to ride.
     pub fn send_from_schedule(
         &self,
         session: &str,
@@ -1517,10 +1494,8 @@ impl Bridge {
             // see the refusal would keep believing it answered.
             "last_rejection": s.rejection,
             "seq": s.seq,
-            // Non-null when the daemon is another build than this bridge. An OLDER daemon is said
-            // plainly - both builds, and that a restart of the session picks up the new build -
-            // because after a deploy that skew is expected and everything it sends is read. A NEWER
-            // daemon keeps the sentence about skipped frames, which is what the caller must know.
+            // Non-null when the daemon is another build than this bridge. An older daemon is read
+            // whole and its skew said plainly; a newer one keeps the sentence about skipped frames.
             "protocol_skew": s.skew_said(),
             // Lines from the daemon this build could not read and skipped.
             "unreadable_frames": s.unreadable,
@@ -1586,10 +1561,8 @@ impl Bridge {
         }))
     }
 
-    /// Answer a card. The option must be one the ask offered; anything else is refused
-    /// with the list, because an answer to a question nobody asked is input from nowhere.
-    /// `answered` is the daemon's own word, not the fact that the frame was sent: an ask past its
-    /// deadline comes back `expired: true`, with when and what the model was told.
+    /// Answer a card. The option must be one the ask offered; anything else is refused with the
+    /// list. `answered` is the daemon's own word, not the fact that the frame was sent.
     pub fn answer(
         &self,
         session: &str,
@@ -1639,13 +1612,9 @@ impl Bridge {
         Ok(out)
     }
 
-    /// Move the session's approval point, and ask a PERSON for the one that needs them -
-    /// `leticode_mode`. The bridge never consents: a program that sent `consented: true` for
-    /// `allow-all` would be the lie the consent exists to prevent.
-    ///
-    /// A CHILD of a held session is a session of its own here, and its point is its own
-    /// (`Harness::point_is_own`). It moves ONE session: `scope: "session"` in the answer separates
-    /// it from the PROJECT's standing mode, which is the operator's `/mode` to set.
+    /// Move the session's approval point, and ask a person for the one that needs them. The bridge
+    /// never consents: a program that sent `consented: true` for `allow-all` would be the lie the
+    /// consent exists to prevent. It moves one session, not the project's standing mode.
     pub fn set_mode(&self, session: &str, mode: &str) -> Result<Value, String> {
         self.set_mode_within(session, mode, MODE_PATIENCE)
     }
@@ -1662,10 +1631,9 @@ impl Bridge {
             return Err("`mode` is empty: name the approval point, e.g. `writes-allowed`".into());
         }
         let h = self.head_or_child(session)?;
-        // Inside a VM the guest IS the boundary, so `allow-all` needs nobody, and before the worker
+        // Inside a VM the guest is the boundary, so `allow-all` needs nobody, and before the worker
         // opens there is nobody to ask: the point is queued instead. The guest's daemon holds only
-        // this session and its store goes with the VM, so `scope` reads the same as the ask door's
-        // answer.
+        // this session, so `scope` reads the same as the ask door's answer.
         if in_a_vm(&h) {
             h.set_mode(mode.trim())?;
             return Ok(json!({
@@ -1695,10 +1663,9 @@ impl Bridge {
         }))
     }
 
-    /// Move the session's model, at the next turn boundary - `leticode_model`. The daemon's
-    /// `/models` verb is per session and writes its row, so a restart restores it; a mid-turn
-    /// switch takes at the turn's end. A `…-sub-…` CHILD id answers too, through the door
-    /// `leticode_mode` uses.
+    /// Move the session's model, at the next turn boundary. The daemon's `/models` verb is per
+    /// session and writes its row, so a restart restores it; a mid-turn switch takes at the turn's
+    /// end. A `…-sub-…` child id answers too, through the door `leticode_mode` uses.
     pub fn set_model(
         &self,
         session: &str,
@@ -1759,16 +1726,13 @@ impl Bridge {
         }))
     }
 
-    /// Lift a session's consecutive-refusal circuit breaker so its calls are asked again -
-    /// `leticode_breaker`. Only the seat that STARTED that session may, and the daemon
-    /// checks the name the line carries, so a bridge that cannot name its own seat refuses HERE
-    /// rather than sending the bare line: that spelling is a person at a head's, and sending it
-    /// would spend the operator's permission on a seat's behalf.
+    /// Lift a session's consecutive-refusal circuit breaker so its calls are asked again. Only the
+    /// seat that started that session may, and the daemon checks the name the line carries, so a
+    /// bridge that cannot name its own seat refuses here rather than sending the bare line.
     pub fn reopen_breaker(&self, session: &str) -> Result<Value, String> {
-        // Asked first, because the answer does not depend on the session: a bridge that cannot
-        // name itself never holds this door, whatever it names after. A child session's breaker
-        // belongs to the seat that started its parent, and the daemon walks the parent edge to
-        // find that seat - this call names itself and lets the daemon decide.
+        // Asked first, because the answer does not depend on the session: a bridge that cannot name
+        // itself never holds this door, whatever it names after. A child session's breaker belongs
+        // to the seat that started its parent, which the daemon walks the parent edge to find.
         let seat = Bridge::breaker_claim(self.known_seat().as_deref(), session)?;
         let h = self.head_or_child(session)?;
         match h.reopen_breaker_or_queued(&seat, head::ACK_PATIENCE)? {
@@ -2017,12 +1981,8 @@ impl Bridge {
     }
 
     /// Say, in the store, that this seat started `session`: the durable half of the hold, which a
-    /// restarted bridge re-derives from ([`Bridge::reclaim`]).
-    ///
-    /// Off the caller's thread: the row belongs to the daemon worker and lands seconds after the
-    /// id, so the writer retries up to [`STARTER_PATIENCE`] and says so if the row never lands.
-    /// [`Bridge::started`] also reads the parent edge, so a reconnect does not depend on this
-    /// write.
+    /// restarted bridge re-derives from ([`Bridge::reclaim`]). Off the caller's thread, retrying up
+    /// to [`STARTER_PATIENCE`]; [`Bridge::started`] also reads the parent edge.
     fn record_starter(&self, session: &str) {
         let seat = self.seat_id();
         let store_at = match crate::holds::store_of(self) {
@@ -2064,10 +2024,9 @@ impl Bridge {
         }
     }
 
-    /// The holds this seat's sessions are, re-derived from the store: what a bridge does when it
-    /// starts again, because a reconnect is a new process under the same seat id and nothing in
-    /// RAM says which sessions are its. Answers what it took back and what it could not, by id,
-    /// because a hold that is not re-derived is a session the seat can no longer act on.
+    /// The holds this seat's sessions are, re-derived from the store: a reconnect is a new process
+    /// under the same seat id and nothing in RAM says which sessions are its. Answers what it took
+    /// back and what it could not, by id.
     pub fn reclaim(&self) -> Value {
         let Some(seat) = self.known_seat() else {
             return json!({
@@ -2105,14 +2064,9 @@ impl Bridge {
         out
     }
 
-    /// Every session this seat started, from the store: the `session.starter` row
-    /// ([`Bridge::record_starter`]) or the parent edge to this seat's own conversation (`cc-<id>`),
-    /// which the daemon writes with the session row, so a hold is re-derivable before the starter
-    /// write lands. The local half is unique to one conversation, so no other seat's session
-    /// matches.
-    ///
-    /// `Err` when the store would not open, which is not the same fact as nothing recorded.
-    /// Archived sessions are left out: the operator put them out of sight.
+    /// Every session this seat started, from the store: the `session.starter` row or the parent
+    /// edge the daemon writes with the session row, so a hold is re-derivable before the starter
+    /// write lands. `Err` when the store would not open; archived sessions are left out.
     fn started(&self, seat: &str) -> Result<Vec<letibot_tokencore::store::Started>, String> {
         let store_at = crate::holds::store_of(self)?;
         if !crate::store::exists(&store_at) {
@@ -2189,11 +2143,9 @@ impl Bridge {
         if let Some(h) = self.held(session) {
             return Ok(h);
         }
-        // Not held HERE, and this door deliberately does not attach one: holds are re-derived in
-        // `notifications/initialized` and `leticode_list` ([`Bridge::reclaim`]). A folder's seat id
-        // is the FOLDER's without `CLAUDE_CODE_SESSION_ID`, so attaching on a store lookup could
-        // take a live session another bridge drives, skipping the `may_prompt` consent
-        // `send_unheld` asks.
+        // Not held here, and this door deliberately does not attach one: holds are re-derived in
+        // `leticode_list` ([`Bridge::reclaim`]). A folder's seat id is the folder's without
+        // `CLAUDE_CODE_SESSION_ID`, so attaching could take another bridge's live session.
         let store_said = match self.ours(session) {
             // It IS this seat's and not held here: the re-derivation has not run, or did not land.
             // The one call that re-derives it is named rather than done behind the caller's back.
@@ -2234,10 +2186,9 @@ impl Bridge {
         ))
     }
 
-    /// The head a verb about a session's OWN approval point speaks through: a held session, or a
-    /// CHILD of one. The parent edge in the store is what makes a child this seat's, so a child of
-    /// an unheld session is unreachable. A child's head is not held, so the verb leaves
-    /// `leticode_list`'s holds as they were.
+    /// The head a verb about a session's own approval point speaks through: a held session, or a
+    /// child of one. The parent edge in the store is what makes a child this seat's, so a child of
+    /// an unheld session is unreachable; a child's head is not held.
     fn head_or_child(&self, session: &str) -> Result<Arc<Head>, String> {
         if let Some(h) = self.held(session) {
             return Ok(h);
@@ -2340,9 +2291,8 @@ fn retire(
 }
 
 /// The daemon of `worktree` and the session id it names, starting that daemon on `session` when
-/// it is down and the store has the session for this folder. `placement` is the one a session
-/// this bridge held last ran under; `None` is the folder's own. One daemon per folder is
-/// harnessd's own folder claim, so a start that races another one is refused there and not here.
+/// it is down and the store has the session for this folder. `placement` is the one a session this
+/// bridge held last ran under; `None` is the folder's own.
 pub(crate) fn daemon_for_session(
     worktree: &str,
     session: &str,
@@ -2651,12 +2601,9 @@ pub(crate) fn start_from_chat(
     Ok(answer["session"].as_str().unwrap_or_default().to_string())
 }
 
-/// The `host` argument, as a placement, checked before anything is started. A name is checked
-/// against the operator's `hosts.toml` here, with the same refusal.
-///
-/// The answer is `None` when NOBODY asked, which is not the same fact as `Placement::Host`: a
-/// start that named nothing is the one `[seat] default` answers. `vm` carries the same
-/// distinction - `Some(false)` is a caller who asked for this box.
+/// The `host` argument, as a placement, checked before anything is started. The answer is `None`
+/// when nobody asked, which is not the same fact as `Placement::Host`: a start that named nothing
+/// is the one `[seat] default` answers. `Some(false)` is a caller who asked for this box.
 fn placement_arg(
     host: Option<&str>,
     vm: Option<bool>,
@@ -3296,22 +3243,18 @@ enum SendLine<'a> {
 /// in arrival order; a later refusal is a warning on the session, which `leticode_status` shows.
 pub const QUEUED_SAID: &str = "queued; the session's worker is starting; it applies when it opens";
 
-/// What a refused verb says. The rest of the daemon's verbs are a person's own commands - a grant,
-/// a landing, a login, a `clear` - and the tree lets only a keystroke run one (`answers.rs` refuses
-/// a card for them the same way). Running them from a model-driven seat would hand the seat what the
-/// operator holds; delivering them as a prompt is worse, because it shows a model an instruction it
-/// cannot act on and answers nothing.
+/// What a refused verb says. The rest of the daemon's verbs are a person's own commands, which
+/// only a keystroke runs; running one from a model-driven seat would hand it what the operator
+/// holds, and delivering it as a prompt shows a model an instruction it cannot act on.
 const SLASH_NOT_HERE: &str = "a line that begins with a slash is a command, not a prompt, and this \
      door runs only `/models` and `/retry`. The rest (`/gate`, `/queue`, `/note`, `/login`, \
      `/clear`, ...) are the operator's own commands, typed at a head. Move the model with \
      `leticode_model`, which takes the same `when`; a line that only starts with a path \
      (`/home/dead/x is broken`) is an ordinary prompt and is not what this refuses.";
 
-/// The rule, in one place. `/models` runs because moving the model is exactly what a seat is asked
-/// to do and the daemon's door for it is per-session; every OTHER word the daemon lists as a verb
-/// (`slash::VERBS`) is refused. A word it does not list is left alone: a path (`/home/dead/x`), a
-/// URL, a line that opens with a slash by accident - none is a command, and swallowing a prompt is a
-/// worse failure than letting one through.
+/// The rule, in one place. `/models` runs because the daemon's door for it is per-session; every
+/// other word the daemon lists as a verb (`slash::VERBS`) is refused, and a word it does not list
+/// is left alone: a path, a URL, a line that opens with a slash by accident.
 fn slash_line(text: &str) -> SendLine<'_> {
     let Some(rest) = text.trim().strip_prefix('/') else {
         return SendLine::Prompt;
@@ -3427,15 +3370,12 @@ fn arg_count(args: &Value, key: &str) -> Result<Option<u64>, String> {
     }
 }
 
-/// The tools that only READ. A call to one says nothing about the seat's work, so it does not
-/// postpone the plan check: this seat's own panes poll `todos` and `leticode_status` every five
-/// seconds from `session.start`, and counting those as work meant no Claude Code seat was ever
-/// nagged. A tool that is not here is work - a new read has to be added, a new writer needs nothing.
+/// The tools that only read. A call to one says nothing about the seat's work, so it does not
+/// postpone the plan check: a pane polls `todos` and `leticode_status`, and counting those as work
+/// would leave the seat never nagged. A tool that is not here is work.
 fn only_reads(name: &str) -> bool {
-    // `leticode_list` is here although it may re-derive a hold (`Bridge::list` attaches what the
-    // seat started and this process has not got yet): a pane polls it every few seconds, and a poll
-    // that counted as WORK would hold the seat's plan check off for ever. That check is about a
-    // person's conversation going quiet, and a pane reading a list is not that.
+    // `leticode_list` is here although it may re-derive a hold: a pane polls it every few seconds,
+    // and a poll that counted as work would hold the seat's plan check off for ever.
     matches!(
         name,
         "leticode_status"
@@ -3702,9 +3642,8 @@ pub fn wait_with(
 }
 
 /// Put `branch_home` (and why not) into a stop answer: the daemon's own settle has the last word
-/// when its record arrives, and this stop's own collect is what runs when the daemon never settled.
-/// The record is what keeps the collect from sweeping a checkout in the middle of that settle's own
-/// marked ssh steps, whose pids it would then report as the session still running there.
+/// when its record arrives. The record keeps the collect from sweeping a checkout in the middle of
+/// that settle's own marked ssh steps.
 fn stop_branch(
     answer: &mut Value,
     repo: &Path,
@@ -3969,9 +3908,8 @@ mod tests {
     }
 
     /// A stop of a placed session reports the settle the daemon left - the branch is home and the
-    /// sweep's own sentence, freed or not, with the pids it read at its own end - and never runs a
-    /// collect of its own beside it: that sweep is what read the settle's marked ssh steps on the
-    /// host as a process of the session still running there.
+    /// sweep's own sentence - and never runs a collect of its own beside it, which would read the
+    /// sweep's marked ssh steps as a process of the session still running there.
     #[test]
     fn stop_reports_the_daemons_settle_and_falls_back_only_when_it_never_settles() {
         let repo = a_repo("daemon-settle");
@@ -4104,11 +4042,9 @@ mod tests {
         );
     }
 
-    /// `leticode_breaker` is a seat's door, so a bridge that cannot name its own seat never
-    /// sends the line that names nobody: that spelling belongs to the person at a head, and sending
-    /// it would spend their permission on a seat's behalf. Read on the claim rather than through the
-    /// call, because whether this process holds a seat is a fact about the folder and the
-    /// environment, and this answer is not.
+    /// `leticode_breaker` is a seat's door, so a bridge that cannot name its own seat never sends
+    /// the line that names nobody: that spelling belongs to the person at a head. Read on the claim
+    /// rather than through the call, which would spend their permission on a seat's behalf.
     #[test]
     fn a_bridge_that_cannot_name_its_seat_never_asks_to_reopen_a_breaker() {
         let e = Bridge::breaker_claim(None, "s-one").expect_err("no seat, no claim");
@@ -4238,7 +4174,7 @@ mod tests {
         assert_eq!(placement, Placement::Host);
         assert_eq!(said, None);
 
-        // No firecode here: the seat still starts, on this box, with ONE warning naming why.
+        // No firecode here: the seat still starts, on this box, with one warning naming why.
         let (placement, said) = seat_placement_with(None, SeatDefault::Vm, None, None, &cannot);
         assert_eq!(placement, Placement::Host);
         let (code, why) = said.expect("a fallback is owed a sentence");
@@ -4508,11 +4444,9 @@ mod tests {
         assert!(why.contains("firecode extract r1"), "{why}");
     }
 
-    /// `leticode_mode` on a CHILD is the child's own point, and the store's parent edge is the
-    /// whole of what makes a subagent a session this seat may speak for: a child whose parent this
-    /// bridge does not hold is refused NAMING that parent, and a root keeps the held-session
-    /// refusal. What is NOT covered here is the attach itself - that needs a live daemon, and
-    /// `crates/bridge/tests/mode_consent.rs` is where a head exists.
+    /// `leticode_mode` on a child is the child's own point, and the store's parent edge is what
+    /// makes a subagent a session this seat may speak for: a child whose parent this bridge does
+    /// not hold is refused naming that parent, and a root keeps the held-session refusal.
     #[test]
     fn a_childs_mode_names_the_parent_that_has_to_hold_it() {
         let dir = letibot_sessionlog::testing::scratch_root()
@@ -4592,10 +4526,9 @@ mod tests {
         assert!(!e.contains("s-1"), "the session was never looked up: {e}");
     }
 
-    /// Which lines are commands. `/models` runs - alone it is the listing, which asks nothing; every
-    /// other verb the daemon lists is refused; and a word the daemon does not list is left alone.
-    /// Swallowing a prompt is the worse failure, which is why the weight of this test is on the last
-    /// four cases and not the first three.
+    /// Which lines are commands. `/models` runs - alone it is the listing, which asks nothing;
+    /// every other verb the daemon lists is refused; and a word the daemon does not list is left
+    /// alone: swallowing a prompt is the worse failure.
     #[test]
     fn a_line_is_a_command_only_when_the_daemon_lists_the_verb() {
         assert!(

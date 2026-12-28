@@ -150,8 +150,8 @@ fn wait_for_the_channel_to_go_quiet(bridge: &Bridge) -> String {
     }
 }
 
-/// A coordinator that is not there is not redialled at one rate for ever. Over ten seconds the
-/// attempts come at the backoff's spacing - 2s, then 4s, then 8s - not once every two seconds.
+/// A coordinator that is not there is not redialled at one rate for ever: the attempts come at the
+/// backoff's spacing, not at a fixed interval.
 #[test]
 fn a_coordinator_that_is_not_there_is_redialled_less_and_less_often() {
     let fake = Fake::start("gone", rooms::PROTOCOL);

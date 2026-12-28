@@ -1,10 +1,6 @@
-//! The other moment means what it says. `when: "on-compaction"` is a switch for the FOLD, and
-//! a fold is not a turn's end — asked mid-turn the reply is the daemon's own compaction sentence,
-//! and the session is still on the model it started on after that turn ends and after the one that
-//! follows it. `model_when_mid_turn.rs` proves the turn-end moment stands; this proves the other
-//! word does not stand everywhere.
-//!
-//! One test per binary: `support/world.rs` sets the process's XDG dirs and daemon socket.
+//! The other moment means what it says. `when: "on-compaction"` is a switch for the fold, and a
+//! fold is not a turn's end: asked mid-turn the reply is the daemon's own compaction sentence, and
+//! the session is still on the model it started on after that turn and the one after it.
 
 #[path = "support/world.rs"]
 mod world;
@@ -44,8 +40,8 @@ fn models(world: &World) -> Vec<String> {
         .collect()
 }
 
-/// Wait for the turn to settle, reading the daemon four times a second rather than every 2 ms:
-/// the reading is a round trip on the socket the turn's own frames come down.
+/// Wait for the turn to settle, reading the daemon four times a second rather than at
+/// `wait_until`'s tick: the reading is a round trip on the socket the turn's own frames come down.
 fn wait_for_idle(bridge: &Bridge, session: &str) -> Value {
     let deadline = Instant::now() + TURN_BOUND;
     loop {

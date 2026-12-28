@@ -269,10 +269,9 @@ fn a_wait_on_a_session_this_bridge_does_not_hold_is_refused_by_name() {
     );
 }
 
-/// A pane polling the board is not the seat working. The plugin's panes call `todos` (the board)
-/// and `leticode_status` (each package) every five seconds from `session.start`, so a poll that
-/// postponed the check would mean no Claude Code seat is ever nagged - which is what the field
-/// showed: 13 open rows, an idle session, no notice in an hour.
+/// A pane polling the board is not the seat working. The plugin's panes call `todos` and
+/// `leticode_status` from `session.start` on a timer, so a poll that postponed the check would mean
+/// no Claude Code seat is ever nagged.
 #[test]
 fn a_pane_polling_the_board_does_not_keep_the_check_from_coming_due() {
     seat_handle();
@@ -286,7 +285,7 @@ fn a_pane_polling_the_board_does_not_keep_the_check_from_coming_due() {
     let wrote = call(&bridge, "todo_write", json!({"todos": plan})).expect("the write is taken");
     assert_eq!(rows(&bridge).len(), 13, "{wrote}");
 
-    // The plugin's own loop, at test speed: its 5 s poll against this window is a poll every half
+    // The plugin's own loop, at test speed: its poll against this window is a poll every half
     // window, and six of them outlast the window three times over.
     let mut heard = Vec::new();
     for _ in 0..6 {
@@ -944,10 +943,9 @@ fn a_wait_on_another_projects_row_or_an_unknown_one_is_refused_by_name() {
     );
 }
 
-/// The seat's `todo_write` is the SESSION's tool: the schema `tools/list` publishes is
+/// The seat's `todo_write` is the session's tool: the schema `tools/list` publishes is
 /// `TodoWriteTool`'s own, so a wait the session's door takes is a key this seat's model is told
-/// about - in the top-level argument and in the `wait_on` an entry carries, which are one object.
-/// This is the door a Claude Code seat reads.
+/// about, both top-level and in the `wait_on` an entry carries. This is the door a seat reads.
 #[test]
 fn a_seats_todo_write_schema_offers_every_wait_the_door_takes() {
     seat_handle();

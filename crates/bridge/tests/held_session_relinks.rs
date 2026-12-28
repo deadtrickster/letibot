@@ -1,10 +1,6 @@
-//! A session this bridge holds outlives its daemon. A restart on the same socket says `Bye`, and
-//! the next `leticode_send` reattaches the same role and goes through.
-//!
-//! The restart happens while two sends are in flight, both waiting on a daemon that has bound its
-//! socket but not answered yet, as a daemon resuming a long session does. Each of them reattaches,
-//! and the bridge must end with one head it can reap. The daemon then restarts once more, and a send
-//! after that must reach it rather than the closed head.
+//! A session this bridge holds outlives its daemon: a restart on the same socket says `Bye`, and
+//! the next `leticode_send` reattaches the same role and goes through. The restart lands while two
+//! sends are in flight, so the bridge must end with one head it can reap.
 
 #[path = "support/world.rs"]
 mod world;

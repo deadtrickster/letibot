@@ -13,10 +13,8 @@ fn is_id(raw: &str) -> bool {
 }
 
 /// The session `raw` names in any of `folders`, read from `store`. An id, an unknown name and a
-/// store that does not exist come back unchanged for the caller's own refusal. A name that means
-/// one session is that session's id; a name that means several, only BEGINS like one, or belongs
-/// to an ARCHIVED session is refused with the candidates - a tool call has nobody to ask, so a
-/// guess here would open a conversation nobody chose.
+/// store that does not exist come back unchanged for the caller's own refusal; a name that means
+/// several, only begins like one, or is archived is refused with the candidates.
 pub fn resolve(store: &Path, folders: &[PathBuf], raw: &str) -> Result<String, String> {
     let raw = raw.trim();
     if raw.is_empty() || is_id(raw) || !crate::store::exists(store) {
@@ -87,10 +85,9 @@ mod tests {
         (dir.clone(), dir.join("sessions.db"))
     }
 
-    /// A name or its slug resolves to the id inside the folder, an id passes through, and a
-    /// name nobody has comes back for the caller's own refusal. A PREFIX is refused with its
-    /// candidates: a tool call has nobody to ask, so guessing one is how the wrong conversation
-    /// gets opened.
+    /// A name or its slug resolves to the id inside the folder, an id passes through, and a name
+    /// nobody has comes back for the caller's own refusal. A prefix is refused with its candidates:
+    /// a tool call has nobody to ask, so guessing one opens the wrong conversation.
     #[test]
     fn a_name_resolves_to_its_id_within_the_folder() {
         let (dir, path) = db("one");

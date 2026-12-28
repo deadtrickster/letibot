@@ -1,15 +1,6 @@
-//! The head-api response writer: the one place this surface formats an answer, so the two
-//! protocol headers (`docs/protocol/versioning.md` PROPOSED 2) are on every response this server
-//! gives - the `401` included - and on nothing else. `crate::browser::http` is shared with the
-//! browser, the guide and the docs server; an `X-Letibot-Protocol` from those would claim a
-//! protocol they do not speak, so the shared writer keeps its silence and this module says the
-//! lines.
-//!
-//! What it writes is `browser::http`'s head with the stamps inserted and nothing else moved - the
-//! shape of every function below is the shared writer's, so a call site changes by one path and
-//! not by an argument. `the_json_head_is_browser_http_plus_the_stamps`,
-//! `the_file_head_is_browser_http_plus_the_stamps` and `the_sse_head_is_the_old_head_plus_the_stamps`
-//! answer to that, against the shared writer itself.
+//! The head-api response writer: the one place this surface formats an answer, so the two protocol
+//! headers are on every response this server gives, the `401` included. `crate::browser::http` is
+//! shared with the browser, the guide and the docs server, so the stamps live here and only here.
 
 use std::cell::RefCell;
 use std::io::Write;
@@ -232,11 +223,9 @@ mod tests {
     use std::io::Read;
     use std::net::TcpListener;
 
-    /// One round trip on loopback: the exact bytes `write` put on the wire, as the client read them.
-    /// Bytes and not text, because a file answer carries whatever the file is made of.
-    ///
-    /// The server side is hung up before reading: the writer sends `Connection: close` but does not
-    /// close anything itself, so a live stream here would be an `EOF` that never arrives.
+    /// One round trip on loopback: the exact bytes `write` put on the wire, as the client read
+    /// them, and bytes not text. The server side is hung up before reading: the writer sends
+    /// `Connection: close` but closes nothing itself, so a live stream would never see `EOF`.
     fn answered(write: impl FnOnce(&mut TcpStream)) -> Vec<u8> {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
         let addr = listener.local_addr().unwrap();
@@ -315,8 +304,8 @@ mod tests {
         }
     }
 
-    /// The stream head, byte for byte what head-api wrote by hand before this module existed, with
-    /// the stamps inserted after the content type. The literal below IS the old bytes.
+    /// The stream head, byte for byte what head-api sends, with the stamps inserted after the
+    /// content type.
     #[test]
     fn the_sse_head_is_the_old_head_plus_the_stamps() {
         let raw = answered(|s| {

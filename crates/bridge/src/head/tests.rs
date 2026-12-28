@@ -211,10 +211,8 @@ fn a_silent_session_is_reported_with_the_wait_and_the_cause() {
 }
 
 /// A daemon that records every line it is sent and answers nothing: what the `when` word costs on
-/// the wire. BOTH moments must be spelled, `turn-end` included - a bare `models <name>` asked of a
-/// running turn is read as `now`, which cancels the call in flight and asks again on the new model,
-/// and that is exactly what the tool's default promises not to do. (Measured on the base build: the
-/// reply to a bare mid-turn line was "the call in flight on … is cancelled and asked again on …".)
+/// the wire. Both moments must be spelled, `turn-end` included - a bare `models <name>` asked of a
+/// running turn is read as `now`, which cancels the call in flight and asks again on the new model.
 #[test]
 fn a_model_switch_spells_its_moment_on_the_line() {
     use std::io::{BufRead, BufReader, Write};
@@ -1478,17 +1476,15 @@ fn a_quiet_reading_ends_a_wait_whether_or_not_it_read_its_job_list() {
     );
 
     // The same reading on a connection that has not fetched its job list: a daemon this build
-    // cannot ask (a fake one, an answer still out). The list is the SEAT's mirror of the session's
-    // jobs; this decision reads the daemon's activity, which already names every job and child the
-    // session waits on, so an unfetched list is not a reading that owes something. `head_reap`'s
-    // fake daemon answers no `ListJobs`, and its turn ends must still arrive.
+    // cannot ask (a fake one, an answer still out). The list is the seat's mirror of the session's
+    // jobs; this decision reads the daemon's activity, which names every job and child already.
     let blind = State::of("s-wait").blind_to_jobs();
     assert!(
         blind.quiet_ends_a_wait(false, 0),
         "a list this head never fetched is the seat's reading to hold, not the wait's"
     );
 
-    // An ARMED wait is still the one thing a quiet reading is not enough for, and blindness does
+    // An armed wait is still the one thing a quiet reading is not enough for, and blindness does
     // not enter into it: no turn ended since this one parked, so it is owed its boundary.
     assert!(
         !blind.quiet_ends_a_wait(true, 0),
@@ -1496,10 +1492,9 @@ fn a_quiet_reading_ends_a_wait_whether_or_not_it_read_its_job_list() {
     );
 }
 
-/// What an ARMED wait is owed: the turn the settlement WAKES, not the moment the thing it was
-/// armed on goes away. The fold may state the quiet first - a loaded box delivers the frames in
-/// one batch, a seed replaces the whole reading at once - and answering there hands back the turn
-/// that STARTED the job, which is the one answer this wait exists to withhold.
+/// What an armed wait is owed: the turn the settlement wakes, not the moment the thing it was
+/// armed on goes away. A fold may state the quiet before the woken turn's frames, and answering
+/// there hands back the turn that started the job - the one answer this wait exists to withhold.
 #[test]
 fn an_armed_wait_ends_on_a_turn_boundary_and_not_on_the_job_clearing() {
     let mut reading = State::of("s-wait");

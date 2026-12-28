@@ -1,7 +1,6 @@
-//! `letibot-mcp web` over streamable HTTP. Initialize and `tools/list` name exactly the two
-//! web tools with the built-in tools' own schemas, a request without the bearer is 401, and
-//! `web_fetch` reads a local page. No test here leaves this box: the page is a loopback stand-in
-//! and the fetcher is the one whose host check a fixture turns off.
+//! `letibot-mcp web` over streamable HTTP. Initialize and `tools/list` name exactly the two web
+//! tools with the built-in tools' own schemas, a request without the bearer is 401, and `web_fetch`
+//! reads a local page. No test here leaves this box: the page is a loopback stand-in.
 
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};

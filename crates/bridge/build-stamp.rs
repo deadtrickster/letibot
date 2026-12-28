@@ -1,8 +1,5 @@
 // The build stamp: this build's version and the commit it was made from, baked in at build
-// time. Shared by every build script whose binary has to be able to say WHICH build it is -
-// `crates/bridge/build.rs`, whose `exe_stamp` reads it back out of another copy's bytes, and
-// `crates/harnessd/build.rs`, whose `--version` answers it so a `--migrate` can ask a host's
-// installed daemon before it decides to compile anything there (`docs/remote-hosts.md` RH4).
+// time and shared by every build script whose binary has to be able to say which build it is.
 // One definition, because two spellings of a stamp are two things that cannot be compared.
 
 /// The commit this checkout is at, or `None` for a build from a source archive with no `.git`:

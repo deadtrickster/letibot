@@ -326,11 +326,9 @@ fn a_mode_that_needs_nobody_applies_and_allow_all_waits_for_a_person() {
         OPENING_MODE,
         "a session opens at the point it was started with"
     );
-    // And ONLY that session. The project's standing point is what every later session in
-    // this checkout opens on, and a seat steering one conversation must not move it. The project
-    // already has a row here - the session's own START wrote it - so the claim is exact: the seat's
-    // call leaves that row alone, mode and moment both. A move that recorded the project would
-    // rewrite it, and `set_at` is the moment of the write.
+    // And only that session: the project's standing point is where every later session in this
+    // checkout opens, and a seat steering one conversation must not move it. A move that recorded
+    // the project would rewrite its row, and `set_at` is the moment of the write.
     let before = ModeStore::load(&world.dir.path().join("sessions.db"));
     let moved = bridge
         .set_mode(&plain, "read-only")
@@ -386,11 +384,9 @@ fn a_mode_that_needs_nobody_applies_and_allow_all_waits_for_a_person() {
         refused.contains(&format!("leticode --session {alone}")),
         "and names the session: {refused}"
     );
-    // Asking the SAME thing again is refused as fast as the first time. The daemon's
-    // sentence is the same bytes both times, so a bridge that recognised a refusal by its words
-    // read the second one as the refusal it was already holding and waited out the whole
-    // patience - which is how `leticode_mode allow-all` held a Claude Code session's stdio loop
-    // for 120 s.
+    // Asking the same thing again is refused as fast as the first time: the daemon's sentence is
+    // the same bytes both times, so a bridge that recognised a refusal by its words would read the
+    // second as the refusal it already held and wait out the whole patience.
     let began = Instant::now();
     let again = bridge
         .set_mode_within(&alone, "allow-all", Duration::from_secs(5))
@@ -558,10 +554,9 @@ fn a_mode_that_needs_nobody_applies_and_allow_all_waits_for_a_person() {
         "read-only"
     );
 
-    // --- a head's `/mode` still records the project ---------------------------
+    // --- a head's `/mode` records the project ---------------------------------
     // The other door, and the only one the operator types into: what it writes is what every
-    // later session in this checkout opens on. That is the difference between it and a seat's
-    // call, and it must survive the seat's call learning to move one session alone.
+    // later session in this checkout opens on, unlike a seat's call, which moves one session.
     let (mut typing, _hello, reader) = HeadClient::attach(
         &world.socket,
         &plain,

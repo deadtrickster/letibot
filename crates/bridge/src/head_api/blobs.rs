@@ -1,9 +1,6 @@
-//! A session's blobs by content id: `GET`/`HEAD /v1/sessions/{model}/blobs/{id}` streams one from
-//! the box's store, and `POST /v1/sessions/{model}/blobs` puts an upload there.
-//!
-//! The id is the SHA-256 of the bytes, so the bytes behind a URL never change: the answer carries
-//! `ETag: "<id>"` and an immutable cache, and one `Range` is honoured. A session may read only the
-//! ids its own rows name, so another session's blob is not here (404), as with `media::find`.
+//! A session's blobs by content id: `GET`/`HEAD /v1/sessions/{model}/blobs/{id}` streams one,
+//! `POST` uploads one. The id is the SHA-256 of the bytes, so a URL's bytes never change; a session
+//! reads only the ids its own rows name.
 
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::TcpStream;

@@ -1,6 +1,6 @@
-//! Driving a tab the operator allowed, or looking at one the session was asked about. A drive grant is
-//! the extension's (a `chrome.debugger` attachment); a look grant is this bridge's and lasts for the
-//! turn that took it. A `screen tab` call waits in a queue until the extension's worker pulls it:
+//! Driving a tab the operator allowed, or looking at one the session was asked about. A drive grant
+//! is the extension's (`chrome.debugger`); a look grant is this bridge's and lasts for the turn
+//! that took it. A `screen tab` call waits in a queue until the extension's worker pulls it:
 //!
 //! ```text
 //!   screen tab ──unix socket──▶ Tabs ◀──POST /tab/next, /tab/result── extension worker ──CDP──▶ the tab

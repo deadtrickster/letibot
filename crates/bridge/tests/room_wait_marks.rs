@@ -1,7 +1,6 @@
-//! One mark per seat PER ATTENTION. The plugin's waiter is a loop that restarts this binary for
-//! every message, and a seat that asks for `all` after one that asked for `to_me` must not skip the
-//! unaddressed rows the first waiter never delivered: a mark is one attention's cursor, not the
-//! seat's.
+//! One mark per seat per attention. A seat that asks for `all` after one that asked for `to_me`
+//! must not skip the unaddressed rows the first waiter never delivered: a mark is one attention's
+//! cursor, not the seat's.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;

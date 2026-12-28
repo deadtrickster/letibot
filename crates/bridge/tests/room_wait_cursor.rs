@@ -1,11 +1,6 @@
-//! The waiter's print moves the SEAT's cursor. The plugin's waiter is a `while :` loop that
-//! restarts this binary for every message, so a seat's place in the log has to live where the loop
-//! cannot lose it: on the coordinator. The mark in the folder is a backstop for one attention read
-//! beside another - it is keyed by the handle, and a fresh process of a renamed or moved seat has
-//! none. The cursor is the seat's and outlives every one of them.
-//!
-//! ONE test: it sets the seat's environment, which the binary shares, and holds the env lock while
-//! it does.
+//! The waiter's print moves the seat's cursor. The plugin's waiter restarts this binary for every
+//! message, so a seat's place in the log has to live on the coordinator, where the loop cannot lose
+//! it; the mark in the folder is a backstop for one attention read beside another.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -92,7 +87,7 @@ fn a_seat_read_by_a_waiter_stands_where_it_was_left() {
     let server = Server::serve(&socket, Room::new()).expect("a coordinator");
     server
         .with_chat_store(&store)
-        // Eleven rows in one 30 s window is the point of the test, not a flood.
+        // Eleven rows inside one budget window is the point of the test, not a flood.
         .with_budget(60);
     let speaker = Client::connect_as(
         server.path(),

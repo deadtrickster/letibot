@@ -1,9 +1,6 @@
-//! `leticode_start` with `model: "claude/opus"` - the door a seat, head-api's start and a scheduled
-//! prompt share - opens a session on Claude Code: the word reaches the session's `/models` as the
-//! engine and never as the metered `anthropic` door the resolver reads `claude` as. No `vm` is
-//! given, so the seat default's VM would apply to any other model.
-//!
-//! `claude` is a fake on PATH that answers each line with one stream-json turn.
+//! `leticode_start` with `model: "claude/opus"` opens a session on Claude Code: the word reaches
+//! the session's `/models` as the engine and never as the metered `anthropic` door the resolver
+//! reads `claude` as. No `vm` is given, so the seat default's VM would apply to any other model.
 
 #[path = "support/world.rs"]
 mod world;

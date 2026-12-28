@@ -254,10 +254,9 @@ pub fn resolve(workspace: &Path) -> Result<Daemon, String> {
     })
 }
 
-/// Where a daemon ALREADY serving this folder says its tools run, or `None` when nothing is up
-/// there or its record is not this socket's. Asked by a start that was given no placement: a
-/// seat joining a daemon runs where that daemon's tools do, and the session's answer must say
-/// the same thing the daemon does.
+/// Where a daemon already serving this folder says its tools run, or `None` when nothing is up
+/// there or its record is not this socket's. A seat joining a daemon runs where that daemon's
+/// tools do, and the session's answer must say the same thing the daemon does.
 pub fn placement_here(workspace: &Path) -> Option<Placement> {
     let d = resolve(workspace).ok()?;
     is_up(&d.socket).then_some(d.placement)?
@@ -367,10 +366,9 @@ fn daemon_args_for(
         // See this function's doc: a package's daemon serves no queue.
         "--no-queue".into(),
     ];
-    // A package is this seat's child, not a top-level service. The value is the SEAT'S ID and
-    // not the label it is drawn by: a session that seat started joins its starter's SUBTREE
-    // room, and the id is the one identity both halves of a start agree on - `lab2x1/cc-<conv>`
-    // here, and `cc-<conv>` as the parent edge of a session created later in a running daemon.
+    // A package is this seat's child, not a top-level service. The value is the seat's id and not
+    // the label it is drawn by: a session that seat started joins its starter's subtree room, so
+    // both halves of a start must name the seat the same way.
     if let Some(seat) = parent_seat.filter(|s| !s.trim().is_empty()) {
         args.push("--parent-seat".into());
         args.push(seat.into());
@@ -606,7 +604,7 @@ fn start_with(
         parent_seat,
     ))
     // The daemon links libllama for its TOKENIZER, and ggml registers every backend at
-    // load - 1.1 GB of a card for ops it never runs. `scripts/letibot` blindfolds it
+    // load, taking a card's memory for ops it never runs. `scripts/letibot` blindfolds it
     // with the same variable, for the same reason and for harnessd only.
     .env("CUDA_VISIBLE_DEVICES", "")
     .stdin(Stdio::null())
@@ -1061,12 +1059,9 @@ fn ensure_here_for(
         }
         return Err(placed_elsewhere(&d, placement));
     }
-    // A second daemon for one folder is what corrupts a transcript, and the refusal that
-    // catches it is harnessd's own folder claim. So the start is attempted, and a refusal
-    // reaches the caller as the log tail rather than being pre-empted by a guess.
-    //
-    // A daemon started for a session writes its output into that session's own log directory,
-    // beside its start record, and a refusal quotes both.
+    // A second daemon for one folder is what corrupts a transcript, and the refusal that catches
+    // it is harnessd's own folder claim. So the start is attempted, and a refusal reaches the
+    // caller as the log tail rather than being pre-empted by a guess.
     let record = session
         .filter(|s| !s.trim().is_empty())
         .map(|s| for_a_session(&mut d, s))
@@ -1235,8 +1230,8 @@ fn tail(path: &Path, n: usize) -> String {
 mod tests {
     use super::*;
 
-    /// A daemon still starting is waited for past the old fixed 30 s; a slow store at boot held
-    /// one for 40 s and the bridge gave up on a daemon that came up moments later.
+    /// A daemon still starting is waited for well past thirty seconds, so a slow store at boot
+    /// does not make the bridge give up on a daemon that comes up moments later.
     #[test]
     fn a_daemon_still_running_is_waited_for_past_thirty_seconds() {
         assert!(START_PATIENCE >= std::time::Duration::from_secs(120));

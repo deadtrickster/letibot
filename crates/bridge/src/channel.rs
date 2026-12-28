@@ -1,12 +1,6 @@
 //! Whether this Claude Code session's channel is live, and the marker a waiter reads instead of
-//! guessing.
-//!
-//! Claude Code delivers `notifications/claude/channel` only from an MCP server the
-//! `--dangerously-load-development-channels` flag names, and that flag is on the command line of the
-//! `claude` process this bridge was started by - so the command line is the one place the fact can
-//! be read from. When the channel is live the plugin's room waiter is a SECOND wake for the same
-//! message and a second connection of the same seat, so the bridge marks the session and the waiter
-//! steps aside; with no channel (or no flag) the waiter is the only wake and runs.
+//! guessing. The `claude` command line is the one place that fact can be read from, so when the
+//! channel is live the bridge marks the session and the room waiter steps aside.
 
 use std::path::{Path, PathBuf};
 
@@ -49,16 +43,15 @@ pub fn is_live(dir: &Path, name: &str) -> bool {
     marker(dir, name).is_file()
 }
 
-/// Publish the fact for THIS process's seat: what the MCP server does once at startup, before the
+/// Publish the fact for this process's seat: what the MCP server does once at startup, before the
 /// plugin's waiter can start.
 pub fn publish_for_this_seat() {
     publish(&data_dir(), &rooms::handle(), live());
 }
 
 /// Does this process's `claude` ancestor carry the development-channels flag naming this plugin?
-/// The walk is bounded and answers `false` when it cannot read the process table: an unreadable
-/// answer must leave the waiter running, because a waiter nobody needs costs a process and a
-/// listener, and a session with no wake at all costs the message.
+/// An unreadable answer must leave the waiter running: a waiter nobody needs costs a process, and
+/// a session with no wake at all costs the message.
 pub fn live() -> bool {
     let mut pid = std::process::id();
     for _ in 0..16 {

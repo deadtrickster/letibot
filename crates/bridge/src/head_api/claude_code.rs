@@ -1,14 +1,6 @@
-//! Claude Code conversations on this box, read-only, as a session kind of their own (`claude-code`).
-//!
-//! * `GET /v1/claude-code/sessions` lists `~/.claude/projects/<project>/<id>.jsonl`, newest first.
-//! * `GET /v1/claude-code/sessions/{id}/history?limit=&before=` is one page in the item shape of
-//!   `/v1/sessions/{model}/history`. `seq` is the line's byte offset plus the row's index in the
-//!   line, so `before` and `end` are byte offsets.
-//! * `GET /v1/claude-code/sessions/{id}/events?since=<end>` streams `items` as complete lines land
-//!   and `state` when `live` flips.
-//!
-//! Pages are read backwards in growing windows: a coordinator's transcript passes a gigabyte.
-//! Nothing here writes a transcript or starts a process.
+//! Claude Code conversations on this box, read-only, as a session kind of their own:
+//! sessions, history pages, and an events stream. Pages are read backwards, since a coordinator's
+//! transcript passes a gigabyte; nothing here writes a transcript or starts a process.
 
 use std::collections::HashSet;
 use std::io::{Read, Seek, SeekFrom};

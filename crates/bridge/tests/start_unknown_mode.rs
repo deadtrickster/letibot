@@ -1,5 +1,4 @@
 //! A mode name this build does not know refuses the start, and no brief reaches the provider.
-//! The old path kept the session and ran the brief at the daemon's own point.
 
 #[path = "support/world.rs"]
 mod world;

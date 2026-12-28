@@ -1,11 +1,6 @@
-//! Bakes the rpath to `libllama` into this crate's binaries, as `crates/turn/build.rs` does.
-//! Tests start a real daemon through `harnessd`, so the test binary links `libllama`, and another
-//! package's `cargo:rustc-link-arg` reaches none of this crate's targets.
-//!
-//! And the build stamp: `exe_stamp` refuses a bridge only when the binary installed over it was
-//! built from something else, so it needs to know what THIS one is - the version and the commit,
-//! both of which only a build can answer. The rule is shared with `crates/harnessd/build.rs`,
-//! which puts the same stamp on its `--version` line.
+//! Bakes the rpath to `libllama` into this crate's binaries, since another package's
+//! `cargo:rustc-link-arg` reaches none of this crate's targets, and bakes in the build
+//! stamp `exe_stamp` needs: the version and the commit, which only a build can answer.
 
 include!("../llama/build-support.rs");
 include!("build-stamp.rs");

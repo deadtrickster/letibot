@@ -1,10 +1,6 @@
-//! `leticode_model` asked for a MOMENT. A switch told to wait for the turn's end waits for
-//! it — the turn in flight finishes on the model it started on — and the reply says so in the
-//! daemon's own words, rather than answering with a silence or a timeout for a switch that did
-//! happen.
-//!
-//! Driven through `tools::call` with the argument the tool grew, so a build that ignores an unknown
-//! argument fails on BEHAVIOUR (a plain switch, made now) and not on a compile error.
+//! `leticode_model` asked for a moment: a switch told to wait for the turn's end waits for it, the
+//! turn in flight finishing on the model it started on, and the reply saying so in the daemon's
+//! own words. Driven through `tools::call`, so an ignored argument fails on behaviour, not compile.
 
 #[path = "support/world.rs"]
 mod world;
@@ -23,9 +19,9 @@ const NEXT: &str = "next-marker: and again";
 /// The model the switch asks for. The door is the world's `[glm]`; only the model changes.
 const MOVED: &str = "glm/glm-4.6";
 
-/// How long the turn in flight is given to end after the gate opens. Measured here at ~23 s: the
-/// round the fake held is answered, and the turn takes its remaining rounds on the model it
-/// started on before the pended switch stands.
+/// How long the turn in flight is given to end after the gate opens: the round the fake held is
+/// answered, and the turn takes its remaining rounds on the model it started on before the pended
+/// switch stands.
 const TURN_BOUND: Duration = Duration::from_secs(180);
 
 /// The `model` each request the fake received named, in the order they arrived.
@@ -42,10 +38,8 @@ fn models(world: &World) -> Vec<String> {
         .collect()
 }
 
-/// Wait for the turn to settle, reading the daemon four times a second.
-///
-/// Not `wait_until`: its 2 ms tick is right for a fact that is already there and wrong here, where
-/// the wait is over a turn that has rounds left to run, and the reading is a round trip on the
+/// Wait for the turn to settle, reading the daemon four times a second. Not `wait_until`: its tick
+/// is right for a fact already there and wrong here, where the reading is a round trip on the
 /// head's socket — the same socket the turn's own frames come down.
 fn wait_for_idle(bridge: &Bridge, session: &str) -> Value {
     let deadline = Instant::now() + TURN_BOUND;

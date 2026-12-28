@@ -17,12 +17,8 @@ use crate::tools::Bridge;
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
 
 /// Serve one client, reading requests from `input` and writing answers to `output`, until the input
-/// ends. Writer errors are returned: a client that closed stdout is gone.
-///
-/// Every request with an `id` runs on its own thread, so a slow verb never holds a quick one, and
-/// one writer thread (shared with the room stream) keeps lines whole. Notifications run in order on
-/// the reading thread: `notifications/initialized` re-derives holds and starts the room stream, and
-/// a later call must not run before it finishes.
+/// ends. Every request with an `id` runs on its own thread, and one writer thread keeps lines
+/// whole; notifications run in order on the reading thread, so a later call never overtakes them.
 pub fn serve<R: BufRead, W: Write + Send>(
     mut input: R,
     output: W,
@@ -42,8 +38,7 @@ pub fn serve<R: BufRead, W: Write + Send>(
         let writer = scope.spawn(move || {
             // The stream's senders live as long as the bridge, so the channel never closes:
             // `done` is what ends this thread when the client's input does. A read loop that
-            // PANICS never sets it, so a closed channel ends the thread too - otherwise `scope`
-            // waits on a writer that spins for ever, and a panic hangs the client.
+            // panics never sets it, so a closed channel ends the thread too.
             loop {
                 let message = match push_rx.recv_timeout(Duration::from_millis(100)) {
                     Ok(message) => message,
@@ -159,10 +154,9 @@ fn read_loop<'scope, 'env, R: BufRead>(
                 // the first message pushed is read by the relay too.
                 if request["method"] == "notifications/initialized" {
                     bridge.watch_permissions(push.clone());
-                    // The hold is the SEAT's, not this process's: a client that reconnects is a new
-                    // process under the same seat id, and the sessions it started are re-derived
-                    // from the store here, before the first `leticode_send`/`_stop` can name one.
-                    // Said on stderr only when something was owed and could not be taken back.
+                    // The hold is the seat's, not this process's: a client that reconnects is a
+                    // new process under the same seat id, and the sessions it started are
+                    // re-derived from the store here, before a call can name one.
                     let reclaimed = bridge.reclaim();
                     for gone in reclaimed["elsewhere"].as_array().into_iter().flatten() {
                         eprintln!("letibot-mcp: held session not re-attached: {gone}");
@@ -184,9 +178,7 @@ fn read_loop<'scope, 'env, R: BufRead>(
                         }));
                     // What this seat is on is said by the reporter `main` starts, off this thread: a
                     // room that is wedged must not hold the first notification a client sends.
-                    // Every pushed line goes through the folder's `push_channel` layer: the client
-                    // gets the rule's answer, in its words when it has better ones. A silenced line
-                    // was still seen, so it is taken and the cursor moves past it.
+                    // A silenced pushed line was still seen, so the cursor moves past it anyway.
                     let rules = bridge.push_rules();
                     bridge
                         .rooms()
@@ -297,9 +289,8 @@ fn answer_text(result: &Value) -> Option<&str> {
 }
 
 /// The rule's answer: the head of the answer, led by a sentence saying how big it was, what the
-/// bound is and how to ask for less, and carrying the numbers. The head shrinks until the line fits,
-/// because escaping inflates a head nobody measured; the id and `isError` are the caller's own, so
-/// a cut is not a failure.
+/// bound is and how to ask for less. The head shrinks until the line fits, because escaping
+/// inflates it; the id and `isError` are the caller's own, so a cut is not a failure.
 fn cut(id: Value, result: &Value, text: &str, was: usize) -> Value {
     let said = format!(
         "[cut: this answer was {was} bytes and this server puts at most {MAX_LINE} on one line, so \
@@ -437,12 +428,8 @@ fn resources_read(params: &Value) -> Result<Value, (i64, String)> {
 }
 
 /// `tools/call`: run the verb and wrap what it said. A caller's mistake (unknown tool, missing
-/// name) is a JSON-RPC error `-32602`; a tool that ran and failed is `isError: true`, since an
-/// error object would look like a broken server.
-///
-/// The wire names no session: `tools/call` carries a tool and its arguments, so WHO ASKED is not on
-/// it. The caller is this bridge's own seat - the Claude Code conversation this server was started
-/// for - and that is what `leticode_start` files a session it opens under ([`Bridge::caller`]).
+/// name) is a JSON-RPC error `-32602`; a tool that ran and failed is `isError: true`. The wire
+/// names no session, so the caller is this bridge's own seat, which `leticode_start` files under.
 fn call_tool(bridge: &Bridge, params: &Value) -> Result<Value, (i64, String)> {
     let Some(name) = params.get("name").and_then(Value::as_str) else {
         return Err((-32602, "tools/call needs a `name`".into()));
@@ -974,10 +961,9 @@ mod tests {
         assert_eq!(answers[0]["id"], 7);
     }
 
-    /// Every line this server writes is bounded, and the bound is one rule in the writer
-    /// rather than a promise each tool keeps. A client reads one JSON-RPC message per line and
-    /// drops the CONNECTION - every pending call with it - when a line passes 16 MB, so an answer
-    /// that would is cut to a summary saying what was cut and how to ask for less.
+    /// Every line this server writes is bounded, and the bound is one rule in the writer rather
+    /// than a promise each tool keeps: a client drops the connection when a line passes its cap,
+    /// so an answer that would is cut to a summary saying what was cut and how to ask for less.
     #[test]
     fn an_answer_over_the_line_bound_is_cut_and_says_what_was_cut() {
         let big = "x".repeat(20 * 1024 * 1024);

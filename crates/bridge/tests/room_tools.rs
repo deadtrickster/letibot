@@ -90,8 +90,7 @@ impl Conn {
 
     /// A message the coordinator pushes, sent after the welcome, because a line before it is read
     /// as the hello's answer. Bounded, so a connection nobody greets cannot hang a test. `false`
-    /// when this connection wrote nothing - a socket that is gone, which the real server counts the
-    /// same way: a push a connection did not take is no delivery, so it moves no mark.
+    /// when the socket is gone, which the real server counts the same way: no delivery, no mark.
     fn deliver(&self, frame: &Value) -> bool {
         let mut out = self.out.lock().unwrap();
         let end = Instant::now() + Duration::from_secs(20);
@@ -453,7 +452,7 @@ fn serve_one(stream: UnixStream, conn: Arc<Conn>, shared: Shared) {
             }
             "ack" => {
                 let mut c = cursor.lock().unwrap();
-                // A frame read on a connection of a coordinator that has since RESTARTED: the store
+                // A frame read on a connection of a coordinator that has since restarted: the store
                 // that cursor belongs to is gone, and applying it would mark the new log - whose
                 // seqs begin again - as read past messages nobody was ever told about.
                 if born == *instance.lock().unwrap() {
@@ -1051,9 +1050,8 @@ fn a_message_the_writer_did_not_take_is_offered_again() {
 }
 
 /// A push is a write to Claude Code, not a delivery: a client that drops the channel leaves no
-/// trace. The cursor waits until the model shows it saw the message - and the SEEN mark moves with
-/// the write, so a fresh bridge over the same coordinator resumes at the channel's last row instead
-/// of handing the whole span above the cursor over again (the replay that reported this).
+/// trace. The cursor waits until the model shows it saw the message, and the seen mark moves with
+/// the write, so a fresh bridge over the same coordinator resumes at the channel's last row.
 #[test]
 fn a_pushed_message_is_acked_only_once_the_model_saw_it() {
     let fake = Fake::start("ack");

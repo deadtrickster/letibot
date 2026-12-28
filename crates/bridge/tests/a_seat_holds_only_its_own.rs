@@ -85,10 +85,9 @@ fn a_seat_does_not_hold_another_seats_sessions() {
             )
             .expect("the session starts");
         let session = started["session"].as_str().expect("an id").to_string();
-        // THE STORE CANNOT KNOW A SESSION BEFORE THE DAEMON OPENS IT, and the answer to a
-        // new-session is the registry's, not the worker's: measured 4 to 6 s on this box for the
-        // row to appear. Waiting for it is not the assertion - the seat's reach is - but asking
-        // the store about a session it has not been told of yet would be measuring the clock.
+        // The store cannot know a session before the daemon opens it, and the new-session answer is
+        // the registry's, not the worker's: asking the store about a session it has not been told
+        // of yet would be measuring the clock, so this asserts the seat's reach instead.
         let stored = || {
             let store = letibot_bridge::store::open_read(&world.store(), "session", None).ok()?;
             store.session(&session).ok().flatten()

@@ -330,10 +330,9 @@ impl Projector {
         }
     }
 
-    /// The project of a folder on a box: the registered folder holding it (the deepest one; a
-    /// home folder holds only itself) or the one it encloses, else an auto-project named by its
-    /// folder. A package clone is its origin repository's project on this box, whichever box its
-    /// tools run on: a session placed elsewhere keeps this box's workspace path in its row.
+    /// The project of a folder on a box: the registered folder holding it (the deepest one) or the
+    /// one it encloses, else an auto-project named by its folder. A package clone is its origin
+    /// repository's project: a session placed elsewhere keeps this box's workspace path in its row.
     pub fn of_place(&self, box_: &str, workspace: &str) -> Hit {
         let ws = workspace.trim_end_matches('/');
         // A clone's `.git` file names the repository it was cut from: that path is this box's,
@@ -436,8 +435,7 @@ impl Projector {
 
     /// The project of a coordinator `who` row: a local session by its stored folder, else the
     /// project key its own box sent (a registered folder, a folder this store has seen, or one
-    /// enclosing a registered folder), else the repository its roster line names. A seat that
-    /// says neither a folder nor a repository is in no project: a digest is no name.
+    /// enclosing one), else the repository its roster line names. A digest is no name.
     pub fn of_who_row(&self, row: &Value, stored: &HashMap<String, StoredSession>) -> Option<Hit> {
         let box_ = seats::seat_box(row, &self.here);
         if let Some(s) = stored.get(&seats::session_of(row)) {

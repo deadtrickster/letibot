@@ -1,8 +1,6 @@
 //! `room_nick` on a real coordinator: the label the room draws this bridge by, taken from the room
-//! because the room is the one place that sees every live seat. The handle it speaks as does not
-//! move - the seat's id is its identity - and a label a live seat already answers to is refused with
-//! whose it is and which counter is free.
-//! One test, one process: the seat and the handle are process-wide.
+//! because it is the one place that sees every live seat. The handle does not move - the seat's id
+//! is its identity - and a label a live seat answers to is refused, with whose it is.
 
 use std::sync::Arc;
 

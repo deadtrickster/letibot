@@ -95,7 +95,7 @@ fn the_idle_clock_reads_one_child_and_waits_for_the_work_to_be_over() {
              burned is unproved here — what follows is this process's own getrusage",
             std::env::consts::OS
         ),
-        // And on a box that HAS `/proc`, a pid with no reading is a shell that is already gone,
+        // And on a box that has `/proc`, a pid with no reading is a shell that is already gone,
         // which is the fixture failing and not the platform: it stays a red.
         None => panic!(
             "the burner's own reading was not available on a box that has /proc/<pid>/stat, so its \

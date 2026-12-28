@@ -10,8 +10,7 @@
 //! url = "https://example/R716"   # optional
 //! ```
 //!
-//! Every coded head-api error then carries `"known_issue": {"row","title","url"?}` inside
-//! `error`. The key is additive; a client that does not know it reads the error as before.
+//! Every coded head-api error carries `"known_issue": {"row","title","url"?}` inside `error`.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};

@@ -1,7 +1,5 @@
-//! Asks are per session. Two sessions on one daemon, the bridge holding one: the other asks before
-//! any head of its own is attached (a `leticode_start` turn that reaches a gated call before the
-//! bridge's attach). The held session lists no ask and pushes no `ask` event, and the asker, once
-//! held, lists its own card and takes its answer.
+//! Asks are per session: a held session lists no ask another session on the same daemon raised and
+//! pushes no `ask` event for it, and the asker, once held, lists its own card and takes its answer.
 
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};

@@ -1,13 +1,10 @@
-//! `letibot browser`: the local bridge the Chrome extension (`extensions/chrome`) talks to.
+//! `letibot browser`: the local bridge the Chrome extension (`extensions/chrome`) talks to. Every
+//! request, and every command on `browser_socket()`, passes three doors in order: a loopback
+//! `Host` (no rebound DNS name), the extension's `Origin`, and the `browser.token` bearer.
 //!
 //! ```text
 //!   extension worker ──HTTP 127.0.0.1:8790, bearer token──▶ this ──unix socket──▶ the session's daemon
 //! ```
-//!
-//! Every request passes three doors in order: a loopback `Host` (no rebound DNS name), the extension's
-//! `Origin`, and the `browser.token` bearer. Only the operator's live top-level sessions can be asked.
-//! The same doors front `/tab/*`, the tab grants and the commands sessions send on
-//! `browser_socket()`: `<rundir>/browser.sock` on Linux, the data directory on a Mac.
 
 pub mod ask;
 pub mod http;

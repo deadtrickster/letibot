@@ -7,9 +7,7 @@
 //!      └── background `letibot-mcp wait …` exits when a session needs attention
 //! ```
 //!
-//! Where [`daemon`] (which daemon serves a folder), [`head`] (the head protocol), [`tools`] (the
-//! verbs, and `wait` whose exit is the wake-up) and [`mcp`] (the thin wire) meet. Nothing here runs
-//! a model: the turn is the daemon's, and the bridge watches it and answers for it.
+//! Where [`daemon`], [`head`], [`tools`] and [`mcp`] meet; nothing here runs a model.
 
 pub mod browser;
 pub mod channel;

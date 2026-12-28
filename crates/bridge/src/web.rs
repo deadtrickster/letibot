@@ -1,9 +1,5 @@
 //! `letibot-mcp web`: MCP with exactly `web_search` and `web_fetch`, for a client that is not the
-//! model this box runs (LibreChat). The tools are the built-ins themselves
-//! ([`letibot_tools::builtins::external::web`]) run through
-//! [`letibot_tools::runtime::standalone`], so a schema and an answer here cannot drift from a
-//! session's; what this module adds is the wire: MCP over stdio, or streamable HTTP behind a
-//! bearer token. No workspace tool, no room, no session.
+//! model this box runs; the tools are the built-ins, so a schema cannot drift from a session's.
 //!
 //! ```text
 //!   LibreChat ──POST /mcp, Authorization: Bearer <token>──▶ letibot-mcp web
@@ -11,8 +7,7 @@
 //!                                                            └─ crates/webfetch (curl, DeepSeek fallback)
 //! ```
 //!
-//! Keys are the box's own: the same `providers.toml` the built-ins read, never logged and never
-//! returned. A missing key is one tool's answer and not the server's death.
+//! Keys are the box's own `providers.toml`: never logged, never returned.
 
 use std::io::{BufRead, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -53,9 +48,8 @@ pub struct Web {
 
 impl Web {
     /// The backends attached the way a session's built-in tools attach them: the search sources in
-    /// the default order (Brave and DeepSeek, blended) and a fetch chain whose fallback is
-    /// DeepSeek. The provider keys are read from the box's own `~/.config/letibot`, and neither a
-    /// key nor the bearer token is ever printed.
+    /// the default order and a fetch chain whose fallback is DeepSeek. Neither a provider key nor
+    /// the bearer token is ever printed.
     pub fn attach() -> Web {
         Web {
             search: letibot_websearch::attach(&letibot_websearch::SearchConfig::default()),
@@ -243,9 +237,8 @@ pub fn serve_stdio(web: &Web) -> i32 {
 // ---------------------------------------------------------------------------
 
 /// Serve MCP streamable HTTP on `listener` until the process is stopped: one thread per
-/// connection, `POST /mcp` behind the bearer token. A notification is answered `202 Accepted`
-/// with no body, as the transport requires; a `GET` is `405`, because this server has nothing to
-/// stream to the client and an open socket nobody writes to is a wait for nothing.
+/// connection, `POST /mcp` behind the bearer token. A notification is answered `202` with no
+/// body; a `GET` is `405`, because this server has nothing to stream to the client.
 pub fn serve(listener: TcpListener, web: Arc<Web>, token: Arc<String>) {
     for stream in listener.incoming().flatten() {
         let (web, token) = (web.clone(), token.clone());

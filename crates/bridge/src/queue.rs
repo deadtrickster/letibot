@@ -11,8 +11,8 @@ use std::time::Duration;
 use letibot_tokencore::store::{HealthState, MergeState, QueueTransition, ReviewState, Store};
 use serde_json::{Value, json};
 
-/// How often the store is read for a move nobody has been told about. The queue's own watcher
-/// reads `queue_transition` every 2 s, so this follows its grain rather than polling harder.
+/// How often the store is read for a move nobody has been told about: the grain the queue's own
+/// watcher reads `queue_transition` at, so this does not poll harder than it does.
 pub const POLL: Duration = Duration::from_secs(2);
 
 /// Most moves one pass says. A backlog - a bridge restarted with the store unreachable for a

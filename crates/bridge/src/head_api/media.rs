@@ -1,24 +1,6 @@
 //! What a call made that is not text: the `letibot-media` fence that names it, and the route that
-//! answers the bytes.
-//!
-//! The fence is a POINTER. A base64 picture written into a completion goes through every renderer,
-//! every log line and every scrollback between here and the browser, and the session's row already
-//! holds it once. So the fence says what the item is — kind, mime, name, size — and hands out an
-//! id; `GET /v1/sessions/{model}/media/{id}` answers the bytes with the item's own Content-Type.
-//!
-//! The id is `m-` and the front of a SHA-256 over the session, the call and the slot. It is not a
-//! path and carries none of one: the route re-derives it from the session's own rows, so an id
-//! from another session matches nothing here and a chat cannot turn one into a file it was not
-//! shown.
-//!
-//! Two sources, in the order a call produces them:
-//!
-//! * the row's own `media` — the picture or the PDF that `read`, `screen` and an attached file put
-//!   there. Those bytes are in the row, so the route answers from the row.
-//! * the file the call's ARGUMENTS name: `cube.stl` a CAD tool wrote, the clip one rendered. A
-//!   model or a video is never in `ToolResult::media`, because that field rides the model's
-//!   multimodal payload (`media::media_in_order`), so the path the arguments carry is all the
-//!   row has. The route reads it from the session's own workspace and refuses one outside it.
+//! answers the bytes. The fence is a pointer, not the bytes: the session's row already holds them.
+//! An id is re-derived from the session's own rows, and an argument's file only from its workspace.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -122,12 +104,9 @@ pub fn id(session: &str, call_id: &str, slot: &str) -> String {
     format!("m-{hex}")
 }
 
-/// What one call made that a chat can look at.
-///
-/// At most one item, in this order of preference: the row's own media wins over the file the
-/// arguments name, because for a `read` of a PNG both speak of the same bytes and two cards for
-/// one picture is one card too many. The fence is a LIST so that a call which grows a second
-/// output needs no new contract, only a second slot.
+/// What one call made that a chat can look at: at most one item. The row's own media wins over the
+/// file the arguments name, since for a `read` of a PNG both speak of the same bytes. The fence is
+/// a list so a call that grows a second output needs a second slot, not a new contract.
 #[cfg(test)]
 pub fn items(
     session: &str,
@@ -224,10 +203,9 @@ pub fn items_with(
     vec![item]
 }
 
-/// The item one media id names, found by re-deriving the ids of every call the rows hold — which
-/// is what makes the fence and this route agree without a table between them. The arguments are on
-/// the assistant's row and the media on the call's own, so a call from ten turns ago answers as
-/// well as the one still running.
+/// The item one media id names, found by re-deriving the ids of every call the rows hold: that is
+/// what makes the fence and this route agree without a table between them. The arguments are on
+/// the assistant's row and the media on the call's own, so an old call answers like a live one.
 pub fn find(snap: &Snapshot, session: &str, media_id: &str, workspace: &Path) -> Option<Item> {
     let mut args_of: HashMap<String, String> = HashMap::new();
     for row in snap.items.iter().filter_map(|row| row.item.as_ref()) {
