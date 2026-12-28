@@ -1,9 +1,6 @@
 //! The bodies of the fences head-api writes, as types. The bridge builds each fence from these, and
-//! the TypeScript types and JSON schema are generated from each type's field table, so a key one
-//! head draws and another cannot see is visible in one place.
-//!
-//! Field order is wire order: with serde_json's `preserve_order` (on in the bridge) the bytes
-//! follow it, and the goldens pin them.
+//! the TypeScript types and JSON schema are generated from each type's field table. Field order is
+//! wire order: with serde_json's `preserve_order` the bytes follow it, and the goldens pin them.
 
 use serde::Serialize;
 use serde_json::Value;
