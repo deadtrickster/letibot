@@ -307,7 +307,9 @@ fn peer_closed_then_recovery_is_a_successful_turn_after_a_wait() {
     let said = warnings(&hub);
     let text = out.unwrap_or_else(|e| panic!("PeerClosed ended the turn: {e}; {said:?}"));
     assert!(text.contains("recovered"), "{text}");
-    assert!(started.elapsed() >= Duration::from_secs(2), "no backoff");
+    // A server that answers its health probe is sent the round again at once, not after a
+    // fixed backoff: the wait is the probe, not a sleep.
+    assert!(started.elapsed() < Duration::from_secs(30), "the resend waited too long");
     assert_eq!(mia.rounds(), 2);
 }
 
