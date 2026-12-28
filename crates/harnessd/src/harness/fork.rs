@@ -337,13 +337,20 @@ impl Harness {
                 format!("the fork {session_id} continues this conversation, but its name could not be written: {e}"),
             );
         }
-        // A fork of a child is a child, so its own point is a session row: a root's point is the
-        // project's row and already there, and writing one for a fork of a root would move every
-        // later session in the workspace. The ceiling comes from the parent the row now names.
-        if self.parent_point.is_some()
-            && let Err(e) =
-                crate::modes::record(&self.mode_store, None, &session_id, self.cfg.mode, false)
-        {
+        // The point goes with the conversation: a child's always, a root's when the session was
+        // put there by name, with the instant of the answer behind it. A root standing at its
+        // project's point has no row of its own, and its fork opens at the project's too.
+        let recorded = {
+            let modes = self.mode_store.read().unwrap_or_else(|e| e.into_inner());
+            let own = modes.session(&self.cfg.session_id);
+            if self.parent_point.is_some() || own.is_some() {
+                let when = own.and_then(|(_, when)| when);
+                modes.set_session(&session_id, self.cfg.mode, when.as_deref())
+            } else {
+                Ok(())
+            }
+        };
+        if let Err(e) = recorded {
             self.warn(
                 "fork_point_unpersisted",
                 format!(
