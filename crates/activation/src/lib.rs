@@ -1,7 +1,6 @@
 //! Socket activation for letibot's long-lived helpers: a launchd agent on macOS, a systemd
 //! `--user` socket and service on Linux. A helper describes itself once as a [`Spec`]; this crate
-//! renders the agent or units, runs the control verbs, hands the helper the listeners the manager
-//! holds, and decides with it when an idle helper may exit.
+//! renders the units, runs the control verbs and hands it the listeners.
 //!
 //! ```text
 //!   install ──▶ plist / units ──▶ launchd | systemd holds the sockets
