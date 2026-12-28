@@ -7127,11 +7127,14 @@ fn restarting_door(e: &letibot_turn::HttpError, spoke: bool) -> bool {
 }
 
 /// The server closed this request after taking it: its own word (`PeerClosed`), an SSE `error`
-/// event that names no `4xx` (the stream's status is already `200`), or a transport that broke once
-/// the answer had begun. Read only on a self door.
+/// event that names no `4xx` (the stream's status is already `200`), a connection cut while the
+/// request was in the door's queue, or a transport that broke once the answer had begun. Read only
+/// on a self door.
 fn closed_mid_request(e: &letibot_turn::HttpError, spoke: bool) -> bool {
     letibot_http::retry::Policy::is_peer_closed(e)
         || matches!(e, letibot_turn::HttpError::Status { code, .. } if *code < 300)
+        || matches!(e, letibot_turn::HttpError::Io(io)
+            if letibot_provider::queue_position::is_lost(io.kind()))
         || (spoke && letibot_http::retry::Policy::closed_mid_answer(e))
 }
 
@@ -9419,6 +9422,9 @@ mod restarting_door_tests {
             &io(std::io::ErrorKind::ConnectionReset),
             true
         ));
+        // A place in the door's queue lost with its connection, before any output.
+        let lost = io(letibot_provider::queue_position::LOST_KIND);
+        assert!(restarting_door(&lost, false) && closed_mid_request(&lost, false));
         let in_band = |body: &str| letibot_turn::HttpError::Status {
             code: 200,
             body: body.into(),

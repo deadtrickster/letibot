@@ -9,7 +9,7 @@ use letibot_backend::{
 use letibot_transcript::{ToolCall, call_markup};
 use serde_json::{Value, json};
 
-use crate::beat::{BEAT, lines_off_thread, off_thread, silent_body};
+use crate::beat::{BEAT, lines_off_thread, off_thread, silent_body, silent_body_unless};
 use crate::keys::Credentials;
 use crate::presets::{Preset, ThinkingOff};
 
@@ -1639,9 +1639,12 @@ impl OpenAiProvider {
         }
         // An OPEN stream's own silence bound, not the first byte's: the wait for a first byte on a
         // door we host is minutes, and a stream that stopped mid-answer is dead in a minute.
-        let lines = lines_off_thread(silent_body(
+        let silence = self.stream_silence.min(self.answer);
+        let mut queue = Queue::start(self, &headers, silence);
+        let lines = lines_off_thread(silent_body_unless(
             resp.into_body().into_reader(),
-            self.stream_silence.min(self.answer),
+            silence,
+            queue.held.clone(),
         ));
         let mut acc = Accumulator::new(self.markup());
         let mut aborted = false;
@@ -1653,15 +1656,16 @@ impl OpenAiProvider {
         // The response's `id` and its `delta_state`, which the next delta turn continues from.
         let mut response_id: Option<String> = None;
         let mut reported: Option<dt::Reported> = None;
-        let mut queue = Queue::start(self, &headers);
         // The last line that was not a queue signal: after `: seated` the stream's silence bound
         // is counted from it, since the door may keep restating the seat.
         let mut last_said = Instant::now();
-        let silence = self.stream_silence.min(self.answer);
         loop {
             let now = Instant::now();
             if queue.wait.stalled(now) {
                 return Err(queue.stall(now));
+            }
+            if queue.door_gone(now) {
+                return Err(queue.lost("it went quiet and its health check fails"));
             }
             if queue.wait.seated()
                 && !silence.is_zero()
@@ -1691,7 +1695,12 @@ impl OpenAiProvider {
             }
             let line = match lines.recv_timeout(BEAT) {
                 Ok(Some(line)) => line,
-                Ok(None) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                Ok(None) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    if queue.wait.waiting() && acc.finish.is_none() {
+                        return Err(queue.lost("the stream ended before a seat"));
+                    }
+                    break;
+                }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                     if on_delta(&Delta::Idle) == StreamFlow::Stop {
                         aborted = true;
@@ -1700,10 +1709,11 @@ impl OpenAiProvider {
                     continue;
                 }
             };
+            queue.heard();
             let line = match line {
                 Ok(line) => line,
-                // A silent socket mid-queue: a re-send would join the back of the line.
-                Err(_) if queue.wait.waiting() => return Err(queue.stall(Instant::now())),
+                // A restarted door or router cuts every queued stream at once: not a stall.
+                Err(e) if queue.wait.waiting() => return Err(queue.lost(&e.to_string())),
                 Err(e) => {
                     return Err(BackendError::unreachable(
                         format!("mid-stream: {e}"),
@@ -1892,13 +1902,27 @@ struct Queue<'a> {
     host: String,
     notes: Option<&'a Notes>,
     early: bool,
-    /// `answered` once the stream ended whole, `stalled` from [`Queue::stall`], else `failed`.
+    /// `answered` once the stream ended whole, `stalled` from [`Queue::stall`], `lost` from
+    /// [`Queue::lost`], else `failed`.
     outcome: &'static str,
+    /// Set while the request waits for a seat: the body's silence bound is lifted.
+    held: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    url: String,
+    /// How long a waiting door may say nothing before its health is asked. Zero never asks.
+    silence: Duration,
+    /// When the next health check is due, pushed back by every line.
+    check_at: Instant,
+    check: Option<std::sync::mpsc::Receiver<bool>>,
+    /// Health checks failed in a row since the last line.
+    unwell: u32,
 }
+
+/// The gap between a failed health check and the one that confirms it.
+const RECHECK: Duration = Duration::from_secs(5);
 
 impl<'a> Queue<'a> {
     /// The wait from the response head on, with the admission headers already read.
-    fn start(p: &'a OpenAiProvider, headers: &[(String, String)]) -> Queue<'a> {
+    fn start(p: &'a OpenAiProvider, headers: &[(String, String)], silence: Duration) -> Queue<'a> {
         use crate::queue_position as qp;
         let get = |name: &str| {
             headers
@@ -1912,6 +1936,12 @@ impl<'a> Queue<'a> {
             notes: p.notes.as_ref(),
             early: get(qp::POSITION_HEADER).is_some(),
             outcome: "failed",
+            held: Default::default(),
+            url: p.url.clone(),
+            silence,
+            check_at: Instant::now() + silence,
+            check: None,
+            unwell: 0,
         };
         if let Some(seen) = qp::from_headers(get(qp::POSITION_HEADER), get(qp::DEPTH_HEADER)) {
             q.observe(seen);
@@ -1920,9 +1950,10 @@ impl<'a> Queue<'a> {
     }
 
     fn observe(&mut self, seen: crate::queue_position::Seen) {
-        if self.wait.observe(&seen, Instant::now())
-            && let Some(notes) = self.notes
-        {
+        let changed = self.wait.observe(&seen, Instant::now());
+        self.held
+            .store(self.wait.waiting(), std::sync::atomic::Ordering::SeqCst);
+        if changed && let Some(notes) = self.notes {
             let said = seen.said();
             notes(
                 Heard::Queue(crate::queue_position::Place {
@@ -1939,6 +1970,52 @@ impl<'a> Queue<'a> {
         self.early
     }
 
+    /// The door sent a line, so it is there.
+    fn heard(&mut self) {
+        self.check_at = Instant::now() + self.silence;
+        self.check = None;
+        self.unwell = 0;
+    }
+
+    /// Whether a waiting door that went quiet is gone: two health checks failed in a row. One that
+    /// answers is waited for until the stall bound. The check runs on a thread of its own.
+    fn door_gone(&mut self, now: Instant) -> bool {
+        if !self.wait.waiting() || self.silence.is_zero() {
+            return false;
+        }
+        if let Some(check) = &self.check {
+            let well = match check.try_recv() {
+                Ok(well) => well,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => true,
+            };
+            self.check = None;
+            if well {
+                self.unwell = 0;
+                self.check_at = now + self.silence;
+            } else {
+                self.unwell += 1;
+                self.check_at = now + RECHECK.min(self.silence);
+            }
+        } else if now >= self.check_at {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let url = self.url.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(crate::reach::answers_now(&url));
+            });
+            self.check = Some(rx);
+        }
+        self.unwell >= 2
+    }
+
+    fn lost(&mut self, why: &str) -> BackendError {
+        self.outcome = "lost";
+        BackendError::unreachable(
+            self.wait.lost_said(why),
+            Some(crate::queue_position::LOST_KIND),
+        )
+    }
+
     fn stall(&mut self, now: Instant) -> BackendError {
         self.outcome = "stalled";
         BackendError::unreachable(
@@ -1951,6 +2028,8 @@ impl<'a> Queue<'a> {
 impl Drop for Queue<'_> {
     fn drop(&mut self) {
         use crate::queue_position as qp;
+        // An abandoned body goes back to its silence bound, so its reader thread ends.
+        self.held.store(false, std::sync::atomic::Ordering::SeqCst);
         let Some(notes) = self.notes.filter(|_| self.wait.signalled()) else {
             return;
         };

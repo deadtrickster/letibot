@@ -88,6 +88,16 @@ pub(crate) fn silent_body(
     body: impl std::io::Read + Send + 'static,
     idle: std::time::Duration,
 ) -> impl std::io::Read {
+    silent_body_unless(body, idle, Default::default())
+}
+
+/// [`silent_body`], with the bound lifted while `lifted` is set: a request in a door's queue is owed
+/// no byte, and its reader has a bound of its own for that wait.
+pub(crate) fn silent_body_unless(
+    body: impl std::io::Read + Send + 'static,
+    idle: std::time::Duration,
+    lifted: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> impl std::io::Read {
     let (tx, rx) = std::sync::mpsc::channel::<std::io::Result<Vec<u8>>>();
     std::thread::spawn(move || {
         let mut body = body;
@@ -112,6 +122,7 @@ pub(crate) fn silent_body(
     SilentBody {
         rx,
         idle,
+        lifted,
         held: Vec::new(),
     }
 }
@@ -120,6 +131,8 @@ pub(crate) fn silent_body(
 struct SilentBody {
     rx: std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>,
     idle: std::time::Duration,
+    /// Set while no silence is a failure.
+    lifted: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// A chunk can be longer than the caller's buffer; what one read left over.
     held: Vec<u8>,
 }
@@ -131,15 +144,20 @@ impl std::io::Read for SilentBody {
             let next = if self.idle.is_zero() {
                 self.rx.recv().ok()
             } else {
-                match self.rx.recv_timeout(self.idle) {
-                    Ok(v) => Some(v),
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                        return Err(std::io::Error::new(
-                            std::io::ErrorKind::TimedOut,
-                            format!("the stream went silent for {} ms", self.idle.as_millis()),
-                        ));
+                loop {
+                    match self.rx.recv_timeout(self.idle) {
+                        Ok(v) => break Some(v),
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                            if self.lifted.load(std::sync::atomic::Ordering::SeqCst) {
+                                continue;
+                            }
+                            return Err(std::io::Error::new(
+                                std::io::ErrorKind::TimedOut,
+                                format!("the stream went silent for {} ms", self.idle.as_millis()),
+                            ));
+                        }
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break None,
                     }
-                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => None,
                 }
             };
             // The reader thread is gone without a verdict, and it only ever leaves there at an EOF.
