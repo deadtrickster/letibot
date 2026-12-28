@@ -531,3 +531,88 @@ fn a_line_coming_off_the_stash_puts_a_pended_switchs_row_back() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Queue a head's line at a running turn and let the steering poll take it up; whether the poll
+/// after that cancels the call in flight.
+fn polled(h: &Harness, line: &str) -> bool {
+    use letibot_turn::steering::SteeringSource as _;
+    h.prompt_in_flight.store(true, Ordering::SeqCst);
+    h.note_switch_facts();
+    h.hub.submit_daemon(
+        "letibot-mcp",
+        "leticode_model",
+        letibot_sessionlog::hub::CommandKind::Slash { line: line.into() },
+    );
+    let mut poll = h.steering();
+    let _ = poll.try_next();
+    poll.try_next().is_some_and(|m| m.urgent)
+}
+
+/// The poll answers the asker, and the boundary that makes the switch may be minutes away: a daemon
+/// that dies between the two leaves the switch for the next one.
+#[test]
+fn a_moment_line_the_poll_answered_survives_a_daemon_that_died_before_the_boundary() {
+    for word in ["now", "next-round", "turn-end"] {
+        let (dir, store, cfg) = scratch(&format!("poll-{word}"));
+        let mut one = open(&cfg);
+        one.set_provider(Some(on("deepseek", "deepseek-flash")))
+            .expect("the first model");
+        one.persist_provider_choice().expect("the row");
+        polled(&one, &format!("models glm/glm-4.6 {word}"));
+        drop(one);
+
+        let mut two = open(&cfg);
+        two.restore_provider_choice();
+        two.restore_pending_switch();
+        two.apply_a_switch_that_waited();
+        assert_eq!(two.model_name(), "glm/glm-4.6", "{word}");
+        let (open, delivered, notes) = switches(&store, &cfg.session_id);
+        assert_eq!((open, delivered), (0, 1), "{word}: {notes:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// A turn-end switch promoted to `now` leaves no open row behind: a restart after a LATER switch
+/// would apply it again and move the session back.
+#[test]
+fn a_promoted_switch_leaves_no_open_row_for_a_restart_to_apply() {
+    let (dir, store, cfg) = scratch("promoted");
+    let mut h = open(&cfg);
+    h.set_provider(Some(on("deepseek", "deepseek-flash")))
+        .expect("the first model");
+    h.prompt_in_flight.store(true, Ordering::SeqCst);
+    h.set_provider(Some(on("glm", "glm-4.6")))
+        .expect("waits for the turn's end");
+    h.switch_ask
+        .stash_line("models glm/glm-4.6 now".into(), models::SwitchWhen::Now);
+    assert!(
+        h.read_the_asked_switch(crate::harness::switch_ask::ReadAs::Boundary)
+            .expect("read")
+    );
+    assert_eq!(h.model_name(), "glm/glm-4.6");
+    let (open, delivered, notes) = switches(&store, &cfg.session_id);
+    assert_eq!((open, delivered), (0, 1), "{notes:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A name nothing answers to is refused where the line is taken up: the call in flight goes on, and
+/// the asker is not told that the switch is coming.
+#[test]
+fn a_moment_line_naming_no_model_is_refused_and_cancels_nothing() {
+    let (dir, store, cfg) = scratch("no-such");
+    let mut h = open(&cfg);
+    h.set_provider(Some(on("deepseek", "deepseek-flash")))
+        .expect("the first model");
+    assert!(
+        !polled(&h, "models no-such-provider now"),
+        "a refused switch cancelled the call in flight"
+    );
+    assert!(warnings(&h, "model_switch_pending").is_empty());
+    let refused = warnings(&h, "slash_refused");
+    assert!(
+        refused.len() == 1 && refused[0].contains("no-such-provider"),
+        "{refused:?}"
+    );
+    assert_eq!(switches(&store, &cfg.session_id).0, 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}

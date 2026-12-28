@@ -468,3 +468,106 @@ fn a_stop_ends_the_wait_for_a_seat_at_once() {
         at.elapsed()
     );
 }
+
+/// A session on `plain` with a store of its own: what a restart reads is part of these questions.
+fn stored_on(bx: &OwnBox, session: &str) -> (Harness, Config) {
+    let mut cfg = Config::for_this_box(bx.workspace());
+    cfg.session_id = session.into();
+    at_always_ask(&mut cfg);
+    cfg.providers_file = Some(bx.providers().to_path_buf());
+    cfg.web_search = None;
+    cfg.provider = Some(on("plain"));
+    cfg.store = Some(bx.workspace().join("sessions.db"));
+    (reopened(&cfg), cfg)
+}
+
+fn reopened(cfg: &Config) -> Harness {
+    let parts = Parts::load(cfg).expect("the byte vocabulary needs no file");
+    Harness::open(&parts, cfg.clone(), Hub::new(&cfg.session_id)).expect("the session opens")
+}
+
+/// A switch a running turn accepted is made when its moment comes, however full the door: the
+/// answer has been given and, for `now`, the call is already cancelled. The round waits for a seat
+/// there, and the row a restart reads follows.
+#[test]
+fn a_switch_taken_mid_turn_onto_a_full_door_is_made_and_kept() {
+    use crate::harness::switch_ask::ReadAs;
+    use letibot_turn::steering::SteeringSource as _;
+    for word in ["now", "next-round", "turn-end"] {
+        let (url, _) = slots_server(200, &slot_list(3, 3));
+        let bx = OwnBox::new(&format!("seat-taken-{word}"), &doors(&url, 3));
+        let (mut h, cfg) = stored_on(&bx, "seat-taken");
+        h.prompt_in_flight.store(true, Ordering::SeqCst);
+        h.note_switch_facts();
+        h.hub.submit_daemon(
+            "letibot-mcp",
+            "leticode_model",
+            letibot_sessionlog::hub::CommandKind::Slash {
+                line: format!("models capped/m-capped {word}"),
+            },
+        );
+        let mut poll = h.steering();
+        let _ = poll.try_next();
+        let cancelled = poll.try_next().is_some_and(|m| m.urgent);
+        assert_eq!(cancelled, word == "now", "{word}: only `now` cancels");
+        let how = if cancelled {
+            ReadAs::Cancelled
+        } else {
+            ReadAs::Boundary
+        };
+        assert!(h.read_the_asked_switch(how).expect("read"), "{word}");
+        h.prompt_in_flight.store(false, Ordering::SeqCst);
+        h.apply_pending_switch();
+
+        assert_eq!(
+            h.model_name(),
+            "capped/m-capped",
+            "{word}: the switch was accepted and dropped: {:?}",
+            said(&h, "model_switch_not_applied")
+        );
+        assert!(said(&h, "model_switch_not_applied").is_empty(), "{word}");
+        let applied = said(&h, "model_switch_applied");
+        assert_eq!(applied.len(), 1, "{word}: {applied:?}");
+        assert!(
+            applied[0].contains("3/3"),
+            "{word}: the wait ahead is said with its numbers: {applied:?}"
+        );
+        let stored = h.store().expect("a store").provider_choice(&cfg.session_id);
+        assert_eq!(
+            stored.unwrap().as_deref(),
+            Some("capped/m-capped"),
+            "{word}"
+        );
+    }
+}
+
+/// A restart is not a move: the session comes back on the model its row names even while every
+/// seat there is working, instead of running on the daemon's default from then on.
+#[test]
+fn a_restart_comes_back_on_the_sessions_own_model_when_its_door_is_full() {
+    let (url, _) = slots_server(200, &slot_list(3, 3));
+    let bx = OwnBox::new("seat-restart", &doors(&url, 3));
+    let (one, cfg) = stored_on(&bx, "seat-restart");
+    one.store()
+        .expect("a store")
+        .set_provider_choice(&cfg.session_id, Some("capped/m-capped"))
+        .unwrap();
+    drop(one);
+    let mut two = reopened(&cfg);
+    assert_eq!(two.model_name(), "plain/m-plain", "opened on the default");
+    let back = two.restore_provider_choice();
+    assert_eq!(two.model_name(), "capped/m-capped", "{back:?}");
+}
+
+/// A `[fallback]` move is nobody's choice and has other names to try, so a full door still refuses
+/// it.
+#[test]
+fn a_fallbacks_move_onto_a_full_door_is_still_refused() {
+    let (url, _) = slots_server(200, &slot_list(3, 3));
+    let bx = OwnBox::new("seat-forced", &doors(&url, 3));
+    let (mut h, _cfg) = stored_on(&bx, "seat-forced");
+    h.pend_switch(Some(on("capped")), "capped/m-capped".into());
+    h.pending_switch.as_mut().expect("pended").forced = true;
+    assert!(!h.take_the_fallbacks_move_now("capped/m-capped"));
+    assert_eq!(h.model_name(), "plain/m-plain");
+}
