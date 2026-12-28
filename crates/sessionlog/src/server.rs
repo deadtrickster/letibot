@@ -1582,6 +1582,20 @@ pub fn serve_conn_on(
                 };
                 writer.lock().unwrap().write(&f)?;
             }
+            Ok(ClientFrame::ListSuggestions { n }) => {
+                // The board pane's offers (`docs/suggest-next.md`): a read answered like the
+                // queue's, and nothing here starts a session. Only a head that saw
+                // `suggestions_v1` echoed asks, so no push gate is needed.
+                let at_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or_default();
+                let f = ServerFrame::Suggestions {
+                    at_ms,
+                    suggestions: registry.suggestions_for(&seat.hub.session_id(), n),
+                };
+                writer.lock().unwrap().write(&f)?;
+            }
             Ok(ClientFrame::Github {
                 client_request_id,
                 op,

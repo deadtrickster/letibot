@@ -783,6 +783,18 @@ pub trait SessionSource: Send + Sync {
     fn queue_here(&self, _session_id: &str) -> Option<crate::event::QueueHere> {
         None
     }
+    /// Up to `n` next-session suggestions for the board pane (`docs/suggest-next.md`): offers
+    /// read off facts the source already holds, never a thing that starts. `live` is this
+    /// daemon's live session ids, so a source skips what somebody is already working. The
+    /// default offers nothing: a source with no store has no facts to read.
+    fn suggestions(
+        &self,
+        _session_id: &str,
+        _n: usize,
+        _live: &[String],
+    ) -> Vec<crate::event::Suggestion> {
+        Vec::new()
+    }
     /// Search conversation rows: `session` names one conversation, `None` is the project's
     /// sessions in `workspace`, and `all` takes the ones that are not the operator's own as well.
     /// Default none - a daemon with no store has no conversations to search, which the head draws
@@ -3132,6 +3144,16 @@ impl Registry {
         let mut snap = self.queues();
         snap.here = self.source().and_then(|s| s.queue_here(session_id));
         snap
+    }
+
+    /// The next-session offers for one asking head (`docs/suggest-next.md`): the source's,
+    /// over this daemon's live sessions. A source with no store offers nothing, which is an
+    /// answer, not an error: the pane draws no section.
+    pub fn suggestions_for(&self, session_id: &str, n: usize) -> Vec<crate::event::Suggestion> {
+        let live = self.live_ids();
+        self.source()
+            .map(|s| s.suggestions(session_id, n, &live))
+            .unwrap_or_default()
     }
 
     /// Every session's hub, counted, plus the jobs row the registry keeps beside it - for the

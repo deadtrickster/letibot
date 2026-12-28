@@ -93,6 +93,7 @@ pub fn door(frame: &ClientFrame) -> Option<&'static str> {
         ClientFrame::ListQueuedPrompts => "the prompt queue",
         ClientFrame::GetSelection | ClientFrame::SetSelection { .. } => "the shared selection",
         ClientFrame::ListMergeQueue => "the merge queue",
+        ClientFrame::ListSuggestions { .. } => "the next-session suggestions",
         ClientFrame::Github { .. } => "the GitHub reviewer seat",
         ClientFrame::RoomChat { .. } => "chat in the rooms as the operator",
         ClientFrame::NewSession { .. } => "/new",

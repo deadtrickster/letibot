@@ -522,6 +522,10 @@ pub const FEATURE_QUEUE_PROMPT: &str = "queue_prompt_v1";
 /// opens. A daemon that did not echo it has no such frame.
 pub const FEATURE_USAGE_POLL: &str = "usage_poll_v1";
 
+/// A `Caps.features` string: this head draws next-session suggestions and asks
+/// [`ClientFrame::ListSuggestions`]. A daemon that did not echo it has no such frame.
+pub const FEATURE_SUGGESTIONS: &str = "suggestions_v1";
+
 /// A `Caps.features` string a chat head declares when the person it relays holds an owner's
 /// token. A chat head's always-allow glob without it may narrow the rule derived from the call and
 /// never widen it. It is a claim the daemon reads, never one it echoes.
@@ -529,7 +533,8 @@ pub const FEATURE_OWNER_TOKEN: &str = "owner_token_v1";
 
 /// The features this build's daemon understands, and therefore the only ones it echoes. A feature
 /// is a name two builds agree on, which is why the list is here and not read from a head.
-pub const DAEMON_FEATURES: [&str; 2] = [FEATURE_QUEUE_PROMPT, FEATURE_USAGE_POLL];
+pub const DAEMON_FEATURES: [&str; 3] =
+    [FEATURE_QUEUE_PROMPT, FEATURE_USAGE_POLL, FEATURE_SUGGESTIONS];
 
 /// The subset of a head's declared features this daemon accepted.
 pub fn accepted_features(asked: &[String]) -> Vec<String> {
@@ -1221,6 +1226,14 @@ pub enum ClientFrame {
     /// The review queue and the merge queue, whole. Answered with [`ServerFrame::Queues`], and the
     /// bootstrap read, so a head never draws a queue it has not been told about.
     ListMergeQueue,
+    /// The board pane's next-session offers (`docs/suggest-next.md`): up to `n` proposals read
+    /// off facts the box already holds. Answered with [`ServerFrame::Suggestions`]. A read only:
+    /// nothing here starts a session, and a head asks only of a daemon that echoed
+    /// [`FEATURE_SUGGESTIONS`].
+    ListSuggestions {
+        #[serde(default = "default_suggest_n")]
+        n: usize,
+    },
     /// The session's shared selection: answered with [`ServerFrame::Selection`] to this head only.
     GetSelection,
     /// Replace the session's shared selection. The JSON is the heads' own (`TSelection` plus
@@ -1574,6 +1587,12 @@ pub fn search_page() -> usize {
     40
 }
 
+/// How many suggestions a [`ClientFrame::ListSuggestions`] asks for when it names no count:
+/// what the board pane has room to draw.
+pub fn default_suggest_n() -> usize {
+    5
+}
+
 /// Daemon → head.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "frame", rename_all = "snake_case")]
@@ -1707,6 +1726,12 @@ pub enum ServerFrame {
     /// repository's lease and heartbeat.
     Queues {
         snapshot: crate::event::QueueSnapshot,
+    },
+    /// The answer to [`ClientFrame::ListSuggestions`]: the offers as of `at_ms`, best first.
+    /// Offers only - starting one is an explicit act by a person, never a frame.
+    Suggestions {
+        at_ms: u64,
+        suggestions: Vec<crate::event::Suggestion>,
     },
     /// The answer to [`ClientFrame::RoomChat`]: the room `Response` as JSON, or `{"error": "..."}`
     /// when the coordinator is unreachable or the request is not a chat request.

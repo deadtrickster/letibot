@@ -198,6 +198,30 @@ pub struct SeatBoard {
     pub todos: Vec<TodoEntry>,
 }
 
+/// One next-session proposal read off a fact the box already holds
+/// (`docs/suggest-next.md`). Offered, never started: nothing in this shape means
+/// anything ran, and no head may start a session by itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Suggestion {
+    /// Stable across reads, so a head tells new from seen: `<source>:<key>`.
+    pub id: String,
+    /// Which fact it came from: `board`, `todo`, `gate` or `gap`.
+    pub source: String,
+    /// One line: what the fact is.
+    pub title: String,
+    /// The ready brief: what to do, where the fact lives, how to re-check it is
+    /// still open, and for a gate the failing step's tail.
+    pub brief: String,
+    /// The suggested model, named the way the box names it.
+    pub model: String,
+    /// The suggested placement. v1 spells out the package convention.
+    pub placement: String,
+    /// How long the fact has stood, in ms, measured against the frame's `at_ms`.
+    pub age_ms: u64,
+    /// How many open things wait on it: the rank's first key.
+    pub blocks: usize,
+}
+
 /// What one row's words may cost: the wire's copy of the store's bound, because a head's doors
 /// and the daemon's tool must refuse at the same place. See [`TODO_ROWS_MAX`] for why this
 /// crate has its own copy of the store's constants.
