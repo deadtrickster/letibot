@@ -308,7 +308,7 @@ impl AnthropicProvider {
             self.creds.has_key().then(|| self.creds.key.clone()),
             payload.clone(),
         );
-        let resp = off_thread(on_delta, move || {
+        let resp = off_thread(on_delta, None, move || {
             // A signal is not the provider failing: the same one retry the OpenAI client takes.
             let mut interrupted = false;
             loop {
