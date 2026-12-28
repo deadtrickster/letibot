@@ -1,6 +1,6 @@
 //! A session comes back at the point it was put at.
 
-use letibot_harnessd::config::{Config, ProviderConfig};
+use letibot_harnessd::config::{Config, ProviderConfig, Seat};
 use letibot_harnessd::modes::ModeStore;
 use letibot_harnessd::{Harness, Parts};
 use letibot_sessionlog::hub::Hub;
@@ -108,4 +108,60 @@ fn a_project_row_written_after_the_sessions_own_wins_at_reopen() {
     let parts = Parts::load(&cfg).expect("parts");
     let h = Harness::open(&parts, cfg, Hub::new("s-earlier")).expect("opens");
     assert_eq!(h.config().mode.name, Mode::READ_ONLY.name);
+}
+
+/// A daemon's open of `s-placed` at `mode`, as the command line names it, started by `seat`.
+fn opened_at(dir: &TempDir, mode: Mode, seat: Option<&str>) -> Harness {
+    let mut cfg = config(dir, "s-placed");
+    cfg.seat = Seat::Leticode;
+    cfg.allow_bash = false;
+    cfg.mode = mode;
+    cfg.parent_seat = seat.map(str::to_string);
+    let parts = Parts::load(&cfg).expect("parts");
+    Harness::open(&parts, cfg, Hub::new("s-placed")).expect("opens")
+}
+
+const STARTER: Option<&str> = Some("box/cc-starter");
+
+/// A bridge starts a package with `--mode allow-all`, and an attach restarts its daemon with the
+/// bridge's default: the point is the session's, so it comes back with nobody asked.
+#[test]
+fn a_package_started_at_allow_all_is_reopened_at_it() {
+    let dir = TempDir::new("package-allow-all");
+    let mut first = opened_at(&dir, Mode::ALLOW_ALL, STARTER);
+    assert_eq!(first.config().mode.name, Mode::ALLOW_ALL_HERE.name);
+    // The start's own mode frame carries nobody's consent, so it may be refused, and that must
+    // not cost the session its point.
+    let _ = first.move_mode(Mode::ALLOW_ALL, false);
+    drop(first);
+
+    let second = opened_at(&dir, Mode::WRITES_ALLOWED, STARTER);
+    assert_eq!(
+        second.config().mode.name,
+        Mode::ALLOW_ALL_HERE.name,
+        "the restart's `--mode` is a new session's default"
+    );
+}
+
+/// A package moved down from its start's `allow-all` stays down across a restart.
+#[test]
+fn a_package_narrowed_after_its_start_is_reopened_narrowed() {
+    let dir = TempDir::new("package-narrowed");
+    let mut first = opened_at(&dir, Mode::ALLOW_ALL, STARTER);
+    first
+        .move_mode(Mode::WRITES_ALLOWED, false)
+        .expect("a narrowing needs nobody");
+    drop(first);
+    let second = opened_at(&dir, Mode::ALLOW_ALL, STARTER);
+    assert_eq!(second.config().mode.name, Mode::WRITES_ALLOWED.name);
+}
+
+/// A person's `--mode allow-all` is that run's: with no seat behind the start, the next one is at
+/// the point its own line names.
+#[test]
+fn a_persons_allow_all_flag_is_not_kept_for_the_next_run() {
+    let dir = TempDir::new("person-allow-all");
+    drop(opened_at(&dir, Mode::ALLOW_ALL, None));
+    let second = opened_at(&dir, Mode::WRITES_ALLOWED, None);
+    assert_eq!(second.config().mode.name, Mode::WRITES_ALLOWED.name);
 }
