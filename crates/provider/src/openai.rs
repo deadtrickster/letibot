@@ -56,8 +56,6 @@ pub struct OpenAiProvider {
     /// The gap an OPEN stream may go quiet for - a third deadline, not the first byte's: on a door
     /// we host the wait for a first byte is minutes and a stalled answer is a minute.
     stream_silence: Duration,
-    /// How long a door's queue may stand still before the wait is reported as stalled.
-    queue_stall: Duration,
     /// Ask the provider to think out loud, where it has a switch for it.
     pub thinking: bool,
     /// `temperature` and friends, passed through verbatim.
@@ -169,7 +167,6 @@ impl OpenAiProvider {
             first_byte: DEFAULT_FIRST_BYTE,
             answer: DEFAULT_ANSWER_TIMEOUT,
             stream_silence: DEFAULT_STREAM_SILENCE,
-            queue_stall: crate::queue_position::DEFAULT_STALL,
             thinking: false,
             sampling: json!({}),
             notes: None,
@@ -393,13 +390,6 @@ impl OpenAiProvider {
     /// we host needs for a cold prefill - must not widen the patience for a stalled answer.
     pub fn with_stream_silence(mut self, silence: Duration) -> Self {
         self.stream_silence = silence;
-        self
-    }
-
-    /// How long a queue the door reports may stand still before the wait fails as a stall, over
-    /// [`crate::queue_position::DEFAULT_STALL`]. Zero waits on a still queue for ever.
-    pub fn with_queue_stall(mut self, stall: Duration) -> Self {
-        self.queue_stall = stall;
         self
     }
 
@@ -1663,8 +1653,8 @@ impl OpenAiProvider {
         let mut last_said = Instant::now();
         loop {
             let now = Instant::now();
-            if queue.wait.stalled(now) {
-                return Err(queue.stall(now));
+            if queue.wait.quiet(now) {
+                return Err(queue.lost("the door said nothing more of the place"));
             }
             if (queue.wait.waiting() || self.self_hosted) && queue.vitals.gone(now) {
                 if queue.wait.waiting() {
@@ -1719,9 +1709,10 @@ impl OpenAiProvider {
                 }
             };
             queue.vitals.heard();
+            queue.wait.heard(Instant::now());
             let line = match line {
                 Ok(line) => line,
-                // A restarted door or router cuts every queued stream at once: not a stall.
+                // A restarted door or router cuts every queued stream at once.
                 Err(e) if queue.wait.waiting() => return Err(queue.lost(&e.to_string())),
                 Err(e) => {
                     return Err(BackendError::unreachable(
@@ -1911,8 +1902,7 @@ struct Queue<'a> {
     host: String,
     notes: Option<&'a Notes>,
     early: bool,
-    /// `answered` once the stream ended whole, `stalled` from [`Queue::stall`], `lost` from
-    /// [`Queue::lost`], else `failed`.
+    /// `answered` once the stream ended whole, `lost` from [`Queue::lost`], else `failed`.
     outcome: &'static str,
     /// Set while the request waits for a seat: the body's silence bound is lifted.
     held: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -1930,7 +1920,7 @@ impl<'a> Queue<'a> {
                 .map(|(_, v)| v.as_str())
         };
         let mut q = Queue {
-            wait: qp::Wait::new(p.queue_stall, Instant::now()),
+            wait: qp::Wait::new(Instant::now()),
             host: p.authority(),
             notes: p.notes.as_ref(),
             early: get(qp::POSITION_HEADER).is_some(),
@@ -1967,18 +1957,7 @@ impl<'a> Queue<'a> {
 
     fn lost(&mut self, why: &str) -> BackendError {
         self.outcome = "lost";
-        BackendError::unreachable(
-            self.wait.lost_said(why),
-            Some(crate::queue_position::LOST_KIND),
-        )
-    }
-
-    fn stall(&mut self, now: Instant) -> BackendError {
-        self.outcome = "stalled";
-        BackendError::unreachable(
-            self.wait.stall_said(now),
-            Some(crate::queue_position::STALL_KIND),
-        )
+        BackendError::unreachable(self.wait.lost_said(why), Some(self.wait.lost_kind()))
     }
 }
 
@@ -1991,7 +1970,7 @@ impl Drop for Queue<'_> {
             return;
         };
         let now = Instant::now();
-        let wait = std::mem::replace(&mut self.wait, qp::Wait::new(Duration::ZERO, now));
+        let wait = std::mem::replace(&mut self.wait, qp::Wait::new(now));
         let r = wait.report(&self.host, self.outcome, now);
         let said = format!(
             "{} at {}: queued {} ms, restoring {} ms, max position {}",

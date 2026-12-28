@@ -505,13 +505,6 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // longer first-byte deadline than the attempt that just expired. Said once per retry,
     // and bounded - an unbounded version of this sentence is exactly the bug it reports.
     ("first_byte_retry", Class::Routine, Action::Nothing),
-    // The door's own queue stood still past `queue_stall_seconds`. The prompt is not sent again,
-    // since a re-send joins the back of the same line; the turn ends and says so.
-    (
-        "door_queue_stalled",
-        Class::Failure,
-        Action::Do("retry the turn when the door's queue moves"),
-    ),
     // The daemon could not fetch models.dev. Nothing the reader did, and nothing they can do:
     // the cache that is there is what every session goes on planning against, and the task tries
     // again within the hour. Said once a day rather than once an hour - see `catalogue_refresh`.

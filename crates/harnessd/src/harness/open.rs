@@ -5099,7 +5099,6 @@ impl Harness {
             provider,
             waiting,
             first_byte_ending: None,
-            queue_stall_ending: None,
             connect_ending: None,
             retry_request: None,
             claude_cap_hit: false,
@@ -5910,7 +5909,6 @@ pub fn build_provider(
                 .with_delta_turns(delta.filter(|_| pc.delta_turns(profiles)))
                 .with_first_byte(deadlines.first_byte)
                 .with_stream_silence(deadlines.stream_silence)
-                .with_queue_stall(deadlines.queue_stall)
                 .with_response_timeout(deadlines.answer)
                 .with_image_budget(budget);
             p.thinking = pc.thinking;
