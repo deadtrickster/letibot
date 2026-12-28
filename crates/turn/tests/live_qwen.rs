@@ -1,6 +1,6 @@
-//! The engine against the llama.cpp server running on this box. Set `LETIBOT_COMPLETION_URL`
-//! and `LETIBOT_VOCAB_GGUF` if the endpoint differs. The server is shared, so every test takes
-//! one process-wide lock for one or two short generations. `length` is tested offline.
+//! The engine against the live llama.cpp server. Set `LETIBOT_COMPLETION_URL` and
+//! `LETIBOT_VOCAB_GGUF` if the endpoint differs. The server is shared, so every test takes one
+//! process-wide lock; `length` is tested offline.
 
 mod support {
     pub mod chatml;

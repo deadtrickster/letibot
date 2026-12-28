@@ -373,10 +373,9 @@ fn a_summary_turn_that_never_says_anything_exhausts_the_salvage_and_fails_the_co
     };
     let _lock = serial();
 
-    // All budget spent thinking; `finish_reason: length`, no content. The lead closes the
-    // block, so the model opens one of its own before it thinks - the shape a thinking model
-    // had on the operator's box. The same frames every time: a model that truncates once
-    // usually truncates again, which is the reason the budget exists.
+    // All budget spent thinking; `finish_reason: length`, no content. The lead closes the block,
+    // so the model opens one of its own before it thinks. The same frames every time: a model that
+    // truncates once usually truncates again, which is the reason the budget exists.
     let mut frames = vec![Frame::Progress {
         total: 30,
         processed: 30,
@@ -997,8 +996,8 @@ fn a_record_that_drops_most_of_the_conversation_is_asked_for_again_with_the_gap_
     assert!(gap.contains("files 1 of 40"), "{gap}");
     assert!(gap.contains("file_2.rs"), "{gap}");
 
-    // And the instruction the session was given is the SIZED one: the number, and the demand for a
-    // line per thing rather than the word that produced 2,250 tokens for 3,590 rows.
+    // The instruction the session was given is the sized one: the number, and the demand for a line
+    // per thing.
     let instruction = session
         .items
         .iter()
@@ -1354,7 +1353,7 @@ fn the_summary_turn_sends_the_one_cap_the_record_and_the_thinking_share() {
         system: "be terse",
         tools_json: &tools,
     };
-    // The wall's own shape: a 262,144-token window, a small prompt, and the record capped.
+    // A server's real wall: a large window, a small prompt, and the record capped.
     let budget = letibot_turn::summary_budget(886_377, 115_661, 55_398, 874_945);
     assert_eq!(
         budget.tokens, 9_432,
@@ -1406,9 +1405,8 @@ fn a_record_cut_at_the_length_limit_is_retried_once_with_the_thinking_added_to_t
         .append_items(&engine, &[user("count the things")], &mut sink)
         .unwrap();
 
-    // The first reply is 4,000 characters of record and the turn generated 9,000 tokens, so the
-    // thinking took 9,000 - 1,000 = 8,000; the second is the whole record. Every line is its own
-    // words, or the repetition guard fires on the fixture instead of the subject.
+    // The first reply is cut at the length limit and the second is the whole record: every line is
+    // its own words, or the repetition guard fires on the fixture instead of the subject.
     let cut: &'static str = Box::leak(
         (1..=80)
             .map(|n| format!("- item {n}: a line of the record in its own words\n"))

@@ -245,8 +245,7 @@ mod tests {
         assert!(c.warning().is_none());
     }
 
-    /// The measured case on this box: identical prompts, and the server still
-    /// reuses less. The verdict must say the invariant held.
+    /// Identical prompts, and the server still reuses less: the verdict says the invariant held.
     #[test]
     fn a_checkpoint_bounded_reuse_is_a_shortfall_and_not_a_divergence() {
         let w = PrefixWitness::record(&[1, 2, 3, 4, 5], &[6, 7]);

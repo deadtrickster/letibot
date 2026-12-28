@@ -365,10 +365,9 @@ pub fn reduce(items: &[TranscriptItem], rows: &[String], store: &dyn BodyStore) 
     }
 }
 
-/// Every body bigger than `ceiling` bytes stands as a one-line stub, so a fold's prompt can always be
-/// built whatever an old store holds: the same stub [`shrink`] writes, naming where the whole body is
-/// so `recall` reaches it. A body the store will not keep is left whole - an eviction nobody can undo
-/// is the hole a summary was supposed to prevent.
+/// Every body bigger than `ceiling` bytes stands as a one-line stub, so a fold's prompt can always
+/// be built whatever an old store holds: the stub [`shrink`] writes, naming where the whole body
+/// is. A body the store will not keep is left whole, an eviction nobody can undo being a hole.
 pub fn clip_oversized(items: &[TranscriptItem], ceiling: usize, store: &dyn BodyStore) -> Eviction {
     let calls = calls_of(items);
     let mut out = items.to_vec();
@@ -414,15 +413,9 @@ pub fn clip_oversized(items: &[TranscriptItem], ceiling: usize, store: &dyn Body
     Eviction { items: out, units }
 }
 
-/// The kept span with its largest bodies replaced by one-line stubs until `cost` sums to no more
-/// than `target` - the last cut a fold makes before it drops its verbatim part entirely, and the
-/// one that keeps the item the session is inside.
-///
-/// `cost` answers what each item costs in the caller's own count - the ledger's row, for the
-/// harness - and `recount` answers it again for one item once `stub` stands in for its body, so a
-/// base is judged by the vocabulary that will send it rather than by an arithmetic assumption. A
-/// body goes to `store` BEFORE the stub is written: a unit whose body cannot be got back is not cut,
-/// and `keep` refusing one item leaves the next largest to try.
+/// The kept span with its largest bodies replaced by one-line stubs until `cost` - the caller's own
+/// count, `recount` answering it again once `stub` stands in - sums to no more than `target`. A
+/// body goes to `store` before the stub is written, so a body nobody can get back is not cut.
 pub fn shrink(
     items: &[TranscriptItem],
     cost: &[u64],

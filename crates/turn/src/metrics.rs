@@ -183,8 +183,7 @@ mod tests {
     /// not move when the conversation grows. Worked both ways.
     #[test]
     fn f_keep_is_indifferent_to_growth_and_f_sim_is_not() {
-        // A perfect turn: the whole 9,000-token entry came back, and the prompt
-        // grew by a 1,093-token tool result.
+        // A perfect turn: the whole cached entry came back, and the prompt grew by one tool result.
         let mut m = metrics(10_093, 9_000);
         m.prefix_check = PrefixCheck::Held {
             expected_cached_min: 9_000,

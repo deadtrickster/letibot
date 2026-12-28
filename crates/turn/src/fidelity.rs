@@ -688,7 +688,7 @@ mod tests {
     }
 
     /// A command is compared by its first line, and a command run twice is one thing the
-    /// conversation did - the same way the store's rows are 3,590 and the commands are 21.
+    /// conversation did.
     #[test]
     fn a_command_is_its_first_line_and_counts_once() {
         let items = vec![

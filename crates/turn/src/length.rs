@@ -186,11 +186,8 @@ impl ContextLengthRefusal {
 }
 
 /// Is this body the context wall? A provider refuses an over-long prompt with a status, which
-/// lands as a backend error, so every recovery gated on a typed wall misses it. Read as fields
-/// when the body is JSON (`error.type = "exceed_context_size_error"` with `n_prompt_tokens`/
-/// `n_ctx`, or `error.code = "context_length_exceeded"`), else by the text's two anchors
-/// (`maximum context length is`, `However, you requested`). Otherwise it does not guess.
-/// The fold reads it to size its next plan, and a rolling fold to size its next pass.
+/// lands as a backend error, so every recovery gated on a typed wall misses it. Read as JSON
+/// fields when it is JSON, else by the text's two anchors, and otherwise not guessed at.
 pub fn context_length_refusal(body: &str) -> Option<ContextLengthRefusal> {
     // The structured half: a JSON error object with a field that NAMES the context as the
     // complaint. Both fields are read independently, since an OpenAI-shaped body carries a `type`
@@ -229,11 +226,9 @@ pub fn context_length_refusal(body: &str) -> Option<ContextLengthRefusal> {
     }
 }
 
-/// llama.cpp's own words - `request (265432 tokens) exceeds the available context size (262144
-/// tokens), try increasing it` - as they reach a caller after the envelope was unwrapped. The
-/// phrase is the anchor; the two numbers ride in parentheses and are read when they are there. A
-/// body that carries the sentence and no numbers is still a refusal for length, and says so with
-/// both fields empty.
+/// llama.cpp's own words, as they reach a caller after the envelope was unwrapped: the phrase is
+/// the anchor, and the two numbers ride in parentheses and are read when they are there. A body
+/// with the sentence and no numbers is still a refusal for length, with both fields empty.
 fn llama_context_refusal(body: &str) -> Option<ContextLengthRefusal> {
     let at = body.find("exceeds the available context size")?;
     Some(ContextLengthRefusal {
@@ -271,10 +266,9 @@ fn paren_number(s: &str) -> Option<u64> {
     bare
 }
 
-/// The numbers out of an OpenAI-shaped refusal sentence: the limit, the request, and the
-/// messages' share of it when the sentence gives that apart from the completion's. `None` when
-/// the anchors are absent. Kept private to [`context_length_refusal`] so the text shape has one
-/// spelling and one place to be narrow.
+/// The numbers out of an OpenAI-shaped refusal sentence: the limit, the request, and the messages'
+/// share of it when the sentence gives that apart from the completion's. `None` when the anchors
+/// are absent; private to [`context_length_refusal`] so the text shape has one spelling.
 fn openai_context_numbers(body: &str) -> Option<ContextLengthRefusal> {
     let limit = number_after(body, "maximum context length is")?;
     let requested = number_after(body, "you requested")?;
@@ -334,8 +328,8 @@ mod tests {
         }
     }
 
-    /// The two measured refusal bodies, with their numbers (R560): llama.cpp's JSON and deepseek's
-    /// own sentence, request id and all.
+    /// The two refusal bodies as a door sends them, with their numbers: llama.cpp's JSON and
+    /// deepseek's own sentence, request id and all.
     #[test]
     fn the_two_measured_refusal_bodies_are_recognised_with_their_numbers() {
         let llama = context_length_refusal(
@@ -381,8 +375,7 @@ mod tests {
     }
 
     /// What the fold is left with when the provider client has unwrapped the refusal: the client
-    /// keeps `error.message` and drops the fields, so the `type` that named the wall is gone and the
-    /// sentence is all that is left. R560's field failure reached the fold in exactly this shape.
+    /// keeps `error.message` and drops the fields, so the sentence is all that is left.
     #[test]
     fn the_unwrapped_llama_sentence_is_the_wall_and_brings_its_numbers() {
         assert_eq!(

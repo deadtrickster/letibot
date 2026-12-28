@@ -20,10 +20,9 @@ pub enum DeltaTarget {
     ToolCall,
 }
 
-/// A fold's prompt in the MODEL's own tokens, and how the daemon came by the number. The ledger's
-/// `prompt_tokens` is the box's count; on a door that renders through another tokenizer it is
-/// several times what the model was sent, so the two must not arrive looking alike — and only the
-/// daemon knows which of them it is holding.
+/// A fold's prompt in the model's own tokens, and how the daemon came by the number. The ledger's
+/// `prompt_tokens` is the box's count, several times what the model was sent on a door that
+/// renders through another tokenizer, so the two must not arrive looking alike.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromptSize {
     /// What the provider reported as the prompt tokens of the half's round: its own count.
@@ -109,10 +108,9 @@ pub enum TurnEvent {
         /// count in this tree is in, so a reader can compare it with a `--status` figure
         /// without a conversion nobody named.
         prompt_tokens: u64,
-        /// The SAME prompt in the MODEL's tokens: what the provider reported for this half's round
+        /// The same prompt in the model's tokens: what the provider reported for this half's round
         /// once it reported, else the ledger count through the pair the session measured. `None`
-        /// when neither is known — and a head then shows `prompt_tokens` with its unit NAMED,
-        /// never as a bare `tok`, which is the other unit's name.
+        /// when neither is known; a head then shows `prompt_tokens` with its unit named.
         model_prompt: Option<PromptSize>,
         /// The server's last prefill frame for the half, in the SERVER's tokens: a head's fraction
         /// and rate are read off it, never against `prompt_tokens`, which is another count. `None`
@@ -124,10 +122,9 @@ pub enum TurnEvent {
         /// stream reports `tokens_predicted`, a messages stream reports only text, so one name
         /// for both would be a lie about one of them.
         unit: &'static str,
-        /// The END of what the half has written so far, bounded to
-        /// [`SUMMARY_TAIL_CHARS`](crate::compaction::SUMMARY_TAIL_CHARS): the answer to *written
-        /// where*, which was a number with nowhere to look. Bounded here rather than at the head,
-        /// because the event fans out to every attached head on every publish.
+        /// The end of what the half has written so far, bounded to
+        /// [`SUMMARY_TAIL_CHARS`](crate::compaction::SUMMARY_TAIL_CHARS). Bounded here rather than
+        /// at the head, because the event fans out to every attached head on every publish.
         tail: String,
     },
 }

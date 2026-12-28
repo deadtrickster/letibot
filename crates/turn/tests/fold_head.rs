@@ -210,9 +210,8 @@ fn prefix() -> StablePrefix {
 }
 
 /// The fold's summary request and the live turn of one session must send the same head: the same
-/// system message and tool schemas, and the same request fields a server-rendered template reads
-/// to place its preamble. A difference in any of them starts the server's LCP at token 0 or thereabouts,
-/// and the summary of a 200k conversation prefills all of it cold.
+/// system message and tool schemas, and the same request fields a server-rendered template reads to
+/// place its preamble. A difference starts the server's LCP at token 0 and prefills it all cold.
 #[test]
 fn a_folds_summary_request_carries_the_same_head_as_the_live_turn() {
     let mut engine = engine();
@@ -289,9 +288,8 @@ fn a_folds_summary_request_carries_the_same_head_as_the_live_turn() {
         live["tools"], fold["tools"]
     );
     // Every top-level field the server renders into its preamble: the template kwargs (the fold
-    // must not ask a template-switch door to think differently), the thinking object, the model
-    // and the prompt cache key. Only `messages` (the slice itself) and `max_tokens` (the fold's
-    // own cap) may differ.
+    // must not ask a template-switch door to think differently), the thinking object, the model and
+    // the prompt cache key. Only `messages` and `max_tokens` may differ.
     let key_set = |b: &serde_json::Value| -> std::collections::BTreeSet<String> {
         b.as_object()
             .expect("a request object")

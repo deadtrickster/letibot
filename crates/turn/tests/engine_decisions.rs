@@ -29,7 +29,7 @@ const THINK_CLOSE: u32 = 248069;
 const TOOL_CALL_OPEN: u32 = 248058;
 const TOOL_CALL_CLOSE: u32 = 248059;
 
-/// The vocabulary load is ~0.6 s and the tests are cheap; share one.
+/// The vocabulary load is not cheap and the tests are; share one.
 fn vocab() -> std::sync::Arc<Vocab> {
     static VOCAB: OnceLock<std::sync::Arc<Vocab>> = OnceLock::new();
     VOCAB
@@ -422,7 +422,7 @@ fn a_truncated_tool_argument_refuses_the_entire_batch() {
                 2,
                 "both calls are told, not just the bad one"
             );
-            // what to do, in the words the model now reads.
+            // The notices say what to do, in the words the model reads.
             assert!(
                 notices
                     .iter()
@@ -2398,8 +2398,7 @@ fn an_urgent_steer_is_heard_while_the_server_says_nothing() {
 }
 
 // --------------------------------------------------------------------------
-// Two answers that are not answers: a reply cut at the door's cap, and
-// a reply that says nothing.
+// Two answers that are not answers: a reply cut at the door's cap, and one that says nothing.
 // --------------------------------------------------------------------------
 
 /// What a call was asked, for the two claims that are about the SECOND request rather than the
@@ -2414,9 +2413,8 @@ struct Asking {
 }
 
 /// A `messages` door that answers a scripted list, one answer per call, and remembers what each
-/// call was asked. A canned HTTP server answers every connection with the same bytes, which is
-/// precisely the wrong shape for a test about what the NEXT request looks like; and a door that
-/// runs out of answers panics, so a retry with no bound cannot pass unnoticed here.
+/// call was asked. A canned server answers every connection alike, which is the wrong shape for a
+/// test about the next request; a door that runs out panics, so a retry with no bound is caught.
 struct Door {
     answers: Vec<letibot_backend::Completion>,
     calls: std::sync::atomic::AtomicUsize,
@@ -3154,9 +3152,9 @@ fn an_empty_reply_after_a_tool_result_is_asked_again_with_a_nudge() {
     );
 }
 
-/// The bound, in the position it was measured in: the nudge buys ONE more ask. Two empty answers
-/// end the turn on the second, both warnings naming the door, and the record holds one nudge — not
-/// one per empty round. A fourth call panics the fixture, which is the loop bound being tested.
+/// The bound: the nudge buys one more ask. Two empty answers end the turn on the second, both
+/// warnings naming the door, and the record holds one nudge, not one per empty round. A fourth call
+/// panics the fixture, which is the loop bound being tested.
 #[test]
 fn one_nudge_and_one_more_ask_after_a_tool_result() {
     let _lock = serial();
@@ -3227,9 +3225,8 @@ fn one_nudge_and_one_more_ask_after_a_tool_result() {
 }
 
 /// A prefill that never ends is a read blocked with no frame to carry the stop, and the operator's
-/// Esc is raised while it is blocked. The round ends as an INTERRUPT: as a transport failure the
-/// retry ladder would take the round again behind the stop, which is an Esc arriving as a fresh
-/// 110k-token prefill.
+/// Esc is raised while it is blocked. The round ends as an interrupt: as a transport failure the
+/// retry ladder would take the round again behind the stop.
 #[test]
 fn a_stop_raised_during_a_prefill_ends_the_turn_interrupted_and_not_failed() {
     use std::io::{BufRead, Read, Write};
