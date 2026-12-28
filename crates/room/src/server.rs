@@ -133,6 +133,16 @@ struct Conn {
     joined_through: AtomicU64,
 }
 
+/// The connection that says what the seat `name` is, among all that speak as it: one that named an
+/// id, then one that brought a label, then the newest. A reader names neither and may be older than
+/// the bridge it reads beside.
+fn speaking_as<'a>(conns: &'a [Arc<Conn>], name: &str) -> Option<&'a Arc<Conn>> {
+    conns
+        .iter()
+        .filter(|c| c.who.session == name)
+        .max_by_key(|c| (!c.id.is_empty(), !c.nick.is_empty()))
+}
+
 impl Conn {
     /// The seat id this connection was told about, or the one this box would have minted for a
     /// session that sent none - a session's id is its own half, and the host half is the box's.
@@ -3159,7 +3169,9 @@ impl Server {
                     gatekeepers.get(&address).map(String::as_str).unwrap_or("")
                 };
                 let stored = stored_nicks.get(&id).map(String::as_str).unwrap_or("");
-                let conn_nick = conn.map(|c| c.nick.as_str()).unwrap_or("");
+                let conn_nick = speaking_as(&conns, &address)
+                    .map(|c| c.nick.as_str())
+                    .unwrap_or("");
                 let nick = if !stored.is_empty() {
                     stored
                 } else {
@@ -3183,6 +3195,7 @@ impl Server {
             if !seen.insert(address.clone()) {
                 continue;
             }
+            let c = speaking_as(&conns, &address).unwrap_or(c);
             let id = c.seat(&host);
             let kind = c.seat;
             let disp = if kind == Seat::External {
@@ -4381,10 +4394,7 @@ impl Server {
     /// The seat id a name is a connection of: what the roster draws beside it. `None` for a name
     /// no connection speaks as - a member with no connection is minted one by [`Server::live_nicks`].
     pub fn seat_of(&self, name: &str) -> Option<String> {
-        self.conn_list()
-            .into_iter()
-            .find(|c| c.who.session == name)
-            .map(|c| c.seat(&self.seat_host()))
+        speaking_as(&self.conn_list(), name).map(|c| c.seat(&self.seat_host()))
     }
 
     /// The key a seat's own durable state is filed under: its seat id, which outlives a rename.
@@ -4484,13 +4494,13 @@ impl Server {
         out
     }
 
-    /// Who is drawn as `nick` among the live seats, other than `except`: the holder's own name, so
-    /// a refusal can say whose the label is. A bare name (a handle, a session id) is held by
-    /// whoever speaks as it, so this answers for both spellings a person types.
-    fn nick_holder(&self, nick: &str, except: &str) -> Option<String> {
+    /// Who is drawn as `nick` among the live seats, other than the seat `except` speaking as
+    /// `speaker`: the holder's own name, so a refusal can say whose the label is. A reader that
+    /// named no id stands under the bare name, so the name is excluded beside the id.
+    fn nick_holder(&self, nick: &str, except: &str, speaker: &str) -> Option<String> {
         self.live_nicks()
             .into_iter()
-            .filter(|(seat, _)| seat != except)
+            .filter(|(seat, (_, name))| seat != except && name != speaker)
             .find(|(_, (label, name))| label == nick || name == nick)
             .map(|(_, (_, name))| name)
     }
@@ -4537,7 +4547,7 @@ impl Server {
         // The folder this connection is a Claude seat of, when it is one: the name it speaks as is
         // the room's own handle, `cc@<folder>` or `cc@<folder>:<name>`.
         let folder = chat::bridge_parts(name).map(|(folder, _)| folder.to_string());
-        let held = |c: &str| self.nick_holder(c, &mine).is_some();
+        let held = |c: &str| self.nick_holder(c, &mine, name).is_some();
         let offer = |wrote: &str| chat::suggest_nick(wrote, folder.as_deref(), held);
         // A Claude seat written the way the room shows it - `cc@arangodb`, `cc-arangodb` - names a
         // folder and not a label: it is taken as that folder's seat, and answered with the label
@@ -4558,7 +4568,7 @@ impl Server {
                 nick: wrote,
             });
         } else {
-            match self.nick_holder(&wrote, &mine) {
+            match self.nick_holder(&wrote, &mine, name) {
                 Some(held_by) => {
                     return refuse(crate::Refused::NickTaken {
                         next: offer(&wrote),
@@ -4753,7 +4763,8 @@ impl Server {
                 watches: Vec::new(),
             });
         }
-        for c in self.conn_list() {
+        let conns = self.conn_list();
+        for c in &conns {
             let name = c.who.session.clone();
             // A queue seat is one project's queue and not a member of the host room. Every other
             // seat is in the host room and in its own project's room; the operator is in all.
@@ -4769,8 +4780,8 @@ impl Server {
             }
             let row = rows.entry(name.clone()).or_insert(chat::Presence {
                 id: name.clone(),
+                seat_id: speaking_as(&conns, &name).unwrap_or(c).seat(&host),
                 name,
-                seat_id: c.seat(&host),
                 kind: c.seat,
                 connected: false,
                 project: c.project.clone(),
@@ -8701,7 +8712,9 @@ impl Server {
                     .map(|i| i.to_string())
                     .unwrap_or_default();
                 let seat_nick = if crate::chat::valid_nick(&seat_nick)
-                    && me.nick_holder(&seat_nick, &mine).is_none()
+                    && me
+                        .nick_holder(&seat_nick, &mine, &speaker.session)
+                        .is_none()
                 {
                     seat_nick
                 } else {
