@@ -57,9 +57,8 @@ fn repository_key(path: &Path) -> Option<bool> {
 }
 
 /// May `dir` adopt a repository among its children (a single one, or a folder of same-owner
-/// repositories)? Never for `home`: a home directory holds dotfile checkouts, not a project.
-/// Otherwise yes, unless `[project] repository = false` in the nearest `leticode.toml` at or above
-/// `dir`, else in `user_file`.
+/// repositories)? Never for `home`, which holds dotfile checkouts; otherwise yes, unless
+/// `[project] repository = false` in the nearest `leticode.toml` above `dir` or in `user_file`.
 pub fn adopts_children_in(dir: &Path, home: Option<&Path>, user_file: &Path) -> bool {
     if home.is_some_and(|h| same_dir(dir, h)) {
         return false;
@@ -76,12 +75,8 @@ pub fn adopts_children(dir: &Path) -> bool {
 }
 
 /// The main checkout of the repository `dir` is in, or holds as a project's: the child named like
-/// the folder (`~/Projects/letibot/letibot`), else its only child that is a checkout - worktrees of
-/// one repository counting as one, by their common directory. `None` when `dir` is in none and
-/// holds none or several, which is a project whose seats are identified with nobody.
-///
-/// Read from git's own FILES and not from a process: a seat asks this once per tick, and a
-/// `git rev-parse` per ask is the daemon's idle load.
+/// the folder, else its only child that is a checkout; `None` when `dir` is in none and holds none
+/// or several. Read from git's own files, not a process: a seat asks this once per tick.
 pub fn repository_of(dir: &Path) -> Option<PathBuf> {
     repository_of_in(dir, home_dir().as_deref(), &crate::user_path())
 }
@@ -100,10 +95,9 @@ pub fn repository_of_in(dir: &Path, home: Option<&Path>, user_file: &Path) -> Op
     }
 }
 
-/// The repositories a folder holds as a PROJECT's: the child named like it
-/// (`~/Projects/letibot/letibot`), else every child that is a checkout, each named by the main
-/// checkout it belongs to - so two worktrees of one repository are one entry and not two. Empty
-/// when the folder may not adopt a child ([`adopts_children`]), or holds none.
+/// The repositories a folder holds as a project's: the child named like it, else every child that
+/// is a checkout, each named by the main checkout it belongs to - so two worktrees of one
+/// repository are one entry. Empty when the folder may not adopt a child ([`adopts_children`]).
 pub fn repositories_under(dir: &Path) -> Vec<PathBuf> {
     repositories_under_in(dir, home_dir().as_deref(), &crate::user_path())
 }
