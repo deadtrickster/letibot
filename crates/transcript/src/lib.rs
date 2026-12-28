@@ -84,10 +84,9 @@ pub enum Speaker {
     /// The person at the keyboard. Never the default: a row that did not say so may be anybody's,
     /// and reading a missing label as the operator's is what makes an agent's words authority.
     Operator,
-    /// This session appended it - a job completion, a salvage notice, a steering line,
-    /// the intent check. Never an authorisation, and never to be drawn as the operator's
-    /// words. Every row written before the field existed reads as this: nothing said who it
-    /// was, so nothing may read it as the person's.
+    /// This session appended it - a job completion, a salvage notice, a steering line, the intent
+    /// check. Never an authorisation, and never to be drawn as the operator's words. Rows written
+    /// before the field existed read as this, since nothing said who wrote them.
     #[default]
     Agent,
     /// Another agent or program sent it into this session, e.g. a Claude Code seat through the
@@ -275,9 +274,7 @@ pub enum TranscriptItem {
 
 /// Whether an answer says nothing a reader should see: no words at all, or the placeholder a model
 /// writes when it means the empty reply it was asked for (`*(no reply)*`, `(no reply)`,
-/// `[no reply]`). The harness asks this of a turn that ENDS on an empty reply being allowed
-/// (`restart::QUIET_END`), so a row saying "no reply" is not left in the conversation where the
-/// model and the operator both read it afterwards.
+/// `[no reply]`). The harness asks this of a turn that ends on an allowed empty reply.
 pub fn says_nothing(text: &str) -> bool {
     let text = text.trim();
     if text.is_empty() {
@@ -399,11 +396,9 @@ pub struct ToolEditExcerpt {
     /// side has no lines in the range (a pure insertion has no `before`).
     pub before: String,
     pub after: String,
-    /// Why this is not a diff of the file, in the tool's own words, when the call it previews
-    /// would not apply: an `edit` whose text is not in the file, or matches more than one place.
-    /// `before` and `after` are then the call's PROPOSAL - what it asked to write - and not a
-    /// change to the file, which is what a card says above them. Empty for every real excerpt, and
-    /// absent from a row written before the field existed.
+    /// Why this is not a diff of the file, in the tool's own words, when the call it previews would
+    /// not apply: an `edit` whose text is not in the file, or matches more than one place. `before`
+    /// and `after` are then the call's proposal. Empty for a real excerpt.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
 }

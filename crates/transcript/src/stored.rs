@@ -1,7 +1,6 @@
-//! What a stored tool result may hold: bounded by BYTES at write, never by lines. One shape, so the
-//! write path, the request path and the accounting that judges a window all agree on what a row
-//! costs: progress redraws collapse to their last state, binary never inlines, and text keeps a
-//! head and a tail around a [`Seam`] naming where the whole of it is.
+//! What a stored tool result may hold: bounded by bytes at write, never by lines. Progress redraws
+//! collapse to their last state, binary never inlines, and text keeps a head and a tail around a
+//! [`Seam`] naming where the whole of it is.
 
 use sha2::{Digest, Sha256};
 

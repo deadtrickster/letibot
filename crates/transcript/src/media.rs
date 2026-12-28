@@ -436,10 +436,9 @@ pub fn wire_payload(data_ref: &str) -> &str {
         .unwrap_or(data_ref)
 }
 
-/// Every image in a transcript, in the order a prompt places them, ready for the wire. A
-/// server substitutes `multimodal_data` at the markers in order, so this list and the
-/// renderer's markers have to be one sequence; base64 with no prefix, as the wire wants it.
-/// A row that names a blob is read from the store here, at request time, and never stored back.
+/// Every image in a transcript, in the order a prompt places them, ready for the wire: a server
+/// substitutes `multimodal_data` at the renderer's markers in order, so the two are one sequence.
+/// Base64 with no prefix, read from the store at request time and never stored back.
 pub fn media_in_order(items: &[crate::TranscriptItem]) -> Vec<String> {
     let mut out = Vec::new();
     for item in items {

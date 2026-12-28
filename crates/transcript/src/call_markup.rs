@@ -1,11 +1,6 @@
 //! Tool-call markup a chat-completions server echoes as `content` beside the structured
-//! `tool_calls` it parsed from the same bytes: DeepSeek's DSML block and the `tool_call` block.
-//! The calls are the record; the markup in the text is a second copy of them.
-//!
-//! The same markup is also what a DSML model writes when its server does NOT parse it: then the
-//! block in the text is the only copy of the call, and reading it back is the difference between
-//! the call running and the turn ending with the model's intention shown to it as prose.
-//! [`parse_dsml`] is that reader.
+//! `tool_calls` it parsed from the same bytes, and what a DSML model writes when its server does
+//! not parse it - then [`parse_dsml`] reads the call back out of the text.
 
 use crate::ToolCall;
 
@@ -92,14 +87,9 @@ pub fn block(text: &str, from: usize) -> Option<(usize, usize, &str)> {
     Some((at, end, &text[at..end]))
 }
 
-/// One DSML call block read back: the calls it names, in the order it writes them. `None` when it
-/// is not a block this reader can trust — no opener and close, no invoke in it, a tag it cannot
-/// finish, or a parameter marked JSON whose bytes are not JSON. A block that cannot be read is
-/// left as text: a call this reader invented would run something the model did not ask for.
-///
-/// Values are the block's own bytes. The template writes them as they are — a string as is with
-/// `string="true"`, anything else as JSON with `string="false"` — so there is nothing to unescape,
-/// and inventing an unescape would corrupt a command that spells a backslash.
+/// One DSML call block read back: the calls it names, in the order it writes them, or `None` for a
+/// block this reader cannot trust - left as text, since an invented call would run something the
+/// model did not ask for. Values are the block's own bytes, with nothing to unescape.
 pub fn parse_dsml(block: &str) -> Option<Vec<ToolCall>> {
     let body = block
         .strip_prefix(DSML_CALLS)?
