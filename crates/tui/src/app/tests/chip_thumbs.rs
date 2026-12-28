@@ -229,7 +229,7 @@ fn inside_tmux_the_thumbnail_rides_the_passthrough() {
             "a sequence crossed tmux unwrapped: {seq:?}"
         );
         assert!(
-            seq.windows(3).any(|w| w == b"\x1b\x1b_G"),
+            seq.windows(4).any(|w| w == b"\x1b\x1b_G"),
             "the sequence's own escapes were not doubled: {seq:?}"
         );
     }
