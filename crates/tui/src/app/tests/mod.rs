@@ -1499,6 +1499,7 @@ mod card_wait;
 mod cardkeys;
 mod cards;
 mod chat_plugin;
+mod chip_thumbs;
 mod cite;
 mod clickables;
 mod command_layer;

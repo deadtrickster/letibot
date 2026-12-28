@@ -48,6 +48,9 @@ impl App {
         for bytes in self.pictures.set_proto(proto) {
             self.image_uploads.push(bytes);
         }
+        // The composer's chip thumbnails live in the old protocol's terms too: forgotten here,
+        // they are sent again - in the new ones - on the frame after the change.
+        self.chip_thumbs.forget();
         // Cards and a viewer placed in the old protocol's terms are deleted in those terms, and
         // placed again on the frame after the change.
         let old = self.proto;

@@ -2118,6 +2118,7 @@ dependencies = [
  "letibot-wire",
  "leticode-config",
  "libc",
+ "png",
  "rano",
  "regex",
  "resvg",

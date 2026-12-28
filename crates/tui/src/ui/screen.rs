@@ -183,6 +183,9 @@ impl App {
         );
         if self.cfg.images {
             self.queue_image_uploads();
+            // The composer's image chips, likewise: a chip's bytes go out once here and its
+            // thumbnail is drawn by `chip_strip` on this same frame.
+            self.sync_chip_thumbs();
         }
         // Every model or video row gets its card entry before the walk draws: the drawing side
         // only reads, and the clock is what loads and renders. See `app::media`.
@@ -350,6 +353,11 @@ impl App {
         // row that came and went would take a line from the transcript and move the reader's page. An editor
         // chip shares this edge for the same reason.
         let completions = self.completions_legend(w).or_else(|| self.context_legend());
+        // The thumbnails of the composer's image chips: placeholder blocks that hang above the
+        // box's top edge, filled by the terminal from the bytes the chips went in with. Counted
+        // with the chrome that is never given up, since a chip whose thumbnail vanished while
+        // the operator looks at it reads as a lost picture.
+        let chip_strip = self.chip_strip(w);
 
         // The session header, pinned above everything: one row, and both surveyed heads spend their first on
         // it. It costs a row of transcript and answers which session this is and how big it has grown, which is
@@ -399,7 +407,8 @@ impl App {
                 + limit_notice.len()
                 + waiting.len()
                 + reseat_strip.len()
-                + sel_line.len(),
+                + sel_line.len()
+                + chip_strip.len(),
             stopping: stopping.len(),
             alarmed: self.alarmed(),
         });
@@ -467,6 +476,9 @@ impl App {
             notice_at = Some(chrome.len());
             chrome.push(String::new());
         }
+        // The chips' thumbnails, last before the box: the picture belongs to the composer, and
+        // the box's top edge is what says so.
+        chrome.extend(chip_strip);
         let mut box_top_at: Option<(usize, BoxTopLabels)> = None;
         if boxed {
             // The top edge carries the facts that exist only while they are true, pinned right: subagents this
