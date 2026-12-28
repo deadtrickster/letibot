@@ -303,6 +303,7 @@ pub mod hub;
 pub mod known_issues;
 pub mod marks;
 pub mod notices;
+pub mod packages;
 pub mod pair;
 mod progress;
 pub mod projects;
@@ -3929,6 +3930,7 @@ fn handle(stream: &mut TcpStream, server: &Server, pre_auth: &mut Option<Slot>) 
     let owner_path = matches!(path, PATH_SESSIONS | PATH_HOSTS | PATH_FOLDERS | PATH_SEATS)
         || path == folder_check::PATH_FOLDERS_CHECK
         || path.starts_with(projects::PATH_PROJECTS)
+        || path.starts_with(packages::PATH_PACKAGES)
         || path.starts_with("/v1/sessions/")
         || path.starts_with(PATH_ROOMS)
         || path.starts_with("/v1/seats/")
@@ -3951,6 +3953,9 @@ fn handle(stream: &mut TcpStream, server: &Server, pre_auth: &mut Option<Slot>) 
             ("PUT", Some(name)) => projects::put_route(stream, server, &name, &req.body),
             _ => openai_error(stream, 405, "wrong method"),
         };
+    }
+    if let Some(id) = packages::route_of(path) {
+        return packages::route(stream, server, &req.method, id.as_deref());
     }
     if path == folder_check::PATH_FOLDERS_CHECK {
         return match req.method.as_str() {

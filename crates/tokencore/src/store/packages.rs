@@ -116,27 +116,139 @@ impl PackageRow {
     }
 }
 
+/// One package and one of its changes a line, so both are read by one statement.
+const PACKAGES_READ: &str = "SELECT p.id, p.name, p.created_ms, p.updated_ms, c.project, c.repo, \
+     c.branch, c.base_sha, c.state, c.created_ms, c.updated_ms \
+     FROM package p JOIN package_change c ON c.package_id = p.id";
+
+fn package_line(r: &rusqlite::Row<'_>) -> rusqlite::Result<PackageRow> {
+    let state: String = r.get(8)?;
+    Ok(PackageRow {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        created_ms: r.get(2)?,
+        updated_ms: r.get(3)?,
+        changes: vec![PackageChange {
+            project: r.get(4)?,
+            repo: r.get(5)?,
+            branch: r.get(6)?,
+            base_sha: r.get(7)?,
+            // A rung this build cannot read is one it cannot vouch for: the lowest.
+            state: ChangeState::of(&state).unwrap_or(ChangeState::Briefed),
+            created_ms: r.get(9)?,
+            updated_ms: r.get(10)?,
+        }],
+    })
+}
+
 impl Store {
-    pub fn put_package(&self, _p: &PackageRow) -> Result<()> {
-        Err(StoreError::Refused("packages are not stored yet".into()))
+    /// Write one package and its changes together. A change it already has is replaced, and one
+    /// `p` does not name is kept; a package of no change is refused, because it is in no project.
+    pub fn put_package(&self, p: &PackageRow) -> Result<()> {
+        if p.changes.is_empty() {
+            return Err(StoreError::Refused(format!(
+                "package `{}` names no project",
+                p.id
+            )));
+        }
+        self.write_tx_at("package", |tx| {
+            tx.execute(
+                "INSERT INTO package (id, name, created_ms, updated_ms) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(id) DO UPDATE SET
+                   name = excluded.name, updated_ms = excluded.updated_ms",
+                params![p.id, p.name, p.created_ms, p.updated_ms],
+            )?;
+            for c in &p.changes {
+                tx.execute(
+                    "INSERT INTO package_change (package_id, project, repo, branch, base_sha,
+                                                 state, created_ms, updated_ms)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                     ON CONFLICT(package_id, project) DO UPDATE SET
+                       repo = excluded.repo, branch = excluded.branch,
+                       base_sha = excluded.base_sha, state = excluded.state,
+                       updated_ms = excluded.updated_ms",
+                    params![
+                        p.id,
+                        c.project,
+                        c.repo,
+                        c.branch,
+                        c.base_sha,
+                        c.state.word(),
+                        c.created_ms,
+                        c.updated_ms
+                    ],
+                )?;
+            }
+            Ok(())
+        })
     }
 
+    /// Move one change to `state`. Refused when the package has no change in `project`.
     pub fn set_package_change_state(
         &self,
-        _id: &str,
-        _project: &str,
-        _state: ChangeState,
-        _now_ms: i64,
+        id: &str,
+        project: &str,
+        state: ChangeState,
+        now_ms: i64,
     ) -> Result<()> {
-        Err(StoreError::Refused("packages are not stored yet".into()))
+        self.write_tx_at("package", |tx| {
+            let moved = tx.execute(
+                "UPDATE package_change SET state = ?3, updated_ms = ?4
+                 WHERE package_id = ?1 AND project = ?2",
+                params![id, project, state.word(), now_ms],
+            )?;
+            if moved == 0 {
+                return Err(StoreError::Refused(format!(
+                    "package `{id}` has no change in project `{project}`"
+                )));
+            }
+            tx.execute(
+                "UPDATE package SET updated_ms = ?2 WHERE id = ?1",
+                params![id, now_ms],
+            )?;
+            Ok(())
+        })
     }
 
-    pub fn package(&self, _id: &str) -> Result<Option<PackageRow>> {
-        Ok(None)
+    /// One package by id, or `None`.
+    pub fn package(&self, id: &str) -> Result<Option<PackageRow>> {
+        Ok(self
+            .read_packages("WHERE p.id = ?1 ORDER BY c.created_ms, c.project", [id])?
+            .pop())
     }
 
+    /// Every package, the last moved first.
     pub fn packages(&self) -> Result<Vec<PackageRow>> {
-        Ok(Vec::new())
+        self.read_packages(
+            "ORDER BY p.updated_ms DESC, p.id, c.created_ms, c.project",
+            [],
+        )
+    }
+
+    /// `tail` keeps one package's lines together, which is what folds them into one row.
+    fn read_packages(&self, tail: &str, args: impl rusqlite::Params) -> Result<Vec<PackageRow>> {
+        let conn = self.at("package");
+        // A reader does not migrate: a store no newer daemon has opened yet has no package.
+        let there = conn
+            .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'package'",
+                [],
+                |_| Ok(()),
+            )
+            .optional()?;
+        if there.is_none() {
+            return Ok(Vec::new());
+        }
+        let mut st = conn.prepare(&format!("{PACKAGES_READ} {tail}"))?;
+        let mut out: Vec<PackageRow> = Vec::new();
+        for line in st.query_map(args, package_line)? {
+            let line = line?;
+            match out.last_mut() {
+                Some(p) if p.id == line.id => p.changes.extend(line.changes),
+                _ => out.push(line),
+            }
+        }
+        Ok(out)
     }
 }
 

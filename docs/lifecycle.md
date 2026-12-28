@@ -620,7 +620,7 @@ The daemon's idle exit drains instead: a running job holds it, as a head or a tu
 which is the next daemon's to adopt whenever the session is opened again. Nothing is lost by a
 close: `leticode_attach` or `leticode_send` on the id starts the folder's daemon and reopens it.
 
-Where an owner's rows are: `owner`, `holding` and the journal in `shared.db`; `process` and `job`
+Where an owner's rows are: `owner`, `holding`, the journal, `package` and `package_change` in `shared.db`; `process` and `job`
 in the project file of the daemon that ran them, `projects/<key>.db`. The key is the hash of the
 folder the daemon was spawned from: `Config::for_the_daemon(cwd)` pins `store_key` before
 `--workspace` is read, and only `--project` overrides it. A worktree daemon spawned from another

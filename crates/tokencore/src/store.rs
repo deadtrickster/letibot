@@ -287,7 +287,7 @@ pub struct ShapelessAdmit {
 /// The schema version: what the FILE holds. [`floor`] says what a reader must know, and the
 /// two are separate on purpose: a migration that only adds leaves the floor alone, and one
 /// that rewrites what an older reader reads declares itself in [`READER_ARMS`].
-pub const SCHEMA_VERSION: i64 = 81;
+pub const SCHEMA_VERSION: i64 = 82;
 
 /// A session's plan-check pause as its row holds it: `until` is `0` for until resumed, else the
 /// unix ms it ends at. `at_ms` and `by` are `None` on a row written before v51.
@@ -3481,6 +3481,17 @@ impl Store {
             if table && !have {
                 self.conn()
                     .execute_batch("ALTER TABLE session ADD COLUMN placement TEXT")?;
+            }
+        }
+        if from < 82 {
+            // v82: packages and their change per project. Additive: new tables, box-wide, so the
+            // v48 arm's rule keeps them out of a set's project file.
+            if split::holds_for(file, "package")
+                && self.probe(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session'",
+                )?
+            {
+                self.batch_for(file, packages::PACKAGES_SQL)?;
             }
         }
         Ok(())
