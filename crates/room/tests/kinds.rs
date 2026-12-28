@@ -270,9 +270,9 @@ fn an_ask_says_who_it_is_for_and_is_held_for_them() {
     assert_eq!(question.to.as_deref(), Some(want.as_str()));
 }
 
-/// An `fyi`, a `decision` and a `blocker` ask nothing of the room they sit in - they are notes there
-/// - and everything of the room they NAME: a mention is an address, so it wakes that reader and
-/// nobody else. A `blocker` is the operator's and the poster's lead's besides that (see
+/// An `fyi`, a `decision` and a `blocker` ask nothing of the room they sit in: they are notes
+/// there, and everything of the room they NAME. A mention is an address, so it wakes that reader
+/// and nobody else. A `blocker` is the operator's and the poster's lead's besides that (see
 /// [`a_blocker_rings_the_operator_and_the_lead_and_starts_no_turn_in_the_rest_of_the_room`]).
 #[test]
 fn an_fyi_a_decision_and_a_blocker_wake_only_the_reader_they_name() {
@@ -796,8 +796,8 @@ fn an_fyi_to_all_wakes_no_seat_of_a_full_project_room() {
 
 /// A `blocker` is the operator's to unblock and the poster's lead's to carry on with: it rings
 /// those two connections and starts no turn in the room's other idle packages, which read it as a
-/// note. On 2026-12-28 a placement blocker (#9239) and a package's permission blocker (#9265) woke
-/// about ten and about fifteen sessions each, and every one of them spent a turn saying "not mine".
+/// note. A blocker that rang every idle seat of the room instead costs each of them a turn to say
+/// the block is not theirs.
 #[test]
 fn a_blocker_rings_the_operator_and_the_lead_and_starts_no_turn_in_the_rest_of_the_room() {
     let dir = Scratch::new();
@@ -811,7 +811,12 @@ fn a_blocker_rings_the_operator_and_the_lead_and_starts_no_turn_in_the_rest_of_t
 
     // The room knows a seat DRIVES the poster from the dm that gave it its work. That seat is the
     // one who can unblock the package, and the only one besides the person the bell is for.
-    lead.say("brief", SayKind::Post, "you are on the wake rules", Some("s-a"));
+    lead.say(
+        "brief",
+        SayKind::Post,
+        "you are on the wake rules",
+        Some("s-a"),
+    );
     for seat in [&a, &lead, &op] {
         seat.heard();
     }
@@ -884,7 +889,10 @@ fn a_decision_that_names_nobody_starts_no_turn_in_the_room() {
             .iter()
             .find(|(m, _)| m.text == "land m-3 before m-4")
             .unwrap_or_else(|| panic!("the decision never reached the room as a note: {heard:?}"));
-        assert!(!names_you, "a decision named a bystander it asks nothing of");
+        assert!(
+            !names_you,
+            "a decision named a bystander it asks nothing of"
+        );
         assert_eq!(m.reach(*names_you), chat::Reach::Passing);
     }
     assert_eq!(
