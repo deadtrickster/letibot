@@ -7698,6 +7698,75 @@ fn stream_silence_notice(
     ))
 }
 
+/// What the silence watch reads of a round on each look, with the time handed in: the thread in
+/// [`SilenceWatch`] owns the real clock, and a test owns its own.
+struct SilenceClock {
+    host: String,
+    threshold: std::time::Duration,
+    started: std::time::Instant,
+    /// The delta count last read, and the look that last saw it move.
+    seen: u64,
+    since_speech: std::time::Instant,
+}
+
+/// What one look at the round decided.
+#[derive(Debug, PartialEq, Eq)]
+enum SilenceLook {
+    /// Nothing to say yet: look again within this long.
+    Again(std::time::Duration),
+    /// The round is speaking or its door is, so there is no first-byte silence left to watch.
+    Over,
+    /// The round is silent past the threshold: the warning's code and its sentence.
+    Say(&'static str, String),
+}
+
+impl SilenceClock {
+    fn new(host: String, threshold: std::time::Duration, started: std::time::Instant) -> Self {
+        SilenceClock {
+            host,
+            threshold,
+            started,
+            seen: 0,
+            since_speech: started,
+        }
+    }
+
+    /// `spoken`, `spoke` and `said` are the round's flags as [`SilenceWatch::start`] names them.
+    fn look(
+        &mut self,
+        now: std::time::Instant,
+        spoken: u64,
+        spoke: bool,
+        said: bool,
+    ) -> SilenceLook {
+        if spoken != self.seen {
+            self.seen = spoken;
+            self.since_speech = now;
+        }
+        if self.seen == 0 {
+            // A round that has spoken is not silent, whatever its clock says - and the
+            // prefill watch can set `spoke` from a READING, which is why the count and not
+            // `spoke` is what starts the stream's clock. Nor is a round the door has said
+            // something about: a prefill counter, or its place in the slot queue.
+            if spoke || said {
+                return SilenceLook::Over;
+            }
+            let silent = now.duration_since(self.started);
+            return match silence_notice(&self.host, silent, self.threshold) {
+                Some(detail) => SilenceLook::Say("model_slow_first_byte", detail),
+                None => SilenceLook::Again(self.threshold.saturating_sub(silent)),
+            };
+        }
+        // After the first delta, the same reading one delta at a time. What ENDS a stream
+        // that has stopped sending is `beat::silent_body`; this says so while it is open.
+        let quiet = now.duration_since(self.since_speech);
+        match stream_silence_notice(&self.host, quiet, self.threshold) {
+            Some(detail) => SilenceLook::Say("model_stream_stalled", detail),
+            None => SilenceLook::Again(self.threshold.saturating_sub(quiet)),
+        }
+    }
+}
+
 /// Say something WHILE a cloud round is silent: a thread, because the provider blocks the round inside `complete`,
 /// so nothing on this thread could notice. It REPORTS and does not abort, since a first-byte deadline would fail a
 /// round that was going to succeed. Cloud only, since a local round is legitimately silent.
@@ -7753,66 +7822,37 @@ impl SilenceWatch {
             // promptly without this thread outliving it - the flag is checked between
             // slices, and the thread exits within one slice of the round finishing.
             let slice = std::time::Duration::from_millis(100);
-            let started = std::time::Instant::now();
-            // The stream's clock: the delta count last read, and the moment it last moved.
-            let mut seen = 0u64;
-            let mut since_speech = started;
+            let mut clock = SilenceClock::new(host, threshold, std::time::Instant::now());
             loop {
                 if flag.load(Ordering::SeqCst) {
                     return;
                 }
                 let count = spoken.load(Ordering::SeqCst);
-                if count != seen {
-                    seen = count;
-                    since_speech = std::time::Instant::now();
-                }
-                // The trouble, in both forms: the prose for the person watching the turn, the type
-                // for the automation that branches on it. Said once either way.
-                let say = |code: &str, detail: String| {
-                    was.store(true, Ordering::SeqCst);
-                    hub.warn(code, detail.clone());
-                    hub.publish(letibot_sessionlog::SessionEvent::ProviderTrouble {
-                        kind: letibot_http::retry::Trouble::Stall.name().into(),
-                        model: model.clone(),
-                        detail,
-                        reset_ms: None,
-                        count: streak + 1,
-                        switched_to: None,
-                    });
-                };
-                if seen == 0 {
-                    // A round that has spoken is not silent, whatever its clock says - and the
-                    // prefill watch can set `spoke` from a READING, which is why the count and not
-                    // `spoke` is what starts the stream's clock.
-                    if spoke.load(Ordering::SeqCst) {
+                let look = clock.look(
+                    std::time::Instant::now(),
+                    count,
+                    spoke.load(Ordering::SeqCst),
+                    said.load(Ordering::SeqCst),
+                );
+                match look {
+                    SilenceLook::Again(within) => std::thread::sleep(slice.min(within)),
+                    SilenceLook::Over => return,
+                    // The trouble, in both forms: the prose for the person watching the turn, the
+                    // type for the automation that branches on it. Said once, whatever follows.
+                    SilenceLook::Say(code, detail) => {
+                        was.store(true, Ordering::SeqCst);
+                        hub.warn(code, detail.clone());
+                        hub.publish(letibot_sessionlog::SessionEvent::ProviderTrouble {
+                            kind: letibot_http::retry::Trouble::Stall.name().into(),
+                            model: model.clone(),
+                            detail,
+                            reset_ms: None,
+                            count: streak + 1,
+                            switched_to: None,
+                        });
                         return;
                     }
-                    // Nor is a round the door has said something ABOUT. Measured on a self-hosted door:
-                    // its prefill counters arrived for a minute and a half while this published
-                    // `model_slow_first_byte` and a `stall` trouble beside the moving bar - and a door
-                    // holding the request in its slot queue is the same claim with nothing even moving
-                    // on the screen, which is why the watch says the queue depth too.
-                    if said.load(Ordering::SeqCst) {
-                        return;
-                    }
-                    let silent = started.elapsed();
-                    if let Some(detail) = silence_notice(&host, silent, threshold) {
-                        say("model_slow_first_byte", detail);
-                        // Once. A round that is slow for a minute should not fill the
-                        // session with the same sentence; the first one carried the news.
-                        return;
-                    }
-                    std::thread::sleep(slice.min(threshold.saturating_sub(silent)));
-                    continue;
                 }
-                // After the first delta, the same reading one delta at a time. What ENDS a stream
-                // that has stopped sending is `beat::silent_body`; this says so while it is open.
-                let quiet = since_speech.elapsed();
-                if let Some(detail) = stream_silence_notice(&host, quiet, threshold) {
-                    say("model_stream_stalled", detail);
-                    return;
-                }
-                std::thread::sleep(slice.min(threshold.saturating_sub(quiet)));
             }
         });
         SilenceWatch {
@@ -7958,9 +7998,9 @@ mod endpoint_retry {
     //! beside it in `crates/http/src/retry.rs`, since that is one subject with one home. What is left in this module
     //! is what the DAEMON does with an answer: which host a warning names, what a fallback says, when silence matters.
     use super::{
-        CapturingSink, Outage, SilenceWatch, fallback_continuation_notice, fallback_notice,
-        model_refused, outage_span, retry_host, silence_host, silence_notice,
-        stream_silence_notice,
+        CapturingSink, Outage, SilenceClock, SilenceLook, SilenceWatch,
+        fallback_continuation_notice, fallback_notice, model_refused, outage_span, retry_host,
+        silence_host, silence_notice, stream_silence_notice,
     };
     use letibot_turn::{Endpoint, HttpError};
 
@@ -8694,54 +8734,55 @@ mod endpoint_retry {
     }
 
     /// A round that is STREAMING is not silent: what keeps the watch's clock moving is the delta
-    /// COUNT, not the fact that one delta ever arrived.
+    /// COUNT, not the fact that one delta ever arrived. The test's own clock, so a loaded box
+    /// cannot put a gap between two deltas that the stream did not have.
     #[test]
     fn a_streaming_round_is_not_named_silent() {
-        use letibot_sessionlog::SessionEvent;
         use letibot_turn::{DeltaTarget, EventSink, TurnEvent};
-        let hub = letibot_sessionlog::hub::Hub::new("silence-stream");
+        use std::sync::atomic::Ordering;
+        use std::time::Duration;
         let spoke = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let spoken = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
         // The real path: the flags are the ones the sink the engine streams through sets.
-        let mut sink = CapturingSink::new(hub.clone());
+        let mut sink = CapturingSink::new(letibot_sessionlog::hub::Hub::new("silence-stream"));
         sink.note_speech_to(spoke.clone());
         sink.note_speech_count_to(spoken.clone());
-        let watch = SilenceWatch::start(
-            hub.clone(),
-            Some("api.deepseek.com".into()),
-            std::time::Duration::from_millis(50),
-            "deepseek/deepseek-flash".into(),
-            0,
-            spoke,
-            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            spoken,
-            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        );
-        // An answer as the sink sees it: a delta every slice, for eight of them - four times the
-        // threshold, which is the whole claim.
-        let until = std::time::Instant::now() + std::time::Duration::from_millis(400);
-        while std::time::Instant::now() < until {
+        let threshold = Duration::from_secs(15);
+        let mut now = std::time::Instant::now();
+        let mut clock = SilenceClock::new("api.deepseek.com".into(), threshold, now);
+        let mut look = |now| {
+            clock.look(
+                now,
+                spoken.load(Ordering::SeqCst),
+                spoke.load(Ordering::SeqCst),
+                false,
+            )
+        };
+        // Every gap is just under the threshold, and the round runs to eight times it.
+        for delta in 0..8 {
             sink.emit(TurnEvent::Delta {
                 turn_id: "t#1".into(),
                 target: DeltaTarget::Text,
                 text: "Hel".into(),
             });
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            assert_eq!(
+                look(now),
+                SilenceLook::Again(threshold),
+                "delta {delta} did not start the wait over"
+            );
+            now += threshold - Duration::from_millis(1);
+            assert_eq!(
+                look(now),
+                SilenceLook::Again(Duration::from_millis(1)),
+                "a streaming round was named silent after delta {delta}"
+            );
         }
-        let said = hub
-            .retained()
-            .iter()
-            .filter(|e| {
-                matches!(&e.event,
-                    SessionEvent::Warning { code, .. }
-                        if code == "model_slow_first_byte" || code == "model_stream_stalled")
-            })
-            .count();
+        // The control: the same clock does name the round once the deltas stop.
+        now += Duration::from_millis(1);
         assert!(
-            !watch.finish(),
-            "a round that is speaking is not a stalled round, and the streak must not grow"
+            matches!(look(now), SilenceLook::Say("model_stream_stalled", _)),
+            "the deltas stopped for the whole threshold and nothing was said"
         );
-        assert_eq!(said, 0, "a streaming round was named silent");
     }
 
     /// The other half: a stream that BEGAN and then stopped sending. The round has produced an
