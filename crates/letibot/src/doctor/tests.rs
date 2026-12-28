@@ -640,6 +640,31 @@ fn two_bridges_under_one_claude_fail_and_waiters_are_per_folder() {
     assert_eq!(find(&c, "no runaway wait loops").status, Status::Warn);
 }
 
+/// A session whose channel delivers has no waiter process by design: its monitor sleeps.
+#[test]
+fn a_session_with_the_channel_is_not_missing_a_waiter() {
+    let fx = Fx::new("channel");
+    let (a, b) = (fx.at("a"), fx.at("b"));
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    let flagged = [
+        "claude",
+        "--dangerously-load-development-channels",
+        "plugin:leticode@leticode",
+        "--continue",
+    ];
+    fx.proc(100, 1, "/v/claude", &flagged, &a, 0);
+    let w = bridges(&fx.at("proc"), Duration::ZERO);
+    let w = find(&w, "room waiter per Claude folder");
+    assert_eq!(w.status, Status::Ok, "{}", w.value);
+    // A session without the flag still needs one, and is the only one named.
+    fx.proc(200, 1, "/v/claude", &["claude"], &b, 0);
+    let w = bridges(&fx.at("proc"), Duration::ZERO);
+    let w = find(&w, "room waiter per Claude folder");
+    assert_eq!(w.status, Status::Warn);
+    assert_eq!(w.value, format!("none in {}", b.display()));
+}
+
 // --- host
 
 #[test]

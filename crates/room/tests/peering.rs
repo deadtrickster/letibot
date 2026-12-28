@@ -2014,7 +2014,7 @@ fn who_lists_a_remote_session_and_hides_its_bridge_until_all() {
     };
     let names: Vec<&str> = live.iter().map(|r| r.name.as_str()).collect();
     assert!(names.contains(&"s-b1@lab2"), "{names:?}");
-    assert!(!names.iter().any(|n| n.contains("dead")), "{names:?}");
+    assert!(names.contains(&"dead@lab2"), "{names:?}");
     let all = match sender.call(Request::Who { all: true }) {
         Response::Who { rows, .. } => rows,
         other => panic!("who all: {other:?}"),

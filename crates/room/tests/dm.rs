@@ -366,8 +366,8 @@ fn every_form_of_a_local_seat_reaches_it_and_prints_one_handle() {
     }
 }
 
-/// `who` lists live seats only, one handle each, grouped by box and with the caller's row; `all`
-/// adds the stopped, the gatekeepers and the room bridges.
+/// `who` lists every live seat a dm reaches, a Claude Code bridge included, one handle each, grouped
+/// by box and with the caller's row; `all` adds the stopped and the gatekeepers.
 #[test]
 fn who_lists_live_seats_only_and_all_adds_the_hidden_ones() {
     let dir = Scratch::new();
@@ -410,8 +410,8 @@ fn who_lists_live_seats_only_and_all_adds_the_hidden_ones() {
         "gatekeeper: {names:?}"
     );
     assert!(
-        !names.iter().any(|n| n.contains("mac")),
-        "room bridge: {names:?}"
+        names.contains(&"mac@lab2x1"),
+        "a connected bridge is a live seat: {names:?}"
     );
     assert!(
         live.iter()
