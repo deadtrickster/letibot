@@ -411,7 +411,10 @@ impl Live {
     pub fn reload(&mut self, cfg: &mut Config) -> Read {
         self.marks = marks_at(self.user_file.as_deref(), cfg);
         if let Some(file) = &self.user_file {
-            let user = crate::leticode_config::LeticodeConfig::load(file)?;
+            let user = crate::leticode_config::LeticodeConfig::load_as(
+                file,
+                crate::leticode_config::Level::User,
+            )?;
             cfg.leticode_user.mcp = user.mcp;
             cfg.leticode_user.mcp_pinned = user.mcp_pinned;
             cfg.leticode_user.mcp_trusted = user.mcp_trusted;
