@@ -1,8 +1,9 @@
-//! What a `say`'s kind does to the wake path: an `fyi` and an `announce` are notes to the room they
-//! are said in and an ADDRESS to the reader they name, a `blocker` rings the room it was said in and
-//! arrives as a full turn, and an ordinary line keeps waking as before. The `announce` case is the
-//! reported one: a session whose own room is elsewhere met a host-room announcement with a turn of
-//! its own, for a line that asked it nothing.
+//! What a `say`'s kind does to the wake path: an `fyi`, an `announce`, a `decision` and a `blocker`
+//! are notes to the room they are said in and an ADDRESS to the reader they name, and an ordinary
+//! line keeps waking as before. The `announce` case is the reported one: a session whose own room is
+//! elsewhere met a host-room announcement with a turn of its own, for a line that asked it nothing.
+//! The `blocker` case is the other one (#9239, #9265): a blocker said to a room of idle packages
+//! woke every seat in it, each spending a turn to say the block was not its.
 
 use super::*;
 
@@ -73,7 +74,7 @@ fn the_tools_kind_list_is_the_rooms_own() {
 }
 
 #[test]
-fn an_fyi_rings_only_the_reader_it_names_and_a_blocker_is_a_full_turn() {
+fn an_fyi_and_a_blocker_ring_only_the_reader_they_name() {
     let scratch = Scratch::new("wake");
     let path = scratch.0.join("room.sock");
     let server =
@@ -145,32 +146,75 @@ fn an_fyi_rings_only_the_reader_it_names_and_a_blocker_is_a_full_turn() {
     assert!(noted.cheap, "an fyi woke a full turn: {noted:?}");
     rung.lock().unwrap().clear();
 
-    // A `blocker` rings even though nothing in it names this session, and its note is a full turn.
-    // It goes to the project room: `host` takes only what names somebody, and a blocker names the
-    // state of the box rather than a reader.
+    // A `blocker` that names nobody is a NOTE for a session that is not waiting on it: the person's
+    // connection and the poster's lead are rung, and an idle package of the room takes the line with
+    // its next turn instead of spending one on it. It goes to the project room: `host` takes only
+    // what names somebody, and a blocker names the state of the box rather than a reader.
     other
         .call(
             "say",
             &json!({"text": "the disk is full on lubuntu1", "kind": "blocker"}),
         )
         .expect("a blocker");
-    let deadline = std::time::Instant::now() + crate::testing::PATIENCE;
-    while std::time::Instant::now() < deadline && wake::waiting(me_id) == 0 {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    assert!(
+        a_note_is_waiting(me_id),
+        "the unnamed blocker never reached `{me_id}`'s queue"
+    );
+    assert!(
+        !rung.lock().unwrap().iter().any(|s| s == me_id),
+        "a blocker that names nobody rang the bell: {:?}",
+        rung.lock().unwrap()
+    );
     let taken = wake::take_wake(me_id);
     let line = taken
         .text()
         .into_iter()
         .find(|l| l.contains("the disk is full"))
         .unwrap_or_else(|| panic!("the blocker was not noted: {taken:?}"));
-    assert!(!taken.cheap, "a blocker woke a cheap turn: {taken:?}");
+    assert!(
+        taken.cheap,
+        "a blocker that names nobody woke a full turn: {taken:?}"
+    );
     assert!(line.contains(", blocker"), "{line}");
-    assert!(!line.contains("passing by"), "{line}");
+    assert!(
+        line.contains("passing by"),
+        "a bystander is not told the blocker passes it by: {line}"
+    );
+    rung.lock().unwrap().clear();
+
+    // The blocker that DOES name this session is the one that waits on it: the bell rings, and the
+    // note is a full turn with no `passing by` in it.
+    other
+        .call(
+            "say",
+            &json!({
+                "text": "@s-a-kinds your gate is stuck until the disk is freed",
+                "kind": "blocker"
+            }),
+        )
+        .expect("a blocker that names this session");
+    let deadline = std::time::Instant::now() + crate::testing::PATIENCE;
+    while std::time::Instant::now() < deadline && !rung.lock().unwrap().iter().any(|s| s == me_id) {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     assert!(
         rung.lock().unwrap().iter().any(|s| s == me_id),
-        "a blocker did not ring: {:?}",
+        "a blocker that names a session did not ring it: {:?}",
         rung.lock().unwrap()
+    );
+    let taken = wake::take_wake(me_id);
+    let line = taken
+        .text()
+        .into_iter()
+        .find(|l| l.contains("the disk is freed"))
+        .unwrap_or_else(|| panic!("the named blocker was not noted: {taken:?}"));
+    assert!(
+        !taken.cheap,
+        "a blocker that names a session woke a cheap turn: {taken:?}"
+    );
+    assert!(
+        !line.contains("passing by"),
+        "the seat a blocker waits on reads it as passing by: {line}"
     );
     the_ack_landed(&server, me_id);
     server.stop();

@@ -270,11 +270,12 @@ fn an_ask_says_who_it_is_for_and_is_held_for_them() {
     assert_eq!(question.to.as_deref(), Some(want.as_str()));
 }
 
-/// An `fyi` asks nothing of the room it sits in - it is a note there - and everything of the room
-/// it NAMES: a mention is an address, so it wakes that reader and nobody else. A `blocker` is the
-/// opposite - it rings the room it was said in and the target it names.
+/// An `fyi`, a `decision` and a `blocker` ask nothing of the room they sit in - they are notes there
+/// - and everything of the room they NAME: a mention is an address, so it wakes that reader and
+/// nobody else. A `blocker` is the operator's and the poster's lead's besides that (see
+/// [`a_blocker_rings_the_operator_and_the_lead_and_starts_no_turn_in_the_rest_of_the_room`]).
 #[test]
-fn an_fyi_wakes_only_the_reader_it_names_and_a_blocker_wakes_its_room_and_its_target() {
+fn an_fyi_a_decision_and_a_blocker_wake_only_the_reader_they_name() {
     let dir = Scratch::new();
     let server = Server::serve(&dir.0.join("room.sock"), Room::new()).expect("a coordinator");
     let a = seat(&server, "s-a", Seat::Session);
@@ -325,13 +326,24 @@ fn an_fyi_wakes_only_the_reader_it_names_and_a_blocker_wakes_its_room_and_its_ta
 
     let blocker = said(a.say("b", SayKind::Blocker, "the disk is full", None));
     assert!(
-        blocker.wakes("s-b", false, |r: &str| r == chat::project_room(A)),
-        "a blocker did not wake the room it was said in"
+        blocker.reaches("s-b", false, |r: &str| r == chat::project_room(A)),
+        "a blocker did not reach the room it was said in"
     );
-    assert_eq!(blocker.reach(false), chat::Reach::Addressed);
+    assert!(
+        !blocker.wakes("s-b", false, |r: &str| r == chat::project_room(A)),
+        "a blocker started a turn in a seat of the room that asks nothing of it"
+    );
+    assert_eq!(blocker.reach(false), chat::Reach::Passing);
     assert!(
         !blocker.reaches("s-b", false, |_| false),
         "a blocker reached a session in another room"
+    );
+    // The seat it NAMES is addressed by it, and is woken.
+    let blocked = said(a.say("b2", SayKind::Blocker, "@s-b the disk is full", None));
+    assert_eq!(blocked.reach(true), chat::Reach::Addressed);
+    assert!(
+        blocked.wakes("s-b", true, |r: &str| r == chat::project_room(A)),
+        "a blocker does not wake the one seat it is waiting on"
     );
 
     // A dm is addressed to one person, so even an fyi wakes that person and nobody else.
@@ -779,5 +791,102 @@ fn an_fyi_to_all_wakes_no_seat_of_a_full_project_room() {
         woke(a.say("f2", SayKind::Fyi, "@s-pk3 your port moved", None)).len(),
         1,
         "a named fyi wakes the seat it names"
+    );
+}
+
+/// A `blocker` is the operator's to unblock and the poster's lead's to carry on with: it rings
+/// those two connections and starts no turn in the room's other idle packages, which read it as a
+/// note. On 2026-12-28 a placement blocker (#9239) and a package's permission blocker (#9265) woke
+/// about ten and about fifteen sessions each, and every one of them spent a turn saying "not mine".
+#[test]
+fn a_blocker_rings_the_operator_and_the_lead_and_starts_no_turn_in_the_rest_of_the_room() {
+    let dir = Scratch::new();
+    let server = Server::serve(&dir.0.join("room.sock"), Room::new()).expect("a coordinator");
+    let a = seat(&server, "s-a", Seat::Session);
+    let lead = seat(&server, "s-lead", Seat::Session);
+    let op = seat(&server, "operator", Seat::Operator);
+    let packages: Vec<Seated> = (0..5)
+        .map(|n| seat(&server, &format!("s-pk{n}"), Seat::Session))
+        .collect();
+
+    // The room knows a seat DRIVES the poster from the dm that gave it its work. That seat is the
+    // one who can unblock the package, and the only one besides the person the bell is for.
+    lead.say("brief", SayKind::Post, "you are on the wake rules", Some("s-a"));
+    for seat in [&a, &lead, &op] {
+        seat.heard();
+    }
+
+    let (blocker, rang) = match a.say("b", SayKind::Blocker, "the disk is full", None) {
+        Response::Said { message, woke, .. } => (message, woke),
+        other => panic!("expected the line to be said: {other:?}"),
+    };
+    assert_eq!(
+        rang,
+        vec!["operator".to_string(), "s-lead".to_string()],
+        "a blocker rang a seat of the room that was neither the operator nor the poster's lead"
+    );
+    for p in &packages {
+        let heard = p.heard();
+        let (m, names_you) = heard
+            .iter()
+            .find(|(m, _)| m.text == "the disk is full")
+            .unwrap_or_else(|| panic!("the blocker never reached the room as a note: {heard:?}"));
+        assert!(!names_you, "a blocker named a bystander it asks nothing of");
+        assert_eq!(m.reach(*names_you), chat::Reach::Passing);
+        assert!(
+            m.delivered(*names_you, 600).contains("passing by"),
+            "a bystander reads a blocker as a note: {}",
+            m.delivered(*names_you, 600)
+        );
+    }
+    // The two it rings are told so: the header carries no `passing by` for either.
+    for (who, note) in [(&lead, "the lead"), (&op, "the operator")] {
+        let heard = who.heard();
+        let (m, names_you) = heard
+            .iter()
+            .find(|(m, _)| m.seq == blocker.seq)
+            .unwrap_or_else(|| panic!("{note} was never pushed the blocker: {heard:?}"));
+        assert!(names_you, "{note} was not flagged by the blocker");
+        assert!(
+            !m.delivered(*names_you, 600).contains("passing by"),
+            "{note} reads the blocker as passing by: {}",
+            m.delivered(*names_you, 600)
+        );
+    }
+}
+
+/// A `decision` says what was settled; it asks nothing of the idle packages of the room it is said
+/// in. It rings whom it NAMES and reaches the rest as a note, which is the rule an `fyi` keeps.
+#[test]
+fn a_decision_that_names_nobody_starts_no_turn_in_the_room() {
+    let dir = Scratch::new();
+    let server = Server::serve(&dir.0.join("room.sock"), Room::new()).expect("a coordinator");
+    let a = seat(&server, "s-a", Seat::Session);
+    let packages: Vec<Seated> = (0..5)
+        .map(|n| seat(&server, &format!("s-pk{n}"), Seat::Session))
+        .collect();
+    let woke = |r: Response| match r {
+        Response::Said { woke, .. } => woke,
+        other => panic!("expected the line to be said: {other:?}"),
+    };
+
+    assert_eq!(
+        woke(a.say("d", SayKind::Decision, "land m-3 before m-4", None)),
+        Vec::<String>::new(),
+        "a decision that names nobody woke a seat"
+    );
+    for p in &packages {
+        let heard = p.heard();
+        let (m, names_you) = heard
+            .iter()
+            .find(|(m, _)| m.text == "land m-3 before m-4")
+            .unwrap_or_else(|| panic!("the decision never reached the room as a note: {heard:?}"));
+        assert!(!names_you, "a decision named a bystander it asks nothing of");
+        assert_eq!(m.reach(*names_you), chat::Reach::Passing);
+    }
+    assert_eq!(
+        woke(a.say("d2", SayKind::Decision, "@s-pk3 land m-3 first", None)).len(),
+        1,
+        "a decision that names a seat wakes it"
     );
 }
