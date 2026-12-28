@@ -396,6 +396,9 @@ pub struct App {
     /// it was inserted as. The list is not the truth about what is sent, the chip text in the
     /// editor is; this is only what turns it back into an `Attachment` at send time.
     pub(crate) chips: Vec<crate::app::attachments::Chip>,
+    /// The chips' pictures as the terminal holds them: ids, boxes, and the chips whose bytes
+    /// would not make a thumbnail. See `app::chip_pictures`.
+    pub(crate) chip_thumbs: crate::app::chip_pictures::ChipThumbs,
     /// The places `alt-s` attached from the editor: drawn on the composer's bottom edge and sent as
     /// the prompt's `context`. Separate from `chips` because the label is NOT the operator's text -
     /// the daemon writes the block, so nothing of it may sit in the words.
@@ -1772,6 +1775,7 @@ impl App {
             call_stop_asked: None,
             queue_lane: false,
             chips: Vec::new(),
+            chip_thumbs: crate::app::chip_pictures::ChipThumbs::default(),
             contexts: Vec::new(),
             outcomes: Vec::new(),
             ask_tints: Vec::new(),
@@ -2353,6 +2357,7 @@ pub(crate) mod chat_input;
 pub(crate) mod chat_media;
 pub(crate) mod chat_nav;
 pub(crate) mod chat_plugin;
+mod chip_pictures;
 mod commands;
 mod composer;
 mod context;
