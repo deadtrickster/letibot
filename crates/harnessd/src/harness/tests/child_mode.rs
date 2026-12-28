@@ -210,6 +210,50 @@ fn a_grandchild_comes_back_at_the_point_its_root_widened_to() {
     );
 }
 
+/// A session a Claude Code seat started has nobody's mode above it, so its row is its own word for
+/// its children too, wider than the daemon's default or not, whatever mark an open left on it.
+#[test]
+fn a_seats_session_hands_its_children_the_mode_on_its_row() {
+    let dir = Scratch::new("child-mode-seat");
+    let store = crate::modes::ModeStore::load(&dir.0.join("sessions.db"));
+    let registry = letibot_sessionlog::Registry::new();
+    registry
+        .adopt(
+            Hub::new("s-seated"),
+            "",
+            letibot_sessionlog::SessionWiring {
+                workspace: dir.0.to_string_lossy().into_owned(),
+                ..Default::default()
+            },
+            Some("cc-starter".into()),
+        )
+        .expect("the registry takes it");
+    let handed = || {
+        super::super::open::stored_point(
+            &store,
+            &registry,
+            "s-seated",
+            Mode::WRITES_ALLOWED,
+            &dir.0,
+        )
+        .name
+    };
+    let when = Some("2026-12-12T00:00:00Z");
+    store
+        .set_session("s-seated", Mode::ALLOW_ALL_HERE, when)
+        .expect("the row");
+    assert_eq!(handed(), Mode::ALLOW_ALL_HERE.name);
+    store
+        .record_inherited(
+            "s-seated",
+            Mode::ALLOW_ALL_HERE,
+            when,
+            crate::modes::POINT_INHERITED,
+        )
+        .expect("the row");
+    assert_eq!(handed(), Mode::ALLOW_ALL_HERE.name);
+}
+
 #[test]
 fn a_parent_that_narrows_narrows_its_child() {
     let dir = Scratch::new("child-mode-narrow");
