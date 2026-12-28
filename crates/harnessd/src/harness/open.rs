@@ -3777,6 +3777,25 @@ impl Harness {
         // handed. Filled with the ASKED point, the cell narrowed every `--mode allow-all` child.
         *point_cell.lock().unwrap_or_else(|e| e.into_inner()) = cfg.mode;
 
+        // A package's `allow-all` is its start's, and the daemon that reopens it is given another
+        // `--mode`, so the point is kept as the session's own. Never over a row that is there,
+        // readable or not, and not for a person's flag, which is that run's alone.
+        if cfg.parent_session_id.is_none()
+            && cfg.parent_seat.is_some()
+            && cfg.mode.name == letibot_tools::mode::Mode::ALLOW_ALL_HERE.name
+            && mode_source.starts_with(FLAG_SOURCE)
+        {
+            let modes = parts.mode_store.read().unwrap_or_else(|e| e.into_inner());
+            if matches!(modes.session_row(&cfg.session_id), (None, None))
+                && let Err(e) = modes.set_session(&cfg.session_id, cfg.mode, None)
+            {
+                notes.push(format!(
+                    "this session's `allow-all` could not be recorded, so a restart will not \
+                     bring it back: {e}"
+                ));
+            }
+        }
+
         // And a CHILD's opening point is written on its own row, with whose it is: a child's mode
         // is its parent's live mode at spawn, consent included, and the store must be able to say
         // what a child ran at. It is a record, not a choice, so a later open reads it as a copy
