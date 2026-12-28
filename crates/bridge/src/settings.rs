@@ -40,7 +40,9 @@ impl BridgeSettings {
     /// Read the `[bridge]` table out of a whole `leticode.toml`. A file with no such table is the
     /// default, which is off.
     pub fn from_toml(text: &str) -> Result<BridgeSettings, String> {
-        let doc: toml::Value = toml::from_str(text).map_err(|e| e.to_string())?;
+        let doc: toml::Value = toml::from_str(text).map_err(|e: toml::de::Error| {
+            letibot_config_ref::redact::toml_error(text, e.span(), e.message())
+        })?;
         match doc.get("bridge") {
             None => Ok(BridgeSettings::default()),
             Some(value) => {

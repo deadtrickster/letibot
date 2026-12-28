@@ -98,7 +98,10 @@ impl Settings {
 
     /// One file's two tables. No `[gc]` and no `[firecode]` is the empty settings.
     pub fn parse(path: &Path, text: &str) -> Result<Settings, String> {
-        let file: File = toml::from_str(text).map_err(|e| format!("{}: {e}", path.display()))?;
+        let file: File = toml::from_str(text).map_err(|e: toml::de::Error| {
+            let why = letibot_config_ref::redact::toml_error(text, e.span(), e.message());
+            format!("{}: {why}", path.display())
+        })?;
         let mut out = Settings {
             path: Some(path.to_path_buf()),
             ..Settings::default()

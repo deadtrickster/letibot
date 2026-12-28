@@ -32,9 +32,9 @@ impl Edits {
 
 /// `text` with `edits` applied. Comments, order and spacing outside the edited values are kept.
 pub fn apply(text: &str, edits: &Edits) -> Result<String, String> {
-    let mut doc: toml_edit::DocumentMut = text
-        .parse()
-        .map_err(|e: toml_edit::TomlError| format!("{e}"))?;
+    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| {
+        crate::redact::toml_error(text, e.span(), e.message())
+    })?;
     for (path, value) in &edits.set {
         let segments = segments(path)?;
         let new = value

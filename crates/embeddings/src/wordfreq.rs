@@ -61,7 +61,10 @@ struct Raw {
 impl Settings {
     /// A whole `leticode.toml`. `Ok(None)` is a file with no `[wordfreq]` table.
     pub fn from_toml(text: &str) -> Result<Option<Settings>, String> {
-        let doc: toml::Table = toml::from_str(text).map_err(|e| format!("[wordfreq]: {e}"))?;
+        let doc: toml::Table = toml::from_str(text).map_err(|e: toml::de::Error| {
+            let why = letibot_config_ref::redact::toml_error(text, e.span(), e.message());
+            format!("[wordfreq]: {why}")
+        })?;
         let Some(value) = doc.get("wordfreq") else {
             return Ok(None);
         };

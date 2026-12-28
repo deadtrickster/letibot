@@ -45,11 +45,16 @@ fn redact_toml(text: &str) -> Result<Redacted, String> {
     // own words so the operator can fix it.
     let mut doc: toml_edit::DocumentMut = text
         .parse()
-        .map_err(|e: toml_edit::TomlError| format!("{e}"))?;
+        .map_err(|e: toml_edit::TomlError| toml_error(text, e.span(), e.message()))?;
     let mut count = 0;
     walk(doc.as_table_mut(), false, &mut count);
+    let shown: String = doc
+        .to_string()
+        .split_inclusive('\n')
+        .map(|line| commented_out(line, &mut count))
+        .collect();
     Ok(Redacted {
-        text: doc.to_string(),
+        text: shown,
         count,
         note: if count == 0 {
             "no credential value in this file".into()
@@ -60,6 +65,52 @@ fn redact_toml(text: &str) -> Result<Redacted, String> {
             )
         },
     })
+}
+
+/// A comment line that is a setting switched off keeps its credential hidden too: a token moved to
+/// a file is often left behind in one.
+fn commented_out(line: &str, count: &mut usize) -> String {
+    let body = line.trim_start().trim_start_matches('#');
+    let lead = &line[..line.len() - body.len()];
+    if !lead.contains('#') {
+        return line.to_string();
+    }
+    let Ok(mut doc) = body.parse::<toml_edit::DocumentMut>() else {
+        return line.to_string();
+    };
+    let before = *count;
+    walk(doc.as_table_mut(), false, count);
+    if *count == before {
+        line.to_string()
+    } else {
+        format!("{lead}{doc}")
+    }
+}
+
+/// A TOML refusal as a place and a reason. The parser's own `Display` quotes the source line, and
+/// in these files that line can hold a credential, so every reader of one words it here.
+///
+/// A value of the wrong type also gets its key, which the reason alone does not name.
+pub fn toml_error(text: &str, span: Option<std::ops::Range<usize>>, message: &str) -> String {
+    let why = message.trim().replace('\n', ", ");
+    let Some(before) = span.and_then(|s| text.get(..s.start)) else {
+        return why;
+    };
+    let line = before.matches('\n').count() + 1;
+    let start = before.rfind('\n').map_or(0, |i| i + 1);
+    let column = before[start..].chars().count() + 1;
+    // Only a file that parses has a key left of its `=`; in a broken one it can be half a value.
+    let key = before[start..]
+        .split_once('=')
+        .map(|(k, _)| k.trim())
+        .filter(|k| {
+            !k.is_empty()
+                && k.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+                && text.parse::<toml_edit::DocumentMut>().is_ok()
+        })
+        .map_or(String::new(), |k| format!(" (`{k}`)"));
+    format!("TOML error at line {line}, column {column}{key}: {why}")
 }
 
 /// `all` while the walk is inside a table whose values are credentials whatever they are called:
