@@ -919,8 +919,9 @@ fn background_tasks_open_and_settle() {
     assert_eq!(m.line(opened), vec![Out::TurnOpened]);
 }
 
-/// The reaper never closes a turn, spares open background work until the silence cap, and
-/// closes a quiet idle process.
+/// The reaper never closes a turn, spares open background work, and closes a quiet idle process.
+/// A long check is silent by nature: closing at half an hour ended a package's 43-minute check with
+/// no news of it (2026-12-28), so the silence that means a wedged process is a long one.
 #[test]
 fn the_reaper_spares_turns_and_live_background_work() {
     let min = Duration::from_secs(60);
@@ -928,7 +929,9 @@ fn the_reaper_spares_turns_and_live_background_work() {
     assert_eq!(reap_verdict(false, 0, 9 * min), None);
     assert_eq!(reap_verdict(false, 0, 10 * min), Some(Reap::Idle));
     assert_eq!(reap_verdict(false, 2, 20 * min), None);
-    assert_eq!(reap_verdict(false, 2, 30 * min), Some(Reap::Silent));
+    assert_eq!(reap_verdict(false, 2, 30 * min), None);
+    assert_eq!(reap_verdict(false, 2, 3 * 60 * min), None);
+    assert_eq!(reap_verdict(false, 2, 6 * 60 * min), Some(Reap::Silent));
 }
 
 /// The rm guard: inside the working folder passes; outside it, a home path, a climb out with
