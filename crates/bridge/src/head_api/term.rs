@@ -8,11 +8,14 @@
 //!
 //! * `0x01` output, server to client, at most [`OUT_CHUNK`] bytes of what the pty wrote.
 //! * `0x02` input, client to server, written to the pty as is.
-//! * `0x03` control JSON, both ways: the server's `hello` first, the client's `resize`, and the
-//!   server's `exited` (with `why`, never omitted) before its close frame.
+//! * `0x03` control JSON, both ways: the server's `hello` first, the client's `resize`, the
+//!   server's `mark` for every OSC 133 prompt mark in the output (`marks` in the hello), and
+//!   the server's `exited` (with `why`, never omitted) before its close frame.
 //!
 //! A client message over [`MAX_MESSAGE`] bytes (tag included) is closed with 1009, so a paste is
 //! sent in pieces.
+//!
+//! The control types a server may send grow; a client ignores the ones it does not know.
 
 use std::collections::VecDeque;
 use std::fs::File;
@@ -30,8 +33,13 @@ use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 
 use crate::browser::http::Request;
+use letibot_tools::exec::marks;
 
 pub const PATH_TERM: &str = "/v1/term";
+
+/// The semantic-mark scheme whose positions this server reports: FinalTerm's OSC 133. Named in
+/// the `hello` so a client knows what the `mark` messages mean without being told out of band.
+pub const MARK_SCHEME: &str = "133";
 
 pub const STREAM_OUT: u8 = 0x01;
 pub const STREAM_IN: u8 = 0x02;
@@ -366,6 +374,46 @@ fn tagged(tag: u8, bytes: &[u8]) -> Vec<u8> {
 
 fn control(v: &Value) -> Vec<u8> {
     tagged(STREAM_CONTROL, v.to_string().as_bytes())
+}
+
+/// The `mark` message for one mark: which of the four, where its introducer sits in the output
+/// stream, and the exit code when a `D` carried one. The mark itself stays in the bytes
+/// untouched — the message is for a client that wants to jump to it, not for its terminal.
+fn mark_frame(m: &marks::Located) -> Vec<u8> {
+    let mut v = json!({ "type": "mark", "mark": m.mark.code(), "at": m.at });
+    if let Some(code) = m.exit {
+        v["exit"] = json!(code);
+    }
+    control(&v)
+}
+
+/// One read of the pty: the bytes go out exactly as they were read, and after them one message
+/// per mark this read completed. One queue for both, so a mark never arrives ahead of the bytes
+/// that carry it and a client can hold a jump until the stream reaches it.
+fn queue_output(outbox: &Outbox, scanner: &mut marks::Scanner, bytes: &[u8]) -> bool {
+    let found = scanner.push(bytes);
+    if !outbox.output(tagged(STREAM_OUT, bytes)) {
+        return false;
+    }
+    found.iter().all(|m| outbox.output(mark_frame(m)))
+}
+
+/// The `hello`: what the terminal runs, the first size, and what this socket publishes. A
+/// client that does not read `marks` ignores the `mark` messages it does not know.
+fn hello_for(p: &Prepared, host: &str) -> Value {
+    let mut hello = json!({
+        "type": "hello",
+        "target": p.target.word(),
+        "host": host,
+        "rows": p.rows,
+        "cols": p.cols,
+        "marks": MARK_SCHEME,
+    });
+    match &p.target {
+        Target::Byobu { name } => hello["name"] = json!(name),
+        Target::Tui { session } => hello["session"] = json!(session),
+    }
+    hello
 }
 
 /// What the reader hands on after reassembling fragments.
@@ -711,17 +759,7 @@ pub fn serve(stream: TcpStream, p: Prepared, label: &str, host: &str, cmd: Comma
     }
     eprintln!("letibot-mcp head-api: term open {what}");
     let outbox = Arc::new(Outbox::default());
-    let mut hello = json!({
-        "type": "hello",
-        "target": p.target.word(),
-        "host": host,
-        "rows": p.rows,
-        "cols": p.cols,
-    });
-    match &p.target {
-        Target::Byobu { name } => hello["name"] = json!(name),
-        Target::Tui { session } => hello["session"] = json!(session),
-    }
+    let hello = hello_for(&p, host);
     outbox.control(control(&hello));
 
     let writer = {
@@ -744,12 +782,13 @@ pub fn serve(stream: TcpStream, p: Prepared, label: &str, host: &str, cmd: Comma
             .name("head-api-term-pty".into())
             .spawn(move || {
                 let mut buf = vec![0u8; OUT_CHUNK];
+                let mut scanner = marks::Scanner::new();
                 let mut fell_behind = false;
                 loop {
                     match (&*master).read(&mut buf) {
                         Ok(0) => break,
                         Ok(n) => {
-                            if !outbox.output(tagged(STREAM_OUT, &buf[..n])) {
+                            if !queue_output(&outbox, &mut scanner, &buf[..n]) {
                                 fell_behind = true;
                                 break;
                             }
@@ -1183,5 +1222,165 @@ mod tests {
         assert!(q.closing && q.low.is_empty());
         let exited: Value = serde_json::from_slice(&q.high[0][3..]).unwrap();
         assert_eq!(exited["why"], "the reader fell behind");
+    }
+
+    /// The `hello` names the mark scheme it publishes, for both targets, and keeps what it said
+    /// before: a client that read the old hello reads this one.
+    #[test]
+    fn the_hello_names_the_mark_scheme_it_publishes() {
+        let byobu = hello_for(
+            &Prepared {
+                key: "k".into(),
+                target: Target::Byobu {
+                    name: "letichat".into(),
+                },
+                rows: 24,
+                cols: 80,
+            },
+            "box1",
+        );
+        assert_eq!(byobu["marks"], MARK_SCHEME);
+        assert_eq!(byobu["name"], "letichat");
+        assert_eq!(byobu["host"], "box1");
+        let tui = hello_for(
+            &Prepared {
+                key: "k".into(),
+                target: Target::Tui {
+                    session: "s-1.x".into(),
+                },
+                rows: 40,
+                cols: 200,
+            },
+            "box1",
+        );
+        assert_eq!(tui["marks"], MARK_SCHEME);
+        assert_eq!(tui["session"], "s-1.x");
+    }
+
+    /// The `mark` message: the mark's own letter, its byte offset, and an `exit` only when a
+    /// `D` carried one — a `C` that claimed an exit code would be a second answer to a question
+    /// nobody asked.
+    #[test]
+    fn a_mark_message_names_the_mark_its_place_and_an_ends_code() {
+        let decode = |f: Vec<u8>| -> Value {
+            assert_eq!(f[2], STREAM_CONTROL);
+            serde_json::from_slice(&f[3..]).unwrap()
+        };
+        assert_eq!(
+            decode(mark_frame(&marks::Located {
+                mark: marks::Mark::Output,
+                at: 41,
+                exit: None,
+            })),
+            json!({ "type": "mark", "mark": "C", "at": 41 })
+        );
+        assert_eq!(
+            decode(mark_frame(&marks::Located {
+                mark: marks::Mark::End,
+                at: 7,
+                exit: Some(7),
+            })),
+            json!({ "type": "mark", "mark": "D", "at": 7, "exit": 7 })
+        );
+    }
+
+    /// One read that completes two marks queues the bytes first and the two messages after them,
+    /// on the OUTPUT queue. The control queue drains ahead of output, so a mark sent there
+    /// could reach a client before the bytes it points into.
+    #[test]
+    fn a_reads_marks_are_queued_behind_its_bytes_and_not_ahead_of_them() {
+        let o = Outbox::default();
+        let mut s = marks::Scanner::new();
+        assert!(queue_output(
+            &o,
+            &mut s,
+            b"prompt \x1b]133;A\x07$ \x1b]133;B\x07"
+        ));
+        let got: Vec<Vec<u8>> = (0..3).map(|_| o.next().unwrap()).collect();
+        assert_eq!(got[0][2], STREAM_OUT);
+        assert_eq!(&got[0][3..], b"prompt \x1b]133;A\x07$ \x1b]133;B\x07");
+        assert_eq!(got[1][2], STREAM_CONTROL);
+        assert_eq!(got[2][2], STREAM_CONTROL);
+        // The offsets count the whole output stream, not this read alone: `prompt ` is 7 bytes,
+        // the `A` mark 8, `$ ` 2, so the `B` introducer sits at 17.
+        assert_eq!(
+            serde_json::from_slice::<Value>(&got[1][3..]).unwrap()["at"],
+            7
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&got[2][3..]).unwrap()["at"],
+            17
+        );
+        // A read with no mark in it queues the bytes and nothing else.
+        assert!(queue_output(&o, &mut s, b"plain output\n"));
+        let next = o.next().unwrap();
+        assert_eq!(next[2], STREAM_OUT);
+    }
+
+    /// The whole route, over a real pty and a real websocket: a program that writes the marks
+    /// reaches the client as its own bytes, unchanged, with one `mark` message per mark, each at
+    /// the place the received stream says it is.
+    #[test]
+    fn a_shells_marks_reach_the_client_after_the_bytes_that_carry_them() {
+        let mut cmd = Command::new("sh");
+        cmd.args([
+            "-c",
+            // The two prompt marks, a line, and an end that says `7`.
+            "printf '%b' '\\033]133;A\\007lt$ \\033]133;B\\007one\\n\\033]133;D;7\\007'",
+        ]);
+        let (mut c, server) = open(cmd);
+        let frames = server_frames(&mut c);
+        server.join().unwrap();
+
+        let ctl = control_of(&frames);
+        assert_eq!(ctl.first().unwrap()["marks"], MARK_SCHEME);
+        let marks: Vec<Value> = ctl
+            .iter()
+            .filter(|v| v["type"] == "mark")
+            .cloned()
+            .collect();
+        let words: Vec<(&str, Option<i64>)> = marks
+            .iter()
+            .map(|v| {
+                (
+                    v["mark"].as_str().unwrap(),
+                    v.get("exit").and_then(Value::as_i64),
+                )
+            })
+            .collect();
+        assert_eq!(
+            words,
+            vec![("A", None), ("B", None), ("D", Some(7))],
+            "the marks the client was told about"
+        );
+
+        // The marks are the client's terminal's to act on: none of them was taken out.
+        let stream = output_of(&frames);
+        let bytes = stream.as_bytes();
+        for m in &marks {
+            let at = m["at"].as_u64().unwrap() as usize;
+            assert_eq!(
+                &bytes[at..at + 6],
+                b"\x1b]133;",
+                "the offset {at} is not a mark in the stream the client received"
+            );
+        }
+        // And no mark is announced before the bytes that carry it have been sent.
+        let mut sent = 0usize;
+        for (_, p) in &frames {
+            match p.first() {
+                Some(&STREAM_OUT) => sent += p.len() - 1,
+                Some(&STREAM_CONTROL) => {
+                    let v: Value = serde_json::from_slice(&p[1..]).unwrap();
+                    if v["type"] == "mark" {
+                        assert!(
+                            (v["at"].as_u64().unwrap() as usize) < sent,
+                            "a mark was announced before its bytes: {v}"
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 }
