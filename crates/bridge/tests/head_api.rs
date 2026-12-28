@@ -13968,7 +13968,8 @@ fn save_as_project_appends_a_row_and_keeps_the_file() {
     );
 }
 
-/// A package over two projects: one row for the task, a change in each, and each project lists it.
+/// A package over two projects: one row for the task, a change per repo, and each
+/// project lists it once.
 #[test]
 fn a_package_is_read_whole_and_under_each_of_its_projects() {
     use letibot_tokencore::store::{ChangeState, OwnerKind, OwnerRow, PackageChange, PackageRow};
@@ -13981,9 +13982,9 @@ fn a_package_is_read_whole_and_under_each_of_its_projects() {
          [project.rano]\nfolders = { lab2x1 = \"/w/rano\" }\n\
          [project.letichat]\nfolders = { lab2x1 = \"/w/letichat\" }\n",
     );
-    let change = |project: &str, state| PackageChange {
+    let change = |project: &str, repo: &str, state| PackageChange {
         project: project.into(),
-        repo: format!("/w/{project}"),
+        repo: repo.into(),
         branch: "pk/12345678/fix".into(),
         base_sha: "a".repeat(40),
         state,
@@ -14002,8 +14003,9 @@ fn a_package_is_read_whole_and_under_each_of_its_projects() {
             created_ms: 10,
             updated_ms: 20,
             changes: vec![
-                change("letibot", ChangeState::Pushed),
-                change("rano", ChangeState::Landed),
+                change("letibot", "/w/letibot", ChangeState::Pushed),
+                change("letibot", "/w/letibot-web", ChangeState::Checked),
+                change("rano", "/w/rano", ChangeState::Landed),
             ],
         })
         .expect("stored");
@@ -14015,10 +14017,10 @@ fn a_package_is_read_whole_and_under_each_of_its_projects() {
             serde_json::from_str::<Value>(&text).unwrap_or(Value::Null),
         )
     };
-    let json_change = |project: &str, state: &str| {
+    let json_change = |project: &str, repo: &str, state: &str| {
         json!({
             "project": project,
-            "repo": format!("/w/{project}"),
+            "repo": repo,
             "branch": "pk/12345678/fix",
             "base_sha": "a".repeat(40),
             "state": state,
@@ -14034,7 +14036,11 @@ fn a_package_is_read_whole_and_under_each_of_its_projects() {
         "owner_state": "live",
         "created_ms": 10,
         "updated_ms": 20,
-        "changes": [json_change("letibot", "pushed"), json_change("rano", "landed")],
+        "changes": [
+            json_change("letibot", "/w/letibot", "pushed"),
+            json_change("letibot", "/w/letibot-web", "checked"),
+            json_change("rano", "/w/rano", "landed"),
+        ],
     });
     let (status, v) = get("/v1/packages");
     assert_eq!((status, &v), (200, &json!({ "packages": [want] })));
