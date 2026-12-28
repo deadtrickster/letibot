@@ -2482,6 +2482,37 @@ fn session_name(raw: &str, key: &str) -> Result<String, String> {
     })
 }
 
+/// The one fact about this box's firecode taps a start needs BEFORE it commits to a boot: the
+/// sentence naming the shortage when every tap is held, `None` when one is free or the box
+/// cannot be read - no facts never refuse, and a wrong refusal stops work.
+///
+/// Only a VM on THIS box is asked. On `host:NAME:vm` the taps belong to that machine, and
+/// reading this box's would be a guess about another's.
+fn no_free_tap() -> Option<String> {
+    let c = letibot_tools::firecode::taps::here()?;
+    if !c.full() {
+        return None;
+    }
+    let mut said = format!("no free firecode tap: {}", c.busy_line());
+    let holders = c.holders();
+    if !holders.is_empty() {
+        said.push_str(&format!("; held by {}", holders.join("; ")));
+    }
+    Some(said)
+}
+
+/// Is this start failure the VM tap shortage - said here before the boot, or by `firecode up`
+/// after it got a boot slot and still could not make a tap? A door answers `no_vm_slot` and
+/// offers this box for either, because they are one shortage told at two moments.
+pub(crate) fn vm_slot_shortage(why: &str) -> bool {
+    let flat = why.split_whitespace().collect::<Vec<_>>().join(" ");
+    flat.contains("no free firecode tap")
+        || (flat.contains("tap")
+            && (flat.contains("needs tap")
+                || flat.contains("slots below this one were taken")
+                || (flat.contains("tap(s) exist") && flat.contains("have carrier"))))
+}
+
 /// The first line of a message, for a listing row - a status line is one line, and a
 /// report of forty lines in a table is a table nobody reads.
 fn first_line(text: &str) -> String {
@@ -2539,6 +2570,18 @@ fn place_start(
             &letibot_harnessd::seat_default::Doctor,
         )?,
     };
+    // A VM somebody PINNED is refused here rather than booted: with every tap held the boot
+    // queues for minutes and dies in `firecode up`, which leaves the caller with a crash log
+    // instead of a choice. The ask is not moved in silence either - the offer is this box, by
+    // name, and the shortage says who is holding the taps.
+    if placement == Placement::Firecode
+        && let Some(shortage) = no_free_tap()
+    {
+        return Err(format!(
+            "nothing was started: {shortage}. Nothing was booted and nothing was queued: wait \
+             for one of those VMs to come down, or run it on this box with `vm: false`",
+        ));
+    }
     if let Ok(d) = daemon::resolve(worktree)
         && daemon::is_up(&d.socket)
         && d.placement.as_ref() != Some(&placement)
@@ -2888,7 +2931,22 @@ fn seat_placement(
         Some(_) => None,
         None => crate::daemon::placement_here(Path::new(worktree)),
     };
-    Ok(seat_placement_with(asked, default, unreadable, up, ready))
+    // The file asked for a VM and nobody said otherwise: a box whose taps are every one held is
+    // the same kind of fact as a box with no firecode at all, so it gets the same fallback - the
+    // session runs here with one sentence. Asked only when no daemon has already booted the VM
+    // this session would join, which needs no tap of its own.
+    let no_tap = match (&asked, &up, default) {
+        (None, None, seat_default::SeatDefault::Vm) => no_free_tap(),
+        _ => None,
+    };
+    Ok(seat_placement_with(
+        asked,
+        default,
+        unreadable,
+        up,
+        ready,
+        no_tap.as_deref(),
+    ))
 }
 
 /// The decision itself, with every input in hand: [`seat_placement`] reads the config and the
@@ -2899,6 +2957,7 @@ fn seat_placement_with(
     unreadable: Option<String>,
     up: Option<Placement>,
     ready: &dyn letibot_harnessd::seat_default::Ready,
+    no_tap: Option<&str>,
 ) -> (Placement, Option<(String, String)>) {
     use letibot_harnessd::seat_default::{self, Seat};
     let decided = seat_default::decide(asked.clone(), Seat::Headless, default, ready);
@@ -2926,6 +2985,23 @@ fn seat_placement_with(
             ),
         ));
         placement = up;
+    }
+    // The last fact of this box: every tap held means no VM for this start either. Not a
+    // refusal - the same fallback as a machine with no firecode, and the one line names which
+    // fact made it so. An ASK is still not moved: `vm: true` keeps its refusal in `place_start`.
+    if asked.is_none() && up.is_none() && placement == Placement::Firecode {
+        if let Some(shortage) = no_tap {
+            return (
+                Placement::Host,
+                Some((
+                    seat_default::FELL_BACK.to_string(),
+                    format!(
+                        "{shortage}. The session's tools run on this box instead; a VM is worth \
+                         asking for again once a tap frees"
+                    ),
+                )),
+            );
+        }
     }
     (placement, said)
 }
