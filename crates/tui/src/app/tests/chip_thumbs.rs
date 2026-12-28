@@ -212,7 +212,10 @@ fn a_terminal_without_pictures_keeps_the_text_chip() {
 #[test]
 fn inside_tmux_the_thumbnail_rides_the_passthrough() {
     let mut a = a_pasted_picture("tmux", 64, 64);
-    // The paste happened on Kitty; flip to the passthrough protocol and let the frame re-send.
+    // The Kitty-era frame already queued its own unwrapped upload and placement - that
+    // terminal is not tmux and a head would have flushed them by now. Drain them: everything
+    // after the protocol flip is what tmux must carry.
+    let _ = a.take_image_uploads();
     a.set_proto(rano::term::Proto::KittyPassthrough);
     a.screen(100, 30);
     let uploads = a.take_image_uploads();
