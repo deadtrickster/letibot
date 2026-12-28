@@ -18,6 +18,7 @@ use std::time::{Duration, Instant, SystemTime};
 use letibot_tools::builtins::external::mcp::{
     McpCallResult, McpCatalog, McpError, McpServer, McpToolSpec,
 };
+use letibot_tools::exec::seat::named_only;
 use serde_json::{Value, json};
 
 use wire::{TOOLS_CHANGED, UNREACHABLE, Wire, WireError};
@@ -53,8 +54,8 @@ pub enum Transport {
     },
 }
 
-/// A spec is printed in test failures and in `/mcp` words, and an HTTP server's headers can carry
-/// a bearer token: the token says it is set, never what it is.
+/// A spec is printed in test failures and in `/mcp` words, and its headers or env can carry a
+/// token: a print says one is set, never what it is.
 impl std::fmt::Debug for Transport {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -67,7 +68,7 @@ impl std::fmt::Debug for Transport {
                 .debug_struct("Stdio")
                 .field("command", command)
                 .field("args", args)
-                .field("env", env)
+                .field("env", &named_only(env))
                 .field("cwd", cwd)
                 .finish(),
             Transport::Http {
@@ -78,27 +79,12 @@ impl std::fmt::Debug for Transport {
             } => f
                 .debug_struct("Http")
                 .field("url", url)
-                .field("headers", &redact_auth(headers))
+                .field("headers", &named_only(headers))
                 .field("ca_file", ca_file)
                 .field("connect_timeout", connect_timeout)
                 .finish(),
         }
     }
-}
-
-/// The headers with every `Authorization` value replaced by its length.
-fn redact_auth(headers: &BTreeMap<String, String>) -> BTreeMap<String, String> {
-    headers
-        .iter()
-        .map(|(k, v)| {
-            let v = if k.eq_ignore_ascii_case("authorization") {
-                format!("<{} bytes>", v.len())
-            } else {
-                v.clone()
-            };
-            (k.clone(), v)
-        })
-        .collect()
 }
 
 /// How long opening a connection may take when the table says nothing. A laptop that left the LAN

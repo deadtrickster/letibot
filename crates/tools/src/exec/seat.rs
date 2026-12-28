@@ -35,6 +35,17 @@ impl SecretEnv {
     }
 }
 
+/// Headers or variables as a debug print shows them: every name, and each value as its length. A
+/// server may take its token under any name, so no name is trusted to be harmless.
+pub fn named_only(
+    values: &std::collections::BTreeMap<String, String>,
+) -> std::collections::BTreeMap<&str, String> {
+    values
+        .iter()
+        .map(|(k, v)| (k.as_str(), format!("<{} bytes>", v.len())))
+        .collect()
+}
+
 /// `text` with every value masked to its own length, and a value shorter than eight bytes left
 /// alone: a mask that ate a two-letter word would be a mask nobody trusts.
 ///
