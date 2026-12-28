@@ -557,7 +557,11 @@ the operator confirmed on it before, with no card: `Harness::ask_mode_confirm` c
 names a seat it is not, a session nobody ever confirmed, and a confirm recorded on one of the seat's
 OTHER sessions all end at the card above, and a FIRST `allow-all` still goes through a person.
 What it ends is the loop where a session's point is lost to a reopen or a narrowing and every run
-afterwards asks a person the same question again.
+afterwards asks a person the same question again. A session already standing at the consented
+`allow-all` settles `answer: nobody, applied: true` with no card: there is nothing left to answer.
+
+**A program's `Mode` frame moves one session.** The point a start carries is recorded against that
+session alone. Only a person's `/mode` writes the project's row, where later sessions open.
 
 **The point is written down; the ANSWER is written down twice.** The row a person's yes writes
 (`modes::record`) carries the instant beside the point, and a resume re-derives the consented
