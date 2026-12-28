@@ -183,7 +183,7 @@ fn an_fyi_to_all_is_not_written_to_a_running_claude_turn() {
     cfg.web_search = None;
     let parts = Parts::load(&cfg).expect("the byte vocabulary needs no file");
     let mut h = Harness::open(&parts, cfg, Hub::new(id)).expect("the session opens");
-    let reply = h.run_on_claude(Choice::parse("claude").expect("a choice"), Vec::new());
+    let reply = h.run_on_claude(Choice::parse("claude").expect("a choice"), None, Vec::new());
     assert!(reply.ok, "{:?}", reply.lines);
 
     h.session
