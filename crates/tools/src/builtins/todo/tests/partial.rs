@@ -32,6 +32,7 @@ fn job(id: &str) -> JobView {
         memory: None,
         output_file: None,
         env_report: None,
+        marks: Vec::new(),
         holding: None,
         io: None,
         io_marks: Default::default(),

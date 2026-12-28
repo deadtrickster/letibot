@@ -1111,6 +1111,7 @@ fn a_jobs_process_record_reads_running_then_done() {
         since_last_output: None,
         output_file: None,
         env_report: None,
+        marks: Vec::new(),
         holding: None,
         io: None,
         io_marks: Default::default(),

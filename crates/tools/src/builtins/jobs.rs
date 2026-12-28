@@ -569,8 +569,48 @@ fn job_row_said(
     if let Some(f) = &j.output_file {
         s.push_str(&format!("  file:    {} (from byte {})\n", f.path, f.from));
     }
+    // What the shell inside this job said about the lines it ran, out of its own OSC 133 marks.
+    // Said only where the stream said it: an unmarked job gets no line rather than a line of
+    // zeros, because *nothing marked anything* and *everything passed* are different facts.
+    if !j.marks.is_empty() {
+        s.push_str(&format!("  marks:   {}\n", mark_rows(&j.marks)));
+    }
     s.push_str(&live_lines_said(j, said));
     s
+}
+
+/// The commands a job's marks close, as one clause: how many, then the last few with the answer
+/// each one gave and how long its output was open. The last few because an interactive shell
+/// marks every line it ever ran and a listing has one row's room; the tail is where "what did it
+/// just do" is answered. No command text: a mark says a line ended and how it ended, never what
+/// the line was.
+fn mark_rows(marks: &[crate::exec::marks::Command]) -> String {
+    const SHOW: usize = 4;
+    let earlier = marks.len().saturating_sub(SHOW);
+    let shown: Vec<String> = marks[earlier..]
+        .iter()
+        .map(|m| match (m.exit, m.ran) {
+            (Some(code), Some(d)) => format!("exit {code} in {}", secs(d)),
+            (Some(code), None) => format!("exit {code}"),
+            (None, Some(d)) => format!("ended in {}", secs(d)),
+            (None, None) => "ended".to_string(),
+        })
+        .collect();
+    let tail = if earlier > 0 {
+        format!(", +{earlier} earlier")
+    } else {
+        String::new()
+    };
+    format!(
+        "{} {} marked: {}{tail}",
+        marks.len(),
+        if marks.len() == 1 {
+            "command"
+        } else {
+            "commands"
+        },
+        shown.join(", "),
+    )
 }
 
 /// What a running job's cgroup says about it, as the lines every result about it carries: its
@@ -759,6 +799,10 @@ impl Tool for JobList {
              processes in it and what they are, whether its leader is still one of them, \
              what it has burned the CPU for since the last listing, and what its memory is \
              doing at its cap, including processes the kernel killed there and how recently. \
+             A job whose shell wrote OSC 133 prompt marks gets a `marks:` line: how many lines \
+             its own output closed, and the last few with the exit code each answered with and \
+             how long its output was open. The line's absence means nothing marked anything, not \
+             that every line passed. \
              **Those pids are the host's and your shell cannot see them — it has its own PID \
              namespace — so `ps` and `kill` prove nothing about a job; use `job_list` and \
              `job_kill`.** This reads cgroup membership, so it has no pattern that could \
@@ -2155,10 +2199,63 @@ mod tests {
             memory: None,
             output_file: None,
             env_report: None,
+            marks: Vec::new(),
             holding: None,
             io: None,
             io_marks: Default::default(),
         }
+    }
+
+    /// The `job_list` description says a `marks:` line exists and what its absence means: a
+    /// reader that never sees one must not conclude every line inside the job passed.
+    #[test]
+    fn the_listing_says_what_a_marks_line_means() {
+        let d = JobList::default().schema().description;
+        assert!(d.contains("`marks:` line"), "{d}");
+        assert!(d.contains("nothing marked anything"), "{d}");
+    }
+
+    /// A job whose shell marked its prompts says what each line answered; one that marked nothing
+    /// says nothing. The marks are read out of the job's own bytes, so their absence is an
+    /// absence and not a row of zeros, and a long shell's tail is what fits on the row.
+    #[test]
+    fn a_row_says_what_the_shells_marks_said_and_stays_quiet_when_there_were_none() {
+        let plain = job_row(&view("j1", None));
+        assert!(!plain.contains("marks:"), "{plain}");
+
+        let mut marked = view("j2", Some("shell"));
+        marked.marks = vec![
+            crate::exec::marks::Command {
+                exit: Some(0),
+                ran: Some(Duration::from_secs(2)),
+                at: 11,
+            },
+            crate::exec::marks::Command {
+                exit: Some(7),
+                ran: None,
+                at: 40,
+            },
+        ];
+        let row = job_row(&marked);
+        assert!(
+            row.contains("marks:   2 commands marked: exit 0 in 2.0s, exit 7"),
+            "{row}"
+        );
+
+        // A shell that has run twenty lines does not make twenty rows out of one listing.
+        let mut many = view("j3", None);
+        many.marks = (0..6)
+            .map(|i| crate::exec::marks::Command {
+                exit: Some(i),
+                ran: None,
+                at: i as u64,
+            })
+            .collect();
+        let row = job_row(&many);
+        assert!(
+            row.contains("6 commands marked: exit 2, exit 3, exit 4, exit 5, +2 earlier"),
+            "{row}"
+        );
     }
 
     /// A running job's row carries what its cgroup wrote, read from `io.stat`; an ended one keeps

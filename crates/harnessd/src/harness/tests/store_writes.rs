@@ -316,6 +316,7 @@ fn job_view(handle: &str, state: letibot_tools::exec::JobState) -> letibot_tools
         memory: None,
         output_file: None,
         env_report: None,
+        marks: Vec::new(),
         holding: None,
         io: None,
         io_marks: Default::default(),
