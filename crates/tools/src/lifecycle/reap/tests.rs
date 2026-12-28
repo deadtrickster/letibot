@@ -1059,3 +1059,90 @@ fn a_daemon_that_took_an_owner_over_is_not_closed_by_a_pass_read_before_it() {
         "{gone:?}"
     );
 }
+
+/// Past its hard TTL an owner another live daemon serves is that daemon's to close: only it sees
+/// the turn in flight. A lease gone stale says nobody is judging it, and the bound holds again.
+#[test]
+fn a_hard_ttl_leaves_an_owner_to_the_live_daemon_that_serves_it() {
+    let b = Box_::new("hard-served");
+    let places = b.places();
+    let s = b.store();
+    let mut daemon = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .expect("a sleep");
+    let info = procs::read(daemon.id()).expect("its /proc entry");
+    let day = 24 * 60 * 60 * 1000;
+    let now = 10 * day;
+    let mut owner = package("s-1", now - 60_000, 30 * 60 * 1000);
+    owner.kind = OwnerKind::Subagent;
+    owner.hard_ttl_ms = Some(day);
+    owner.live_since_ms = Some(now - day - 1);
+    owner.daemon_pid = Some(daemon.id());
+    owner.daemon_start = Some(info.start);
+    s.put_owner(&owner).expect("the owner");
+    let out = pass(&s, &places, &quick("test"), None, now).expect("a pass");
+    let served = s.owner("s-1").unwrap().unwrap().state;
+    let alive = procs::alive(daemon.id(), info.start);
+
+    owner.lease_ms = now - 31 * 60 * 1000;
+    s.put_owner(&owner).expect("a stale lease");
+    pass(&s, &places, &quick("test"), None, now).expect("a pass");
+    let wedged = s.owner("s-1").unwrap().unwrap().state;
+    let _ = daemon.kill();
+    let _ = daemon.wait();
+    assert_eq!(served, OwnerState::Live, "{out:?}");
+    assert!(alive, "the daemon serving it was stopped: {out:?}");
+    assert_ne!(wedged, OwnerState::Live, "the backstop did not fire");
+}
+
+/// Two reapers that reach one daemon signal it once: a daemon reads a second SIGTERM as *exit
+/// now* and drops the rows of the turn it was settling.
+#[test]
+fn two_reapers_signal_one_daemon_once() {
+    let b = Box_::new("one-term");
+    let places = b.places();
+    let seen = b.at("terms");
+    let script = b.at("daemon.sh");
+    crate::testing::write_stub(
+        &script,
+        &format!(
+            "#!/bin/sh\n[ -n \"${p}\" ] && exit 0\nn=0\ntrap 'echo t >>\"{s}\"; n=1' TERM\n: >\"{s}\"\nwhile [ $n = 0 ]; do sleep 0.05; done\ni=0\nwhile [ $i -lt 20 ]; do sleep 0.05; i=$((i+1)); done\nexit 0\n",
+            p = crate::testing::STUB_PROBE,
+            s = seen.display()
+        ),
+    );
+    let mut child = std::process::Command::new(&script)
+        .spawn()
+        .expect("a fake daemon");
+    let pid = child.id();
+    let up = Instant::now() + Duration::from_secs(20);
+    while !seen.exists() && Instant::now() < up {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    b.daemon_record("k1", Path::new("/w"), pid);
+    let ops = Ops {
+        daemon_grace: Duration::from_secs(20),
+        ..quick("test")
+    };
+    // Reaped as it exits: a zombie would keep the pid until both stops gave up on it.
+    let reaped = std::thread::spawn(move || child.wait());
+    let terms = || std::fs::read_to_string(&seen).unwrap_or_default();
+    std::thread::scope(|t| {
+        for id in ["s-1", "s-2"] {
+            // The second reaper comes once the first signal was taken: two pending SIGTERMs are one.
+            let until = Instant::now() + Duration::from_secs(20);
+            while id == "s-2" && terms().is_empty() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let (places, ops) = (&places, &ops);
+            t.spawn(move || {
+                let mut owner = package(id, 0, 60_000);
+                owner.state = OwnerState::Closing;
+                end_daemon(places, ops, &owner, &format!("pid:{pid}"), true)
+            });
+        }
+    });
+    let _ = reaped.join();
+    assert_eq!(terms().lines().count(), 1, "{:?}", terms());
+}
