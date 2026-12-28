@@ -305,8 +305,8 @@ pub const SIZE_CHUNK: i64 = 50_000;
 /// days it can reach are gone. Bounded, so a file whose oldest rows are all marks still returns.
 pub const SIZE_SKIP_CHUNKS: usize = 4;
 
-/// Pages `PRAGMA incremental_vacuum` may give back per call - 1,024 pages is 4 MiB at this file's
-/// page size, which is a bounded wait on a thread that also writes the batch.
+/// Pages `PRAGMA incremental_vacuum` may give back per call: a bounded wait on a thread that also
+/// writes the batch.
 pub const SIZE_PAGES_PER_PASS: i64 = 1024;
 
 /// The cap's key: what makes two events "the same event". `kind` is `&'static str` because a

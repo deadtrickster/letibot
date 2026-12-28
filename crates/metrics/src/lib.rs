@@ -57,10 +57,8 @@ pub mod kind {
     /// after / delta tokens.
     pub const SWAP: &str = "swap";
     /// One model endpoint's outage, once its ladder is over: `name` = the host, `outcome` =
-    /// `answered` / `gave_up` / `moved` - the last is the session going to another door while this
-    /// one was still being retried, which is not this host's failure to answer - n1 = the failed
-    /// attempts, `dur_ms` = how long it was out. The line that counts a retry is withdrawn from the
-    /// screen, so this is where the count lives.
+    /// `answered` / `gave_up` / `moved`; n1 = the failed attempts, `dur_ms` = how long it was out.
+    ///
     /// A delta-turn door's request: hit, resend_full, or full and why.
     pub const DELTA_TURN: &str = "delta.turn";
     /// A request a door held in its own queue. `name` = the door; `outcome` = answered / stalled /
@@ -398,8 +396,8 @@ pub struct Emitter {
     dropped: AtomicU64,
 }
 
-/// The size: 8,192 rows is two minutes of a busy daemon's ~60 rows a turn - a writer that
-/// has fallen that far behind is not coming back by waiting, and the count says so.
+/// The size: a writer that has fallen this far behind is not coming back by waiting, and the
+/// dropped count says so.
 pub const CHANNEL: usize = 8192;
 
 impl Emitter {
