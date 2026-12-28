@@ -746,6 +746,14 @@ pub fn known_seat() -> Option<String> {
     Some(id.to_string())
 }
 
+/// Is `seat` this folder's kept id, with no conversation naming this process? Every bridge of the
+/// folder answers to it, so it does not tell one from another.
+pub(crate) fn is_folder_seat(seat: &str) -> bool {
+    speaks_for().is_none()
+        && session_env().is_none()
+        && letibot_room::id::read_folder(&data_dir(), &cwd()).is_some_and(|i| i.to_string() == seat)
+}
+
 /// A seat of this process alone, for the second bridge of a folder whose id is already held: it is
 /// not kept, because the folder's id is the first bridge's and a twin must not take it back - a
 /// bridge started without a session id that read it again would join the twin's seat and its
