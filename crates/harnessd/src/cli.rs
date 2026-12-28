@@ -857,6 +857,8 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
 
     let mut vm_asked = false;
     let mut host_asked: Option<String> = None;
+    // `--where host` names this box, which leaves both asks above empty.
+    let mut here_asked = false;
 
     let mut it = args.iter().cloned();
     while let Some(arg) = it.next() {
@@ -1162,7 +1164,7 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
                         vm_asked = true;
                         host_asked = Some(name);
                     }
-                    letibot_tools::builtins::task::Placement::Host => {}
+                    letibot_tools::builtins::task::Placement::Host => here_asked = true,
                 }
             }
             // A copy of one repository instead of the workspace mounted - the old placement.
@@ -1450,7 +1452,12 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
 
     // Where this session's tools run - one answer from the two asks, and the pair this
     // build cannot honour is refused here rather than silently resolved to one of them.
-    cfg.placement = placement_from_flags(vm_asked, host_asked.as_deref())?;
+    // A line that names none reopens the session where it last ran.
+    cfg.placement = match vm_asked || here_asked || host_asked.is_some() {
+        true => placement_from_flags(vm_asked, host_asked.as_deref())?,
+        false if query.is_none() => recorded_placement(&cfg)?,
+        false => letibot_tools::builtins::task::Placement::Host,
+    };
     // The session's VM works in the workspace itself, mounted (a Mac), unless the operator
     // asked for a copy - said anywhere on the line, before or after `--where`.
     cfg.vm_mount = !vm_copy && cfg.placement == letibot_tools::builtins::task::Placement::Firecode;
@@ -3230,6 +3237,43 @@ fn recorded_project(at: &crate::config::StoreAt, session: &str) -> Option<String
         .ok()
         .flatten();
     key.filter(|k| !k.is_empty())
+}
+
+/// Where this session's tools last ran, or this box for a session with no record. A record that
+/// cannot be honoured is refused: the tools would run in another tree.
+fn recorded_placement(cfg: &Config) -> Result<letibot_tools::builtins::task::Placement, String> {
+    use letibot_tools::builtins::task::Placement;
+    // A room coordinator's session has no row, and a store that will not open says so itself.
+    if cfg.room {
+        return Ok(Placement::Host);
+    }
+    let Some(store) = cfg.store_at().and_then(|at| at.open_existing().ok()) else {
+        return Ok(Placement::Host);
+    };
+    let id = &cfg.session_id;
+    let here = "`--where host` reopens it with its tools on this box";
+    let Some(recorded) = store
+        .session_placement(id)
+        .map_err(|e| format!("reading where {id} ran: {e}. {here}"))?
+    else {
+        return Ok(Placement::Host);
+    };
+    let placement = Placement::parse(&recorded).map_err(|e| {
+        format!("{id} is recorded at a placement this build cannot read: {e}. {here}")
+    })?;
+    if let Some(name) = placement.host() {
+        let hosts = letibot_tools::remote::Hosts::load();
+        if hosts.get(name).is_none() {
+            return Err(format!(
+                "{id} last ran at `{recorded}`: {}. {here}",
+                hosts.refusal(name)
+            ));
+        }
+    }
+    if placement != Placement::Host {
+        eprintln!("  {id} last ran at `{recorded}`, so its tools run there again");
+    }
+    Ok(placement)
 }
 
 /// The store a question about `session` reads: a split set opened with the key its own index row

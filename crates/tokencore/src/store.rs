@@ -285,7 +285,7 @@ pub struct ShapelessAdmit {
 /// The schema version: what the FILE holds. [`floor`] says what a reader must know, and the
 /// two are separate on purpose: a migration that only adds leaves the floor alone, and one
 /// that rewrites what an older reader reads declares itself in [`READER_ARMS`].
-pub const SCHEMA_VERSION: i64 = 80;
+pub const SCHEMA_VERSION: i64 = 81;
 
 /// A session's plan-check pause as its row holds it: `until` is `0` for until resumed, else the
 /// unix ms it ends at. `at_ms` and `by` are `None` on a row written before v51.
@@ -476,6 +476,8 @@ CREATE TABLE IF NOT EXISTS session (
     claude_carry_at INTEGER,
     claude_max_turns INTEGER,        -- v80; this session's own cap on Claude Code's turns per
                                      -- prompt. NULL = the file's; 0 = the operator lifted it.
+    placement TEXT,                  -- v81; where this session's tools last ran, as
+                                     -- `Placement::parse` reads it. NULL = not recorded.
     late_tool_notes TEXT             -- v73; the seat's tool-policy block as this session was
                                      -- seated with it (its bash policy and the roles, doors,
                                      -- reach and room it was given). NULL = seated before the
@@ -3468,6 +3470,17 @@ impl Store {
                     .execute_batch("ALTER TABLE session ADD COLUMN claude_max_turns INTEGER")?;
             }
         }
+        if from < 81 {
+            // v81: where a session's tools run. Additive: NULL reads as not recorded.
+            let table = self
+                .probe("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session'")?;
+            let have =
+                self.probe("SELECT 1 FROM pragma_table_info('session') WHERE name = 'placement'")?;
+            if table && !have {
+                self.conn()
+                    .execute_batch("ALTER TABLE session ADD COLUMN placement TEXT")?;
+            }
+        }
         Ok(())
     }
 
@@ -3910,6 +3923,9 @@ impl Store {
         self.set_provider_choice(new_id, src.provider_choice.as_deref())?;
         self.set_window(new_id, src.context_window)?;
         self.set_claude_max_turns(new_id, self.claude_max_turns(source)?)?;
+        if let Some(at) = self.session_placement(source)? {
+            self.set_session_placement(new_id, &at)?;
+        }
         // A fork continues the conversation, so it continues a park too: without this it comes back
         // unlimited on the model the source is waiting for, and re-spends the refusal.
         let limit = self.limit_state(source)?;
@@ -5161,6 +5177,31 @@ impl Store {
         let n = self.exec(
             "UPDATE session SET claude_max_turns = ?2 WHERE id = ?1",
             params![id, cap],
+        )?;
+        if n == 0 {
+            return Err(StoreError::NotFound(format!("session {id}")));
+        }
+        Ok(())
+    }
+
+    /// Where this session's tools last ran, in `Placement::parse`'s spelling: what a reopen that
+    /// names no placement starts at. `None` is not recorded, never *this box*.
+    pub fn session_placement(&self, id: &str) -> Result<Option<String>> {
+        Ok(self
+            .at("session")
+            .query_row(
+                "SELECT placement FROM session WHERE id = ?1",
+                params![id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
+    pub fn set_session_placement(&self, id: &str, placement: &str) -> Result<()> {
+        let n = self.exec(
+            "UPDATE session SET placement = ?2 WHERE id = ?1",
+            params![id, placement],
         )?;
         if n == 0 {
             return Err(StoreError::NotFound(format!("session {id}")));

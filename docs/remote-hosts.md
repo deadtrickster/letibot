@@ -118,6 +118,11 @@ package run here while its caller believed it was placed. It is written after th
 start cannot clobber a live daemon's record, and the window before the write fails closed: unknown is
 refused in both directions.
 
+The session's row keeps the placement it last ran at (`session.placement`), written each time it opens. A
+daemon started on a stored session with no `--host`, `--vm` or `--where` takes it from there, so a restart
+and an attach land on the same machine. `--where host` moves the session here, and a recorded host that is
+no longer in `hosts.toml` refuses the start.
+
 ## The tree: git, both ways
 
 The remote works on a **checkout**, not a copy of the local folder:
