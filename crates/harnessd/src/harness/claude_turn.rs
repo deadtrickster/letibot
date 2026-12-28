@@ -641,9 +641,7 @@ impl Harness {
             effort: self.cfg.claude_effort.clone(),
             deny: self.cfg.claude_deny.clone(),
             extra: self.cfg.claude_args.clone(),
-            rm_guard: std::env::current_exe()
-                .ok()
-                .map(|exe| format!("{} {}", exe.display(), crate::claude_engine::RM_GUARD_FLAG)),
+            rm_guard: crate::claude_engine::rm_guard_command(),
             session: self.cfg.session_id.clone(),
             room_name: self.cfg.claude_room_name.clone(),
             home: Some(projected),

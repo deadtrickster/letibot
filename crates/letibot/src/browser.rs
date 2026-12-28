@@ -120,7 +120,7 @@ fn go(cmd: Cmd) -> Result<(), String> {
 
 /// The binary the agent runs: this one, resolved, so a rebuild in place is what `restart` runs.
 fn program() -> PathBuf {
-    let exe = std::env::current_exe().unwrap_or_else(|_| "letibot".into());
+    let exe = letibot_paths::own_exe().unwrap_or_else(|| "letibot".into());
     exe.canonicalize().unwrap_or(exe)
 }
 

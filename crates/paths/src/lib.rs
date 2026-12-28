@@ -283,9 +283,47 @@ pub fn parse_span(s: &str) -> Result<std::time::Duration, String> {
     Ok(std::time::Duration::from_secs(secs))
 }
 
+/// Where this process's executable stands, for a command line that names it. Linux appends
+/// ` (deleted)` to the path of a replaced file, and that spelling is no program. `None` when no
+/// file stands there.
+pub fn own_exe() -> Option<PathBuf> {
+    standing(std::env::current_exe().ok()?)
+}
+
+#[cfg(unix)]
+fn standing(exe: PathBuf) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    if exe.is_file() {
+        return Some(exe);
+    }
+    let path = exe.as_os_str().as_bytes().strip_suffix(b" (deleted)")?;
+    Some(PathBuf::from(OsStr::from_bytes(path))).filter(|p| p.is_file())
+}
+
+#[cfg(not(unix))]
+fn standing(exe: PathBuf) -> Option<PathBuf> {
+    exe.is_file().then_some(exe)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_replaced_executable_is_named_by_the_path_its_successor_stands_at() {
+        let dir = std::env::temp_dir().join(format!("letibot-own-exe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("harnessd");
+        let marked = dir.join("harnessd (deleted)");
+        assert_eq!(standing(marked.clone()), None, "nothing stands there");
+        std::fs::write(&exe, "next").unwrap();
+        assert_eq!(standing(marked.clone()), Some(exe.clone()));
+        assert_eq!(standing(exe.clone()), Some(exe));
+        std::fs::write(&marked, "a name of its own").unwrap();
+        assert_eq!(standing(marked.clone()), Some(marked));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn env(xdg: Option<&str>, home: Option<&str>) -> Env {
         Env {

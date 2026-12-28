@@ -1520,6 +1520,19 @@ impl Launch {
 /// The flag `harnessd` takes to run as the `PreToolUse` rm guard.
 pub const RM_GUARD_FLAG: &str = "--claude-rm-guard";
 
+/// The shell command of the guard. The path this daemon was started from outlives a deploy; with
+/// no file there, the running image answers through `/proc` for as long as the daemon lives.
+pub fn rm_guard_command() -> Option<String> {
+    let exe = crate::exe_stamp::path()
+        .filter(|p| p.is_file())
+        .or_else(|| {
+            let image = Path::new("/proc").join(std::process::id().to_string());
+            Some(image.join("exe")).filter(|p| p.exists())
+        })?;
+    let exe = crate::mergequeue::gate_tick::quote(&exe.display().to_string());
+    Some(format!("{exe} {RM_GUARD_FLAG}"))
+}
+
 /// Why `command`, run in `cwd`, removes something outside `cwd`, or `None` when it does not. A
 /// path made at runtime (`$`, a backquote) cannot be judged here and is refused.
 pub fn rm_outside(command: &str, cwd: &Path, home: &Path) -> Option<String> {

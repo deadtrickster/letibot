@@ -39,7 +39,7 @@ impl Stamp {
 fn stamp() -> Option<&'static Stamp> {
     static STAMP: OnceLock<Option<Stamp>> = OnceLock::new();
     STAMP
-        .get_or_init(|| Stamp::of(std::env::current_exe().ok()?))
+        .get_or_init(|| Stamp::of(letibot_paths::own_exe()?))
         .as_ref()
 }
 
