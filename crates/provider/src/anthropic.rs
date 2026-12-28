@@ -15,7 +15,9 @@ use letibot_backend::{
 };
 use serde_json::{Value, json};
 
-use crate::beat::{BEAT, lines_off_thread, off_thread, silent_body};
+use crate::beat::{
+    BEAT, Progress, error_text, lines_off_thread, off_thread, silence_bound, silent_body,
+};
 use crate::catalogue::Catalogue;
 use crate::keys::Credentials;
 use crate::messages::Withheld;
@@ -91,7 +93,7 @@ impl AnthropicProvider {
             url,
             creds,
             catalogue: crate::catalogue::Shelf::Current,
-            agent: Self::agent(DEFAULT_FIRST_BYTE, DEFAULT_ANSWER_TIMEOUT),
+            agent: Self::agent(DEFAULT_FIRST_BYTE),
             first_byte: DEFAULT_FIRST_BYTE,
             answer: DEFAULT_ANSWER_TIMEOUT,
             stream_silence: DEFAULT_STREAM_SILENCE,
@@ -130,29 +132,29 @@ impl AnthropicProvider {
 
     /// The HTTP agent, with the two numbers that decide when a provider that has said nothing is a
     /// failure rather than a hang - the same pair the OpenAI client uses, for the same reason.
-    fn agent(first_byte: Duration, answer: Duration) -> ureq::Agent {
+    fn agent(first_byte: Duration) -> ureq::Agent {
         let config = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .timeout_connect(Some(Duration::from_secs(20)))
             .timeout_recv_response(Some(first_byte))
+            // No total on the body: a long answer is progress, and [`Progress`] bounds the rest.
             .timeout_global(None)
-            .timeout_recv_body(Some(answer))
             .build();
         crate::agent::build(config)
     }
 
-    /// How long this provider may take to answer at all, over the default of
+    /// How long an answer may go without progress, over the default of
     /// [`DEFAULT_ANSWER_TIMEOUT`].
     pub fn with_response_timeout(mut self, answer: Duration) -> Self {
         self.answer = answer;
-        self.agent = Self::agent(self.first_byte.min(answer), answer);
+        self.agent = Self::agent(self.first_byte.min(answer));
         self
     }
 
     /// How long this provider may stay silent before its first byte.
     pub fn with_first_byte(mut self, first_byte: Duration) -> Self {
         self.first_byte = first_byte;
-        self.agent = Self::agent(first_byte.min(self.answer), self.answer);
+        self.agent = Self::agent(first_byte.min(self.answer));
         self
     }
 
@@ -360,10 +362,10 @@ impl AnthropicProvider {
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
         if !(200..300).contains(&status) {
-            let text = resp
-                .into_body()
-                .read_to_string()
-                .unwrap_or_else(|e| format!("(unreadable body: {e})"));
+            let text = error_text(
+                resp.into_body(),
+                silence_bound(self.stream_silence, self.answer),
+            );
             let mut body = refusal_text(&text, request_id.as_deref());
             if let Some(note) = crate::kimi::explain_a_403(&self.preset.compat, status) {
                 body = format!("{body} - {note}");
@@ -398,10 +400,11 @@ impl AnthropicProvider {
         // which is not the wait for the first byte's.
         let lines = lines_off_thread(silent_body(
             resp.into_body().into_reader(),
-            self.stream_silence.min(self.answer),
+            silence_bound(self.stream_silence, self.answer),
         ));
         let mut acc = stream::Accumulator::default();
         let mut aborted = false;
+        let mut progress = Progress::new(self.answer);
         loop {
             let line = match lines.recv_timeout(BEAT) {
                 Ok(Some(line)) => line,
@@ -411,6 +414,7 @@ impl AnthropicProvider {
                         aborted = true;
                         break;
                     }
+                    progress.check()?;
                     continue;
                 }
             };
@@ -420,6 +424,7 @@ impl AnthropicProvider {
             // The name on the `event:` line repeats the payload's own `type`, so the payload is
             // the one place this reader looks, and a name it does not know is not a failure.
             let Some(data) = line.trim_end().strip_prefix("data:") else {
+                progress.check()?;
                 continue;
             };
             let data = data.trim();
@@ -443,6 +448,7 @@ impl AnthropicProvider {
             if aborted || stopping {
                 break;
             }
+            progress.saw(&event)?;
         }
         if aborted {
             return Err(BackendError::Aborted);
@@ -625,7 +631,7 @@ impl MessagesBackend for AnthropicProvider {
     fn widen_first_byte(&mut self, at_most: Duration) -> Option<Duration> {
         let now = self.first_byte.min(self.answer);
         self.first_byte = now.saturating_mul(2).min(self.answer).min(at_most).max(now);
-        self.agent = Self::agent(self.first_byte, self.answer);
+        self.agent = Self::agent(self.first_byte);
         Some(self.first_byte)
     }
 

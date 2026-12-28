@@ -9,7 +9,9 @@ use letibot_backend::{
 use letibot_transcript::{ToolCall, call_markup};
 use serde_json::{Value, json};
 
-use crate::beat::{BEAT, lines_off_thread, off_thread, silent_body, silent_body_unless};
+use crate::beat::{
+    BEAT, Progress, error_text, lines_off_thread, off_thread, silence_bound, silent_body_unless,
+};
 use crate::keys::Credentials;
 use crate::presets::{Preset, ThinkingOff};
 use crate::vitals::Vitals;
@@ -18,7 +20,7 @@ use crate::vitals::Vitals;
 /// so a provider that says nothing at all is caught here and not at the answer's budget.
 pub const DEFAULT_FIRST_BYTE: Duration = Duration::from_secs(60);
 
-/// The budget for the whole stream once bytes are arriving: a long answer is progress, not a hang.
+/// How long an open stream may go without progress. Not a total: a long answer is progress.
 pub const DEFAULT_ANSWER_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// How long an OPEN stream may go without a byte. Its own number, deliberately not
@@ -163,7 +165,7 @@ impl OpenAiProvider {
             // The model above is the pick of THIS construction; the facts below are read per
             // request, so a refreshed cache reaches a session that outlives its provider.
             catalogue: crate::catalogue::Shelf::Current,
-            agent: Self::agent(DEFAULT_FIRST_BYTE, DEFAULT_ANSWER_TIMEOUT),
+            agent: Self::agent(DEFAULT_FIRST_BYTE),
             first_byte: DEFAULT_FIRST_BYTE,
             answer: DEFAULT_ANSWER_TIMEOUT,
             stream_silence: DEFAULT_STREAM_SILENCE,
@@ -350,8 +352,8 @@ impl OpenAiProvider {
     }
 
     /// The HTTP agent, with the two numbers that decide when a provider that has said nothing is a
-    /// failure rather than a hang: the first byte's deadline, and the stream's own budget.
-    fn agent(first_byte: Duration, answer: Duration) -> ureq::Agent {
+    /// failure rather than a hang: the connection's deadline and the first byte's.
+    fn agent(first_byte: Duration) -> ureq::Agent {
         let config = ureq::Agent::config_builder()
             // A 4xx/5xx is an answer to read, not an error to unwrap.
             .http_status_as_error(false)
@@ -359,20 +361,19 @@ impl OpenAiProvider {
             // The response headers, on their own clock: a model API sends them with its first
             // token, so this is the silence a person waits through, and it is the short deadline.
             .timeout_recv_response(Some(first_byte))
-            // No global timeout: a long answer streams for minutes and is
-            // progress. `timeout_recv_body` is the stream's whole budget.
+            // No total, on the call or on the body: a long answer streams for minutes and is
+            // progress, and the round bounds a stream that makes none.
             .timeout_global(None)
-            .timeout_recv_body(Some(answer))
             .build();
         crate::agent::build(config)
     }
 
-    /// How long this provider may take to answer at all, over the default of
-    /// [`DEFAULT_ANSWER_TIMEOUT`]. A caller that must react to a model API timeout sets its own
+    /// How long an answer may go without progress, and the ceiling on the wait for its head, over
+    /// the default of [`DEFAULT_ANSWER_TIMEOUT`]. A caller that must react to a model API timeout sets its own
     /// patience here rather than waiting ten minutes for a deadline nobody chose.
     pub fn with_response_timeout(mut self, answer: Duration) -> Self {
         self.answer = answer;
-        self.agent = Self::agent(self.first_byte.min(answer), answer);
+        self.agent = Self::agent(self.first_byte.min(answer));
         self
     }
 
@@ -381,7 +382,7 @@ impl OpenAiProvider {
     /// failure in a minute, and an answer still streaming at that point is not.
     pub fn with_first_byte(mut self, first_byte: Duration) -> Self {
         self.first_byte = first_byte;
-        self.agent = Self::agent(first_byte.min(self.answer), self.answer);
+        self.agent = Self::agent(first_byte.min(self.answer));
         self
     }
 
@@ -899,7 +900,7 @@ impl MessagesBackend for OpenAiProvider {
     fn widen_first_byte(&mut self, at_most: Duration) -> Option<Duration> {
         let now = self.first_byte.min(self.answer);
         self.first_byte = now.saturating_mul(2).min(self.answer).min(at_most).max(now);
-        self.agent = Self::agent(self.first_byte, self.answer);
+        self.agent = Self::agent(self.first_byte);
         Some(self.first_byte)
     }
 
@@ -1297,16 +1298,10 @@ impl OpenAiProvider {
                 }
                 // The one case a request carries its own deadline: a cold prefill of a long prompt
                 // is slow, and expiring on it re-posts the prompt and starts that work again.
-                // No body total from ureq: a door's queue has none, and `round` keeps the answer's
-                // budget itself, from the seat when the door announces one.
                 let posted = if head > agent_head {
-                    posted
-                        .config()
-                        .timeout_recv_response(Some(head))
-                        .timeout_recv_body(None)
-                        .build()
+                    posted.config().timeout_recv_response(Some(head)).build()
                 } else {
-                    posted.config().timeout_recv_body(None).build()
+                    posted
                 };
                 match posted.send(sent.as_bytes()) {
                     Ok(resp) => break Ok(resp),
@@ -1317,20 +1312,6 @@ impl OpenAiProvider {
                 }
             }
         })?
-    }
-
-    /// A non-2xx answer's body. Bounded by the stream's silence, since the request carries no body
-    /// total, and by ureq's own 10 MB.
-    fn error_text(&self, body: ureq::Body) -> String {
-        use std::io::Read as _;
-        let mut bytes = Vec::new();
-        match silent_body(body.into_reader(), self.stream_silence.min(self.answer))
-            .take(10 * 1024 * 1024)
-            .read_to_end(&mut bytes)
-        {
-            Ok(_) => String::from_utf8_lossy(&bytes).into_owned(),
-            Err(e) => format!("(unreadable body: {e})"),
-        }
     }
 
     /// A non-2xx answer as the refusal the caller reads, recorded whole first.
@@ -1581,10 +1562,10 @@ impl OpenAiProvider {
             let mut again = None;
             if whole {
                 // Not a stream: read it here, and put it back when it is not a miss.
-                let text = self.error_text(std::mem::replace(
-                    resp.body_mut(),
-                    ureq::Body::builder().data(Vec::new()),
-                ));
+                let text = error_text(
+                    std::mem::replace(resp.body_mut(), ureq::Body::builder().data(Vec::new())),
+                    silence_bound(self.stream_silence, self.answer),
+                );
                 if dt::is_resend_full(&text) {
                     again = Some(miss(Outcome::ResendFull, dt::miss_reason(&text)));
                 } else {
@@ -1625,13 +1606,16 @@ impl OpenAiProvider {
             .find(|(k, _)| k.eq_ignore_ascii_case("retry-after"))
             .and_then(|(_, v)| v.trim().parse::<u64>().ok());
         if !(200..300).contains(&status) {
-            let text = self.error_text(resp.into_body());
+            let text = error_text(
+                resp.into_body(),
+                silence_bound(self.stream_silence, self.answer),
+            );
             let sent = sent_body.as_ref().unwrap_or(&body);
             return Err(self.refused(status, headers, text, sent, sent_payload.len(), budget));
         }
         // An OPEN stream's own silence bound, not the first byte's: the wait for a first byte on a
         // door we host is minutes, and a stream that stopped mid-answer is dead in a minute.
-        let silence = self.stream_silence.min(self.answer);
+        let silence = silence_bound(self.stream_silence, self.answer);
         let mut queue = Queue::start(self, &headers, silence);
         let lines = lines_off_thread(silent_body_unless(
             resp.into_body().into_reader(),
@@ -1651,6 +1635,7 @@ impl OpenAiProvider {
         // The last line that was not a queue signal: after `: seated` the stream's silence bound
         // is counted from it, since the door may keep restating the seat.
         let mut last_said = Instant::now();
+        let mut progress = Progress::new(self.answer);
         loop {
             let now = Instant::now();
             if (queue.wait.waiting() || self.self_hosted) && queue.vitals.gone(now) {
@@ -1676,19 +1661,11 @@ impl OpenAiProvider {
                     Some(std::io::ErrorKind::TimedOut),
                 ));
             }
-            // The answer's budget, kept here rather than by ureq: no budget runs while the door
-            // says the request is still in its queue.
-            if !queue.wait.waiting()
-                && now.saturating_duration_since(queue.wait.answer_from()) >= self.answer
-            {
-                return Err(BackendError::unreachable(
-                    format!(
-                        "mid-stream: the answer ran past its budget of {}s",
-                        self.answer.as_secs()
-                    ),
-                    Some(std::io::ErrorKind::Other),
-                ));
+            // No budget runs while the door says the request is still in its queue.
+            if queue.wait.waiting() {
+                progress.moved();
             }
+            progress.check()?;
             let line = match lines.recv_timeout(BEAT) {
                 Ok(Some(line)) => line,
                 Ok(None) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
@@ -1789,6 +1766,7 @@ impl OpenAiProvider {
                 usage_tokens = Some(n);
                 deltas.push(Delta::Usage { generated: n });
             }
+            let spoke = deltas.iter().any(|d| !matches!(d, Delta::Progress { .. }));
             for d in deltas {
                 if on_delta(&d) == StreamFlow::Stop {
                     aborted = true;
@@ -1797,6 +1775,11 @@ impl OpenAiProvider {
             }
             if aborted {
                 break;
+            }
+            if spoke {
+                progress.moved();
+            } else {
+                progress.saw(&chunk)?;
             }
         }
         if aborted {
