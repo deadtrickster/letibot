@@ -1,8 +1,6 @@
 //! A scheduled command on the box the scheduler runs on finds its program on the host's `path`
-//! from `hosts.toml`, the same list a remote box's run puts in front of `PATH`.
-//!
-//! Driven as the coordinator drives it: `letibot-multi schedule exec <run dir>` with a bare
-//! daemon-like `PATH` and a fixture `$HOME`.
+//! from `hosts.toml`, the same list a remote box's run puts in front of `PATH`. Driven as the
+//! coordinator drives it: `letibot-multi schedule exec <run dir>`, a bare `PATH`, a fixture `$HOME`.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;

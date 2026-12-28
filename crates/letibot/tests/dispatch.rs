@@ -57,9 +57,8 @@ fn run(args: &[&str]) -> (Option<i32>, String, String) {
     )
 }
 
-/// No wired role may say it is not a role. `Role::Render` was once wired and left in a list
-/// of unported roles; an older test caught it by accident of which assertion ran first, so this
-/// one says it plainly, and it covers all six roles.
+/// No wired role may say it is not a role: every word `SAFE` reaches is asked, and none may
+/// answer with the marker the launcher prints.
 #[test]
 fn no_wired_role_says_it_is_not_a_role() {
     for (word, args) in SAFE {
@@ -122,9 +121,8 @@ fn the_help_lists_every_verb_and_keeps_its_descriptions_indented() {
     }
 }
 
-/// A mistyped `stats` verb is a command-line mistake, and says so. The verb was once
-/// matched only after the metrics file was opened, so on a box that has never written one the
-/// answer to `stats turn` was "no metrics file" - a sentence about the box, not the typo.
+/// A mistyped `stats` verb is a command-line mistake and says so, even where no metrics file
+/// exists to be blamed instead.
 #[test]
 fn a_stats_verb_that_does_not_exist_is_named_before_the_file_is_opened() {
     let absent = std::env::temp_dir()

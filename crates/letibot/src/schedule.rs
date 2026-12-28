@@ -636,7 +636,7 @@ mod tests {
     #[test]
     fn a_command_past_the_deadline_is_stopped() {
         let d = scratch("deadline");
-        // The run's own deadline is MARGIN before the engine's, so 21 s leaves it one.
+        // The run's own deadline is MARGIN before the engine's, so the run stops the sleep.
         let t = Instant::now();
         let r = run_spec(&spec(&["sleep", "600"], None, &d, 21));
         assert_eq!(r.stage, "deadline", "{r:?}");

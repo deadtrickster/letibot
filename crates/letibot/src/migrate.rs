@@ -1,59 +1,13 @@
 //! A session's whole daemon, on another machine - and back (`docs/remote-hosts.md`).
 //!
-//! One move with a source and a destination, and `local` is an endpoint like any other.
-//!
 //! ```text
 //!   letibot --migrate SESSION --to lab2x1     laptop  -> lab2x1
 //!   letibot --migrate SESSION --to local      lab2x1  -> laptop
 //!   letibot --migrate SESSION --to lubuntu1   lab2x1  -> lubuntu1   (relayed through here)
 //! ```
 //!
-//! # What moves, and why it is four things
-//!
-//! | what | how |
-//! |---|---|
-//! | the session | the store's rows, out of `letibot_tokencore::store::transfer` into a file, carried, and read in - with the same hash-chain check a resume makes |
-//! | the tree | three ways, by what the workspace IS: `git` bundles the source checkout's `HEAD` and clones it on the far side onto a branch `remote/<short id>` (nothing uncommitted is carried, and the list of what was left behind is printed); `rsync` copies a plain folder that is no repository; `there` copies nothing, because the folder is already on that box |
-//! | the daemon | `harnessd --session ID` on the destination, built there from a bundle of this tree at this commit (`cargo build --release --offline`) |
-//! | the socket | `ssh -N -L <local>:<remote>`, recorded beside the launcher's own daemon records so a head finds it where it finds any daemon |
-//!
-//! # Exactly one copy is live, and the marker says which
-//!
-//! A move does not delete the source: it marks it - `session.lives_on` - with the name of the
-//! endpoint holding the live copy, so `--sessions` says *lives on lab2x1 since …* rather than
-//! offering a conversation nobody is appending to. The local store is the index of record:
-//! every move rewrites the row here too, whatever hop the session took, because this is where
-//! the operator's `--sessions` and `--continue` are typed. That is what makes `lab2x1 ->
-//! lubuntu1` possible at all - the row here names lab2x1, so that is where the live copy is read
-//! from.
-//!
-//! # A still copy, and the two ways of making one
-//!
-//! Step one is quiesce: attach to the session's daemon and wait until
-//! [`Activity`](letibot_sessionlog::activity::Activity) is quiet - nothing in flight, nothing
-//! owed, no monitor about to fire. A session stopped on a card is refused rather than waited
-//! out: the only thing that would clear it is a person, and a verb that silently waited for one
-//! would look like a hang.
-//!
-//! Then the source is shut, and which verb that is depends on a real difference rather than on
-//! taste: a host's daemon was started by a move, serves exactly this session, and is stopped
-//! (`Stop`); a local daemon serves the operator's other conversations, so only this session
-//! is closed (`CloseSession`, protocol 53). After that nothing can append and the export is the
-//! last word.
-//!
-//! # Host to host is relayed through here
-//!
-//! `A -> B` reads A's rows over ssh into a file on this box and writes that file to B. A direct
-//! A→B pipe would be one connection fewer and one more thing that can fail where neither store's
-//! refusals can describe it; the relay costs a temp file and buys the same verification at both
-//! ends. The tree is relayed the same way, for the same reason.
-//!
-//! # Remote tools are a different thing
-//!
-//! Remote sessions run a session's TOOLS on a host with the daemon staying here; this moves the
-//! daemon. They share `hosts.toml` and the git layout `root/<repo>/<short id>` - which is a
-//! placement, and a folder moved with `--tree rsync` or `--tree there` does not live in it: the
-//! workspace stays at the path its operator keeps it at, on both boxes.
+//! One move with a source and a destination, and `local` is an endpoint like any other; the local
+//! store is the index of record, so every move rewrites the row here whatever hop the session took.
 
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
@@ -85,11 +39,9 @@ pub const LOCAL: &str = "local";
 /// rather than being left with a verb that never returns.
 pub const QUIESCE_PATIENCE: Duration = Duration::from_secs(60);
 
-/// How long the far side's `cargo build` is given, when the operator does not say. Thirty
-/// minutes: every other step on a host belongs inside `STEP_BOUND`, while a cold `cargo build
-/// --release` of this tree is tens of minutes. `--build-timeout SECS` is the door for more, and
-/// it is also the bound on a folder copy ([`Tree::Rsync`]), which is the other step whose length
-/// is the machine's and the link's rather than ours.
+/// How long the far side's `cargo build` is given, when the operator does not say: a cold
+/// `--release` build of this tree is tens of minutes, and `--build-timeout SECS` is the door for
+/// more. A folder copy ([`Tree::Rsync`]) is bounded by the same number.
 pub const BUILD_BOUND: Duration = Duration::from_secs(30 * 60);
 
 /// How often a running build says the last thing it said. Ten seconds: long enough not to fill a
@@ -114,22 +66,19 @@ pub struct Endpoint {
     /// `None` for this box.
     pub ssh: Option<Ssh>,
     /// The store's path, as spelled on that box: absolute here, and on a host a path inside
-    /// `root` that this process never opens directly. For a host this is its OWN data directory
+    /// `root` that this process never opens directly. For a host this is its own data directory
     /// - the store that box's daemons, launcher and `letibot --session ID` all read.
     pub store: String,
-    /// Every store a READ on that box may answer from, in order: `store` first, then
-    /// `{root}/.letibot/sessions.db` when that file is there - what this verb wrote until it was
-    /// shown to be a store nothing on the box opens. A candidate to read and never one to write,
-    /// so a session an older build parked there can still come home. Empty for a local endpoint.
+    /// Every store a read on that box may answer from, in order: `store` first, then
+    /// `{root}/.letibot/sessions.db` when that file is there - a candidate to read and never one
+    /// to write, so a session an older build parked there still comes home. Empty for local.
     pub read_stores: Vec<String>,
     /// `root`, resolved to an absolute path on that box. Empty for local, whose checkouts are
     /// wherever the operator made them.
     pub root: String,
     /// Where the move runs this endpoint's `harnessd` and `letibot-multi`: `None` for the build
-    /// the move makes in the migration root, `Some(dir)` for the host's own installed one when
-    /// it is this build ([`Move::ensure_build`]). Only a step that RUNS a program reads it, and
-    /// it is resolved before the first one, because a host that already has this build has no
-    /// reason to compile it a second time.
+    /// the move makes in the migration root, `Some(dir)` for the host's own installed one when it
+    /// is this build ([`Move::ensure_build`]). Only a step that runs a program reads it.
     pub bin: Option<String>,
 }
 
@@ -207,8 +156,8 @@ impl Endpoint {
     }
 
     /// Run a shell script and capture it, inside its own bound - [`STEP_BOUND`] on this box's
-    /// clock, because a verb whose next step is a 226 MB export must not sit on a host that stopped
-    /// answering.
+    /// clock, because a verb whose next step is a whole session export must not sit on a host
+    /// that stopped answering.
     fn run(&self, script: &str) -> Result<std::process::Output, String> {
         self.run_classed(script, Retried::Never, letibot_tools::remote::STEP_BOUND)
     }
@@ -512,11 +461,9 @@ impl Endpoint {
         Ok(())
     }
 
-    /// The transport rsync dials with: this connection's own ssh program and every flag letibot's
-    /// ssh runs with - `-F /dev/null`, letibot's own known hosts, one multiplexed master, one
-    /// identity ([`letibot_tools::remote::flags`]). rsync splits the string on spaces and honours
-    /// quotes, so EVERY token is quoted: a `ControlPath` is one token and an unquoted one with a
-    /// space in it would be two, on a machine that then dials somewhere else.
+    /// The transport rsync dials with: this connection's ssh program and every flag letibot's ssh
+    /// runs with ([`letibot_tools::remote::flags`]). rsync splits the string on spaces, so every
+    /// token is quoted: an unquoted `ControlPath` with a space in it would dial somewhere else.
     fn rsync_transport(&self) -> Result<String, String> {
         let ssh = self.ssh.as_ref().ok_or_else(|| {
             format!(
@@ -590,10 +537,9 @@ fn tail(text: &str) -> String {
 // Which build runs the session on a host
 // -------------------------------------------------------------------------------------------
 
-/// Where a host's installed binaries are, spelled for the host's OWN shell: `install.sh`'s
-/// destination (its `BINARIES=` line) is `$HOME/.local/bin`, and so is a fleet deploy's. Spliced
-/// into a script in double quotes, because `~` and `$HOME` are the host's and a single-quoted
-/// `$HOME` is a directory named `$HOME`.
+/// Where a host's installed binaries are, spelled for the host's own shell: `install.sh`'s
+/// destination, and a fleet deploy's too. Spliced into a script in double quotes, because `~` and
+/// `$HOME` are the host's and a single-quoted `$HOME` is a directory named `$HOME`.
 pub const INSTALLED_BIN: &str = "$HOME/.local/bin";
 
 /// What an endpoint says about the binaries it holds for this session, in the one answer of
@@ -606,11 +552,9 @@ struct HostBinaries {
     installed: Option<(String, String)>,
 }
 
-/// The one question an endpoint is asked about its binaries. One round trip rather than two,
-/// because both facts are read before anything moves and every step that gets no answer is a
-/// refusal the operator waits out. Running `harnessd --version` is what `install-gate-build.sh`
-/// does for the same reason: it proves the binary runs and says which build it is, and it needs
-/// no socket, store or model. It is asked only of a host ([`Move::ensure_build`]), never here.
+/// The one question an endpoint is asked about its binaries: one round trip, because every step
+/// that gets no answer is a refusal the operator waits out. `harnessd --version` proves the binary
+/// runs and names its build, needing no socket, store or model.
 fn build_probe(endpoint: &Endpoint) -> Result<String, String> {
     let bin = sh_quote(&format!("{}/harnessd", endpoint.bin_dir()))?;
     let stamp = sh_quote(&format!("{}/.letibot/build-commit", endpoint.root))?;
@@ -643,20 +587,9 @@ fn parse_build_probe(text: &str) -> HostBinaries {
     out
 }
 
-/// Whether the host's installed `harnessd` IS the build this move would otherwise compile there,
-/// so that nothing is built and the session runs on what the box already has.
-///
-/// `want` is `(version, commit)` of the tree the move bundles - the build this verb exists to put
-/// on the host. `installed` is the host's binary directory and the first line its `harnessd
-/// --version` answered; `None` is a host with no such pair to ask. `Ok(dir)` is that directory,
-/// to run the session from; `Err(why)` means build, and `why` is what the operator is told - a
-/// host that has to compile is a normal ending, so it is said rather than left to be inferred
-/// from silence.
-///
-/// A daemon that names NO commit is not a match, and that is the load-bearing rule: `harnessd
-/// --version` printed a bare version until this row, so an install from before it answers the
-/// same words for two different commits. A session run on a daemon that cannot read its rows is
-/// the failure this whole check exists to avoid, so an unprovable build is a build.
+/// Whether the host's installed `harnessd` is the build this move would otherwise compile there,
+/// so nothing is built; `Ok(dir)` runs the session from there and `Err(why)` means build. A daemon
+/// that names no commit is not a match - an unprovable build is a build.
 pub fn use_installed_harnessd<'a>(
     want: (&str, &str),
     installed: Option<(&'a str, &str)>,
@@ -706,11 +639,9 @@ fn same_commit(a: &str, b: &str) -> bool {
 // Which way the tree goes
 // -------------------------------------------------------------------------------------------
 
-/// How the workspace gets to the other box. Three answers, because there are three kinds of
-/// workspace and one verb: a repository has a HEAD worth carrying, a plain folder has nothing but
-/// its bytes, and a workspace the operator keeps at one path on two boxes needs neither - the copy
-/// on the far side is theirs, put there by whatever put it there, and the move has no business
-/// overwriting it.
+/// How the workspace gets to the other box: a repository has a HEAD worth carrying, a plain folder
+/// has nothing but its bytes, and a workspace the operator keeps at one path on two boxes needs
+/// neither - the copy on the far side is theirs, and a move has no business overwriting it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tree {
     /// A `git bundle` of `HEAD`, cloned on the far side onto `remote/<short id>`. The default for
@@ -743,9 +674,8 @@ impl Tree {
 }
 
 /// Which way when the operator did not say. A repository's HEAD is a branch, and `git` is the only
-/// way that carries it. A plain folder has no HEAD, so it is copied - except on the way home, where
-/// the destination is the folder this box still has and a copy over it would be a verb discarding
-/// the operator's own bytes for a remote one. `--tree rsync` is what says otherwise.
+/// way that carries it; a plain folder has no HEAD, so it is copied - except on the way home, where
+/// the destination is the folder this box still has. `--tree rsync` is what says otherwise.
 fn decide_tree(source_is_repo: bool, going_home: bool) -> Tree {
     match (source_is_repo, going_home) {
         (true, _) => Tree::Git,
@@ -755,9 +685,8 @@ fn decide_tree(source_is_repo: bool, going_home: bool) -> Tree {
 }
 
 /// What a folder copy leaves out: `target/` - gigabytes, and rebuilt where it lands - and anything
-/// the workspace's own `.letibotignore` names. `.git` is NOT in the list: a folder that is no
-/// repository has none to exclude, and one that is a repository moved with `--tree rsync` on
-/// purpose keeps its history, which is the only reason to choose `rsync` for it.
+/// the workspace's own `.letibotignore` names. `.git` is not in the list: one that is a repository
+/// moved with `--tree rsync` on purpose keeps its history.
 fn rsync_excludes(ignore: &str) -> Vec<String> {
     let mut out = vec!["target/".to_string()];
     out.extend(letibotignore_lines(ignore));
@@ -775,11 +704,9 @@ fn letibotignore_lines(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The rsync argv for one folder copy: a trailing slash on BOTH names, which is how rsync means
-/// "the contents of this directory, into that one", so the destination directory IS the workspace
-/// rather than a directory nested inside it. `--rsh` is this connection's own ssh with every flag
-/// letibot's ssh carries, so the copy multiplexes over the same master as the rows do instead of
-/// opening a second handshake to the same box.
+/// The rsync argv for one folder copy: a trailing slash on both names, which is how rsync means
+/// "the contents of this directory, into that one". `--rsh` is this connection's own ssh, so the
+/// copy multiplexes over the same master as the rows do instead of a second handshake.
 fn rsync_argv(transport: &str, from: &str, to: &str, excludes: &[String]) -> Vec<String> {
     let mut argv = vec!["-a".to_string(), "--rsh".to_string(), transport.to_string()];
     for pattern in excludes {
@@ -801,10 +728,9 @@ fn with_slash(path: &str) -> String {
     }
 }
 
-/// A build stamp's commit half: `exe_stamp` carries `v<version>+<commit>`, and the commit is the
-/// thing a host's installed `harnessd` is compared with. `None` for the `+unknown` of a build made
-/// from an archive with no `.git`, which names no build and proves nothing - the same rule that
-/// refuses a host daemon naming no commit.
+/// A build stamp's commit half: `exe_stamp` carries `v<version>+<commit>`, and the commit is what a
+/// host's installed `harnessd` is compared with. `None` for the `+unknown` of a build made from an
+/// archive with no `.git` - the same rule that refuses a host daemon naming no commit.
 fn commit_in_stamp(stamp: &str) -> Option<String> {
     let sha = stamp.split_once('+')?.1;
     (sha.len() >= 7 && sha.chars().all(|c| c.is_ascii_hexdigit())).then(|| sha.to_string())
@@ -828,10 +754,8 @@ pub struct Facts {
 }
 
 /// How the box holding a session records that it was run: the point it stood at, and the seat its
-/// launcher handed the daemon. Both are READ — the store's `session_mode` / `project_mode` rows and
-/// the record `scripts/letibot` writes beside its socket — because a daemon started with neither
-/// opens the session at `harnessd`'s own default and with no shell at all, which is a session that
-/// cannot run a command.
+/// launcher handed the daemon, both read - a daemon started with neither opens the session at
+/// `harnessd`'s default and with no shell at all, which is a session that cannot run a command.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Seat {
     /// The point, in a name this build's `Mode::parse` accepts — never the raw row, which a newer
@@ -931,11 +855,9 @@ fn project_row_for(
         .max_by_key(|row| row.root.len())
 }
 
-/// The record `scripts/letibot` leaves beside its socket for a folder's daemon: what that daemon was
-/// STARTED with, which is the only place the shell and its grants are written down. Called on the
-/// box that holds the folder — the far verb runs it there — so `rundir` and the folder key are that
-/// box's own. A record that is missing or half-written is no record: the seat is then said to be
-/// unknown rather than guessed at.
+/// The record `scripts/letibot` leaves beside its socket for a folder's daemon: what that daemon
+/// was started with, the only place the shell and its grants are written down. A record that is
+/// missing or half-written is no record: the seat is then said to be unknown rather than guessed.
 fn folder_record(workspace: &str) -> Option<serde_json::Value> {
     let path =
         bridge_daemon::rundir().join(format!("{}.json", bridge_daemon::key(Path::new(workspace))));
@@ -1037,17 +959,13 @@ impl Move {
                 self.session, self.to.name
             ));
         }
-        // The two endpoints AS THE MOVE RUNS THEM: copies with `bin` filled in by the two
-        // `ensure_build` calls below, which is the one question each answers - does this box
-        // already have this build, or does the move have to put it there. A step that runs a
-        // PROGRAM on an endpoint uses these; a step that only reads its store or reaches its
-        // socket does not care where the binaries live and reads `self.from` / `self.to`.
+        // The two endpoints as the move runs them: copies with `bin` filled in by the two
+        // `ensure_build` calls below. A step that runs a program on an endpoint uses these; one
+        // that only reads a store or reaches a socket reads `self.from` / `self.to`.
         let mut from = self.from.clone();
         let mut to = self.to.clone();
-        // The source's own build first, when the source is a host. Everything below reads
-        // that box's store through its own binary (this process cannot open a file over ssh), and
-        // a host that was moved TO has one - built by the move that put it there, or installed by
-        // the fleet and matched here.
+        // The source's own build first, when the source is a host. Everything below reads that
+        // box's store through its own binary, which this process cannot do over ssh.
         if !from.is_local() {
             from.bin = self.ensure_build(&from, say)?;
         }
@@ -1209,8 +1127,7 @@ impl Move {
 
     /// Which way the tree goes, and the two things about a folder worth knowing before the session
     /// is shut rather than after: that a path `--tree there` promises is on the far box, and that
-    /// every box a copy touches has an `rsync` on it. A refusal that arrives here costs the
-    /// operator nothing; the same refusal after `quiesce_and_shut` has stopped their conversation.
+    /// every box a copy touches has `rsync`. A refusal here costs the operator nothing.
     fn plan_tree(&self, facts: &Facts, say: &mut Say<'_>) -> Result<Tree, String> {
         let tree = match self.tree {
             Some(t) => t,
@@ -1261,9 +1178,8 @@ impl Move {
     }
 
     /// The workspace's path on the destination: `--host-path` when the operator named one; on a
-    /// move home, the folder this session's row names HERE, which is the one they were working in
-    /// when it left; and otherwise the SAME absolute path the source has - the shape of a workspace
-    /// an operator keeps at one path on two boxes, which is what a folder session usually is.
+    /// move home, the folder this session's row names here; and otherwise the same absolute path
+    /// the source has, which is what a folder session usually is.
     fn folder_destination(&self, facts: &Facts) -> Result<String, String> {
         if let Some(p) = &self.host_path {
             return Ok(p.clone());
@@ -1542,8 +1458,8 @@ impl Move {
             }
         }
 
-        // The bundle, through a temp file on this box. A session's HEAD can be hundreds of
-        // megabytes, and holding one in memory to relay it would be a way to run out of it.
+        // The bundle, through a local temp file. A session's HEAD can be large, and holding one in
+        // memory to relay it would be a way to run out of it.
         let bundle = temp_path("tree")?;
         // Two paths, and they are deliberately different: a bundle made on a host is written
         // into that host's root and pulled back here, and naming the two the same would make the
@@ -1732,10 +1648,9 @@ impl Move {
         self.far(endpoint, &args).map(|_| ())
     }
 
-    /// Run an endpoint's own `letibot-multi` sub-verb against its own store - from wherever this
+    /// Run an endpoint's own `letibot-multi` sub-verb against its own store, from wherever this
     /// move decided that binary lives ([`Endpoint::harness_dir`]). Every store it may answer from
-    /// is named by its own `--store`, in order: a host holds its sessions in its data directory,
-    /// and a session an older build left is in the file inside the migration root.
+    /// is named by its own `--store`, in order.
     fn far(&self, endpoint: &Endpoint, args: &str) -> Result<String, String> {
         let mut stores = String::new();
         for store in endpoint.read_list() {
@@ -1809,18 +1724,9 @@ impl Move {
         Ok(())
     }
 
-    /// The host must run the SAME build as this one. A migrated session's rows were written by
-    /// this build's schema, and a daemon from another commit would refuse them or write something
-    /// this build cannot read back.
-    ///
-    /// A host that ALREADY has this build installed - `$HOME/.local/bin`, where `install.sh` and
-    /// the fleet deploy put it - is used as it stands and nothing is compiled there. That is the
-    /// difference between a move that takes seconds and one that waits out a cold `cargo build
-    /// --release` on a box that was ready already; [`use_installed_harnessd`] is the decision, and
-    /// the reason it could not be used is said either way.
-    ///
-    /// Returns the directory to run this endpoint's `harnessd` and `letibot-multi` from: `Some`
-    /// for the host's installed one, `None` for the one this verb builds in the migration root.
+    /// The host must run the same build as this one: a migrated session's rows were written by this
+    /// build's schema. A host that already has this build installed is used as it stands
+    /// ([`use_installed_harnessd`]): `Some(dir)` for that one, `None` for the build this verb makes.
     fn ensure_build(
         &self,
         endpoint: &Endpoint,
@@ -1829,27 +1735,21 @@ impl Move {
         let stamp = format!("{}/.letibot/build-commit", endpoint.root);
         // The migration root's directory, before anything else and whatever the ending is: the
         // bundle is dropped into it, the store is written there and the daemon's socket is bound
-        // there, and on a host that has only ever been *deployed to* nothing has made it. An
-        // installed daemon builds nothing, so this cannot be a side effect of compiling.
+        // there, and nothing else has made it. An installed daemon builds nothing.
         endpoint.run_ok(&format!(
             "mkdir -p {}",
             sh_quote(&format!("{}/.letibot", endpoint.root))?
         ))?;
         // No answer is the same knowledge as a host with nothing on it: this question exists to
-        // SAVE a compile, so a probe that fails is not a reason to refuse a move - the step that
-        // asked it would have to be made again by the build either way. The read that asked about
-        // the marker tolerated this the same way.
+        // save a compile, so a probe that fails is not a reason to refuse a move.
         let have = parse_build_probe(
             &endpoint
                 .read_step(&build_probe(endpoint)?)
                 .unwrap_or_default(),
         );
         // The commit a build would put on this host, if any is knowable: `--src`'s HEAD, or this
-        // binary's own build stamp when no tree is reachable. `None` is a box with nothing to
-        // compare with, and it falls through to the build - which is where `--src` is asked for,
-        // and where it is asked for ONLY. A host that already runs this build needs no tree, and a
-        // verb that demanded one before it had asked the host anything made an installed binary
-        // worthless.
+        // binary's own build stamp. `None` falls through to the build, which is where `--src` is
+        // asked for, and where it is asked for only.
         if let Some(want) = self.wanted_commit() {
             if have.built.as_deref() == Some(want.as_str()) {
                 say(&format!(
@@ -1975,10 +1875,8 @@ impl Move {
     }
 
     /// A long step, bounded and watched: [`Move::build_bound`] on the clock, the last thing the
-    /// program said every [`BUILD_PROGRESS`], and the whole process group killed at the deadline.
-    /// Two steps need this and neither length is ours to guess - the far side's `cargo build
-    /// --release`, and an rsync of a workspace folder across a link - so one runner says *still
-    /// working* for both, which is the difference between a slow move and a wedged one.
+    /// program said every [`BUILD_PROGRESS`], and the whole process group killed at the deadline -
+    /// one runner for both steps, so both say *still working* rather than looking wedged.
     fn run_watched(
         &self,
         mut cmd: Command,
@@ -2093,10 +1991,9 @@ impl Move {
             })
     }
 
-    /// The commit to compare a host's binaries with, and the best answer available: the tree the
-    /// operator pointed at (by flag, by `$LETIBOT_SRC`, or the one above this binary), and otherwise
-    /// this binary's own build stamp. `None` when neither names a commit - which leaves nothing to
-    /// match, so the host is built and `--src` is asked for.
+    /// The commit to compare a host's binaries with: the tree the operator pointed at (by flag, by
+    /// `$LETIBOT_SRC`, or the one above this binary), and otherwise this binary's own build stamp.
+    /// `None` leaves nothing to match, so the host is built and `--src` is asked for.
     fn wanted_commit(&self) -> Option<String> {
         self.source_tree()
             .ok()
@@ -2122,12 +2019,9 @@ impl Move {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     }
 
-    /// The session's daemon on the host - the same session id, so a head that knows the id
-    /// finds it wherever it is. `to` carries the resolved binaries: the host's installed
-    /// `harnessd` when it is this build, the one this move built otherwise. It is handed the seat
-    /// the source recorded for the session ([`Seat`]), which is the whole of the point: a daemon
-    /// started with no `--mode` and no `--bash` opens a moved session at a point nobody chose, with
-    /// no shell in it.
+    /// The session's daemon on the host - the same session id, so a head that knows the id finds it
+    /// wherever it is. `to` carries the resolved binaries, and the daemon is handed the seat the
+    /// source recorded ([`Seat`]): with no `--mode` and no `--bash` it opens nowhere.
     fn start_daemon(
         &self,
         landed: &Landed,
@@ -2347,10 +2241,9 @@ impl Move {
 // -------------------------------------------------------------------------------------------
 
 impl Seat {
-    /// Whether to hand the destination's daemon `--bash`. `harnessd`'s own default is NO shell
+    /// Whether to hand the destination's daemon `--bash`. `harnessd`'s own default is no shell
     /// (`allow_bash` is false), so a source that recorded nothing gets `scripts/letibot`'s default
-    /// instead - a shell - and the line the operator reads says that is what happened rather than
-    /// that a fact was found.
+    /// instead - a shell - and the line the operator reads says so.
     fn bash_on(&self) -> bool {
         self.bash.unwrap_or(true)
     }
@@ -2369,12 +2262,9 @@ struct Launch<'a> {
     session: &'a str,
 }
 
-/// The script that starts a moved session's daemon. The flags the move decides on are written on
-/// the daemon's own line, so the ssh log reads as the argv it is; the grants ride in the positional
-/// parameters, because a path with a space in it survives `"$@"` and does not survive a `$VAR`.
-/// Each grant is checked for existence where it will be read, which is what the launcher does
-/// before passing one: a `--grant-ro` naming a directory that is not there is a daemon that refuses
-/// to start.
+/// The script that starts a moved session's daemon: the flags the move decides on go on the
+/// daemon's own line, so the ssh log reads as the argv it is, and the grants ride in `"$@"`, which
+/// keeps a path with a space whole. Each grant is checked for existence where it will be read.
 fn daemon_start_script(
     at: &Launch<'_>,
     seat: &Seat,
@@ -2452,9 +2342,8 @@ fn daemon_start_script(
 }
 
 /// The doors a box's `providers.toml` declares, as its `[name]` tables: the same reading the
-/// launcher makes before it hands a `--provider` anywhere. One round trip, and only when there is a
-/// door to check for. A file that cannot be read answers with no doors, which is the same outcome
-/// as one with none in it: the daemon starts on the box's default and the operator is told.
+/// launcher makes before it hands a `--provider` anywhere. A file that cannot be read answers with
+/// no doors, which is the same outcome as one with none in it.
 fn provider_doors(endpoint: &Endpoint) -> Vec<String> {
     let script = "sed -n 's/^[[:space:]]*\\[\\([A-Za-z0-9_.-]*\\)\\].*/\\1/p' \
          \"$HOME/.config/letibot/providers.toml\" 2>/dev/null";
@@ -2583,8 +2472,8 @@ fn quiesce(
     let mut heard = false;
     let mut said: Vec<String> = Vec::new();
     loop {
-        // A frame that changes the answer, or 250 ms - whichever comes first. The timeout is not
-        // the mechanism; it is what lets the deadline above be looked at.
+        // A frame that changes the answer, or the poll interval - whichever comes first. The
+        // timeout is not the mechanism; it is what lets the deadline above be looked at.
         match rx.recv_timeout(Duration::from_millis(250)) {
             Ok(ServerFrame::Hello { snapshot, .. }) => {
                 if let Some(snap) = snapshot {
@@ -2897,10 +2786,9 @@ fn run_inner(args: &[String]) -> Result<(), String> {
         std::env::var_os("LETIBOT_STORE").as_deref(),
         &letibot_tools::lifecycle::data_dir(),
     );
-    // The stores a READ verb may answer from. A caller that named one gets that one; a host's
+    // The stores a read verb may answer from: a caller that named one gets that one, and a host's
     // endpoint names its own data directory and, when the file is there, the
-    // `{root}/.letibot/sessions.db` an older build wrote - and a session parked in that file has to
-    // be able to come home, so the read tries them in the order it was given.
+    // `{root}/.letibot/sessions.db` an older build wrote, tried in the order it was given.
     let read_stores: Vec<PathBuf> = if stores.len() > 1 {
         stores
     } else {
@@ -3019,8 +2907,8 @@ fn run_inner(args: &[String]) -> Result<(), String> {
         bin: None,
     };
 
-    // Where the session lives NOW - the local row's marker, because the local store is the
-    // index of record. This is what makes `--to lubuntu1` work for a session already on lab2x1.
+    // Where the session lives now - the local row's marker, because the local store is the index
+    // of record, and that is what makes `--to B` work for a session already on `A`.
     let local_store = open_store(&store_path, Some(session.as_str()))
         .map_err(|e| format!("opening {}: {e}", store_path.display()))?;
     let here_row = local_store
@@ -3062,10 +2950,9 @@ fn run_inner(args: &[String]) -> Result<(), String> {
         }
     };
 
-    // `--src` is NOT resolved here. It is the tree a host is COMPILED from, and a host that
-    // already runs this build compiles nothing - so `Move::source_tree` asks for it at the one
-    // step that needs it, and the operator with an installed host and no checkout is not refused
-    // for a flag whose answer would not be used.
+    // `--src` is not resolved here: it is the tree a host is compiled from, and a host that already
+    // runs this build compiles nothing, so `Move::source_tree` asks for it at the one step that
+    // needs it.
     let mv = Move {
         session,
         from,
@@ -3120,10 +3007,9 @@ fn remote_endpoint(host: &Host) -> Result<Endpoint, String> {
             host.name
         ));
     }
-    // WHERE THAT BOX KEEPS ITS SESSIONS, asked of the box itself. `~` is the shell's and
-    // `XDG_DATA_HOME` is that machine's, so a path computed HERE would be the wrong home or the
-    // wrong data directory. This is one read-only round trip, and it is asked before anything
-    // moves, because a move that writes to the wrong store is a move that has to be undone.
+    // Where that box keeps its sessions, asked of the box itself: `~` is the shell's and
+    // `XDG_DATA_HOME` is that machine's, so a path computed here would be the wrong home. Asked
+    // before anything moves, because a move that writes to the wrong store has to be undone.
     let said = probe.read_step(&far_store_probe(&root)?)?;
     let far = parse_far_store(&said).map_err(|why| {
         format!(
@@ -3149,14 +3035,8 @@ struct FarStore {
 }
 
 /// The shell that asks. The data directory is `letibot_paths`' rule spelled in sh - a relative
-/// `XDG_DATA_HOME` is no value at all, as [`letibot_paths::absolute`] has it, and `~` is the
-/// REMOTE home - because the box may not have a letibot binary on it yet to be asked in Rust.
-///
-/// Four lines: the root echoed back (so a reader of the ssh log sees what was asked about), the
-/// data directory, whether it is already a split set, and whether a host store from an older move
-/// is there. The third is for that reader: the far binary re-derives it from the files, which is
-/// the only reading that can be right, and a move that acted on a stale answer here would be wrong
-/// the moment a carve ran.
+/// `XDG_DATA_HOME` is no value, and `~` is the remote home - because the box may not have a
+/// letibot binary to ask in Rust. Its four lines answer the root, the data dir and two file flags.
 pub fn far_store_probe(root: &str) -> Result<String, String> {
     Ok(format!(
         r#"root={root}
@@ -3188,17 +3068,9 @@ fn parse_far_store(said: &str) -> Result<FarStore, String> {
     Ok(far_stores(&root, &data, legacy))
 }
 
-/// The two paths for one box.
-///
-/// The WRITE is always the box's own data directory - the store that box's build opens for
-/// `--store DIR` (crates/harnessd/src/config.rs `store_at`), which is the store its daemon, its
-/// launcher and `letibot --session ID` read; `{root}/.letibot/sessions.db` is invisible to all
-/// three. A box whose ONLY store
-/// is a legacy `sessions.db` is not migrated into it either - the move makes the set that box's
-/// build reads, and the refusal says which file lacks which column.
-///
-/// The READ looks at that legacy file too, second: a session an OLDER build parked there is a
-/// session that still has to be able to come home.
+/// The two paths for one box. The write is always the box's own data directory - the store that
+/// box's build opens for `--store DIR`, invisible to a legacy `sessions.db`. The read looks at the
+/// legacy file second, because a session an older build parked there still has to come home.
 fn far_stores(root: &str, data: &str, legacy: bool) -> FarStore {
     let mut read = vec![data.to_string()];
     if legacy {
@@ -3211,10 +3083,8 @@ fn far_stores(root: &str, data: &str, legacy: bool) -> FarStore {
 }
 
 /// Which store a verb acts on: the path it named, else the one the environment names, else this
-/// box's data DIRECTORY. Not the `sessions.db` file beside it: on a split box that file is what
-/// the set was carved out of and holds no session, and a default that points at it makes every
-/// verb that runs without `--store` answer from an empty store. A path INSIDE the data directory
-/// is still that store - [`open_store`] reads it as one.
+/// box's data directory. Not the `sessions.db` file beside it: on a split box that file holds no
+/// session, and a default pointing at it answers from an empty store.
 fn store_path_of(
     named: Option<PathBuf>,
     from_env: Option<&std::ffi::OsStr>,
@@ -3230,29 +3100,15 @@ fn store_path_of(
 }
 
 /// The store a verb opens, and which file of it the session's rows are in - decided by the
-/// session's ID, never by a hash of the folder the verb was typed in.
-///
-/// Three shapes arrive here: a data directory, one of its files (`shared.db`, the `sessions.db`
-/// a split was carved out of, or `projects/<key>.db` hashed from the cwd), and a single-file store
-/// (a pre-split box, and a host's).
-///
-/// For a set the project file is the one the session's OWN row names - `session.project` in
-/// `shared.db`, the store of record. `project_key(workspace_root)` is NOT that key for a session
-/// that has moved once (an import rewrites the workspace and keeps the key) or whose daemon was
-/// opened in another folder, and the file that hash names answers *no such session* - or, worse,
-/// exports a conversation with no transcript and says it carried nothing.
-///
-/// A `sessions.db` beside a `shared.db` is never opened as a store: the file is what the split
-/// carved the set out of, and `Store::open` on a missing one would CREATE a full-schema file
-/// beside the set that no daemon reads and that hides its sessions from `--sessions`.
+/// session's ID, never by a hash of the folder the verb was typed in: for a set the project file
+/// is the one the session's own row names, and a `sessions.db` beside a `shared.db` is never opened.
 pub(crate) fn open_store(path: &Path, session: Option<&str>) -> Result<Store, String> {
     open_store_at(path, session, None, false)
 }
 
-/// `open_store` for the one step that writes a session into a project file that may not exist
-/// yet: an import. The set is created, and a session with no row here is filed under
-/// `new_project` - the destination workspace's key, which is what the daemon started there
-/// hashes to, so the rows and the daemon agree before the first turn.
+/// `open_store` for the one step that writes a session into a project file that may not exist yet:
+/// an import. The set is created, and a session with no row here is filed under `new_project` - the
+/// key the daemon started there hashes to, so the rows and the daemon agree before the first turn.
 pub(crate) fn open_store_for_import(
     path: &Path,
     session: &str,
@@ -3261,16 +3117,9 @@ pub(crate) fn open_store_for_import(
     open_store_at(path, Some(session), Some(new_project), true)
 }
 
-/// The store a READ acts on, out of the candidates in the order they were given: the first that
-/// opens AND holds the session. Two shapes make this a list rather than one path - a host keeps its
-/// sessions in its data directory, and a session an older `--migrate` left is in the single file
-/// inside its migration root. The order is the caller's, and the real store comes first.
-///
-/// When none of them holds it, the FIRST store that opened is the answer rather than a refusal:
-/// `--describe-session` means *not here* by printing `null`, which is how a move reads a session
-/// that is not on that box, and a mark of a session that is nowhere is the verb's own message to
-/// give. A candidate that would not open at all (a box whose data directory has nothing in it yet)
-/// is passed over, because that is not a reason to refuse a session its legacy file does hold.
+/// The store a read acts on, out of the candidates in the order they were given: the first that
+/// opens and holds the session. When none holds it, the first store that opened is the answer
+/// rather than a refusal, which is how `--describe-session` says *not here* by printing `null`.
 fn open_store_for_read(paths: &[PathBuf], session: &str) -> Result<Store, String> {
     let mut opened: Option<Store> = None;
     let mut why = String::new();
@@ -3339,11 +3188,9 @@ fn open_store_at(
     }
 }
 
-/// The data DIRECTORY a store path names, or `None` for a path that is a single store file.
-/// A file INSIDE a data directory is read as the store it is inside rather than as a store of
-/// its own: `shared.db` is that directory's index, the `sessions.db` beside it is what the set
-/// was carved out of, and `projects/<key>.db` is one project of it - the shape the launcher used
-/// to hand `letibot --migrate`, hashed from the folder the command was typed in.
+/// The data directory a store path names, or `None` for a path that is a single store file. A file
+/// inside a data directory is read as the store it is inside: `shared.db` is that directory's
+/// index, the `sessions.db` beside it is what the set was carved out of.
 fn data_dir_of(path: &Path) -> Option<PathBuf> {
     if path.is_dir() {
         return Some(path.to_path_buf());
@@ -3358,11 +3205,9 @@ fn data_dir_of(path: &Path) -> Option<PathBuf> {
     {
         return Some(data.to_path_buf());
     }
-    // A path that is NOT THERE and is not named like a store FILE is a data directory with nothing
-    // in it yet: the first move to a box, whose `~/.local/share/letibot` nobody has made. Read it as
-    // a file and `Store::open` CREATES a store named `letibot` inside `~/.local/share`, which no
-    // daemon reads and every later verb then answers from. The same reading `harnessd` applies to
-    // `--store DIR` versus `--store FILE.db` (crates/harnessd/src/config.rs `store_at`).
+    // A path that is not there and is not named like a store file is a data directory with nothing
+    // in it yet - the reading `harnessd` applies to `--store DIR` vs `--store FILE.db`. As a file,
+    // `Store::open` would create a store named `letibot` inside `~/.local/share`.
     if !path.is_file() && path.extension().is_none_or(|ext| ext != "db") {
         return Some(path.to_path_buf());
     }
@@ -3382,12 +3227,9 @@ fn carved_projects(dir: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// The project file a verb reads for `session`: the key its own row records in the index. When
-/// the row names none - a session written before the column, or one no daemon claimed - the key
-/// its folder hashes to is the best guess there is, because it is what the daemon that wrote the
-/// row used. A session the index does not hold answers `new_project` (an import's destination
-/// workspace) or [`NO_PROJECT`], and the set opens without that project file - which is what
-/// makes the refusal honest.
+/// The project file a verb reads for `session`: the key its own row records in the index, else the
+/// one its folder hashes to, which is what the daemon that wrote the row used. A session the index
+/// does not hold answers `new_project` or [`NO_PROJECT`], and the set opens without that file.
 fn project_key_of(dir: &Path, session: Option<&str>, new_project: Option<&str>) -> String {
     let unplaced = || new_project.unwrap_or(NO_PROJECT).to_string();
     let Some(id) = session else {
@@ -3772,11 +3614,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A split set holding one session filed under a key its folder does NOT hash to - which is
-    /// what every moved session is, since an import rewrites `workspace_root` and keeps the row's
-    /// `project`. The folder's own hash is a key with a real project file of its own, so reading
-    /// the wrong file answers with a store that does not hold the session rather than with an
-    /// error.
+    /// A split set holding one session filed under a key its folder does not hash to - what every
+    /// moved session is, since an import rewrites `workspace_root` and keeps the row's `project`.
+    /// The folder's own hash has a real project file, so the wrong read answers an empty store.
     fn a_set_where_the_row_and_the_folder_disagree(session: &str) -> (PathBuf, String, String) {
         let dir = std::env::temp_dir().join(format!(
             "letibot-migrate-row-{}-{:?}",
@@ -4018,11 +3858,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(home);
     }
 
-    /// Which store a host's answers make. The WRITE is always the box's own data directory - the
-    /// store that box's daemons read - and never the `{root}/.letibot/sessions.db` an older move
-    /// wrote, because a daemon reading the split set cannot see a single file beside the root. A
-    /// READ looks there too, in order: a session an older build parked there still has to be able
-    /// to come home.
+    /// Which store a host's answers make. The write is always the box's own data directory, never
+    /// the `{root}/.letibot/sessions.db` an older move wrote, because a daemon reading the split set
+    /// cannot see a single file beside the root; the read looks there too, second.
     #[test]
     fn a_host_writes_its_own_store_and_reads_the_legacy_file_too() {
         // No legacy host file: one store, the box's own, and nothing else to try. Whether that
@@ -4051,10 +3889,9 @@ mod tests {
         );
     }
 
-    /// A path that is not there and is not named like a store FILE is a data directory with no
-    /// store in it yet - the same reading `harnessd` applies to `--store DIR` vs `--store FILE.db`.
-    /// Opened as a file it would CREATE one: an empty store named `letibot` inside `~/.local/share`,
-    /// which no daemon reads and which then makes every later verb answer from nothing.
+    /// A path that is not there and is not named like a store file is a data directory with no store
+    /// in it yet - the same reading `harnessd` applies to `--store DIR` vs `--store FILE.db`. Opened
+    /// as a file it would create one that no daemon reads.
     #[test]
     fn a_path_that_is_not_there_and_is_not_a_file_is_no_store_to_read() {
         let home = scratch("missing-store");
@@ -4100,7 +3937,7 @@ mod tests {
             parent_session_id: None,
         };
 
-        // The row is in the SECOND store - the legacy host file an older move wrote.
+        // The row is in the second store - the legacy host file an older move wrote.
         let box_home = scratch("read-two");
         let data = box_home.join(".local/share/letibot");
         std::fs::create_dir_all(&data).unwrap();
@@ -4316,10 +4153,9 @@ mod tests {
         );
     }
 
-    /// The copy leaves `target/` out always, and the folder's own `.letibotignore` lines besides:
-    /// blanks and comments dropped, a pattern kept exactly as written - `build/` means "a directory
-    /// named build" to rsync and `build` does not, so rewriting one is not this verb's business.
-    /// `.git` is NOT excluded: a folder moved with `rsync` on purpose keeps its history.
+    /// The copy leaves `target/` out always, and the folder's own `.letibotignore` lines besides,
+    /// kept exactly as written: `build/` means "a directory named build" to rsync and `build` does
+    /// not. `.git` is not excluded - a folder moved with `rsync` on purpose keeps its history.
     #[test]
     fn a_folder_copy_leaves_out_the_build_and_whatever_the_ignore_file_names() {
         let ignore = "# the planner's scratch\nscratch/\n\n  data.parquet  \n";

@@ -1,9 +1,5 @@
 //! `letibot-multi` - one executable, several roles.
 //!
-//! A person types `letibot`. `sudo` runs a program path with no arguments. The
-//! daemon execs the render helpers by path. Those three callers cannot agree on an
-//! interface, so this binary offers both and picks between them:
-//!
 //! ```text
 //!   invoked as                         by whom            example
 //!   ─────────────────────────────────  ─────────────────  ────────────────────────────
@@ -16,37 +12,8 @@
 //!   letibot-multi <word> [args…]       the launcher       letibot-multi stats --since 1d
 //! ```
 //!
-//! # Why argv[0] and not only subcommands
-//!
-//! `sudo` is handed a program path and invokes it with no arguments - the prompt
-//! is `argv[1]`, so `letibot askpass` cannot work there; there is nowhere to put the
-//! word `askpass`. `crates/harnessd/src/sudo.rs` writes `SUDO_ASKPASS=…` pointing at a
-//! file and looks for that file beside the daemon by name. So a role has to be
-//! reachable from the name the file is installed under, which is what a symlink gives
-//! it. The same is true of anything exec'd rather than typed: it knows a path, not a
-//! CLI. Subcommands exist for the roles a PERSON starts; both, not either.
-//!
-//! # Why one binary
-//!
-//! The installed binaries all link `sessionlog`, `transcript`, `tools` and `provider`.
-//! One binary links each once, so `askpass` does not cost a whole Rust runtime, and it is
-//! one download, one checksum, one version.
-//!
-//! # The name table is a REGISTRY, and a duplicate is refused at BUILD time
-//!
-//! A dispatch table can hold a name twice. Rust does not refuse a duplicate `match` arm:
-//! it warns `unreachable pattern`, the build succeeds, and the first arm wins by source
-//! order. With the clippy step advisory, nothing would catch it.
-//!
-//! So there is one table, and the two `const` assertions below make a duplicate a
-//! COMPILE ERROR with the offence in the message. Deliberately stronger than a test,
-//! because a test that does not gate is the same as no test - and stronger than the
-//! `match` this replaced, which could not see across the two kinds.
-//!
-//! # The symlinks are the interface, so they are load-bearing
-//!
-//! A packaging bug that drops `letibot-askpass` makes `sudo` fall back silently to a
-//! terminal that is not there. `install.sh` creates the symlinks and verifies each one lands.
+//! `sudo` reaches a role only by the name the file is installed under, so the symlinks are the
+//! interface: `install.sh` creates each one and verifies it lands.
 
 use std::ffi::OsStr;
 use std::path::Path;
@@ -214,8 +181,8 @@ const fn every_role_has_one_program_name(reg: &[(&str, Role, Kind)]) -> bool {
     true
 }
 
-/// The build refuses a duplicate or an unreachable name. See the module docs: a
-/// repeated `match` arm is only a warning, and the first one silently wins.
+/// The build refuses a duplicate or an unreachable name: a repeated `match` arm is only a
+/// warning, and the first one silently wins.
 const REGISTRY_IS_DISJOINT: () = assert!(
     is_disjoint(REGISTRY),
     "a name appears twice in the dispatch table — a name that can mean two roles \
@@ -334,9 +301,8 @@ fn print_verbs() {
 }
 
 /// The words the dispatcher answers that `--verbs` does not print: `store` is the operator's
-/// repair, `verbs` and `help` are the lists. They are here so the door below cannot call one of
-/// them a typo — a word the launcher's own arm routes never reaches the door, and an arm that ever
-/// grew a fall-through would otherwise bill a turn for the word it just refused to run.
+/// repair, `verbs` and `help` are the lists. Here so the door cannot call one of them a typo and
+/// bill a turn for the word it just refused to run.
 const EXTRA_WORDS: &[&str] = &["help", "store", "verbs"];
 
 /// Every word this binary answers as a bare first word: the role words from the table above, the
@@ -356,13 +322,9 @@ pub fn answerable_words() -> Vec<&'static str> {
     words
 }
 
-/// A first argument that could only be meant as a subcommand: a bare word of two characters or
-/// more, all of them lowercase letters, digits or `-`, beginning with a letter. Everything else is
-/// prose, and the shape is what makes the refusal safe: a prompt with a space in it (`"fix the
-/// failing test"`), a word with a capital, an accent or an apostrophe, and a flag are all still
-/// prompts. Two characters is the floor because the shortest word any part of this command answers
-/// is two letters (`fb`, `gc`), so a single letter has read as a prompt and still does. Text after
-/// `--` is never asked: it is a prompt by the person's saying so.
+/// A first argument that could only be meant as a subcommand: two or more characters, all of them
+/// lowercase letters, digits or `-`, beginning with a letter. Everything else is prose, and the
+/// floor is two characters because the shortest word this command answers is two letters.
 pub fn looks_like_a_subcommand(word: &str) -> bool {
     let bytes = word.as_bytes();
     bytes.len() >= 2
@@ -373,9 +335,8 @@ pub fn looks_like_a_subcommand(word: &str) -> bool {
 }
 
 /// The nearest word in `vocabulary` to `word`, by edit distance, or `None` when nothing is near
-/// enough to be a typo of it: two edits for a word of four letters or more, one below that, so `fb`
-/// is never offered for `gc` and a word from another language is offered nothing. Ties go to the
-/// earliest in the list, which is sorted, so the same typo suggests the same word on every box.
+/// enough to be a typo of it: two edits for a word of four letters or more, one below that. Ties go
+/// to the earliest in the sorted list, so the same typo suggests the same word on every box.
 pub fn nearest_word<'v>(word: &str, vocabulary: &[&'v str]) -> Option<&'v str> {
     let bound = if word.chars().count() >= 4 { 2 } else { 1 };
     let mut best: Option<(usize, &str)> = None;
@@ -390,8 +351,7 @@ pub fn nearest_word<'v>(word: &str, vocabulary: &[&'v str]) -> Option<&'v str> {
 
 /// Levenshtein distance, given up to `bound` edits. A row whose smallest value already exceeds the
 /// bound cannot come back down, so a word that is not close is answered in one row rather than a
-/// table: the refusal asks about one word per mistake, and this is a shell's door, not a spell
-/// checker.
+/// whole table.
 fn edit_distance(a: &str, b: &str, bound: usize) -> usize {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     if a.len().abs_diff(b.len()) > bound {
@@ -412,21 +372,9 @@ fn edit_distance(a: &str, b: &str, bound: usize) -> usize {
     previous[b.len()]
 }
 
-/// `letibot-multi --check-word WORD` — the question the launcher asks before it treats a word as a
-/// prompt, so that the rule lives with the words rather than being copied into a shell. One token
-/// on stdout, and the exit code says the same thing:
-///
-/// | line 1    | exit | meaning                                                            |
-/// |-----------|------|--------------------------------------------------------------------|
-/// | `prompt`  | 0    | WORD is prose: run it                                              |
-/// | `verb`    | 0    | WORD is a verb this binary answers; a launcher with no arm says so  |
-/// | `role`    | 0    | WORD is a role this binary runs; a launcher runs no roles           |
-/// | `unknown` | 2    | WORD is command-shaped and matches none                             |
-///
-/// For `unknown` the second line is the nearest verb, or `-` when nothing is near, and the third
-/// the verbs there are, so the launcher refuses in its own words with the list it is able to run.
-/// A binary too old to answer this door prints nothing and exits 2, and the launcher takes the word
-/// as a prompt: the door can sharpen a refusal, never invent one.
+/// `letibot-multi --check-word WORD` — the question the launcher asks before it treats a word as
+/// a prompt: `prompt`, `verb` or `role` on stdout with exit 0, or `unknown` and exit 2 with the
+/// nearest verb after it. A binary too old prints nothing and exits 2, and reads as a prompt.
 fn check_word(args: &[String]) -> ExitCode {
     let Some(word) = args.first().map(String::as_str) else {
         eprintln!("letibot: --check-word takes one word");
@@ -602,10 +550,9 @@ fn main() -> ExitCode {
                     line.extend(tail());
                     migrate::run(&line)
                 } else {
-                    // The same answer the launcher is given, in the binary's own words: the list, the
-                    // nearest match, and no usage page — a wall of roles is what a person reads none
-                    // of while holding a typo. The first line keeps its old shape, which tests and the
-                    // install docs both read as "this binary is not the launcher".
+                    // No usage page here: a wall of roles is what a person reads none of while
+                    // holding a typo, so this prints the list and the nearest match. The first
+                    // line's shape is what tests and the install docs read as "not the launcher".
                     eprintln!("letibot: no such role: {word}");
                     if let Some(near) = nearest_word(word, &answerable_words()) {
                         eprintln!("         did you mean `{near}`?");

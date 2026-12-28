@@ -1,9 +1,6 @@
-//! One `letibot gc --now` ends what a killed daemon left, and `letibot hold` stops it.
-//!
-//! The verb is driven as a person runs it - the real binary, its own `$HOME`, store, cache and
-//! runtime dir in a fixture - because the claim is about what a process that never talks to a
-//! daemon does to a box nobody is looking after. Everything it could kill is a fixture's own: a
-//! `sleep` standing in for a job, a script named `firecracker` standing in for a VM.
+//! One `letibot gc --now` ends what a killed daemon left, and `letibot hold` stops it: the verb
+//! is driven as a person runs it, the real binary against a fixture, because the claim is about
+//! a process that never talks to a daemon. Every process it could kill is the fixture's own.
 
 // The VM half of this file is Linux only.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
@@ -225,9 +222,7 @@ fn wait_dead(pid: u32) -> bool {
 }
 
 /// A daemon SIGKILLed with a job and a VM running leaves neither after one `letibot gc --now`,
-/// run by a process that never talks to a daemon. The job is found by the `process` row's
-/// `(pid, start)`, as on a box with no cgroup, and both are proved gone by `/proc` and by
-/// firecode's own records rather than by what the verb printed.
+/// proved gone by `/proc` and firecode's own records rather than by what the verb printed.
 /// Firecracker and the `/proc` it is found by are Linux only.
 #[cfg(target_os = "linux")]
 #[test]
@@ -371,10 +366,9 @@ fn a_hold_is_a_clock_and_an_unknown_owner_is_refused() {
     assert!(err.contains("no owner `s-nobody`"), "{err}");
 }
 
-/// The user manager's table is printed by the plan, and `gc --now` resets a failed unit named
-/// `letibot-*` while leaving one of another name alone: that unit is the record of a crash this
-/// box did not cause. The manager is a script in the fixture's own
-/// `bin/`, first on the verb's `PATH`, so nothing here reaches the real one.
+/// The plan prints the user manager's table, and `gc --now` resets a failed `letibot-*` unit
+/// while leaving another name's alone: that one is a crash this box did not cause. The manager
+/// is a script in the fixture's `bin/`, first on `PATH`, so the real one is never reached.
 #[test]
 fn the_plan_names_the_unit_table_and_only_letibots_failed_units_are_reset() {
     let f = Fixture::new("units");

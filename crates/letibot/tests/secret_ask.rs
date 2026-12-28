@@ -1,9 +1,6 @@
 //! `letibot-secret`, through the real binary: the value goes to the caller and nowhere else.
-//!
-//! Every test here has the same shape - a daemon served in this process, a head that answers the
-//! card, and the helper spawned with the session's environment in `LETIBOT_SOCKET` - so what is
-//! being proved is the door, not the programs that knock on it. No `sudo`, no `ssh` and no other
-//! machine appears anywhere in this file.
+//! Each test serves a daemon in this process, answers the card with a head and spawns the helper
+//! with the session's environment, so what is proved is the door; no `sudo` or `ssh` is involved.
 
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};

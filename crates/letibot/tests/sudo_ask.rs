@@ -1,13 +1,6 @@
 //! The password ask and the operator's own `!` run: who serves whom, and what happens when the
-//! daemon cannot see. The rule is `PROTOCOL_VERSION` 33's: a run must not block the door that
-//! serves it.
-//!
-//! The ask does not queue behind the run: `Askpass` is answered on the helper's own connection
-//! thread (`sessionlog/src/server.rs`) and the head's `Secret` on the head's, and neither goes
-//! near the command queue.
-//!
-//! What the daemon cannot do is see the wait. The run holds its terminal so `Continue? [Y/n]` is
-//! answerable, but under `sudo` the process that is asking is root:
+//! daemon cannot see. The ask is answered on the helper's own connection thread rather than the
+//! command queue, and the daemon cannot see the wait, because the process asking is root.
 //!
 //! ```text
 //!   ! sudo apt install mc
@@ -16,18 +9,6 @@
 //!         letibot-askpass   the operator's uid again, blocked on the socket
 //!         apt           ROOT - waiting at `Continue? [Y/n]` on the terminal the daemon holds
 //! ```
-//!
-//! `letibot_tools::exec::ask` reads `/proc/<pid>/fd/0` and `/proc/<pid>/wchan`, so the processes
-//! it can read say not asking and the one that is asking cannot be opened. A process of this uid
-//! that called `PR_SET_DUMPABLE 0` - the flag a setuid exec sets - is refused the same way, so no
-//! card is raised.
-//!
-//! 1. `the_password_ask_is_served_while_the_operators_run_is_blocked` - the ask is answered
-//!    while the run waits, and `sudo -A`'s process shape (`pw=$(helper)`: a pipe on the child's
-//!    stdout, fd 0 left alone) does not read as a question.
-//! 2. `a_run_this_daemon_may_not_read_is_said_out_loud_and_can_still_be_answered` - a run as
-//!    unreadable as a root `apt`, waiting on the terminal the daemon holds. The daemon says so,
-//!    names the way in, and `!send` reaches it.
 
 // `PR_SET_DUMPABLE` is how these tests make a process this uid may not inspect, and it is
 // `<linux/prctl.h>`: there is no macOS spelling of the same shape.
@@ -51,9 +32,8 @@ mod support;
 
 use support::PATIENCE;
 
-/// How long the head takes to type the password. Longer than `bash`'s wait loop needs to look
-/// at the run once (500 ms a beat, 250 ms of quiet) - nobody types in under half a second, and a
-/// card raised for that wait is what must NOT happen while the answer is pending.
+/// How long the head takes to type the password: longer than `bash`'s wait loop needs to look at
+/// the run once, since a card raised for that wait is what must not happen while a human types.
 const TYPING: Duration = Duration::from_secs(3);
 
 /// `PR_SET_DUMPABLE`, from `<linux/prctl.h>`. Declared here rather than pulled in with a crate

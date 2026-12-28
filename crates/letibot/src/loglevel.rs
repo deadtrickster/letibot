@@ -1,15 +1,6 @@
 //! `letibot log-level <session|room> [LEVEL] [--persist]` — a running daemon's log level, moved
-//! without a restart.
-//!
-//! The level is a fact of the DAEMON's process, not of any session, so this verb attaches to the
-//! daemon and sends the daemon's own `/log-level` slash ([`letibot_harnessd::slash`]) — the same
-//! door a head uses — and prints the daemon's answer. There is no second spelling of the level
-//! here: `warn`/`info`/`debug` and `--persist` are parsed by the daemon, so the CLI and the head
-//! can never disagree about what a level is.
-//!
-//! The attach is a bare one (`session_id = ""`), which lands on the daemon's default session — the
-//! folder's own session, or the room daemon's arbiter session. The slash is daemon-wide whatever
-//! session holds it, so the seat is incidental and this connection only asks.
+//! without a restart through the daemon's own `/log-level` slash, which the daemon parses so the
+//! CLI and a head cannot disagree about what a level is.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -110,11 +101,9 @@ fn session_socket() -> Result<PathBuf, String> {
     Ok(d.socket)
 }
 
-/// The room daemon's OWN socket - the one a head attaches to, not the room's. The coordinator
-/// binds two (`room/coordinator.rs`): `room-<key>.sock` is the room every session joins, and
-/// `daemon-<that name>` is the daemon's, which is where a `/log-level` reaches the arbiter's
-/// session. Deriving it the same way is the one duplication here, and it is the coordinator's
-/// rule spelled twice rather than a second rule.
+/// The room daemon's own socket - the one a head attaches to, not the room's. The coordinator
+/// binds `room-<key>.sock` for the room and `daemon-<that name>` for the daemon, whose session
+/// a `/log-level` reaches.
 fn room_daemon_socket() -> Result<PathBuf, String> {
     let room_socket = letibot_harnessd::room::socket_path()
         .ok_or_else(|| "this box has no data directory for the room socket".to_string())?;
@@ -133,12 +122,9 @@ fn room_daemon_socket() -> Result<PathBuf, String> {
     Ok(daemon_socket)
 }
 
-/// Attach, send the slash, and print the daemon's answer. The answer is the session's
-/// `SessionEvent::Warning` carrying the echoed line and the reply - the same frame a head draws.
-///
-/// A bare attach (`since_seq = 0`) is handed a snapshot and NO backlog (`hub.rs` `attach_as`), so
-/// the first log-level warning to arrive is this command's: there is no replayed reply from an
-/// earlier identical command to mistake it for.
+/// Attach, send the slash, and print the daemon's answer: the `SessionEvent::Warning` carrying
+/// the echoed line and the reply, the same frame a head draws. A bare attach (`since_seq = 0`)
+/// is handed no backlog, so the first such warning to arrive is this command's own.
 fn ask(socket: &Path, slash_line: &str) -> Result<String, String> {
     let (mut client, hello, mut reader) = HeadClient::attach(
         socket,

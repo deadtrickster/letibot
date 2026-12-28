@@ -1,9 +1,7 @@
 //! `letibot catalogue [refresh]`: what this box's model catalogue is, and a fetch on demand.
 //!
-//! The daemon refreshes the cache by itself when it is a day old and `[catalogue] refresh` is on
-//! (`crates/harnessd/src/catalogue_refresh.rs`). A person asking here is not that rule: this
-//! fetches whatever the cache's age and that switch say, because somebody typed it, and it says
-//! which models came and went instead of only that something was written.
+//! An explicit `refresh` fetches whatever the cache's age and `[catalogue] refresh` say, because
+//! somebody typed it, and prints which models came and went.
 
 use std::path::Path;
 use std::time::SystemTime;
