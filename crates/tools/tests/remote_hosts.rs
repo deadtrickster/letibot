@@ -1391,7 +1391,20 @@ impl Fake {
     fn path(&self, name: &str) -> PathBuf {
         self.dir.join(name)
     }
+
+    /// A `mise` of the fixture's own, first on the "remote" `PATH`. The box's real one looks for
+    /// a newer release online when its `HOME` is fresh, and a probe would wait on the resolver.
+    fn with_mise(self) -> Fake {
+        write_executable(
+            &self.dir.join("bin/mise"),
+            &format!("#!/bin/sh\n[ \"$1\" = --version ] && echo '{FAKE_MISE}'\nexit 0\n"),
+        );
+        self
+    }
 }
+
+/// What [`Fake::with_mise`]'s program answers to `--version`.
+const FAKE_MISE: &str = "0.0.0-fixture";
 
 impl Drop for Fake {
     fn drop(&mut self) {
@@ -2070,7 +2083,8 @@ fn the_hosts_tool_probes_two_hosts_in_parallel() {
          sleep 0.4\n\
          printf 'END %s %s\\n' \"$(t)\" \"$*\" >> @DIR@/SPAN\n\
          exec bash -lc \"$last\"",
-    );
+    )
+    .with_mise();
     let paths = Paths::in_home(dir.join("home"));
     std::fs::create_dir_all(paths.keys()).expect("the keys directory");
     for name in ["h1", "h2"] {
@@ -2110,6 +2124,11 @@ fn the_hosts_tool_probes_two_hosts_in_parallel() {
     assert!(
         !said.contains("TIMED OUT") && !said.contains("NOT REACHED"),
         "{said}"
+    );
+    assert_eq!(
+        said.matches(&format!("mise {FAKE_MISE}")).count(),
+        2,
+        "the box's own mise was asked: {said}"
     );
     // The record is on the row: the last calls this process made to the host, by name.
     assert!(said.contains("calls:    last "), "{said}");
