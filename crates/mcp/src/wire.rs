@@ -8,6 +8,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use letibot_tools::exec::seat::SecretEnv;
 use serde_json::{Value, json};
 
 use crate::{ServerSpec, Transport};
@@ -467,6 +468,19 @@ impl HttpWire {
         self.stream = Some(rx);
     }
 
+    /// `text` from the server with this server's header values masked: a refusal can echo the
+    /// request, and its words go into a transcript. A scheme's token is masked without the scheme.
+    fn masked(&self, text: &str) -> String {
+        SecretEnv(
+            self.headers
+                .iter()
+                .flat_map(|(k, v)| [Some(v.as_str()), v.split_whitespace().last()].map(|v| (k, v)))
+                .filter_map(|(k, v)| Some((k.clone(), v?.to_string())))
+                .collect(),
+        )
+        .mask_str(text)
+    }
+
     fn post(&mut self, msg: &Value) -> Result<ureq::http::Response<ureq::Body>, WireError> {
         let mut req = self
             .agent
@@ -496,7 +510,7 @@ impl HttpWire {
             )));
         }
         if !(200..300).contains(&status) {
-            let text = res.into_body().read_to_string().unwrap_or_default();
+            let text = self.masked(&res.into_body().read_to_string().unwrap_or_default());
             let hint = if status == 401 {
                 "; OAuth is not supported: an `Authorization` header in `headers`, or a `token_file`, \
                  carries the token"
@@ -690,8 +704,10 @@ impl Wire for HttpWire {
                 .limit(MAX_LINE_BYTES as u64)
                 .read_to_string()
                 .map_err(|e| WireError::Other(e.to_string()))?;
-            return serde_json::from_str(&text)
-                .map_err(|e| WireError::Other(format!("not a JSON-RPC answer ({e}): {text}")));
+            return serde_json::from_str(&text).map_err(|e| {
+                let text = self.masked(&text);
+                WireError::Other(format!("not a JSON-RPC answer ({e}): {text}"))
+            });
         }
         let mut data = String::new();
         let mut stream = BufReader::new(body.as_reader());
