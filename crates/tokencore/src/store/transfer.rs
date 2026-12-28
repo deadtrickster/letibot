@@ -602,6 +602,13 @@ fn settle(
             rusqlite::params![id, workspace],
         )?;
     }
+    // A host's name is the sending box's own, and the session's tools run beside its daemon now.
+    if table_columns(tx, "session")?
+        .iter()
+        .any(|c| c == "placement")
+    {
+        tx.execute("UPDATE session SET placement = NULL WHERE id = ?1", [id])?;
+    }
     record_project(tx, id, project)?;
     let mut transcripts = 0usize;
     let mut items = 0usize;
@@ -1295,6 +1302,7 @@ mod tests {
             .unwrap();
         s.set_session_mode("sess-1", "writes-allowed", None)
             .unwrap();
+        s.set_session_placement("sess-1", "host:lubuntu2").unwrap();
         s.record_adjudication(&NewAdjudication {
             request_id: "req-1".into(),
             session_id: "sess-1".into(),
@@ -1361,6 +1369,11 @@ mod tests {
         assert_eq!(arrived.title.as_deref(), Some("a conversation"));
         assert_eq!(arrived.role.as_deref(), Some("coder"));
         assert_eq!(arrived.lives_on, None, "the arriving copy is the live one");
+        assert_eq!(
+            to.session_placement("sess-1").unwrap(),
+            None,
+            "a placement is the box's it was made on"
+        );
         assert_eq!(to.todos("sess-1").unwrap().len(), 1);
         assert_eq!(to.jobs("sess-1").unwrap().len(), 1);
         assert_eq!(to.monitors_of("sess-1").unwrap().len(), 1);

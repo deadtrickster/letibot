@@ -2022,6 +2022,31 @@ fn a_v79_store_gains_the_claude_turn_cap_column() {
     assert!(s.set_claude_max_turns("no-such", Some(1)).is_err());
 }
 
+/// A session written before v81 has no recorded placement, and one it is given comes back.
+#[test]
+fn a_v80_store_gains_the_placement_column() {
+    let dir = letibot_testenv::TempDir::new("letibot-migrate-v80");
+    let path = dir.join("store.db");
+    {
+        let s = Store::open(&path).unwrap();
+        let _ = seeded(&s);
+        s.connection()
+            .execute_batch(
+                "ALTER TABLE session DROP COLUMN placement;
+                 UPDATE schema_version SET version = 80;",
+            )
+            .unwrap();
+    }
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.session_placement("sess-1").unwrap(), None);
+    s.set_session_placement("sess-1", "host:lab2x1:vm").unwrap();
+    assert_eq!(
+        s.session_placement("sess-1").unwrap().as_deref(),
+        Some("host:lab2x1:vm")
+    );
+    assert!(s.set_session_placement("no-such", "host").is_err());
+}
+
 /// A session written before v77 reads as nothing owed to Claude Code, and the switch's mark then
 /// round-trips: the fact exists precisely so that a restart between the switch and the turn that
 /// pays for it does not lose it, and does not pay for it twice.

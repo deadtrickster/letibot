@@ -4696,6 +4696,13 @@ impl Harness {
         if let (Some(notes), Some(store)) = (&tool_notes_to_pin, &store) {
             let _ = store.set_late_tool_notes(&cfg.session_id, Some(notes));
         }
+        // Where the tools were placed, for the daemon that reopens this session. A write that fails
+        // refuses the open: the next restart would run the tools on another machine.
+        if let Some(store) = &store {
+            store
+                .set_session_placement(&cfg.session_id, &cfg.placement.as_str())
+                .map_err(|e| HarnessError::Store(format!("recording the placement: {e}")))?;
+        }
         // The sentence is left in the registry at the END of `open`, after the stored
         // conversation has been republished - see the comment there.
 
