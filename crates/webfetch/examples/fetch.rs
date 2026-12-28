@@ -1,5 +1,4 @@
-//! Fetch one address through the crate's fetcher, printing exactly what the model would see, so every
-//! policy is checkable from a shell.
+//! Fetch one address through the crate's fetcher, printing what the model would see.
 //! `cargo run -q -p letibot-webfetch --example fetch -- https://github.com/romkatv/gitstatus`
 //! Signed: set `LETIBOT_SIGNING_KEY_FILE` and `LETIBOT_SIGNATURE_AGENT`.
 use letibot_tools::builtins::external::web::{FetchRequest, Fetcher, PageFormat};
