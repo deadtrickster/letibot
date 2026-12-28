@@ -3424,6 +3424,9 @@ echo "cargo=$(command -v cargo 2>/dev/null)"
 m=$(command -v mise 2>/dev/null)
 if [ -z "$m" ] && [ -x "$HOME/.local/bin/mise" ]; then m="$HOME/.local/bin/mise"; fi
 if [ -n "$m" ]; then
+  # With a cold cache mise asks the network for a newer release, longer than the probe's bound
+  # where DNS is slow. Both questions are about what is installed here.
+  export MISE_OFFLINE=1
   echo "mise=$("$m" --version 2>/dev/null | head -1)"
   echo "mise_tools=$("$m" -C "$r" ls --current 2>/dev/null | awk 'NF {{printf "%s%s %s", sep, $1, $2; sep="; "}}')"
 fi

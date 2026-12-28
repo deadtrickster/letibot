@@ -2227,6 +2227,48 @@ fn an_unreachable_host_is_reported_and_does_not_hold_the_others() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A probe asks mise what is installed and never sends it online: on a host with a cold cache and
+/// slow DNS its release check outlasts the probe's bound.
+#[test]
+fn a_probe_asks_mise_offline() {
+    let fake = Fake::new("miseoffline", "exec bash -lc \"$last\"");
+    write_executable(
+        &fake.path("bin/mise"),
+        &format!(
+            "#!/bin/sh\n\
+             [ $# -eq 0 ] && exit 0\n\
+             echo \"offline=$MISE_OFFLINE $*\" >> '{}'\n\
+             [ \"$1\" = --version ] && echo '{FAKE_MISE}' || echo 'node 24.0.0'\n",
+            fake.path("mise.log").display()
+        ),
+    );
+    let paths = Paths::in_home(fake.path("letibot-home"));
+    let host = host_named(&fake.name);
+    std::fs::create_dir_all(paths.keys()).expect("the keys directory");
+    std::fs::write(paths.default_key(&host.name), b"a dedicated key").expect("the key");
+    std::fs::write(
+        paths.known_hosts(),
+        format!("{} ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI\n", host.hostname),
+    )
+    .expect("the host key");
+
+    let facts = letibot_tools::remote::probe(
+        &host,
+        Some(fake.program.clone()),
+        paths,
+        Duration::from_secs(30),
+    )
+    .expect("the probe answers");
+    assert_eq!(facts.mise.as_deref(), Some(FAKE_MISE));
+    assert_eq!(facts.mise_tools, ["node 24.0.0"]);
+    let log = std::fs::read_to_string(fake.path("mise.log")).expect("mise was asked");
+    assert_eq!(log.lines().count(), 2, "the version and the tools: {log}");
+    assert!(
+        log.lines().all(|l| l.starts_with("offline=1 ")),
+        "mise was free to go online: {log}"
+    );
+}
+
 /// A host whose key is missing is refused before anything connects, and the answer carries the
 /// two commands that make the key.
 #[test]
