@@ -244,6 +244,44 @@ impl TurnState {
         matches!(self, TurnState::Running)
     }
 
+    /// What the last finished turn left to draw beside the model: the three figures the TUI header
+    /// puts there (`· 45 tok/s · 12.3s · 1k out`), so a chat reading the daemon says the same
+    /// words about the same turn. `None` when there is no finished turn to read them from - a turn
+    /// running, a round boundary inside one (`ends_turn: false`, which is why a rate is refused
+    /// mid-turn), an ending that was an interrupt or a failure, or an ending that measured nothing.
+    ///
+    /// `turn_ms` is the WHOLE turn's wall clock: a head that watched it start and stop has one, a
+    /// reader of one snapshot does not, and without it the round's own `wall_ms` is the duration.
+    pub fn header_figures(&self, turn_ms: Option<u64>) -> Option<TurnFigures> {
+        let TurnState::Finished {
+            usage,
+            timings,
+            // A round that ended without ending the prompt is a turn still running, and its
+            // numbers are the round's, not the last turn's.
+            ends_turn: true,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        // A round too short or too small to time says nothing: an instant tool-call round read as
+        // `900000 tok/s` on the header. A figure nobody measured is refused, never zeroed.
+        let tok_per_s = (timings.predicted_ms >= RATE_MIN_MS
+            && usage.predicted_tokens >= RATE_MIN_TOKENS)
+            .then(|| usage.predicted_tokens as f64 * 1000.0 / timings.predicted_ms);
+        let duration_ms =
+            turn_ms.or((timings.wall_ms >= RATE_MIN_MS as u64).then_some(timings.wall_ms));
+        let out_tokens = (usage.predicted_tokens > 0).then_some(usage.predicted_tokens);
+        if tok_per_s.is_none() && duration_ms.is_none() && out_tokens.is_none() {
+            return None;
+        }
+        Some(TurnFigures {
+            tok_per_s,
+            duration_ms,
+            out_tokens,
+        })
+    }
+
     /// The state a `TurnInterrupted` leaves: a park when it carries one, an interrupt otherwise.
     pub fn ended_by(
         reason: &str,
@@ -262,6 +300,23 @@ impl TurnState {
             },
         }
     }
+}
+
+/// The least decode time and output a finished turn's rate is drawn from - the floor the TUI header
+/// holds itself to (`crates/tui/src/ui/header.rs`), here so a second head cannot drift.
+pub const RATE_MIN_MS: f64 = 250.0;
+pub const RATE_MIN_TOKENS: u64 = 32;
+
+/// [`TurnState::header_figures`]: the last finished turn's three header figures, each `None` when
+/// that one was not measured.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TurnFigures {
+    /// Decoded tokens per second of decode time.
+    pub tok_per_s: Option<f64>,
+    /// The turn's wall clock, or the round's where the reader has no turn clock.
+    pub duration_ms: Option<u64>,
+    /// What the answer was.
+    pub out_tokens: Option<u64>,
 }
 
 /// The turn a late head is joining, with its text accumulated once: the head does not replay N
@@ -1870,5 +1925,88 @@ mod tests {
         log.append(turn_finished("t1"));
         let turn = fold(&log).snapshot(4, 0).turn.unwrap();
         assert_eq!(turn.appended, vec!["t1.0".to_string(), "t1.1".to_string()]);
+    }
+
+    /// The three figures the last finished turn leaves a head. The floors and the round-boundary
+    /// rule are the header's (`crates/tui/src/ui/header.rs`); pinned here, they are one rule a
+    /// second head - a chat reading the daemon's status - cannot drift from.
+    #[test]
+    fn the_last_finished_turn_leaves_three_figures() {
+        let finished =
+            |predicted_ms: f64, wall_ms: u64, out: u64, ends_turn: bool| TurnState::Finished {
+                finish_reason: FinishReason::Eos,
+                usage: Usage {
+                    predicted_tokens: out,
+                    ..Default::default()
+                },
+                timings: Timings {
+                    predicted_ms,
+                    wall_ms,
+                    ..Default::default()
+                },
+                ends_turn,
+            };
+        assert_eq!(
+            finished(1000.0, 1200, 45, true)
+                .header_figures(None)
+                .expect("a round this long and this big has figures"),
+            TurnFigures {
+                tok_per_s: Some(45.0),
+                duration_ms: Some(1200),
+                out_tokens: Some(45),
+            }
+        );
+        // Where the reader has the whole turn's clock, that is the duration: a round's wall-ms
+        // restarts at every tool call.
+        assert_eq!(
+            finished(1000.0, 20, 45, true)
+                .header_figures(Some(9000))
+                .expect("the rate is measured")
+                .duration_ms,
+            Some(9000)
+        );
+        // Below the floor a figure is refused, never zeroed - an instant round read `900000 tok/s`.
+        let f = finished(200.0, 200, 400, true)
+            .header_figures(None)
+            .expect("the answer itself is a figure");
+        assert_eq!(f.tok_per_s, None, "200 ms of decode is under the floor");
+        assert_eq!(f.duration_ms, None, "and so is 200 ms of wall clock");
+        assert_eq!(f.out_tokens, Some(400));
+        let f = finished(1000.0, 1000, 31, true)
+            .header_figures(None)
+            .expect("the duration is measured");
+        assert_eq!(f.tok_per_s, None, "31 tokens is under the token floor");
+        assert_eq!(f.duration_ms, Some(1000));
+        // A round that ended without ending the prompt is a turn still running, and a turn that
+        // ended badly or is still going has no last turn at all.
+        assert!(
+            finished(1000.0, 1200, 45, false)
+                .header_figures(None)
+                .is_none(),
+            "a round boundary is not a finished turn"
+        );
+        for state in [
+            TurnState::Running,
+            TurnState::Interrupted {
+                reason: "stop".into(),
+                partial_kept: true,
+            },
+            TurnState::Failed {
+                error: "boom".into(),
+                partial_kept: false,
+            },
+            TurnState::Parked {
+                model: "m".into(),
+                until_ms: 1,
+                retry_at_ms: None,
+            },
+        ] {
+            assert!(
+                state.header_figures(Some(5000)).is_none(),
+                "{state:?} has no finished turn"
+            );
+        }
+        // An ending that measured nothing leaves nothing to draw.
+        assert!(finished(0.0, 0, 0, true).header_figures(None).is_none());
     }
 }
