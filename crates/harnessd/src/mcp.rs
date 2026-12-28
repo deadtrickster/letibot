@@ -993,7 +993,11 @@ mod tests {
         std::fs::write(&file, body).unwrap();
         let mut cfg = cfg_at(&d);
         cfg.read_project_config = false;
-        cfg.leticode_user = crate::leticode_config::LeticodeConfig::load(&file).unwrap();
+        cfg.leticode_user = crate::leticode_config::LeticodeConfig::load_as(
+            &file,
+            crate::leticode_config::Level::User,
+        )
+        .unwrap();
         (cfg, file)
     }
 
@@ -1093,6 +1097,25 @@ mod tests {
         assert_eq!(
             live.verb(&mut cfg, &Verb::Reload).lines,
             ["mcp: no changes"]
+        );
+    }
+
+    /// The file re-read is the user's, so a table only the user file may hold does not stop a server
+    /// change from reaching a running session, by either door.
+    #[test]
+    fn a_reload_reads_the_file_at_the_user_level() {
+        let boxs = "[rolling_compaction]\ndefault = true\n";
+        let body = |tag: &str| format!("{boxs}{}", fake_table("rluser", tag));
+        let (mut cfg, file) = live_cfg("reload-user-level", &body("1"));
+        let (mut live, _) = Live::open(&cfg);
+        rewrite(&file, &body("2"));
+        let reply = live.verb(&mut cfg, &Verb::Reload);
+        assert!(reply.ok, "{:?}", reply.lines);
+        assert_eq!(reply.lines, ["mcp: rluser restarted (config changed)"]);
+        rewrite(&file, boxs);
+        assert_eq!(
+            live.turn_start(&mut cfg),
+            (Some("mcp: rluser stopped (removed)".into()), Vec::new())
         );
     }
 
