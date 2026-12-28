@@ -635,8 +635,8 @@ pub fn scratch_root() -> std::path::PathBuf {
 /// in `$HOME` does not. Sixteen leaves ninety bytes for a test's own names and its socket.
 pub const SHORT_ROOT: usize = 16;
 
-/// `temp` itself when it is short, else `/tmp/lbt-<pid>` linked to it - or `temp` again if the
-/// link cannot be made, which leaves the old behaviour rather than a new failure.
+/// `temp` itself when it is short, else `/tmp/lbt-<pid>` linked to it - or `temp` again if the link
+/// cannot be made, since a short name is an improvement rather than a requirement.
 #[cfg(not(target_os = "macos"))]
 fn short_alias(temp: std::path::PathBuf) -> std::path::PathBuf {
     short_alias_at(temp, &format!("/tmp/lbt-{}", std::process::id()))
@@ -664,10 +664,8 @@ fn short_alias_at(temp: std::path::PathBuf, link: &str) -> std::path::PathBuf {
 }
 
 /// A scratch name under [`scratch_root`] that no other call in this process can mint:
-/// `<prefix>-<pid>-<clock ns>-<counter>`. The counter is the guarantee: two tests released
-/// together can read the same nanosecond, and two fixtures sharing a name share a session store.
-/// A later run can reuse the pid, so a caller wanting an empty directory clears the name first.
-/// Nothing is created here, because a caller may want a socket or a file, not a dir.
+/// `<prefix>-<pid>-<clock ns>-<counter>`, the counter being the guarantee. Nothing is created
+/// here, and a caller wanting an empty dir clears the name - a later run can reuse the pid.
 pub fn scratch(prefix: &str) -> std::path::PathBuf {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

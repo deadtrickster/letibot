@@ -48,9 +48,9 @@ fn endpoint() -> Endpoint {
     ep
 }
 
-/// Whether a ChatML model is behind the port. Against GLM the control tokens do not
-/// resolve and nothing is exercised, so this SKIPS loudly - it is not a pass - rather
-/// than leaving the suite permanently red on a box serving something else.
+/// Whether a ChatML model is behind the port. Against GLM the control tokens do not resolve and
+/// nothing is exercised, so this skips loudly - it is not a pass - rather than leaving the suite
+/// permanently red where something else is served.
 fn qwen_is_served() -> bool {
     static OK: OnceLock<bool> = OnceLock::new();
     *OK.get_or_init(|| {

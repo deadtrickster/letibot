@@ -658,9 +658,9 @@ fn an_old_prompt_frame_decodes_with_no_attachments() {
     assert_eq!(text, "what is in this picture?");
     assert!(attachments.is_empty(), "none attached: {attachments:?}");
 
-    // And the NEW spelling, on the wire: the kind is a word, and the path is what the
-    // daemon opens. Asserted as JSON rather than as a struct so the spelling a head in
-    // another language has to produce is pinned here and not only in serde's defaults.
+    // The wire spelling: the kind is a word, and the path is what the daemon opens. Asserted as
+    // JSON, not as a struct, so the spelling a head in another language has to produce is pinned
+    // here and not left to serde's defaults.
     let with: ClientFrame = serde_json::from_str(
         r#"{"frame":"prompt","client_request_id":"r2","expected_seq":9,"text":"look",
                  "attachments":[{"kind":"image","path":"/tmp/a.png","media_type":"image/png",

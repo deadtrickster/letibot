@@ -91,9 +91,8 @@ pub fn is_interactive(event: &SessionEvent) -> bool {
         | SessionEvent::TurnInterrupted { .. }
         | SessionEvent::TurnFailed { .. }
         | SessionEvent::TranscriptAppended { .. }
-        // Durable, and the *point* of it is that it is durable: it exists so the
-        // stored projection of the stream contains the conversation. Stripping it
-        // would put back the hole it was added to close.
+        // Durable, and that is the point: it exists so the stored projection of the stream
+        // contains the conversation, and stripping it would put the hole back.
         | SessionEvent::TranscriptContent { .. }
         // Durable for the same reason: it fills a row, and the row is.
         | SessionEvent::Citations { .. }
@@ -236,9 +235,8 @@ impl StoredProjection {
                 None
             }
             // A password prompt is answered on the connection that raised it, within its deadline:
-            // replayed, it would draw a masked field for a program that has long since given up.
-            // What is true NOW is the snapshot's `open_secrets`, which the hub fills from what it
-            // is holding. Not counted: the report's fields are on the wire.
+            // replayed it would draw a masked field for a program that gave up. What is true now is
+            // the snapshot's `open_secrets`. Not counted: the report's fields are on the wire.
             SessionEvent::SecretRequested { .. } => None,
             // A job-output window is what the job had written when the head asked; replayed it
             // shows a state that has moved, so the pane that wants it asks again.
@@ -255,13 +253,12 @@ impl StoredProjection {
             // A retry series is true NOW and said again after every snapshot: a replayed one would
             // draw the row at a count it has already passed, in a series that may be over.
             SessionEvent::ModelRetry { .. } => None,
-            // A wait for a first byte is true NOW and belongs to a send that has since either
-            // answered or failed: nothing about it survives a replay.
+            // A wait for a first byte is true now and belongs to a send that has either answered or
+            // failed: nothing about it survives a replay.
             SessionEvent::FirstByte { .. } => None,
-            // A fill's progress, a compaction's, and the door's queue depth: each is true NOW, and
-            // what survives is the residue [`is_interactive`] names - the rows the fill appended,
-            // the fork and the `compacted` warning, the request the door served. Not counted: the
-            // report's fields are on the wire.
+            // A fill's progress, a compaction's, and the door's queue depth: each is true now, and
+            // what survives is the residue [`is_interactive`] names. Not counted: the report's
+            // fields are on the wire.
             SessionEvent::Filling { .. }
             | SessionEvent::CompactionProgress { .. }
             | SessionEvent::DoorQueue { .. }
@@ -420,10 +417,9 @@ mod tests {
 
     #[test]
     fn the_stored_projection_strips_what_the_predicate_calls_interactive() {
-        // `keep` is a second match over the same rule, and an interactive variant with no arm of
-        // its own falls through to the catch-all: replayed in a release build, an assert in a
-        // debug one. One of each, so the two matches cannot drift - the only interactive frame a
-        // replay may carry is an unsettled request, which is still owed its answer.
+        // `keep` is a second match over the same rule, so a variant with no arm of its own would
+        // fall through to the catch-all: replayed in a release build, an assert in a debug one.
+        // Only an unsettled request survives a replay, because it is still owed its answer.
         let mut log = SessionLog::new("s", LogBounds::default());
         for e in crate::testing::one_of_each() {
             log.append(e);
@@ -467,9 +463,8 @@ mod tests {
                     // A retry series, for `ActivityChanged`'s reason and one more: its value is a
                     // count and a clock, so a replay draws a row the series has already passed.
                     | SessionEvent::ModelRetry { .. }
-                    // A wait for a first byte is true NOW: the send it describes has since
-                    // either answered or failed, so a replay would draw a screen waiting on
-                    // nothing.
+                    // A wait for a first byte is true now: the send it describes has answered
+                    // or failed, so a replay would draw a screen waiting on nothing.
                     | SessionEvent::FirstByte { .. }
                     // The door's queue depth is the same claim one stage earlier: the request it
                     // counted has been served by the time a replay runs.

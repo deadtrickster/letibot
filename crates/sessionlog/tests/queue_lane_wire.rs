@@ -1,7 +1,6 @@
 //! The queue lane as a head that is not this tree's own client sends it. rano writes the wire as
-//! plain JSON (`rano/src/letibot.rs`), so the field is checked on the socket rather than through
-//! `HeadClient`: `"delivery":"queue"` is the whole of what that client must add, and the daemon
-//! must not take the line as a steer.
+//! plain JSON, so the field is checked on the socket: `"delivery":"queue"` is the whole of what
+//! that client must add, and the daemon must not take the line as a steer.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;

@@ -52,11 +52,9 @@ pub struct SecretAnswer {
     pub why: Option<String>,
 }
 
-/// Ask on the askpass-only socket: no seat, one frame, one answer.
-///
-/// That socket is what an `ssh -R` forward points at (a session whose tools run on another
-/// host), so the connection holds no session and NAMES the one it is asking in. There is no
-/// `Attach` and no `Hello`: the first frame this daemon writes back is the answer.
+/// Ask on the askpass-only socket: no seat, one frame, one answer. That socket is what an `ssh -R`
+/// forward points at, so the connection names the session it asks in and has no `Attach` or
+/// `Hello`: the first frame the daemon writes back is the answer.
 pub fn askpass_unseated(
     path: impl AsRef<Path>,
     session: &str,
@@ -656,13 +654,9 @@ impl HeadClient {
         Ok(client_request_id)
     }
 
-    /// Ask a PERSON to confirm the point that needs one. Not `set_mode` with `consented: true`:
-    /// a head that is a program cannot consent on a person's behalf.
-    ///
-    /// `seat` is who is asking, in the seat's own spelling, or empty for a head that is not a seat.
-    /// A daemon at [`crate::protocol::MODE_CONFIRM_SEAT_SINCE`] or past may put an `allow-all`
-    /// back on a session this seat had it confirmed on, with no card; an older daemon drops the field
-    /// and asks a person, which is what it always did.
+    /// Ask a person to confirm the point that needs one. Not `set_mode` with `consented: true`: a
+    /// head that is a program cannot consent on a person's behalf. `seat` is the asker's spelling,
+    /// or empty for a head that is not a seat; an older daemon drops it and asks a person.
     pub fn mode_confirm(
         &mut self,
         expected_seq: u64,
@@ -920,11 +914,9 @@ impl HeadClient {
         Ok(())
     }
 
-    /// Stop the operator's own `!` run: Esc at a head, while the run is in flight. `job` is the
-    /// handle `OperatorShellStarted` named, so an Esc aimed at a run that has ended cannot stop the
-    /// next one; empty names whatever is in flight. Only to a daemon at
-    /// [`OPERATOR_SHELL_INTERRUPT_SINCE`](crate::protocol::OPERATOR_SHELL_INTERRUPT_SINCE) or past:
-    /// below it the frame ends the connection.
+    /// Stop the operator's own `!` run: Esc at a head. `job` is the handle `OperatorShellStarted`
+    /// named, so an Esc aimed at a run that has ended cannot stop the next one; empty names
+    /// whatever is in flight. Below the daemon's interrupt version the frame ends the connection.
     pub fn interrupt_shell(&mut self, job: &str) -> Result<(), ClientError> {
         self.writer.write(&ClientFrame::InterruptShell {
             job: job.to_string(),
@@ -1128,10 +1120,9 @@ impl HeadClient {
         Ok(())
     }
 
-    /// Ask for a page of whole rows by ordinal, without leaving this session: answered with a
-    /// `RowsFetched` frame on the pump. The head holds a window, so this is how a reader scrolling
-    /// above it reaches the conversation behind it. `transcript` names an earlier transcript - the
-    /// rows a fold left on the screen as history - and `None` is the one the session speaks.
+    /// Ask for a page of whole rows by ordinal, answered with a `RowsFetched` frame on the pump. A
+    /// head holds a window, so this is how a reader scrolling above it reaches the conversation
+    /// behind it. `transcript` names an earlier transcript; `None` is the one the session speaks.
     pub fn fetch_rows(
         &mut self,
         session_id: &str,
@@ -1211,13 +1202,9 @@ impl HeadClient {
         Ok(())
     }
 
-    /// This head's own word about whether a person can SEE the conversation right now: terminal
-    /// focus for a TUI, `document.visibilitychange` for a chat page. Nothing is answered - it
-    /// decides which of the operator's server queues this session's model requests join.
-    ///
-    /// Sent only to a daemon at
-    /// [`HEAD_VISIBILITY_SINCE`](crate::protocol::HEAD_VISIBILITY_SINCE) or past: below it the
-    /// frame would end the connection. A caller does not check the version - one place keeps it.
+    /// This head's own word about whether a person can see the conversation now: terminal focus
+    /// for a TUI, `document.visibilitychange` for a chat page. It picks which of the operator's
+    /// server queues this session's model requests join; below the daemon's version it is not sent.
     pub fn head_visible(&mut self, visible: bool) -> Result<(), ClientError> {
         if self.peer_version < crate::protocol::HEAD_VISIBILITY_SINCE {
             return Ok(());

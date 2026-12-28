@@ -51,11 +51,8 @@ pub fn peer_socket_path(head: &Path) -> PathBuf {
 }
 
 /// The socket that serves the password ask and nothing else: `$KEY.sock` -> `$KEY-ask.sock`.
-///
-/// It exists for the machine on the other end of an `ssh -R` forward (a session whose tools run
-/// on a host): a forwarded connection arrives from a process this daemon cannot claim as its own
-/// tree, so it must not be able to reach the seats the visible socket's own peers reach. The
-/// frame it accepts is `Askpass`, it holds no seat, and every other frame is refused by name.
+/// It exists for the machine on the other end of an `ssh -R` forward: that connection arrives from
+/// a process this daemon cannot claim as its own tree, so it must not reach the seats a peer does.
 pub fn askpass_socket_path(head: &Path) -> PathBuf {
     let stem = head
         .file_stem()
@@ -354,13 +351,8 @@ fn refusal_for(session_id: &str, live: &[String]) -> String {
 }
 
 /// Serve one connection on the askpass-only socket: the password ask, and nothing else.
-///
-/// The forward from a remote host is the reason this socket exists, and it is the reason the
-/// door is this narrow. The connection arrives from a process this daemon cannot claim as its own
-/// tree (the ssh client's forward), so the visible socket's rule - *a peer from inside the tree
-/// gets the password ask* - cannot classify it. Here there is nothing to classify: the frame
-/// `Askpass` is answered, every other frame is refused by name, and no seat, snapshot, event or
-/// vote is ever handed out.
+/// The ssh client's forward is a process this daemon cannot claim as its own tree, so no rule can
+/// classify it: `Askpass` is answered, every other frame is refused, and no seat is handed out.
 fn serve_askpass_on(registry: Arc<Registry>, stream: UnixStream) -> Result<(), WireError> {
     let mut reader = FrameReader::with_limit(stream.try_clone()?, MAX_DAEMON_FRAME_BYTES);
     let mut writer = FrameWriter::new(stream);
@@ -433,11 +425,9 @@ fn serve_askpass_on(registry: Arc<Registry>, stream: UnixStream) -> Result<(), W
     }
 }
 
-/// Serve a connection to a daemon that holds no live session. It has no seat: there is no hub to
-/// be a head in, so it gets no backlog, no pump and no vote, and the only frames it may send are
-/// the ones a sessionless daemon can answer - make a session, list them, detach. A head's socket
-/// still belongs to its session from frame one; this one is not a head's socket, and everything
-/// else is refused by name rather than done.
+/// Serve a connection to a daemon that holds no live session: no seat, no backlog, no pump and no
+/// vote, and only the frames a sessionless daemon can answer - make a session, list them, detach.
+/// Everything else is refused by name rather than done.
 fn control_seat(
     registry: Arc<Registry>,
     mut reader: FrameReader<UnixStream>,
@@ -1074,11 +1064,9 @@ pub fn serve_conn_on(
         crate::peer::Role::Operator => crate::peer::Role::of(&kind),
         crate::peer::Role::Peer => crate::peer::Role::Peer,
     };
-    // And WHO the acts arriving on this connection are, decided with it: the two causes a frame
-    // from here can carry. A request id cannot say this (`Client::next_id` mints `h1-7`, so the
-    // head's own id names no door), the frame's `from` is a claim and not a fact, and the SOCKET's
-    // role alone is not enough either: a bridge's head is the operator's on the socket and still
-    // not a person ([`crate::stop::a_persons_head`]).
+    // Who the acts arriving on this connection are, decided with it: a request id names no door,
+    // the frame's `from` is a claim and not a fact, and the socket's role alone is not enough
+    // either - a bridge's head is the operator's on the socket and still not a person.
     let by_this_head = crate::stop::StopCause::at_a_head(role, &kind);
 
     // Below the oldest head `compat` translates for, the Hello itself would fail the head's
@@ -1129,10 +1117,9 @@ pub fn serve_conn_on(
     }
 
     let Some(hub) = registry.resolve(&session_id) else {
-        // A daemon that holds nothing live is still reachable, or it is one nothing can come back
-        // to: a session is made by `NewSession`, and that needs a connection. The bare
-        // attach is served as a control seat, which holds no session and asks for none - and it is
-        // a head's, so the visible socket is refused it like every other operator door.
+        // A daemon that holds nothing live is still reachable: a session is made by `NewSession`,
+        // and that needs a connection. A bare attach is served as a control seat, which holds no
+        // session and asks for none; the visible socket is refused it like every operator door.
         if session_id.is_empty() && registry.is_empty() && !peer.inside && door.is_operator() {
             return control_seat(registry, reader, writer, kind, identity);
         }
@@ -1405,10 +1392,9 @@ pub fn serve_conn_on(
                     },
                 }
             }
-            // Esc at a head, on the operator's own `!` run. Off the queue like the two above: the
-            // thread that would drain it is never the one holding the run, and the run's own thread
-            // takes the request through the hub's channel. The daemon's answer is the run's rows.
-            // The model's own running command, named by its call: the run's wait loop takes it.
+            // Esc at a head, on the operator's own `!` run, or the model's running command named by
+            // its call. Off the queue like the two above: the thread that would drain it is never
+            // the one holding the run, which takes the request through the hub's channel.
             Ok(ClientFrame::InterruptShell { job }) if job.starts_with("call:") => {
                 seat.hub.request_run_interrupt(&job);
                 eprintln!(
@@ -1449,10 +1435,9 @@ pub fn serve_conn_on(
                 writer.lock().unwrap().write(&f)?;
             }
             Ok(ClientFrame::ListJobs) => {
-                // Answered here and now, off the registry, rather than queued as a command: a
-                // pane that opens must answer while it is open, and a queued answer arrives
-                // after the turn it was asked during.
-                // Read before the table, so the stamp can only be older than the list.
+                // Answered here and now, off the registry, rather than queued as a command: a pane
+                // that opens must answer while it is open. The stamp is read before the table, so
+                // it can only be older than the list.
                 let seq = seat.hub.head_seq();
                 let f = ServerFrame::Jobs {
                     seq,
@@ -1500,10 +1485,9 @@ pub fn serve_conn_on(
                 }
             }
             Ok(ClientFrame::HeadVisibility { visible }) => {
-                // A head's own word about whether a person can see it. Nothing is written, nothing
-                // is fanned and nothing is answered: it decides which of the operator's server
-                // queues this session's next model request joins, and a report a terminal
-                // sends because a window changed does not deserve a round trip.
+                // A head's own word about whether a person can see it: it decides which of the
+                // operator's server queues this session's next model request joins. Nothing is
+                // written, fanned or answered - a terminal's report owes no round trip.
                 seat.hub.set_head_visible(&seat.head_id, visible);
             }
             // The standing-notes pane's bootstrap read: the rows are published into the registry
@@ -1737,10 +1721,9 @@ pub fn serve_conn_on(
                             actual_seq: seat.hub.head_seq(),
                         },
                         Some(brief) => match registry.holder_of(&session_id) {
-                            // ANOTHER LIVE PROCESS HOLDS IT: this daemon cannot write it, and a hub made here
-                            // would announce a restore the worker refuses a moment later - a wait with no
-                            // end. Refused at the door, naming the holder: nothing is registered, nothing
-                            // is announced.
+                            // Another live process holds it: this daemon cannot write it, and a
+                            // hub made here would announce a restore the worker refuses - a wait
+                            // with no end. Refused at the door, naming the holder.
                             Some(holder) => ServerFrame::Rejected {
                                 client_request_id,
                                 reason: crate::registry::held_elsewhere(
@@ -2285,10 +2268,9 @@ pub fn serve_conn_on(
                 };
                 let want = count.min(MAX_FETCH_ROWS);
                 let mut rows: Vec<(usize, crate::view::SnapshotItem)> = Vec::new();
-                // A page of an EARLIER transcript - the rows a fork did not carry, which a head keeps
-                // on the screen as history - is the store's alone: the daemon's view is the transcript
-                // the session speaks now, and its ordinals name that one. Asked by name, so no ordinal
-                // of one transcript can be read as a row of another.
+                // A page of an earlier transcript - the rows a fork did not carry - is the store's
+                // alone: the daemon's view is the transcript the session speaks now, with its own
+                // ordinals, so the transcript is asked by name.
                 if let Some(earlier) = &transcript {
                     rows = registry.rows_from_store_in(earlier, from, want);
                 } else {
@@ -2391,10 +2373,9 @@ pub fn serve_conn_on(
                 from,
                 delivery,
             }) => {
-                // A prompt is somebody at that window: it is the other half of the sign a head
-                // gives that a person is looking, and it refreshes the grace even for a
-                // terminal that said it lost focus a moment ago. An ack is NOT this - a head keeps
-                // up with the stream whether or not anyone is reading it.
+                // A prompt is somebody at that window: it refreshes the grace even for a terminal
+                // that said it lost focus a moment ago. An ack is not this - a head keeps up with
+                // the stream whether or not anyone is reading it.
                 seat.hub.note_head_spoke(&seat.head_id);
                 let f = seat.hub.submit(
                     &seat.head_id,
@@ -2526,10 +2507,9 @@ pub fn serve_conn_on(
                 // Closed before it is acked: `--migrate` copies the session the moment it reads
                 // `Accepted`, so the answer has to mean the rows are already written.
                 let seq = seat.hub.head_seq();
-                // WHO closed it, from the role the socket decided at ATTACH: a person's close ends
-                // the work under the session, while the reaper's own close is asked for by nobody
-                // and leaves its children resumable. `Role::of` admits the bridge's `remote` head
-                // as an operator's, so a seat's `leticode_stop` is a person's act.
+                // Who closed it, from the role the socket decided at attach: a person's close ends
+                // the work under the session, and the reaper's leaves its children resumable.
+                // `Role::of` admits the bridge's `remote` head as an operator's.
                 let held = registry.close_session(&session, by_this_head.clone());
                 // And then whatever the close left that the worker may never reach: a turn inside a
                 // tool call holds the harness, and the VM that tool was using goes with this answer
@@ -3250,8 +3230,8 @@ mod room_push_tests {
         (w, r)
     }
 
-    /// Every push at `reader`, until 300 ms pass with nothing on the wire. A head that may not be
-    /// pushed is a head whose socket stays silent, and silence is read as a timeout, not as a fail.
+    /// Every push at `reader`, until `deadline` passes with nothing on the wire. A head that may
+    /// not be pushed is a head whose socket stays silent, and silence is a timeout, not a fail.
     fn pushed(reader: &mut FrameReader<UnixStream>) -> Vec<ServerFrame> {
         let mut out = Vec::new();
         let deadline = Instant::now() + Duration::from_millis(300);

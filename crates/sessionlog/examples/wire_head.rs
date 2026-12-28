@@ -1,7 +1,6 @@
-//! A head from ANOTHER revision of this crate, attaching to a daemon of a newer one.
-//!     cargo run -q --example wire_head -p letibot-sessionlog -- <socket> <session>
-//! Prints what its own types made of the daemon's Hello, as one JSON line, and detaches. Exit 1
-//! when the daemon's Hello did not decode into a snapshot this build can name.
+//! A head from another revision of this crate, attaching to a daemon of a newer one. Prints what
+//! its own types made of the daemon's Hello as one JSON line and detaches; exit 1 when the Hello
+//! did not decode into a snapshot this build can name.
 
 use letibot_sessionlog::client::HeadClient;
 use letibot_sessionlog::protocol::{Caps, ServerFrame};

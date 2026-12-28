@@ -157,9 +157,9 @@ fn the_daemon_asks_the_suggester_for_this_session_and_answers_the_head() {
     );
 }
 
-/// A daemon with no suggester answers an empty list rather than nothing, because *no local model*
-/// and *the model had nothing* are the same fact to a head that waits. It also keeps a suggestion
-/// from costing money per keystroke on a box with no local endpoint.
+/// A daemon with no suggester answers an empty list rather than nothing, because no local model
+/// and a model with nothing to say are the same fact to a head that waits. It also keeps a
+/// suggestion from costing money per keystroke where there is no local endpoint.
 #[test]
 fn a_daemon_with_no_suggester_answers_an_empty_list() {
     let registry = start(None);

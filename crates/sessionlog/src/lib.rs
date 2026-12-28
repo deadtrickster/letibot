@@ -1,12 +1,6 @@
-//! The session log and the head protocol (W7).
-//!
-//! # What this crate is
-//!
-//! The authoritative state of a session is an append-only event log with a
-//! monotonic `seq`. Everything else - the snapshot, a head's screen, a
-//! stored transcript - is a projection of it. This crate is the log, the
-//! projections, the fan-out and the frames; it is not a daemon and it holds no
-//! model.
+//! The session log and the head protocol: the log, its projections, the fan-out and the frames.
+//! The authoritative state of a session is an append-only event log with a monotonic `seq`;
+//! everything else - a snapshot, a head's screen, a stored transcript - is a projection of it.
 //!
 //! ```text
 //!   turn engine ──emit──> LogSink ──publish──> Hub ─┬─> head (TUI)
@@ -15,34 +9,6 @@
 //!                                                │
 //!                                          SessionView ──snapshot──> a late head
 //! ```
-//!
-//! # The nine mechanics, and where each one lives
-//!
-//! | mechanic | where |
-//! |---|---|
-//! | the mark advances over everything READ, not everything kept | [`cursor`] |
-//! | ack after the client has written the frame out | [`cursor::Batch::ack_after_render`] |
-//! | report what was filtered | [`protocol::Ack`], [`scrub::ScrubReport`] |
-//! | one authoritative reader, shared by many heads | [`hub`] - there is structurally only one |
-//! | idle is quiet, not unwatched | [`hub::Hub::detach`] |
-//! | bounded scrollback that discloses the drop | [`log::SessionLog::dropped`], present-and-zero |
-//! | snapshot and register under one lock | [`hub::Hub::attach`] |
-//! | non-blocking fan-out; drop the slow head and tell it | [`hub::Hub::publish`] → [`hub::Delivery::Resync`] |
-//! | `agentscrub` generalises | [`scrub`], and it is a projection, not a filter |
-//!
-//! # What this crate deliberately does not do
-//!
-//! - No async runtime. The turn engine is a synchronous state machine over
-//!   token ids and the whole workspace is testable with no executor; putting a
-//!   runtime under the log to serve at most a handful of heads would be paying a
-//!   dependency for a problem we do not have. Threads and a condvar are the whole
-//!   concurrency story.
-//! - No transport but Unix sockets. The remote head is WebSocket + TLS
-//!   over *the same frames*; [`wire`] is deliberately generic over `Read`/`Write`
-//!   so that head is a transport and not a protocol. It is not built here.
-//! - No ACP adapter. It would be an adapter over the same vocabulary; the
-//!   vocabulary is in [`event`] (`DecisionOption`, `option_id`, the four
-//!   `OptionKind`s) so the adapter is a mapping when somebody writes it.
 
 pub mod activity;
 pub mod client;

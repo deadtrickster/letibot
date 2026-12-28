@@ -1,8 +1,7 @@
-//! WHO stopped a session travels with the act, from the door that took it.
+//! Who stopped a session travels with the act, from the door that took it.
 //!
 //! A real head's request id is `h1-7` and names no door, so the cause cannot be read off it. These
-//! tests drive a REAL `HeadClient`, so the ids are the ones production produces, and they assert
-//! the cause the daemon's queue actually holds.
+//! tests drive a real `HeadClient`, so they assert the cause the daemon's queue holds.
 
 use std::path::PathBuf;
 use std::sync::Arc;

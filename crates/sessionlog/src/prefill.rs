@@ -1,11 +1,6 @@
-//! One prefill's last few seconds, as a rate.
-//!
-//! A server's own `processed / time_ms` is an average from the request's start, so everything
-//! before its first token is in the divisor - the queue at the server, the cache restore, the first
-//! batch a GPU is not warm for - and the number climbs for as long as the prompt runs, from ~800 to
-//! the server's real speed. Two readers want the rate it is running at NOW, not the average: the
-//! head's row, and the daemon's sentence about what a fold's new base costs to read again. So one
-//! window over the frames themselves, and they read the same arithmetic.
+//! One prefill's last few seconds, as a rate. A server's own `processed / time_ms` is an average
+//! from the request's start, so everything before the first token is in the divisor and the number
+//! climbs for as long as the prompt runs; two readers want the rate it is at now, not the average.
 
 use std::collections::VecDeque;
 
@@ -132,8 +127,8 @@ mod tests {
         }
     }
 
-    /// The defect the window exists for: a server ramping from 400 to 2,000 tok/s reads as the
-    /// average from the request's start, so the head says 1,200 for as long as the prompt runs.
+    /// The defect the window exists for: a server ramping up reads as the average from the
+    /// request's start, so the head would show that figure for as long as the prompt runs.
     #[test]
     fn a_ramp_reads_as_the_window_and_not_as_the_average() {
         let mut w = PrefillWindow::new();
@@ -159,7 +154,6 @@ mod tests {
             w.observe(frame(0, 2_000 * (i + 1), 1_000 * (i + 1)), 0, 0);
         }
         assert!((w.rate().expect("a rate") - 2_000.0).abs() < 1.0);
-        // What is left at that rate: 40,000 - 12,000, a second's worth a frame.
         assert_eq!(w.eta_ms(), Some(14_000));
     }
 
@@ -185,7 +179,6 @@ mod tests {
     fn one_frame_falls_back_to_the_average() {
         let mut w = PrefillWindow::new();
         w.observe(frame(100, 1_900, 900), 0, 0);
-        // 1,800 computed in 900 ms.
         assert!((w.rate().expect("a rate") - 2_000.0).abs() < 1.0);
         // A clock too short to divide by is no rate at all, not an enormous one.
         let mut w = PrefillWindow::new();

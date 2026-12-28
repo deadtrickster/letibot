@@ -8,9 +8,8 @@
 //!            └────────────────────────────────┘
 //! ```
 //!
-//! `Hub` stays per-session by construction, and nothing here reaches inside one: the ledger, the
-//! region and the prefix invariant are per session, and the registry only decides which hub exists,
-//! which one a bare attach lands on, and which are waiting for their own reader.
+//! `Hub` stays per-session by construction: the ledger, the region and the prefix invariant are per
+//! session, and the registry only decides which hub exists and which are waiting for a reader.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex};
@@ -158,14 +157,8 @@ impl Bell {
     }
 
     /// Block until `session_id` has a wake queued, or until `deadline` passes: `false` at the
-    /// deadline, and `true` when one was taken off the queue for the caller.
-    ///
-    /// Any kind of wake for that session is taken, not only a settlement's, because the queue holds
-    /// one entry per session and a later settlement's ring is dropped while another kind sits there
-    /// (`ring_wake_for`'s dedupe). Nothing is lost by taking it: the settlement behind a wake is in
-    /// the harness's own queue, and the turn a wake opens reads that queue. The one caller is a
-    /// one-shot's own loop - it has no worker to leave the other kinds for and nothing else to do
-    /// while a job it started runs - so a condvar wait here is a wake ARRIVING, never a poll.
+    /// deadline, `true` when one was taken off the queue for the caller. Any kind of wake is taken,
+    /// because the queue holds one entry per session and nothing is lost: the turn reads it.
     pub fn wait_wake(&self, session_id: &str, deadline: Option<Instant>) -> bool {
         let mut g = self.lock();
         loop {
@@ -534,10 +527,9 @@ fn mint_instance() -> String {
     )
 }
 
-/// A fresh session id in the shape every id here has: `s-<unix nanos>`. Minting one OUTSIDE the
-/// daemon is what lets a caller write an owner row, and the worktree and branch named by it, before
-/// the session exists - a package. The daemon takes an id it is handed and
-/// refuses one already in use, so uniqueness is still the registry's.
+/// A fresh session id in the shape every id here has: `s-<unix nanos>`. Minting one outside the
+/// daemon lets a caller write an owner row before the session exists. The daemon takes an id it is
+/// handed and refuses one already in use, so uniqueness is still the registry's.
 pub fn new_id() -> String {
     let base = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -607,9 +599,8 @@ type LiveRow = (
     SessionOrigin,
 );
 
-/// Who holds a session open in another process, as the resume door refuses it. The writer's claim
-/// is the store's one fact about who appends, and a live claim is a daemon that will not give the
-/// session up. `workspace` is the holder daemon's folder when a runtime record names its pid, and
+/// Who holds a session open in another process, as the resume door refuses it: the store's claim on
+/// who appends. `workspace` is the holder daemon's folder when a runtime record names its pid, and
 /// `None` when none does - a one-shot, or a daemon no launcher started.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionHolder {
@@ -659,8 +650,6 @@ pub struct HeldName {
     pub workspace: String,
 }
 
-/// Where a registry can find sessions it is not already holding. A trait and not a `Store`: a
-/// dependency on the store crate here would put SQL in the daemon's session list.
 /// A session's shared selection as the daemon keeps it: the rev every write bumps, the heads' own
 /// JSON (`None` once cleared, or never written) and the identity of the head that wrote it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -670,6 +659,8 @@ pub struct SelectionRow {
     pub by: String,
 }
 
+/// Where a registry can find sessions it is not already holding. A trait and not a `Store`: a
+/// dependency on the store crate here would put SQL in the daemon's session list.
 pub trait SessionSource: Send + Sync {
     /// Every session on disk, newest activity first.
     fn list(&self) -> Vec<StoredBrief>;
@@ -691,11 +682,9 @@ pub trait SessionSource: Send + Sync {
             .filter(|s| s.parent_session_id.as_deref() == Some(parent_id))
             .collect()
     }
-    /// `(session, the seat that started it)` for every session on disk that records one. A session's
-    /// starter is the one trace a seat's SUBTREE hangs from when the parent edge names no session
-    /// (a daemon's own first session under `--parent-seat` has no edge at all), so the room's roster
-    /// reads them in one call rather than one per row. The default is empty: a source that keeps
-    /// none says so instead of costing a walk.
+    /// `(session, the seat that started it)` for every session on disk that records one. That is
+    /// the only trace a seat's subtree hangs from when the parent edge names no session, so the
+    /// roster reads them in one call. The default is empty rather than a walk of the store.
     fn starters(&self) -> Vec<(String, String)> {
         Vec::new()
     }
@@ -711,12 +700,8 @@ pub trait SessionSource: Send + Sync {
         None
     }
     /// Is `title` one this session's folder would take, for a name a person typed - an address
-    /// rather than a name, or another session's? `Err` is the sentence the head is owed, and it
-    /// names the holder. A source with no store has no names to clash and answers `Ok`.
-    ///
-    /// `held` is the sessions THIS daemon created and has not stored yet - a head's new session
-    /// has a name in the registry and no row until it opens, and a check that read only the store
-    /// would let the second one take that name.
+    /// rather than a name, or another session's? `Err` is the sentence the head is owed. `held` is
+    /// what this daemon created and has not stored, which a store-only check would let take a name.
     fn name_taken(
         &self,
         _id: &str,
@@ -785,8 +770,7 @@ pub trait SessionSource: Send + Sync {
     }
     /// Search conversation rows: `session` names one conversation, `None` is the project's
     /// sessions in `workspace`, and `all` takes the ones that are not the operator's own as well.
-    /// Default none - a daemon with no store has no conversations to search, which the head draws
-    /// as a sentence rather than as a count of zero.
+    /// Default none: a daemon with no store draws that as a sentence, not a count of zero.
     fn search(
         &self,
         _workspace: &str,
@@ -945,10 +929,9 @@ pub trait ReviewFloor: Send + Sync {
     fn floor(&self, decision: &str) -> Option<String>;
 }
 
-/// What a close leaves behind that the worker may not be able to reach. A session closed while its
-/// turn is inside a tool call still holds whatever that tool was using - for a VM placement, a
-/// running guest - and a VM nobody brings down is a machine the next session cannot boot on. The
-/// close is served off the worker for that reason, and this is the door it is handed.
+/// What a close leaves behind that the worker may not be able to reach. A session closed inside a
+/// tool call may still hold a running guest, and the close is served off the worker for that
+/// reason: this is the door it is handed.
 pub trait CloseSettler: Send + Sync {
     /// The session is closed here. Called on the connection's thread, once per close: it must not
     /// block, and the work it starts says its own end.
@@ -1034,11 +1017,9 @@ pub trait PromptDriver: Send + Sync {
         None
     }
 
-    /// The operator asked for their own run in flight to stop ([`crate::protocol::ClientFrame::InterruptShell`]):
-    /// `job` is the handle it was announced under, or empty for whatever is in flight. The driver
-    /// records the request where the run's own wait loop takes it and puts the interrupt character
-    /// down the run's terminal; the loop owes the SIGINT, the grace and the SIGKILL, and the run's
-    /// rows say how it ended. A sentence for the log on `Ok`, why nothing was signalled on `Err`.
+    /// The operator asked for their own run in flight to stop: `job` is the handle it was announced
+    /// under, or empty for whatever is in flight. The run's own wait loop owes the SIGINT, the
+    /// grace and the SIGKILL; a sentence for the log on `Ok`, why nothing was signalled on `Err`.
     fn interrupt(&self, job: &str) -> Result<String, String> {
         let _ = job;
         Err("this seat's runs are not held here, so a head cannot stop them".into())
@@ -1463,9 +1444,8 @@ impl Registry {
     }
 
     /// Install what happens to a value the person gave: every command of the session tree it was
-    /// given in must not be able to show it. Called by the daemon at startup with its process
-    /// host's masker, and by nothing else - the masking is a fact about a running command, which
-    /// this crate does not have.
+    /// given in must not be able to show it. Called once by the daemon with its masker, since
+    /// masking is a fact about a running command, which this crate does not have.
     pub fn set_secret_kept(&self, kept: SecretKept) {
         *self.secret_kept.lock().unwrap_or_else(|e| e.into_inner()) = Some(kept);
     }
@@ -2217,10 +2197,9 @@ impl Registry {
         }
     }
 
-    /// Record that a switch LANDED here: the model it landed on, the moment's word it was taken at,
-    /// and now. Its own harness calls this where a queued switch is applied; a parent's `task_result`
-    /// reads it back through [`Registry::model_taken`], which is the only way a fact taken inside one
-    /// session's turn reaches a reader of another.
+    /// Record that a switch landed here: the model it landed on, the moment's word it was taken at,
+    /// and now. A parent's `task_result` reads it back through [`Registry::model_taken`], the only
+    /// way a fact taken inside one session's turn reaches a reader of another.
     pub fn note_model_taken(&self, session_id: &str, model: &str, when: &str) {
         let mut g = self.lock();
         let Some(e) = g.entry_mut(session_id) else {
@@ -3008,10 +2987,9 @@ impl Registry {
         Ok(())
     }
 
-    /// Would `title` be refused for a session about to be created in `workspace`? Asked BEFORE
-    /// the session exists, so a head that typed a name another session holds is told so by the
-    /// frame that asked, not by a row that came back unnamed a turn later. The source owns the
-    /// rule; the registry contributes what it holds and has not written down yet.
+    /// Would `title` be refused for a session about to be created in `workspace`? Asked before the
+    /// session exists, so a head is told by the frame that asked. The source owns the rule; the
+    /// registry contributes what it holds and has not written down yet.
     pub fn name_ok(&self, id: &str, workspace: &str, title: &str) -> Result<(), String> {
         let held: Vec<HeldName> = {
             let g = self.lock();
@@ -3035,12 +3013,8 @@ impl Registry {
     }
 
     /// Put a session out of sight, or bring it back, on its row - through the source, because the
-    /// registry's roster is what a head draws and the row is what the next daemon's listing reads.
-    /// Archiving CLOSES a live session first, and the warn is sent before the close so the heads
-    /// attached to it read why instead of a bare `Bye`.
-    ///
-    /// `by` is the door's own cause, carried to the close: an archive is a head's act, so the work
-    /// under the session ends with it rather than coming back on a resume.
+    /// row is what the next daemon's listing reads. Archiving closes a live session first, warning
+    /// its heads before the close; `by` is the door's own cause, carried to the close.
     pub fn archive(&self, session_id: &str, reason: &str, by: StopCause) -> Result<(), String> {
         let Some(src) = self.source() else {
             return Err("this daemon has no store, so an archive would not survive it".into());
@@ -3398,12 +3372,9 @@ impl Registry {
         }
     }
 
-    /// Close this session here and let go of it: the registry's half of `CloseSession`. Two acts
-    /// in this order, and the order is the whole of it.
-    ///
-    /// `by` is the door's own cause, and it is what the session's children are stopped with: a
-    /// person closing a planner ends the work under it, while the idle reaper closing the same
-    /// session for its own reasons leaves every child resumable.
+    /// Close this session here and let go of it: the registry's half of `CloseSession`, two acts in
+    /// this order. `by` is the door's own cause and what the children are stopped with: a person
+    /// closing a planner ends the work under it, the idle reaper leaves every child resumable.
     pub fn close_session(&self, session_id: &str, by: StopCause) -> bool {
         let held = self.remove(session_id).is_some();
         self.bell.ring_close(session_id, by);

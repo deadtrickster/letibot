@@ -1,5 +1,4 @@
-//! The session event enum every head and every log row reads, plus the envelope that
-//! addresses one event to one session.
+//! The session event enum every head and every log row reads, with the envelope addressing it.
 //!
 //! ```text
 //! TurnStarted{turn_id, model, ledger_head}
@@ -24,9 +23,8 @@
 //! Explain{turn_id, plan}
 //! ```
 //!
-//! A new VARIANT, or a new word in a closed enum, moves `PROTOCOL_VERSION`: serde has no
-//! catch-all, so an older peer cannot decode the frame and the two sides refuse the mismatch by
-//! name at attach. An added, defaulted FIELD does not move it.
+//! A new variant, or a new word in a closed enum, moves `PROTOCOL_VERSION`: serde has no catch-all,
+//! so an older peer cannot decode the frame; an added, defaulted field does not move it.
 
 use serde::{Deserialize, Serialize};
 
@@ -47,23 +45,16 @@ pub struct PromptProgress {
     pub cache: u64,
     pub processed: u64,
     pub time_ms: u64,
-    /// The daemon's own arithmetic, not the server's counters: a self-hosted door that answers
-    /// neither `return_progress` nor a progress endpoint leaves a round with nothing on screen, so
-    /// the daemon draws the bar it can - the prompt it is sending against the prefill speed this
-    /// door has already shown - and says so. `processed` advances at that speed, which is how a
-    /// head recovers the rate without another number on the wire. Absent is a measured frame; an
-    /// older head reads an estimated one as a measured bar it cannot tell apart. Additive, no
-    /// `PROTOCOL_VERSION` bump.
+    /// The daemon's own arithmetic, not the door's counters: a door that reports no progress leaves
+    /// the daemon drawing the bar from the prompt it sent and this door's prefill speed. Additive,
+    /// so an older head parses it and reads an estimated bar as a measured one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub estimated: bool,
 }
 
-/// A fold's prompt in the MODEL's own tokens, and how the daemon came by the number: the wire twin
-/// of `letibot_turn::PromptSize`, a copy for `FinishReason`'s reason. `Reported` is what the
-/// provider counted for the half's round; `Estimated` is the ledger's count through the pair the
-/// session's last round measured. A head's `~` rests on the daemon's own statement, because a
-/// `CompactionProgress`'s `prompt_tokens` is the BOX's count — several times the size on a door
-/// that renders through another tokenizer — and a bare `tok` on it is the other unit's name.
+/// A fold's prompt in the model's own tokens, and how the daemon came by the number: the wire twin
+/// of `letibot_turn::PromptSize`. `Reported` is the provider's count for the half's round,
+/// `Estimated` the ledger's, so a head's `~` rests on the daemon's word and not the box's count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PromptSize {
@@ -1567,9 +1558,8 @@ pub enum SessionEvent {
     /// A tool asked what the operator is looking at. Every attached head that can render answers
     /// with the pane it is showing.
     ScreenRequested { req_id: String },
-    /// A program inside a session's command wants a secret: `sudo`'s password, an `ssh`
-    /// passphrase, a `git` password, or anything a command asked for by name
-    /// (`letibot-secret`). The head shows what will use it and what it came from, takes the value
+    /// A program inside a session's command wants a secret: `sudo`'s password, an `ssh` passphrase,
+    /// or anything a command asked for by name. The head shows what will use it, takes the value
     /// masked, and answers down the same connection.
     SecretRequested {
         req_id: String,
@@ -1837,10 +1827,8 @@ pub enum SessionEvent {
         /// What `written` counts: `tokens` where the transport reports the server's own count, `chars`
         /// where it reports only text. Named, because one name for both would be a lie about one.
         unit: String,
-        /// The END of what the half has written, bounded by the daemon to
-        /// `letibot_turn::compaction::SUMMARY_TAIL_CHARS` (2,000 characters): the answer to *written
-        /// where*, which was a number with nowhere to look. Defaulted, so a head older than the
-        /// field still parses the frame and drops it - a view of nothing, and the counter as before.
+        /// The end of what the half has written, bounded to `SUMMARY_TAIL_CHARS`. Defaulted, so a
+        /// head older than the field still parses the frame and drops it.
         #[serde(default)]
         tail: String,
         /// The server's last prefill frame for the half, in the SERVER's tokens: `processed` is a
@@ -1848,11 +1836,9 @@ pub enum SessionEvent {
         /// `None` where the transport reports no prefill or a daemon predates the field.
         #[serde(default)]
         progress: Option<PromptProgress>,
-        /// The half's prompt in the MODEL's tokens — the fold's real size: what the provider
-        /// reported for the round once it did, else the ledger's `prompt_tokens` through the pair
-        /// the session measured. `None` where neither is known, and a head then shows
-        /// `prompt_tokens` with its unit NAMED rather than as a bare `tok`, which is the other
-        /// unit's name. Additive and `serde(default)`, so an older head parses the event.
+        /// The half's prompt in the model's tokens: what the provider reported, else the ledger's
+        /// count through the measured pair. `None` where neither is known, and a head then names
+        /// `prompt_tokens` with its unit rather than showing a bare `tok`.
         #[serde(default)]
         model_prompt: Option<PromptSize>,
     },
@@ -1895,10 +1881,9 @@ pub enum SessionEvent {
         /// of which entries mean *this session moves on its own* and which one means *a person must*.
         activity: crate::activity::Activity,
     },
-    /// The model not answering, as ONE live line. The value is the line's whole content, so a head
-    /// rewrites it rather than adding one, and `gone` is how it ends. Ephemeral, and re-said to every
-    /// head after its snapshot (`Inner::retry_now`) so a head attaching mid-series is not sent a line
-    /// it will never see end.
+    /// The model not answering, as one live line: the value is the line's whole content, so a head
+    /// rewrites it rather than adding one. Ephemeral, and re-said to every head after its snapshot
+    /// (`Inner::retry_now`) so a head attaching mid-series is not sent a line it never sees end.
     ModelRetry {
         /// The endpoint the call went to, as the daemon spells a host - what is being retried.
         host: String,
@@ -1924,14 +1909,9 @@ pub enum SessionEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         next_ms: Option<u64>,
     },
-    /// The prompt is OUT on a door and nothing has come back yet, as the facts a reader watching a
-    /// silent screen needs. One per SEND: a round that retries publishes a second with `attempt`
-    /// moved and the deadline it is given next, so a head rewrites its line rather than adding one.
-    /// It is over the moment anything proves the door answered - a delta, a prefill frame, or the
-    /// round's end - and the head takes it down on that, so this event has no ending of its own and
-    /// needs no turn id: the daemon publishes one only from inside a round it is sending, and the
-    /// head draws it on the turn it is watching. Without it a long cold prefill reads as minutes of
-    /// `Responding` with nothing to tell it from a hang.
+    /// The prompt is out on a door and nothing has come back yet. One per send: a retry publishes a
+    /// second with `attempt` moved, so a head rewrites its line rather than adding one. It has no
+    /// ending of its own and no turn id: any proof the door answered takes the line down.
     FirstByte {
         /// The model this attempt goes to, in `/models`' spelling.
         model: String,
@@ -1952,18 +1932,8 @@ pub enum SessionEvent {
         /// own - the local one, whose silence is its own prefill and not a hang.
         deadline_ms: Option<u64>,
     },
-    /// The door said where this request stands in its own queue: how many requests it is holding
-    /// for a slot. Said while a round waits for one, and only while the door says it - a door with
-    /// no queue of its own publishes none of these.
-    ///
-    /// It is [`FirstByte`]'s enrichment, not a second wait row: the clock on the row is that
-    /// event's, and this says WHY the wait is one. A self-hosted door with too few slots answers a
-    /// second request by holding it, and nothing on the wire said so - a screen reading
-    /// `waiting for sushi/qwen · 45s` could not tell a queue from a hang. The daemon's prefill
-    /// watch publishes it from
-    /// the endpoint it reads the prefill bar from, and a `queued` of `0` takes the clause down.
-    ///
-    /// Ephemeral, like the wait it enriches: a queue count from a minute ago is a lie about now.
+    /// The door's own queue position: how many requests it holds for a slot. Enriches `FirstByte`'s
+    /// row rather than adding a wait of its own, and ephemeral like it.
     DoorQueue {
         /// The door that answered, as the daemon spells a host - the spelling [`FirstByte`]'s
         /// `host` carries.
@@ -2162,11 +2132,8 @@ mod tests {
         ));
     }
 
-    /// A fold's progress carries the server's prefill frame beside the ledger's count, and the
-    /// model's count of the same prompt beside both — and WHICH it is survives the wire, because a
-    /// head's `~` rests on it. A frame from a daemon older than either field still parses: the head
-    /// then has no total to divide by and no size to name, which is the reading the defaults exist
-    /// for.
+    /// A fold's progress carries the server's prefill frame and the model's count beside the
+    /// ledger's, and which size a head reads survives the wire; a frame without them still parses.
     #[test]
     fn a_fold_progress_carries_the_servers_frame_and_reads_without_it() {
         let frame = PromptProgress {
