@@ -115,6 +115,80 @@ fn a_task_ends_with_its_process() {
     drop(own);
 }
 
+/// What a wake was written to Claude Code, joined so a test reads one message per entry.
+fn told_claude(bin: &std::path::Path) -> String {
+    std::fs::read_to_string(bin.join("stdin")).expect("the fake logged its stdin")
+}
+
+/// The notification of a background command that ends while no turn is open belongs to a model that
+/// is not listening. The fake, unlike Claude Code, opens no turn for it, so the wake owes the
+/// telling: a turn of ours that names the task and how it ended.
+#[test]
+fn a_task_that_ends_between_turns_wakes_the_session_with_a_turn() {
+    let (own, bin, cfg) = a_seat("task-wake");
+    let mut h = open(&cfg);
+    switch(&mut h);
+    turn(&mut h, "FAKE-TASK");
+    std::fs::write(bin.join("task-done"), "").expect("the fake's task may end");
+    assert_eq!(settled(&h).state, "completed");
+    // The reader is the one that files the ending, a line after the row settles.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let woken = h
+        .claude_wake()
+        .expect("the wake runs")
+        .expect("the wake opens a turn: nothing else told the model the task ended");
+    assert_eq!(woken.text, "FAKE-CLAUDE-ANSWER");
+    let told = told_claude(&bin);
+    assert!(
+        told.contains(TASK) && told.contains("completed"),
+        "the wake names the task and its ending: {told}"
+    );
+    // And the head reads why the turn opened: the notice is a row, in the harness's own voice.
+    let notice = h
+        .items()
+        .iter()
+        .rev()
+        .find_map(|i| match i {
+            TranscriptItem::User {
+                speaker: letibot_transcript::Speaker::Agent,
+                parts,
+            } => parts.iter().find_map(|p| match p {
+                letibot_transcript::UserPart::Text { text } => Some(text.clone()),
+                _ => None,
+            }),
+            _ => None,
+        })
+        .expect("the notice is a row of the session's own");
+    assert!(notice.contains(TASK), "{notice}");
+    crate::harness::claude_turn::release(&cfg.session_id);
+    drop(own);
+}
+
+/// The 2026-12-28 shape: the process was closed while its background check still ran, so no
+/// notification ever came, and the session sat idle for hours. The ending of the task with the
+/// process is news the model never hears from Claude Code, so the wake says it.
+#[test]
+fn a_task_that_ends_with_the_process_wakes_the_session_with_a_turn() {
+    let (own, bin, cfg) = a_seat("task-wake-gone");
+    let mut h = open(&cfg);
+    switch(&mut h);
+    turn(&mut h, "FAKE-TASK");
+    crate::harness::claude_turn::release(&cfg.session_id);
+    assert_eq!(settled(&h).state, "ended with Claude Code's process");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let woken = h
+        .claude_wake()
+        .expect("the wake runs")
+        .expect("the wake opens a turn: the ending died with the process, so Claude Code cannot say it");
+    assert_eq!(woken.text, "FAKE-CLAUDE-ANSWER");
+    let told = told_claude(&bin);
+    assert!(
+        told.contains(TASK) && told.contains("ended with Claude Code's process"),
+        "the wake names the task and says it ended with the process: {told}"
+    );
+    drop(own);
+}
+
 /// The newest event about the session's one Claude Code subagent that `want` accepts.
 fn agent_event(h: &Harness, want: impl Fn(&SessionEvent) -> bool) -> SessionEvent {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
