@@ -795,10 +795,9 @@ impl Editor {
         self.esc_taps.clear();
     }
 
-    /// The first half of the interrupt pair, pressed somewhere the composer never saw: a popup
-    /// that took the Esc and closed. The next Esc inside the window is then the stop, so a
-    /// reader who closes a detail view over a running turn is two presses from stopping it -
-    /// not three. `disarm_interrupt`'s opposite.
+    /// The first half of the interrupt pair, pressed somewhere the composer never saw: a popup that
+    /// took the Esc and closed. The next Esc inside the window is the stop, so closing a detail
+    /// view over a running turn is two presses from stopping it. `disarm_interrupt`'s opposite.
     pub fn arm_interrupt(&mut self, now_ms: u64) {
         self.esc_taps.press(now_ms, INTERRUPT_WINDOW_MS);
     }
