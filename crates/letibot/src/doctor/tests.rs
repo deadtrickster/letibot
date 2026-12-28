@@ -407,6 +407,40 @@ fn config_rows_for_absent_good_and_bad_files() {
     assert_eq!(find(&c, "keys/ mode 0700").status, Status::Ok);
 }
 
+/// The last-good copies in the data directory are the operator's `leticode.toml`, keys and all: the
+/// directory and the copies in it are rows of their own, and a group-readable one fails its row.
+#[test]
+fn the_good_copy_directory_has_its_own_rows() {
+    let fx = Fx::new("cfg-good");
+    let env = fx.env();
+    let good = "home/.local/share/letibot/config-good";
+    let copy = format!("{good}/user.toml");
+    assert_eq!(
+        find(&config(&env), "config-good/ mode 0700").status,
+        Status::Info,
+        "a box that never needed a good copy has no directory"
+    );
+    fx.file(&copy, b"main_model = \"glm\"\n");
+    fx.mode(&copy, 0o664);
+    fx.mode(good, 0o755);
+    let c = config(&env);
+    assert_eq!(find(&c, "config-good/ mode 0700").status, Status::Fail);
+    let copies = find(&c, "config-good copies private");
+    assert_eq!(copies.status, Status::Fail);
+    assert!(copies.value.contains("user.toml"), "{}", copies.value);
+    assert!(copies.value.contains("0664"), "{}", copies.value);
+    fx.mode(&copy, 0o600);
+    fx.mode(good, 0o700);
+    let c = config(&env);
+    assert_eq!(find(&c, "config-good/ mode 0700").status, Status::Ok);
+    assert_eq!(
+        find(&c, "config-good copies private").status,
+        Status::Ok,
+        "{}",
+        find(&c, "config-good copies private").value
+    );
+}
+
 #[test]
 fn a_duplicate_table_is_named_and_hosts_tables_nest() {
     let fx = Fx::new("cfg-dup");

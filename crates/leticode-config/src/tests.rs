@@ -3745,6 +3745,85 @@ fn the_project_level_keeps_its_last_good_too() {
     assert_eq!(fresh.config.seat.default, Some(SeatDefault::Host));
 }
 
+/// The permission bits a path carries, or `0` when there is no path to ask.
+fn mode(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).map_or(0, |m| m.permissions().mode() & 0o777)
+}
+
+/// Set the bits a test is standing in for: what an older build left under the box's umask.
+fn set_mode(path: &Path, bits: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(bits)).unwrap();
+}
+
+/// A good copy is the operator's `leticode.toml` and can hold a key: the copy, its sidecar and the
+/// directory holding them are created private, so no byte of them is ever readable by another
+/// account and no temp of the write is left behind.
+#[test]
+fn the_good_copy_and_its_directory_are_created_private() {
+    let env = GoodEnv::new("private_copy");
+    // The first write: the directory does not exist until the copy goes into it.
+    let _ = std::fs::remove_dir_all(&env.dir);
+    let dir = project_dir("private_copy_cfg");
+    let path = write_file(&dir, "main_model = \"glm-5.3-flash\"\n");
+    assert_eq!(
+        LeticodeConfig::load_keeping_last_good(&path, Level::User).kept,
+        Kept::File
+    );
+    assert_eq!(mode(&env.dir), 0o700, "a directory of config copies");
+    assert_eq!(mode(&env.dir.join("user.toml")), 0o600, "the copy");
+    assert_eq!(mode(&env.dir.join("user.json")), 0o600, "the sidecar");
+    let left = std::fs::read_dir(&env.dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    assert!(
+        left.iter().all(|n| !n.contains(".tmp")),
+        "no temp left: {left:?}"
+    );
+}
+
+/// The copies an older build wrote under the default umask are group-readable. The next load
+/// tightens them and says so once, naming what it found and what it made it.
+#[test]
+fn a_group_readable_good_copy_is_made_private_and_said() {
+    let env = GoodEnv::new("tighten_copy");
+    let dir = project_dir("tighten_copy_cfg");
+    let path = write_file(&dir, "main_model = \"glm-5.3-flash\"\n");
+    assert_eq!(
+        LeticodeConfig::load_keeping_last_good(&path, Level::User).kept,
+        Kept::File
+    );
+    // What the old build left: a world-readable copy and a group-readable directory.
+    set_mode(&env.dir.join("user.toml"), 0o664);
+    set_mode(&env.dir.join("user.json"), 0o664);
+    set_mode(&env.dir, 0o755);
+    forget_last_good();
+    let loaded = LeticodeConfig::load_keeping_last_good(&path, Level::User);
+    assert_eq!(
+        loaded.kept,
+        Kept::File,
+        "the file still parses; the warning is about its copy"
+    );
+    assert_eq!(loaded.warnings.len(), 1, "{:?}", loaded.warnings);
+    let said = &loaded.warnings[0];
+    assert!(said.contains("user.toml"), "{said}");
+    assert!(said.contains("0664"), "the mode it found is named: {said}");
+    assert!(said.contains("readable by others"), "{said}");
+    assert_eq!(mode(&env.dir.join("user.toml")), 0o600);
+    assert_eq!(mode(&env.dir.join("user.json")), 0o600);
+    assert_eq!(mode(&env.dir), 0o700);
+    // Once per process, like every other warning here.
+    assert!(
+        LeticodeConfig::load_keeping_last_good(&path, Level::User)
+            .warnings
+            .is_empty(),
+        "warned once"
+    );
+}
+
 /// A broken file is reported to a transcript, a log and `/mcp`, and the line it broke at can be the
 /// one holding a server's token.
 #[test]
