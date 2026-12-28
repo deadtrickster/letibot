@@ -467,9 +467,9 @@ fn the_flag_spelling_of_allow_all_opens_a_host_session_with_a_shell() {
     }
 }
 
-/// `--mode allow-all` is per-open and NOT stored, so a child has only its parent to read the point
-/// from: what the spawn reads must be the point the parent STANDS at - the flag's structural
-/// `allow-all` substituted for this box's coordinate - and not the name the flag spelled.
+/// A child of a `--mode allow-all` parent reads its point from the parent: what the spawn reads
+/// must be the point the parent STANDS at - the flag's structural `allow-all` substituted for this
+/// box's coordinate - and not the name the flag spelled.
 #[test]
 fn a_flag_allow_all_parents_child_stands_where_its_parent_does() {
     let dir = Scratch::new("allow-all-flag-child");
@@ -603,11 +603,10 @@ fn an_automode_parents_child_stays_automode() {
     );
 }
 
-/// The operator keeps `--mode` per-open and does not persist it, so a restart with no flag is a
-/// session at the box's own point - and the children it has from then on follow that, not the
-/// allow-all it was opened with.
+/// `--mode allow-all` is the session's until somebody narrows it, so a restart with no flag comes
+/// back at it, and so do the children it has from then on. The project's row is not the flag's.
 #[test]
-fn after_a_restart_without_the_flag_a_new_child_follows_the_new_point() {
+fn after_a_restart_without_the_flag_the_session_and_a_new_child_keep_its_allow_all() {
     let dir = Scratch::new("allow-all-flag-restart");
     let cards: Cards = Arc::new(AtomicUsize::new(0));
     let mut first_cfg = bare(&dir, "s-parent");
@@ -626,27 +625,27 @@ fn after_a_restart_without_the_flag_a_new_child_follows_the_new_point() {
         );
     }
 
-    // What the flag left behind: nothing. The three rows a stored point would live in.
+    // What the flag left behind: the session's own row, and nothing for the project.
     let rows = crate::modes::ModeStore::load(&dir.db());
     assert!(
         !rows.is_set(&dir.ws()),
         "`--mode` wrote the project's row, which it must not"
     );
-    assert!(
-        rows.session("s-parent").is_none(),
-        "`--mode` wrote the session's row, which it must not"
+    assert_eq!(
+        rows.session("s-parent").map(|(m, _)| m),
+        Some(letibot_tools::mode::Mode::ALLOW_ALL),
+        "`--mode allow-all` was not recorded as the session's own"
     );
 
-    // The restart: no flag, so the box's own default (`bare` is it), and nothing in the store to
-    // widen it back.
+    // The restart: no flag, so the daemon's `--mode` is the box's own default (`bare` is it).
     let second_cfg = bare(&dir, "s-parent");
     let parts = Parts::load(&second_cfg).expect("the byte vocabulary loads");
     let parent = opened_in(&parts, second_cfg, &cards);
     assert_eq!(parent.live_point(), parent.config().mode);
-    assert!(
-        !parent.config().mode.admits_everything(),
-        "a restart with no flag came back at `{}`",
-        parent.config().mode.name
+    assert_eq!(
+        parent.config().mode,
+        letibot_tools::mode::Mode::ALLOW_ALL_HERE,
+        "a restart with no flag lost the session's allow-all"
     );
 
     let child = opened_in(&parts, child_of(&parent, "s-parent-sub-3"), &cards);
@@ -655,5 +654,4 @@ fn after_a_restart_without_the_flag_a_new_child_follows_the_new_point() {
         parent.config().mode,
         "the new child did not follow the point the parent came back at"
     );
-    assert!(!child.config().mode.admits_everything());
 }
