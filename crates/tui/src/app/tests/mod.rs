@@ -1631,6 +1631,7 @@ mod subagents;
 mod summary;
 mod surfaces;
 mod taskcard;
+mod terminal_visible;
 mod thinkhover;
 mod thinkindent;
 mod thinkpreview;

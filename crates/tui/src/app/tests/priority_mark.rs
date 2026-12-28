@@ -41,6 +41,30 @@ fn the_priority_mark_is_drawn_only_where_it_differs_from_the_auto_claim() {
         Some(("priority interactive".to_string(), rano::style::Role::Faint))
     );
 
+    // Mode 2033 says the surface is covered while it still holds the keyboard: that is the batch
+    // queue too, so a background pin says nothing and the interactive pin is the move. This is
+    // the case `?1004` cannot see, and the reason the mark reads the combined answer.
+    a.priority_word = Some("background".into());
+    a.focused = Some(true);
+    a.terminal_visible = Some(false);
+    assert_eq!(priority_mark(&a), None, "a covered window is batch already");
+    a.priority_word = Some("interactive".into());
+    assert_eq!(
+        priority_mark(&a),
+        Some(("priority interactive".to_string(), rano::style::Role::Faint)),
+        "the terminal said its surface is off screen; the auto rule reads that as batch"
+    );
+
+    // A surface the terminal says is on screen does not outvote a focus-out: still batch.
+    a.priority_word = Some("background".into());
+    a.terminal_visible = Some(true);
+    a.focused = Some(false);
+    assert_eq!(
+        priority_mark(&a),
+        None,
+        "on screen without the keyboard is not a look"
+    );
+
     // `auto` itself is never a mark, whatever the focus says.
     a.priority_word = None;
     assert_eq!(priority_mark(&a), None);
