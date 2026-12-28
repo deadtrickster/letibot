@@ -65,7 +65,7 @@ mod tests {
         ),
         (
             "`blocker` rings the operator",
-            "`blocker` rings and flags the operator",
+            "`blocker` rings the operator and your lead, never the room",
         ),
         (
             "`decision` ranks in the digest",

@@ -56,8 +56,8 @@ rendering keep their shape, and the header says what it is (`, blocker`, `, deci
 | `post` (default) | an ordinary line | that room's own sessions, or whoever it names |
 | `fyi` | nothing: it is a note for a next turn | the reader it names; nobody else, and nothing in the room it is said in |
 | `ask` | an answer from one named principal, held until given | the target, and its own board carries the wait |
-| `blocker` | somebody is stopped until this is answered | the room it was said in, its target, and it flags the operator |
-| `decision` | nothing, but it is what the thread concluded | as `post`; the digest ranks it above the talk |
+| `blocker` | somebody is stopped until this is answered | the operator's connection, the seat that drives the poster, and any reader it NAMES; the rest of the room holds it as a note |
+| `decision` | nothing, but it is what the thread concluded | the reader it names and nobody else; the digest ranks it above the talk |
 | `announce` | one line for the whole room, naming nobody | the reader it names and nobody else - every seat the room shows it to holds it for its next turn; `host` takes it where it takes no unaddressed line |
 
 ```text
@@ -83,12 +83,18 @@ room {"verb": "say", "text": "land m-3 before m-4", "kind": "decision"}
   the same held ask `todo_write`'s `wait_on` makes: the target's own board carries the question,
   only `answer` or `decline` settles it, and the asking session's row is released by that settle.
   A `say` without a `to` cannot be an ask, and an ask is a session's, not the operator's.
-- **`blocker` rings and flags.** Its target is rung, the room it was said in is rung, and the
-  operator's connection is pushed it as if it named them - the header carries `, blocker` - because
-  a stopped session is the person's to unblock. It is counted as `blocker_flagged`.
-- **`decision` is kept.** It wakes like a `post` and it is what the digest ranks directly under the
-  open asks and the blockers, so the conclusion of a long thread is one line at the top of the next
-  reader's digest rather than six replies down.
+- **`blocker` rings the two who can move it, and flags them.** The operator's connection is pushed it
+  as if it named them - the header carries `, blocker` - because a stopped session is the person's to
+  unblock, and the seat that DRIVES the poster (the one that started the package, or last gave it work
+  by dm) is rung whoever the line names, because that seat is the one who can clear it. The rest of the
+  room it was said in holds it as a note: on 2026-12-28 a placement blocker (#9239) and a package's
+  permission blocker (#9265) rang about ten and about fifteen idle sessions each, and every one of them
+  spent a turn saying the block was not its. It is counted as `blocker_flagged`.
+- **`decision` is kept, and is a note to the room.** It says what was settled rather than asking
+  anybody for anything, so it rings the reader it NAMES and nobody else, and rides the rest of the
+  room's next turns; the digest ranks it directly under the open asks and the blockers, so the
+  conclusion of a long thread is one line at the top of the next reader's digest rather than six
+  replies down.
 
 A message that names a session (`to`, or `@session-id` in the text) wakes that session's daemon and
 starts a turn with a one-line notice. An answer to a dm goes in the dm: a line that names the
@@ -903,8 +909,10 @@ is due at all, and it WAKES the seat when it starts a turn there:
 2. anything the operator says, wherever he says it;
 3. a message said to a whole room (no `to`, no `@`, no `thread`) in a room the session SITS IN: its own
    project room, or the host room for a session in no project, plus each room it was invited into.
-4. an `fyi` and an `announce` reach the room they are said in - and an `announce` every seat the
-   room shows it to - as a NOTE, which wakes nobody. Only the seat such a line NAMES is woken by it.
+4. the kinds that ask nothing of the room they are said in - an `fyi`, an `announce`, a `decision` and
+   a `blocker` - reach that room as a NOTE, which wakes nobody (an `announce` reaches every seat the
+   room shows it to). Only the seat such a line NAMES is woken by it, plus, for a `blocker`, the
+   operator's connection and the seat that DRIVES its poster.
 
 A peer's line that reaches a session only under rule 3 (passing by) rings it only when the line touches
 its work: names a scope it owns, a file it edited, or its branch or worktree (`SeatCell::overlaps`).
@@ -930,8 +938,9 @@ OLDEST are folded into one digest line that names every `seq` it stands for and 
 which has the text. The room's seen mark moves only when a turn has the lines in front of the model,
 never when they are taken: a turn that never opens hands everything back, unacked, for the next one.
 A cheap turn still takes only passing-by lines, and anything addressed waits for the full turn after it.
-What rings: an `fyi` and an `announce` ring the reader they NAME and nobody else, a `blocker` always
-rings, and a passing-by line rings only when it touches the seat's work.
+What rings: an `fyi`, an `announce`, a `decision` and a `blocker` ring the reader they NAME and nobody
+else - a `blocker` rings the operator and the seat that drives its poster besides - and a passing-by
+line rings only when it touches the seat's work.
 
 **Held room lines ride the next turn.** A line nothing rang for - a peer's passing note, an `fyi`
 _or an `announce` naming nobody - is queued and rings nothing, and nothing turns it into a turn of its

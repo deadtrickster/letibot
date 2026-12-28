@@ -7732,7 +7732,18 @@ impl Server {
     /// The seats that DRIVE `message`'s author - its parent, or a seat that gave it work by dm -
     /// when nobody was told. The default watch: a session's unaddressed post is the one its driver
     /// has to hear, and it is why the serenedb seat's three retriage lines woke nobody.
+    ///
+    /// A `blocker` is the driver's whoever the line names: the seat that started a package is the
+    /// one who can move a block on it, and it is the only seat besides the person that a blocker
+    /// rings - a room of idle packages is nobody's to unblock (#9239, #9265).
     fn driven_seats(&self, chat: &Chat, message: &chat::Message) -> BTreeSet<String> {
+        if message.say_kind() == crate::SayKind::Blocker {
+            return chat
+                .drivers_of(&message.author)
+                .into_iter()
+                .map(|d| self.principal_of(&d))
+                .collect();
+        }
         if message.to.is_some()
             || !chat::mentions(&message.text).is_empty()
             || message.author == chat::OPERATOR

@@ -2682,7 +2682,7 @@ pub fn tool_list() -> Vec<Value> {
                     "kind": {
                         "type": "string",
                         "enum": ["post", "fyi", "ask", "blocker", "decision", "announce"],
-                        "description": "`fyi` wakes only whom it names, `ask` needs `to` and is held until answered, `blocker` rings and flags the operator, `decision` ranks in the digest, `announce` is one line for the whole room."
+                        "description": "`fyi` wakes only whom it names, `ask` needs `to` and is held until answered, `blocker` rings the operator and the poster's lead and not the room, `decision` wakes only whom it names and ranks in the digest, `announce` is one line for the whole room."
                     }
                 },
                 "required": ["text"]

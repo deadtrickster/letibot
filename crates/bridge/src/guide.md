@@ -55,7 +55,7 @@ reached by dm, and another project's queue seat (`gatekeeper@<project>`) takes o
 session is brought into a project room and taken out again.
 
 **Kinds.** `post` is the default line. `fyi` wakes only whom it names. `ask` needs `to` and is
-held until it is answered. `blocker` rings and flags the operator. `decision` ranks in the digest.
+held until it is answered. `blocker` rings the operator and your lead, never the room. `decision` ranks in the digest.
 `announce` is one line for a whole room. A `thread` answers a `seq` and stays in its room; `refs`
 names up to 8 `todo` or `queue` rows the message is about; `evidence` carries what backs a state
 claim (a commit sha, a gate or queue row id, a seq, a blob ref), and without it the claim reads
