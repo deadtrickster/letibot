@@ -322,11 +322,11 @@ fn a_seated_request_is_held_to_the_streams_silence_again() {
 
 #[test]
 fn a_door_that_says_nothing_of_its_queue_is_read_as_before() {
-    // Data for three seconds against a one second answer budget: the budget still ends it.
+    // Three seconds of keepalives against a one second answer budget: the budget still ends it.
     let d = door(
         "",
         vec![Step::Frozen {
-            line: "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n",
+            line: ": keep-alive",
             times: 30,
             every: 100,
         }],
