@@ -1,4 +1,4 @@
-//! The 20,000 most frequent words of wordfreq's `large_en`, which skill offers use to tell a
+//! The 20,000 most frequent words of wordfreq's `large_en`. Skill offers use it to tell a
 //! description's distinctive words from plain English.
 //!
 //! ```toml
@@ -8,8 +8,7 @@
 //! download = false    # ... use the list on disk, never fetch it
 //! ```
 //!
-//! The data is CC BY-SA 4.0, so nothing is compiled in: the source is fetched at a pinned commit
-//! and sha-256, and the derived list is pinned too.
+//! CC BY-SA 4.0: nothing is compiled in, and the list is fetched at a pinned commit and sha-256.
 
 use std::collections::HashSet;
 use std::io::Read;
