@@ -279,6 +279,12 @@ impl Projector {
             .any(|d| d.folders.iter().any(|f| f.box_ == box_ && f.abs == wanted))
     }
 
+    /// The registry row whose folder on `box_` holds `folder`: a package start's defaults.
+    pub fn row_of_folder(&self, box_: &str, folder: &str) -> Option<&Def> {
+        self.deepest(box_, &expand(folder, &self.home))
+            .map(|(d, _)| d)
+    }
+
     /// The registered folder holding `ws` on `box_`, the deepest one; a home folder holds only
     /// itself.
     fn deepest(&self, box_: &str, ws: &str) -> Option<(&Def, &Folder)> {

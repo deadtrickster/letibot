@@ -508,6 +508,29 @@ least 1) is the chat's own turn cap, as `/models claude max_turns=N` sets it, an
 invalid_request` without the engine. The keys are additive; a body without them starts the session as
 before.
 
+`"package": "<name>"` starts the session as a package, in a worktree of its own rather than in the
+folder:
+
+```json
+{
+  "package": "fix-login",
+  "folder": "/home/me/Projects/app",
+  "brief": "what to do",
+  "model": "<provider/model>",
+  "mode": "writes-allowed"
+}
+```
+
+The worktree is under the gc directory, on branch `pk/<id>/<name>` cut from the repository's queue
+target, as `leticode_start` cuts one. `brief` is required and is the first turn; `prompt` beside it,
+or `brief` without `package`, is `400 invalid_request`. `project` may stand in for `folder`. `host`
+may be left out and is then `local`. `model` and `mode` default to the row of the project that holds
+the folder. A row's `allow-all` is not taken for a package: `400 mode_not_asked` until the body names
+a `mode`. A folder in no repository on this box is `400 not_a_repository`. The `201` row carries five
+more keys: `package` (the name as the branch spells it), `worktree`, `branch`, `base_sha` and
+`base_from`. The session is still the operator's own, so it is in the panel and nothing closes it for
+idleness.
+
 `201` answers the row `GET /v1/sessions` spells for it, live: `{id, title, model_id, llm,
 workspace, host, state, live, remote_control, last_activity_ms, open_cards, held, project}` (`held` is
 `null`: its own daemon holds it), `model_id` being

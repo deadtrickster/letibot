@@ -6112,12 +6112,16 @@ fn probe_once(
 /// directory. `{"project", "host"?}` in place of `folder` starts in the project's folder on that
 /// box, its first candidate when no host is named, with the project's model and mode unless the
 /// body names them. The answer is the row `GET /v1/sessions` spells for it, live.
+///
+/// `{"package","brief"}` opens it in a worktree of its own on `pk/<id>/<package>`, cut from the
+/// folder's repository; the row then also says `package`, `worktree`, `branch` and the base.
 fn sessions_start_route(stream: &mut TcpStream, server: &Server, label: &str, body: &[u8]) {
     let mut want = match start_want(body) {
         Ok(w) => w,
         Err((code, why)) => return api_error(stream, 400, code, &why),
     };
     let projector = projects::Projector::of_server(server);
+    let mode_asked = want.mode.is_some();
     if let Some(name) = want.project.clone()
         && let Err((code, why)) = want.resolve_project(&projector, &server.host, &name)
     {
@@ -6163,6 +6167,11 @@ fn sessions_start_route(stream: &mut TcpStream, server: &Server, label: &str, bo
             Err(e) => return e.refuse(stream),
         }
     }
+    if want.package.is_some()
+        && let Err((code, why)) = want.settle_package(&projector, &box_, mode_asked)
+    {
+        return api_error(stream, 400, code, &why);
+    }
     let mode = want
         .mode
         .clone()
@@ -6173,7 +6182,7 @@ fn sessions_start_route(stream: &mut TcpStream, server: &Server, label: &str, bo
         false => (Some(want.host.as_str()), None),
     };
     let identity = head_identity(label);
-    let id = match crate::tools::start_from_chat(
+    let started = match crate::tools::start_from_chat(
         &want.folder,
         want.model.as_deref(),
         &mode,
@@ -6182,12 +6191,24 @@ fn sessions_start_route(stream: &mut TcpStream, server: &Server, label: &str, bo
         want.prompt.as_deref(),
         want.max_turns,
         &identity,
+        want.package
+            .as_deref()
+            .map(|name| (name, server.store.as_path())),
     ) {
-        Ok(id) => id,
+        Ok(started) => started,
         Err(why) => return api_error(stream, 502, "start_failed", &why),
     };
-    match started_row(server, &id, &identity) {
-        Ok(row) => reply::json(stream, 201, None, &row),
+    let id = started["session"].as_str().unwrap_or_default();
+    match started_row(server, id, &identity) {
+        Ok(mut row) => {
+            if let Some(name) = &want.package {
+                row["package"] = json!(name);
+                for key in ["worktree", "branch", "base_sha", "base_from"] {
+                    row[key] = started[key].clone();
+                }
+            }
+            reply::json(stream, 201, None, &row)
+        }
         Err(why) => api_error(stream, 502, "start_failed", &why),
     }
 }
@@ -6203,9 +6224,59 @@ struct StartWant {
     prompt: Option<String>,
     /// The Claude Code turn cap, given only with that engine.
     max_turns: Option<u32>,
+    /// The package's name as its directory and branch spell it.
+    package: Option<String>,
 }
 
 impl StartWant {
+    /// The row's model and mode, where the body names none.
+    fn take_defaults(&mut self, def: &projects::Def) {
+        if self.model.is_none() {
+            self.model = def.model.clone();
+        }
+        if self.mode.is_none() {
+            self.mode = def.mode.clone();
+        }
+    }
+
+    /// A package start's folder and defaults, before anything is made: the folder is in a
+    /// repository on this box, where its worktree is cut, and `allow-all` is the body's own word.
+    fn settle_package(
+        &mut self,
+        projector: &projects::Projector,
+        box_: &str,
+        mode_asked: bool,
+    ) -> Result<(), (&'static str, String)> {
+        if letibot_tools::git::repo_of_worktree(Path::new(&self.folder)).is_none() {
+            return Err((
+                "not_a_repository",
+                format!(
+                    "`{}` is not in a git repository on this box, and a package is a worktree and \
+                     a branch of one: nothing was started. Name a folder in a repository, or \
+                     leave `package` out to start in the folder itself",
+                    self.folder
+                ),
+            ));
+        }
+        if let Some(def) = projector.row_of_folder(box_, &self.folder) {
+            self.take_defaults(def);
+        }
+        let widest = self
+            .mode
+            .as_deref()
+            .and_then(|m| letibot_tools::mode::Mode::parse(m).ok())
+            .is_some_and(|m| m.admits_everything());
+        if widest && !mode_asked {
+            return Err((
+                "mode_not_asked",
+                "the project's row says `allow-all`, which a package takes only when the start \
+                 asks for it: nothing was started. Send `mode` with the point you want"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// A project start's folder, host and defaults, from the registry row: the named box's folder,
     /// or the first candidate's when no host was named.
     fn resolve_project(
@@ -6243,19 +6314,15 @@ impl StartWant {
         };
         self.folder = f.abs.clone();
         self.host = wanted;
-        if self.model.is_none() {
-            self.model = def.model.clone();
-        }
-        if self.mode.is_none() {
-            self.mode = def.mode.clone();
-        }
+        self.take_defaults(def);
         Ok(())
     }
 }
 
 /// The body of a start, or the 400's code and sentence: a body that is not one JSON object, a
 /// folder or host that is missing or not a string, and an optional field that is not a string.
-/// A `project` stands in for `folder` and makes `host` optional.
+/// A `project` stands in for `folder` and makes `host` optional, and so does a `package`, which is
+/// cut on this box and needs a `brief`.
 fn start_want(body: &[u8]) -> Result<StartWant, (&'static str, String)> {
     let v = json_body(body).map_err(|why| ("invalid_request", why))?;
     if !v.is_object() {
@@ -6277,6 +6344,12 @@ fn start_want(body: &[u8]) -> Result<StartWant, (&'static str, String)> {
         Some(Value::String(s)) => Ok(Some(s.clone())),
         Some(_) => Err(("invalid_request", format!("`{key}` must be a string"))),
     };
+    let package = match optional("package")? {
+        Some(name) => {
+            Some(letibot_tools::lifecycle::package_dir(&name).map_err(|e| ("invalid_request", e))?)
+        }
+        None => None,
+    };
     let project = optional("project")?
         .map(|p| p.trim().to_string())
         .filter(|p| !p.is_empty());
@@ -6295,7 +6368,10 @@ fn start_want(body: &[u8]) -> Result<StartWant, (&'static str, String)> {
         ),
         None => (
             named("folder", "unknown_folder", "GET /v1/folders")?,
-            named("host", "unknown_host", "GET /v1/hosts")?,
+            match package.is_some() && v.get("host").is_none_or(Value::is_null) {
+                true => "local".to_string(),
+                false => named("host", "unknown_host", "GET /v1/hosts")?,
+            },
         ),
     };
     let model = claude_model(
@@ -6327,6 +6403,26 @@ fn start_want(body: &[u8]) -> Result<StartWant, (&'static str, String)> {
     };
     let mode = optional("mode")?.filter(|m| !m.trim().is_empty());
     let prompt = optional("prompt")?.filter(|p| !p.trim().is_empty());
+    let brief = optional("brief")?.filter(|b| !b.trim().is_empty());
+    let prompt = match (&package, prompt, brief) {
+        (None, prompt, None) => prompt,
+        (None, _, Some(_)) => {
+            return Err((
+                "invalid_request",
+                "`brief` is a package's first prompt: send it with `package`, or send `prompt`"
+                    .into(),
+            ));
+        }
+        (Some(_), None, Some(brief)) => Some(brief),
+        (Some(_), _, _) => {
+            return Err((
+                "invalid_request",
+                "a `package` start takes its first prompt as `brief`, which is required, and no \
+                 `prompt`"
+                    .into(),
+            ));
+        }
+    };
     Ok(StartWant {
         folder,
         host,
@@ -6335,6 +6431,7 @@ fn start_want(body: &[u8]) -> Result<StartWant, (&'static str, String)> {
         mode,
         prompt,
         max_turns,
+        package,
     })
 }
 
@@ -6389,6 +6486,38 @@ fn claude_model(
         return Err(("unknown_model", why));
     }
     Ok(Some(word))
+}
+
+#[cfg(test)]
+mod package_start_tests {
+    use super::*;
+
+    /// A project's row fills only what the body left out.
+    #[test]
+    fn a_rows_model_and_mode_stand_behind_the_bodys() {
+        let defs = projects::parse(
+            "[project.demo]\nfolders = { b = \"/w/demo\" }\nmodel = \"glm\"\nmode = \"read-only\"\n",
+            "/home/x",
+        )
+        .unwrap();
+        let taken = |body: Value| {
+            let mut want = start_want(body.to_string().as_bytes()).unwrap();
+            want.take_defaults(&defs[0]);
+            (want.model, want.mode, want.host)
+        };
+        let s = |v: &str| Some(v.to_string());
+        assert_eq!(
+            taken(json!({ "package": "p", "folder": "/w/demo", "brief": "go" })),
+            (s("glm"), s("read-only"), "local".to_string())
+        );
+        assert_eq!(
+            taken(json!({
+                "package": "p", "folder": "/w/demo", "host": "b", "brief": "go",
+                "model": "deepseek", "mode": "allow-all",
+            })),
+            (s("deepseek"), s("allow-all"), "b".to_string())
+        );
+    }
 }
 
 #[cfg(test)]
