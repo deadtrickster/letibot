@@ -662,6 +662,16 @@ carry. A snapshot has a start for a running call and for a seat wait only, so a 
 `thinking` or `writing` row read off one has no `since_ms`. `progress` is additive: a client that
 does not read it loses nothing.
 
+`last_turn` (additive) is the last FINISHED turn's three figures - the ones the TUI header draws
+after the model, so a chat's header and the terminal's say the same about the same turn:
+`{"tok_per_s": 44.9, "duration_ms": 12340, "out_tokens": 554}`. They are read off that turn's own
+`usage` and `timings` (`TurnState::header_figures`), the source the terminal reads, and a figure
+nobody measured is left out rather than zeroed: a rate needs 250 ms of decode and 32 output tokens,
+a duration 250 ms of wall clock. `duration_ms` is the round's own clock - a status read holds no
+turn clock, and one round is the ordinary turn. The whole key is absent - not `null` - while a turn
+runs (its numbers are that round's, not the last turn's), before the first turn ends, and for a
+session no daemon answers with; `out_tokens` is present whenever the key is.
+
 `…/modes` answers `{"modes":[{"mode","about"}],"current"}`: the three points a chat has words for,
 narrowest first, each with what it lets through unasked. The harness names six points; these three
 differ on that one axis, so `automode` - which asks for every write - reads as `default` and
