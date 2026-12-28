@@ -207,8 +207,8 @@ fn every_shape_maps_in_order_with_its_own_time_and_its_speaker() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Rule 4, measured on the file: the bytes and the mtime are the same after a read as
-/// before it. A read that wrote anything - a WAL, a lock, a normalisation - would move one.
+/// The bytes and the mtime are the same after a read as before it. A read that wrote anything -
+/// a WAL, a lock, a normalisation - would move one.
 #[test]
 fn reading_leaves_the_transcript_exactly_as_it_was() {
     let (dir, path) = written("untouched");
@@ -467,7 +467,7 @@ fn a_multibyte_offset_is_no_time() {
 /// never a guess.
 #[test]
 fn timestamps_parse_to_the_millisecond_and_never_to_a_guess() {
-    // 2026-10-07T12:28:34.023Z, checked against `date -u -r` on this box.
+    // 2026-10-07T12:28:34.023Z in epoch ms.
     assert_eq!(
         parse_ts("2026-10-07T12:28:34.023Z"),
         Some(1_791_376_114_023)
