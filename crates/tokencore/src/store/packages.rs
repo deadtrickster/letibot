@@ -13,6 +13,8 @@ pub const PACKAGES_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS package (
     id         TEXT PRIMARY KEY,
     name       TEXT NOT NULL,
+    -- the milestone it is part of; NULL = none
+    milestone  TEXT,
     created_ms INTEGER NOT NULL,
     updated_ms INTEGER NOT NULL
 );
@@ -119,27 +121,27 @@ impl PackageRow {
 }
 
 /// One package and one of its changes a line, so both are read by one statement.
-const PACKAGES_READ: &str = "SELECT p.id, p.name, p.created_ms, p.updated_ms, c.project, c.repo, \
+const PACKAGES_READ: &str = "SELECT p.id, p.name, p.milestone, p.created_ms, p.updated_ms, c.project, c.repo, \
      c.branch, c.base_sha, c.state, c.created_ms, c.updated_ms \
      FROM package p JOIN package_change c ON c.package_id = p.id";
 
 fn package_line(r: &rusqlite::Row<'_>) -> rusqlite::Result<PackageRow> {
-    let state: String = r.get(8)?;
+    let state: String = r.get(9)?;
     Ok(PackageRow {
         id: r.get(0)?,
         name: r.get(1)?,
-        milestone: None,
-        created_ms: r.get(2)?,
-        updated_ms: r.get(3)?,
+        milestone: r.get(2)?,
+        created_ms: r.get(3)?,
+        updated_ms: r.get(4)?,
         changes: vec![PackageChange {
-            project: r.get(4)?,
-            repo: r.get(5)?,
-            branch: r.get(6)?,
-            base_sha: r.get(7)?,
+            project: r.get(5)?,
+            repo: r.get(6)?,
+            branch: r.get(7)?,
+            base_sha: r.get(8)?,
             // A rung this build cannot read is one it cannot vouch for: the lowest.
             state: ChangeState::of(&state).unwrap_or(ChangeState::Briefed),
-            created_ms: r.get(9)?,
-            updated_ms: r.get(10)?,
+            created_ms: r.get(10)?,
+            updated_ms: r.get(11)?,
         }],
     })
 }
@@ -156,10 +158,12 @@ impl Store {
         }
         self.write_tx_at("package", |tx| {
             tx.execute(
-                "INSERT INTO package (id, name, created_ms, updated_ms) VALUES (?1, ?2, ?3, ?4)
+                "INSERT INTO package (id, name, milestone, created_ms, updated_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT(id) DO UPDATE SET
-                   name = excluded.name, updated_ms = excluded.updated_ms",
-                params![p.id, p.name, p.created_ms, p.updated_ms],
+                   name = excluded.name, milestone = excluded.milestone,
+                   updated_ms = excluded.updated_ms",
+                params![p.id, p.name, p.milestone, p.created_ms, p.updated_ms],
             )?;
             for c in &p.changes {
                 tx.execute(

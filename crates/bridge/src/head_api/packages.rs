@@ -41,6 +41,7 @@ fn package_json(store: &Store, p: &PackageRow) -> Result<Value, String> {
     Ok(json!({
         "id": p.id,
         "name": p.name,
+        "milestone": p.milestone,
         "state": p.state().word(),
         "owner_state": owner.map(|o| o.state.word()),
         "created_ms": p.created_ms,
