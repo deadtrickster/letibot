@@ -22,7 +22,8 @@ url, and where it was read.
 | `args` | its arguments |
 | `env` | variables for it; its environment is otherwise cleared |
 | `url` | `http://` or `https://` streamable HTTP endpoint |
-| `headers` | sent with every HTTP request |
+| `headers` | sent with every HTTP request; not the place for a bearer token |
+| `token_file` | absolute path (`~/` allowed) of a 0600 file holding the bearer token alone, without `Bearer `; sent as `Authorization: Bearer <token>` |
 | `timeout_seconds` | start, listing and each call; default 60 |
 | `enabled` | `false` keeps the table and starts nothing |
 
@@ -32,6 +33,14 @@ command = "github-mcp-server"
 args = ["stdio"]
 env = { GITHUB_TOKEN = "..." }
 ```
+
+```toml
+[mcp.docs]
+url = "https://docs.example.com/mcp"
+token_file = "~/.config/letibot/mcp/docs-token"
+```
+
+`token_file` and `headers.Authorization` in one table is a config error.
 
 ## A checkout's `.mcp.json`
 
@@ -55,9 +64,11 @@ names the line to pin. A name the user file also has is the user's.
 leticode.toml is letibot's own rules, so a write to it is guarded. Propose the exact diff and let
 the operator approve the card. Do not try another path around the guard.
 
-A token goes in the server's `env` or `headers` in that file, never in the transcript. Never echo a
-header or env value back, not even to confirm it. Write `"..."` in a proposal and let the
-operator fill it in, or name the variable it comes from.
+An HTTP server's bearer token goes in its `token_file`, which the operator writes; the config then
+holds only a path. A stdio server's token goes in its `env`. Never print the token file or
+leticode.toml itself: `config show` prints the config with its credentials redacted. Never echo a
+header or env value back, not even to confirm it. Write `"..."` in a proposal and let the operator
+fill it in.
 
 ## Proving a server works
 
