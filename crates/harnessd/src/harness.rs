@@ -602,9 +602,10 @@ pub struct Harness {
     claude_cap_hit: bool,
     /// Claude Code's background tasks, listed beside the process host's jobs.
     claude_tasks: Arc<crate::claude_engine::tasks::Tasks>,
-    /// The self-hosted door that is out: while the turn waits it out, and after the window ran
-    /// out the after-turn watch that offers `/retry` when the door answers again.
+    /// The self-hosted door that is out, while the turn waits it out.
     provider_down: Option<comeback::Down>,
+    /// Claude turns the API dropped in a row: the index of the next wait.
+    claude_drops: usize,
     /// The daemon's provider-trouble notices that still stand, by door: shared, so a request or a
     /// probe that answers in one session lifts the notice in every session on that door.
     provider_troubles: std::sync::Arc<comeback::ProviderTroubles>,

@@ -122,10 +122,10 @@ fn failed_turns(hub: &Hub) -> Vec<String> {
 }
 
 /// A self-hosted door with nothing behind it is waited out for the session's restart budget
-/// (minutes in production, seconds here), said once as `self_door_waiting`, then the turn fails
-/// naming the model, the address and the cause. The ending offers `/retry` and is `self_door_down`.
+/// (minutes in production, seconds here), said once as `self_door_waiting`, then the turn is parked
+/// naming the model, the address and the cause. The ending is `self_door_down`, never a failure.
 #[test]
-fn a_dead_self_endpoint_waits_its_restart_budget_then_fails_naming_the_cause() {
+fn a_dead_self_endpoint_waits_its_restart_budget_then_parks_naming_the_cause() {
     let scratch = letibot_sessionlog::testing::scratch("letibot-dead-endpoint-fail");
     let dir = scratch.join("letibot");
     std::fs::create_dir_all(&dir).expect("config dir");
@@ -167,10 +167,9 @@ fn a_dead_self_endpoint_waits_its_restart_budget_then_fails_naming_the_cause() {
         out_err.contains(&want),
         "the failure names the model, the address and the cause ({want}): {out_err}"
     );
-    assert_eq!(failures.len(), 1, "one failed turn: {failures:?}");
     assert!(
-        failures[0].contains(&want),
-        "the head's TurnFailed carries the same sentence: {failures:?}"
+        failures.is_empty(),
+        "a parked turn has not failed: {failures:?}"
     );
     assert!(
         !said.iter().any(|s| s.starts_with("endpoint_wait:")),
@@ -188,8 +187,8 @@ fn a_dead_self_endpoint_waits_its_restart_budget_then_fails_naming_the_cause() {
         "the ending is filed as the door's own failure: {said:?}"
     );
     assert!(
-        out_err.contains("`/retry` asks again"),
-        "the ending says how to ask again: {out_err}"
+        out_err.contains("goes on by itself") && !out_err.contains("/retry"),
+        "the ending asks nothing of a person: {out_err}"
     );
     assert!(
         took >= budget,

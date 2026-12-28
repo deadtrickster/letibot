@@ -30,15 +30,21 @@ pub const OFFLINE_BUDGET: Duration = Duration::from_secs(60 * 60);
 pub const OFFLINE_STEP: Duration = Duration::from_secs(30);
 
 /// How long a turn keeps retrying a `hosting = "self"` door that is out - a refused
-/// connection, a reset before the first byte, or a `503` while it loads - before the turn ends and
-/// says so. Long enough to wait out a crash-looping server, one hour by default and configurable
-/// as `[provider] restart_budget`.
-pub const SELF_DOOR_RESTART_BUDGET: Duration = Duration::from_secs(60 * 60);
+/// connection, a cut one, or a `502`/`503` - before the turn is parked and says so. The session
+/// takes a parked turn up again by itself. Configurable as `[provider] restart_budget`.
+pub const SELF_DOOR_RESTART_BUDGET: Duration = Duration::from_secs(30 * 60);
 
 /// The first wait on an out self door, doubling from there per attempt. Each wait ends in
 /// a cheap health probe, so a long outage is probed at [`SELF_DOOR_RESTART_CAP`] and the whole
 /// prompt is only re-sent once the door answers.
 pub const SELF_DOOR_RESTART_STEP: Duration = Duration::from_secs(2);
+
+/// The gap before the `probe`-th health check of one wait (`0` on the first): quick at first, since a
+/// restart is often over in seconds, then every five seconds.
+pub fn self_door_probe(probe: u32) -> Duration {
+    const GAPS: [u64; 5] = [250, 500, 1_000, 2_000, 5_000];
+    Duration::from_millis(GAPS[(probe as usize).min(GAPS.len() - 1)])
+}
 
 /// The longest one wait on an out self door, however far the doubling has run.
 pub const SELF_DOOR_RESTART_CAP: Duration = Duration::from_secs(30);

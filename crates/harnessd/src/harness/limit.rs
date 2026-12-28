@@ -29,6 +29,10 @@ pub struct LimitPark {
     /// worded from this: a guessed instant has not arrived merely because the clock passed it.
     #[serde(default)]
     pub stated: bool,
+    /// The address of a server of ours that is out, when that and not a limit is what the turn
+    /// waits for: both instants are then the next health probe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub door: Option<String>,
 }
 
 impl LimitPark {
@@ -93,7 +97,7 @@ pub(crate) struct Probing {
     /// again: rows are append-only, and a row per wake grows the conversation for ever and claims
     /// a lift each time it is written.
     #[serde(default)]
-    noted: bool,
+    pub(crate) noted: bool,
 }
 
 impl Default for Probing {
@@ -325,7 +329,7 @@ impl Harness {
     }
 
     /// Clear the park and everything that says it: the status row, the seat, the expired limits.
-    fn lift_the_park(&mut self) -> Option<LimitPark> {
+    pub(crate) fn lift_the_park(&mut self) -> Option<LimitPark> {
         let park = self.limit_park.take()?;
         self.seat.limited(None);
         self.set_limit_row(None);
@@ -338,7 +342,8 @@ impl Harness {
     /// The operator's own prompt on a parked session asks the parked model again now, as an early
     /// re-try: they may have reset the plan, and only the provider can say. A refusal parks again.
     pub fn ask_a_park_now(&mut self) -> bool {
-        if self.park_moved() {
+        // A park on a server is probed by the round itself, before anything is sent.
+        if self.park_moved() || self.limit_park.as_ref().is_some_and(|p| p.door.is_some()) {
             return false;
         }
         let Some(park) = self.lift_the_park() else {
@@ -366,12 +371,18 @@ impl Harness {
         self.limit_record = None;
         self.save_limit_state();
         let now = self.limit_now_ms();
+        let on = match &park.door {
+            Some(host) => format!("the model server at {host}, which is down"),
+            None => format!(
+                "{}'s usage limit (reset {})",
+                park.model,
+                clock_words_from(now, park.reset_ms)
+            ),
+        };
         let said = format!(
-            "{} while it was parked on {}'s usage limit (reset {}){}. The turn ends here and \
+            "{} while it was parked on {on}{}. The turn ends here and \
              nothing more was sent; what it did is kept.",
             crate::restart::PARK_INTERRUPTED,
-            park.model,
-            clock_words_from(now, park.reset_ms),
             if reason.is_empty() {
                 String::new()
             } else {
@@ -533,6 +544,7 @@ impl Harness {
             model: model.to_string(),
             said: said.to_string(),
             stated,
+            door: None,
         });
         self.limit_probing.stated = stated;
         self.save_limit_state();
@@ -551,6 +563,13 @@ impl Harness {
         }
         if self.park_moved() {
             return self.unpark_after_a_switch();
+        }
+        // A server that is out says nothing in the transcript when it is back: the turn just goes on.
+        if self.limit_park.as_ref().is_some_and(|p| p.door.is_some()) {
+            if self.context_is_claudes() {
+                return self.resume_a_dropped_turn();
+            }
+            return self.the_parked_door_is_back().then(String::new);
         }
         // The cheap question first, where the door answers it: the plan's report of its own windows
         // is one small GET, and one that still shows a window spent means the parked conversation
@@ -663,6 +682,21 @@ impl Harness {
         self.write_limit_row(None);
         let now = self.limit_now_ms();
         let here = self.model_name();
+        if let Some(host) = &park.door {
+            self.hub.warn(
+                "limit_unparked",
+                format!(
+                    "this session was parked on the model server at {host}, which is down, and it \
+                     is on {here} now, so the parked turn goes on there"
+                ),
+            );
+            return Some(format!(
+                "[server] this turn was parked while the model server for {} was down and the \
+                 session has moved to {here}; nothing it did was lost. Pick the work up where it \
+                 stopped and carry on; do not repeat what is already done.",
+                park.model
+            ));
+        }
         self.hub.warn(
             "limit_unparked",
             format!(
@@ -1052,6 +1086,25 @@ impl Harness {
         self.limit_park = state.park;
         self.ask_a_restored_park_early(now);
         match self.limit_park.clone() {
+            Some(LimitPark {
+                door: Some(host),
+                model,
+                ..
+            }) => {
+                if let Some(p) = self.limit_park.as_mut() {
+                    p.until_ms = now;
+                    p.reset_ms = now;
+                }
+                self.write_limit_row(Some(super::comeback::door_row(&host)));
+                self.hub.warn(
+                    "limit_park_restored",
+                    format!(
+                        "the model server for {model} at {host} was down when the daemon stopped, \
+                         so the turn it stopped is still owed. The daemon opens it by itself once \
+                         the server answers."
+                    ),
+                );
+            }
             Some(park) => {
                 let words = park_words(now, park.until_ms, park.reset_ms);
                 self.write_limit_row(Some(parked_row(
@@ -1223,7 +1276,7 @@ pub(crate) fn the_park_in_the_row(
     let state: LimitState = serde_json::from_str(&json).ok()?;
     state
         .park
-        .filter(|p| p.reset_ms > now_ms)
+        .filter(|p| p.reset_ms > now_ms && p.door.is_none())
         .map(|p| (p.model, p.reset_ms))
 }
 
@@ -1237,7 +1290,10 @@ pub(crate) fn the_limit_in_the_row(
 ) -> Option<(String, u64)> {
     let json = store.limit_state(session).ok().flatten()?;
     let state: LimitState = serde_json::from_str(&json).ok()?;
-    if let Some(park) = state.park.filter(|p| p.reset_ms > now_ms) {
+    if let Some(park) = state
+        .park
+        .filter(|p| p.reset_ms > now_ms && p.door.is_none())
+    {
         return Some((park.model, park.reset_ms));
     }
     state

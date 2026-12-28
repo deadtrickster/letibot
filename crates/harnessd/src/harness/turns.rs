@@ -3089,12 +3089,8 @@ impl Harness {
                     });
                 }
                 Err(e) => {
-                    if let HarnessError::Endpoint { said, .. } = &e {
+                    if let HarnessError::Endpoint { .. } = &e {
                         self.retry_request = Some(self.retry_snapshot(round_retry.as_ref(), &tail));
-                        // The door's window ran out inside the turn - the ending is the one
-                        // notice, and the watch that offers `/retry` is armed here, where the
-                        // ending is final. No-op unless the wait was the door's own.
-                        self.arm_comeback(said);
                     }
                     return Err(e);
                 }
@@ -4033,6 +4029,9 @@ impl Harness {
         // and the prompt is already a row the reset's turn answers. A session moved off the parked model
         // owes nothing to its clock, so this round continues the parked turn and the park is lifted.
         let unparked = self.unpark_after_a_switch().is_some();
+        if !unparked && let Some(said) = self.still_parked_on_the_door() {
+            return Err(HarnessError::LimitParked { said });
+        }
         if !unparked
             && let Some(park) = self.limit_park.clone()
             && park.until_ms > self.limit_now_ms()
@@ -4074,13 +4073,9 @@ impl Harness {
         let mut limit_retries = 0u32;
         // How many of the long waits after a spent ladder on a failing server this round has taken.
         let mut endpoint_waits = 0usize;
-        // The operator's own door is usually our server restarting, so a refused connect
-        // takes the endpoint waits instead of failing fast.
-        let self_door = self
-            .cfg
-            .provider
-            .as_ref()
-            .is_some_and(|p| p.self_hosted(self.cfg.providers_file.as_deref()));
+        // The operator's own door - a self-hosted provider or the local endpoint - is usually our
+        // server restarting, so an outage is waited out instead of failing fast.
+        let self_door = super::comeback::is_our_door(self.provider.as_deref(), &self.cfg);
         // How many times this round has been sent because the door never sent a first byte.
         // Its own count, and not the ladder's: see the arm under the failure.
         let mut first_byte_misses = 0u32;
@@ -4097,6 +4092,10 @@ impl Harness {
         let mut restart_said = false;
         // Closes mid-request on a self door this round, bounded by `MID_REQUEST_RESENDS`.
         let mut mid_request_closes = 0u32;
+        // Health probes this round has made, so each new wait does not start fast again.
+        let mut probes = 0u32;
+        // Set when a self door's wait ran out: the turn is parked on the door, not failed.
+        let mut door_spent = false;
         // A self door answering `NoSlot`: its own backoff and bound, said once.
         let mut seat_attempts = 0u32;
         let mut seat_waited = std::time::Duration::ZERO;
@@ -4310,6 +4309,7 @@ impl Harness {
             let prefill_stop = (self.provider.is_none()
                 && !spoke.load(std::sync::atomic::Ordering::SeqCst))
             .then(|| self.watch_the_prefill_for_a_stop(spoke.clone()));
+            let sent_at = std::time::Instant::now();
             let attempted = match &self.provider {
                 None => self.engine.run_turn_steered_with_tail(
                     &mut self.session,
@@ -4465,7 +4465,11 @@ impl Harness {
                 letibot_turn::HttpError::Io(io)
                     if letibot_provider::queue_position::is_stall(io.kind())
             );
-            let closed_mid = !queue_stalled && closed_mid_request(&e, spoke_now);
+            // A router's `502` for a request its backend held for a while is that backend going down
+            // under it. A quick one is a backend that was not there, which no prompt caused.
+            let backend_died = matches!(&e, letibot_turn::HttpError::Status { code: 502, .. })
+                && sent_at.elapsed() >= BACKEND_HELD_IT;
+            let closed_mid = !queue_stalled && (backend_died || closed_mid_request(&e, spoke_now));
             if self_door && closed_mid {
                 mid_request_closes += 1;
             }
@@ -4477,8 +4481,8 @@ impl Harness {
                 && self.cfg.http_retries > 0
                 && !queue_stalled
                 && !seat_wait
-                && restarting_door(&e, spoke_now)
-                && (!closed_mid || mid_request_closes <= MID_REQUEST_RESENDS);
+                && (!closed_mid || mid_request_closes <= MID_REQUEST_RESENDS)
+                && (restarting_door(&e, spoke_now) || self.the_door_is_out(&e));
             // Any other HTTP answer means the door is back; the wait's notice comes down
             // before this failure's own notice replaces it.
             if !restart_wait {
@@ -4542,21 +4546,24 @@ impl Harness {
                 self.queue_stall_ending = Some(said);
                 None
             } else if restart_wait {
-                // The operator's own door is restarting. The waits double from two seconds
-                // and cap at thirty, until `self_door_restart_budget` is spent; the notice is said
-                // once, before the first wait, and the ending names the window and `/retry`.
+                // The operator's own door is restarting: probed quickly at first, then every few
+                // seconds, until `self_door_restart_budget` is spent. The notice is said once.
                 unreachable_attempts += 1;
                 if !restart_said {
                     restart_said = true;
                     self.note_door_down(&attempt_host);
                     let model = self.model_name();
+                    let partial = if spoke_now {
+                        "What it had begun to answer is discarded and asked for again."
+                    } else {
+                        "Nothing was recorded by the round that failed."
+                    };
                     self.hub.warn(
                         "self_door_waiting",
                         format!(
                             "the model server for {model} at {attempt_host} is not answering; \
-                             waiting for it to come back, for up to {} before the turn ends and \
-                             says so. esc esc stops the turn. Nothing was recorded by the round \
-                             that failed.",
+                             waiting for it to come back, for up to {} before the turn is \
+                             parked and goes on by itself later. esc esc stops the turn. {partial}",
                             crate::restart::span(self.cfg.self_door_restart_budget)
                         ),
                     );
@@ -4567,6 +4574,7 @@ impl Harness {
                     .self_door_restart_budget
                     .saturating_sub(unreachable_waited);
                 if left.is_zero() {
+                    door_spent = true;
                     self.connect_ending = Some(restart_ending(
                         &self.model_name(),
                         &attempt_host,
@@ -4584,9 +4592,13 @@ impl Harness {
                         } => std::time::Duration::from_secs(*s),
                         _ => std::time::Duration::ZERO,
                     };
-                    let w = letibot_http::retry::self_door_backoff(unreachable_attempts)
-                        .max(asked)
-                        .min(left);
+                    // A door that came back and failed again backs off; the first failure of an
+                    // outage is probed at once.
+                    let again = match unreachable_attempts {
+                        1 => letibot_http::retry::self_door_probe(0),
+                        n => letibot_http::retry::self_door_backoff(n - 1),
+                    };
+                    let w = again.max(asked).min(left);
                     unreachable_waited += w;
                     // Wait the door out here: the round goes out again only once the probe
                     // answers, and a window that is spent falls through to the ladder's ending
@@ -4595,11 +4607,13 @@ impl Harness {
                         w,
                         unreachable_attempts,
                         &mut unreachable_waited,
+                        &mut probes,
                         &attempt_host,
                         &e,
                     ) {
                         DoorWait::Back => continue,
                         DoorWait::Spent(ending) => {
+                            door_spent = true;
                             self.connect_ending = Some(ending);
                             None
                         }
@@ -4660,9 +4674,11 @@ impl Harness {
                     .self_door_restart_budget
                     .saturating_sub(seat_waited);
                 if left.is_zero() {
+                    door_spent = true;
                     self.connect_ending = Some(format!(
                         "{} at {attempt_host}: every slot stayed busy. waited {} \
-                         ({seat_attempts} sends), then gave up; `/retry` asks again",
+                         ({seat_attempts} sends), so the turn is parked and goes on by itself; a \
+                         prompt sent meanwhile waits with it",
                         self.model_name(),
                         crate::restart::span(seat_waited)
                     ));
@@ -4851,6 +4867,18 @@ impl Harness {
                             limit::AfterTheLadder::Moved { next, why } => (Some(next), Some(why)),
                             _ => (self.fall_back_from(&e, &mut tried_fallbacks), None),
                         };
+                        // No model to move to and a server of ours still out: the turn is parked, and
+                        // the session takes it up again once the door answers.
+                        if next.is_none() && door_spent {
+                            self.publish_trouble(&e, None);
+                            if let Some(o) = self.outage.take() {
+                                self.end_outage(&o, Ended::GaveUp);
+                            }
+                            let said = self.connect_ending.take().unwrap_or_default();
+                            self.park_on_the_door(&attempt_host, &said);
+                            self.last_turn_id = sink.turn_id.clone().unwrap_or_default();
+                            return Err(HarnessError::LimitParked { said });
+                        }
                         // No model to move to and a server that may come back: wait and take the
                         // round again, on a growing step, so a turn is not lost to an outage that
                         // passes while nobody watches.
@@ -6385,8 +6413,8 @@ impl Harness {
         engine: &mut TurnEngine,
         session: &mut Session,
         sink: &mut CapturingSink,
-        answerer: &letibot_turn::compaction::Answerer<'_>,
         ladder: &mut letibot_http::retry::Ladder,
+        door: &super::comeback::SummaryDoor<'_>,
         ask: Option<&letibot_turn::SummaryAsk<'_>>,
         // The session's last measured `(ledger, model)` pair, so the progress line's size is the
         // MODEL's count of the fold's prompt while its own round has not reported one.
@@ -6395,16 +6423,31 @@ impl Harness {
         // The summary turn is a provider call, so it walks the same ladder and its failure is said with the count
         // in it: a compaction that failed on a blip must not end the session's only chance to fold, with no way to
         // tell one attempt from six.
-        letibot_turn::run_compaction_as_progress(
-            engine, session, sink, answerer, ladder, ask, measured,
-        )
-        .map_err(|e| match e {
-            TurnFailure::Http(e) => HarnessError::Endpoint {
-                said: ladder.ending(&e),
-                cause: e,
-            },
-            other => HarnessError::Turn(other),
-        })
+        loop {
+            let failed = match letibot_turn::run_compaction_as_progress(
+                engine,
+                session,
+                sink,
+                door.answerer,
+                ladder,
+                ask,
+                measured,
+            ) {
+                Ok(done) => return Ok(done),
+                Err(e) => e,
+            };
+            return Err(match failed {
+                TurnFailure::Http(e) if door.came_back(&e) => {
+                    *ladder = letibot_http::retry::Ladder::new(ladder.policy());
+                    continue;
+                }
+                TurnFailure::Http(e) => HarnessError::Endpoint {
+                    said: ladder.ending(&e),
+                    cause: e,
+                },
+                other => HarnessError::Turn(other),
+            });
+        }
     }
 
     /// Write every ledger row that has not reached the store yet, and persist and announce the todo list if the
@@ -6628,20 +6671,14 @@ impl Harness {
         }
     }
 
-    /// The retry ladder's wait: the same stop and closure, and every head command queued in the
-    /// meantime is answered here, where the Harness is in hand. A switch that answers `now`
-    /// returns `Reask` so the round goes out on the new door without waiting out the rung.
-    /// [`super::seats`] waits on it for the same reason: a seat held by another host must not
-    /// swallow the operator's own line about moving somewhere else.
-    /// Wait out a self-hosted door that is down. The first wait is the backoff rung the
-    /// arm above spent; after it the door is probed cheaply, and a door that does not answer is
-    /// waited out again (every [`super::comeback::PROBE_EVERY`]) without sending the round. The
-    /// round goes out again only once the door answers.
+    /// Wait out a self-hosted door that is down, probing its health at a growing gap. The round goes
+    /// out again only once the door answers, and at once then.
     fn wait_for_the_door(
         &mut self,
         first: std::time::Duration,
         attempts: u32,
         waited: &mut std::time::Duration,
+        probes: &mut u32,
         host: &str,
         e: &letibot_turn::HttpError,
     ) -> DoorWait {
@@ -6651,7 +6688,7 @@ impl Harness {
                 Waited::Out => {}
                 other => return DoorWait::Ended(other),
             }
-            if self.provider.as_deref().is_some_and(|p| p.answers_now()) {
+            if self.the_door_answers() {
                 // The probe that answered is proof for every session on this door: the ones that
                 // are not waiting it out here get their standing notice lifted now.
                 self.lift_provider_trouble(false);
@@ -6667,11 +6704,17 @@ impl Harness {
                     *waited,
                 ));
             }
-            w = WAIT_PROBE_EVERY.min(left);
+            *probes += 1;
+            w = letibot_http::retry::self_door_probe(*probes).min(left);
             *waited += w;
         }
     }
 
+    /// The retry ladder's wait: the same stop and closure, and every head command queued in the
+    /// meantime is answered here, where the Harness is in hand. A switch that answers `now`
+    /// returns `Reask` so the round goes out on the new door without waiting out the rung.
+    /// [`super::seats`] waits on it for the same reason: a seat held by another host must not
+    /// swallow the operator's own line about moving somewhere else.
     pub(crate) fn wait_through_retry(&mut self, total: std::time::Duration) -> Waited {
         let slice = std::time::Duration::from_millis(50);
         let deadline = std::time::Instant::now() + total;
@@ -7028,9 +7071,8 @@ impl Harness {
     }
 }
 
-/// How often a turn waiting on a self-hosted door probes it before sending the round
-/// again. Cheap enough to ask often: one GET to a door that is down or still loading.
-const WAIT_PROBE_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long a backend must have held a request for a router's `502` to count as its crash.
+const BACKEND_HELD_IT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// How many times a round is re-attempted when the model endpoint fails: the default for `Config::http_retries`
 /// and only that, since the RULE is `letibot_http::retry::Policy`. Five, doubling from a second, which is the
@@ -7121,7 +7163,7 @@ fn restarting_door(e: &letibot_turn::HttpError, spoke: bool) -> bool {
         letibot_turn::HttpError::Io(_) => {
             !spoke && letibot_http::retry::Policy::what(e) == "the connection was reset"
         }
-        letibot_turn::HttpError::Status { code, .. } => *code == 503,
+        letibot_turn::HttpError::Status { code, .. } => matches!(code, 502 | 503),
         letibot_turn::HttpError::Malformed(_) => false,
     }
 }
@@ -7167,9 +7209,8 @@ fn unreachable_ending(
     )
 }
 
-/// The turn's ending when a self-hosted door stayed down for the whole restart window.
-/// It says what happened, and that `/retry` asks again when the door is back: a recovered door
-/// is offered by a notice and never replayed by the daemon.
+/// The turn's ending when a self-hosted door stayed down for the whole restart window: what
+/// happened, and that the session takes the turn up again by itself.
 fn restart_ending(
     model: &str,
     host: &str,
@@ -7179,12 +7220,21 @@ fn restart_ending(
 ) -> String {
     let cause = match letibot_http::retry::Policy::what(e) {
         "the connection was reset" => "connection reset - the model server is restarting",
-        "the provider said to try again" => "the server answered 503 - it is still loading",
+        "the provider said to try again" => match e {
+            letibot_turn::HttpError::Status { code: 502, .. } => {
+                "the router answered 502 - no backend behind it is up"
+            }
+            _ => "the server answered 503 - it is still loading",
+        },
+        "the host could not be reached" | "the connection timed out" => {
+            "the host does not answer - the box or its network is down"
+        }
         "the server closed the request before it answered" => {
             "the server closed the request - the model server is restarting"
         }
         _ if closed_mid_request(e, true) => "the answer broke off - the model server is restarting",
-        _ => "connection refused - the model server is not running",
+        _ if refused_connection(e) => "connection refused - the model server is not running",
+        _ => "the model server does not answer",
     };
     let sends = if tries == 1 {
         "1 send".to_string()
@@ -7192,8 +7242,9 @@ fn restart_ending(
         format!("{tries} sends")
     };
     format!(
-        "{model} at {host}: {cause}. waited {} ({sends}), then gave up; the session keeps \
-         watching for it and `/retry` asks again when it is back",
+        "{model} at {host}: {cause}. waited {} ({sends}), so the turn is parked; the session keeps \
+         watching for the server and goes on by itself when it is back. A prompt sent meanwhile \
+         waits with it, esc ends the turn",
         crate::restart::span(waited)
     )
 }
