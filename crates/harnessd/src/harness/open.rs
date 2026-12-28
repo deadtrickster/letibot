@@ -490,6 +490,12 @@ type PlacedBackend = (
     Option<Arc<dyn letibot_tools::exec::Spawn>>,
 );
 
+/// Whether a parent holds its children under its mode. A Claude Code conversation (`cc-<id>`, the
+/// caller a bridge names) has no letibot mode, so it holds nothing.
+fn sets_a_ceiling(parent: &str) -> bool {
+    !parent.starts_with("cc-")
+}
+
 /// A session's point from its rows, for a parent that is not open here: its own row, held under its
 /// own parent's, else its project's row, else `base`. The chain stops at a depth no spawn reaches.
 pub(super) fn stored_point(
@@ -504,6 +510,12 @@ pub(super) fn stored_point(
     // its own — so it is read as nothing HERE too, down the whole chain and not only for the session
     // asking. Read as a ceiling, a child's stale copy narrows its own descendants after the parent it
     // copied from has widened, which is the same symptom the open's own row guard exists to end.
+    let chosen = |id: &str| {
+        store.session(id).map(|(m, when)| match when {
+            Some(_) if m.name == Mode::ALLOW_ALL.name => Mode::ALLOW_ALL_HERE,
+            _ => m,
+        })
+    };
     let own = |id: &str| {
         if store
             .point_from(id)
@@ -511,16 +523,18 @@ pub(super) fn stored_point(
         {
             return None;
         }
-        store.session(id).map(|(m, when)| match when {
-            Some(_) if m.name == Mode::ALLOW_ALL.name => Mode::ALLOW_ALL_HERE,
-            _ => m,
-        })
+        chosen(id)
     };
+    let mut started_by_a_seat = false;
     let mut chain = vec![session.to_string()];
     while chain.len() < 16 {
         let Some(up) = registry.parent_of(chain.last().expect("never empty")) else {
             break;
         };
+        if !sets_a_ceiling(&up) {
+            started_by_a_seat = true;
+            break;
+        }
         if chain.contains(&up) {
             break;
         }
@@ -533,7 +547,13 @@ pub(super) fn stored_point(
     } else {
         std::path::PathBuf::from(ws)
     };
-    let mut point = own(&root).unwrap_or_else(|| {
+    // Nobody handed this root its mode, so a mark that says it was inherited hides nothing.
+    let of_the_root = if started_by_a_seat {
+        chosen(&root)
+    } else {
+        own(&root)
+    };
+    let mut point = of_the_root.unwrap_or_else(|| {
         if !store.is_set(&ws) {
             return base;
         }
@@ -801,12 +821,19 @@ impl Harness {
                      there, so nothing here guesses what it said, and `/mode` writes a readable one"
                 ));
             }
+            // Whose point it is held under: the session it was given (`Config::point_of`, a
+            // reviewer's owner) before its parent, which is every other child's.
+            let held_under = cfg
+                .point_of
+                .clone()
+                .or_else(|| cfg.parent_session_id.clone())
+                .filter(|whose| sets_a_ceiling(whose));
             let own = match recorded {
                 // A CHILD's row that says `inherited` is the record of the point its parent handed
                 // it, not a choice: read as nothing here, so a reopen recomputes it from the
                 // ceiling rather than turning a seat's clamp into the child's own word.
                 Some(_)
-                    if cfg.parent_session_id.is_some()
+                    if held_under.is_some()
                         && store
                             .point_from(&cfg.session_id)
                             .is_some_and(|w| crate::modes::was_inherited(&w)) =>
@@ -819,17 +846,9 @@ impl Harness {
             // A child's ceiling is its parent's point: live when the parent is open in this daemon,
             // else the one its rows give. Its own row counts only when no wider than that; the
             // seat's clamp comes later, where the seat's supplies exist.
-            // A Claude Code conversation (`cc-<id>`, the caller a bridge names) has no letibot mode,
-            // so it sets no ceiling: the session opens at the point it was started with.
-            let known = |parent: &str| !parent.starts_with("cc-");
-            // Whose point it is held under: the session it was given (`Config::point_of`, a
-            // reviewer's owner) before its parent, which is every other child's.
-            let held_under = cfg
-                .point_of
-                .clone()
-                .or_else(|| cfg.parent_session_id.clone());
+            // Under no ceiling the session opens at the point it was started with.
             let own = match &held_under {
-                Some(whose) if known(whose) => {
+                Some(whose) => {
                     let ceiling = parts.trees.point_of(whose).unwrap_or_else(|| {
                         stored_point(store, session_registry, whose, cfg.mode, &cfg.workspace)
                     });
@@ -2771,7 +2790,7 @@ impl Harness {
             .point_of
             .clone()
             .or_else(|| cfg.parent_session_id.clone())
-            .filter(|parent| !parent.starts_with("cc-"))
+            .filter(|parent| sets_a_ceiling(parent))
             .map(|parent| {
                 crate::harness::trees::Ceiling::new(
                     parent.clone(),
@@ -3778,7 +3797,17 @@ impl Harness {
         // is its parent's live mode at spawn, consent included, and the store must be able to say
         // what a child ran at. It is a record, not a choice, so a later open reads it as a copy
         // of the ceiling and a parent that narrows still narrows the child.
-        if cfg.parent_session_id.is_some() {
+        // Under no ceiling the row is the session's only record, so one that is there is left alone.
+        let recorded_alone = parent_point.is_none()
+            && !matches!(
+                parts
+                    .mode_store
+                    .read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .session_row(&cfg.session_id),
+                (None, None)
+            );
+        if cfg.parent_session_id.is_some() && !recorded_alone {
             let from = match (parent_point, point_is_own) {
                 // Its own row, narrower than the ceiling: the child's own word.
                 (Some(_), true) => crate::modes::POINT_OWN,
