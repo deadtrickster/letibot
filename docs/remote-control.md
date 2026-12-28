@@ -344,22 +344,16 @@ A provider trouble is lifted as soon as the provider answers a request or a heal
 in this session or in another session on the same door - with `info`, code `provider_answered`: the
 standing line names a trouble that is over, and a chip must not keep saying it.
 
-A self-hosted provider (`hosting = "self"`) that is down - a refused connection, a reset before
-the first byte, or a `503` while the server loads - is waited out by the turn for up to
-`[provider] restart_budget` (an hour unless `leticode.toml` says otherwise), and the wait is said
-once as `warn`, code `self_door_waiting`. Each wait ends in a cheap health probe, and the prompt is
-sent again only once the door answers; a door that answers before the turn ends lifts the line
-with `info`, code `self_door_back`. When the window runs out the turn ends with `TurnFailed`, whose
-sentence names the window and says `/retry` asks again when the door is back - that ending is the
-completion's error, not a notice of its own. The session keeps watching for the door without
-running a turn, and when it answers files `provider_back`, a note with an additive `action` object
-naming the one tap that resumes the turn it stopped - never a replay the daemon makes on its own:
-
-````markdown
-```letibot-notice
-{"version":1,"level":"info","code":"provider_back","text":"the model server for local/qwen at 127.0.0.1:8080 answers again - `/retry` resumes the turn it stopped","model":"","since_ms":4000,"id":"provider_back@1797947424000","action":{"id":"retry","label":"Resume the turn","method":"POST","path":"/v1/sessions/s-1/verb","body":{"line":"/retry"}}}
-```
-````
+A self-hosted provider (`hosting = "self"`) that is down - a refused or cut connection, a `502` or
+`503`, or silence while its health check fails - is waited out by the turn for up to
+`[provider] restart_budget` (30 minutes unless `leticode.toml` says otherwise), and the wait is said
+once as `warn`, code `self_door_waiting`. Its health is probed at a growing gap, and the prompt is
+sent again as soon as the door answers, which lifts the line with `info`, code `self_door_back`.
+What a cut answer had streamed is discarded. When the window runs out the turn is parked, not
+failed: it ends with `TurnInterrupted`, and `self_door_down` says why. The session probes the door
+every ten seconds, across a daemon restart too, and takes the turn up again by itself; a prompt sent
+meanwhile waits with it. An older daemon filed `provider_back` instead, a note whose additive
+`action` object names the tap that resumes the turn.
 
 `action` is additive at the same fence version: every notice that is not a recovery offer omits it.
 `path` is the verb route for the session the notice is about and `body` is the line that route

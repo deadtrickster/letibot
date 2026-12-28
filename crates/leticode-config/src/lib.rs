@@ -825,7 +825,7 @@ pub const DEFAULT_ANSWER_SECS: u64 = 600;
 /// wait_if_within = "45m"                         # a reset this close is waited for anyway
 /// limit_probe = ["2m", "5m", "15m", "30m", "1h"] # a park re-tries early on these steps
 /// offline_budget = "1h"                          # how long a turn retries while the box is offline
-/// restart_budget = "1h"                          # how long a turn waits for a self-hosted door to come back
+/// restart_budget = "30m"                         # how long a turn waits for a self-hosted door to come back
 /// fallback = ["deepseek", "glm-coding/glm-5.3"]  # where a switch goes, in order
 /// slow_notice_seconds = 15                       # silence before the "model slow" notice
 /// first_byte_seconds = 60                        # silence before the round fails
@@ -865,9 +865,9 @@ pub const DEFAULT_ANSWER_SECS: u64 = 600;
 /// refused, since either is a turn that claims to be patient and gives up before the first retry.
 ///
 /// `restart_budget` is how long a turn waits for a `hosting = "self"` door that is out - a
-/// refused connection, a reset before the first byte, or a `503` while it loads - before it ends
-/// and says so. Each wait ends in a cheap health probe, so the whole prompt is re-sent only once
-/// the door answers. Absent means the daemon's own hour; `0` and a negative span are refused.
+/// refused or cut connection, a `502` or `503`, silence while its health check fails - before it is
+/// parked and says so. The prompt is re-sent once the door answers its health probe, and a parked
+/// turn goes on by itself then too. Absent means 30 minutes; `0` and a negative span are refused.
 ///
 /// The deadline keys resolve per key: the `provider/model` table, then the preset's table,
 /// then the keys here, then the built-in 15 / 60 / 60 / 600 - see [`LeticodeConfig::deadlines`]. A
@@ -1107,7 +1107,7 @@ fn provider_keys(
     user: bool,
 ) -> Result<ProviderKeys, String> {
     let keys = "the keys are `on_limit` (\"wait\" or \"switch\"), `wait_if_within` (\"45m\"), \
-                `limit_probe` ([\"2m\", \"5m\"]), `offline_budget` (\"1h\"), `restart_budget` (\"1h\"), `fallback`, \
+                `limit_probe` ([\"2m\", \"5m\"]), `offline_budget` (\"1h\"), `restart_budget` (\"30m\"), `fallback`, \
                 `slow_notice_seconds`, `first_byte_seconds`, `stream_silence_seconds`, \
                 `answer_seconds`, `prefill_poll_seconds`, `queue_stall_seconds`, `max_images`, \
                 `max_image_bytes`, `[provider.usage_warn]`, and `[provider.NAME]` tables (a preset \

@@ -312,8 +312,8 @@ pub trait MessagesBackend: Send + Sync {
     }
 
     /// A cheap check that the door answers again, used while a self-hosted door is out: the
-    /// daemon probes this before re-sending a whole prompt and after a turn ended to offer
-    /// `/retry`. The default says no for a backend that is not an HTTP door.
+    /// daemon probes this before re-sending a whole prompt and to take a parked turn up again. The
+    /// default says no for a backend that is not an HTTP door.
     fn answers_now(&self) -> bool {
         false
     }
