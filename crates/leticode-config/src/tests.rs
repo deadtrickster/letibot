@@ -144,7 +144,7 @@ fn claude_max_turns_is_read_at_both_levels_and_the_project_wins() {
     assert_eq!(user.overridden_by(&quiet).claude.max_turns, Some(60));
     let zero = write_file(&p, "[claude]\nmax_turns = 0\n");
     let e = LeticodeConfig::load_as(&zero, Level::User).expect_err("zero is not a cap");
-    assert!(e.contains("max_turns") && e.contains("1"), "{e}");
+    assert!(e.contains("max_turns") && e.contains("at least one turn"), "{e}");
     let other = write_file(&p, "[claude]\nmax_truns = 40\n");
     let e = LeticodeConfig::load_as(&other, Level::Project).expect_err("no such key");
     assert!(e.contains("[claude]") && e.contains("max_truns"), "{e}");
