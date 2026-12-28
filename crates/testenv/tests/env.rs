@@ -5,18 +5,13 @@ use std::time::Duration;
 
 use letibot_testenv::{EnvGuard, command, daemon, isolate};
 
-/// How long a test here waits for the env lock before it FAILS and names the lock. Every acquisition
-/// the two lock-shaped tests make is bounded by it: a regression that deadlocks fails in seconds
-/// instead of hanging until the harness kills the binary (measured on lab1x1: two of these ran
-/// past 60 s to the 1 h timeout).
+/// How long a test here waits for the env lock before it fails and names the lock: a regression
+/// that deadlocks fails in seconds instead of hanging until the harness kills the binary.
 const BOUND: Duration = Duration::from_secs(10);
 
-/// One test of this file at a time. They share one process-wide lock, and `the_read_side_…` holds
-/// the READ side across a wait of its own: on Linux the lock is write-preferring, so a reader that
-/// arrives while a writer WAITS blocks behind it, and a sibling test's `EnvGuard::lock()` would pin
-/// that reader - and, through it, the test waiting on the reader (measured on lab1x1: two of these
-/// hung to the 1 h timeout). Alone, each test is the lock's only user, which is the only condition
-/// under which "two readers overlap" can be measured.
+/// One test of this file at a time: they share one process-wide lock, and the read-side test holds
+/// the read side across a wait of its own, so a sibling test's writer would pin it. Alone, each
+/// test is the lock's only user - the one condition where "two readers overlap" is measurable.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 fn alone() -> MutexGuard<'static, ()> {
@@ -81,9 +76,8 @@ fn the_guard_puts_back_what_it_changed() {
 }
 
 /// The shared side: two readers hold the environment at once, and a writer waits for all of them.
-/// The readers are on different threads on purpose - taking the read side twice on one thread is
-/// the recursive read the standard library warns can deadlock behind a waiting writer. Every wait
-/// here is bounded by [`BOUND`]: a regression says "within the bound" and fails, it does not hang.
+/// The readers are on different threads on purpose - a recursive read on one thread can deadlock
+/// behind a waiting writer. Every wait is bounded by [`BOUND`], so a regression fails, not hangs.
 #[test]
 fn the_read_side_is_shared_and_a_writer_waits_for_every_reader() {
     use std::sync::mpsc;
@@ -113,7 +107,7 @@ fn the_read_side_is_shared_and_a_writer_waits_for_every_reader() {
             .expect("the writer got in within the bound once every reader let go");
         entered_tx.send(()).expect("the test is still listening");
     });
-    // A writer must NOT get in while both read sides are held: 200 ms of silence is the
+    // A writer must not get in while both read sides are held: 200 ms of silence is the
     // measurement, and the writer's own wait is bounded, so a regression here fails either way.
     assert!(
         entered_rx.recv_timeout(Duration::from_millis(200)).is_err(),

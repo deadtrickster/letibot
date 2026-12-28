@@ -1,11 +1,6 @@
-//! No test skips on missing apparatus except through the one door. A test that returns early
-//! because a GGUF, a cgroup, a boundary, a model server, a browser or a data directory is absent
-//! goes through `letibot_tokencore::apparatus` (directly, or through a helper that does), so the
-//! skip is printed and `LETIBOT_REQUIRE_APPARATUS=1` can refuse it.
-//!
-//! The rule enforced here: a test body that SKIPS must reach a door, in its own body or through a
-//! function defined in the same file. `#[ignore]` is allowed - an ignored test never runs, so it
-//! cannot pass by accident, and its absence from the suite is visible in the listing.
+//! No test skips on missing apparatus except through the one door: a body that skips must reach
+//! `letibot_tokencore::apparatus`, so the skip is printed and `LETIBOT_REQUIRE_APPARATUS=1` can
+//! refuse it. `#[ignore]` is allowed - an ignored test never runs, and its absence is visible.
 
 use std::path::{Path, PathBuf};
 
@@ -157,11 +152,8 @@ fn fns(code: &[char]) -> Vec<Fn> {
 }
 
 /// Does the span `text` reach the one door, looking through functions of THIS file? A helper the
-/// test calls may itself be the door (`fixture()`, which asks for a GGUF and answers `None`), so
-/// the walk follows one call per name, bounded. Two functions may share a name (`TempDir::new` and
-/// `Fixture::new`), so the visited set is keyed by where a body starts and EVERY candidate is
-/// tried - a name-keyed set stops at the first and lets the second, which is the one that asks for
-/// the GGUF, go unread.
+/// test calls may itself be the door (`fixture()` asks for a GGUF), so the walk is bounded. The
+/// visited set is keyed by where a body starts: two functions may share a name, and both are tried.
 fn reaches_a_door(code: &[char], all: &[Fn], span: (usize, usize)) -> bool {
     let mut seen: Vec<usize> = Vec::new();
     reaches(code, all, span, &mut seen, 0)
