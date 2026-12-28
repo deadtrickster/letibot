@@ -1053,6 +1053,24 @@ fn a_daemon_nothing_needs_exits_after_its_window_and_a_head_holds_it_up() {
     d.registry.close();
 }
 
+/// A session owed a turn holds the daemon before the turn starts: the idle and the update exit
+/// both ask this, and either would end the daemon with a prompt still queued.
+#[test]
+fn a_session_owed_a_turn_holds_the_daemon() {
+    let _one = serial();
+    let d = a_daemon_with_no_model("harnessd-owed-turn");
+    let sessions = Sessions::open_first(&d.parts, d.cfg.clone(), d.registry.clone())
+        .expect("the daemon opens");
+    assert_eq!(sessions.idle_exit_refusal(), None, "nothing holds it yet");
+    let hub = d.registry.get(ROOT).expect("the root's hub");
+    assert!(hub.wake_its_own_reader(), "the wake is taken");
+    assert_eq!(
+        sessions.idle_exit_refusal(),
+        Some(format!("{ROOT} is owed a turn"))
+    );
+    d.registry.close();
+}
+
 /// `--idle-exit 0` keeps the daemon up - never due, however long it sits with nothing to do.
 #[test]
 fn a_daemon_with_no_idle_window_never_exits_on_its_own() {
@@ -1175,6 +1193,64 @@ fn a_turn_whose_tool_call_outlasts_the_idle_ttl_is_not_reaped() {
         letibot_tokencore::store::OwnerState::Closed,
         "with no turn running the idle close happens: {acts:?}"
     );
+    d.registry.close();
+}
+
+/// A session past its hard TTL is not closed under a turn or a prompt it is owed; with neither,
+/// the next pass closes it. The turn's rows live in memory until it settles.
+#[test]
+fn a_hard_ttl_waits_for_the_turn_and_the_prompt_behind_it() {
+    use letibot_sessionlog::activity::{Activity, Waiting};
+    use letibot_tokencore::store::{OwnerKind, OwnerRow, OwnerState};
+    let _one = serial();
+    let d = a_daemon_with_no_model("harnessd-reap-hard-ttl");
+    let _sessions = Sessions::open_first(&d.parts, d.cfg.clone(), d.registry.clone())
+        .expect("the daemon opens");
+    let store_path = d.cfg.store.clone().expect("a store");
+    let store = letibot_tokencore::store::Store::open(&store_path).expect("a second reader");
+    let day = 24 * 60 * 60 * 1000;
+    let now = letibot_metrics::now_ms() as i64;
+    let child = format!("{ROOT}-sub-1");
+    let mut owner = OwnerRow::live(&child, OwnerKind::Subagent, Some("/tmp".into()), now);
+    owner.parent_id = Some("cc-053ad213".into());
+    owner.idle_ttl_ms = Some(30 * 60 * 1000);
+    owner.hard_ttl_ms = Some(day);
+    owner.live_since_ms = Some(now - day - 1);
+    store.put_owner(&owner).expect("the owner row");
+    let hub = a_child_hub(&d, &child, "cc-053ad213");
+    let state = || store.owner(&child).unwrap().unwrap().state;
+
+    hub.publish(SessionEvent::TurnStarted {
+        turn_id: "t-1".into(),
+        model: "test-model".into(),
+        ledger_head: "0000".into(),
+        began_ms: Some(now as u64),
+    });
+    let acts = letibot_harnessd::reap_pass::pass(&store, Some(&d.registry), "daemon test");
+    assert_eq!(state(), OwnerState::Live, "closed mid-turn: {acts:?}");
+
+    hub.publish(SessionEvent::TurnInterrupted {
+        turn_id: "t-1".into(),
+        reason: "the provider went away".into(),
+        partial_kept: false,
+        park: None,
+    });
+    assert!(hub.wake_its_own_reader(), "the resend's wake is taken");
+    let acts = letibot_harnessd::reap_pass::pass(&store, Some(&d.registry), "daemon test");
+    assert_eq!(state(), OwnerState::Live, "closed owing a turn: {acts:?}");
+
+    // A held session waiting on its own job is working; the same job with nobody attached is not
+    // a hold, since a job that never ends would keep the session for ever.
+    let _ = hub.take_own_work();
+    let head = hub.attach("letibot-mcp", "test", Caps::default(), 0);
+    hub.set_activity(Activity::of(vec![Waiting::Job("j-1".into())]));
+    let acts = letibot_harnessd::reap_pass::pass(&store, Some(&d.registry), "daemon test");
+    assert_eq!(state(), OwnerState::Live, "closed under its job: {acts:?}");
+
+    hub.detach(&head.head_id);
+    hub.set_activity(Activity::of(vec![Waiting::Job("j-1".into())]));
+    let acts = letibot_harnessd::reap_pass::pass(&store, Some(&d.registry), "daemon test");
+    assert_eq!(state(), OwnerState::Closed, "the bound is gone: {acts:?}");
     d.registry.close();
 }
 
