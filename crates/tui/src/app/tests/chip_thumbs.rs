@@ -259,13 +259,15 @@ fn two_chips_share_the_rows_and_a_repeated_file_shares_the_bytes() {
     let screen = a.screen(100, 30);
     let rows = placeholder_rows(&screen);
     assert!(!rows.is_empty(), "no thumbnails:\n{}", screen.join("\n"));
-    // Two blocks on the strip's first row: two runs of the placeholder with a gap between.
+    // Two blocks on the strip's first row: each block closes with its own SGR reset, so two
+    // resets means two blocks side by side. (The row's placeholder characters are not one clean
+    // run: the row mark is a diacritic on the first cell.)
     let first = &screen[rows[0]];
-    let runs = first
-        .split(|c| c != PLACEHOLDER)
-        .filter(|r| r.contains(PLACEHOLDER))
-        .count();
-    assert_eq!(runs, 2, "the two chips are not side by side: {first:?}");
+    assert_eq!(
+        first.matches("\x1b[39m\x1b[59m").count(),
+        2,
+        "the two chips are not two blocks on one row: {first:?}"
+    );
     let uploads = a.take_image_uploads();
     assert_eq!(
         uploads.len(),
