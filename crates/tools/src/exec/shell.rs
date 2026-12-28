@@ -1178,6 +1178,54 @@ mod tests {
         );
     }
 
+    /// A bash that sourced [`super::super::marks::bash_snippet`] writes the four marks for its
+    /// own lines, and they survive this module's framing: the trailer is taken out of the
+    /// turn and the marks are left in it, for whatever screen reads the bytes. The `7` is the
+    /// fact — the shell's own status, in the stream, for a line nobody read a trailer for.
+    #[test]
+    fn a_shell_that_marks_its_prompts_writes_marks_the_scanner_reads() {
+        if !Path::new("/bin/bash").exists() {
+            return;
+        }
+        let dir = tmp("marks");
+        let rc = dir.join("rc");
+        std::fs::write(&rc, super::super::marks::bash_snippet()).expect("an rc file");
+        let mut s = ShellSession::open(&ShellConfig {
+            shell: vec![
+                "/bin/bash".to_string(),
+                "--rcfile".to_string(),
+                rc.display().to_string(),
+                "-i".to_string(),
+            ],
+            cwd: dir.clone(),
+            ..ShellConfig::default()
+        })
+        .expect("a shell session with an rc of our own");
+        let mut scan = super::super::marks::Scanner::new();
+        let mut ends: Vec<Option<i32>> = Vec::new();
+        for line in ["echo one", "(exit 7)", "true"] {
+            let t = s.run(line, LONG).expect("a turn");
+            ends.extend(
+                scan.push(&t.bytes)
+                    .iter()
+                    .filter(|m| m.mark == super::super::marks::Mark::End)
+                    .map(|m| m.exit),
+            );
+            // The marks are a screen's, not machinery: unlike the trailer, they are not taken
+            // out of the bytes the caller is handed.
+            assert!(
+                String::from_utf8_lossy(&t.bytes).contains("\u{1b}]133;"),
+                "the marks were stripped from {line:?}"
+            );
+        }
+        // A `D` comes with the NEXT prompt, so these three turns carry the ends of the first
+        // two lines and of the trailer lines between them.
+        assert!(
+            ends.contains(&Some(7)),
+            "the shell's own status never reached the stream; the ends read: {ends:?}"
+        );
+    }
+
     /// Run one command under `/bin/sh -c` with the one-shot trailer appended, the way the
     /// host composes a model's `bash` call, and answer with the whole stdout and the status.
     /// `env` is both what the run is handed and what the trailer is told it started with.

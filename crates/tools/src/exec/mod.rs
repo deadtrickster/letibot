@@ -17,6 +17,7 @@ pub mod fence;
 pub mod github;
 pub mod host;
 pub mod jobs;
+pub mod marks;
 pub mod memory;
 pub mod monitor;
 pub mod perimeter;
