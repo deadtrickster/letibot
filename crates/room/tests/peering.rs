@@ -1982,9 +1982,9 @@ fn every_roster_form_of_a_far_seat_reaches_and_wakes_it() {
     }
 }
 
-/// `who` lists a live seat on a linked box by default, and hides a room bridge until `all`.
+/// `who` lists a live seat on a linked box by default, a Claude Code bridge among them.
 #[test]
-fn who_lists_a_remote_session_and_hides_its_bridge_until_all() {
+fn who_lists_a_remote_session_and_its_bridge() {
     let identity = an_identity("1234abcd5678");
     let (a, b) = two_boxes("who-remote", &identity, &identity, (true, true));
     let sender = a.seat("s-a1");
