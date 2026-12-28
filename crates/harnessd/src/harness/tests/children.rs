@@ -5296,7 +5296,7 @@ fn a_parked_childs_stop_says_the_ending_its_park_never_would() {
         "s-parent",
         handle,
         crate::harness::children::LIMIT_PARK_STATE,
-        "parked on a provider limit, resumes on its own: the reset is at 21:02",
+        "parked on its provider, resumes on its own: the reset is at 21:02",
         None,
     );
     let parked = the_childs_rows(&hub, handle);
@@ -5405,7 +5405,7 @@ fn a_child_stopped_while_opening_says_stopping_and_never_runs_a_turn() {
 /// turn's ending and then settles the slot from it, so a re-park reached the parent as a failure over
 /// the answer it already held - while the harness's own clock is still going to run that turn again
 /// at the reset. The park is the harness's `HarnessError::LimitParked`, the same ending the spawn's
-/// first turn reads as "parked on a provider limit, resumes on its own".
+/// first turn reads as "parked on its provider, resumes on its own".
 #[test]
 fn a_later_turn_that_parks_on_a_provider_limit_settles_nothing() {
     use crate::harness::children::a_child_turn_ended;
@@ -5456,7 +5456,7 @@ fn a_later_turn_that_parks_on_a_provider_limit_settles_nothing() {
         rows.last(),
         Some(&(
             "running".to_string(),
-            format!("parked on a provider limit, resumes on its own: {said}")
+            format!("parked on its provider, resumes on its own: {said}")
         )),
         "the parent's row says the park, in the spawn's own words: {rows:?}"
     );

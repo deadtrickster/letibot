@@ -79,8 +79,15 @@ fn reply(s: &mut TcpStream, status: &str, kind: &str, body: &str) {
 }
 
 fn answers(s: &mut TcpStream) {
+    answers_with(s, ANSWER);
+}
+
+/// What a summary turn is answered with: the sections are what makes it a record.
+const RECORD: &str = "## Objective\\n- outlive a restart\\n## Work State\\n- the fold landed\\n";
+
+fn answers_with(s: &mut TcpStream, text: &str) {
     let body = format!(
-        "data: {{\"choices\":[{{\"delta\":{{\"content\":\"{ANSWER}\"}}}}]}}\n\n\
+        "data: {{\"choices\":[{{\"delta\":{{\"content\":\"{text}\"}}}}]}}\n\n\
          data: {{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"stop\"}}]}}\n\n\
          data: {{\"choices\":[],\"usage\":{{\"prompt_tokens\":50,\"completion_tokens\":4}}}}\n\n\
          data: [DONE]\n\n"
@@ -200,7 +207,10 @@ fn server(cut: Cut, times: usize, down: Duration) -> Server {
                 } else {
                     seen.fetch_add(1, Ordering::SeqCst);
                     if left == 0 {
-                        answers(&mut s);
+                        match body.contains("Write the record in exactly these sections") {
+                            true => answers_with(&mut s, RECORD),
+                            false => answers(&mut s),
+                        }
                         continue;
                     }
                     left -= 1;
@@ -323,6 +333,14 @@ fn one_cell(
     if waits != 1 {
         say(format!("the wait was said {waits} times"));
     }
+    let halved = matches!(cut, Cut::MidStream | Cut::MidLine | Cut::ShuttingDownInBand);
+    let discarded = h.hub.retained().iter().any(|e| {
+        matches!(&e.event, SessionEvent::Warning { code, detail, .. }
+            if code == "self_door_waiting" && detail.contains("is discarded"))
+    });
+    if discarded != halved {
+        say(format!("a discarded partial was said: {discarded}"));
+    }
     if took > DOWN + Duration::from_secs(7) {
         say(format!(
             "stalled {took:?} on a server that was gone {DOWN:?}"
@@ -365,7 +383,7 @@ fn a_room_woken_turn_outlives_a_restart_at_every_cut() {
     });
 }
 
-/// A schedule's run is a prompt no person is attached to, through the daemon's own `Sessions`.
+/// A schedule's run is an agent's prompt that no person is attached to.
 #[test]
 fn a_scheduled_prompt_outlives_a_restart_at_every_cut() {
     over_every_cut("scheduled", |h| {
@@ -607,6 +625,9 @@ fn a_claude_turn_the_api_dropped_goes_on_by_itself() {
             bin.join("play"),
             format!(
                 "{{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"@SID@\",\"model\":\"claude-fake\"}}\n\
+                 {{\"type\":\"assistant\",\"message\":{{\"model\":\"<synthetic>\",\"id\":\"msg_api\",\
+                 \"type\":\"message\",\"role\":\"assistant\",\"content\":[{{\"type\":\"text\",\
+                 \"text\":\"API Error\"}}]}},\"parent_tool_use_id\":null,\"session_id\":\"@SID@\"}}\n\
                  {{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,{ending},\"session_id\":\"@SID@\"}}\n"
             ),
         )
@@ -707,4 +728,66 @@ fn a_restart_that_lost_the_delta_state_is_sent_the_full_body_once() {
         ["full", "delta, cut", "delta, missed", "full"]
     );
     assert_eq!(failed(&h.hub), Vec::<String>::new());
+}
+
+/// A compaction's summary is a call of its own, outside the turn loop: it waits its server out too.
+#[test]
+fn a_summary_whose_server_restarted_is_asked_again_and_the_fold_lands() {
+    for cut in [Cut::MidStream, Cut::BadGateway] {
+        let srv = server(cut, 1, DOWN);
+        let own = own_box(&format!("restart-fold-{cut:?}"), srv.port);
+        let mut cfg = config(&own, &format!("s-fold-{cut:?}"));
+        cfg.context_window = Some(1_000_000);
+        let mut h = open(cfg);
+        for n in 0..6 {
+            h.record_notice(&format!("{ASK} {n} {}", "x ".repeat(40_000)))
+                .expect("a history row");
+        }
+        let out = h.compact();
+        assert!(
+            out.is_ok(),
+            "{cut:?}: {:?}",
+            out.err().map(|e| e.to_string())
+        );
+        assert_eq!(count(&h, "self_door_waiting"), 1, "{cut:?}");
+        assert_eq!(count(&h, "self_door_back"), 1, "{cut:?}");
+        assert!(!kept(&h, HALF), "{cut:?}");
+    }
+}
+
+/// `--prompt` has no worker loop behind it: the run serves its own park, and answers.
+#[test]
+fn a_one_shot_whose_server_is_down_past_the_bound_still_answers() {
+    let srv = server(Cut::Refused, 0, Duration::from_secs(4));
+    let own = own_box("restart-oneshot", srv.port);
+    let mut cfg = config(&own, "s-oneshot");
+    cfg.self_door_restart_budget = Duration::from_secs(2);
+    let parts = Parts::load(&cfg).expect("the byte vocabulary needs no file");
+    let registry = letibot_sessionlog::registry::Registry::new();
+    registry
+        .create(
+            "s-oneshot".to_string(),
+            "",
+            crate::sessions::Sessions::wiring(&cfg),
+        )
+        .expect("the session");
+    let mut sessions = crate::sessions::Sessions::open_first(&parts, cfg, registry.clone())
+        .expect("the run opens it");
+    srv.begin();
+    let out = sessions.submit_operator("s-oneshot", ASK);
+    assert!(
+        matches!(out, Err(HarnessError::LimitParked { .. })),
+        "{out:?}"
+    );
+    let deadline = Some(Instant::now() + Duration::from_secs(20));
+    let reply = sessions
+        .wait_out_a_down_server("s-oneshot", deadline)
+        .expect("the run answers");
+    assert!(reply.text.contains(ANSWER), "{reply:?}");
+    assert!(
+        sessions
+            .wait_out_a_down_server("s-oneshot", deadline)
+            .is_none(),
+        "nothing is parked any more"
+    );
 }

@@ -5098,6 +5098,7 @@ impl Harness {
             claude_cap_hit: false,
             claude_tasks,
             provider_down: None,
+            claude_drops: 0,
             provider_troubles: parts.provider_troubles.clone(),
             retry_round: None,
             retry_quiet: false,

@@ -55,7 +55,7 @@ impl Harness {
         // reopens it.
         if self.limit_due_at().is_some() {
             return Some(
-                "it is waiting on a usage limit, and the turn it owes goes on by itself at the reset",
+                "it is waiting on a usage limit or a server that is down, and the turn it owes goes on by itself",
             );
         }
         if self.subagents.live_children() > 0 {
@@ -2312,7 +2312,7 @@ pub(crate) const LIMIT_PARK_STATE: &str = "running";
 /// The clause a park is told under, on the parent's row. The spawn's own publish and a later
 /// turn's ending share it, so what a parent reads about a parked child does not depend on which
 /// turn parked.
-pub(crate) const LIMIT_PARK_CLAUSE: &str = "parked on a provider limit, resumes on its own";
+pub(crate) const LIMIT_PARK_CLAUSE: &str = "parked on its provider, resumes on its own";
 
 /// Whether a later turn ended by parking rather than answering or refusing. The door asks, because
 /// the turn is not news either: no settlement is made and no slot is filled from it.
