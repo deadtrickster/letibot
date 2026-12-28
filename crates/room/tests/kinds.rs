@@ -822,7 +822,10 @@ fn a_blocker_rings_the_operator_and_the_lead_and_starts_no_turn_in_the_rest_of_t
     };
     assert_eq!(
         rang,
-        vec!["operator".to_string(), "s-lead".to_string()],
+        vec![
+            "operator".to_string(),
+            format!("s-lead@{}", server.seat_host())
+        ],
         "a blocker rang a seat of the room that was neither the operator nor the poster's lead"
     );
     for p in &packages {
