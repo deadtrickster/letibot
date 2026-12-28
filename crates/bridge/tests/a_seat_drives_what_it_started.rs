@@ -5,7 +5,11 @@
 #[path = "support/world.rs"]
 mod world;
 
+use std::path::Path;
+
 use letibot_bridge::tools::{self, Bridge};
+use letibot_harnessd::config::Config;
+use letibot_harnessd::sessions::StoreSessions;
 use letibot_sessionlog::stop::StopCause;
 use letibot_sessionlog::testing::wait_until;
 use serde_json::json;
@@ -45,6 +49,12 @@ fn a_seat_still_drives_a_session_the_daemon_closed() {
         libc::setsid();
     }
     let world = World::start("seat-drives");
+    // The daemon's own store reader, which a resume asks: `harnessd` installs it at its start.
+    let mut cfg = Config::for_this_box(Path::new(&world.worktree()));
+    cfg.store = Some(world.store());
+    world
+        .registry
+        .set_source(StoreSessions::open(&cfg).expect("the store's reader"));
     let first = Bridge::new().with_seat_id(SEAT).with_caller(Some(CALLER));
     let started = tools::call(
         &first,
@@ -75,7 +85,7 @@ fn a_seat_still_drives_a_session_the_daemon_closed() {
         first.status(&session).is_err()
     });
     let ran = send(&first, &session, VERB).expect("the same bridge drives its own session");
-    assert_eq!(ran["command"], json!("/models"), "{ran}");
+    assert_eq!(ran["command"], json!("models"), "{ran}");
 
     // A bridge that came back under the same seat and never held it.
     drop(first);
@@ -86,7 +96,7 @@ fn a_seat_still_drives_a_session_the_daemon_closed() {
 
     let second = Bridge::new().with_seat_id(SEAT);
     let ran = send(&second, &session, VERB).expect("the seat came back and drives it");
-    assert_eq!(ran["command"], json!("/models"), "{ran}");
+    assert_eq!(ran["command"], json!("models"), "{ran}");
 
     drop(second);
     daemon_closes(&world, &session);

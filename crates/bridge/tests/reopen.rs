@@ -87,5 +87,29 @@ fn attach_on_a_stored_session_with_no_daemon_starts_one_on_that_id() {
         said.contains(&format!("--workspace {}", worktree.display())),
         "{said}"
     );
+
+    // A session this seat started, closed and archived with its daemon down: a verb line reopens
+    // it by the seat on its row, with no attach first.
+    store
+        .put_session(&SessionRecord {
+            id: "s-2".into(),
+            title: None,
+            model_id: "m".into(),
+            dialect_sha: "d".into(),
+            workspace_root: worktree.display().to_string(),
+            owner: "op".into(),
+            approvers: vec![],
+            role: None,
+            parent_session_id: Some("cc-053ad213".into()),
+        })
+        .expect("the seat's session");
+    store
+        .set_archived("s-2", true, Some("owner closed"))
+        .expect("the archive");
+    std::fs::remove_file(&args).expect("the first start's arguments");
+    let seat = Bridge::new().with_seat_id("lab2x1/cc-053ad213");
+    let _ = seat.send("s-2", "/models darwin/darwin");
+    let said = std::fs::read_to_string(&args).expect("the seat's verb started the daemon");
+    assert!(said.contains("--session s-2"), "{said}");
     let _ = std::fs::remove_dir_all(Path::new(&dir));
 }

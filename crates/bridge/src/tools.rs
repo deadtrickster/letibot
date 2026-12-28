@@ -1151,10 +1151,22 @@ impl Bridge {
                 }
             ));
         }
-        let h = Arc::new(if watch_only {
-            Head::attach_watching(&d, &session)?
-        } else {
-            Head::attach(&d, &session)?
+        let attach = || {
+            if watch_only {
+                Head::attach_watching(&d, &session)
+            } else {
+                Head::attach(&d, &session)
+            }
+        };
+        let h = Arc::new(match attach() {
+            // The daemon is up and closed this session: it is resumed there, which does nothing to
+            // one that is live, and then attached.
+            Err(why) if !d.started && stored_here(&d, &session) => {
+                head::resume_session_under(&d, &session, "")
+                    .map_err(|e| format!("{why}; resuming it from the store failed: {e}"))?;
+                attach()?
+            }
+            other => other?,
         });
         let s = h.snapshot();
         let answer = json!({
@@ -1283,12 +1295,14 @@ impl Bridge {
         }
         let h = match self.head(session) {
             Ok(h) => h,
-            Err(_) if self.is_gone(session) => self.reopen_gone(session)?,
-            Err(why) => {
-                return self
-                    .send_unheld(session, text, because, from, delivery)
-                    .map_err(|e| format!("{why}. {e}"));
-            }
+            Err(why) => match self.reopen_own(session)? {
+                Some(h) => h,
+                None => {
+                    return self
+                        .send_unheld(session, text, because, from, delivery)
+                        .map_err(|e| format!("{why}. {e}"));
+                }
+            },
         };
         h.prompt_on(text, delivery)?;
         Ok(json!({
@@ -1428,6 +1442,54 @@ impl Bridge {
                 format!("`{session}` was dropped because {said}, and reopening it failed: {e}")
             })?;
         self.head(session)
+    }
+
+    /// Drive a session this seat started and does not hold: one its daemon ended, or one a bridge
+    /// before this one held. `None` for a session that is not this seat's.
+    fn reopen_own(&self, session: &str) -> Result<Option<Arc<Head>>, String> {
+        if self.is_gone(session) {
+            return self.reopen_gone(session).map(Some);
+        }
+        let Some(worktree) = self.own_worktree(session)? else {
+            return Ok(None);
+        };
+        match self.attach_placed(&worktree, session, false, None) {
+            Ok(_) => self.head(session).map(Some),
+            // Another call of this bridge attached it first.
+            Err(why) => match self.held(session) {
+                Some(h) => Ok(Some(h)),
+                None => Err(format!(
+                    "`{session}` is this seat's, and reopening it failed: {why}"
+                )),
+            },
+        }
+    }
+
+    /// The folder of a session this seat started, by its own row: the starter, or a parent that is
+    /// this seat's conversation. Archived rows count, unlike in [`Bridge::started`]: a closed
+    /// session is archived, and naming it is asking for it back. A seat read off the folder proves
+    /// nothing, since two bridges share it: `may_prompt` stays the door there.
+    fn own_worktree(&self, session: &str) -> Result<Option<String>, String> {
+        let Some(seat) = self
+            .known_seat()
+            .filter(|s| !crate::rooms::is_folder_seat(s))
+        else {
+            return Ok(None);
+        };
+        let at = crate::holds::store_of(self)?;
+        if !crate::store::exists(&at) {
+            return Ok(None);
+        }
+        let store = crate::store::open_read(&at, "session", None)?;
+        let unread = |e| format!("`{session}` could not be read from {}: {e}", at.display());
+        let Some(row) = store.session(session).map_err(unread)? else {
+            return Ok(None);
+        };
+        let local = letibot_room::SeatId::parse(&seat).map(|id| id.local);
+        let child = local.is_some() && row.parent_session_id == local;
+        let mine =
+            child || store.session_starter(session).map_err(unread)?.as_deref() == Some(&*seat);
+        Ok((mine && !daemon_helper(&row)).then_some(row.workspace_root))
     }
 
     /// What the session is doing, in the words the orchestrator branches on.
@@ -2133,17 +2195,7 @@ impl Bridge {
                 // A hold is on a conversation. The tree's shadow of a session this seat started
                 // is parented to it and is nobody's to continue, so it is no more a hold than it
                 // is a subagent - see `letibot_sessionlog::is_daemon_helper`.
-                if letibot_sessionlog::origin::is_daemon_helper(&letibot_sessionlog::GroupRow {
-                    id: &row.id,
-                    parent: Some(&local),
-                    origin: row
-                        .origin
-                        .as_deref()
-                        .and_then(letibot_sessionlog::SessionOrigin::parse)
-                        .unwrap_or_default(),
-                    role: row.role.as_deref(),
-                    title: row.title.as_deref().unwrap_or(""),
-                }) {
+                if daemon_helper(&row) {
                     continue;
                 }
                 rows.push(letibot_tokencore::store::Started {
@@ -2234,12 +2286,15 @@ impl Bridge {
         ))
     }
 
-    /// The head a verb about a session's OWN approval point speaks through: a held session, or a
-    /// CHILD of one. The parent edge in the store is what makes a child this seat's, so a child of
-    /// an unheld session is unreachable. A child's head is not held, so the verb leaves
-    /// `leticode_list`'s holds as they were.
+    /// The head a verb about a session's OWN approval point speaks through: a held session, one
+    /// this seat started, or a CHILD of a held one. A started session's parent is the SEAT, which
+    /// is never a held session, so it is asked for before the parent is. A child's head is not
+    /// held, so the verb leaves `leticode_list`'s holds as they were.
     fn head_or_child(&self, session: &str) -> Result<Arc<Head>, String> {
         if let Some(h) = self.held(session) {
+            return Ok(h);
+        }
+        if let Some(h) = self.reopen_own(session)? {
             return Ok(h);
         }
         // Not a child of anything the store knows: the held-session refusal, whole.
@@ -2263,6 +2318,21 @@ impl Bridge {
             .map_err(|why| format!("its parent's daemon cannot be found: {why}"))?;
         Ok(Arc::new(Head::attach(&d, session)?))
     }
+}
+
+/// Is this row one of the harness's own agents - a shadow, a reviewer, the notes keeper?
+fn daemon_helper(row: &letibot_tokencore::store::StoredSession) -> bool {
+    letibot_sessionlog::origin::is_daemon_helper(&letibot_sessionlog::GroupRow {
+        id: &row.id,
+        parent: row.parent_session_id.as_deref(),
+        origin: row
+            .origin
+            .as_deref()
+            .and_then(letibot_sessionlog::SessionOrigin::parse)
+            .unwrap_or_default(),
+        role: row.role.as_deref(),
+        title: row.title.as_deref().unwrap_or(""),
+    })
 }
 
 /// The parent a session hangs off, from the store's own row: `None` for a root, and an `Err` only
