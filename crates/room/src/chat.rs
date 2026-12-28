@@ -4675,9 +4675,15 @@ mod tests {
         );
 
         // A kind that asks nothing of its reader reaches the room it is said in and wakes nobody
-        // there; the seat it NAMES is addressed by it and is woken.
+        // there; the seat it NAMES is addressed by it and is woken. A `blocker` keeps the same rule:
+        // the operator and the poster's lead are rung by the room's own doors, not by the room.
         let in_any_room = |_: &str| true;
-        for kind in [crate::SayKind::Fyi, crate::SayKind::Announce] {
+        for kind in [
+            crate::SayKind::Fyi,
+            crate::SayKind::Announce,
+            crate::SayKind::Blocker,
+            crate::SayKind::Decision,
+        ] {
             let mut note = at(
                 HOST_ROOM,
                 "s-b",
