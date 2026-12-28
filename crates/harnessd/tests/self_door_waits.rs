@@ -404,3 +404,71 @@ fn a_cloud_door_that_refuses_still_fails_fast() {
         "a cloud door sat {took:?} on a refused connection: {said:?}"
     );
 }
+
+/// The server restarts while the request waits in its queue: the body ends before a seat. The
+/// place went with the connection, so the round is sent again and the turn is answered.
+#[test]
+fn a_self_door_that_cuts_a_queued_request_is_asked_again_and_the_turn_answers() {
+    let scratch = letibot_sessionlog::testing::scratch("letibot-self-door-queue-cut");
+    let dir = scratch.join("letibot");
+    std::fs::create_dir_all(&dir).expect("config dir");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("an ephemeral port");
+    let port = listener.local_addr().unwrap().port();
+    std::fs::write(
+        dir.join("providers.toml"),
+        format!(
+            "# Written by self_door_waits.rs. Nothing here is the operator's file.\n\
+             [provider.selfy]\nprotocol = \"chat-completions\"\nkey = \"sk-test\"\n\
+             model = \"m\"\nwindow = 32768\nhosting = \"self\"\n\
+             url = \"http://127.0.0.1:{port}/v1/chat/completions\"\n"
+        ),
+    )
+    .expect("providers.toml");
+    let sends = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let seen = sends.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut s) = stream else { continue };
+            let (line, body) = read_request(s.try_clone().expect("clone"));
+            if line.starts_with("GET ") {
+                let _ = s.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\
+                      Connection: close\r\n\r\n{}",
+                );
+                continue;
+            }
+            // A side call the session makes on its own must not take the cut meant for the turn.
+            if !line.starts_with("POST /v1/chat/completions") || !body.contains(PROMPT) {
+                let _ = answer_probe(s);
+                continue;
+            }
+            if seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0 {
+                answer(s);
+                continue;
+            }
+            let _ = s.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+                  X-Llama-Queue-Position: 19\r\nX-Llama-Queue-Depth: 19\r\n\
+                  Transfer-Encoding: chunked\r\n\r\nf\r\n: queued 18/19\n\r\n",
+            );
+            let _ = s.flush();
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    });
+
+    let cfg = config(&scratch, "queuecut", "selfy");
+    let parts = Parts::load(&cfg).expect("parts load");
+    let hub = Hub::new(cfg.session_id.clone());
+    let mut h = Harness::open(&parts, cfg, hub.clone()).expect("session opens");
+    let out = run_turn(&mut h, &mut Bare, Door::Prompt, |h| {
+        h.submit_operator(PROMPT).map(Some)
+    })
+    .expect("a turn runs");
+    let said = warnings(&hub);
+    assert!(out.is_ok(), "{out:?}; warnings: {said:?}");
+    assert_eq!(sends.load(std::sync::atomic::Ordering::SeqCst), 2);
+    assert!(
+        !said.iter().any(|s| s.starts_with("door_queue_stalled:")),
+        "a cut connection is not a stalled queue: {said:?}"
+    );
+}
