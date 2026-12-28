@@ -4266,6 +4266,9 @@ impl<'a> Sessions<'a> {
             if hub.turn_in_flight() {
                 return Some(format!("{id} has a turn in flight"));
             }
+            if hub.work_pending() {
+                return Some(format!("{id} is owed a turn"));
+            }
         }
         for id in self.open.keys() {
             if let Some(why) = self.court_refusal(id) {
