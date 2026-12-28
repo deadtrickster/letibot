@@ -293,20 +293,20 @@ mod tests {
         s.put_package(&p).unwrap();
         assert_eq!(s.package("s-1").unwrap().as_ref(), Some(&p));
         assert_eq!(s.package("s-2").unwrap(), None);
-        s.set_package_change_state("s-1", "rano", ChangeState::Landed, 20)
+        s.set_package_change_state("s-1", "/w/rano", ChangeState::Landed, 20)
             .unwrap();
         let read = s.package("s-1").unwrap().unwrap();
         assert_eq!(read.changes[0].state, ChangeState::Landed);
         assert_eq!((read.created_ms, read.updated_ms), (10, 20));
         assert_eq!(read.state(), ChangeState::Briefed, "letibot has not landed");
-        s.set_package_change_state("s-1", "letibot", ChangeState::Landed, 30)
+        s.set_package_change_state("s-1", "/w/letibot", ChangeState::Landed, 30)
             .unwrap();
         let read = s.package("s-1").unwrap().unwrap();
         assert_eq!(read.state(), ChangeState::Landed);
         assert!(
-            s.set_package_change_state("s-1", "letichat", ChangeState::Landed, 40)
+            s.set_package_change_state("s-1", "/w/letichat", ChangeState::Landed, 40)
                 .is_err(),
-            "a project the package is not in"
+            "a repo the package does not change"
         );
     }
 
@@ -326,6 +326,28 @@ mod tests {
         let projects: Vec<&str> = read[0].changes.iter().map(|c| c.project.as_str()).collect();
         assert_eq!(projects, ["letibot", "rano"]);
         assert!(s.put_package(&package("s-c", 40, Vec::new())).is_err());
+    }
+
+    /// A project holds several repos: each is a change of its own, moved alone.
+    #[test]
+    fn two_repos_of_one_project_are_two_changes() {
+        let s = Store::open_in_memory().unwrap();
+        let mut second = change("letibot", 1);
+        second.repo = "/w/rano".into();
+        let p = package("s-1", 1, vec![change("letibot", 1), second]);
+        s.put_package(&p).unwrap();
+        assert_eq!(s.package("s-1").unwrap(), Some(p));
+        s.set_package_change_state("s-1", "/w/rano", ChangeState::Landed, 2)
+            .unwrap();
+        let states: Vec<ChangeState> = s
+            .package("s-1")
+            .unwrap()
+            .unwrap()
+            .changes
+            .iter()
+            .map(|c| c.state)
+            .collect();
+        assert_eq!(states, [ChangeState::Briefed, ChangeState::Landed]);
     }
 
     #[test]
