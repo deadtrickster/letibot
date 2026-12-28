@@ -1877,7 +1877,7 @@ pub trait SeatRoster: Send + Sync {
 }
 
 /// The room's own answer, over the bridge's connection to the coordinator: `who` with every seat,
-/// since a Claude Code bridge is a row only `all` lists. A reader of a name, so the room mints no
+/// since a card may name a seat that has stopped. A reader of a name, so the room mints no
 /// seat for it; the connection opens on the first question and stays up.
 pub struct RoomRoster {
     socket: PathBuf,

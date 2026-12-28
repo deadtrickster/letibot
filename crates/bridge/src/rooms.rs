@@ -2744,7 +2744,7 @@ pub fn tool_list() -> Vec<Value> {
             "One discovery call: live seats as `name@box · doing`, grouped by box; `(you)` marks you; `all` adds the rest.",
             json!({
                 "type": "object",
-                "properties": { "all": { "type": "boolean", "description": "Add stopped sessions, gatekeepers and room bridges." } }
+                "properties": { "all": { "type": "boolean", "description": "Add stopped sessions and gatekeepers." } }
             }),
         ),
         tool(

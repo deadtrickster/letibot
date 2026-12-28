@@ -414,7 +414,8 @@ pub enum Request {
     /// are in none.
     Roster { room: String },
     /// The one discovery read: live seats on every linked box, one row each, printed as `name@box`.
-    /// `all` adds the stopped sessions, the gatekeepers and the room bridges the default hides.
+    /// A Claude Code bridge is a live seat like any other; `all` adds the stopped sessions and the
+    /// gatekeepers the default hides.
     Who {
         #[serde(default)]
         all: bool,

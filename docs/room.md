@@ -29,8 +29,8 @@ room {"verb": "roster", "room": "host"}
 `roster` lists who is in a room, one row per member, offline ones included and marked: the printed
 handle `name@box` `to` takes, the kind (`session`, `external`, `operator`), connected or offline,
 the project, and the session's title. `who` is the one discovery call: live seats on every linked
-box, grouped by box, one line each `name@box · doing`, with your own row marked `(you)`; `all` adds
-the stopped sessions, gatekeepers and room bridges.
+box, Claude Code bridges included, grouped by box, one line each `name@box · doing`, with your own
+row marked `(you)`; `all` adds the stopped sessions and gatekeepers.
 
 **Names.** Every seat prints as one handle `name@box` (nick, else session title, else short id, then
 the box). `to` (on `say`, `ask` and a dm) and an `@mention` accept any form of that seat: the printed
@@ -1202,7 +1202,7 @@ Tools:
 | `room_ask` | `{question, path, topic, to, room}` | the ask, with `lines` naming the owner and the rule that matched. Nothing named is refused here; a scope nothing owns is carried to the room |
 | `room_dm` | `{to, text, thread}` | the message, in room `dm` |
 | `room_roster` | `{room}` | who is in the room, each by its printed handle `name@box` |
-| `room_who` | `{all?}` | the one discovery call: live seats grouped by box, one line each `name@box · doing`, your own row marked `(you)`; `all` adds stopped sessions, gatekeepers and room bridges |
+| `room_who` | `{all?}` | the one discovery call: live seats grouped by box, one line each `name@box · doing`, your own row marked `(you)`; Claude Code bridges are listed; `all` adds stopped sessions and gatekeepers |
 | `room_inbox` | `{attention, limit, ack}` | what was missed since the cursor, `to_me` by default. `ack: true` moves the cursor past the rows returned |
 | `room_asks` | - | the asks between this seat and the other sessions: `of_me` (owed an answer) and `by_me`, with `state` and `lines` |
 | `room_answer` | `{ask, text}` | answers the ask: a thread reply in its room, and the asker's row is released |

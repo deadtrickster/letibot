@@ -121,8 +121,8 @@ mod tests {
             "`room_roster seats` is the box's queue seats",
         ),
         (
-            "who hides stopped, gatekeepers and bridges unless all",
-            "`all` adds stopped sessions, gatekeepers and room bridges",
+            "who hides stopped sessions and gatekeepers unless all",
+            "`all` adds stopped sessions and gatekeepers",
         ),
         (
             "another project's queue seat takes only decision, ask or a thread",
