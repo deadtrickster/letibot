@@ -4,24 +4,8 @@
 //!   letibot-secret ask --for "sudo on lubuntu1-3" [--key fleet-sudo] [--keep 15m] [--prompt TEXT]
 //! ```
 //!
-//! It blocks, raises a masked card at the head, prints the value on stdout and exits 0. A refusal
-//! or a deadline is exit 1 with a sentence on stderr and NOTHING on stdout, so the only thing a
-//! caller can ever read is a value.
-//!
-//! `--key` is what makes a value reusable: with it the daemon may keep the value in its own
-//! memory for `--keep` (a minute is the default; an hour is the most), scoped to this session
-//! tree, and the next ask with the same key is answered without a card. The person decides
-//! whether to keep it - the flag is the permission, the card is the choice.
-//!
-//! The binary is also what `SUDO_ASKPASS`, `SSH_ASKPASS` and `GIT_ASKPASS` point at, through
-//! `letibot-askpass`: those three run a helper with the program's prompt as argv[1] and read the
-//! value off its stdout. [`askpass`] turns exactly that into one of these asks.
-//!
-//! `letibot-secret probe` raises the same card and prints only a digest of the answer, so a person
-//! can check the door end to end with a dummy word that is never printed or stored.
-//!
-//! These are their own binaries rather than roles of `letibot-multi`: a tool call's cgroup is
-//! 64 MiB by default, and the multicall's libraries take more than that before `main`.
+//! It blocks, raises a masked card at the head, prints the value on stdout and exits 0; a refusal
+//! or a deadline exits 1 with nothing on stdout, so a caller can only ever read a value.
 
 use std::io::Write;
 use std::process::ExitCode;
@@ -239,10 +223,9 @@ impl Door {
     fn from_env() -> Door {
         let get = |k: &str| std::env::var(k).unwrap_or_default();
         let forwarded = get("LETIBOT_ASKPASS_SOCKET");
-        // Two different names for two different facts, and only one of them is a session this
-        // daemon holds: a session's commands carry `LETIBOT_SESSION` (its id), while a placement's
-        // commands on another machine carry LETIBOT_SESSION as that placement's process mark and
-        // the daemon's session in `LETIBOT_SECRET_SESSION`.
+        // Two names for two different facts: a session's commands carry `LETIBOT_SESSION` (its id),
+        // while a placement's commands on another machine carry it as that placement's process mark
+        // and the daemon's session in `LETIBOT_SECRET_SESSION`.
         let session = if forwarded.is_empty() {
             get("LETIBOT_SESSION")
         } else {
