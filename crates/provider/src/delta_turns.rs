@@ -552,7 +552,14 @@ pub fn enabled(props_url: &str, ask: impl FnOnce() -> Option<Value>) -> bool {
     {
         return *on;
     }
-    let on = ask().is_some_and(|p| props_enable(&p));
+    // Only an ANSWER is cached. A probe that reached nobody - the door is restarting, which is
+    // exactly when a round is about to be sent again - says nothing about what the door does with
+    // `previous_response_id`, and caching it as "no deltas here" for `PROPS_TTL` makes the first
+    // resend of a conversation the server still holds go out whole.
+    let Some(props) = ask() else {
+        return false;
+    };
+    let on = props_enable(&props);
     props_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
