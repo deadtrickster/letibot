@@ -4365,6 +4365,7 @@ mod migrated_schema {
             "marks" => include_str!("marks.rs"),
             "modes" => include_str!("modes.rs"),
             "owners" => include_str!("owners.rs"),
+            "packages" => include_str!("packages.rs"),
             "procs" => include_str!("procs.rs"),
             "prompts" => include_str!("prompts.rs"),
             "queues" => include_str!("queues.rs"),
