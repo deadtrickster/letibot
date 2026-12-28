@@ -504,9 +504,9 @@ mod tests {
         assert!(!(0x40..=0x7e).contains(&0x1c));
     }
 
-    /// The kitty keyboard means the keys this head already binds: every binding is reached through
-    /// the legacy spelling (Ctrl-C is still `CtrlC`, Alt+b still a word left), plus Shift+Enter as
-    /// the soft newline Alt+Enter was the only way to type.
+    /// What the kitty keyboard types decodes to the keys this head already binds: each arrives in
+    /// its legacy spelling (Ctrl-C is `CtrlC`, Alt+b a word left), plus Shift+Enter as a soft
+    /// newline.
     #[test]
     fn kitty_keys_decode_to_the_keys_this_head_already_binds() {
         let one = |b: &[u8]| {

@@ -1,5 +1,4 @@
 //! Replay recorded token arrivals and count the stalls a reader sees, unpaced and paced.
-//!
 //! usage: cargo run -p letibot-tui --example stream_stalls -- FILE.jsonl...
 //! Each line: `{"t_ms": <ms since request>, "text": <chars>, "reasoning": <chars>}`.
 

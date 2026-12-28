@@ -61,9 +61,8 @@ pub(crate) fn outcome_role(o: &letibot_transcript::ToolOutcome) -> Role {
 }
 
 /// The name of the call the model is writing, read off the markup as it streams: a JSON function
-/// call opens with it, so the status row can say WHICH call is being written rather than only that
-/// one is. Bounded by the first quoted string after `"name"`, and `None` until that much has
-/// arrived - a half-received name is not a name.
+/// call opens with it, so the status row can say which call is being written. Bounded by the first
+/// quoted string after `"name"`, and `None` until that much has arrived.
 pub(crate) fn written_name(raw: &str) -> Option<&str> {
     let rest = raw.split_once("\"name\"")?.1.trim_start();
     let rest = rest.strip_prefix(':')?.trim_start().strip_prefix('"')?;
@@ -233,7 +232,6 @@ pub(crate) fn drawn_as<'a>(
 /// The word a row wears when nothing else words the id. `rano` maps its seven verbs and leaves
 /// every other name as it is, which is right for `notes` and wrong for `mcp__github__create_issue`:
 /// a mounted MCP name is not a phrase, so the shared table words it from the tool's own half.
-/// A single-word id keeps the raw word a person greps for unless a table names it.
 pub(crate) fn labelled(name: &str) -> String {
     if !matches!(Verb::of(name), Verb::Other(_)) {
         return name.to_string();
@@ -271,12 +269,9 @@ pub(crate) fn unchanged_write(
     name == "write" && edits.is_empty() && matches!(outcome, letibot_transcript::ToolOutcome::Ok)
 }
 
-/// The size of an edit's CHANGE, as its row's header counts it: a file the call created is its
-/// whole length, and an edit is `+added −removed`, the two sides the excerpt holds minus the
-/// context it carries on both. rano counts the row's PAYLOAD lines, and a write's payload is one
-/// line of prose however long the file - `Wrote test_calc.py · 1 line` for a 28-line file, the
-/// 12-24 sweep's tui-05 - so the clause is rewritten on the drawn row, where `/t unfolds it`
-/// already is.
+/// The size of an edit's change, as its row's header counts it: a file the call created is its
+/// whole length, and an edit is `+added −removed`: the two sides the excerpt holds minus the
+/// context it carries on both. rano counts the row's payload lines, so the clause is rewritten.
 pub(crate) fn change_words(e: &letibot_transcript::ToolEditExcerpt) -> String {
     use letibot_ui::text::without_control_lines;
     if e.created || e.before.is_empty() {
@@ -332,9 +327,8 @@ pub(crate) struct DiffRows<'a> {
 }
 
 /// The rows a change detected after a command draws; rano draws an [`EditDiff`] only for an edit
-/// verb, the `under_a_panel` case, so each file is drawn here by the row an `edit` is drawn by:
-/// the same diff, the same fold - its first rows and `… +N diff rows · /t unfolds it`, or all of
-/// them when open. A person who wrote the change with a command reads what an edit card says.
+/// verb, so each file is drawn here by the row an `edit` is drawn by: the same diff, the same fold.
+/// A person who wrote the change with a command reads what an edit card says.
 pub(crate) fn detected_diff_rows(
     edits: &[letibot_transcript::ToolEditExcerpt],
     d: DiffRows<'_>,
@@ -463,10 +457,9 @@ pub(crate) fn call_card(
             }
         }
     };
-    // `ToolCallProposed` carries a bounded display target beside the digest - the
-    // path, the pattern, the command line - so a call that is still running says `Running
-    // "cargo test --workspace"` rather than `Running bash`. Empty is rendered as nothing.
-    // A finished write with no excerpt touched no file, and the card says so rather than `Wrote`.
+    // `ToolCallProposed` carries a bounded display target beside the digest - the path, the
+    // pattern, the command line - so a running call says `Running "cargo test"` rather than
+    // `Running bash`. A finished write with no excerpt touched no file, and the card says so.
     let nothing_written = matches!(
         &c.state,
         CallState::Finished { outcome, edits, .. } if unchanged_write(&c.name, edits, outcome)

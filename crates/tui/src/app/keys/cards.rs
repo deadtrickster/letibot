@@ -24,10 +24,9 @@ impl App {
                 Key::Click { .. } => return ControlFlow::Break(None),
                 _ => {}
             }
-            // The card opens asynchronously, from another head's frame, so a key on its heels
-            // can be the keystroke that sent the line the operator was typing. Words in the
-            // composer hold it back, and so does the card's first moments (MODE_ARM_MS). Enter
-            // is held here too, though it no longer confirms: a stray Enter must not cancel.
+            // The card opens asynchronously, from another head's frame, so a key on its
+            // heels can be the keystroke that sent the line the operator was typing. Words
+            // in the composer and the card's first moments (MODE_ARM_MS) hold it back.
             if matches!(k, Key::Enter | Key::Char('y') | Key::Char('Y')) {
                 if !self.editor.text().is_empty() {
                     self.say(
@@ -194,9 +193,7 @@ impl App {
 
     /// A password field owns the keyboard: characters and pastes go into the buffer, Enter sends
     /// it, and Esc and Ctrl+C both refuse it on the same frame - a card that only looks refused
-    /// leaves the program waiting out its deadline. Esc on the operator's own running `!` stops the
-    /// run instead. Nothing reaches the composer, the ladder or the scrollback while the card is
-    /// up.
+    /// leaves the program waiting out its deadline. Esc on the operator's own `!` run stops it.
     pub(crate) fn key_secret(&mut self, k: &Key) -> ControlFlow<Option<Action>> {
         if let Some(ask) = &self.secret {
             let req_id = ask.req_id.clone();
@@ -223,9 +220,8 @@ impl App {
                 Key::KillToStart | Key::KillToEnd => self.secret_buf.clear(),
                 Key::Enter | Key::AltK => {
                     // Two answers, and the card prints both when it offers a window: Enter is
-                    // "this command only", which is the default because it is the one that
-                    // leaves nothing behind. alt-k keeps the value for the window the asker
-                    // allowed, and only an ask with a key can offer one at all.
+                    // "this command only", the default because it leaves nothing behind. alt-k
+                    // keeps the value for the window the asker allowed, which needs a key.
                     let keeping = match k {
                         Key::AltK => keep,
                         _ => None,
@@ -285,9 +281,8 @@ impl App {
     }
 
     /// `/login chat <code>`, waiting for the operator: `y`/`Y` sends the code to the daemon to
-    /// link the account, `n` declines so LibreChat hears so at once, and anything else - Enter
-    /// and Esc included - puts the card away with nothing linked. Every key in the submitting
-    /// read and the card's first moments are ignored.
+    /// link the account, `n` declines so LibreChat hears at once, and anything else puts the card
+    /// away with nothing linked. Keys in the submitting read and the first moments are ignored.
     pub(crate) fn key_link_ask(&mut self, k: &Key) -> ControlFlow<Option<Action>> {
         if let Some(ask) = self.link_ask.take() {
             match k {
@@ -483,8 +478,7 @@ impl App {
 
     /// The card takes the keys: `↑` or `tab` from the composer, a click on one of its rows or on its
     /// reply box, or alt-a opening it. A card with rows starts on the marked row; one without has
-    /// only its reply box to focus. The composer keeps whatever is in it - it is never the card's
-    /// field - so nothing is held and nothing comes back afterwards.
+    /// only its reply box to focus. The composer keeps whatever is in it.
     pub(crate) fn focus_card(&mut self) {
         let Some(d) = self.open.first() else {
             return;
@@ -514,9 +508,8 @@ impl App {
     }
 
     /// An open decision, before the composer: while it has the keys its rows and its reply box are
-    /// the keyboard's, and while it does not, `↑` and `tab` are how it gets them. The composer's line
-    /// is never the card's: a character typed with a row marked is the start of a prompt, and
-    /// the keys go back to the composer with it.
+    /// the keyboard's, and while it does not, `↑` and `tab` are how it gets them. The composer's
+    /// line is never the card's: a character typed with a row marked starts a prompt.
     pub(crate) fn key_decision(&mut self, k: &Key) -> ControlFlow<Option<Action>> {
         // Not while a draft card or the head's own leave card is drawn in front of it: ↑↓ and
         // the digits moved a ladder the operator could not see, and tab is the leave card's slot
@@ -568,9 +561,8 @@ impl App {
                 self.sel = if self.sel == 0 { n - 1 } else { self.sel - 1 };
             }
             // `tab` is the way to the card's reply box from any row, with the mark staying where it
-            // is: an always-allow's glob is typed with that rung still marked, and `↓` from the last
-            // row would have moved the mark onto whatever came after it. From the box, `tab` is
-            // round to the composer.
+            // is: an always-allow's glob is typed with that rung still marked. From the box,
+            // `tab` is round to the composer.
             Key::Tab => self.card_in_field = true,
             // Esc is the way back to the prompt: the card stays up, its mark stays where it is.
             Key::Esc => self.esc_card(),
@@ -774,11 +766,9 @@ impl App {
                 self.pick_unseeded = false;
                 return ControlFlow::Break(None);
             }
-            // Esc leaves the setting alone and closes the card - the card's own key now,
-            // because the card is in front of any surface, not one arm of a
-            // block that closed every pane and card at once. It SAYS so: a setup card that
-            // vanishes in silence reads as an act, and the operator cannot tell a cancelled
-            // setting from one that was applied.
+            // Esc leaves the setting alone and closes the card - the card's own key, because
+            // the card is in front of any surface. It says so: a setup card that vanishes in
+            // silence reads as an act, and a cancelled setting cannot be told from applied.
             Key::Esc | Key::CtrlC => {
                 self.pick = None;
                 self.say(&format!("cancelled — {} did not change", subject.setting()));
@@ -866,11 +856,9 @@ impl App {
                 self.model_query.clear();
                 self.mode_sel = 0;
             }
-            // Tab has ONE meaning per level, and the card's own line names which: under an open
-            // provider it walks that provider's doors (two doors of one catalogue serve the same
-            // models, and which wire answers is the operator's call); at the top level it walks the
-            // card's SCOPE, because a model taken here applies to the conversation or to the
-            // session's subagents and nothing on the screen said which.
+            // Tab has one meaning per level, and the card's own line names which: under an open
+            // provider it walks that provider's doors; at the top level it walks the card's
+            // scope, because a model taken here applies to the conversation or its subagents.
             Key::Tab => match self.model_open.is_some() {
                 true => self.model_next_door(),
                 false => {

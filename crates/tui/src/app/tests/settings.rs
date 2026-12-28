@@ -2188,10 +2188,8 @@ fn the_status_names_the_mode_the_permission_card_reads() {
     );
 }
 
-/// The sweep's US-49: the composer's edge carried the bare verbosity profile - `read-edits` - in
-/// the slot a reader takes for the permission mode, on a session that was in `automode`, and the
-/// model ran a shell with no card: the border read as a permission bug. The chip is labelled now,
-/// with the `/status` row's own key, so the two share one word and neither reads as the mode.
+/// The composer's edge labels the verbosity profile with the `/status` row's own key, so the rung
+/// on the edge and the permission mode cannot be read as one setting.
 #[test]
 fn the_edges_rung_is_labelled_as_verbosity_and_cannot_read_as_the_mode() {
     let mut a = app();
@@ -2211,10 +2209,9 @@ fn the_edges_rung_is_labelled_as_verbosity_and_cannot_read_as_the_mode() {
     );
 }
 
-/// The sweep's US-55: `/status` explained every counter in two to five lines and leaked the
-/// internals it was written from - raw `**markdown**`, a review's finding number, a socket option,
-/// the engine's invariant id. The glosses are one sentence each now, and a person reading the
-/// screen meets none of those.
+/// Every `/status` gloss is one sentence, and the internals it was written from - raw markdown
+/// markup, a review's finding number, a socket option, the engine's invariant id - do not reach the
+/// screen a person reads.
 #[test]
 fn the_status_says_each_row_once_and_leaks_no_internals() {
     let mut a = app();

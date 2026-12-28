@@ -213,8 +213,7 @@ impl App {
                 }
                 // And what the store says this session holds, while the head holds nothing - the
                 // disagreeing sources as a state the screen can draw instead of the empty-transcript
-                // banner. `load` asks it for the snapshot arm, where it may also have found the restore
-                // refused; this asks it for the arm without one.
+                // banner. `load` asks it where a restore may have been refused; this arm has none.
                 if !had_snapshot {
                     self.restoring = self.rows_the_store_holds();
                 }
@@ -250,12 +249,9 @@ impl App {
                 if let Some(said) = self.open_refused.take() {
                     self.say(&said);
                 }
-                // A model card asked for while this head sat in ANOTHER session — the subagents pane's
-                // `m` — is opened here or not at all. The card lists, prices and addresses the
-                // session the head is seated in, so it can only be built once the switch has landed;
-                // opened over the parent it would have offered to move the parent's model while saying
-                // it was the child's. A `Hello` for any other session spends the ask and opens nothing:
-                // the operator ended up somewhere else, and the ask was for one child.
+                // A model card asked for while this head sat in another session - the subagents
+                // pane's `m` - is opened here or not at all: the card addresses the session the head
+                // is seated in. A `Hello` for any other session spends the ask and opens nothing.
                 if let Some(asked) = self.model_card_for.take() {
                     if asked == self.session_id {
                         if self.open_model_pick() {

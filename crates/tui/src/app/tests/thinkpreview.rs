@@ -61,7 +61,7 @@ fn the_folded_preview_skips_short_lines_never_blanks_and_dwells() {
     let mut next = 0;
     let end = 1_000 + chunks.len() as u64 * 20 + 4_000;
     while t < end {
-        // A token every 20 ms, ticked every 20 ms - 200 chars a second.
+        // One chunk per tick, so the preview is driven as a live stream is.
         if next < chunks.len() {
             a.apply(ServerFrame::Event(env_at(
                 seq_no,

@@ -254,19 +254,15 @@ impl App {
                 self.open_notice_popup(k);
                 return ControlFlow::Break(None);
             }
-            // A call the turn is still drawing opens what its own row will - the diff popup for a
-            // card with a change behind it, a sentence for one without, and a running digest's
-            // part reader for its card. The record is keyed by the CALL, so a card whose
-            // words changed since the frame still answers about the call.
+            // A call the turn is still drawing opens what its own row will. The record is keyed by
+            // the call, so a card whose words changed since the frame still answers about the call.
             (Target::LiveCall, Some(k)) => {
                 let call = self.call_rows.get(k).map(|(_, id)| id.clone());
                 return ControlFlow::Break(call.and_then(|id| self.open_call(&id)));
             }
-            // A finished child's line goes to the child: the popup only restated the notice the
-            // model already had, and its conclusions are in its own conversation. It takes the same
-            // VIEW door as Enter on the child's row - one decision, so a click can never reopen
-            // what a key press only opens: a closed session lands on the child's page for
-            // both. `esc` still gives the parent back as the list does.
+            // A finished child's line goes to the child, through the same view door Enter takes on
+            // its row: one decision, so a click never opens what a key press keeps closed, and a
+            // closed session lands on the child's page for both.
             (Target::TaskAgent, Some(k)) => {
                 let Some(session) = self.task_switches.get(k).cloned() else {
                     return ControlFlow::Break(None);
@@ -333,10 +329,8 @@ impl App {
             (Target::PluginPanel, Some(i)) => {
                 return ControlFlow::Break(self.plugin_panel_key(i));
             }
-            // A picture's row opens the picture, larger - the same act Enter does, and the
-            // reason the thumbnail is a target at all (see `app::pictures`). A card in the chrome
-            // is in front of the conversation: a click on the rows behind it is nobody's, since
-            // what the person is looking at there is the card.
+            // A picture's row opens the picture, larger, as Enter does. A card in the chrome is in
+            // front of the conversation: a click on the rows behind it is nobody's.
             (Target::Picture, Some(k)) => {
                 if let Some(r) = self.picture_refs.get(k).cloned()
                     && !self.card_in_front()
@@ -422,10 +416,9 @@ impl App {
                 }
                 Surface::Subagents => {
                     self.subagents_sel = k;
-                    // A QUEUED child's row is the one row a click READS: its brief is text already
+                    // A queued child's row is the one row a click reads: its brief is text already
                     // here that the row has no room for, so the click goes through `p`'s door. Every
-                    // other row keeps the mark alone - its Enter LEAVES this session, and a click on
-                    // a row is nobody's way to navigate away.
+                    // other row keeps the mark alone - its Enter leaves this session.
                     if let Some(SubStop::Agent(i)) = self.subagent_stops().get(k).copied()
                         && self.subagents.get(i).is_some_and(|r| r.is_queued())
                     {

@@ -65,8 +65,8 @@ fn pump_once(link: &mut Link, a: &mut App, path: &std::path::Path) {
 }
 
 /// Read until nothing new arrives, so a frame already on the socket has landed before
-/// anything is asserted about it. The quiet window is measured, not counted in polls: four ticks of
-/// a 2 ms wait are not the same 100 ms as four ticks of a 25 ms sleep.
+/// anything is asserted about it. The quiet window is measured, not counted in polls: the same
+/// number of ticks is not the same elapsed time across waits.
 fn settle(link: &mut Link, a: &mut App) {
     let mut seq = a.seq;
     let mut quiet_since = Instant::now();

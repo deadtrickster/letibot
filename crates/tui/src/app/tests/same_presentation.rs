@@ -1,7 +1,6 @@
 //! One presentation in tmux and out: the drawn rows are identical and only the bytes' wrapping
-//! differs. Every picture the head draws - an operator's attachment, a tool result's image, a
-//! room chat picture, a PDF page, a mermaid card and the viewer - uses kitty virtual placements
-//! and U+10EEEE placeholder cells both through tmux's passthrough and directly.
+//! differs. Every picture the head draws - an attachment, a tool result's image, a room chat
+//! picture, a PDF page, a mermaid card and the viewer - uses kitty virtual placements.
 
 use super::*;
 use crate::app::diff_popup::PopupBody;

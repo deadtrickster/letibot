@@ -1,7 +1,6 @@
-//! The frames the 12-24 sweep's findings were judged by, written as ANSI for a pane screenshot:
-//! `LETIBOT_SHOTS_DIR=/path cargo test -p letibot-tui --lib shots -- --ignored` writes one file per
-//! scene per size (`<scene>-<w>x<h>.ansi`), each a frame the head drew in colour. Ignored by default:
-//! it asserts nothing, and a gate that ran it would pass a test that proved nothing.
+//! Frames written as ANSI for a pane screenshot: `LETIBOT_SHOTS_DIR=/path cargo test -p letibot-tui
+//! --lib shots -- --ignored` writes one file per scene per size, `<scene>-<w>x<h>.ansi`. Ignored
+//! by default: it asserts nothing, and a gate that ran it would pass a test that proved nothing.
 
 use super::*;
 

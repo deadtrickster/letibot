@@ -1,8 +1,6 @@
-//! How many screen rows the session's notices take, measured on real rows.
-//!
-//! A measurement run by hand, not a behaviour test: rows exported from a `sessions.db` to JSONL go through [`session_row_lines`]
-//! and [`system_row_lines`] at 100 columns. A row is a WALL when it draws more screen rows than it has notices (a job card's two
-//! lines excepted).
+//! How many screen rows the session's notices take, on rows exported from a `sessions.db` to JSONL,
+//! through [`session_row_lines`] and [`system_row_lines`] at 100 columns. A row is a WALL when it
+//! draws more screen rows than it has notices.
 //!
 //! ```text
 //! LETIBOT_WALL_ROWS=rows.jsonl cargo test -p letibot-tui walls -- --ignored --nocapture

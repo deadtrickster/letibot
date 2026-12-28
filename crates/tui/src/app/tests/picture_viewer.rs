@@ -13,9 +13,8 @@ const PLACEHOLDER: char = '\u{10EEEE}';
 const SCREENSHOT: (u32, u32) = (320, 200);
 
 /// The operator's row as the daemon stores it, under `item_id`, holding `png`: their words with the
-/// chip in them, and the picture beside them as an `Image` part. The id is the caller's because the
-/// registry the renderer reads a row's picture from is one map for the whole process: two tests
-/// naming a row alike mix their pictures.
+/// chip in them and the picture beside them as an `Image` part. The id is the caller's because the
+/// renderer's registry is one map for the process: two tests naming a row alike mix their pictures.
 fn a_prompt_with_picture(item_id: &str, png: Vec<u8>) -> App {
     let mut a = app();
     a.apply(hello(
@@ -566,10 +565,8 @@ fn picture_cells_is_the_panes_box_and_not_the_thumbnails() {
     assert_eq!(App::picture_cells((None, None), 92, 6, None), (20, 6));
 }
 
-/// The operator's own picture, 3726×812, in a pane wider than the eighty columns `image_box` cuts a
-/// thumbnail at: the viewer draws the PANE's box - the width it has and the rows the shape takes at
-/// it - and not the thumbnail's, which is what it drew (an 80×9 box in the corner of a 180-column
-/// pane, the size the conversation already showed the picture).
+/// In a pane wider than the eighty columns `image_box` cuts a thumbnail at, the viewer draws the
+/// pane's box - the width it has and the rows the shape takes at it - and not the thumbnail's.
 #[test]
 fn a_wide_panes_viewer_fills_it_instead_of_the_thumbnails_box() {
     let (w, h) = (180, 50);
@@ -1252,12 +1249,9 @@ fn a_picture_taller_than_the_row_table_is_placed_at_the_cursor() {
     );
 }
 
-/// `n` where the terminal has named its cell: one pixel of the glass per pixel of the picture,
-/// 1287×909 at a 16×34 cell is 81×27 cells. That is SMALLER than the pane's fit at the picture's
-/// shape, which is the point of the key - and the box the table reaches, so this one goes back to
-/// being drawn on the frame's placeholders. `n` again takes the pane's fit back: the view went from
-/// the placeholder path to the cursor one and must not remember the placement it made there as
-/// still current, or the second press says nothing and the picture stays at 81×27.
+/// `n` where the terminal has named its cell: one pixel of the glass per pixel of the picture, so
+/// 1287×909 at a 16×34 cell is 81×27 cells - smaller than the pane's fit. `n` again takes the
+/// pane's fit back, so the view must not remember the cursor path's placement as still current.
 #[test]
 fn n_is_the_pictures_own_pixels_where_the_terminal_named_its_cell() {
     let (w, h) = (140, 48);
@@ -1293,10 +1287,9 @@ fn n_is_the_pictures_own_pixels_where_the_terminal_named_its_cell() {
     );
 }
 
-/// The arithmetic on its own numbers. The row table is not the box any more: a pane whose fit needs
-/// more rows than it has asks the pane for them, and the twice-as-tall assumption a terminal that
-/// never answered leaves in place is the one this head always made. A native box needs both the
-/// cell and the room for it - a 1:1 picture cut off is not a picture at 1:1.
+/// The arithmetic on its own numbers: a pane whose fit needs more rows than the table holds asks
+/// the pane for them; a terminal that never answered leaves the twice-as-tall assumption in place.
+/// A native box needs both the cell and the room for it.
 #[test]
 fn the_fit_is_the_panes_rows_and_a_native_box_needs_a_cell_and_the_room() {
     let shot = (Some(1287), Some(909));

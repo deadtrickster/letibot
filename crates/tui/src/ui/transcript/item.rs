@@ -89,15 +89,12 @@ pub(crate) struct ItemCtx<'a> {
     /// whether its output is drawn as code. `None` draws it plain.
     pub(crate) command: Option<&'a str>,
     /// The rows this row's call asked for, when the call did not succeed and its arguments carried
-    /// a list of them. Read off the round's assistant row by `tool_result::rows_asked`, because a
-    /// result row says how a call ended and never what was written into it. Empty for every
-    /// row that has nothing to show.
+    /// a list of them. Read off the round's assistant row by `tool_result::rows_asked`, since a
+    /// result row says how a call ended and never what was written into it.
     pub(crate) asked: &'a [String],
-    /// The whole of this row's call, when the call carried prose its header could not show - a
-    /// child's brief, a message sent to a child. Read off the round's assistant row by
-    /// `tool_result::call_brief`; the row draws the clause that says the words exist, and
-    /// `App::brief_rows_in` claims that clause's row for the click and `alt-t`. `None` for every call
-    /// whose argument the row shows whole.
+    /// The whole of this row's call, when it carried prose its header could not show - a child's
+    /// brief, a message sent to a child. Read off the round's assistant row by
+    /// `tool_result::call_brief`; `App::brief_rows_in` claims the clause's row for `alt-t`.
     pub(crate) call_brief: Option<&'a crate::ui::transcript::tool_result::CallBrief>,
     /// Call ids in this round that already have a settled result row below.
     /// Their card is that row; the assistant row does not draw them again.

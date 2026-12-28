@@ -182,9 +182,8 @@ impl App {
             self.queued.push(Action::PollUsage);
         }
         // A card the reader left on a provider, or with a query in it, opens at the top again: what
-        // it was showing belonged to the switch they were making, and this is another one. The SCOPE
-        // starts at the conversation: a choice about a session's children is a deliberate one, and a
-        // card that reopened on it would move a model nobody was looking at.
+        // it was showing belonged to the switch they were making. The scope starts at the
+        // conversation: a choice about a session's children is a deliberate one.
         self.model_query.clear();
         self.model_open = None;
         self.model_scope = ModelScope::Conversation;

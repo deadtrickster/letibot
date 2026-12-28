@@ -145,10 +145,7 @@ impl App {
                         self.want_new_session = false;
                         // A resume, and not a `/new`: the switch below is its second half, and the
                         // `Hello` that seats it says who opens the session. `fetching` is set by
-                        // every door that resumes and by no door that creates. A child's trip is the
-                        // exception the door cannot sign for: this same frame is also the answer for
-                        // a child still open, and that one is held, so nothing is opened here. A VIEW
-                        // trip neither resumes nor can open, and claims nothing on arrival either.
+                        // resume doors and no create door, but not by a child's or a view trip.
                         if self.fetching.as_deref() == Some(id.as_str())
                             && !matches!(self.trip, Trip::Child | Trip::View)
                         {
@@ -411,11 +408,9 @@ impl App {
                 if session_id != self.session_id {
                     return Disposition::Control;
                 }
-                // The ask is spent whatever came back. Which ask it was is the ordinal it names, the
-                // same rule `apply_rows` places by, and what a page that does not join means is
-                // settled there too, so nothing is asked again here. A page of an EARLIER transcript
-                // spends its own ask inside `apply_earlier_rows`, which is the one place that decides
-                // what such a page means.
+                // The ask is spent whatever came back. Which ask it was is the ordinal it names;
+                // a page that does not join is settled in `apply_rows`, and an earlier
+                // transcript's page spends its own ask inside `apply_earlier_rows`.
                 if transcript.is_none() {
                     if from >= self.end_ordinal() {
                         self.fetch_below = None;
@@ -579,20 +574,18 @@ impl App {
                 // Both numbers, so the operator can see what they were looking at.
                 // A peek answered with one of these also ends its waiting.
                 self.sub_out_pending = None;
-                // And a refusal while the head is between seats is the trip's: not in the store, held by
-                // another daemon, a restore that failed, a switch to a session that went away. Any of
-                // them ends the wait - the head stays where it is and the line below says why. Matched
-                // on the state, not the reason.
+                // And a refusal while the head is between seats is the trip's: not in the
+                // store, held by another daemon, a restore that failed, a switch that went
+                // away. Any of them ends the wait - matched on the state, not the reason.
                 if let Some(asked) = self.fetching.take() {
                     self.attaching = false;
                     // And the answer is the daemon's sentence whole, under the name of what was picked - the
                     // operator need not remember which row Enter took. No seqs: a refused trip is not a
                     // disagreement about where this head is, and two numbers here said nothing.
                     self.behind = actual_seq.saturating_sub(self.seq);
-                    // A refused VIEW trip is not a dead end. The key asked a door that cannot open
-                    // anything, so a hub the daemon no longer holds leaves the person at a row that
-                    // says a child exists: the honest landing is that child's PAGE, not a sentence
-                    // about a session that is not there.
+                    // A refused view trip is not a dead end. The key asked a door that cannot
+                    // open anything, so a hub the daemon has dropped leaves the person at a
+                    // row of a child: the honest landing is that child's page, not a sentence.
                     if self.trip == Trip::View
                         && self.subagents.iter().any(|s| s.session_id == asked)
                     {
@@ -622,20 +615,16 @@ impl App {
                 Disposition::Control
             }
             ServerFrame::Bye { reason } => {
-                // A restart's goodbye is not this head's end. The daemon saying it is the one being
-                // REPLACED: the launcher is starting the build on disk, and this process becomes
-                // that build once it answers (see `App::take_restart_handover`). Read as a link
-                // going down, the head keeps trying and stays on the screen.
+                // A restart's goodbye is not this head's end. The daemon saying it is the one
+                // being replaced: the launcher is starting the build on disk, and this process
+                // becomes that build once it answers (`App::take_restart_handover`).
                 if self.restarting() {
                     self.link_down(&reason);
                     return Disposition::Control;
                 }
-                // A head seated in a CHILD: this goodbye is that child's session ending, not this
-                // head's. Enter opened the view the way a file is opened, so the file closing does not
-                // close the reader - the rows already held stay on the screen, `esc` gives the parent
-                // back, and a later reconnect is aimed at the parent rather than at the session that
-                // just went. A stop this head asked for is its own ending, and that one still leaves:
-                // `stopping` is the ask this Bye answers.
+                // A head seated in a child: this goodbye is that child's session ending, not this
+                // head's. Enter opened the view as a file is opened, so closing it leaves the reader
+                // and the rows held; a stop this head asked for still leaves (`stopping`).
                 if self.stopping.is_none() && self.parent_session().is_some() {
                     self.freeze_the_child_view(&reason);
                     return Disposition::Control;

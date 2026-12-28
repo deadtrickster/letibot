@@ -1,7 +1,6 @@
 //! What the first draw of the session list costs on a cold head, and the warm-up that takes the
-//! compile off it - measured and pinned on the head's own doors. A COLD number is honest only in a
-//! process that compiled nothing before: run one `--exact` in a fresh process (nextest gives every
-//! test its own). Where the compile is not the apparatus, the test says so.
+//! compile off it. A cold number is honest only in a process that compiled nothing before, so each
+//! test runs `--exact` in a fresh one (nextest gives every test its own).
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

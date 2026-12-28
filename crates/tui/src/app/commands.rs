@@ -1080,10 +1080,9 @@ impl App {
             ""
         };
         if words[0] == "flowy" {
-            // The fabric's token is typed into the SAME masked card a provider's key is: it was the
-            // one secret with no card, refused with a flag instead, which left a person holding a
-            // token with nowhere to put it. What the operator typed beside the flag - the seat, the
-            // address - rides into the card's line, so nothing has to be typed twice.
+            // The fabric's token is typed into the same masked card a provider's key is; what the
+            // operator typed beside the flag - the seat, the address - rides into the card's line,
+            // so nothing has to be typed twice.
             let mut kept: Vec<&str> = Vec::new();
             for (i, w) in words.iter().enumerate().skip(2) {
                 // The flag itself, and its value when it is a separate word.
@@ -1476,21 +1475,14 @@ impl App {
         Some(None)
     }
 
-    /// What a `command_` layer is handed beside the line: the `feeds` object, as the head reads it.
-    ///
-    /// A feed is a fact the head ALREADY HOLDS and shows; handing it over adjudicates and grants nothing, so it is a field on the
-    /// input. Each shape is written by hand, not `serde_json::to_value` of the head's struct, so a new field is not silently contract:
-    ///
+    /// The `feeds` object a `command_` layer is handed: `todos` the whole board, `session` the id
+    /// and folder, `repo_todos` the workspace's `TODO.md` or absent when unread. Handing a feed
+    /// over grants nothing; the shapes are hand-written, so a new field is not silently contract.
     /// ```jsonc
     /// {"todos":      [{"content": "…", "status": "pending", "by": "operator"}],
     ///  "session":    {"id": "s-1793…", "workspace": "/home/dead/Projects/x"},
     ///  "repo_todos": [{"text": "T1 git init", "mark": "[x]", "indent": 4, "item": true}]}
     /// ```
-    ///
-    /// `todos` is the WHOLE board (model's and operator's halves) in board order, with the wire's words for `status` and `by`.
-    /// `session` is where the head stands: the id and folder. `repo_todos` is the workspace's `TODO.md` as the todos pane drew it,
-    /// absent (not empty) when the head has not read the file, since `[]` would say the file is empty.
-    /// Not here: a row's `when` and `needs`, which no act in `actions` can move.
     fn command_feeds(&self) -> serde_json::Value {
         let todos: Vec<serde_json::Value> = self
             .todos
@@ -1625,12 +1617,9 @@ impl App {
     }
 }
 
-/// Every slash verb, and the catalog id of its one-line help.
-///
-/// The NAME is not translated - a command is a command in every language, and a translated one is a
-/// verb nobody can type - so only the sentence after it comes from the catalog, in
-/// `crates/tui/messages/`. A verb's id is `verb.<name>`, with the space in `/reseat summarise`
-/// spelled `-`.
+/// Every slash verb, and the catalog id of its one-line help. The name is not translated - a
+/// translated verb is one nobody can type - so only the sentence after it comes from the catalog
+/// in `crates/tui/messages/`. A verb's id is `verb.<name>`, with a space spelled `-`.
 pub(crate) const SLASH_COMMANDS: &[(&str, &str)] = &[
     ("new", "verb.new"),
     ("sessions", "verb.sessions"),
@@ -1702,16 +1691,14 @@ pub(crate) fn verb_hint(key: &str) -> String {
     crate::i18n::t(key).to_string()
 }
 
-/// Which of a daemon row's `choices` its `value` names - read by the picker's cursor and the card's
-/// `← now`. A `value` is a name plus a qualifier:
-///
+/// Which of a daemon row's `choices` its `value` names: the longest choice it begins with at a
+/// whitespace boundary (`automode-edits` is not `automode`), or the value itself. An unrecognised
+/// qualifier marks no row. Read by the picker's cursor and the card's `← now`.
 /// ```text
 /// value   "writes allowed"                     choice  "writes allowed"
 /// value   "allow-all (this box, consented)"     choice  "allow-all"
 /// value   "deepseek/deepseek-flash --key …"    choice  "deepseek/deepseek-flash"
 /// ```
-/// The value itself, else the longest choice it begins with at a whitespace boundary (names contain
-/// spaces; `automode-edits` is not `automode`). An unrecognised qualifier marks no row.
 pub(crate) fn named_choice<'a>(value: &str, choices: &'a [String]) -> Option<&'a str> {
     choices
         .iter()

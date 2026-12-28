@@ -21,8 +21,7 @@ fn env(seq: u64, ts: u64, event: SessionEvent) -> Envelope {
     }
 }
 
-/// A server's own last frame, at the operator's numbers: 97% of the prompt resident, 982 tok/s,
-/// 5.6 s left - and no 100% frame behind it.
+/// The server's own last frame for the round: short of its own total, with no 100% frame behind it.
 fn prefill(turn_id: &str) -> SessionEvent {
     SessionEvent::PromptProgress {
         turn_id: turn_id.into(),

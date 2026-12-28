@@ -990,9 +990,9 @@ fn live(
         outside_the_frame(t, &mut app);
     }
 
-    // Wait for the `Hello`: with a screen, draw the cat as the clock moves, and without one block properly rather
-    // than sleeping in 120 ms steps for a frame nobody sees. The wait has to be escapable, which is why the keys are
-    // read while it runs.
+    // Wait for the `Hello`: with a screen, draw the cat as the clock moves, and without one block
+    // properly rather than sleeping in steps for a frame nobody sees. The wait has to be escapable,
+    // which is why the keys are read while it runs.
     let hello: Option<Inbound> = match &term {
         None => link.frames().recv().ok(),
         Some(t) => {
@@ -1129,10 +1129,9 @@ fn live(
                         Err(e) => app.reconnect_failed(&e.to_string()),
                     }
                 }
-                // A `/restart` ends in a NEW PROCESS and not in a reconnect: the daemon that answered
-                // above is the build on disk, so the head has to be that build too. Taken after the
-                // reconnect, because the `Hello` saying the daemon is back is what says there is a new
-                // binary to become.
+                // A `/restart` ends in a new process and not in a reconnect: the daemon that
+                // answered above is the build on disk, so the head has to be that build too. Taken
+                // after the reconnect, whose `Hello` is what says there is a new binary to become.
                 if let Some(session) = app.take_restart_handover() {
                     // Raw mode and the alternate screen belong to the terminal, and the process that
                     // set them is the one about to be replaced: it hands the terminal back first.
@@ -1211,10 +1210,9 @@ mod exit_tests {
         assert!(out.is_empty(), "{:?}", String::from_utf8_lossy(&out));
     }
 
-    /// The words `/restart` runs this head with are words THIS parser reads. They are built in
-    /// `driver::RestartExec` and handed to an `exec`, so nothing on this side would otherwise notice
-    /// a `--resume` that stopped parsing: the new head would either refuse the attach or land on the
-    /// daemon's current session instead of the one the person was in.
+    /// The words `/restart` runs this head with are words this parser reads. They are built in
+    /// `driver::RestartExec` and handed to an `exec`, so nothing else would notice a `--resume`
+    /// that stopped parsing, and the new head would land on the wrong session.
     #[test]
     fn the_words_a_restart_runs_the_head_with_are_words_this_parser_reads() {
         let plan = crate::driver::RestartExec::of(
@@ -1249,9 +1247,8 @@ mod cell_tests {
     use super::*;
 
     /// The answer to `CSI 16 t` is read out of the bytes the input decoder swallowed as the unknown
-    /// CSI it is: `CSI 16 ; height ; width t`, and the `CSI 6 ; …` spelling some terminals answer
-    /// with. The pair is `(width, height)` - the report spells them the other way round, which is
-    /// the whole reason this is a function with a test rather than an inline parse.
+    /// CSI it is: `CSI 16 ; height ; width t`, or `CSI 6 ; …`. The pair is `(width, height)`, the
+    /// report spelling them the other way round.
     #[test]
     fn the_cell_report_is_read_in_both_spellings_and_in_width_height_order() {
         assert_eq!(cell_report(b"\x1b[16;34;17t"), Some((17, 34)));
@@ -1267,9 +1264,8 @@ mod cell_tests {
     }
 
     /// A terminal that fills `ws_xpixel`/`ws_ypixel` gives the cell as the window's pixels over its
-    /// columns and rows; one that leaves them at zero - most pty emulators - gives nothing, which is
-    /// why the report above is asked as well. Under a test runner there is no terminal at all, so
-    /// the only honest assertion is that it answers rather than panics.
+    /// columns and rows; one that leaves them at zero - most pty emulators - gives nothing. Under a
+    /// test runner there is no terminal, so the test only asserts it answers rather than panics.
     #[test]
     fn the_window_size_answers_or_says_nothing() {
         let _ = winsize_cell();
@@ -1524,11 +1520,9 @@ fn outside_the_frame(term: &Terminal, app: &mut App) {
     for upload in app.take_image_uploads() {
         term.write_raw(&upload);
     }
-    // A picture the frame has no placeholders for is placed AT THE CURSOR, which draws it into the
-    // screen buffer: the frame's own rows are painted over that region, so the bytes go out AFTER
-    // the draw (every loop here writes them in that order, as the live one always did). The
-    // placement leaves the caret inside the picture, and the cell the frame parked it in is
-    // `app.cursor()`, which is what the draw was given.
+    // A picture the frame has no placeholders for is placed at the cursor, which draws it into the
+    // screen buffer: the frame's own rows are painted over that region, so the bytes go out after
+    // the draw. The placement leaves the caret inside the picture, in the cell `app.cursor()` gave.
     if app.take_picture_caret()
         && let Some((r, c)) = app.cursor()
     {
@@ -1548,17 +1542,14 @@ fn outside_the_frame(term: &Terminal, app: &mut App) {
     }
 }
 
-/// `CSI 16 t`: the terminal's report of one cell's size, in device pixels. Its answer comes back
-/// on stdin as `CSI 16 ; height ; width t` (some terminals spell the answer `CSI 6 ; …`), and the
-/// input decoder consumes an unknown CSI without making a key of it — so the answer reaches this
-/// head as bytes its own read already took, read out of them by [`cell_report`]. A terminal that
-/// does not implement the report sends nothing, and the head is left with the window size.
+/// `CSI 16 t`: the terminal's report of one cell's size, in device pixels. The input decoder
+/// consumes an unknown CSI without making a key of it, so the answer reaches this head as bytes its
+/// own read already took, read out of them by [`cell_report`].
 pub(crate) const CELL_REPORT_QUERY: &[u8] = b"\x1b[16t";
 
 /// The cell as the window size reports it: a terminal that fills `ws_xpixel`/`ws_ypixel` gives the
 /// frame's pixels, and one cell is that over the columns and the rows. `None` for one that leaves
-/// them zero, which is most pty emulators and a fair number of terminals — and which is why the
-/// report above is asked as well.
+/// them zero, which is most pty emulators - and why the report above is asked as well.
 pub(crate) fn winsize_cell() -> Option<(u32, u32)> {
     let mut ws: libc::winsize = unsafe { std::mem::zeroed() };
     for fd in [1, 0] {
@@ -1583,10 +1574,8 @@ pub(crate) fn winsize_cell() -> Option<(u32, u32)> {
 }
 
 /// The answer to [`CELL_REPORT_QUERY`] in the bytes a read consumed, as `(width, height)` in device
-/// pixels: `CSI 16 ; height ; width t`, or the `CSI 6 ; …` spelling some terminals answer with.
-/// Nothing else in the stream is — this is the only question of that shape the head ever asks, and
-/// a stray report of the screen's own size would be the same numbers over a cell either way, so it
-/// is read for the ratio it gives rather than the fact it was asked for.
+/// pixels. Nothing else in the stream has that shape, and a stray screen-size report gives the same
+/// ratio over a cell, so it is read for the ratio rather than for the question asked.
 pub(crate) fn cell_report(bytes: &[u8]) -> Option<(u32, u32)> {
     let at = [b"\x1b[16;".as_slice(), b"\x1b[6;".as_slice()]
         .iter()
@@ -1699,8 +1688,7 @@ fn poll_media(
     r > 0 && fds[0].revents & libc::POLLIN != 0
 }
 
-/// One read of the terminal, as this head's keys: whatever `Terminal::events` returns  -
-/// at most ~100 ms of quiet, the `VMIN=0 VTIME=1` read the loops above are paced by - mapped
+/// One read of the terminal, as this head's keys: whatever `Terminal::events` returns, mapped
 /// through [`crate::app::key_of`]. The bytes that read consumed are `Terminal::raw_input`.
 fn read_keys(term: &Terminal) -> Vec<crate::app::Key> {
     term.events()
@@ -1745,10 +1733,9 @@ fn read_routed(term: &Terminal, app: &mut App) -> (Vec<crate::app::Key>, Vec<u8>
             (events, term.raw_input())
         }
     };
-    // The cell-size report, if this read is where it landed: the terminal answered a question the
-    // head asked, and the decoder swallowed the answer as the unknown CSI it is, so these bytes are
-    // the only place it exists. It overrides the window size's number, which a HiDPI terminal may
-    // be reporting in logical pixels.
+    // The cell-size report, if this read is where it landed: the decoder swallowed the answer as
+    // the unknown CSI it is, so these bytes are the only place it exists. It overrides the window
+    // size's number, which a HiDPI terminal may be reporting in logical pixels.
     if let Some(px) = cell_report(&raw) {
         app.report_cell_px(px);
     }

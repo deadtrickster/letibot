@@ -128,9 +128,8 @@ pub(crate) fn assistant_row_lines(
         } else {
             target
         };
-        // ` · no result` said out loud, because a row that looks like every
-        // other tool row and quietly has no output is the shape a person reads
-        // straight past. It is the only thing this row now means.
+        // ` · no result` said out loud, because a row that looks like every other tool row and
+        // quietly has no output is the shape a person reads straight past.
         acted = true;
         out.push(row(
             &rano::render::text::truncate_owned(

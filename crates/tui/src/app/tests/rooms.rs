@@ -195,11 +195,9 @@ fn a_line_posts_to_the_selected_channel_as_a_say() {
     assert!(op["id"].as_str().is_some_and(|i| !i.is_empty()));
 }
 
-/// US-54: `/rooms` lands a repo session in the live host room, and the composer looked exactly as
-/// it does for a prompt - the next Enter was a post to the fleet. The composer's own edge says where
-/// a line goes while the rooms view has the keyboard, and says it loudly once the line has words,
-/// since that is the Enter that posts. A dm names its peer; the two read-only channels say nothing,
-/// because a line there is held and not sent.
+/// The composer's own edge says where a line goes while the rooms view has the keyboard, and says
+/// it loudly once the line has words, since that Enter posts to the room. A dm names its peer; the
+/// two read-only channels say nothing, because a line there is held and not sent.
 #[test]
 fn the_composer_edge_says_where_a_line_in_the_rooms_view_goes() {
     let mut a = opened(1_000);
@@ -1183,10 +1181,8 @@ pub(super) fn host_roster(a: &mut App) {
     );
 }
 
-/// US-116: the header's `N here` was the room list's member count - every participant the room
-/// knows, offline ones too - and the column under it counted the roster's connected rows, so the
-/// pane said `34 here` over `33 here`. One number now: the connected count, which is what `here`
-/// means, and the list's own count only until the roster arrives.
+/// The header's `N here` and the column under it say one number: the roster's connected count, and
+/// the room list's own count only until the roster arrives, since that is what `here` means.
 #[test]
 fn the_header_and_the_column_say_one_number_for_here() {
     let mut a = opened(1_000);

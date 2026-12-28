@@ -306,9 +306,8 @@ fn a_digit_a_typed_reason_and_an_always_allow_answer_a_real_ask() {
         let ask = s.spawn(|| gate.ask("c2", "sed -i s/b/c/ notes.txt"));
         let drawn = head.wait_for("the second card", "Allow this one");
         // Mark the plain refusal, then go to the card's reply box: the words typed there are its
-        // reason, and the card says where they go before Enter spends them. `tab` is the way to
-        // the box from any rung, with the mark left on it. A line typed in the composer is a
-        // prompt, never the rung's material.
+        // reason, and the card says where they go before Enter spends them. `tab` reaches the box
+        // from any rung, with the mark left on it.
         let deny = rung(&drawn, |l| l == "Deny");
         head.press(&deny.to_string());
         head.press("\t");
@@ -345,8 +344,7 @@ fn a_digit_a_typed_reason_and_an_always_allow_answer_a_real_ask() {
         let drawn = head.wait_for("the third card", "Allow this one");
         // The always-allow is the rung whose label begins `Always allow`; the glob typed in the
         // card's reply box with that rung marked is the rule, and the card says which file it lands
-        // in before Enter writes it. `tab` reaches the box from this rung without moving the mark
-        // onto the denial under it.
+        // in before Enter writes it.
         let always = rung(&drawn, |l| l.starts_with("Always allow"));
         head.press(&always.to_string());
         head.press("\t");

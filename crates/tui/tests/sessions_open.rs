@@ -179,9 +179,9 @@ fn the_picker_never_swaps_a_list_for_another_and_says_while_it_loads() {
     );
 }
 
-/// How long the two pane layers take to compile on this box, cold, in THIS process - the head's
-/// warm-up is the same work in a process of its own, started the moment the head opens. A few times
-/// over: a box under load slows both by about the same factor, and only this half can be measured.
+/// How long the two pane layers take to compile, cold, in this process - the head's warm-up is the
+/// same work in a process of its own, started the moment the head opens. A few times over: a box
+/// under load slows both by about the same factor, and only this half can be measured.
 fn the_pane_layers_compile_in() -> Duration {
     let started = Instant::now();
     for name in ["sessions", "queue"] {

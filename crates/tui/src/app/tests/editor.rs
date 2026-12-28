@@ -2422,11 +2422,9 @@ fn a_replys_cited_lines_are_marks_in_the_pane() {
     assert!(ed.mark_stale(&hunk), "and it went stale");
 }
 
-/// The operator's shape from the live session: an edit card, a folded `▸ N tool calls, … thinking
-/// lines` group, then a write card packed straight under it (no blank between two activity rows).
-/// The group's rows are nobody's, and the lower card's rows are ITS rows: a click on the write card
-/// opens the write card, not the diff of the card above - which is what a block reaching back
-/// across the group did.
+/// An edit card, a folded `▸ N tool calls, … thinking lines` group, then a write card packed
+/// straight under it. The group's rows are nobody's, and the lower card's rows are its rows:
+/// a click on the write card opens the write card, not the diff of the card above.
 #[test]
 fn a_click_on_a_card_below_a_folded_group_opens_that_card() {
     const WRITE: &str = "/build/orafuzz/fix/workspace.conf";

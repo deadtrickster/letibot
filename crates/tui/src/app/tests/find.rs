@@ -103,11 +103,9 @@ fn enter_jumps_to_a_hit_past_the_loaded_window() {
     );
 }
 
-/// The sweep's US-120: the first ctrl-f Enter landed on `2/4`, not `1/4`. A reader holding the view
-/// selects the first hit as they type and the view stays put - a search must not park a reader
-/// mid-keystroke - so the bar said `1/4` over a screen that showed none of the hits, and `enter
-/// next` went on to the second. The first Enter now shows the hit the bar names; a reader whose
-/// view is already on it (following the stream, moved there while typing) gets `next` as before.
+/// A reader holding the view selects the first hit as they type and the view stays put - a search
+/// must not park a reader mid-keystroke - so the first Enter shows the hit the bar names, and a
+/// reader whose view is already on it (following the stream) gets `next` as before.
 #[test]
 fn the_first_enter_shows_the_hit_the_bar_already_names() {
     // The tail is what a fresh head draws; the hits sit near the top, off the window. The reader

@@ -300,9 +300,8 @@ pub fn load(path: &Path) -> (HeadPrefs, Vec<String>) {
                     "head.toml: todo_template = \"\" is true, false, or a quoted path".to_string(),
                 ),
             },
-            // The once-per-project record. Same comma-list shape as `retired`, same cap, and the
-            // same trade: a key that falls off after `RETIRED_CAP` projects would re-seed that
-            // project - 512 projects in, on a box that runs a handful at a time, is a corner.
+            // The once-per-project record. Same comma-list shape and cap as `retired`, and the same
+            // trade: a key that falls off after `RETIRED_CAP` projects would re-seed that project.
             "todo_seed" => {
                 p.todo_seed = v
                     .split(',')

@@ -1,13 +1,11 @@
-//! A stale prompt's note, drawn as ONE line - what changed, and the daemon's whole sentence
-//! one click away.
+//! A stale prompt's note, drawn as ONE line - what changed, and the daemon's whole sentence one click
+//! away. It is a pointer, not the decision: the reseat card (`app::reseat`) is where the operator
+//! chooses, and anything else is `None`:
 //!
 //! ```text
 //! prompt stale · seated 09-20 17:51 · new: task_resume · click for details
 //! prompt stale · seated 09-20 17:51 · instructions changed · new: task_resume, pkill · gone: job_wait · changed: todo_write · click for details
 //! ```
-//!
-//! A pointer, not the decision: the reseat card (`app::reseat`) is where the operator chooses. The parser keys on
-//! `harness::stale_prefix_sentence`'s opening and the three tool lists' lead-ins; anything else is `None`.
 
 use rano::style::Role;
 

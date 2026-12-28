@@ -40,8 +40,7 @@ fn a_bare_line_while_the_runs_request_is_open_is_not_spent_on_the_model() {
 
 /// And the refusal answers nothing, in the head rather than in the matcher: Enter in the card's box
 /// is what turns words into an `Action`, so a refusal that still answered the marked row would hand
-/// the daemon a grant nobody chose. No action, the words still in the box, the ask still open. A
-/// line submitted from the composer is never the card's at all.
+/// the daemon a grant nobody chose. No action, the words still in the box, the ask still open.
 #[test]
 fn words_the_marked_rung_cannot_use_answer_nothing_and_keep_themselves() {
     use letibot_sessionlog::event::{OnTimeout, OptionKind};
@@ -776,9 +775,8 @@ fn the_send_verb_is_recognised_before_the_bare_bang() {
 }
 
 /// A question can be answered: it carries `options: []` with the model's choices in `choices`, so a
-/// ladder bounded on `options.len()` is a ladder with nothing to wrap on. The three answers are
-/// the index, the choice's own text, and free text - the last a first-class one - and the words
-/// come from the card's own reply box, never from the composer's line.
+/// ladder bounded on `options.len()` is a ladder with nothing to wrap on. The three answers are the
+/// index, the choice's own text, and free text, and the words come from the card's own reply box.
 #[test]
 fn a_question_is_drawn_with_its_choices_and_can_be_answered_three_ways() {
     use letibot_sessionlog::event::OnTimeout;
@@ -1835,9 +1833,8 @@ fn a_bang_line_with_no_history_match_leaves_the_text_untouched() {
 }
 
 /// A prompt queued behind a re-seat says so: the daemon names the carry (`Filling`), so an untaken
-/// prompt says what it waits behind while that runs and goes back to `queued` when it ends, rather
-/// than sitting under a bare `queued` that reads like a daemon that stopped listening.
-/// A prompt typed WHILE the carry runs leaves at once and rides the carry: one prefill for both.
+/// prompt says what it waits behind while that runs. A prompt typed while the carry runs leaves at
+/// once and rides the carry: one prefill for both.
 #[test]
 fn a_prompt_queued_behind_a_reseat_says_so() {
     let mut a = app();
@@ -1882,10 +1879,8 @@ fn a_prompt_queued_behind_a_reseat_says_so() {
 }
 
 /// A slash line typed while a prompt waits on delivery leaves at once: `/models X` is the fix for
-/// the very session a dead default breaks, so it is never queued behind the prompt. The prompt's
-/// echo stands, and the slash line is not echoed as a prompt - it has no row to wait for. While the
-/// daemon is still opening the session the verb is said to be on its way, because the line leaves the
-/// composer and the answer is the open's; once the session is open nothing is said.
+/// the very session a dead default breaks, so it is never queued behind the prompt, and it is
+/// not echoed as a prompt. While the session is still opening the verb is said to be on its way.
 #[test]
 fn a_slash_line_typed_behind_a_held_prompt_leaves_at_once() {
     use letibot_sessionlog::activity::{Activity, Waiting};
@@ -2001,11 +1996,9 @@ fn a_slash_line_typed_behind_a_held_prompt_leaves_at_once() {
     );
 }
 
-/// A prompt held through a restore is told what it waits on. Before the daemon's first tick the status
-/// row names the session and counts the rows with the head's own count; once the daemon ticks, its
-/// progress form carries the row with its count and a bar; and when the fill completes the lane has
-/// its ordinary words back. A bare `waiting on: delivery` is drawn at no point, and the echo names the
-/// way out: `esc` drops the prompt, whose words stay in the composer's history.
+/// A prompt held through a restore is told what it waits on: the head's own count before the
+/// daemon's first tick, its progress form and a bar after it, its ordinary words once the fill
+/// completes. A bare `waiting on: delivery` is drawn at no point, and `esc` drops the prompt.
 #[test]
 fn a_prompt_held_through_a_restore_is_told_what_it_waits_on_and_the_way_out() {
     use letibot_sessionlog::activity::{Activity, Waiting};

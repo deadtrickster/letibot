@@ -6,11 +6,7 @@
 //!   3. ack `batch.last_seq()` with (rendered, filtered)
 //! ```
 //!
-//! Step 3 always follows step 2, so a crash costs a duplicate, never a silence. The seq acked is the last read, not the last
-//! drawn: a head at `Terse` renders almost nothing and must still advance.
-//!
-//! A daemon goes away for ordinary reasons (restart, `--stop`), so [`Link`] owns the socket, the channel and the reader thread,
-//! and marks the link down rather than ending the program:
+//! Step 3 always follows step 2, so a crash costs a duplicate, never a silence.
 //!
 //! ```text
 //!   a write fails        -> Link::tick tells the head; the head draws the line
@@ -18,8 +14,7 @@
 //!   Link::reconnect      -> a new socket, ATTACH with the seq we had
 //! ```
 //!
-//! The `since_seq` is the whole recovery: the daemon answers a resume with the gap as events, or a `Resync` when the gap is larger
-//! than it holds.
+//! [`Link`] marks the link down rather than ending the program; `since_seq` is the whole recovery.
 
 use std::os::unix::net::UnixStream;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -71,9 +66,8 @@ pub struct Link {
     /// How the force path sends a signal. `kill(2)`, unless a test stood something else in.
     signaller: Signaller,
     /// The frame last handed to the terminal, and the size it was composed at: a pass where nothing
-    /// arrived, no key was pressed and the head's own timer moved nothing re-sends this instead of
-    /// composing the session again. The screen has not changed, and the terminal writes nothing for
-    /// an unchanged frame, so an idle head costs no lexing at all.
+    /// arrived and the head's own timer moved nothing re-sends this instead of composing the
+    /// session again, so an idle head costs no lexing.
     frame: Vec<String>,
     frame_size: (usize, usize),
 }
@@ -490,8 +484,7 @@ impl Link {
     ) {
         // The head's own timer, and the answer this pass needs: no frame arrived for what follows,
         // so time is the only thing that can have moved the screen. A turn in flight or a fold says
-        // yes every pass, which is what makes the spinner and the clock tick while the daemon is
-        // silent; an idle head says no and costs no lexing below.
+        // yes every pass, which makes the spinner and the clock tick while the daemon is silent.
         let animated = app.tick(now_ms());
         // The workspace's branch, read from the loop and never from a paint: it spawns a process, and a
         // measurement never runs where the frame is drawn. Two seconds between readings keeps the rate low.
@@ -558,11 +551,9 @@ impl Link {
         // old id would ack into a session it has left, which the hub ignores in silence.
         if let Some(id) = app.take_seated() {
             self.client.seated(&id);
-            // And the head's word about whether a person can see it, said again. A `Hello` is a new
-            // attach as far as the hub is concerned - a switch, a reconnect, a daemon that came back
-            // without the fact - and the daemon decides with it which server queue this session's
-            // requests join. `focused` is the head's own memory of the terminal: `None` until the
-            // terminal has reported, which is the same reading the daemon holds for a silent head.
+            // And the head's word about whether a person can see it, said again: a `Hello` is a new
+            // attach to the hub, and the daemon decides with it which server queue this session's
+            // requests join. `focused` is the head's own memory, `None` until the terminal reports.
             let _ = self.client.head_visible(app.focused != Some(false));
         }
 
@@ -596,9 +587,8 @@ impl Link {
         // the terminal's size as the pane's.
 
         // 2. Draw. A frame the head read, a key the person pressed, a terminal that changed size and
-        //    a tick that moved something on its own all mean the screen has to be built again;
-        //    anything else re-sends the frame already on the glass, for which the terminal writes
-        //    nothing. Whether a frame reaches the terminal is still `Terminal::draw`'s business.
+        //    a tick that moved something on its own all mean the screen is built again; anything
+        //    else re-sends the frame already on the glass.
         let arrived = touched
             || !keys.is_empty()
             || !raw.is_empty()
@@ -1177,10 +1167,9 @@ fn open_url(url: &str) -> Result<(), String> {
     }
 }
 
-/// `letibot --restart` from the session's folder, detached: the launcher stops the daemon so that
-/// its host jobs survive and starts the new one. No head is started by the launcher
-/// (`LETIBOT_NO_HEAD`), and what it prints goes to a file beside the daemon's logs, since this
-/// head's screen is not its terminal. `Err` is this head owning that the restart never began.
+/// `letibot --restart` from the session's folder, detached: the launcher stops the daemon so its
+/// host jobs survive. No head is started (`LETIBOT_NO_HEAD`), and `Err` is this head owning that
+/// the restart never began.
 fn restart_launcher(
     launcher: std::path::PathBuf,
     workspace: &str,
@@ -1219,9 +1208,8 @@ fn find_launcher() -> Result<std::path::PathBuf, String> {
 }
 
 /// Does this candidate answer as the shell launcher: `--help` succeeds and names `--restart`?
-/// The multi-role binary's help has verbs called `restart`, never the flag, so this tells the two
-/// apart without reading the file's bytes, which a script installed through a wrapper need not
-/// look like.
+/// The multi-role binary's help has a verb called `restart`, never the flag, so this tells the two
+/// apart without reading the file's bytes.
 fn launcher_speaks_restart(path: &std::path::Path) -> bool {
     use std::process::Stdio;
     let Ok(out) = std::process::Command::new(path)
@@ -1319,13 +1307,9 @@ fn restart_daemon(workspace: &str, session: &str) -> Result<(), String> {
     }
 }
 
-/// What `/restart` hands this head's process to: the SAME program on disk - this head's own path,
-/// or the launcher's `letibot-tui` beside it - attaching to the socket this head is on and resuming
-/// the session it is in. A restart puts a new daemon in front of this head, so the binary talking to
-/// it has to be the new one too, and the only way to be it is to `exec` it.
-///
-/// Nothing else is carried: no scroll, no seq. The conversation is the daemon's, and the new
-/// process reads it from the `Hello` like any other attach.
+/// What `/restart` hands this head's process to: the same program on disk, attaching to the socket
+/// this head is on and resuming the session. A new daemon needs the new binary, so the head execs
+/// it; nothing else is carried, since the conversation is the daemon's and the `Hello` reloads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestartExec {
     /// The program to become: this head's own path, else `letibot-tui` beside it.
@@ -1541,11 +1525,9 @@ mod tests {
         assert_eq!(process_gone(i32::MAX), Some(true), "an absent pid is gone");
     }
 
-    /// `/restart` hands this process to the head ON DISK, and what it becomes is decided here: the
-    /// program is this head's own path (a `/restart` exists to pick up a new build of it), and the
-    /// argv names the socket this head is on and the session it is in, in the folder the daemon
-    /// wired it to. Pinned as words, because the process on the other side of a successful `exec`
-    /// never comes back to be asked.
+    /// `/restart` hands this process to the head on disk: the program is this head's own path, and
+    /// the argv names the socket, the session and the folder. Pinned as words, because a process
+    /// that exec'd never comes back to be asked.
     #[test]
     fn the_restart_exec_names_the_socket_the_session_and_the_folder() {
         let plan = RestartExec::of(
@@ -1625,10 +1607,8 @@ mod tests {
     }
 
     /// The fake tree: `bin/letibot` is the launcher script, `bin/letibot-tui` a symlink into a
-    /// build directory whose own `letibot` is the Rust multi-role binary (it answers `--help`
-    /// without `--restart`). Returns `(root, bin_launcher, rust_binary, invoked)`, and the test
-    /// removes `root`. This is the install the operator had: `/proc/self/exe` is the build's
-    /// `letibot-tui`, so the old resolution ran the Rust binary beside it.
+    /// build directory whose own `letibot` is the Rust multi-role binary. Returns
+    /// `(root, bin_launcher, rust_binary, invoked)`, and the test removes `root`.
     #[cfg(unix)]
     fn launcher_tree(
         tag: &str,

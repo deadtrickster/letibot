@@ -159,13 +159,9 @@ impl App {
         self.compose.reply.take().is_some()
     }
 
-    /// Enter on an `@…` word that names a FILE: the completion's own first file candidate becomes
-    /// the chip a paste makes, and the typed `@…` leaves the line. `true` means this Enter was
-    /// spent choosing, so nothing is sent - the chip is in the line and the next Enter sends it.
-    ///
-    /// A handle is not this: `@cc` is a name in the room, and a line of names is text. The test is
-    /// the completion's own - [`complete::pathish`] - and the candidates are the file list alone, so
-    /// a handle that happens to match the word cannot be attached in place of the file.
+    /// Enter on an `@…` word that names a file: the completion's first file candidate becomes the
+    /// chip a paste makes, `true` meaning this Enter was spent choosing, so nothing is sent. A
+    /// handle is not this: the test is [`complete::pathish`] and the candidates are files alone.
     pub(crate) fn rooms_attach_at_word(&mut self) -> bool {
         if self.focused_surface() != Some(Surface::Rooms) {
             return false;
@@ -413,10 +409,9 @@ impl App {
         verbs
     }
 
-    /// The name a handle is read as: the roster's label for the seat that handle is the identity
-    /// of, the session list's title, and the handle itself when neither knows it. The identity is
-    /// tried first, because a renamed seat's roster row is keyed by nothing else - its `name` is
-    /// already the label.
+    /// The name a handle is read as: the roster's label for the seat that handle is the identity of,
+    /// the session list's title, and the handle itself when neither knows it. The identity is tried
+    /// first, because a renamed seat's roster row is keyed by nothing else - its `name` is the label.
     pub(crate) fn rooms_display_name(&self, handle: &str) -> String {
         if let Some(label) = self.rooms.roster_label(handle) {
             return label;

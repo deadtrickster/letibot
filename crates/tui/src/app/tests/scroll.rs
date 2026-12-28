@@ -528,9 +528,8 @@ fn arrows_walk_the_subagent_output_back_to_its_beginning() {
     assert!(screen.contains("line 0"), "{screen}");
 }
 
-/// A pane longer than the terminal was a pane whose tail could not be read: every pane drew
-/// `rows.truncate(room)` and the scroll keys were swallowed while one was open, so most of a 98-row
-/// TODO could not be reached.
+/// A pane longer than the terminal scrolls to its end: the scroll keys are the pane's while one is
+/// open, so every row of a long `TODO.md` is reachable.
 #[test]
 fn a_pane_taller_than_the_screen_scrolls_to_its_end() {
     let dir = std::env::temp_dir().join(format!(
@@ -620,9 +619,8 @@ fn the_cursor_scrolls_itself_into_view() {
 }
 
 /// The arrows belong to the decision once it has the keys, and `↑` is how it gets them over a
-/// half-typed line: the line is untouched, and Enter in the composer still sends it as the prompt it
-/// is. The rung's own words are typed in the card's box: on a grant of one call they are
-/// refused and kept; on the refusal they are its reason.
+/// half-typed line, which stays untouched: Enter still sends it. The rung's own words are typed in
+/// the card's box - refused and kept on a grant of one call, its reason on a refusal.
 #[test]
 fn enter_on_an_ask_is_the_prompts_and_the_rungs_words_come_from_the_box() {
     let mut a = app();
@@ -3004,8 +3002,7 @@ fn a_carry_that_lengthens_the_transcript_leaves_the_reader_on_their_row() {
     );
     // And the reader is looking at it: the pane's first line is the line they hold.
     pane_starts_on_the_held_row(&a, &frame);
-    // Nothing was said, because nothing was lost. A row that is found again is not a row
-    // that went missing, and the old code announced it as lost on the way past.
+    // Nothing was said, because nothing was lost: a row found again is not a row that went missing.
     assert!(
         a.notice.is_none(),
         "a row that was carried across is not news: {:?}",
@@ -3262,11 +3259,9 @@ fn a_carry_whose_bodies_are_still_coming_holds_the_window_and_then_the_row() {
         a.notice
     );
 
-    // The bodies, the way the daemon publishes them - every one but the reader's, and the
-    // ones below it first, so the buffer grows under the held window before the row that
-    // names it has anything to match. Which row is the reader's is read off the words the
-    // fixture carried, not assumed: the window's foot is a content line and the number moved
-    // when the separator under it stopped being one.
+    // The bodies, the way the daemon publishes them - every one but the reader's, the ones below it
+    // first, so the buffer grows under the held window before the row that names it has anything to
+    // match. Which row is the reader's is read off the fixture's words, not assumed.
     let mine = (0..60u64)
         .find(|i| format!("row {i} says a thing") == was)
         .expect("the reader's row is one the carry carries");
@@ -3748,10 +3743,9 @@ fn a_fork_stated_before_its_rows_keeps_the_place_and_calls_nothing_lost() {
         "a fork that has stated no carry yet took the reader's row"
     );
 
-    // The rows arrive. A head that heard the statement first cannot pair them with what it holds - the
-    // carry's first row and its place in the record are not on the wire - so the rows are the new
-    // transcript's from here on, and the ones already held stay as history. What must hold is the place:
-    // the reader is still on the row they were reading, and nothing was called lost.
+    // The rows arrive: a head that heard the statement cannot pair them with what it holds, so they
+    // are the new transcript's and the ones already held stay as history. What must hold is the
+    // place - the reader is still on their row, and nothing was called lost.
     let ids: Vec<String> = (0..60).map(|i| format!("t.{i}")).collect();
     carried_appends(&mut a, 1001, &ids, |i| format!("row {i} says a thing"));
     a.screen(100, 30);
@@ -4471,12 +4465,8 @@ fn a_selections_hold_ends_with_the_next_key() {
 }
 
 // ---------------------------------------------------------------------------
-// The reply drawn twice, once on each side of the question.
-//
-// The live pane (`TurnPane::text`) and the stored rows (`items`) are two buffers, so a rule about
-// the list cannot see a paragraph held by both. The live path hands the prose over at the row's
-// BODY; a snapshot carries the turn's text beside rows whose bodies are in `items`, so a re-attach
-// is the second door.
+// The reply drawn twice: the live pane (`TurnPane::text`) and the stored rows (`items`) are two
+// buffers, so a rule about the list cannot see a paragraph held by both.
 
 /// How many times the frame draws this text, which is the assertion a duplicate needs - a
 /// count of rows can be right while the screen shows a paragraph twice.
@@ -4956,10 +4946,8 @@ fn landed_thinking_is_drawn_once_when_the_fold_is_open() {
 }
 
 /// The marker's count is of the lines the model wrote, and the fold's own rows are the frame's: for
-/// a thought that wraps they disagree on purpose. The 12-24 sweep's US-114 watched one run read
-/// `84 thinking lines` at 80 columns and `47` at 200, because both numbers were taken over the
-/// wrapped rows; a count that moves with the terminal is a count nobody can trust. For a thought
-/// that does not wrap, the two agree - and both are checked on one frame, in both states.
+/// a thought that wraps they disagree on purpose, since a count that moves with the terminal is one
+/// nobody can trust. For a thought that does not wrap, the two agree.
 #[test]
 fn the_marker_counts_the_models_lines_and_the_fold_its_rows() {
     let mut a = app();

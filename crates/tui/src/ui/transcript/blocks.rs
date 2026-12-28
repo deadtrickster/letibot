@@ -86,9 +86,8 @@ pub(crate) fn peer_label(from: &str) -> String {
 }
 
 /// Another agent's words under a label of its own, drawn as the markdown they were written as: the
-/// label on the head of the row, the indent under it, the clock at the end of the last one. A prompt
-/// and a peer's message are both prose somebody wrote, so both go through the renderer an answer's
-/// body does - `labelled_lines` only wraps, and a brief's `## heading` read as four literal columns.
+/// label on the head of the row, the indent under it, the clock at the end of the last one. Both a
+/// prompt and a peer's message are prose somebody wrote, so both go through an answer's renderer.
 fn prose_block(
     label: &str,
     label_role: rano::style::Role,
@@ -284,9 +283,8 @@ pub(crate) fn session_text_cols(ts: u64, cfg: &RenderConfig) -> usize {
 }
 
 /// What a child was asked, as one line - shared by the subagents pane and the folded completion
-/// notice so they cannot disagree; `task`, else `prompt`. As words, not markdown: see
-/// [`one_plain_line`]. A WAIT or STOP sentence in `prompt` describes a state, not the child, so it
-/// is never the title; the child's own name is the fallback.
+/// notice so they cannot disagree; `task`, else `prompt`. As words, not markdown:
+/// [`one_plain_line`]; a wait or stop sentence names a state, so the child's name falls back.
 pub(crate) fn subagent_asked(s: &SubagentState) -> String {
     let brief = one_plain_line(&s.task);
     if !brief.is_empty() {
@@ -537,18 +535,13 @@ pub(crate) fn fold_cells(text: &str) -> Option<String> {
     })
 }
 
-/// A prompt this head has sent that the transcript does not hold yet: the shape a
-/// settled user row gets, dimmed, with `queued` where the timestamp goes.
+/// A prompt this head has sent that the transcript does not hold yet: the shape a settled user row
+/// gets, dimmed, with `queued` where the timestamp goes. `drawn` is whether something on this
+/// screen already draws these words; one function so the tail and the walk cannot disagree.
 ///
 /// ```text
 ///   ▌ queued · also bump the retry budget
 /// ```
-///
-/// At the tail of the body, where its row will land, so a message typed mid-turn never leaves the screen. Three states: `queued` (nothing
-/// has it), `unconfirmed` (a row is announced, the body is coming), unmarked (it landed).
-///
-/// One function so the tail and the walk cannot disagree about the mark. `drawn` is whether something on this screen draws these words:
-/// true for the walk, `claimed_by.is_some()` for the tail.
 pub(crate) fn echo_mark(unconfirmed: &[String], text: &str, drawn: bool) -> &'static str {
     // The snapshot's doubt outranks everything: the head cannot tell *still coming* from
     // *replaced*, so it keeps saying so.
@@ -585,11 +578,9 @@ pub(crate) fn queued_behind(mark: &str, filling: Option<&str>) -> String {
     }
 }
 
-/// The mark on a `!` line whose command the daemon has started: the head's word for the run -
-/// `running`, or `interrupting…` from the frame Esc landed on until the run's rows say how it
-/// ended, or `moving to the background…` from ctrl-o until they say where it went - and how long
-/// on the head's own clock, which keeps counting while the daemon has not answered. No clock yet (a
-/// replay before it is set) is the word alone - a call's card shows no elapsed it did not measure.
+/// The mark on a `!` line whose command the daemon has started: the head's word for the run, and
+/// how long on the head's own clock, which keeps counting while the daemon has not answered. No
+/// clock yet (a replay before it is set) is the word alone - no elapsed a call did not measure.
 pub(crate) fn running_mark_as(word: &str, started_at: u64, now_ms: u64) -> String {
     if started_at == 0 || now_ms < started_at {
         return word.to_string();

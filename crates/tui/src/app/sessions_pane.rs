@@ -106,10 +106,9 @@ pub(crate) struct Host {
     /// not draw. Fail down loudly: the list the person sees may be the
     /// built-in's or the head's own, and either way the reason their layer is not drawing it is news.
     refusals: Refusals,
-    /// The same sentences, by hook, held rather than taken: a pane draws the one for ITS hook in
-    /// the pane, because a reason that lives only on the notice line is a reason a reader who
-    /// scrolled it away discovers by reading source. Cleared when that hook answers a drawable
-    /// view again, so a repaired layer is not left accused of its last answer.
+    /// The same sentences, by hook, held rather than taken: a pane draws the one for its hook
+    /// in the pane, because a reason only on the notice line is one a reader who scrolled it away
+    /// loses. Cleared when that hook answers a drawable view again.
     owing: Mutex<std::collections::BTreeMap<String, String>>,
     /// [`App::head_older_sentence`] when this head is the older one, noted at every ask by the one
     /// door a caller reaches this host through ([`App::plugin_host`]). An answer such a head cannot
@@ -137,10 +136,8 @@ const POLL_MS: u64 = 2_000;
 pub(crate) const FIRST: [&str; 2] = ["sessions", "queue"];
 
 /// The archived group's share of the feed, on top of [`letibot_plugin::pane::SESSION_FEED_ROWS`]:
-/// the two are ONE allowance, and what the live list does not spend, a put-away row may.
-///
-/// The guest is paid for by BYTES, not by rows, and the archived group grows without end. Uncapped,
-/// a long history spends the hook's whole fuel budget and the pane draws nothing.
+/// the two are one allowance, and what the live list does not spend, a put-away row may. Uncapped,
+/// the archived group spends the hook's whole fuel budget and the pane draws nothing.
 pub(crate) const ARCHIVED_FEED_ROWS: usize = 100;
 
 #[derive(Default)]
@@ -195,18 +192,14 @@ impl Host {
 
     /// Queue a layer's failure with the sentence this caller wants read. The identity is the
     /// failure's own - layer, hook, reason - so a pane asked on every frame says this once. This
-    /// does NOT touch what a pane draws: a layer that failed may still have a drawing (the one below
-    /// it answered), and a pane row is only ever spent on a pane that has none.
+    /// does not touch what a pane draws: a failed layer may still have a drawing below it.
     fn refuse(&self, failure: &letibot_plugins::Failure, said: String) {
         self.refusals.push(Refusal::of(failure), said);
     }
 
-    /// Keep a sentence for `hook`, so the pane it is about draws it. The one thing this slot means is
-    /// *this pane has no drawing, and here is why* - the queue says it once and this holds it while
-    /// the layer keeps failing, because a notice the reader scrolled away is not the same fact as a
-    /// pane that says nothing. Three writers and no others: [`Host::drawable`]'s two arms - nothing
-    /// answered, and an answer this head cannot read - and [`App::sessions_list`]'s two refusals of
-    /// a view it cannot turn into a list.
+    /// Keep a sentence for `hook`, so the pane it is about draws it. The one thing this slot
+    /// means is that this pane has no drawing and here is why: the queue says it once and this
+    /// holds it while the layer keeps failing. A notice scrolled away is not lost.
     pub(crate) fn owes(&self, hook: &str, said: String) {
         if let Ok(mut owing) = self.owing.lock() {
             owing.insert(hook.to_string(), said);
@@ -412,11 +405,9 @@ impl Host {
         }
     }
 
-    /// Stage one of a host for this session's folder: every placed layer, and of the binary's own
-    /// the ones a person reaches first ([`FIRST`]) - with the rest of the table answered beside it,
-    /// to compile after ([`compile_the_rest`]). Crate-visible so a test can time the stages.
-    /// Admission is `letibot_plugins::admit`'s, and a trust pin taken here is read by the daemon's
-    /// stack at its next poll.
+    /// Stage one of a host for this session's folder: every placed layer, and of the binary's
+    /// own the ones a person reaches first ([`FIRST`]), with the rest compiling after
+    /// ([`compile_the_rest`]). Crate-visible so a test can time the stages.
     pub(crate) fn open(
         session: &str,
         workspace: &Path,
@@ -476,10 +467,9 @@ impl Host {
         host
     }
 
-    /// Stage two: stack the rest of the table as the build thread compiled it. What would not go is
-    /// said once, in the sentence every door uses; and the one answer the cache keeps and every card
-    /// kept by row are dropped, because a hook nobody answered a moment ago has a layer now.
-    /// Crate-visible so a test can time the two stages.
+    /// Stage two: stack the rest of the table as the build thread compiled it. What would not go
+    /// is said once, in the sentence every door uses, and the cache and the cards kept by row are
+    /// dropped, because a hook nobody answered a moment ago has a layer now.
     pub(crate) fn finish(&mut self, rest: Rest) {
         let failed: Vec<String> = rest
             .into_iter()
@@ -748,10 +738,9 @@ impl Host {
         }
     }
 
-    /// The answer a hook gave, as the pane's view - and a sentence KEPT when it is not one. An
-    /// answer this head cannot read is otherwise silent, and the empty pane reads as an empty
-    /// daemon. A head older than its daemon gets the BUILD's sentence and names no layer. `fresh`
-    /// is the resolution just made and its time; `None` is a cache hit.
+    /// The answer a hook gave, as the pane's view - and a sentence kept when it is not one, since
+    /// an unreadable answer is otherwise silent and the empty pane reads as an empty daemon.
+    /// `fresh` is `None` on a cache hit; a head older than its daemon names no layer.
     fn drawable(
         &self,
         answer: Option<&Value>,
@@ -893,9 +882,8 @@ impl Host {
     }
 
     /// Say why a row was drawn the head's way rather than a layer's: queued under the hook it
-    /// answered, so a frame that draws the row again does not say it again. A card layer's refusal
-    /// is not a pane with no list - the head's own readers draw the row - so nothing is owed to a
-    /// pane here.
+    /// answered, so a frame that draws the row again does not say it again. It is not a pane
+    /// with no list, so nothing is owed to a pane here.
     pub(crate) fn complain(&self, hook: &str, why: String) {
         self.refusals
             .push(Refusal::new("", Some(hook), why.clone()), why);
@@ -1142,10 +1130,8 @@ impl App {
         self.sessions_host.borrow()
     }
 
-    /// Ask for this folder's stack before any pane needs it. A head with a loop calls this when it
-    /// opens ([`App::preload_layers`]) and on every tick after ([`App::clock`]), so the build starts
-    /// with the head and the first `ctrl-s` finds the panes' layers compiled. It is the pane's own
-    /// door - it collects a landed build and starts one when none is in flight - so one place
+    /// Ask for this folder's stack before any pane needs it: the build starts with the head and the
+    /// first `ctrl-s` finds the panes' layers compiled. It is the pane's own door, so one place
     /// decides what is built and when.
     pub(crate) fn warm_plugin_layers(&self) {
         if self.preload_layers.get() {
@@ -1183,9 +1169,8 @@ impl App {
     }
 
     /// Start this folder's stack on a thread of its own, in two stages: the host once the panes'
-    /// layers are in, the rest of the table after it. A thread this process cannot start is not a
-    /// reason to lose the layer: the frame builds it where it stands and pays what the thread
-    /// would have taken.
+    /// layers are in, the rest of the table after it. A thread this process cannot start is not
+    /// a reason to lose the layer: the frame builds it where it stands and pays the cost.
     fn start_host_build(&self, workspace: &Path) {
         self.start_host_build_with(workspace, Arc::new(RanoLoader));
     }
@@ -1496,9 +1481,8 @@ impl App {
             }
         }
         // The archived group is the half of this feed that grows without end, and it rides the same
-        // ask as the live list: a store with a long history has thousands of put-away sessions and
-        // no more live ones. It is cut against the SAME allowance, so one ask's cost does not follow
-        // the store's age - see [`ARCHIVED_FEED_ROWS`] for what an uncapped one costs.
+        // ask as the live list. It is cut against the same allowance, so one ask's cost does not
+        // follow the store's age - see [`ARCHIVED_FEED_ROWS`].
         let asked_archived: Vec<&SessionBrief> = self
             .archived
             .iter()
@@ -1657,10 +1641,9 @@ impl App {
         })
     }
 
-    /// Which rows the session list's filter keeps, over title, slug, project, workspace and id.
-    /// The line is read by `app::query`, so a `"quoted phrase"` and a `re:` pattern narrow this
-    /// list exactly as they narrow a pane's, and only the ladder's letters-in-order rung is the
-    /// fallback a real containment drops.
+    /// Which rows the session list's filter keeps, over title, slug, project, workspace and id. The
+    /// line is read by `app::query`, so a `"quoted phrase"` and a `re:` pattern narrow this list as
+    /// they narrow a pane's.
     fn filter_hits(&self, place: &[Placement], project_name: &dyn Fn(&str) -> String) -> Hits {
         let q = Query::parse(&self.picker_filter);
         if q.is_empty() {
@@ -1762,10 +1745,9 @@ impl App {
         self.picker_size.set((w, h));
         match self.sessions_list(w, h) {
             Some(list) => list,
-            // Still compiling, or unanswered: one line about the LIST, never a second list of it.
-            // And when the layer has a reason, the reason: *no layer answered* printed over a
-            // layer whose answer this head refused is the sentence that made an empty pane read
-            // as an empty daemon.
+            // Still compiling, or unanswered: one line about the list, never a second list of it.
+            // And when the layer has a reason, the reason: the pane's unanswered line over a
+            // layer whose answer this head refused makes an empty pane read as an empty daemon.
             None => match self.the_list_owed() {
                 Some(line) => self.saying(&line, w),
                 None => self.saying(sdk::UNANSWERED, w),

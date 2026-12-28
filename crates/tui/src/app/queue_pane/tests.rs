@@ -131,8 +131,7 @@ fn a_head() -> App {
     a.queues_all = a_snapshot();
     a.rescope_queues();
     a.now_ms = 1_700_100;
-    // The snapshot arrived at `at_ms`; the head has held it 100 ms, which is what makes `now_ms`
-    // 1_700_100 and every age below the difference between two numbers the fixture names.
+    // The snapshot's `at_ms` is 100 ms before `now_ms`, so every age below is the fixture's own.
     a.queues_got_ms = 1_700_000;
     a
 }
@@ -170,7 +169,7 @@ fn the_feed_carries_the_hosts_clock_and_its_scope() {
 fn the_feeds_clock_moves_once_a_second_and_not_once_a_frame() {
     let mut a = a_head();
     let first = a.queue_feed();
-    // Within the second, the input is the SAME input - 899 ms of frames, one answer.
+    // Within the second the input is the same one - 899 ms of frames, one answer.
     a.now_ms += 899;
     assert_eq!(
         a.queue_feed(),

@@ -92,8 +92,7 @@ fn the_quit_card_offers_both_exits_and_defaults_to_the_cheap_one() {
         !screen.contains("stop with the daemon"),
         "nothing is running, so nothing is claimed to die: {screen}"
     );
-    // And the footer names the keys this card actually takes - it does not
-    // say "ctrl+c again to exit", which a third press no longer does.
+    // The footer names the keys this card actually takes, not one it does not honour.
     assert!(screen.contains("esc stays"), "{screen}");
     assert!(!screen.contains("ctrl+c again to exit"), "{screen}");
 

@@ -53,11 +53,9 @@ impl App {
                         && k.answer.is_some()
                         && !matches!(b.stored_end, Some(StoredEnd::MidTurn))
                     {
-                        // `false` may retire a row that has already completed: the finish this row is still running on
-                        // happened before the list was cut, and the child holds the answer the daemon published. NOT
-                        // while the store's last row is a turn in flight: a child woken for a later turn is running
-                        // with the PREVIOUS turn's answer still on its row, and `running` is round-level - false for
-                        // the whole of a round's tool calls - so that pair is a working child, not a finished one.
+                        // `false` may retire a row that has already completed: the finish it is
+                        // still running on happened before the list was cut. Not while the store's
+                        // last row is a turn in flight - a woken child holds the previous answer.
                         String::new()
                     } else if k.state == "running"
                         && let Some(StoredEnd::Answered { first_line }) = &b.stored_end
@@ -84,11 +82,9 @@ impl App {
                     if k.slug.is_empty() {
                         k.slug = b.slug.clone();
                     }
-                    // The same for the brief. A child's later turn names its state and not what it
-                    // was asked (`say_a_childs_turn` sends an empty `task`), and a snapshot's fold
-                    // replaces a row rather than merging it, so a head that took the tree from a
-                    // `Hello` had no brief left to title the row with. The store titles a child
-                    // session by the first line of the brief it was spawned with - the same text.
+                    // The same for the brief. A child's later turn names its state and not
+                    // what it was asked (`say_a_childs_turn` sends an empty `task`), and a
+                    // snapshot's fold replaces a row, so the store's title is the brief.
                     if k.task.is_empty() {
                         k.task = b.title.clone();
                     }
@@ -209,10 +205,9 @@ impl App {
         rows.into_iter().skip(self.pane_scroll).take(room).collect()
     }
 
-    /// [`App::pane_window`] for a pane whose rows a `/` filter narrows: the filter's own line takes
-    /// the first row of the body, and `kept` is the count it says - the rows the query kept, not the
-    /// lines the pane drew. The window's own numbers stay the BODY's, so the recorded stop rows, the
-    /// keys' scroll and the click map keep one coordinate system.
+    /// [`App::pane_window`] for a pane whose rows a `/` filter narrows: the filter's own
+    /// line takes the first row of the body, and `kept` is the count it says - the rows
+    /// the query kept, not the lines the pane drew. The window's numbers stay the body's.
     pub(crate) fn filtered_window(
         &mut self,
         rows: Vec<String>,
@@ -302,8 +297,9 @@ pub(crate) struct SubagentState {
     /// A turn is generating in this child at this instant: the daemon's session list's own word, and a measurement of
     /// now rather than of a life. It is the one fact that may move a row up the list.
     pub(crate) generating: bool,
-    /// The legacy field and the pre-`task` fallback: the subtask's first line while opening, and the child's answer's
-    /// first line once it has finished. A new row reads [`SubagentState::task`]; this is here for an older daemon.
+    /// The pre-`task` fallback: the subtask's first line while opening, and the child's answer's
+    /// first line once it has finished. A new row reads [`SubagentState::task`]; an older daemon
+    /// fills only this.
     pub(crate) prompt: String,
     pub(crate) role: String,
     /// The subtask in full, from the event's `task`. Empty against a daemon that
@@ -334,10 +330,9 @@ impl SubagentState {
         child_name(&self.slug, &self.session_id)
     }
 
-    /// Whether this child is done: the one thing the pane's two groups are made of, and the count above the composer
-    /// too. Anything that is not `queued`, `running`, `opening`, `stopping` or `held` is finished, a rebuilt row included -
-    /// a QUEUED child has not started yet, a HELD one has answered but is still this session's work, and a
-    /// STOPPING one has not ended yet, so none of the three is one of the finished.
+    /// Whether this child is done: what the pane's two groups are made of, and the count above the
+    /// composer. Anything not `queued`, `running`, `opening`, `stopping` or `held` is finished - a
+    /// queued child has not started, a held one is still this session's work.
     pub(crate) fn is_finished(&self) -> bool {
         !matches!(
             self.state.as_str(),
@@ -365,9 +360,7 @@ impl SubagentState {
 
     /// What stops a READ of this child, or `None` when there is something to read: `opening` is the
     /// daemon still building the session, `queued` sits on the `[subagents]` cap before it opens one.
-    /// The doors that look without moving ask it (`p`, `M`, a todo row's `waits on` link), and so does
-    /// Enter now: a child with no session gets the page rather than a trip that cannot land
-    /// ([`App::open_child_page`]).
+    /// Enter, `p` and `M` all ask it: a child with no session gets the page, not a trip.
     pub(crate) fn no_session_yet(&self) -> Option<&'static str> {
         match self.state.as_str() {
             "opening" => Some("still opening"),
@@ -384,11 +377,9 @@ impl SubagentState {
             .filter(|s| !s.is_empty())
     }
 
-    /// Whether this row's `prompt` is the daemon's sentence about a STATE rather than what the child
-    /// was asked. A HELD child's is the wait its turn ended over, a QUEUED one's the note about the
-    /// cap, and a STOPPING one's whatever the row said last, because a stop carries no words of its
-    /// own and the wait the hold put there stays. The pane draws the first two under the row; as a
-    /// title they say which state the child is in and not WHICH child it is.
+    /// Whether this row's `prompt` is the daemon's sentence about a state rather than
+    /// what the child was asked: a held child's is the wait its turn ended over, a
+    /// queued one's the note about the cap, a stopping one's whatever it said last.
     pub(crate) fn prompt_is_state(&self) -> bool {
         self.held_for().is_some() || self.queued_for().is_some() || self.state == STOPPING_STATE
     }

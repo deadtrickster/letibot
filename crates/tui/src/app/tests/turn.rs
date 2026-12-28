@@ -135,9 +135,8 @@ fn the_status_row_survives_a_tool_call() {
         "so the row is still drawn: {:?}",
         a.turn_status(120)
     );
-    // And a second round does not move the base. Round
-    // two's `TurnStarted` arrives three seconds later carrying the SAME `began_ms`, and the clock
-    // must not restart at it - that is the `2.1s` a minute into a turn the operator reported.
+    // And a second round does not move the base: round two's `TurnStarted` carries the same
+    // `began_ms` three seconds later, and the clock must not restart at it.
     a.apply(started(5, 4_000, "t2", 1_000));
     a.clock(6_000);
     let line = a.turn_status(120);
@@ -230,9 +229,8 @@ fn the_prefill_line_reads_as_nearly_done_when_the_prompt_was_mostly_cached() {
     )));
     let line = a.turn_status(120);
     assert!(line.contains("prefill 97%"), "{line}");
-    // The counts live in the header's ctx/cached readout; the line keeps what
-    // the header cannot show - the expansion rate. 1,800 computed tokens in
-    // 900 ms.
+    // The counts live in the header's ctx/cached readout; the line keeps what the header cannot
+    // show - the expansion rate.
     assert!(line.contains("2000 tok/s"), "{line}");
     assert!(!line.contains("cached"), "{line}");
     // And it never wraps, at any width.
@@ -241,9 +239,8 @@ fn the_prefill_line_reads_as_nearly_done_when_the_prompt_was_mostly_cached() {
     }
 }
 
-/// One frame of a scripted prefill: `(arrived_ms, cache, processed, time_ms)`, against a 40,000-token
-/// prompt. The head's own clock is the daemon's here, so a frame's `arrived_ms` is what the envelope
-/// carries and the turn starts at `STARTED`.
+/// One frame of a scripted prefill: `(arrived_ms, cache, processed, time_ms)`. The head's own clock
+/// is the daemon's here, so a frame's `arrived_ms` is what the envelope carries.
 const STARTED: u64 = 1_000;
 const PROMPT: u64 = 40_000;
 
@@ -277,8 +274,7 @@ fn a_stream(a: &mut App, frames: &[(u64, u64, u64, u64)]) {
     }
 }
 
-/// The rate ramps 400 -> 2,000 tok/s over ten seconds, and the row follows the last window rather
-/// than the average: at this point the average is 1,200 and the server is running at 2,000.
+/// The row follows the prefill's last window rather than the average over the whole prompt.
 #[test]
 fn a_ramping_prefill_reads_as_the_last_window_and_not_the_average() {
     let mut a = app();
@@ -305,7 +301,7 @@ fn a_ramping_prefill_reads_as_the_last_window_and_not_the_average() {
         "the last window, not 1,200: {line}"
     );
     assert!(!line.contains("1200 tok/s"), "{line}");
-    // The estimate is from that rate: 28,000 tokens left at 2,000 a second.
+    // The estimate comes from that rate and the tokens still left.
     assert!(line.contains("~14.0s left"), "{line}");
     // And the wait before the server said anything is its own number.
     assert_eq!(
@@ -352,7 +348,7 @@ fn a_flat_prefill_reads_its_own_rate() {
         .collect();
     a_stream(&mut a, &frames);
     let line = a.turn_status(120);
-    // 12,000 processed in 6,000 ms: the same number either way.
+    // A flat ramp: the rate is the same whichever window it is read from.
     assert!(line.contains("2000 tok/s"), "{line}");
     assert!(line.contains("~14.0s left"), "{line}");
     // And a wait of exactly a second is still a wait worth saying.
@@ -476,8 +472,7 @@ fn a_turn_that_only_thinks_and_writes_calls_still_draws_its_row() {
         "the glyph moves with no event: {first} → {later}"
     );
     assert!(later.contains("3.0s"), "and the clock with it: {later}");
-    // One row, at every width - the property its history warns about, because it was once a
-    // legend on the composer's border where the edge truncated it.
+    // One row, at every width.
     for w in [24usize, 40, 60, 80, 120, 200] {
         assert!(!a.turn_status(w).contains('\n'), "one row at w={w}");
     }
@@ -1012,7 +1007,6 @@ fn while_a_turn_runs_the_header_shows_no_clock() {
     let header = a.header_line(200);
 
     // The row says the turn's elapsed, and it is the only clock on screen.
-    // 151204 - 1000 = 150204 ms, spelled `2m30s`.
     assert!(row.contains("2m30s"), "the row's clock: {row}");
     assert!(
         !header.contains("4.5s"),
@@ -1024,18 +1018,16 @@ fn while_a_turn_runs_the_header_shows_no_clock() {
     );
 
     // And the rate goes with the clock, for the clock's reason: the last round's rate beside the
-    // composer row's live one is two `tok/s` in one frame that disagree (the 12-24 sweep measured
-    // `3` against `39`), and whichever is wrong reads as a defect. The out-count stays: it is the
-    // round's own fact and nothing else on the screen says it.
+    // composer row's live one is two `tok/s` in one frame that disagree. The out-count stays: it is
+    // the round's own fact and nothing else on the screen says it.
     assert!(
         !header.contains("tok/s"),
         "the header shows the last ROUND's rate beside a running turn: {header}"
     );
     assert!(header.contains("900 out"), "{header}");
 
-    // Idle again, both come back as the last turn's settled facts: the round's 900 tokens over
-    // 4474 ms and its wall-ms, untouched by the ending. The call finishes first: a call still
-    // running keeps the turn busy past its `TurnEnded`.
+    // Idle again, both come back as the last turn's settled facts, untouched by the ending. The
+    // call finishes first: a call still running keeps the turn busy past its `TurnEnded`.
     a.apply(ServerFrame::Event(env(
         4,
         SessionEvent::ToolFinished {
@@ -1183,7 +1175,7 @@ fn the_work_in_flight_animates_on_the_heads_own_timer() {
         "a turn in flight owes a frame every tick, with nothing arriving"
     );
     let later = a.screen(100, 30);
-    // The elapsed counts up from the START the daemon gave - 1.0s - and not from the last frame.
+    // The elapsed counts up from the start the daemon gave, not from the last frame.
     let row = later
         .iter()
         .find(|r| r.contains("Responding"))
@@ -1713,10 +1705,9 @@ fn a_boundary_nobody_measured_does_not_split_the_run() {
     );
 }
 
-/// The work in flight is ONE fold with the run it is about to join, even for a turn that has
-/// committed no row yet (`Sessions::wake` opens one with no prompt row, putting two folds on
-/// adjacent lines). Driven through the live path one frame at a time. See [`run_carries_live`]: a
-/// run of an EARLIER turn's rows must not fold the live counts in.
+/// The work in flight is one fold with the run it is about to join, even for a turn that has
+/// committed no row yet (`Sessions::wake` opens one with no prompt row), and a run of an earlier
+/// turn's rows must not fold the live counts in.
 #[test]
 fn thinking_that_is_still_arriving_is_one_fold_with_the_run_it_will_join() {
     /// One display line at this frame's width.
@@ -2500,13 +2491,9 @@ fn the_waiting_line_says_how_long_it_has_held() {
     );
 }
 
-/// The one figure the status row carries, and its exact shape.
-///
-/// [`no_counter_rides_the_status_line_and_a_dead_one_never_did`] pins the turn LINE bare: no count
-/// of the round's tokens, of the prompt, or of anything the model has already said reaches it. This
-/// pins the single exception and its boundary - the length of the call markup arriving right now,
-/// which is a fact about something that is not on the screen yet, drawn on the status ROW and never
-/// on the turn line, with the call's own name beside it.
+/// The one figure the status row carries: the length of the call markup arriving right now, which
+/// is a fact about something not on the screen yet, drawn on the status row and never on the turn
+/// line. [`no_counter_rides_the_status_line_and_a_dead_one_never_did`] pins the line bare.
 #[test]
 fn the_only_figure_the_status_row_carries_is_the_markup_being_written() {
     let mut a = app();

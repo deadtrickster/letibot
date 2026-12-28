@@ -294,11 +294,9 @@ fn a_click_on_a_running_digests_card_opens_its_part_reader() {
     );
 }
 
-/// The hand over a live card is a promise that the click acts.
-/// A call that is merely running answers a click with one sentence - its body arrives when it
-/// returns - so its card keeps no hand, while a running `digest` with a part reader reading now
-/// opens that reader and keeps the hand. The wall's sentence is unchanged either way: the card is
-/// still a target, and still says why it opened nothing (`a_running_calls_card_is_a_target_and_says_there_is_nothing_yet`).
+/// The hand over a live card is a promise that the click acts. A call that is merely running
+/// answers a click with one sentence - its body arrives when it returns - so its card keeps no
+/// hand, while a running `digest` with a part reader reading now opens it and keeps the hand.
 #[test]
 fn the_hand_over_a_live_card_is_where_the_click_acts() {
     let mut a = a_call_in_flight("bash");

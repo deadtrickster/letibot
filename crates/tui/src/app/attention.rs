@@ -190,9 +190,8 @@ impl App {
     /// that shrank (a switch, a resync) is walked again from the top.
     pub(crate) fn queue_image_uploads(&mut self) {
         // The size follows the window: every image already in the terminal is placed again at the
-        // box this frame's width gives (a placement command each, no bytes), so the rows the
-        // renderers draw match what the terminal fills. A mermaid card's box is the transcript's
-        // width, which moves wherever the frame's does, so both numbers are compared.
+        // box this frame's width gives (no bytes), so the rows drawn match what the terminal fills.
+        // A mermaid card's width moves with the frame's, so both numbers are compared.
         let box_cols = rano::term::graphics::image_box(self.cfg.width);
         let cards_cols = crate::ui::transcript::mermaid::card_width(self.cfg.width);
         if (box_cols, cards_cols) != self.images_box {

@@ -707,9 +707,9 @@ fn splice_rows(content: &mut rano::agent::pane::PaneLines, at: usize, rows: Vec<
 /// otherwise, the block goes at the end instead of being dropped.
 const SEAT_BEFORE: &str = "the repo's TODO.md";
 
-/// The repo's `TODO.md` as a section map with its items under each heading: a parent is DONE when
-/// every child is, and org's own cookie - `[2/7]` - says how far along the rest are. Read fresh on
-/// every pane-open, because the file is the operator's to edit and a cached map is somebody else's.
+/// The repo's `TODO.md` as a section map with its items under each heading: a parent is done when
+/// every child is, org's own cookie - `[2/7]` - says how far along the rest are, and a heading with
+/// no items carries none. Read fresh on every pane-open: the file is the operator's to edit.
 ///
 /// ```text
 ///   [x] Phase 0 — repo                        [2/2]
@@ -720,8 +720,6 @@ const SEAT_BEFORE: &str = "the repo's TODO.md";
 ///       [~] S2 the session picker
 ///       [ ] S3 the mode card
 /// ```
-///
-/// A heading with no items is not done and carries no cookie or box, as in org.
 pub(crate) fn repo_todos_map(workspace: &str) -> Vec<TodoRow> {
     // The list's own resolution, not the repository's: `gitfield::todos_path` prefers the workspace's
     // `TODO.md` and falls back to the project's, so a session in `Projects/x` whose repository is

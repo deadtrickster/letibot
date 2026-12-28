@@ -156,10 +156,8 @@ const WANTED: &[&str] = &[
 ];
 
 /// The one program that reads the pasteboard: `argv[0]` is [`WANTED`] joined, `argv[1]` the path
-/// stem to write under. It answers `data:<type> <path>` for the first flavour that is there, or
-/// `types:<list>` with none of them. JavaScript for Automation and not AppleScript's `the
-/// clipboard`: that command coerces the picture into every standard type before answering, and
-/// this asks for the one type.
+/// stem to write under; it answers `data:<type> <path>` or `types:<list>`. Not AppleScript's
+/// `the clipboard`, which coerces the picture into every standard type before answering.
 #[cfg(target_os = "macos")]
 const CLIPBOARD_JS: &str = r#"function run(argv) {
 	ObjC.import("AppKit");
@@ -1079,8 +1077,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// A drag-and-drop pastes SEVERAL, space-separated with the spaces escaped - the shape
-    /// every terminal on this box produces, and the one a naive `split_whitespace` breaks.
+    /// A drag-and-drop pastes several paths, space-separated with the spaces escaped - the shape
+    /// terminals produce, and the one a naive `split_whitespace` breaks.
     #[test]
     fn several_names_and_an_escaped_space_are_all_paths() {
         let d = dir("several");

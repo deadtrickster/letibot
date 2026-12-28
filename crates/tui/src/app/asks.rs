@@ -48,8 +48,7 @@ pub(crate) struct SecretAsk {
 
 /// A command of the operator's own waiting for an answer, drawn in the open on purpose.
 /// Kept apart from `SecretAsk` in type, field, buffer and frame so no secret can borrow this
-/// channel. Only a card the daemon RAISED ON A READING is kept: one raised on the absence of a
-/// reading is no question, and is said as a sentence instead (`App::operator_unreadable`).
+/// channel. Only a card the daemon raised on a reading is kept (`App::operator_unreadable`).
 #[derive(Debug, Clone)]
 pub(crate) struct PromptAsk {
     pub(crate) req_id: String,

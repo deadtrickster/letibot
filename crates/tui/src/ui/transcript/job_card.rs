@@ -1,16 +1,10 @@
-//! A background job's completion notice, drawn as two lines a job - and its whole card one
-//! click away.
-//!
-//! The row is the daemon's `completion_notice`, a `[job] …` user row, and the model's text is untouched.
+//! A background job's completion notice, drawn as two lines a job - and its whole card one click
+//! away. The row is the daemon's `[job] …` user row, and every line of it must be accounted for.
 //!
 //! ```text
 //! j1042 · build-and-test-null · exited 0 2m54s · bash -c 'cd /home/dead/Projects/dbtest/pg-n…
 //!   ⎿ test result: ok. 12 passed; 0 failed
 //! ```
-//!
-//! The job line, then the last line the job wrote, since a build says how it went at its end; the tail is read once per job and only for a
-//! notice on screen. Every line of the notice must be accounted for, or it is `None` and drawn as before; the parser is pinned against
-//! `app/tests/fixtures/job_notice_*.txt`.
 
 use std::collections::HashMap;
 

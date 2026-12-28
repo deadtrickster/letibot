@@ -197,15 +197,9 @@ fn a_broken_builtin_says_so_and_draws_no_second_list() {
     std::fs::remove_dir_all(&tmp).ok();
 }
 
-/// A layer that answers something the host will not draw is no answer, and it is SAID: the pane
-/// draws the one line naming the refusal, and the whole sentence goes to the head's notice line. A
-/// refusal that hid behind a second drawing is exactly what this pane no longer has.
-///
-/// The pane's line is the REASON and not `sdk::UNANSWERED`: that line says *no layer answered, which
-/// is a defect*, and a layer that answered a document this head refused is not the same fact - the
-/// reader who filed the bug behind this row read *no layer answered* over a layer that had answered,
-/// and concluded the daemon had no sessions. The reason leads the row because a narrow pane cuts its
-/// end.
+/// A layer that answers something the host will not draw is no answer, and it is said: the pane
+/// draws one line naming the reason - not `sdk::UNANSWERED`, which reads as no layer answered - and
+/// the notice line carries the rest. The reason leads the row: a narrow pane cuts its end.
 #[test]
 fn an_answer_that_is_not_a_list_is_said_and_draws_no_second_list() {
     /// A layer that answers a document with no tree in it: a view, but not one this pane can use.
@@ -304,9 +298,8 @@ fn an_answer_that_is_not_a_pane_at_all_is_said_and_drawn() {
 }
 
 /// A head older than its daemon cannot read a newer build's list either, and that is not its
-/// layer's fault: the pane names the build and the way out, and does not send the reader after a
-/// layer that answered a document a head from the daemon's install would draw. The same answer at
-/// the daemon's own build is the layer's, as the test above says.
+/// layer's fault: the pane names the build and the way out. The same answer at the daemon's own
+/// build is the layer's.
 #[test]
 fn a_head_older_than_the_daemon_does_not_blame_the_sessions_layer_for_an_unreadable_answer() {
     struct AString;
@@ -362,11 +355,9 @@ fn a_head_older_than_the_daemon_does_not_blame_the_sessions_layer_for_an_unreada
     std::fs::remove_dir_all(&tmp).ok();
 }
 
-/// A layer that burns the whole budget one call may have is not a layer that trapped for nothing, and
-/// the person is owed both halves: what the engine said, and that the fuel ran out. The engine's own
-/// error text names no fuel at all, because it is a wasm backtrace, the same words any trap arrives
-/// in; so the witness is `fuel()` having reached `budget()`, and the spent half is the head's to build
-/// - BESIDE the words, after them, never in their place.
+/// A layer that burns the whole budget one call may have is owed both halves: what the engine said,
+/// and that the fuel ran out. The engine's error text names no fuel - it is a wasm backtrace any
+/// trap arrives in - so the witness is `fuel()` having reached `budget()`.
 #[test]
 fn a_layer_that_spends_its_whole_budget_is_said_with_what_the_engine_said() {
     let mut a = a_head_with_a_spender(50_000_000);
@@ -399,10 +390,9 @@ fn a_layer_that_spends_its_whole_budget_is_said_with_what_the_engine_said() {
     );
 }
 
-/// The number the sentence prints is what the call SPENT, never its budget standing in for it. A
+/// The number the sentence prints is what the call spent, never its budget standing in for it: a
 /// module may report more than its budget (an engine counts what it burned past the line, a table
-/// says what it likes): the old sentence printed the budget and called that the spend - *5 ms of its
-/// 50000000 fuel budget* about a call nobody had measured.
+/// says what it likes).
 #[test]
 fn the_number_in_the_sentence_is_the_spend_and_never_the_budget() {
     let a = a_head_with_a_spender(60_000_000);
@@ -464,14 +454,9 @@ fn a_head_with_a_spender(burnt: u64) -> App {
     a
 }
 
-/// The same sentence, built from a REAL spent budget: the binary's own `sessions` layer, handed
-/// [`the_sessions_feed_that_spends_the_budget`]. The engine traps at `fuel 50000000` in ~30 ms, and
-/// what the person reads has to be the spend, the milliseconds and the engine's words - the same
-/// words the fake above draws in the pane.
-///
-/// This is also the one test that keeps the SENTENCE honest against the engine rather than against a
-/// fixture of it: `spent` needs `Module::fuel() >= Module::budget()` on a real rano module, which is
-/// the only witness a spent budget has (the trap text names no fuel).
+/// The same sentence, built from a real spent budget: the binary's own `sessions` layer, handed
+/// [`the_sessions_feed_that_spends_the_budget`]. What the person reads is the spend, the
+/// milliseconds and the engine's words - the same words the fake above draws in the pane.
 #[test]
 fn the_real_layer_spending_its_budget_is_said_with_its_milliseconds() {
     let (stack, workspace) = the_builtins_through_the_real_engine("spent-real");
@@ -538,13 +523,9 @@ fn the_builtins_through_the_real_engine(tag: &str) -> (Stack, PathBuf) {
     (stack, workspace)
 }
 
-/// The verdict is about THIS call, on the real engine. The same `b-sessions` module that spent its
-/// whole budget on one call reads ZERO for the next one, refused by rano before any guest ran, and the
-/// stack records that second call as a failure in rano's own words - never as a second spent budget.
-/// rano zeroes its reading at the top of every call (`self.fuel.store(0)` in `call_bytes`: *A call
-/// that never ran a guest must not report the previous call's fuel as its own*), and the stack reads
-/// the number straight after the call it judges. The operator's pane read *5 ms* and was taken for a
-/// stale reading; it was this call's, and it was real.
+/// The verdict is about this call, on the real engine: the module that spent its whole budget on
+/// one call reads zero for the next, refused by rano before any guest ran, and rano zeroes its
+/// reading at the top of every call. The stack reads the number after the call it judges.
 #[test]
 fn a_quick_error_after_a_spent_call_is_not_spent_on_the_real_engine() {
     let (stack, workspace) = the_builtins_through_the_real_engine("per-call");
@@ -570,10 +551,9 @@ fn a_quick_error_after_a_spent_call_is_not_spent_on_the_real_engine() {
     std::fs::remove_dir_all(&workspace).ok();
 }
 
-/// The accusation is not permanent: a layer that answers a drawable view again pays its sentence back,
-/// or a repaired layer is drawn under the reason for its last answer. The second frame asks again
-/// because the pane's size moved, which is a different input - the one-slot cache would otherwise
-/// hand back the old answer and prove nothing.
+/// The accusation is not permanent: a layer that answers a drawable view again pays its sentence
+/// back. The second frame asks again because the pane's size moved - a different input, or the
+/// one-slot cache would hand back the old answer and prove nothing.
 #[test]
 fn a_layer_that_answers_a_view_again_pays_its_sentence_back() {
     /// `bad` the first time, a tree after that.

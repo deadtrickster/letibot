@@ -183,10 +183,9 @@ impl App {
             } else {
                 format!("Compacting half {} of {}", c.half, c.halves)
             };
-            // The bar, its counts and its rate are the SERVER's: `processed` is a fraction of the
-            // frame's own `total`. The prompt's SIZE is the model's count (the server's total, else
-            // the provider's usage or the measured ledger pair). The ledger's own count rides only
-            // with its unit NAMED: on a door with another tokenizer it is a different number.
+            // The bar, its counts and its rate are the server's: `processed` is a fraction of the
+            // frame's own `total`. The prompt's size is the model's count - the server's
+            // total, else the provider's usage or ledger pair; a ledger count only with its unit.
             let frame = c.prefill.frame();
             let reading = frame.filter(|f| f.processed > 0 && f.processed < f.total);
             // `(tokens, estimated?)`, in the order the sources are believed.

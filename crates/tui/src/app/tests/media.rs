@@ -392,8 +392,8 @@ fn the_chip_fallback_names_the_model_and_its_box() {
 /// with the file's name and size (and the duration where ffprobe can name it).
 #[test]
 fn a_video_attachment_is_routed_to_a_video_chip() {
-    // A file named and headed like an MP4: the routing reads the name first, which is what can be
-    // proved without ffmpeg on this box.
+    // A file named and headed like an MP4: routing reads the name first, so the fixture needs no
+    // ffmpeg.
     let mut bytes = vec![0u8; 24];
     bytes[4..8].copy_from_slice(b"ftyp");
     let path = fixture("clip.mp4", &bytes);

@@ -1,9 +1,6 @@
-//! The session list at the scale a daemon actually reaches: five hundred live sessions, a store with
-//! a long history of put-away ones, and one guest whose budget one ask may burn.
-//!
-//! The guest pays fuel per BYTE of the feed, so an uncapped archived group spends the whole budget
-//! and the pane draws nothing. `ARCHIVED_FEED_ROWS` caps it; `a_store_with_a_long_history...` pins
-//! it.
+//! The session list at the scale a daemon reaches: five hundred live sessions, a store with a long
+//! history of put-away ones, and one guest that pays fuel per byte of the feed, so an uncapped
+//! archived group would spend the whole budget and draw nothing.
 
 use super::*;
 use crate::app::sessions_pane::{self, ARCHIVED_FEED_ROWS};
@@ -42,15 +39,9 @@ fn a_head_with(n: usize, depth: usize) -> App {
     a
 }
 
-/// The condition a five-hundred-session frame has to meet: ONE ask of the guest, that ask inside the
-/// hook's fuel budget, and the list actually drawn. Not a wall clock - this Mac runs other sessions'
-/// builds at load 20+, so a duration measured here is the neighbours' as much as the pane's, and a
-/// bound that fails for the box's reasons teaches a reader to ignore it. The number that IS the
-/// pane's own is the fuel: it is what the guest did, counted by the engine.
-///
-/// A fresh process's FIRST draw is not in this bound either: a head compiles its built-in layers
-/// there, on a thread of its own (`App::start_host_build`), and a pane opened before its layer is
-/// in draws `sdk::LOADING` - never on the frame. A test's `host_inline` door pays it where it stands.
+/// The condition a five-hundred-session frame must meet: one ask of the guest, inside the hook's
+/// fuel budget, and the list drawn. Fuel is the pane's own number; a duration here is the box's
+/// neighbours' too. A fresh process's first draw is out of scope - it builds its layers.
 #[test]
 fn five_hundred_sessions_are_one_ask_inside_the_fuel_budget() {
     let a = a_head_with(500, 1);

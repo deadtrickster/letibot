@@ -437,8 +437,7 @@ pub(crate) struct RoomsView {
 impl RoomsView {
     /// The label the roster holds for a principal, looked up by the identity it is authored by and
     /// never by the label itself: that is what makes a renamed seat read under its new name. `None`
-    /// where no row carries the principal, where the row's name is only its identity again, and for
-    /// a roster from a coordinator that sends no identity - those rows keep the older rules.
+    /// where no row carries the principal, and where the row's name is only its identity again.
     pub(crate) fn roster_label(&self, handle: &str) -> Option<String> {
         self.roster.values().flatten().find_map(|m| {
             (!m.id.is_empty() && m.id == handle && !m.name.is_empty() && m.name != m.id)
@@ -446,11 +445,9 @@ impl RoomsView {
         })
     }
 
-    /// The printed handle the room prints a seat by (`name@box`), when a roster row carries the
-    /// seat: the row's `name` looked up by the seat's id and by the name its board is filed under
-    /// (`cc@folder`, a session id), with the box taken from the id for a bare nick. `None` where
-    /// no row names the seat, or where the name says nothing a reader can use - a bare id is no
-    /// handle. The same rule the bridge's seat names print by.
+    /// The printed handle the room prints a seat by (`name@box`), when a roster row carries it: the
+    /// row's `name` looked up by the seat's id and by the name its board is filed under
+    /// (`cc@folder`, a session id). `None` where no row names the seat or the name says nothing.
     pub(crate) fn seat_handle(&self, seat: &str) -> Option<String> {
         let seat = seat.trim();
         if seat.is_empty() {
@@ -1176,9 +1173,8 @@ impl App {
                 self.rooms.paging.remove(room);
             }
             // The footer is one line under a pane, and it gets a sentence in the operator's words
-            // plus what happens next; the coordinator's own text is the detail behind it, not the
-            // message. A bare Rust error there reads as the harness breaking rather than as one
-            // question the room could not answer.
+            // plus what happens next; the coordinator's own text is the detail behind it. A bare
+            // Rust error there reads as the harness breaking.
             self.rooms.error = Some(format!("{e} — the next poll asks again"));
             return;
         }
@@ -1250,10 +1246,9 @@ impl App {
                 }
             }
             "marks" => {
-                // Two answers share the word: the seat's own reading cursors (`marks`, no room), and
-                // the room's pins and reactions on a room's lines (`room` and `rows`). A daemon
-                // that predates marks answers the cursor read to both, so the answer is told by
-                // the field it carries.
+                // Two answers share the word: the seat's own reading cursors (`marks`, no room),
+                // and the room's pins and reactions on a room's lines (`room` and `rows`). The
+                // answer is told by the field it carries.
                 if let Some(rows) = reply.get("rows") {
                     let room = reply.get("room").and_then(Value::as_str).unwrap_or("");
                     if let Ok(r) = serde_json::from_value::<Vec<MarkView>>(rows.clone()) {

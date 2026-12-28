@@ -86,10 +86,9 @@ impl App {
         completions_line(&items, w)
     }
 
-    /// Whether the composer is an answer field rather than the draft: a password, a provider key,
-    /// or the line a program asked for on its stdin. Its own text is dots or nothing at all until
-    /// it is typed, so the box around it is the only thing on the frame that says where the keys
-    /// go - which is why the frame gives up the card's rows before it gives up this box.
+    /// Whether the composer is an answer field rather than the draft: a password, a provider key or
+    /// the line a program asked for on its stdin. Its text is dots or nothing until typed, so the
+    /// box around it is all that says where the keys go - which is why the frame keeps it longest.
     pub(crate) fn is_answer_field(&self) -> bool {
         self.secret.is_some()
             || self.key_ask.is_some()

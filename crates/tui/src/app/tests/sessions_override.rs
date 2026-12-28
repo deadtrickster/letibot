@@ -148,11 +148,8 @@ fn a_projects_sessions_layer_renames_a_branch_and_hides_its_rows() {
 }
 
 /// A project layer that names a verb it did not declare is refused, and the pane says so - the
-/// manifest is what a reviewer reads, and a view that reaches past it is not drawn. It is not
-/// quietly replaced by a second drawing either: the refusal is the whole answer.
-///
-/// And the pane says WHICH refusal, not `sdk::UNANSWERED`, which reads as *no layer answered* and
-/// suggests the daemon listed nothing.
+/// manifest is what a reviewer reads. The pane says which refusal, not `sdk::UNANSWERED`, which
+/// reads as no layer answered.
 #[test]
 fn a_layer_that_uses_an_undeclared_act_is_refused_and_said() {
     let project = the_project_with_the_override();

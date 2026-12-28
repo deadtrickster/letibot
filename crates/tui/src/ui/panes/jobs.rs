@@ -73,30 +73,21 @@ impl App {
         })
     }
 
-    /// How many jobs this session has running, for the composer's top edge.
-    ///
-    /// `None` when zero. Counted from the daemon's table, never a fold of events: there is no `JobStarted`, and a job may predate the
-    /// attach. A job writing to a file has a window that stays empty, so the redirected ones are counted too:
+    /// How many jobs this session has running, for the composer's top edge; `None` when zero.
     ///
     /// ```text
     /// 3 jobs running · 1 to a file
     /// ```
-    ///
-    /// A settled job's redirect is not counted.
+    /// Counted from the daemon's table, never a fold of events: there is no `JobStarted`, and a job
+    /// may predate the attach; a job writing to a file counts too, a settled one's redirect not.
     #[cfg(test)]
     pub(crate) fn jobs_line(&self) -> Option<String> {
         self.jobs_view().running_line()
     }
 
-    /// The jobs pane's facts, in rano's words: the daemon's table as it stands, the fold
-    /// of the finished ones, and the cursor.
-    ///
-    /// `JobEntry::slug` is on the wire but not drawn: rano's `JobRow` has no field for it, and a slug put into `id` or `command` would
-    /// break `ReadJobOutput` or encode structure as words. Until rano adds one, `/job` shows it beside the id (`Harness::job_lines`).
-    ///
-    /// `JobEntry::child` is drawn, in the same way: the `how` column is the one the pane reads for
-    /// "how this job came to be", and a child's row says which child. `id` stays the handle, since
-    /// `ReadJobOutput` asks for the output by it — and a child's handle is not this session's to read.
+    /// The jobs pane's facts, in rano's words: the daemon's table as it stands, the fold of the
+    /// finished ones, and the cursor. `JobEntry::slug` is on the wire but not drawn - rano's
+    /// `JobRow` has no field for it - and `JobEntry::child` is drawn in the `how` column.
     pub(crate) fn jobs_view(&self) -> JobsPane {
         JobsPane {
             // The rows a `/` filter keeps: the stops, the cursor and the drawing are one list, so a

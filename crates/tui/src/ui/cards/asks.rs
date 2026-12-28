@@ -37,9 +37,8 @@ impl App {
     }
 
     /// The prompt card: a command of the operator's own is waiting for a line. The headline names
-    /// the command and not a program, because the daemon cannot know which process of a pipeline
-    /// asked; and there is no countdown, because none was measured. Every card here is one the
-    /// daemon raised on a reading: one raised on the absence of one is no card (`App::operator_unreadable`).
+    /// the command, not a program, since the daemon cannot know which process of a pipeline asked;
+    /// there is no countdown because none was measured.
     pub(crate) fn prompt_lines(&self, ask: &PromptAsk, w: usize) -> Vec<String> {
         let card = asks::PromptAsk {
             command: ask.command.clone(),
@@ -49,13 +48,9 @@ impl App {
         text_rows(&card.lines(w), self.cfg.palette())
     }
 
-    /// The secret card: what will use the value, what it came from, where it is going, and its
-    /// keys. The masked field and the countdown are rano's; the words are this head's, because
-    /// rano titles every ask with a command "sudo wants a password" whichever program asked.
-    ///
-    /// Enter sends what was typed and Esc refuses with nothing, the same answer ctrl-c gives.
-    /// `alt-k` is the second answer - keep the value - and appears only when the asker allowed
-    /// a window.
+    /// The secret card: what will use the value, what it came from, where it goes and its keys.
+    /// The words are this head's, because rano titles every ask with a command, whichever program
+    /// asked. Enter sends, Esc refuses as ctrl-c does, and `alt-k` keeps the value when allowed.
     pub(crate) fn secret_lines(&self, ask: &SecretAsk, w: usize) -> Vec<String> {
         use rano::agent::text::{one, trim_to};
         use rano::style::Role;

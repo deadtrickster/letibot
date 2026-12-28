@@ -1,9 +1,7 @@
 //! Which line a folded thinking block shows while it runs.
 //!
-//! The folded block draws one line of the thinking. Following the newest line as it streams makes
-//! a model that alternates short and long lines flicker: a short line replaces a long one, then
-//! the next line grows from nothing. The pacer's held text is a look-ahead, so a short line whose
-//! successor is already known is passed over, and a shown line stays at least [`DWELL_MS`].
+//! Following the newest line makes a model that alternates short and long lines flicker: the
+//! pacer's held text is a look-ahead, so a short line with a known successor is passed over.
 
 /// The least time a shown line stays, unless the pacer is behind.
 pub const DWELL_MS: u64 = 400;

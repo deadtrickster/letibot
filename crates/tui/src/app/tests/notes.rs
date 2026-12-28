@@ -1290,10 +1290,8 @@ fn a_fresh_attach_shows_the_conversation_and_not_what_came_before_it() {
     // Every warning is filed beside the conversation, so all four are "not drawn" in `/status`'s
     // sense - there is no seam for one to sit at any more.
     assert_eq!(a.notes_before(), 4, "all four are beside the conversation");
-    // But only the three the snapshot brought are PRIOR. The sweep's US-118: a warning that
-    // arrived while this head watched - here the `context_wall`, in the sweep a question answered
-    // in the same head a minute earlier - was listed as `[before this window]`, because the two
-    // reasons for an absence shared one placement. It is news this head saw, listed without the tag.
+    // Only the three the snapshot brought are prior: a warning this head watched arrive is news
+    // it saw, listed without the `[before this window]` tag.
     let rows = a.notes_lines();
     let at = |needle: &str| {
         rows.iter()
@@ -1810,9 +1808,7 @@ fn a_notice_does_not_outlive_its_welcome_or_hide_the_input() {
         note: "stale expected_seq: queued anyway as a follow-up user item".into(),
     });
     assert!(a.screen(80, 12).join("\n").contains("queued anyway"));
-    // Frames do not age it: two hundred repaints at the same millisecond leave the sentence where it was, which is
-    // the point of moving the clock onto the wall. As a count of loop passes it was 6 s on a busy head and forever
-    // on one that went quiet.
+    // Frames do not age it: the notice expires on the wall clock, not on a count of loop passes.
     for _ in 0..200 {
         a.screen(80, 12);
     }
@@ -2217,10 +2213,8 @@ fn an_edge_bound_warning_raises_the_alarm_and_never_becomes_a_row() {
     );
 }
 
-/// The sweep's US-48: `⚠ failed · /status` named a register and nothing else, and `/status`
-/// answered the question with a bare count, so an operator whose daemon was failing had no way to
-/// find out what failed. The edge now spells the code, and the `/status` row names the codes
-/// behind its number.
+/// A daemon fault is spelled out, not counted: the edge names the code, and the `/status` row
+/// names the codes behind its number.
 #[test]
 fn the_fault_on_the_edge_names_the_fault() {
     let mut a = App::new(plain_cfg(120));
@@ -2255,9 +2249,9 @@ fn the_fault_on_the_edge_names_the_fault() {
     );
 }
 
-/// An edge-bound warning is moved, not deleted - and the two doors agree. The live arm must not filter the code
-/// before filing, or the sentence survives only as a `/status` count while the snapshot arm files it: a head that
-/// attached later would list the diagnostic under `/notes` and one present at the time would not.
+/// An edge-bound warning is moved, not deleted, and the two doors agree: the live arm must not
+/// filter the code before filing, or a head that attached later would list the diagnostic under
+/// `/notes` and one present then would not.
 #[test]
 fn an_edge_bound_warning_is_listed_in_notes_rather_than_deleted() {
     let mut a = App::new(plain_cfg(80));

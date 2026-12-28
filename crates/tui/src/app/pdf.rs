@@ -1,10 +1,6 @@
 //! A document in the conversation, as a card of pages: which page the reader is on, the pages
-//! rendered so far, and the one render in flight.
-//!
-//! The renderer is rano's, behind `letibot_transcript::pdf`, and it is never called on the frame's
-//! thread: a page costs up to ten seconds and the rasterizer's RSS, so a page is asked for by one
-//! worker thread and collected by [`App::pump_pdf`] on the next tick. Until it arrives the card says
-//! `rendering p N…`, and every later frame reads the cache.
+//! rendered so far, and the one render in flight. The renderer is rano's, behind
+//! `letibot_transcript::pdf`, and never runs on the frame's thread.
 
 use super::*;
 use letibot_transcript::{TranscriptItem, UserPart};
@@ -217,11 +213,8 @@ pub(crate) enum Step {
 }
 
 /// The one rule a page turns by: from `place`, a step of `by` rows either way, on a document of
-/// `pages`, whose current page takes `rows` and whose viewport shows `room`.
-///
-/// A page taller than the viewport is scrolled first and turned at its last row; a page that fits is
-/// whole on the screen already, so the step turns it. At the first page's top and the last page's
-/// bottom the document has nothing left, and the step is the conversation's.
+/// `pages`, whose current page takes `rows` and whose viewport shows `room`. A page taller than the
+/// viewport is scrolled first and turned at its last row; ends hand back to the conversation.
 pub(crate) fn step(
     place: Place,
     pages: u32,
@@ -513,13 +506,9 @@ impl App {
         chosen
     }
 
-    /// A scroll step that lands on a document card: it turns the page when the page has nothing left
-    /// in that direction, and hands the step back to the conversation at either end of the document.
-    /// `true` when the card took it.
-    ///
-    /// `at` is the line the step was AIMED at - the pointer's row for a wheel notch, which is the only
-    /// row a pointer names. `None` is a key, which names no row: then the card at the window's edge in
-    /// the direction of the step counts, and failing that one the window holds whole.
+    /// A scroll step that lands on a document card: it turns the page when the page has nothing
+    /// left in that direction, and hands the step back to the conversation at either end of the
+    /// document. `at` is the line aimed at; `true` when the card took it.
     pub(crate) fn turn_pdf_page(&mut self, up: bool, by: usize, at: Option<usize>) -> bool {
         let Some((key, space, at_row, page)) = self.card_for_step(up, at) else {
             return false;
@@ -566,13 +555,9 @@ impl App {
         }
     }
 
-    /// The card a step is about: the one whose rows the step was aimed at, or - for a key, which aims
-    /// at no row - the one at the window's edge in the direction of the step, and failing that one the
-    /// window holds whole. A card entirely on the screen is the thing the reader is looking at, so a
-    /// step is about it; a card half scrolled reads as the page it is.
-    ///
-    /// Its key, the rows the last draw placed it at, the card's own offset inside its row, and the page
-    /// that draw made.
+    /// The card a step is about: the one whose rows the step was aimed at, or - for a key, which
+    /// aims at no row - the one at the window's edge in the direction of the step, and failing
+    /// that one the window holds whole. Its key, its drawn rows, its offset and its page.
     fn card_for_step(
         &self,
         up: bool,

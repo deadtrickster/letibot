@@ -25,10 +25,9 @@ fn held_line(said: &str) -> Line {
     )])
 }
 
-/// The mark a child waiting for a `[subagents]` place is drawn by: the pane's pending register and not
-/// a colour of this head's own - a parked child is work in progress that has not started, which is
-/// what [`crate::ui::severity`] answers for `Pending`. Rano's row table knows `opening`, `running`,
-/// `done` and `failed`, and every other word draws `[?]`, the mark for a daemon that said nothing.
+/// The mark a child waiting for a `[subagents]` place is drawn by: the pane's pending register and
+/// not a colour of this head's own, since a parked child is work that has not started. Rano's row
+/// table knows `opening`, `running`, `done` and `failed`; every other word draws `[?]`.
 pub(crate) const QUEUED_MARK: &str = "[ ]";
 
 /// What a queued child's detail line says in place of rano's `waiting`.
@@ -59,8 +58,7 @@ impl App {
 
     /// A queued child's row, drawn with this head's own mark. The state word rano is handed for a
     /// parked child is `running` - the only word its table keeps out of the `finished` group - so the
-    /// mark rano draws is the running one, and the child has not started. Its sentence under the row
-    /// says what it waits for, and the mark says which of the two it is.
+    /// mark rano draws is the running one, and the sentence under the row says what it waits for.
     fn with_queued_marks(&self, mut content: PaneLines, stops: &[SubStop]) -> PaneLines {
         let role = crate::ui::severity::role(Some(letibot_sessionlog::pane::Role::Pending));
         for (k, stop) in stops.iter().enumerate() {
@@ -128,9 +126,8 @@ impl App {
     }
 
     /// The pane's rows with one more under every child that has something of its own to say: a child
-    /// held for its jobs, a child waiting for a place, and a child winding down after `job_kill`. The
-    /// state word rano draws is `waiting`, which names the state and not the work, so the daemon's own
-    /// sentence - which names each job, or the cap that parked it - is drawn under it.
+    /// held for its jobs, waiting for a place, or winding down after `job_kill`. Rano's word is
+    /// `waiting`, which names the state and not the work, so the daemon's sentence goes under it.
     fn with_held_rows(&self, content: PaneLines, stops: &[SubStop]) -> PaneLines {
         // Where each child's sentence goes: rano draws a child on one row and one detail line under
         // it, and the clamp is for a pane that drew fewer rows than its stops claim.
@@ -222,11 +219,9 @@ impl App {
                 .subagents
                 .iter()
                 .map(|s| SubagentRow {
-                    // A held child is drawn by rano as `running` with no turn generating, since
-                    // rano groups an unknown state word with the finished; what it is held FOR is
-                    // the line under the row. A child parked by the `[subagents]` cap gets
-                    // [`QUEUED_MARK`], and one `job_kill` reached gets the pending mark with
-                    // [`STOPPING_WORDS`] under the row.
+                    // A held child draws as `running`, since rano groups an unknown state word
+                    // with the finished; what it is held for is under the row. A child parked by
+                    // the cap gets [`QUEUED_MARK`], a killed one the pending mark.
                     state: if s.held_for().is_some() || s.is_queued() || s.is_stopping() {
                         "running".to_string()
                     } else {

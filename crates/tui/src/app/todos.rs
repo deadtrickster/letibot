@@ -16,10 +16,9 @@ pub(crate) struct OperatorAsk {
     pub(crate) options: Vec<String>,
 }
 
-/// A question card the person put away with Esc: still pending, nothing sent. Esc is not an answer of any kind,
-/// and it keeps the decision, the words typed in its box and the highlight, so alt-a puts it back. `session_id` is
-/// where it was asked, so a switch never brings it back over the wrong conversation. `in_field`: whether its
-/// reply box held words when it went, so alt-a puts it back in the box, to them.
+/// A question card the person put away with Esc: still pending, nothing sent, keeping the decision,
+/// the box's words and the highlight, so alt-a puts it back. `session_id` is where it was asked, so
+/// a switch never brings it back over the wrong conversation.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct AwayCard {
     pub(crate) session_id: String,
@@ -253,10 +252,9 @@ impl App {
         }
     }
 
-    /// Esc on a card: put it away and answer nothing, since it is neither an abstention nor a denial, and
-    /// the resident line keeps saying so. The words in its reply box go with it: they were an answer
-    /// on its way, and alt-a brings both back. Only reached while the composer has the keys - with
-    /// the card's own, Esc is the way back down to the prompt.
+    /// Esc on a card: put it away and answer nothing, since it is neither an abstention nor a
+    /// denial. The words in its reply box go with it, and alt-a brings both back. Only reached
+    /// while the composer has the keys.
     pub(crate) fn put_question_away(&mut self) {
         let Some(d) = self.open.first() else {
             return;
@@ -410,10 +408,9 @@ impl App {
         }
     }
 
-    /// The daemon refused an answer this head sent - its card goes back in front, the
-    /// marked row as it was. `false` when `request` was not an answer of ours. A refusal that
-    /// says the decision is no longer open puts nothing back: it was settled elsewhere, or its
-    /// deadline passed (the daemon's expired sentence begins with the same words).
+    /// The daemon refused an answer this head sent: its card goes back in front, the marked row as
+    /// it was, and the return is `false` when `request` was not an answer of ours. A refusal saying
+    /// the decision is no longer open puts nothing back.
     pub(crate) fn answer_refused(&mut self, request: &str, reason: &str) -> bool {
         let Some(i) = self
             .answering
@@ -427,10 +424,8 @@ impl App {
             self.open.insert(0, a.decision.clone());
             self.sel_for = a.decision.req_id.clone();
             self.sel = a.sel;
-            // The card comes back as it left, its words already spent and its box empty: it has the
-            // keys again only if nothing new is in the composer - a line typed while the answer was
-            // away is the operator's (`App::card_focus`). `sync_front` does not ask, since the id is
-            // preset.
+            // The card comes back as it left, its box empty, and takes the keys again only if the
+            // composer is empty: a line typed meanwhile is the operator's (`App::card_focus`).
             self.card_field = Editor::new();
             self.card_focus = self.editor.text().is_empty() && decision_rows(&a.decision) > 0;
             self.card_in_field = false;
@@ -511,9 +506,8 @@ impl App {
                 self.say("a decision is waiting behind this card — enter or esc it, then answer");
             }
             // The line in the composer is the operator's, always: a card answers from its own rows
-            // and its own box, never from it. A card with rows that comes up over an empty
-            // composer has the keys from the start - Enter answers its marked row - and one that
-            // comes up over a line, or has no rows, waits for ↑, `tab` or a click.
+            // and box. One with rows that comes up over an empty composer has the keys from the
+            // start; one over a line, or with no rows, waits for ↑, `tab` or a click.
             if !front.is_empty() {
                 let rows = decision_rows(&self.open[0]);
                 self.card_focus = self.editor.text().is_empty() && rows > 0;
@@ -526,10 +520,9 @@ impl App {
                 }
             }
         }
-        // An unfocused card takes the keys when the composer's line GOES - sent, queued, cleared,
+        // An unfocused card takes the keys when the composer's line goes - sent, queued, cleared,
         // backspaced away - not whenever the composer is empty: a `tab` away over an empty line
-        // leaves the composer the operator's, to type into. Only a card with rows takes them this
-        // way; one with only a reply box is entered deliberately.
+        // leaves the composer the operator's. Only a card with rows takes them this way.
         let empty = self.editor.text().is_empty();
         if !front.is_empty()
             && !self.card_focus
@@ -702,9 +695,8 @@ impl App {
     /// /todo postpone paste the token     the same, naming a row the MODEL wrote
     /// ```
     ///
-    /// A number counts the person's rows only; words name any row. A parent's row is refused. The
-    /// rows are drawn at once, since the command waits behind the running turn; `TodosUpdated`
-    /// replaces them.
+    /// A number counts the person's rows only; words name any row. A parent's row is refused, and
+    /// the rows are drawn at once, since the command waits behind the running turn.
     pub(crate) fn echo_operator_todos(&mut self, mine: Vec<letibot_sessionlog::event::TodoEntry>) {
         self.todos
             .retain(|t| t.by != letibot_sessionlog::event::TodoBy::Operator);
@@ -750,10 +742,9 @@ impl App {
         let body = match std::fs::read_to_string(&path) {
             Ok(b) => b,
             Err(e) => {
-                // Not marked - see the docstring: the file may still be written. The sentence says
-                // what the failure MEANS and what to do about it; the io error's own words are the
-                // detail behind it rather than the message ("No such file or directory (os error 2)"
-                // is not a thing a person acts on).
+                // Not marked, since the file may still be written: the sentence says what the
+                // failure means and what to do about it, the io error's own words being detail a
+                // person does not act on.
                 let (what, what_to_do) = match e.kind() {
                     std::io::ErrorKind::NotFound => (
                         "there is no such file",

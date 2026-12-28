@@ -76,10 +76,8 @@ impl App {
             return self.usage_first(line, w);
         }
         // A prefill is the one phase whose row is not rano's: the rate a reader needs is the last few
-        // seconds', and the wait before the first frame is a number of its own. The spinner, the tone
-        // and the cut around the segment are the row's as they were.
-        // A fold is the turn's work while it runs, and the progress after this row names it: the
-        // phase words would say `Responding` beside `Compacting`.
+        // seconds', and the wait before the first frame is a number of its own. A fold is the turn's
+        // work while it runs, and the progress after this row names it, not the phase words.
         let folding = self.compacting.is_some() || self.compaction_pending.is_some();
         let waiting_on = (!folding).then(|| self.blocking_call()).flatten();
         let door_wait = self.door_wait(t);
@@ -240,20 +238,15 @@ impl App {
     }
 
     /// The hold banner, leading the row, or `rest` untouched while the reader follows the tail. It
-    /// leads because it is the one fact that explains the screen - nothing else says the conversation
-    /// stopped moving because a PERSON stopped it, and no other row carries the way out.
-    ///
-    /// It is a SEGMENT of this row and not a row of the body: a body row cost the conversation its last
-    /// row, so the same transcript ended one row higher held than followed.
+    /// leads because nothing else says the conversation stopped because a person stopped it. A
+    /// SEGMENT of this row, not a body row: a body row would cost the conversation its last row.
     fn with_hold_banner(&self, rest: Line) -> Line {
         let Some(behind) = self.held_behind() else {
             return rest;
         };
-        // A hold with nothing below it is still the reader's - the whole conversation fits, or
-        // a find put the last row on the screen - and the next row to arrive will wait behind it.
-        // Said that way, and no longer than the count it replaces: `0 line(s) below` read as a
-        // banner about nothing (the sweep's tui-28), and a longer banner pushed the status row's
-        // other facts off the line.
+        // A hold with nothing below it is still the reader's - the whole conversation fits, or a find
+        // put the last row on the screen - and the next row to arrive waits behind it. Said that way
+        // and no longer than the count it replaces, so the status row's other facts stay on the line.
         let said = match behind {
             0 => "holding your place · at the bottom · ↓ or esc follows again".to_string(),
             n => format!("holding your place · {n} line(s) below · ↓ or esc follows again"),
@@ -318,13 +311,9 @@ impl App {
             .flatten()
     }
 
-    /// What this session is waiting on, one muted line - `waiting on: job j8032 · monitor ci`.
-    ///
-    /// The daemon's own list, for a session whose turn ended but which will act again on its own because a job it depends on still runs.
-    /// Only when no turn is running, since the turn's row owns the slot. Empty for a quiet session or a daemon older than protocol 52.
-    ///
-    /// Session ids are not names a person can use, and three push the monitor off a narrow screen, so [`App::waiting_words`] names a child
-    /// as the subagents pane does and counts a kind that repeats.
+    /// What this session is waiting on, one muted line - `waiting on: job j8032 · monitor ci` - for
+    /// a session whose turn ended but which will act again because a job it depends on still runs.
+    /// Only when no turn is running, since the turn's row owns the slot.
     fn activity_line(&self, w: usize) -> Line {
         let mut text = self.waiting_words();
         // A switch waiting for a turn reads here too, for the one idle case: a head that
@@ -351,12 +340,9 @@ impl App {
         self.usage_first(line, w)
     }
 
-    /// The daemon's list in a person's words: the whole of [`App::activity_line`]'s text and the
-    /// one place a [`Waiting`] is spelled. A child is named by its slug, not its id, and a kind
-    /// that repeats is counted - the order stays the daemon's (`Waiting::rank`).
-    ///
-    /// `pub(crate)` for the status row's own hit map (`ui::screen` records the drawn text as a
-    /// `Target::WaitingMonitor` door): the rectangle has to be the same string this drew.
+    /// The daemon's list in a person's words: the whole of [`App::activity_line`]'s text and the one
+    /// place a [`Waiting`] is spelled, naming a child by its slug and counting a kind that repeats.
+    /// `pub(crate)` for the status row's own hit map: the rectangle has to be the same string this drew.
     pub(crate) fn waiting_words(&self) -> String {
         // A restore is the wait, and the row says so rather than `delivery`: nobody could tell a slow
         // restore from a stuck delivery. Named here until the bar carries it - a fill under
@@ -638,9 +624,8 @@ impl App {
             out.push((format!("switching to {to}…"), Role::Pending, false));
         }
         // `/remote-control on` is a chip on the box's bottom edge (`bottom_markers`), not a row.
-        // `/priority interactive|background`: the operator's word over the rule, drawn only while
-        // it moves the claim off what `auto` would have made. A session already in the queue the
-        // word asks for says nothing, and `auto` itself draws nothing either.
+        // `/priority interactive|background`: the operator's word over the rule, drawn only while it
+        // moves the claim off what `auto` would have made.
         if let Some(word) = &self.priority_word {
             let pinned = match word.as_str() {
                 "interactive" => "interactive",
@@ -665,9 +650,8 @@ impl App {
     }
 
     /// `line` with the call being written after it, when that fits. The segment is the row's FIRST
-    /// casualty and never costs it anything else: it says only that the model is talking, where the
-    /// rest of the row says how long something has waited or what it is waiting for, so a row too
-    /// narrow for both keeps the numbers and loses this.
+    /// casualty: it says only that the model is talking, so a row too narrow for both keeps the
+    /// numbers and loses this.
     fn with_writing(&self, mut line: Line, w: usize) -> Line {
         let Some(words) = crate::ui::transcript::call::writing_call_words(self) else {
             return line;
@@ -720,9 +704,6 @@ impl App {
         })
     }
 
-    /// What the daemon is holding back from the model, in a few words (`held: 2 jobs · 1 room
-    /// line`), or `None`. Results are held only so a running turn is not interrupted, and room
-    /// lines until their quiet window passes, so it sits after the turn's own words.
     /// The call this turn is blocked on: the newest that is running. `None` while the model
     /// generates, or when no call runs.
     pub(crate) fn blocking_call(&self) -> Option<&crate::app::CallRow> {
@@ -784,6 +765,9 @@ impl App {
         rano::render::text::truncate_owned(line, w)
     }
 
+    /// What the daemon is holding back from the model, in a few words (`held: 2 jobs · 1 room
+    /// line`), or `None`. Results are held so a running turn is not interrupted, and room lines
+    /// until their quiet window passes.
     pub(crate) fn held_label(&self) -> Option<String> {
         let (jobs, subagents, failed, room) = self.held?;
         let n = |k: u64, one: &str, many: &str| match k {
@@ -848,17 +832,14 @@ impl App {
     }
 }
 
-/// The wait before a door's first byte, in the row's own words:
-/// `waiting for glm-coding/glm-5.4 · 700k sent cold · attempt 2 of 3 · 45s of 2m00s`.
-///
-/// The facts are the daemon's ([`FirstByteWait`]); the clock is the head's, counted from the envelope
-/// that announced this SEND - which is what makes the row move while not one byte of the answer
-/// exists. A narrow row drops facts and keeps the clock, the only thing on it that changes on its own.
+/// The wait before a door's first byte, in the row's own words. The facts are the daemon's
+/// ([`FirstByteWait`]); the clock is the head's, counted from the envelope that announced this
+/// SEND, which is what makes the row move while not one byte of the answer exists.
 fn first_byte_line(wait: &FirstByteWait, now_ms: u64, w: usize, slow: bool) -> Line {
     let tone = if slow { Role::Pending } else { Role::Success };
     let elapsed = now_ms.saturating_sub(wait.since_ms);
-    // `45s of 2m00s`, or the bare clock for a door with no first-byte bound of its own (the local
-    // one, whose silence is its own prefill and not a hang).
+    // `elapsed of limit`, or the bare clock for a door with no first-byte bound of its own (the
+    // local one, whose silence is its own prefill and not a hang).
     let clock = match wait.deadline_ms {
         Some(limit) => format!("{a} of {b}", a = span(elapsed), b = span(limit)),
         None => span(elapsed),
@@ -904,7 +885,7 @@ fn first_byte_line(wait: &FirstByteWait, now_ms: u64, w: usize, slow: bool) -> L
     ])
 }
 
-/// The row while a retry series runs: `retry 11 · 503 server error · sent again 4s`, the attempt
+/// The row while a retry series runs: `retry N · 503 server error · sent again <span>`, the attempt
 /// count the notice gives. Facts drop from the right as the row narrows.
 fn retry_line(r: &crate::app::Retry, wait: Option<&FirstByteWait>, now_ms: u64, w: usize) -> Line {
     let count = format!("retry {}", r.attempts);
@@ -1144,8 +1125,8 @@ fn seat_wait_line(said: &str, held_ms: u64, turn_ms: Option<u64>, now_ms: u64, w
     rano::render::text::truncate_owned(line, w)
 }
 
-/// `45s`, `2m00s` - a wait spelled the way the row's own clock spells it: no decimals, and a minute
-/// only when there is one (the shape `harnessd::restart::span` gives a span in the log).
+/// A wait spelled the way the row's own clock spells it: no decimals, and a minute only when there
+/// is one (the shape `harnessd::restart::span` gives a span in the log).
 fn span(ms: u64) -> String {
     let s = ms / 1000;
     if s >= 60 {

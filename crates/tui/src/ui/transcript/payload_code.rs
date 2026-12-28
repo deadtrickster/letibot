@@ -64,10 +64,9 @@ pub(crate) fn grid(
 /// characters is a handful of spans and not sixty. A role the grid does not reach is plain: a grid
 /// that came back short says *that row was not understood*, never *that row is gone*.
 pub(crate) fn line(text: &str, roles: &[Role]) -> Line {
-    // A word is not a code token: a grammar reads `src/x.rs` as a division and a field, and
-    // `check-fmt` as `check - fmt`, so the columns [`plain_columns`] names are drawn plain
-    // whatever language the block was read as — bar a string's or a comment's own role, where
-    // the word is that text and not a name.
+    // A word is not a code token: a grammar reads `src/x.rs` as a division and a field, so the
+    // columns [`plain_columns`] names are drawn plain whatever language the block was read as -
+    // bar a string's or a comment's own role, where the word is that text and not a name.
     let plain = plain_columns(text);
     let mut spans: Vec<Span> = Vec::new();
     let mut run = String::new();
@@ -135,11 +134,8 @@ fn word_char(c: char) -> bool {
 }
 
 /// Whether one word of path characters is drawn as text: a path ([`is_path`]), or a word carrying
-/// a `-` — a name a shell or a log spells `check-fmt`, `--kebab-flag`, `agent/x-does-y`, and which
-/// a grammar reads as `check`, `-`, `fmt`. A lone `-` is the operator it looks like, so
-/// `a - b` keeps its colour; a `-` with no spaces round it (`a-b`) is drawn plain, because nothing
-/// but the language tells a subtraction from a file name and a coloured hyphen in a name is the
-/// worse of the two.
+/// a `-` a shell or a log spells (`check-fmt`), which a grammar reads as a subtraction. A lone `-`
+/// is the operator it looks like, so `a - b` keeps its colour.
 fn is_text(word: &str) -> bool {
     is_path(word) || (word.contains('-') && word != "-")
 }
@@ -518,11 +514,9 @@ fn points_of(lines: &[&str]) -> Vec<(Lang, Points)> {
                     "None",
                     "&mut ",
                     "unsafe ",
-                    // **Rust's macro syntax is Rust's alone**, and it is what test code is made of:
+                    // Rust's macro syntax is Rust's alone, and is what test code is made of:
                     // `assert!`, `assert_eq!` and `matches!` have no twin in Python, Go or JS, so a
-                    // slice of a test file — which has no `fn`, no `&mut`, no `Ok(` in it — still
-                    // says what it is. The operator's card, `sed -n '424,450p' …/render/tests.rs`,
-                    // was six of these and nothing else recognisable.
+                    // slice of a test file with no `fn` or `&mut` in it still says what it is.
                     "assert!",
                     "assert_eq!",
                     "assert_ne!",
@@ -573,9 +567,9 @@ fn points_of(lines: &[&str]) -> Vec<(Lang, Points)> {
 /// One cached grid: the text's hash, its row count, the language, and the roles.
 type Entry = (u64, usize, Lang, Arc<Vec<Vec<Role>>>);
 
-/// The last [`KEEP`] payloads' grids. `role_grid` costs 3 ms on 4 KiB of Rust in a debug build and
-/// 0.5 ms in release (the test `a_payload_is_highlighted_at_what_it_costs` prints both), and a row
-/// is rendered again on a resize or a fold, which is what this keeps off the frame.
+/// The last [`KEEP`] payloads' grids. `role_grid` is not free (the test
+/// `a_payload_is_highlighted_at_what_it_costs` prints its cost), and a row is rendered again on a
+/// resize or a fold, which is what this keeps off the frame.
 struct Cache {
     /// Oldest first. Keyed by the text's hash, its row count and the language: a hash alone would
     /// let two payloads wear each other's colours, and the row count makes that a longer bet.
@@ -883,8 +877,7 @@ impl Pty {
         );
     }
 
-    /// **A slice of test code is Rust by its macros alone** — no `fn`, no `&mut`, no `Ok(`; the
-    /// operator's card from `src/markdown/render/tests.rs` had six assertions and nothing else.
+    /// A slice of test code is Rust by its macros alone: no `fn`, no `&mut`, no `Ok(` in it.
     #[test]
     fn a_slice_of_test_code_is_rust_by_its_macros() {
         for l in TEST_SLICE.lines() {
@@ -907,11 +900,9 @@ impl Pty {
         }
     }
 
-    /// A `cargo test` summary is full of `::` and is not Rust: `::` is a weak mark, and no strong
-    /// mark of any language is in these.
-    /// **The operator's second card**: a slice of a test file — `sed -n '424,450p'
-    /// src/markdown/render/tests.rs` — which starts mid-function, has no anchored Rust mark, and whose
-    /// only Rust-only signal is its macros (`assert!`, `assert_eq!`). It was drawn plain.
+    /// A `cargo test` summary is full of `::` and is not Rust: `::` is a weak mark. `TEST_SLICE`
+    /// starts mid-function with no anchored Rust mark, and its only Rust-only signal is its macros
+    /// (`assert!`, `assert_eq!`).
     const TEST_SLICE: &str = r#"        assert!(
             first_row.starts_with('│') && first_row.ends_with('│'),
             "{screen}"
@@ -1378,11 +1369,9 @@ impl Pty {
         out
     }
 
-    /// The operator's rule: a word is one token. `check-fmt` is a name and not `check - fmt`, so
-    /// every span covering it is plain — and the body is still a Rust block, so this is the word
-    /// rule and not the grid going plain. At this pin Rust draws that word plain already (it is
-    /// [`a_word_the_tokeniser_cuts_is_one_plain_span`] that this rule is proved by), so this test
-    /// is the regression pin for the rule itself.
+    /// A word is one token: `check-fmt` is a name and not `check - fmt`, so every span covering it
+    /// is plain - the word rule, not the grid going plain, since the body is still Rust. It is the
+    /// regression pin for the rule; [`a_word_the_tokeniser_cuts_is_one_plain_span`] proves it.
     #[test]
     fn a_hyphenated_word_in_a_rust_payload_is_one_plain_token() {
         let lines: Vec<&str> = CHECK_FMT.lines().collect();
@@ -1447,10 +1436,9 @@ impl Pty {
         }
     }
 
-    /// The other half of the operator's rule: a hyphen with spaces round it IS the language's
-    /// operator, and the mask leaves it alone. A `-` with no space round it is a word the rule
-    /// takes — the price, since nothing but the language tells `a-b` from a file name, and a
-    /// coloured hyphen inside a name is the worse of the two.
+    /// The other half: a hyphen with spaces round it is the language's operator, and the mask
+    /// leaves it alone. One with no space round it is a word the rule takes - the price, since only
+    /// the language tells `a-b` from a file name.
     #[test]
     fn a_spaced_hyphen_is_still_the_language_s_operator() {
         for text in ["a - b", "let x = a - b;", "x = y - z"] {
@@ -1613,7 +1601,7 @@ impl Pty {
         })
     }
 
-    /// **rano has a C++ grammar**: `detect` answers `Some(Cpp)` for every C++ extension its table
+    /// rano has a C++ grammar: `detect` answers `Some(Cpp)` for every C++ extension its table
     /// carries and `Some(C)` for `.h`/`.c` alone. Every C++ spelling is drawn by `Lang::Cpp`.
     #[test]
     fn a_cpp_payload_is_drawn_by_the_cpp_grammar_rano_has() {
@@ -1648,7 +1636,7 @@ impl Pty {
                 "and the card's language is cpp: .{ext}"
             );
         }
-        // A `.m` is Objective-C, rano's own grammar since ba749e9, and never a C++ spelling.
+        // A `.m` is Objective-C, rano's own grammar, and never a C++ spelling.
         assert_eq!(named_lang("src/x.m"), Some(Lang::Objc));
         assert_eq!(named_lang("src/x.txt"), None);
         // A command, the head's own `Read … offset count` spelling and the same target with
@@ -1760,9 +1748,8 @@ impl Pty {
         }
     }
 
-    /// **The inconsistency, written down**: the same file read by `Read` and by `sed -n` is
-    /// drawn in the same columns. Before this, a `.h` Read was C and its sibling `.cpp` had no
-    /// language at all.
+    /// The same file read by `Read` and by `sed -n` is drawn in the same columns: one file, one set
+    /// of columns, two doors.
     #[test]
     fn a_read_and_a_sed_of_one_cpp_file_are_drawn_the_same() {
         let read = drawn_named(HEADER_READ, Some(HEADER_TARGET));
@@ -1787,8 +1774,7 @@ impl Pty {
             .position(|l| l.plain().contains("return idxs.empty();"))
             .expect("the method's return");
         assert_eq!(role_of(&read[ret], "return"), Some(Role::Keyword));
-        // Every line of the header is drawn in roles, not plain: this is the payload that used to
-        // be the operator's "types and keywords are plain" card.
+        // Every line of the header is drawn in roles, not plain.
         assert!(
             read.iter().any(|l| roles(l).contains(&Role::Keyword))
                 && read.iter().any(|l| roles(l).contains(&Role::TypeName)),

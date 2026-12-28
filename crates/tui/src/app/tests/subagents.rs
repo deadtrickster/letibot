@@ -124,12 +124,9 @@ fn two_running_children(a: &App) -> usize {
         .count()
 }
 
-/// The other half of the row `job_kill` leaves. `stopping` is not an ending, and this head moves a
-/// row out of the running set only on a finished state - so the pair the daemon now sends, `stopping`
-/// at the stop and `failed` at the child's thread's exit, has to be taken as one row that ENDS. No
-/// rule of the head's own needed changing: this pins that it takes the pair, keeps what the earlier
-/// rows said (an empty field on an event is silence, not an erasure), and files the child under
-/// `finished` rather than leaving it marked as winding down.
+/// `stopping` is not an ending, so the daemon's `stopping` then `failed` pair has to land the child
+/// under `finished`: an empty field on the second event is silence, not an erasure, and the rows
+/// before it stand.
 #[test]
 fn a_stopped_child_moves_under_finished_when_the_daemon_says_the_ending() {
     let mut a = app();
@@ -283,10 +280,9 @@ fn a_fresh_head_rebuilds_the_subagent_rows_and_the_count_from_the_session_list()
     assert!(screen.contains("state unknown"), "{screen}");
 }
 
-/// A session with a shadow and one child has ONE row in this pane: the child. A shadow is not a
-/// subagent - it has no tools, no turns and nothing to continue - but its row hangs off the session
-/// it watches by the same parent edge a `task` child's does, so the pane was listing it beside the
-/// real child and under `finished`. Its facts are on the header's shadow segment, where they were.
+/// A session's shadow is not one of its subagents: it has no tools, no turns and nothing to
+/// continue, and although its row hangs off the same `task` child's edge, this pane leaves it out
+/// and lists only the real child.
 #[test]
 fn a_sessions_shadow_is_not_one_of_its_subagents() {
     let mut a = app();
@@ -547,10 +543,9 @@ fn enter_into_a_subagent_and_one_esc_goes_back_up_to_the_list_it_came_from() {
     assert!(screen.contains("1 subagent running"), "{screen}");
 }
 
-/// `M` on a child: the switch into it, and THEN its model card. The card lists, prices and addresses
-/// the session the head is seated in, so it cannot be drawn over the parent — there it would offer to
-/// move the parent's model while saying it was the child's. The ask is therefore held across the
-/// switch and spent by the `Hello` that lands in the child.
+/// `M` on a child switches into it and then offers its model card: the card lists, prices and
+/// addresses the session the head is seated in, so the ask is held across the switch and spent by
+/// the `Hello` that lands in the child.
 #[test]
 fn m_in_the_subagents_pane_switches_into_the_child_and_offers_its_models() {
     let mut a = app();
@@ -1169,8 +1164,7 @@ fn a_subagent_row_shows_the_task_and_the_answer_beside_it() {
         SessionEvent::Subagent {
             subagent_id: "s-sub-1".into(),
             state: "done".into(),
-            // The LEGACY meaning on the finish: the answer's first line. Kept, so an old
-            // head is unchanged.
+            // The legacy meaning on the finish: the answer's first line, kept for an old head.
             prompt: "twelve rows have no reader".into(),
             role: "coder".into(),
             task: "audit the session store\nand say which rows are never read".into(),
@@ -1184,8 +1178,7 @@ fn a_subagent_row_shows_the_task_and_the_answer_beside_it() {
     a.key(Key::Enter);
     let frame = a.screen(120, 40);
     let screen = frame.join("\n");
-    // The whole task, flattened to the row - both of its lines are there, and *both*
-    // words of it, which is the difference from the legacy field's first line alone.
+    // The row is the whole task, flattened, not the legacy field's first line alone.
     assert!(
         screen.contains("audit the session store and say which rows are never read"),
         "{screen}"
@@ -2190,10 +2183,8 @@ fn a_held_childs_row_names_the_job_it_is_held_for_and_stays_live() {
     );
 }
 
-/// A child the `[subagents]` cap PARKED: it has a handle and no session yet. Its row says queued -
-/// the mark of a queued thing, in the severity table's
-/// pending register, and the daemon's own sentence about the cap under it - and it is still live work
-/// rather than one of the finished.
+/// A child the `[subagents]` cap parked has a handle and no session yet: its row says queued in the
+/// pending register, with the daemon's sentence about the cap, and it is not under `finished`.
 #[test]
 fn a_queued_child_is_drawn_as_queued_and_not_as_running() {
     let mut a = app();
@@ -2820,10 +2811,8 @@ fn a_running_childs_mark_is_green_and_a_queued_childs_mark_stays_yellow() {
     );
 }
 
-/// The pane says which model each child runs on, and it says the one the child is on NOW: a child
-/// reports its own model moves as an event that names the model and nothing else - its prompt, its
-/// role, its state and its answer are the parent's to publish - so a head that let an empty field
-/// erase what it knew would blank the row (or drop it) at the moment the model became right.
+/// The pane says the model each child runs on now: a child's model move names only the model, so an
+/// empty field on that event reads as silence rather than erasing the row.
 #[test]
 fn the_subagents_pane_says_which_model_each_child_runs_on() {
     let mut a = app();
@@ -2942,12 +2931,9 @@ fn a_running_row_whose_store_ends_in_an_answer_is_done() {
     );
 }
 
-/// A child WOKEN for a later turn is running with the PREVIOUS turn's answer still on its row.
-/// `status.running` is round-level - false for the whole of a round's tool calls - so the triple
-/// (*the row says running*, *it carries an answer*, *no round is generating*) is a finished child
-/// only while the store's last row is not a turn in flight. This is the operator's row: a woken
-/// child writing its spill directory, drawn as finished and missing from the count above the
-/// composer.
+/// A child woken for a later turn is running with the previous turn's answer still on its row:
+/// `status.running` is round-level, false for the whole of a round's tool calls, so that row is a
+/// finished child only while the store's last row is not a turn in flight.
 #[test]
 fn a_running_row_with_an_answer_and_a_turn_in_flight_is_not_retired() {
     use letibot_sessionlog::StoredEnd;
@@ -3012,10 +2998,9 @@ fn a_running_row_with_an_answer_and_a_turn_in_flight_is_not_retired() {
     );
 }
 
-/// The child's life as the DAEMON publishes it: the spawn named the brief, and the turn that ended
-/// over a job of its own named only the wait - and the fold REPLACES a child's row rather than
-/// merging it, so a head that took the tree from a `Hello` had no brief left. `stopped` carries it
-/// one publish further, to the word a `job_kill` leaves, which says nothing about either.
+/// Publish a child's life as the daemon does: the spawn names the brief and the turn that ends over
+/// a job of its own names only the wait. `stopped` adds the word a `job_kill` leaves, which says
+/// neither.
 fn publish_a_child_on_its_job(hub: &Hub, stopped: bool) {
     hub.publish(SessionEvent::Subagent {
         subagent_id: "s-sub-1".into(),
@@ -3086,10 +3071,8 @@ fn a_held_child_list() -> Vec<SessionBrief> {
     list
 }
 
-/// A child waiting on a job of its own drew its WAIT as the row's TITLE: the event that parks it
-/// carries the wait in `prompt` and says nothing about the brief, and the head's overlay of the
-/// daemon's list backfilled the child's name but never its title. The title is the brief, as a
-/// running child's row has it; the wait is the child's own line under the row.
+/// The row's title is the brief: a child waiting on a job of its own parks on an event that carries
+/// the wait in `prompt` and no brief, and the wait is the child's own line under the row.
 #[test]
 fn a_waiting_childs_row_keeps_its_task_as_the_title() {
     let mut a = app();
@@ -3126,13 +3109,9 @@ fn a_waiting_childs_row_keeps_its_task_as_the_title() {
     );
 }
 
-/// Enter on a STOPPING child's row goes in exactly as on a running one, and the FRAME is the proof:
-/// the switch seats the head and what it draws is the child's transcript, which is what a person
-/// watching a winding-down child came for. The session going away under a seated head is handled
-/// by KEEPING the view when it ends (`a_bye_on_a_childs_view_keeps_the_conversation`).
-/// The key asks the VIEW door - `Switch`, the one that attaches to a hub and never opens a
-/// session - so a child that ended between the row's publish and the key lands on its page
-/// (`enter_never_signals_the_child_it_opens`) instead of being reopened.
+/// Enter on a stopping child's row seats the head on its transcript, exactly as on a running one:
+/// the key asks the view door (`Switch`, which never opens a session), so a child that ended
+/// between the row's publish and the key lands on its page instead of being reopened.
 #[test]
 fn enter_opens_a_stopping_childs_session() {
     // The parent's own view, with one row of its own conversation under the children: the screen
@@ -3284,10 +3263,8 @@ fn enter_on_a_child_the_daemon_closed_lands_on_its_page_and_the_pane_reopens_it(
     );
 }
 
-/// What Enter does NOT do on the way out of the pane: wake the child it lands on. An attach is a
-/// seat, so the head asks for the switch and nothing else - and for the two states with no session on
-/// the daemon yet it asks for nothing at all, since the page is a view. Asserted through the door the
-/// driver drains, with the `Hello`'s own bootstrap reads as the control that the door is a live one.
+/// Enter on a child's row wakes nothing: it asks for the switch and nothing else, and for the two
+/// states with no session on the daemon yet it asks for nothing at all.
 #[test]
 fn an_enter_queues_no_message_and_no_prompt() {
     for state in ["running", "held", "stopping", "queued", "opening"] {
@@ -3359,12 +3336,9 @@ fn an_enter_queues_no_message_and_no_prompt() {
     }
 }
 
-/// A stopped child's row, titled, both ways it can arrive. The stop says nothing (`publish_stopping`
-/// sends an empty `prompt` and `task`), so an empty field is NOT said and the row keeps what the
-/// hold left - the WAIT - on every path: the daemon's snapshot merges a child's row per field
-/// (`SubagentView::said`), exactly as this head's own live fold does. The row's text is then the
-/// daemon's list, whose title `fold_subagents` backfills, and the title rule refuses a state
-/// sentence as a title, so the wait is never what a person reads as the task.
+/// A stopped child's row keeps its title, never its state's words: the stop sends an empty `prompt`
+/// and `task`, which reads as silence on every path, so the wait the hold left stands under the
+/// title the daemon's list backfills.
 #[test]
 fn a_stopped_childs_row_is_titled_and_never_by_its_states_words() {
     // The head that attached after the stop: the snapshot's fold carries the hold and the stop, and
@@ -3444,12 +3418,9 @@ fn a_stopped_childs_row_is_titled_and_never_by_its_states_words() {
     );
 }
 
-/// The line Enter is made of, as ONE table: every state whose row may have a session behind it goes
-/// through, and the proof is the FRAME the switch leaves - the child's own conversation, and not the
-/// screen being left. `queued` and `opening` have no session for the daemon to answer with and open
-/// the child's page instead, which the tests below and `enter_on_a_queued_child_lands_on_its_page`
-/// pin. `stopping` goes in with the rest: its session is live until the thread ends, and when it
-/// ends under a seated head the view stays (see `a_bye_on_a_childs_view_keeps_the_conversation`).
+/// Enter goes into every state whose row has a session behind it, and the frame it leaves is the
+/// child's own conversation. `stopping` is one of them: its session is live until the thread ends,
+/// and the view stays when it does.
 #[test]
 fn enter_goes_into_every_state_that_has_a_session() {
     for state in ["running", "held", "stopping"] {
@@ -3539,13 +3510,9 @@ fn enter_goes_into_every_state_that_has_a_session() {
     }
 }
 
-/// The rule the pane is built on, as ONE table: Enter opens the child's view and signals nothing.
-/// What the key queues is the view door (`Switch`, which attaches to a hub the daemon holds) or
-/// nothing at all (the page states, where there is no hub to attach to) - never the store's reopen,
-/// an interrupt, a stop, a prompt or a read. And the row's own state word after the key is the word
-/// before it: a person reading a child is not the act that changes it. Reopening is the pane's
-/// `O`, and the view surviving a child that ends under a seated head is
-/// `a_bye_on_a_childs_view_keeps_the_conversation`.
+/// Enter opens the child's view and signals nothing: it queues the view door (`Switch`) or, in the
+/// page states, nothing at all - never the store's reopen, an interrupt, a stop, a prompt or a read
+/// - and the row's state word after the key is the word before it.
 #[test]
 fn enter_never_signals_the_child_it_opens() {
     // (state, the child's own answer, whether the landing is the page rather than a seat)
@@ -3637,10 +3604,8 @@ fn enter_never_signals_the_child_it_opens() {
     }
 }
 
-/// A FINISHED child's Enter lands on the CLOSED page: the answer this head holds, the daemon's
-/// sentence, the way out (`esc`) and the way to the full rows (`O`) - and then `O` itself asks the
-/// store door, the capability Enter gave up. The reopen is the only key on this pane that may say
-/// the store's name to the daemon.
+/// A finished child's Enter lands on its closed page - the answer this head holds, the daemon's
+/// sentence, `esc` and `O` - and `O` is the only key on this pane that asks the store door.
 #[test]
 fn the_closed_childs_page_holds_the_answer_and_reopen_opens_the_store() {
     let mut a =
@@ -3694,10 +3659,8 @@ fn the_closed_childs_page_holds_the_answer_and_reopen_opens_the_store() {
     );
 }
 
-/// A child's session CLOSED under a head seated in it ends the CHILD, not the head: the rows this
-/// head holds stay on the screen as a closed view, the composer refuses (a line typed here reaches
-/// no session), and `esc` gives the parent back. Enter on a stopping child stays safe because the
-/// view survives the child's end.
+/// A child's session closing under a head seated in it ends the child, not the head: the rows stay
+/// on the screen as a closed view, the composer refuses, and `esc` gives the parent back.
 #[test]
 fn a_bye_on_a_childs_view_keeps_the_conversation() {
     let mut a = app();
@@ -3873,10 +3836,9 @@ fn a_parent_with_an_unopened_child(state: &str, prompt: &str, task: &str) -> App
     a
 }
 
-/// Enter on a child the store has no session for lands on the child's PAGE instead of a trip the
-/// daemon refuses by name (`no such session in the store`): what the head holds of it - the brief the
-/// spawn carried and the daemon's sentence about the cap - drawn where the conversation is drawn, with
-/// the head seated where it was. A page is a view, so no trip is asked and no action goes out.
+/// Enter on a child the store has no session for lands on its page, not on a trip the daemon
+/// refuses by name (`no such session in the store`): the brief the spawn carried and the
+/// daemon's sentence about the cap, drawn where the conversation is, with no action going out.
 #[test]
 fn enter_on_a_queued_child_lands_on_its_page() {
     let mut a = a_parent_with_an_unopened_child(
@@ -4101,11 +4063,8 @@ fn the_child_page_gives_way_to_the_conversation_the_moment_the_child_opens() {
     );
 }
 
-/// The deferred Enter belongs to the PAGE and dies with it. A person who pressed Enter on a queued
-/// child, read what the page said, and pressed Esc has not asked to be switched anywhere - so when
-/// that child opens two minutes later the head must not move them. The page IS the deferral: there is
-/// no second flag to clear, and that is exactly why this is pinned, since a flag would be the easy
-/// wrong way to build it.
+/// A deferred Enter belongs to the page and dies with it: after Esc, a queued child that opens
+/// later must not move the head. The page is the deferral, with no second flag to clear.
 #[test]
 fn a_deferred_enter_is_abandoned_when_the_person_leaves_the_page() {
     let mut a = a_parent_with_an_unopened_child(
@@ -4198,8 +4157,7 @@ fn a_page_stays_for_a_child_that_ends_without_opening() {
         screen.contains("port the widgets"),
         "the brief went with the state word:\n{screen}"
     );
-    // The head is said in the past for a child that will never open: `has no session yet` promises a
-    // later, and this one has none. The fourth state, said in the right tense.
+    // A child that will never open is said in the past: `has no session yet` promises a later.
     assert!(
         screen.contains("never opened"),
         "the page still says `not yet` about a child that will never open:\n{screen}"

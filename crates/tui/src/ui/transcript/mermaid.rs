@@ -1,12 +1,6 @@
 //! ```mermaid and ```drawio fences in an assistant reply: where the text opens and closes one, and
-//! the card drawn in place of that fence once its picture has rendered. A draw.io file a tool read
-//! or wrote gets the same card under the tool's row.
-//!
-//! The fence scanner mirrors rano's own fence rules (`markdown/parse.rs`) - container prefixes,
-//! longer outer fences, closing only on a line of the same character at least as long - so the
-//! fences found here are the `Block::Code` blocks the markdown engine would draw as source. The
-//! source is the fallback: until a picture lands, or when the terminal, the config or the renderer
-//! cannot give one, the fence is drawn exactly as before with one faint line saying why.
+//! the card drawn in place of that fence once its picture has rendered. The fence scanner mirrors
+//! rano's own fence rules, so the source is the fallback when no picture can be drawn.
 
 use crate::ui::render::{RenderConfig, prose_block_rows, row};
 use crate::ui::*;
@@ -22,10 +16,9 @@ pub(crate) const GLYPH: &str = "◆";
 /// How far the card is set in from the row's own text.
 const INSET: &str = "  ";
 
-/// How many rows a picture card may take on the transcript: the row-mark table's own height, and
-/// about two thirds of an ordinary 45-row pane. A taller diagram shows its top part in this many
-/// rows at the card's full width (cropped by the placement, never shrunk), and the rest is a click
-/// away in the viewer.
+/// How many rows a picture card may take on the transcript: the row-mark table's own height. A
+/// taller diagram shows its top part at the card's full width, cropped and never shrunk, and the
+/// rest is a click away in the viewer.
 pub(crate) const CARD_ROWS: u32 = rano::term::graphics::IMAGE_MAX_ROWS;
 
 /// What a card's header ends with: the card is a door onto the picture whole.
@@ -253,8 +246,7 @@ pub(crate) fn fences(text: &str) -> Vec<Fence> {
 
 /// The box a picture card takes for a render of `px` pixels on a transcript `width` columns wide:
 /// the card's width and the rows that width gives at the picture's own shape, up to [`CARD_ROWS`].
-/// Both the placeholder rows and the placement the terminal is given come from here, so the grid
-/// the frame draws and the box the image is scaled into cannot disagree.
+/// The placeholder rows and the image's placement both come from here, so they cannot disagree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Card {
     pub(crate) cols: u32,

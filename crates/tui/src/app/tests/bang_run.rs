@@ -677,8 +677,7 @@ fn esc_with_no_run_still_says_nothing_is_running() {
 
 /// `! sudo …` waiting on its password: the card takes the keys, and its Esc is the run's stop - the
 /// password is moot once the program asking for it is being ended - so the frame goes out and the
-/// card is down on the same frame. On a daemon too old to take the frame, the card's Esc is the
-/// put-away it always was.
+/// card is down on the same frame. On a daemon too old to take the frame, Esc only puts it away.
 #[test]
 fn the_password_cards_esc_stops_the_sudo_run_too() {
     let mut a = typed_bang("! sudo ~/bench/ramtest.sh");

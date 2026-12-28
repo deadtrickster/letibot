@@ -1,9 +1,6 @@
-//! `/login chat <code>` asks the operator before a LibreChat account is linked to the head
-//! API, and bare `/login chat`, `/login chat deny CODE` and `/logout chat LABEL` travel to the
-//! daemon that owns the file and the head API.
-//!
-//! Only `y`/`Y` links, the card ignores keys in the submitting read and its first moments,
-//! and Enter dismisses without linking.
+//! `/login chat <code>` asks the operator before a LibreChat account is linked to the head API, and
+//! bare `/login chat`, `/login chat deny CODE` and `/logout chat LABEL` travel to the daemon that
+//! owns the file and the head API. Only `y`/`Y` links; Enter dismisses without linking.
 
 use super::*;
 

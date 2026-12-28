@@ -143,10 +143,9 @@ pub enum Action {
         answer: letibot_sessionlog::question::QuestionAnswer,
     },
     Resync,
-    /// This head's word about whether a person can SEE it: terminal focus, from `?1004`. The daemon
-    /// decides with it which of the box's server queues this session's model requests join, so the
-    /// frame is worth sending and answers nothing. A head that never sends it - an older build, a
-    /// terminal with no focus reporting - is read as looked at while it is attached.
+    /// This head's word about whether a person can see it: terminal focus, from `?1004`. The daemon
+    /// decides with it which of the box's server queues this session's model requests join. A head
+    /// that never sends it (an older build, a terminal without focus reporting) is read as looked at.
     HeadVisibility {
         visible: bool,
     },
@@ -183,8 +182,7 @@ pub enum Action {
     ListSkills,
     /// One chat request as the operator: a room `Request` as JSON, or one of the daemon's own ops
     /// (`marks`, `mark`, `record` - the last reads a message in this session's name). The answer
-    /// comes back as `ServerFrame::RoomChat`, routed to the `/rooms` view. `id` is the request id
-    /// the send was minted under, so a send that failed is kept until the operator deals with it.
+    /// comes back as `ServerFrame::RoomChat`. `id` is the send's id, so a failed send is kept.
     RoomChat {
         op: serde_json::Value,
         id: Option<String>,

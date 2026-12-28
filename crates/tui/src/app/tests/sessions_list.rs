@@ -1,19 +1,10 @@
-//! The session list's drawing, pinned - the picture the picker drew before the list became a
-//! built-in plugin, and the assertions the port must keep true.
-//!
-//! There is ONE drawing: the built-in `sessions` layer answers, and the head draws its answer
-//! through rano's tree list. These tests read that one list - `App::picker_lines` for the picture,
-//! `App::picker_rows` for the stops the keys act on - so a change to the layer is a red test rather
-//! than a second drawing to compare against.
-//!
-//! # Regenerating a picture
+//! The session list's drawing, pinned: the built-in `sessions` layer answers and the head draws its
+//! answer through rano's tree list, so a change to the layer is a red test, not a second drawing.
+//! Regenerate `data/sessions-list-*.txt` with the bless run below; the diff is the change.
 //!
 //! ```sh
 //! LETIBOT_BLESS=1 cargo test --offline -p letibot-tui sessions_list
 //! ```
-//!
-//! is the only way to change `data/sessions-list-*.txt`, and it is meant to be used when a change
-//! to the list is deliberate: the diff IS the change, and it belongs in the commit message.
 
 use super::*;
 use letibot_sessionlog::{NagPause, SessionOrigin};
@@ -269,10 +260,9 @@ fn a_control_character_in_a_row_is_drawn_as_a_space() {
 // `SessionBrief::parent_session_id` and by nothing else - not by the id, not by the workspace.
 // Every test below is a spawner whose child must land under its parent, or at its project's top.
 
-/// A daemon that has served 500 sessions, a third of them children, as one file of its list: the
-/// shape a daemon that has been up for weeks really has. The numbers this pins are in the commit
-/// message: the same placements cost tens of milliseconds by the per-step scan and a fraction of a
-/// millisecond by the index.
+/// A daemon that has served 500 sessions, a third of them children, as one file of its list - the
+/// shape a daemon up for weeks really has. Placement is one indexed pass, so the walk stays within
+/// a frame's worth of time.
 #[test]
 fn five_hundred_sessions_are_placed_in_one_pass() {
     let mut a = app();
@@ -309,10 +299,8 @@ fn five_hundred_sessions_are_placed_in_one_pass() {
         place[498].project, place[0].project,
         "a chain ten generations deep is placed under its root's project"
     );
-    // The placement is NOT what costs a frame: measured on this fixture, 500 sessions place in
-    // ~1.3 ms by the per-step scan and ~1.1 ms by the index, while DRAWING the picker once takes
-    // 22.9 s - that cost is the built-in `sessions` layer's wasm call, and it is what has to be
-    // bounded (a page per project, or a smaller input) rather than this walk.
+    // The placement is not what costs a frame: the built-in `sessions` layer's wasm call is, and
+    // that is what needs bounding (a page per project, or a smaller input), not this walk.
     assert!(
         took < std::time::Duration::from_millis(50),
         "placing 500 sessions took {took:?}"

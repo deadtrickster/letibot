@@ -73,10 +73,9 @@ impl App {
         out
     }
 
-    /// A board question names the seat that asked it, and the room's roster is what holds the
-    /// handle that seat is printed by; a head that never opened `/rooms` holds no row for it, so
-    /// the host room is asked while a question waits unnamed. Once a `BOARD_ROSTER_MS`, since a
-    /// roster read is the coordinator's work and a name changes rarely.
+    /// A board question names the seat that asked it, and the room's roster holds the handle a seat
+    /// is printed by: a head that never opened `/rooms` holds no row for it, so the host room is
+    /// asked while a question waits unnamed, once a `BOARD_ROSTER_MS`.
     pub(crate) fn board_roster_ask(&mut self) {
         let unnamed = self
             .board_seats()
@@ -174,12 +173,9 @@ impl App {
         crate::ui::rows::text_rows(&[line], self.cfg.palette())
     }
 
-    /// alt-h - fold what waits on you away, or bring it back.
-    ///
-    /// Folding says nothing. The whole point of the fold is the line it takes off the screen, and
-    /// the 12-24 sweep measured the old sentence as LONGER than the line it replaced - the fold
-    /// saved no space. The composer's edge is the record while folded: it counts them and names
-    /// the key that brings them back, in the place the eye is already looking.
+    /// alt-h - fold what waits on you away, or bring it back. Folding says nothing, since the point
+    /// is the line it takes off the screen; the composer's edge is the record while folded,
+    /// counting them and naming the key that brings them back.
     pub(crate) fn toggle_asks_folded(&mut self) {
         if self.asks_folded() {
             self.asks_hidden = None;

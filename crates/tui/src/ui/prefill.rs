@@ -1,9 +1,7 @@
 //! The prefill's segment of the status row: the bar, and the numbers a reader acts on.
 //!
-//! The bar and the shape are rano's, and so is the whole row around this; the numbers are the
-//! window's (`letibot_sessionlog::prefill`) because rano's `rate()` divides the round's work by the
-//! clock since the request started, so it drags for as long as the server ramps and it cannot say
-//! that the server took twelve seconds to answer at all.
+//! The bar and the shape are rano's; the numbers are the window's, because rano's `rate()` divides
+//! the round's work by the clock since the request started and cannot say how long the server took.
 
 use letibot_sessionlog::prefill::PrefillWindow;
 use rano::agent::header::thousands;
@@ -19,11 +17,9 @@ pub(crate) fn rate_text(rate: f64) -> String {
     format!("{} tok/s", thousands(rate as u64))
 }
 
-/// The segment, fullest first: bar, rate, estimate, then the first-progress wait - and without the
-/// wait, the estimate, the rate, bar alone, and `prefill N%`. The wait goes first because it is about
-/// the past rather than the now; the label never goes.
-/// `clock` is the turn's own running time: the one number that moves while the server is between
-/// frames, so a prefill that went quiet is not drawn as a frozen row.
+/// The segment, fullest first: bar, rate, estimate, then the first-progress wait, and without it
+/// the estimate, the rate, bar alone, `prefill N%`. The wait goes first, being about the past,
+/// not the now; the label never goes. `clock` is the turn's running time, moving between frames.
 pub(crate) fn line(p: &Prefill, seen: &PrefillWindow, cols: usize, clock: Option<u64>) -> Line {
     let clock = clock.map(duration);
     let pct = (p.fraction() * 100.0).round() as u64;

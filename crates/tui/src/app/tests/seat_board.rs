@@ -264,10 +264,9 @@ fn every_seat_in_the_store_is_drawn() {
     }
 }
 
-/// A board is filed under the seat's ID, and the pane draws the handle the room prints that seat
-/// by: the operator reads `db-fuzz-fable@lab2x1`, not `lab2x1/cc-897b5a90`. A seat no roster row
-/// names is printed the same way the room prints one with no nick - its short id at its box, which
-/// is the one name it has here.
+/// A board is filed under the seat's ID, and the pane draws the handle the room prints it by: the
+/// operator reads `db-fuzz-fable@lab2x1`, not `lab2x1/cc-897b5a90`. A seat no roster row names is
+/// printed as the room prints one with no nick - its short id at its box.
 #[test]
 fn a_seats_board_is_drawn_by_the_label_the_roster_holds_for_its_id() {
     let mut a = app();

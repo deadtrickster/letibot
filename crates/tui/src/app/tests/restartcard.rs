@@ -31,9 +31,8 @@ const OWED_WORK_NOTICE: &str = include_str!("fixtures/restart_owed_work_notice.t
 /// still reads it; not pinned, because no daemon from this build writes it.
 const PASTED_NOTICE: &str = include_str!("fixtures/restart_pasted_notice.txt");
 const PASTED_WARNING: &str = include_str!("fixtures/restart_pasted_warning.txt");
-/// A real restart, as its store and its daemon log hold it - the notice the
-/// model got (the restart's header and the `[task]` group of the twelve children it handed over)
-/// and the warning the daemon raised. Not pinned: real text, from the build before this change.
+/// A real restart, as its store and its daemon log hold it - the notice the model got and the
+/// warning the daemon raised. Not pinned: real text, from another build.
 const DELIVERED_NOTICE: &str = include_str!("fixtures/restart_with_deliveries_notice.txt");
 const DELIVERED_WARNING: &str = include_str!("fixtures/restart_with_deliveries_warning.txt");
 /// The `prefix_stale` sentence pg-noop's head drew as a wall.

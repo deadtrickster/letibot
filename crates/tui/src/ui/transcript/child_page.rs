@@ -29,9 +29,8 @@ const PAGE_FOOT_CLOSED: &str =
 
 impl App {
     /// The body for a child that has no conversation: the daemon's sentence about why it waits, then
-    /// the brief it was sent with, through the renderer the child's own first row uses so the page and
-    /// the conversation it gives way to read as one thing. The head of the brief is kept and its tail
-    /// cut: whoever pressed Enter on the row came for the instruction, and the first lines are it.
+    /// the brief it was sent with, through the renderer the child's own first row uses. The head of
+    /// the brief is kept and its tail cut: whoever pressed Enter came for the instruction.
     pub(crate) fn child_page_window(&mut self, room: usize, cfg: &RenderConfig) -> Vec<String> {
         // Nothing of the session this head is seated in is on this screen, so its click doors go with
         // it: a table left pointing at a row that is not drawn is a door into the parent, from under a

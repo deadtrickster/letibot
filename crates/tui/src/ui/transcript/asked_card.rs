@@ -1,15 +1,12 @@
-//! A question the model asked a person, drawn as ONE line - and named on the person's
-//! answer, so the reply says what it replies to.
+//! A question the model asked a person, drawn as one line and named on the person's answer.
 //!
 //! ```text
 //! session · asked · Row 4: DuckDB's generated slt_good_* family is 605 files under test/random and test/index… · 4 options · click for details
 //! ▌ A — in scope, via a DuckDB dialect frontend
 //! ▌ re: "Row 4: DuckDB's generated slt_good_* family is 605 files under test/random and test/index…"
 //! ```
-//!
-//! The question row is a card in `line_cards`' registry, summarised by its first clause ([`summary`]). The answer row is the operator's
-//! verbatim words, so it is untouched: the head pairs it with the question just before it (`asked_rows`) and draws a faint `re:` line under
-//! it.
+//! The question row is a card in `line_cards`' registry, summarised by its first clause
+//! ([`summary`]); the answer row is the operator's verbatim words, so it is untouched.
 
 use rano::style::Role;
 
@@ -153,8 +150,9 @@ pub(crate) fn exchange(question_row: &str, answer: Option<&str>) -> Option<Excha
 /// pane's passed gate wears it).
 const CHOSEN: &str = "✓ ";
 
-/// The question whole, its options one per line, the operator's choice marked - the popup a
-/// click on the one-line card opens.
+/// The question whole, its options one per line, the operator's choice marked - the popup a click
+/// on the one-line card opens. A typed answer is `your answer: "…"` with no option marked, an
+/// abstention `you abstained`; `None` when `question_row` is no question.
 ///
 /// ```text
 /// asked: The klick-tick benchmark lives in a scratch copy. Where do you want it — …
@@ -165,9 +163,6 @@ const CHOSEN: &str = "✓ ";
 ///   3. Leave it in scratch for now — I'll read it there first
 ///   4. Only send me the numbers; don't touch the repo
 /// ```
-///
-/// Each option hangs under its own text, and a note on the chosen one is drawn faint under it. A typed answer is `your answer: "…"` with
-/// no option marked, an abstention `you abstained`. `None` when `question_row` is no question.
 pub(crate) fn full_lines(
     question_row: &str,
     answer: Option<&str>,

@@ -929,10 +929,9 @@ fn a_cancelled_row_stays_on_the_board_and_is_not_open_work() {
     }
 }
 
-/// A row is drawn ONCE, under the author that wrote it: the wire's list is the union of both halves
-/// (`TodoBoard::snapshot`). `by: Operator` does NOT mean "came from the file" - `SetOperatorTodos`
-/// writes the head's half with no line in the file behind it, so origin is never inferred from
-/// `by`.
+/// A row is drawn once, under the author that wrote it: the wire's list is the union of both halves
+/// (`TodoBoard::snapshot`). `by: Operator` does not mean the row came from the file -
+/// `SetOperatorTodos` writes the head's half with no line behind it.
 #[test]
 fn the_operators_own_rows_are_not_in_the_file_so_by_operator_is_not_file_sourced() {
     let dir = std::env::temp_dir().join(format!(
@@ -3507,9 +3506,9 @@ fn a_word_typed_over_the_todos_pane_reaches_the_composer_even_with_a_d_in_it() {
     );
 }
 
-/// The fold outlives the head: `todos_hide_done` in `head.toml`, where every other switch lives, since a switch
-/// that forgets is one the reader keeps re-making. The key is the old spelling because every file on the box
-/// carries it.
+/// The fold outlives the head: `todos_hide_done` in `head.toml`, where every other switch lives,
+/// since a switch that forgets is one the reader keeps re-making. The key keeps its old spelling
+/// because every file on the box carries it.
 #[test]
 fn the_fold_is_remembered_by_the_next_head() {
     use letibot_sessionlog::event::{TodoBy, TodoStatus};

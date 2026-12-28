@@ -103,9 +103,8 @@ fn queued_prompts_behind_a_running_turn_are_one_message() {
     assert_eq!(a.pending_prompts.len(), 2);
 }
 
-/// The shape that happens on this box: six sends while no turn was thought to be running became six
-/// entries and the engine joined them into one row, so a whole-string rule retires nothing. The
-/// seventh, sent mid-turn, appended to the last entry and is a superset and a prefix at once.
+/// The engine joins several unechoed prompts into one row, so a whole-string rule retires nothing:
+/// a prompt that appends to the last entry is a superset and a prefix at once.
 #[test]
 fn the_engine_join_of_several_prompts_retires_every_echo_it_answered() {
     let mut a = app();
@@ -1703,11 +1702,8 @@ fn the_bar_says_what_ctrl_v_does_and_names_the_verb_that_does_the_rest() {
     );
 
     // The bar's width is pinned rather than remembered: a chord past the frame is a chord nobody
-    // has. The numbers moved with each entry added, and what is visible at 80 and at 120 is what the
-    // assertions below keep. 203 is 189 plus `ctrl-f find` and its separator, the find bar's chord
-    // ranked second because finding a word on the screen is the reflex the bar is for; 230 adds
-    // `alt-u background updates`, ranked after the notice's own key because it opens what a notice
-    // line folds.
+    // has. `ctrl-f find` ranks second because finding a word on screen is the reflex the bar is
+    // for; `alt-u background updates` follows the notice's key, which opens what a notice folds.
     assert_eq!(
         bar.trim().chars().count(),
         230,
@@ -3852,8 +3848,7 @@ fn the_folded_agent_line_names_the_task_it_was_asked() {
         session_id: "s-p-sub-1".into(),
         state: "done".into(),
         generating: false,
-        // The legacy meaning on the finish: the ANSWER's first line. Which is why the task
-        // field exists, and why the fallback below is not this.
+        // The legacy meaning on the finish: the answer's first line, not the task field.
         prompt: "ready.".into(),
         role: "coder".into(),
         task: "Answer with one word:\n  ready.".into(),
@@ -5236,10 +5231,8 @@ fn settling_call_is_drawn_in_every_frame(tail: bool) {
             edits: vec![edit_excerpt()],
         },
         "finished",
-        // The pane draws a call's HEAD - one line, in every state - and the diff is the row's: it
-        // is drawn by the row that replaces the card, below. A card that drew the body itself grew
-        // when the call finished and shrank when the row landed, which is the flicker this test is
-        // about, so the frame that must hold still is the card's one line.
+        // The pane draws a call's head, one line in every state, and the diff is the row's: a card
+        // that drew the body grew when the call finished and shrank when the row landed.
         &["Edited"],
     );
     // 2. The result row announced with its body not yet landed: the row draws its own header and
@@ -5504,10 +5497,8 @@ fn the_counts_after_the_operators_own_message_stand_on_their_own_line() {
     );
 }
 
-/// And the model's own sentence does not take them either: the counts stand in a row of their OWN,
-/// under the air the reply ends with. Asserted beside the operator's-message case so the two cannot
-/// drift apart - the rule is the foot's shape (`last drawn row`, `air`, `counts`, `margin`), and it
-/// does not depend on whose row is above them.
+/// The model's own sentence does not take them either: the counts stand in a row of their own,
+/// under the air the reply ends with, whatever row is above them.
 #[test]
 fn the_counts_after_the_models_own_sentence_stand_under_their_air() {
     let mut a = app();
@@ -6000,10 +5991,9 @@ fn changing_the_rung_closes_the_run_it_opened() {
     assert!(!shown.contains("pages down"), "no window is open: {shown}");
 }
 
-/// One turn's work is counted once, even while its own counts are still moving. Only ONE marker
-/// carries the in-flight counts, and a ROUND BOUNDARY (a fresh `TurnPane` while the run on screen
-/// holds the previous round's rows) is the state that splits them. The thinking count moves with
-/// the reasoning deltas, and the colour turns when the call starts running.
+/// One turn's work is counted once, even while its own counts move: only one marker carries the
+/// in-flight counts, and a round boundary (a fresh `TurnPane` while the run on screen holds the
+/// previous round's rows) is the state that splits them.
 #[test]
 fn the_yellow_arrives_when_the_call_starts_not_when_a_row_lands() {
     let mut a = app();
@@ -7080,8 +7070,8 @@ fn the_verbosity_card_shows_every_rung_with_its_meaning_and_marks_the_current_on
     // Bare: the card, and nothing sent anywhere - a rung is a local setting.
     assert_eq!(a.command("verbosity"), None);
     assert!(a.pick == Some(Pick::Verbosity));
-    // The cursor's row read off the table rather than written down: this was a literal from when the card listed
-    // four profiles, and `read-edits` now sits after `conversation`, so a later rung would have shifted it.
+    // The cursor's row is read off the table rather than written down, so a new rung cannot shift
+    // it.
     let normal_at = Profile::ALL
         .iter()
         .position(|p| *p == Profile::NORMAL)
@@ -7459,10 +7449,9 @@ fn conversation(a: &mut App, n: u64) {
     rows_of(a, 0, "s", n);
 }
 
-/// A fork exactly as the daemon publishes one: every carried row under the new ids, bodies and all, and
-/// THEN the statement naming the transcript that was replaced and the one replacing it. The order is the
-/// point - a head pairs the carry with the rows it replaces when the boundary is named, so a statement that
-/// arrived first would leave it holding both conversations.
+/// A fork as the daemon publishes one: every carried row under the new ids, and then the statement
+/// naming the transcript replaced and its replacement. The order is the point - a head pairs the
+/// carry with the rows when the boundary is named, and would hold both otherwise.
 fn fork(
     a: &mut App,
     seq: u64,
@@ -7552,10 +7541,8 @@ fn a_fork_of_a_forty_row_conversation_carrying_sixty_leaves_sixty_rows() {
     }
 }
 
-/// A compaction fork has the same shape and is the one that shortens: every fork publishes its rows this way, and a
-/// compaction is where getting it wrong is most visible. The rows the carry did NOT republish are kept above the
-/// seam as history - the conversation is one record, and a head that threw them away emptied the screen - and every
-/// row on the screen is drawn exactly once.
+/// A compaction fork is the one that shortens: the rows the carry did not republish are kept above
+/// the seam as history, since the conversation is one record, and every row is drawn exactly once.
 #[test]
 fn a_compaction_fork_leaves_the_carry_and_the_history_it_did_not_replace() {
     let mut a = app();

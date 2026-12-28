@@ -320,9 +320,8 @@ impl App {
                 })
             }
             // A notice and a note card are one hit a row, and every row of one opens it: the
-            // block is every row recorded for the same one. A picture's rows are the same: the
-            // hover lights the whole box, and a click anywhere on it opens the picture. A call's clause
-            // is one row by construction - the same list the click reads.
+            // block is every row recorded for the same one. A picture's rows are the same, and a
+            // call's clause is one row by construction - the same list the click reads.
             Target::Notice
             | Target::NoteCard
             | Target::Picture

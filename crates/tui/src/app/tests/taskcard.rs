@@ -160,11 +160,9 @@ fn a_failed_childs_line_switches_to_it() {
     assert!(a.diff_popup.is_none());
 }
 
-/// A child the store holds and this daemon does NOT (the list says `live: false`): the click, like
-/// Enter on the row, opens the child's PAGE and asks the daemon nothing - a look may not
-/// reopen a session. The reopen is the pane's `O`, pinned by
-/// `the_closed_childs_page_holds_the_answer_and_reopen_opens_the_store`; the LIST's own door
-/// (`switch_to`, the picker) still takes the store door, which the control below keeps.
+/// A child the store holds and this daemon does not (the list says `live: false`): the click, like
+/// Enter on the row, opens the child's page and asks the daemon nothing. The reopen is the pane's
+/// `O`; the list's own picker still takes the store door.
 #[test]
 fn a_finished_child_click_lands_on_its_page_and_the_lists_door_still_resumes() {
     let mut a = app();

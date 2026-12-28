@@ -22,8 +22,8 @@ pub(crate) struct CallRow {
     /// measured against is worse than none, so that case renders as `card::Phase::Replayed`.
     pub(crate) started_ms: u64,
     /// The head's own clock when this call started, or 0 when the head had no clock then: `started_ms`
-    /// is the LOG's clock, which stops while a call runs (no event, no new timestamp), so the elapsed
-    /// read off it sat at `0ms` through a `cargo build`. A `--replay` sets no clock, so 0 stays honest.
+    /// is the log's clock, which stops while a call runs, so the elapsed read off it does not move
+    /// during a build. A `--replay` sets no clock, so 0 stays honest.
     pub(crate) started_at: u64,
     pub(crate) ended_ms: u64,
     /// The most recent `ToolProgress { note }`.
@@ -69,11 +69,9 @@ pub(crate) struct TurnPane {
     /// Once the turn has ended and those rows carry their content the transcript is authoritative, so
     /// the pane stands down and only its summary line survives; otherwise the answer is drawn twice.
     pub(crate) appended: Vec<String>,
-    /// Every row this TURN has produced across all rounds. `appended` is per ROUND (each
-    /// `TurnStarted` builds a fresh `TurnPane`), which is wrong for *does this run hold a row of
-    /// the current turn*: without this, a later round draws a second marker beside the run. One
-    /// turn is one `began_ms`; a boundary with no `began_ms` is *nobody measured this one*, not *a
-    /// new prompt*.
+    /// Every row this turn has produced across all rounds: `appended` is per round, which is wrong
+    /// for whether a run holds a row of the current turn. One turn is one `began_ms`; a boundary
+    /// with no `began_ms` is nobody having measured it, not a new prompt.
     pub(crate) turn_rows: Vec<String>,
     /// How many of `calls` the transcript has taken over: rows are appended in call order after every call was invoked, so the nth row is about `calls[n-1]` with no id matching, the ids repeating every round.
     /// The mark advances at the row's ANNOUNCEMENT: a row with no body still draws its own header, so the call is on the screen in its own row from that moment. The live cards, `live_work` and `settled_rows` all read it, and `App::settle_rows` is the one door that moves it.
@@ -106,9 +104,9 @@ pub(crate) struct TurnPane {
     /// to a round, so the wait before its first frame is measured from here and not from
     /// `started_ms`, which is the whole turn's beginning and would count every round before it.
     pub(crate) round_ms: u64,
-    /// The `ts` of the first and last `Delta { target: Reasoning }`, which is where
-    /// `card::reasoning`'s `Thought for 4.2s` comes from. Zero means the reasoning arrived in a
-    /// snapshot and has no honest duration.
+    /// The `ts` of the first and last `Delta { target: Reasoning }`, which the reasoning card's
+    /// duration comes from. Zero means the reasoning arrived in a snapshot and has no honest
+    /// duration.
     pub(crate) think_started_ms: u64,
     pub(crate) think_last_ms: u64,
     /// The channel the last streamed piece came on: the status row says `Thinking` while it is
@@ -294,10 +292,9 @@ impl App {
         )
     }
 
-    /// Is the model WORKING - generating, or waiting on a call it made? A turn can be `finished`
-    /// with a call still running, so this asks the CALLS too: generating, or any call of this turn
-    /// unfinished. `Waiting::Turn` is asked first; the round state is the fallback for an older
-    /// daemon. One definition, so the colour and the status line cannot disagree.
+    /// Whether the model is working: generating, or waiting on a call it made. A turn can be
+    /// `finished` with a call still running, so this asks the calls too. `Waiting::Turn` is asked
+    /// first and the round state is the fallback for an older daemon.
     pub(crate) fn turn_busy(&self) -> bool {
         // The daemon's answer first (`PROTOCOL_VERSION` 52) - see the paragraph above: `Turn`
         // is the prompt's span and `Calls` the round detail inside it, and together they hold this

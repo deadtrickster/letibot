@@ -37,9 +37,8 @@ pub(crate) struct QueueRepo {
     pub person: usize,
     pub unread: usize,
     pub muted: bool,
-    /// The gate this repository is running, in the words the row draws - `4/6 on lab2x1, 42m`. A
-    /// row that says only *gating* hides the two facts that make a bad gate obvious: WHICH machine
-    /// it is on, and how long it has been there.
+    /// The gate this repository is running, in the words the row draws: which machine and how long.
+    /// A row that says only `gating` hides the two facts that make a bad gate obvious.
     pub gate: Option<String>,
 }
 

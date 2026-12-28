@@ -1,7 +1,6 @@
 //! A card versus the line the operator is typing. The two never share a field: the composer's line
-//! is a prompt whatever card is up, and a card is answered from its own rows and reply box. Pinned
-//! here: a card over a draft takes no keys from it, `↑` or `tab` hands it the keyboard without the
-//! draft moving, and the keys go back to the composer with the first character typed.
+//! is a prompt whatever card is up, and a card is answered from its own rows and reply box. A card
+//! over a draft takes no keys from it, and the keys go back to the composer on the first character.
 
 use super::*;
 use letibot_sessionlog::question::QuestionAnswer;

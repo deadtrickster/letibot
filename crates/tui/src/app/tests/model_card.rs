@@ -989,10 +989,9 @@ fn the_picker_says_the_price_of_the_hour_per_model_and_flat_once_per_door() {
     );
 }
 
-/// The picker's reading of a name is not the header's and does not change with it: every row the
-/// card lists is the daemon's switch name, `door/model` unless the door IS `local`, so a bare name
-/// here really is the daemon's own server - which is why `App::door_of` stays the picker's reader
-/// and the header has one of its own ([`App::header_door`]).
+/// The picker's reading of a name is not the header's ([`App::header_door`]): every row the card
+/// lists is the daemon's switch name, `door/model` unless the door is `local`, so a bare name here
+/// is the daemon's own server.
 #[test]
 fn the_picker_reads_a_qualified_name_by_its_door_and_a_bare_one_as_local() {
     assert_eq!(App::door_of("deepseek/deepseek-flash"), "deepseek");

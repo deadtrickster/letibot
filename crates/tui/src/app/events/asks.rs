@@ -6,10 +6,9 @@ use letibot_sessionlog::event::SessionEvent;
 use letibot_sessionlog::view::{OpenDecision, SettledDecision, Warned};
 
 impl App {
-    /// A question the operator was answering as the daemon stopped holding it. The words typed in the card's
-    /// reply box were an answer, not a prompt, and the card they belonged to is gone: they are dropped, said and not
-    /// silent. A permission's words go with it too - the box is the card's, whoever typed into it - and nothing in
-    /// the composer is ever touched.
+    /// A question the operator was answering as the daemon stopped holding it: the words typed
+    /// in the card's reply box were an answer, not a prompt, and they are dropped, said and not
+    /// silent. A permission's words go too; nothing in the composer is ever touched.
     pub(crate) fn drop_a_gone_questions_draft(
         &mut self,
         was_asking: Option<OpenDecision>,
@@ -203,10 +202,8 @@ impl App {
                             d.call_id.clone(),
                             d.kind.clone(),
                             d.advice.clone(),
-                            // Whose call it was, when it was not this session's: a subagent's card
-                            // is raised where the head is, and its call id may be one of this
-                            // round's - the id alone would put the child's approval on the
-                            // parent's row.
+                            // Whose call it was when not this session's: a subagent's card is
+                            // raised here, and its call id may be one of this round's.
                             d.subagent.as_ref().map(|s| s.handle.clone()),
                         )
                     })
@@ -233,10 +230,9 @@ impl App {
                     advice,
                     late,
                 };
-                // A permission settles on the call it gated, so it rides that call's card in
-                // the dim register. A question has no call to ride and stays a note - as does
-                // a log recorded before the field existed - and so does another session's call,
-                // whose id says nothing about this round's rows.
+                // A permission settles on the call it gated, so it rides that call's card in the
+                // dim register. A question has no call to ride and stays a note, as does another
+                // session's call, whose id says nothing about this round's rows.
                 if let Some(call_id) = &call_id
                     && own_call
                     && let Some(t) = self.turn.as_mut()

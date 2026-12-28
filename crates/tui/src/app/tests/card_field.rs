@@ -1,7 +1,6 @@
-//! Text typed into the composer never answers a card. A card is answered from its own rows
-//! and from its own reply box, never from the line under it, and the composer's Enter is a prompt
-//! whatever is up. Each case is one the operator met: a prompt typed under another seat's board
-//! question went out as that question's free answer, and the session never got it.
+//! Text typed into the composer never answers a card. A card is answered from its own rows and
+//! its own reply box, never from the line under it, and the composer's Enter is a prompt
+//! whatever is up - a prompt typed under another seat's board question still reaches the session.
 
 use super::*;
 use letibot_sessionlog::event::SubagentAsk;
@@ -46,10 +45,9 @@ fn attached(running: bool) -> App {
 
 const STL: &str = "we need stl viewer, talk to cc@letibot and reuse";
 
-/// The repro: another seat's board question is the front card, the composer is empty, and the
-/// operator types a prompt for the session. Every character goes to the composer, Enter sends the
-/// line as a prompt, and the card waits exactly as it was - nothing was answered on that seat's
-/// behalf. Queued behind a running turn, the same.
+/// Another seat's board question is the front card, the composer is empty, and the operator types
+/// a prompt: every character goes to the composer, Enter sends the line as a prompt, and the card
+/// waits exactly as it was - nothing is answered on that seat's behalf.
 #[test]
 fn a_prompt_typed_under_another_seats_question_is_a_prompt_and_the_card_stays() {
     let mut a = attached(false);
@@ -183,10 +181,9 @@ fn every_decision_card_draws_its_own_reply_box_under_its_rows() {
     );
 }
 
-/// The way in and round: `↑` or `tab` from the composer lands on the marked row without touching
-/// the line, `tab` (or `↓`) walks the rows and then the box, `tab` (or `↓`) off the box is round to
-/// the composer, and Esc on the card is the way back down with the card still up. Esc under the
-/// composer's keys still puts it away.
+/// `↑` or `tab` from the composer lands on the marked row without touching the line, `tab` (or
+/// `↓`) walks the rows and then the box, `tab` (or `↓`) off the box is round to the composer, and
+/// Esc on the card is the way back down with it still up. Esc at the composer puts it away.
 #[test]
 fn up_or_tab_goes_into_the_card_and_walks_its_rows_then_its_box_then_round() {
     let mut a = attached(false);

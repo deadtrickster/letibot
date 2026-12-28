@@ -619,14 +619,10 @@ impl App {
 
     /// Open what a call the turn is still drawing has behind it: deliberately the same act the
     /// call's own row performs once it lands, because a click that answers nothing reads as a head
-    /// that stopped listening. A call that has not returned has no body, so the running case says
-    /// so - except a running `digest`, whose part readers are children of this session: the click
-    /// opens the one reading now, the door the hand over its card already promises.
+    /// that stopped listening. A running `digest` opens the part reader it is reading now.
     pub(crate) fn open_call(&mut self, call_id: &str) -> Option<Action> {
-        // The call, copied out - the frame's record names it by id, and everything below
-        // writes to the head.
-        // The call this frame drew is not in the turn any more - a new turn started between
-        // the frame and the click. Nothing to open and nothing to explain.
+        // The call, copied out - the frame's record names it by id, and everything below writes to
+        // the head.
         let (name, state) = {
             let c = self
                 .turn
@@ -653,10 +649,9 @@ impl App {
         }
         match state {
             CallState::Proposed | CallState::Running => {
-                // A running digest is not a wall: its part readers are this session's children,
-                // and the click goes to the one reading now. Between parts - the previous
-                // reader settled and the next has not started - the click says so, which is the
-                // same one line the hover's hand promises an act for.
+                // A running digest is not a wall: its part readers are this session's children, and
+                // the click goes to the one reading now. Between parts the click says so, the same
+                // line the hover's hand promises an act for.
                 if name == "digest"
                     && let Some(child) = self.running_part_reader()
                 {
@@ -682,10 +677,9 @@ impl App {
         }
     }
 
-    /// Would a click on this live card ACT? The hover's own question, read from the same arms
-    /// [`App::open_call`] has, so the hand cannot promise what the click will not deliver: a card
-    /// with a change to look at, and a `digest` whose part reader is up, are doors; a call that is
-    /// merely running answers with a sentence, and a sentence keeps no hand.
+    /// Would a click on this live card act? The hover's own question, read from the same arms
+    /// [`App::open_call`] has, so the hand cannot promise what the click will not deliver: only a
+    /// change to look at or a `digest` whose part reader is up are doors.
     pub(crate) fn live_call_acts(&self, call_id: &str) -> bool {
         let Some(c) = self
             .turn

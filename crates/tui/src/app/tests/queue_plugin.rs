@@ -1203,11 +1203,9 @@ fn a_head_older_than_the_daemon_says_so_instead_of_blaming_the_layer() {
     std::fs::remove_dir_all(&project).ok();
 }
 
-/// The other half of the one above: a layer at the head's OWN build that answers a shape this head
-/// cannot read is the layer's, and the pane says so - on every frame, not only the first, because
-/// the sentence is the pane's ([`crate::app::sessions_pane::Host::why`]) and not the notice
-/// queue's, which is empty the moment the notice line has said its copy. The layer is named there,
-/// once; the pane's row carries the reason.
+/// A layer at the head's own build that answers a shape this head cannot read is blamed on the
+/// layer, on every frame: the sentence is the pane's ([`crate::app::sessions_pane::Host::why`]) and
+/// not the notice queue's, which is empty once the notice line has said its copy.
 #[test]
 fn a_layer_at_the_heads_own_build_that_answers_an_undrawable_shape_is_blamed_on_every_frame() {
     let seen = Seen::default();

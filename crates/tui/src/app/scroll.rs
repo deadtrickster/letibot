@@ -166,7 +166,6 @@ impl App {
     /// Hold the view, or let it follow again: `ctrl-p` and nothing else. While held the head writes
     /// nothing at all, because one written cell is one lost selection; [`App::screen`] composes one
     /// frame at the release and this counts what arrived.
-    ///
     /// ```text
     ///   ╭────────────────────────────────────────────── 1 subagent running ─╮
     ///   │ › why did the cache miss                                               │
@@ -644,9 +643,8 @@ impl App {
         Some(self.spans[i].row)
     }
 
-    /// The body line drawn at terminal row `y`, as the last frame numbered it. The click handlers ask
-    /// this to tell a row's header from its own lines; the frame's `view_top` answers where the window
-    /// starts, which is the only honest source between two frames. The rows the frame padded ABOVE the
+    /// The body line drawn at terminal row `y`, as the last frame numbered it - what the click
+    /// handlers ask to tell a row's header from its own lines. The rows the frame padded above the
     /// conversation hold no line, so a row inside them is nobody's ([`App::view_pad`]).
     pub(crate) fn line_at(&self, y: u16) -> Option<usize> {
         let top = self
@@ -708,12 +706,11 @@ impl App {
     }
 
     /// Which rows open a call's whole text: the clause the walk draws at the foot of a `task`,
-    /// `task_start` or `task_message` row whose arguments the header cut short. The predicate is the
-    /// drawing's own (`tool_result::call_brief`), asked of the same row, so a clause cannot be drawn
-    /// with no door behind it and a door cannot stand on a row that carries no clause.
-    ///
-    /// ONE row per call - the clause's own - and not the row above it: that header is already a door
-    /// (it opens the call's payload window), and a row cannot answer two clicks.
+    /// `task_start` or `task_message` row whose arguments the header cut short. The predicate is
+    /// the drawing's own (`tool_result::call_brief`), so no clause is drawn with no door behind it.
+
+    /// One row per call - the clause's own, not the header above it, which already opens the call's
+    /// payload window; a row cannot answer two clicks.
     pub(crate) fn brief_rows_in(&self, start: usize, end: usize) -> Vec<(usize, usize)> {
         let end = end.min(self.hist_lines.len());
         self.spans
@@ -1255,10 +1252,9 @@ impl App {
             });
             return;
         }
-        // The base starts at its transcript's first row, so what is above it is an EARLIER
+        // The base starts at its transcript's first row, so what is above it is an earlier
         // transcript's: the rows a fold left on the screen as history. Their ids say which transcript
-        // and where, and the store still holds them, so the page is asked for in that transcript's
-        // own ordinal space - the one place a head can name them.
+        // and where, so the page is asked for in that transcript's own ordinal space.
         let Some((transcript, oldest)) = self.oldest_held_row() else {
             return;
         };
@@ -1308,11 +1304,9 @@ impl App {
         });
     }
 
-    /// A page of rows the daemon answered, placed on the end of the window it asked about. Every
-    /// row this head holds is one contiguous run of the session, so a page lands where it joins
-    /// that run or not at all, and a page that does not join is read in the direction it names.
-    /// `transcript` is set when the page is a page of an EARLIER transcript - the history above a
-    /// fork's base - and `None` for the one the session speaks.
+    /// A page of rows the daemon answered, placed on the end of the window it asked about. This
+    /// head holds one contiguous run of the session, so a page lands where it joins that run or not
+    /// at all. `transcript` is set for a page of an earlier transcript, the history above a fork.
     pub(crate) fn apply_rows(
         &mut self,
         from: usize,
@@ -1785,11 +1779,9 @@ impl App {
         (!self.following()).then_some("holding")
     }
 
-    /// Whether the row is drawn is the set's question, and the name on the status row is the set's name: the
-    /// profile when the set is one, and `custom …` when a switch has moved. Labelled, because the
-    /// bare profile (`read-edits`) sat on the composer's edge in the slot a reader takes for the
-    /// permission mode, and the 12-24 sweep read `read-edits` as a permission bug on an `automode`
-    /// session. The label is the `/status` row's own key, so the chip and the row share one word.
+    /// Whether the row is drawn is the set's question, and the name on the status row is the set's
+    /// name: the profile when the set is one, `custom …` when a switch has moved. Labelled, as the
+    /// bare profile reads as the permission mode; the label is the `/status` row's own key.
     pub fn rung_state(&self) -> Option<String> {
         let v = self.visibility;
         (v.hides_the_working() || v.profile().is_none())
@@ -1886,8 +1878,8 @@ pub(crate) fn round_results(
 }
 
 /// How much transcript a head will walk from the beginning before it renders the tail instead. The
-/// walk is ~40 ms for 6000 rows, so 2 MB is well under a frame's budget and the incremental marks
-/// it buys are worth having; above it the only affordable thing is the end.
+/// walk is affordable under this bound and the incremental marks it buys are worth having; above it
+/// the only affordable thing is the end.
 pub(crate) const SELF_WALK_LIMIT: usize = 2 * 1024 * 1024;
 
 /// How many bytes of row text a head holds before it lets the oldest rows above the window go. The

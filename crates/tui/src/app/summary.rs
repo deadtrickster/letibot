@@ -1,28 +1,21 @@
-//! The summary turn's own text, and the view that answers *written where*: the status row's
-//! `N chars written` is a door onto the end of the record as the daemon streams it.
-//!
-//! The text itself is never in this head's transcript while it streams - it lives in the summary
-//! turn's buffer in the daemon and becomes durable only when the fork lands - so the daemon
-//! carries its TAIL on the progress event it already publishes (`SUMMARY_TAIL_CHARS`, on the
-//! counter's own throttle). What arrives is the last 2,000 characters, which is what a reader
-//! wants: this is a window onto a record being written, not a copy of it.
+//! The summary turn's own text, and the view that answers where it was written: the status row's
+//! `N chars written` is a door onto the end of the record as the daemon streams it. The text lives
+//! in the daemon until the fork lands, so the head ever sees only a tail of it.
 
 use super::*;
 use rano::agent::header::thousands;
 use rano::render::Line;
 use rano::style::Role;
 
-/// The summary turn as this head last heard it: the end of the record, and how the turn ended.
-///
-/// Its own field rather than a part of [`CompactionLine`], because that is cleared by the warning
-/// that ends the fold and this must outlive it: the honest answer to *written where* after a
-/// failure is the last tail there was, and what was written is not un-said by the ending.
+/// The summary turn as this head last heard it: the end of the record, and how the turn ended. Its
+/// own field rather than a part of [`CompactionLine`], which the warning that ends the fold clears:
+/// the honest answer to where it was written after a failure is the last tail there was.
 #[derive(Debug, Clone)]
 pub(crate) struct SummaryView {
     /// The end of what the daemon last said the half had written.
     pub(crate) tail: String,
     /// The record as this head has put it together from the tails, each new one appended past the
-    /// overlap with what it already held: a frame carries only the last 2,000 characters.
+    /// overlap with what it already held: a frame carries only the last tail.
     pub(crate) text: String,
     pub(crate) half: u64,
     pub(crate) halves: u64,
@@ -228,8 +221,7 @@ impl App {
 
     /// The words the status row drew the compaction's `written` count in, or `None` when it drew
     /// none: the progress's own `counts` string, so a click's rectangle is read from what the frame
-    /// says rather than from a second composition of the same numbers. `None` while the half is
-    /// still being READ - there is nothing written to look at yet, and the row says so itself.
+    /// says rather than recomposed. `None` while the half is still being read.
     pub(crate) fn written_word(&self) -> Option<String> {
         self.progresses()
             .iter()
@@ -245,11 +237,8 @@ impl App {
     }
 
     /// The popup's rows at `width`: the record as it was folded, or the tail as it streamed, and the
-    /// one line above them saying which. `note` is that line, in the popup's own slot outside the
-    /// scrolling rows, so it cannot be scrolled away from the text it explains.
-    ///
-    /// Laid out every frame rather than cached: the text MOVES, and a layout keyed on the width
-    /// would draw the tail the view opened on for the whole minute after it.
+    /// one line above them saying which. Laid out every frame rather than cached: the text moves,
+    /// and a layout keyed on the width would draw the tail the view opened on.
     pub(crate) fn summary_popup_layout(&self, width: usize) -> crate::app::diff_popup::Layout {
         use crate::ui::render::trim_to;
         let mut rows: Vec<Line> = Vec::new();

@@ -1,12 +1,6 @@
 //! A filter's query: what a typed line matches by, parsed and matched in one place so every list
-//! that narrows as you type agrees - the session list, the panes a `/` filter narrows, and the
-//! model card.
-//!
-//! Three spellings, most explicit first. `"a phrase"` is those characters in that order, case
-//! folded, and never the letters-in-order fallback. `re:<pattern>` is a regular expression, with
-//! the pattern's own case rules; a pattern that does not compile matches nothing and says why.
-//! Everything else is the fuzzy ladder, which is what the model card has always used: the whole
-//! name, a prefix, a word start, anywhere inside, and last its letters in order.
+//! that narrows as you type agrees. Three spellings, most explicit first: `"a phrase"` (those
+//! characters in order, case folded), `re:<pattern>`, and the fuzzy ladder.
 
 use regex::Regex;
 
@@ -65,9 +59,8 @@ impl Query {
     }
 
     /// How well one field answers, lowest first, and `None` for no match. Every tier but the
-    /// ladder's last is a real containment, so a number means the same thing across all three
-    /// spellings: a phrase is ranked by where it sits in the field, and a regex answers the whole
-    /// field or not at all.
+    /// ladder's last is a real containment, so a number means the same across all three spellings:
+    /// a phrase is ranked by where it sits in the field, a regex answers the whole field.
     pub(crate) fn rank(&self, field: &str) -> Option<u8> {
         match self {
             Query::Empty => Some(0),

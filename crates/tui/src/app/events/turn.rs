@@ -77,8 +77,8 @@ impl App {
                 progress,
             } => {
                 // Stored in its own field, which is the point of the event: `self.turn.progress` is
-                // the SESSION's turn, and a scratch summary's numbers landing there is the mislabel the
-                // progress line was once traded away to avoid. Nothing else writes this one.
+                // the session's turn, and a scratch summary's numbers landing there would mislabel
+                // the progress line. Nothing else writes this one.
                 if self.compacting.is_none() {
                     self.compacting_since = self.now_ms;
                 }
@@ -120,10 +120,9 @@ impl App {
                 // fallback for a turn nobody measured - a snapshot, a hand-emitted test event.
                 began_ms,
             } => {
-                // Asked *before* the pane is replaced. The rows that stop being
-                // drawn live are the previous turn's, and once its pane is gone
-                // there is nothing left to ask which they were.
-                // A new round's first piece of text is shown at once, as the turn's first was.
+                // Asked before the pane is replaced. The rows that stop being drawn live
+                // are the previous turn's, and once its pane is gone there is nothing left
+                // to ask which they were. A new round's first text is shown at once, too.
                 self.reset_stream();
                 let stale_from = self.turn_first_row();
                 let previous = self.turn.as_ref();
@@ -228,9 +227,8 @@ impl App {
                     let round = t.round_ms;
                     if progress.estimated {
                         // The daemon's guess at a door that says nothing about its own prefill. It
-                        // draws the row and it ends the wait for a first byte, but it is not a
-                        // measurement: feeding it to the window would make this head's rate a copy of
-                        // the guess, which is itself derived from a rate.
+                        // draws the row and ends the wait for a first byte, but it is not a
+                        // measurement: feeding it to the window would copy a rate-derived guess.
                         t.progress = Some(progress);
                         t.prefill_estimated = true;
                     } else {
@@ -280,13 +278,9 @@ impl App {
                 of,
                 deadline_ms,
             } => {
-                // The prompt is out and nothing has come back. One of these per SEND: a retry
-                // sends another with its own place in the ladder, so the row is replaced and never
-                // added to. `ts` is the head's clock for this attempt, and the reason the row can
-                // say `45s of 2m` while not one byte of the answer exists yet.
-                // A fresh send knows nothing about the line in front of it: the door says that again
-                // if it is still holding requests, and a depth read for the previous attempt is a
-                // sentence about a prompt that is no longer out.
+                // The prompt is out and nothing has come back. One of these per send: a retry
+                // replaces the row rather than adding to it, and `ts` is the head's clock for
+                // this attempt. A fresh send clears the door's depth, which the door says again.
                 self.door_queue = None;
                 // The round is out, so it is no longer waiting for a seat.
                 self.seat_wait = None;
@@ -301,10 +295,9 @@ impl App {
                 });
                 Disposition::Rendered
             }
-            // The door says how many requests it is holding for a slot. Live-only, exactly like the
-            // wait row it decorates: a head that attaches into the middle of a wait reads nothing and
-            // says nothing, as it does for `FirstByte`. `0` is the door saying the line is empty - the
-            // clause goes down, and the wait row keeps whatever else it had.
+            // The door says how many requests it is holding for a slot. Live-only, as
+            // the wait row it decorates is: a head attaching mid-wait reads nothing. `0`
+            // is the line empty - the clause goes down, the wait row keeps the rest.
             SessionEvent::DoorQueue {
                 queued,
                 host,
@@ -620,10 +613,8 @@ fn ending_is_news(s: &TurnState) -> bool {
 }
 
 /// Whether this activity change says a monitor was declared, retired or fired: a monitor name
-/// entering or leaving the wait list, or a delivery newly owed - a fired monitor's wake is a
-/// delivery the model has not taken yet. A delivery owed with no name change is a job's
-/// settlement, and a job event already asks for the table; asking again costs one answer that
-/// restates the same monitors.
+/// entering or leaving the wait list, or a delivery newly owed. A delivery owed with no name
+/// change is a job's settlement, and a job event already asks for the table.
 fn monitor_names(a: &Activity) -> Vec<&str> {
     a.waiting_on()
         .iter()

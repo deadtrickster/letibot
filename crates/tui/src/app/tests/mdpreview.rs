@@ -1,8 +1,6 @@
 //! A markdown file a call read: the card the conversation draws for it, the click that opens it
-//! whole, and the payload that stays exactly what it was.
-//!
-//! The document here is the row's own payload - `read`'s numbered lines - and never a file on disk:
-//! the feature adds no read of the disk, so a test that wrote one would measure something else.
+//! whole, and the payload that stays exactly what it was. The document here is the row's own
+//! payload - `read`'s numbered lines - and never a file on disk, so no test measures a disk read.
 
 use super::*;
 
