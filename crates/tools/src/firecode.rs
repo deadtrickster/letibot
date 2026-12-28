@@ -14,6 +14,7 @@ pub mod boot;
 pub mod cli;
 pub mod held;
 pub mod keep;
+pub mod taps;
 
 /// Where the `firecode` CLI is. `$FIRECODE_BIN`, else `firecode` on `PATH`.
 pub fn firecode_bin() -> PathBuf {
