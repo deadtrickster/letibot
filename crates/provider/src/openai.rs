@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use crate::beat::{BEAT, lines_off_thread, off_thread, silent_body, silent_body_unless};
 use crate::keys::Credentials;
 use crate::presets::{Preset, ThinkingOff};
+use crate::vitals::Vitals;
 
 /// How long a provider may take to send its first byte: SSE headers go out with the first chunk,
 /// so a provider that says nothing at all is caught here and not at the answer's budget.
@@ -1273,7 +1274,8 @@ impl OpenAiProvider {
             over_ingest_limit(self.preset.name, payload.len());
         }
         let sent = payload.to_string();
-        off_thread(on_delta, move || {
+        let vitals = self.self_hosted.then(|| Vitals::new(&self.url, head));
+        off_thread(on_delta, vitals, move || {
             let mut retried = 0u32;
             loop {
                 let mut posted = agent
@@ -1664,8 +1666,15 @@ impl OpenAiProvider {
             if queue.wait.stalled(now) {
                 return Err(queue.stall(now));
             }
-            if queue.door_gone(now) {
-                return Err(queue.lost("it went quiet and its health check fails"));
+            if (queue.wait.waiting() || self.self_hosted) && queue.vitals.gone(now) {
+                if queue.wait.waiting() {
+                    return Err(queue.lost("it went quiet and its health check fails"));
+                }
+                queue.outcome = "lost";
+                return Err(BackendError::unreachable(
+                    "mid-stream: the server went away: it is silent and its health check fails",
+                    Some(crate::queue_position::LOST_KIND),
+                ));
             }
             if queue.wait.seated()
                 && !silence.is_zero()
@@ -1709,7 +1718,7 @@ impl OpenAiProvider {
                     continue;
                 }
             };
-            queue.heard();
+            queue.vitals.heard();
             let line = match line {
                 Ok(line) => line,
                 // A restarted door or router cuts every queued stream at once: not a stall.
@@ -1907,18 +1916,8 @@ struct Queue<'a> {
     outcome: &'static str,
     /// Set while the request waits for a seat: the body's silence bound is lifted.
     held: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    url: String,
-    /// How long a waiting door may say nothing before its health is asked. Zero never asks.
-    silence: Duration,
-    /// When the next health check is due, pushed back by every line.
-    check_at: Instant,
-    check: Option<std::sync::mpsc::Receiver<bool>>,
-    /// Health checks failed in a row since the last line.
-    unwell: u32,
+    vitals: Vitals,
 }
-
-/// The gap between a failed health check and the one that confirms it.
-const RECHECK: Duration = Duration::from_secs(5);
 
 impl<'a> Queue<'a> {
     /// The wait from the response head on, with the admission headers already read.
@@ -1937,11 +1936,7 @@ impl<'a> Queue<'a> {
             early: get(qp::POSITION_HEADER).is_some(),
             outcome: "failed",
             held: Default::default(),
-            url: p.url.clone(),
-            silence,
-            check_at: Instant::now() + silence,
-            check: None,
-            unwell: 0,
+            vitals: Vitals::new(&p.url, silence),
         };
         if let Some(seen) = qp::from_headers(get(qp::POSITION_HEADER), get(qp::DEPTH_HEADER)) {
             q.observe(seen);
@@ -1968,44 +1963,6 @@ impl<'a> Queue<'a> {
     /// Whether the answer's head was the early one a queued request gets.
     fn early(&self) -> bool {
         self.early
-    }
-
-    /// The door sent a line, so it is there.
-    fn heard(&mut self) {
-        self.check_at = Instant::now() + self.silence;
-        self.check = None;
-        self.unwell = 0;
-    }
-
-    /// Whether a waiting door that went quiet is gone: two health checks failed in a row. One that
-    /// answers is waited for until the stall bound. The check runs on a thread of its own.
-    fn door_gone(&mut self, now: Instant) -> bool {
-        if !self.wait.waiting() || self.silence.is_zero() {
-            return false;
-        }
-        if let Some(check) = &self.check {
-            let well = match check.try_recv() {
-                Ok(well) => well,
-                Err(std::sync::mpsc::TryRecvError::Empty) => return false,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => true,
-            };
-            self.check = None;
-            if well {
-                self.unwell = 0;
-                self.check_at = now + self.silence;
-            } else {
-                self.unwell += 1;
-                self.check_at = now + RECHECK.min(self.silence);
-            }
-        } else if now >= self.check_at {
-            let (tx, rx) = std::sync::mpsc::channel();
-            let url = self.url.clone();
-            std::thread::spawn(move || {
-                let _ = tx.send(crate::reach::answers_now(&url));
-            });
-            self.check = Some(rx);
-        }
-        self.unwell >= 2
     }
 
     fn lost(&mut self, why: &str) -> BackendError {
