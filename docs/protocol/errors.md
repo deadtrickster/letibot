@@ -39,6 +39,8 @@ IS. "Shape" is the one the code arrives in. "Golden" is the pinned file under
 | `invalid_query` | api | `since`, `last` or `thread` on a room read is not a number | `head_api.rs:3692-3703` | - |
 | `invalid_kind` | api | a room post's `kind` is not one of the six named kinds; refused before a frame is sent | `head_api.rs:3738`, `head_api/rooms.rs:27-41` | - |
 | `unknown_folder` | api | `POST /v1/sessions` names a folder `GET /v1/folders` does not list; nothing is started | `head_api.rs:4512`, `:4578` | `sessions-start-400-folder.json` |
+| `not_a_repository` | api | `POST /v1/sessions` names a `package` and a folder in no git repository on this box; nothing is started | `head_api.rs` `settle_package` | none |
+| `mode_not_asked` | api | a `package` start whose project row says `allow-all` while the body names no `mode`; nothing is started | `head_api.rs` `settle_package` | none |
 | `unknown_host` | api | the same for a host `GET /v1/hosts` does not list | `head_api.rs:4523`, `:4579` | `sessions-start-400-host.json` |
 | `invalid_model` | api | `POST …/wake` names a model this box cannot answer to; resolved first, so nothing is woken | `head_api.rs:3841`, `:3849-3856` | - |
 | `unknown_model` | api | `POST …/model` names a door this box cannot take | `head_api.rs:5679` | `model-400.json` |
