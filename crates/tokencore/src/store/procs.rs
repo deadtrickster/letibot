@@ -317,10 +317,8 @@ impl Store {
     }
 
     /// Every process this session still holds open, oldest first - the read a session makes about
-    /// ITSELF, and the one a daemon with hundreds of sessions must make. [`Store::open_processes`]
-    /// answers the whole store's, which is the supervisor's question and not a session's: a caller
-    /// that asks it per session reads every other session's rows too, and the cost of one row is
-    /// then the cost of the store.
+    /// itself. [`Store::open_processes`] answers the whole store's, which is the supervisor's
+    /// question: a per-session caller asking it would read every other session's rows too.
     pub fn open_processes_of(&self, session_id: &str) -> Result<Vec<ProcessRecord>> {
         let conn = self.at("process");
         let mut st = conn.prepare_cached(&format!(

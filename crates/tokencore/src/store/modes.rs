@@ -181,12 +181,9 @@ impl Store {
         self.set_session_mode_from(session_id, mode, consented, None)
     }
 
-    /// [`Store::set_session_mode`], with whose the point is.
-    ///
-    /// `from` is `None` for a point somebody CHOSE - a person's `/mode`, a seat's verb, a restore -
-    /// and the word [`Store::session_point_from`] answers when the row is a child's record of the
-    /// point it inherited. A choice clears the mark, so a row cannot go on saying it was inherited
-    /// after somebody moved the session themselves.
+    /// [`Store::set_session_mode`], with whose the point is: `from` is `None` for a point somebody
+    /// chose, and [`Store::session_point_from`]'s word when the row records a point a child was
+    /// handed. A choice clears the mark, so a row never goes on claiming it was inherited.
     pub fn set_session_mode_from(
         &self,
         session_id: &str,
@@ -218,10 +215,9 @@ impl Store {
             .flatten())
     }
 
-    /// Stamp the row that a PERSON confirmed `allow-all` for this session at `when`. Only an
-    /// existing row is stamped: the confirm answers a session that already has a point, and a stamp
-    /// with no row behind it would be an answer about a session nobody put anywhere. Whether there
-    /// was a row to stamp.
+    /// Stamp the row that a person confirmed `allow-all` for this session at `when`; `false` when
+    /// there was no row to stamp. Only an existing row is stamped: the confirm answers a session
+    /// that already has a point, and a stamp on nothing would answer about nobody's session.
     pub fn confirm_session_allow_all(&self, session_id: &str, when: &str) -> Result<bool> {
         Ok(self.exec(
             "UPDATE session_mode SET allow_all_confirmed_at = ?1 WHERE session_id = ?2",

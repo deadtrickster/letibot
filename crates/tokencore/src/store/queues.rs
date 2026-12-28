@@ -410,9 +410,8 @@ pub struct ReviewRow {
     /// The head the verdict judged (decision 6).
     pub reviewed_sha: Option<String>,
     /// The merge base the verdict was asked to diff from: `merge-base <branch> <target>` at the
-    /// moment its reviewer started, not the row's `base_sha`, which is the base the branch was cut
-    /// from and is never refreshed. `None` on a verdict written before this was kept, which reads
-    /// as "judged the diff the row named then", and on a row nobody has judged.
+    /// moment its reviewer started, not the row's `base_sha`, which is never refreshed. `None` on a
+    /// verdict written before this was kept, which reads as judging the diff the row named then.
     pub reviewed_base: Option<String>,
     pub reasons: Vec<String>,
     pub files: Vec<String>,
@@ -1024,9 +1023,8 @@ impl Store {
     }
 
     /// The review rows whose `updated_ms` is at or after `since_ms` - [`Self::review_rows`] bounded
-    /// by AGE, for the reader that wants only the recent life of a row. Every move touches
-    /// `updated_ms`, so it is the age a lifecycle reader means; a row nothing has touched since the
-    /// bound is a row whose whole history is older than the day being read.
+    /// by age, for a reader that wants only the recent life of a row. Every move touches
+    /// `updated_ms`, so a row nothing has touched since is one whose whole history is older.
     pub fn review_rows_since(&self, since_ms: u64) -> Result<Vec<ReviewRow>> {
         let sql = format!(
             "SELECT {REVIEW_COLUMNS} FROM review_queue WHERE updated_ms >= ?1 ORDER BY created_ms, id"
@@ -1358,14 +1356,9 @@ impl Store {
         })
     }
 
-    /// The approval carried to a new head of the SAME change: a rebase is not a move (decision 6),
-    /// so the verdict still judges the branch and what it needs is a landing for the head the branch
-    /// is at now. One transaction, and the review row's shas move with the merge row that carries
-    /// them, so no reader sees a landing whose approval names another head.
-    ///
-    /// `false` when the row is not `approved`, when the head it judged is no longer `expect_sha`,
-    /// or when a landing at `new_head` is already in line: somebody else moved it, and this is not
-    /// the question that was asked.
+    /// The approval carried to a new head of the same change: a rebase is not a move (decision 6),
+    /// so the verdict still judges the branch. One transaction, so no reader sees a landing whose
+    /// approval names another head; `false` unless the row is `approved` at `expect_sha`.
     pub fn carry_approval(
         &self,
         review_id: &str,
@@ -1477,10 +1470,9 @@ impl Store {
         })
     }
 
-    /// The branch moved after its approval and is NOT the change the verdict judged: the review row
+    /// The branch moved after its approval and is not the change the verdict judged: the review row
     /// goes back to `waiting` at the new head and every landing it still had in line ends `moved`.
-    /// [`Store::send_back_to_review`]'s rule, said by the door that noticed rather than by a pass of
-    /// the gate; the branch is in one queue at every instant, as there.
+    /// [`Store::send_back_to_review`]'s rule, said by the door that noticed and not by the gate.
     pub fn review_again(
         &self,
         review_id: &str,

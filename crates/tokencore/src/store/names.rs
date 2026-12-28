@@ -1,16 +1,14 @@
 //! What a session's name means, in one place: the folder a name is unique in, the names that
-//! cannot be names, and the answer a typed name gets. `-r NAME`, `--continue NAME` and the
-//! Claude Code bridge all ask here, so a name that opens one session opens that session
-//! everywhere, and a name that is ambiguous is OFFERED rather than guessed.
+//! cannot be names, and the answer a typed name gets. `-r NAME`, `--continue NAME` and the Claude
+//! Code bridge all ask here, so an ambiguous name is offered rather than guessed.
 
 use rusqlite::params;
 
 use super::{Archived, Result, Store, StoreError, StoredSession};
 
 /// The folder a name is unique in: the path with its symlinks resolved and no trailing slash, so
-/// `/w/p` and `/w/p/` (and a worktree reached through a link) are one folder rather than three.
-/// A path that is not on disk cannot be resolved, and is taken as written minus a trailing slash:
-/// a session whose folder was deleted is still a session.
+/// `/w/p` and `/w/p/` (and a worktree reached through a link) are one folder. A path not on disk
+/// is taken as written minus a trailing slash: a session whose folder was deleted is still one.
 pub fn canonical_folder(path: &str) -> String {
     let written = path.trim();
     let bare = written.trim_end_matches('/');
@@ -46,10 +44,8 @@ pub fn refuse_an_id(title: &str) -> super::Result<()> {
 }
 
 /// The key a title is filed under: its [`super::slug_of`], so `Stroppy Conformity` and
-/// `stroppy-conformity` are one name. A title with no letters or digits in it has no slug, and is
-/// filed under `~` and its own lowercase spelling - which is exactly when [`super::same_name`]
-/// calls two such titles equal. `None` for a title nobody has: an unnamed session has no name to
-/// clash with.
+/// `stroppy-conformity` are one name. A title with no letters or digits is filed under `~` and its
+/// own lowercase spelling; `None` for a title nobody has, which has no name to clash with.
 pub fn name_key(title: &str) -> Option<String> {
     let title = title.trim();
     if title.is_empty() {
@@ -152,11 +148,9 @@ fn ids(rows: &[Named]) -> String {
         .join(", ")
 }
 
-/// What a typed name means among `rows`: the LIVE exact one first, and only when no live session
-/// answers - or answers only approximately - a prefix or an archived row, so a name that is
-/// exactly one session's is never also a guess about another's. The caller decides which rows to
-/// offer (a folder's, the operator's own conversations), because that is a listing's rule and not
-/// a name's.
+/// What a typed name means among `rows`: the live exact one first, and a prefix or an archived row
+/// only when no live session answers exactly, so a name that is one session's is never also a
+/// guess about another's. Which rows to offer is a listing's rule and not a name's.
 pub fn meaning_of(rows: &[super::StoredSession], name: &str) -> Meaning {
     let name = name.trim();
     if name.is_empty() {
@@ -251,8 +245,8 @@ impl Store {
     }
 
     /// The live session of `folder` that already answers to `title`, as the refusal names it, and
-    /// any archived session that used to - the second half only so a person told the name is taken
-    /// is not left wondering which of two sessions they meant.
+    /// any archived session that held it before - so a person told the name is taken is not left
+    /// wondering which of two sessions they meant.
     pub fn holder(&self, folder: &str, title: &str) -> Result<Option<(Named, Option<Named>)>> {
         let canon = canonical_folder(folder);
         let rows = self.sessions_matching(

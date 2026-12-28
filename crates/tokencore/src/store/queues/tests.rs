@@ -422,11 +422,9 @@ fn an_approval_binds_the_reviewed_head_and_creates_the_merge_row_once() {
     assert!(r.reviewed_sha.is_none() && r.verdict.is_none());
 }
 
-/// A store that never had the column: the v70 arm adds it, and every verdict already written reads as
-/// "judged the diff the row named then" - NULL, which is what those verdicts were, since no writer of
-/// that build ever named a base. The rewind is done the way the v23 archive test does it, by taking
-/// the column out and putting the version behind it; `reviewed_base` is not this table's newest column,
-/// so sqlite can drop it.
+/// A store that never had the column: the v70 arm adds it, and every verdict already written reads
+/// as judging the diff the row named then. The rewind drops the column and puts the version behind
+/// it, as in the v23 archive test; `reviewed_base` is not this table's newest column.
 #[test]
 fn a_v69_store_gains_the_column_and_a_verdict_written_before_it_reads_as_no_base() {
     let d = TempDir::new("v70");
@@ -503,11 +501,9 @@ fn a_v69_store_gains_the_column_and_a_verdict_written_before_it_reads_as_no_base
     );
 }
 
-/// A verdict is about a diff, and a diff has two ends: the base the reviewer was GIVEN lands beside
-/// the head it judged, so a second opinion taken on another head reads as one rather than as the
-/// same verdict said twice. An empty base is stored as NULL - "nobody handed this verdict a base" is
-/// the absence of the fact, not the empty string - and every door that takes the verdict off the row
-/// takes its base with it.
+/// A verdict is about a diff, and a diff has two ends: the base the reviewer was given lands
+/// beside the head it judged. An empty base is stored as NULL, and every door that takes the
+/// verdict off the row takes its base with it.
 #[test]
 fn a_verdict_records_the_base_it_was_given_beside_the_head_it_judged() {
     let d = TempDir::new("judged-base");
@@ -578,9 +574,8 @@ fn a_verdict_records_the_base_it_was_given_beside_the_head_it_judged() {
 }
 
 /// The two moves a door makes when a branch is not the one that was judged, each in one
-/// transaction: an approval CARRIED to a new head of the same change (a rebase, so the verdict
-/// stands and a fresh landing is born), and a row sent back to review at the head nobody approved
-/// (with the landing it had in line ending `moved` beside it).
+/// transaction: an approval carried to a new head of the same change (a rebase, so the verdict
+/// stands and a fresh landing is born), and a row sent back to review at the head nobody approved.
 #[test]
 fn an_approval_carries_to_a_rebased_head_and_a_move_back_ends_the_landing() {
     let d = TempDir::new("carry");

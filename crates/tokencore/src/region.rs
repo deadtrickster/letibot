@@ -1,10 +1,5 @@
-//! The memfd-backed, append-only token region.
-//!
-//! One region per transcript, appended by the harness and mapped read-only by the server. The
-//! public surface is deliberately tiny: no `truncate`, no `clear`, no `pop`, no insert at
-//! an index. Growth remaps, and a reader's `(len, head)` is read as a consistent pair, so an
-//! append across a growth cannot be seen half-done. A non-Linux box gets the same contract
-//! over a file unlinked as soon as it is open.
+//! The append-only, memfd-backed token region: one per transcript, appended by the harness and
+//! mapped read-only by the server, where a reader's `(len, head)` is never a half-done append.
 //!
 //! ```text
 //!   byte 0                                                        byte 64
@@ -15,8 +10,7 @@
 //!   byte 64 .. 64 + capacity*4 : token ids, native-endian u32, index 0 first
 //! ```
 //!
-//! `magic` is `LETITOK1`, and `token_size` is 4 so a reader finding another refuses rather than
-//! reading garbage at half stride. Header and payload are in one file, so a reader needs one fd.
+//! `magic` is `LETITOK1` and `token_size` is 4, so a reader finding another refuses.
 
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
