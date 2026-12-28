@@ -286,6 +286,14 @@ pub const LETICODE: File = File {
             ],
         },
         Table {
+            path: "links",
+            note: "What a file link on the screen is: `rano://HOST/PATH[:LINE]` (see `docs/rano-links.md`), so a click opens the file in rano where it lives - a handler on the reader's machine runs `ssh HOST rano PATH:LINE`. An `https://` URL in the text - an artifact at `https://chat.h.khaprov.com/artifacts/a/<id>`, for one - is a link whatever this table says.",
+            needs: "",
+            keys: &[
+                k("host", "name", "the first label of `uname -n`", U, "the host a `rano://` link carries, which is the name the reader's `ssh` accepts - a `hosts` alias or an FQDN when the short name is not one", "\"lab2x1\""),
+            ],
+        },
+        Table {
             path: "boundary",
             note: "What a command's view holds beyond the built-in list.",
             needs: "",
