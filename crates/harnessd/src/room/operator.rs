@@ -160,10 +160,9 @@ impl OperatorSeat {
             .remove(head);
     }
 
-    /// One chat request from one head. `op` is a room `Request`; anything outside the chat set
-    /// is refused, so the queue's verbs and `notify` stay out of a head's reach. The `mark` and
-    /// `record` ops are this seat's own: they name no room verb. A `marks` op naming no room is the
-    /// seat's reading cursors; one naming a room is the room's own read of its pins and reactions.
+    /// One chat request from one head. `op` is a room `Request`; anything outside the chat set is
+    /// refused, so the queue's verbs and `notify` stay out of a head's reach. A `marks` op naming no
+    /// room is the seat's own cursors, and one naming a room the room's read of its pins.
     pub fn ask(self: &Arc<Self>, head: &str, op: Value) -> Value {
         // The marks are this seat's own state, not the coordinator's.
         let mut marks = self.marks.lock().unwrap_or_else(|e| e.into_inner());
@@ -432,9 +431,8 @@ mod tests {
         server.stop();
     }
 
-    /// #8125: a record the room filed is pushed to every head WHOLE. The pointer is for a model's
-    /// wake; the operator's seat is a person's - every head's room pane - and drew the pointer until
-    /// the view reloaded from history.
+    /// A record the room filed is pushed to every head whole: the pointer is for a model's wake,
+    /// and the room pane an operator reads is a person's, so it shows the text.
     #[test]
     fn a_pushed_record_reaches_every_chatting_head_whole() {
         let (server, sock, _seat, heard) = seated("fanout-record", &["h1", "h2"]);

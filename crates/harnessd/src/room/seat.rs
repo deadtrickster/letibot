@@ -452,10 +452,9 @@ mod tests {
             crate::room::link::SessionRoom::connect(
                 id,
                 &path,
-                // Not `DEFAULT_PROJECT`: that project's room IS the host room, whose etiquette
-                // refuses a session's unaddressed line, so an announcement would have to carry it -
-                // and an announcement is for the whole room and is never passing by. The
-                // passing line this test is about has to be one in a room of its own.
+                // Not `DEFAULT_PROJECT`: that project's room is the host room, whose etiquette
+                // refuses a session's unaddressed line, and the passing line this test is about
+                // has to be one in a room of its own.
                 "ffffffffffff",
                 None,
                 bell.clone(),

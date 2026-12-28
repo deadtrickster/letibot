@@ -1,7 +1,6 @@
 //! A session no person answers moves onto the current prompt before its turn; the operator's own
-//! session keeps the card. A change to the standing notes does neither: it is a tail row, and the
-//! section folds in at the next base rebuild. Byte vocabulary, temp stores, a provider that answers
-//! without a server.
+//! session keeps the card. A change to the standing notes does neither: it is a tail row, folded in
+//! at the next base rebuild. Byte vocabulary, temp stores, a provider with no server behind it.
 
 use super::*;
 
@@ -440,11 +439,9 @@ fn notes_rows(h: &Harness) -> Vec<String> {
         .collect()
 }
 
-/// A note written mid-conversation is NOT a re-seat and NOT a row: message 0 is the bytes the
-/// session was seated with, and the notes index is re-read where a base rebuild happens (a
-/// compaction, a re-seat). The defect this pins: the notes section was re-read before every turn,
-/// so a note the model had never been given was announced as a prompt change - and a session that
-/// wrote its own notes reseated at its next turn, a full re-prefill (measured: 219 102 tokens, 85 s).
+/// A note written mid-conversation is not a re-seat and not a row: message 0 holds the bytes the
+/// session was seated with, and the notes index is re-read only at a base rebuild. A note nobody
+/// has been given is no prompt change, and a session that wrote its own notes does not re-seat.
 #[test]
 fn a_changed_note_is_not_sent_and_is_not_announced() {
     let dir = Scratch::new("note-row");
@@ -524,10 +521,9 @@ fn the_next_base_rebuild_folds_the_note_in() {
     assert!(notes_rows(&h).is_empty(), "no row, folded once");
 }
 
-/// The change that must still re-seat, named: message 0's INSTRUCTIONS, outside the notes section.
-/// A tail row cannot replace them - the model would be following two sets of rules at once, and the
-/// prompt is the one place this tree puts a rule. The note that moved in the same breath rides that
-/// fork, which is the fold, and there is no second re-seat.
+/// The change that must still re-seat: message 0's instructions, outside the notes section. A tail
+/// row cannot replace them, since the model would follow two sets of rules at once, and the prompt
+/// is the one place this tree puts a rule. A note that moved in the same breath rides that fork.
 #[test]
 fn a_change_outside_the_notes_still_reseats_and_carries_them_in() {
     let dir = Scratch::new("note-and-rule");

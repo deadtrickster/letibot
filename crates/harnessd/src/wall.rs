@@ -1,11 +1,6 @@
 //! The wall controller - one state for what a session does at its context wall, changed in one
-//! place and only by a count the provider measured.
-//!
-//! A fold's result is an estimate until the provider counts the new base, so the controller waits
-//! for that count before judging it, and a fold that did not make enough room escalates to the
-//! next rung of the ladder instead of latching a door shut.
-//!
-//! # The states, and every transition
+//! place and only by a count the provider measured: a fold's result is an estimate until the
+//! provider counts the new base, and a request the provider refused is folded from every state.
 //!
 //! ```text
 //!   Armed ──fold F──▶ Awaiting{F}            (a metered base is an estimate until measured)
@@ -17,20 +12,6 @@
 //!   Stuck ──measured under window − 2×headroom──▶ Armed       "re-armed"
 //!   any ──/compact, /auto-compact on──▶ (a fold → Awaiting) / Armed
 //! ```
-//!
-//! The ladder is [`Fold::Ordinary`] → [`Fold::SmallerTail`] → [`Fold::Sliced`]. A local
-//! session has no verbatim part to shrink and goes
-//! straight from the ordinary fold to the sliced one; its base is measured the moment it
-//! exists, because a local prompt IS the ledger.
-//!
-//! What no state does: refuse a refused request. A turn the provider refused for
-//! length is folded from every state - the fold its size calls for when the controller
-//! is `Armed`, the sliced fold from anywhere else, `Stuck` included.
-//!
-//! `Stuck` stands down only the PRE-EMPTIVE door (and the round loop's wall stop with
-//! it, the trade `auto_compact = false` always made), and it is loud - the settings row
-//! the head draws its resident line from - and reversible, by a measured count or by
-//! the operator.
 
 /// How hard a fold presses, in the order the controller tries them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,9 +49,8 @@ impl Fold {
     }
 }
 
-/// The release margin, in headrooms. A stuck session is re-armed when a measured count
-/// is under `window − RELEASE_HEADROOMS × headroom` - at 1,000,000 with the sixteenth
-/// reserve, under 875,000.
+/// The release margin, in headrooms. A stuck session is re-armed when a measured count is under
+/// `window − RELEASE_HEADROOMS × headroom`.
 pub const RELEASE_HEADROOMS: u64 = 2;
 
 /// The wall, in the units a measurement is in - the window as configured and its
@@ -195,10 +175,9 @@ impl WallControl {
         }
     }
 
-    /// A fold landed on `transcript`. Returns whether the session was `Stuck`
-    /// before it - a fold the operator asked for (`/compact`) restarts the ladder, and
-    /// the stuck pair on the store row has to go with it. `kept` is what the base carries most
-    /// of, which the estimate's next reader needs.
+    /// A fold landed on `transcript`. Returns whether the session was `Stuck` before it: a fold the
+    /// operator asked for (`/compact`) restarts the ladder, and the stuck pair on the row goes with
+    /// it. `kept` is what the base carries most of, for the estimate's next reader.
     pub fn folded(
         &mut self,
         fold: Fold,
@@ -438,7 +417,7 @@ mod tests {
     fn a_stuck_session_re_arms_when_a_measured_count_drops_comfortably_below() {
         let mut c = WallControl::default();
         c.restore_stuck(941_101, 950_000);
-        // Under the wall (937,500) but within the margin (875,000): still stuck.
+        // Under the wall but within the margin: still stuck.
         assert_eq!(c.measured("t", 900_000, WALL, true), None);
         assert!(c.is_stuck());
         assert_eq!(
@@ -473,12 +452,8 @@ mod tests {
     }
 
     /// A fold whose estimate said it fitted and whose measurement said otherwise hands the reader
-    /// the estimate AND what the base carries most of - and hands it over once, because the state it
-    /// leaves is `Escalating` and nothing measures that word again.
-    ///
-    /// The distinction this pins: `Escalated` is also what a fold that never claimed to fit
-    /// produces, and there the estimate is not news. Only the fold that promised room it did not
-    /// have has an estimate worth saying.
+    /// the estimate and what the base carries most of, once - it leaves `Escalating`, which nothing
+    /// measures again. Only a fold that promised room has an estimate worth saying.
     #[test]
     fn a_fold_that_promised_room_and_did_not_says_so_once_with_what_the_base_carries() {
         let mut c = WallControl::default();
@@ -492,7 +467,7 @@ mod tests {
                 tokens: 12_090,
             },
         ];
-        // 400,000 + 62,500 is under the window: the fold said it made room.
+        // The estimate is under the window: the fold said it made room.
         c.folded(Fold::Ordinary, "s#t18", 941_101, 400_000, kept.clone());
         let change = c.measured("s#t18", 950_000, WALL, true);
         let Some(Change::Escalated {

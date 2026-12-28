@@ -1,10 +1,6 @@
-//! A `providers.toml` edit made while a session runs reaches its next round.
-//!
-//! The wall follows the file's `window` both ways: a raised window stops a wall that is no
-//! longer there, a lowered one compacts. The door's `url` is the client, so the follow rebuilds
-//! the client; a door leaving the file does not stop a session that answers. These tests cover
-//! the door on one file stamp: address, key, window, picture cap, the removal notice, and a
-//! broken file that changes nothing.
+//! A `providers.toml` edit made while a session runs reaches its next round: the wall follows the
+//! file's `window` both ways, the door's `url` rebuilds the client, and a door leaving the file does
+//! not stop a session that answers.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -29,9 +25,8 @@ const KEY_ONE: &str = "sk-test-one";
 const KEY_TWO: &str = "sk-test-two";
 
 /// A chat-completions door that answers anything, reports `usage.prompt_tokens` for the prompt it
-/// was shown - one token to the byte - so a round MEASURES the ratio and the wall stops waiting
-/// for one, and keeps what every request arrived with: which model it named and which key it was
-/// authorized by. Those two are how a test reads WHICH door a round went to and WHAT it sent it.
+/// was shown - one token to the byte - so a round measures the ratio, and keeps what every request
+/// arrived with: which model it named and which key it was authorized by.
 struct Door {
     url: String,
     asks: Arc<AtomicU64>,
@@ -180,9 +175,8 @@ fn prompt_tokens(body: &str) -> u64 {
 }
 
 /// The pictures one request carried, and the ones it named in place: a sent picture is an
-/// `image_url` part, and a dropped one is a text part saying so. A message whose every part is
-/// text is one string on the wire, so a message that lost three pictures says so three times in
-/// it, and the placeholders are counted rather than the messages.
+/// `image_url` part, and a dropped one is a text part saying so - placeholders are counted rather
+/// than the messages, so a message that lost three pictures says so three times.
 fn pictures(body: &str) -> (usize, usize) {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(body) else {
         return (0, 0);
@@ -421,10 +415,9 @@ fn history(h: &mut Harness, rows: usize, tag: &str) {
 
 static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// The incident, in the raising direction: the door's window is widened in the file under
-/// a running session, and the number every wall decision reads is the file's on the very
-/// next round - no `/models` switch. Then the lowering direction: the number moves down
-/// too, and keeps the file's value when nothing moves.
+/// The raising direction: the door's window is widened in the file under a running session, and the
+/// number every wall decision reads is the file's on the very next round - no `/models` switch.
+/// Then the lowering direction: the number moves down too.
 #[test]
 fn a_window_edited_in_providers_toml_is_the_number_the_next_round_plans_against() {
     let _serial = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
@@ -512,12 +505,9 @@ fn a_window_lowered_under_a_running_session_stops_the_next_turn_at_the_new_wall(
     assert_eq!(h.config().context_window, Some(600_000));
 }
 
-/// The incident the widened follow is written for: the door's `url` moved in the file under a
-/// running session - a box retired behind a local router - and the request AFTER the edit goes to
-/// the address the file says now. Before the fix the client was built once at open, so the session
-/// kept posting to the retired box for the rest of the daemon's life, re-prefilling there because
-/// the server that pinned the prefix cache was no longer in the path, and nothing on the screen
-/// said a word about it.
+/// The door's `url` moved in the file under a running session - a box retired behind a local
+/// router - and the request after the edit goes to the address the file says now. The client is
+/// rebuilt on the edit, so a session does not keep posting to a retired box.
 #[test]
 fn a_url_edited_in_providers_toml_is_where_the_next_request_goes() {
     let _serial = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
@@ -581,9 +571,8 @@ fn a_url_edited_in_providers_toml_is_where_the_next_request_goes() {
 }
 
 /// A rotated key is a move an address comparison cannot see: the client holds the credential it was
-/// built with, and a door that answers with a stale key answers with a refusal. The address, the
-/// model and the window all stand, and the NEXT request carries the key the file says now - with
-/// neither key written into a row the operator reads.
+/// built with, and a door that answers with a stale key answers with a refusal. The next request
+/// carries the key the file says now - with neither key written into a row the operator reads.
 #[test]
 fn a_rotated_key_in_the_file_is_the_key_the_next_request_carries() {
     let _serial = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
@@ -627,9 +616,8 @@ fn a_rotated_key_in_the_file_is_the_key_the_next_request_carries() {
 }
 
 /// A door the file no longer names is not a reason to stop a conversation that is answering fine:
-/// the client keeps the endpoint it resolved, and the operator is told ONCE per edit with the verb
-/// that ends it. The alternatives this refuses are both worse: a session that cannot answer because
-/// a section was deleted, and a session that silently moves onto a built-in door of the same name.
+/// the client keeps the endpoint it resolved, and the operator is told once per edit with the verb
+/// that ends it - rather than a session that dies or silently moves onto a built-in door.
 #[test]
 fn a_provider_removed_from_the_file_keeps_the_endpoint_and_says_so_once() {
     let _serial = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
@@ -689,9 +677,8 @@ fn a_provider_removed_from_the_file_keeps_the_endpoint_and_says_so_once() {
 }
 
 /// A file that will not parse is the operator's to fix, not the daemon's to act on: the door, the
-/// key and the window stay exactly as the last whole file described them, the reason is said once,
-/// and the fixed file is followed like any other edit. Neither half of a broken edit is acted on -
-/// not a half-written url, not a half-written window.
+/// key and the window stay as the last whole file described them, the reason is said once, and the
+/// fixed file is followed like any other edit - no half-written url or window is acted on.
 #[test]
 fn a_providers_file_that_will_not_parse_keeps_the_door_and_says_so_once() {
     let _serial = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
@@ -747,9 +734,8 @@ fn a_providers_file_that_will_not_parse_keeps_the_door_and_says_so_once() {
     assert_eq!(warnings(&hub, "providers_file_refused").len(), 1);
 }
 
-/// The boundary the follow does NOT cross: a door's `model` line is its default for a session that
-/// named none, and a running conversation's model is its own - it is in its row, in the head's
-/// header, and it is what a reseat and a fold are planned around. Moving which model answers a live
+/// The boundary the follow does not cross: a door's `model` line is its default for a session that
+/// named none, and a running conversation's model is its own. Moving which model answers a live
 /// conversation is `/models`'s act, with its window and seat checks; an edit to a default is not.
 #[test]
 fn a_moved_default_model_does_not_move_the_running_conversation() {
@@ -785,12 +771,9 @@ fn ask_with(h: &mut Harness, chips: &[Attachment], text: &str) {
         .expect("the turn answers");
 }
 
-/// A door's `max_images` is the client's as its url is: `build_provider` folds the file's number
-/// into the client at open, and no client says it afterwards. So a cap written under a running
-/// session reached nothing until a `/models` switch, and the session kept sending every picture,
-/// to be refused again. The request after the edit carries the newest pictures to the file's number
-/// and names the rest in place; a raised cap is followed the same way, and dropping the line drops
-/// the cap.
+/// A door's `max_images` is the client's as its url is, so the follow rebuilds the client: the
+/// request after the edit carries the newest pictures to the file's number and names the rest in
+/// place; a raised cap is followed the same way, and dropping the line drops the cap.
 #[test]
 fn a_picture_cap_edited_in_providers_toml_trims_the_next_request() {
     let _serial = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());

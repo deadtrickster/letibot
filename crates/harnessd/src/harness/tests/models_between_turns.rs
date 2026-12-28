@@ -1,11 +1,6 @@
-//! A `/models NAME` typed while NO turn runs was the one switch nobody was asked about: the next
-//! turn pays for a cold cache at the new door, and the next fold asks a smaller question. These
-//! drive the door that poses the card (`Harness::ask_when_between_turns`), the door its answer comes
-//! back through (`Harness::the_asked_switch_between_turns`), and the two lines that ask nothing.
-//!
-//! The answer is written into the ask's cell by hand, as the card's own unit tests do, so the door
-//! is judged with no thread and no person in it. The card's ROWS are pinned in
-//! `switch_ask.rs`, next to the code that builds them.
+//! A `/models NAME` typed while no turn runs: the door that poses the card
+//! (`Harness::ask_when_between_turns`), the door its answer comes back through
+//! (`Harness::the_asked_switch_between_turns`), and the two lines that ask nothing.
 
 use super::*;
 use crate::harness::switch_ask::{Asked, BetweenTurns};
@@ -156,9 +151,8 @@ fn a_session_with_no_head_is_switched_and_not_asked() {
 }
 
 /// A program's line is answered as the switch it is, even with a person at the seat: the card asks
-/// a person WHEN, and a program that sends `/models` has already said when (now). The door's own
-/// reading of who sent it is the caller's ([`super::Harness::ask_when_between_turns`]'s
-/// `from_a_person`), because only the door holds the author.
+/// a person when, and a program that sends `/models` has already said when. The door's reading of
+/// who sent it is the caller's `from_a_person`, because only the door holds the author.
 #[test]
 fn a_programs_line_is_switched_and_not_asked() {
     let (dir, cfg) = scratch("a-program");
@@ -179,10 +173,8 @@ fn a_programs_line_is_switched_and_not_asked() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A plain line taken at the RAW door - the one a program's line and a card's own answer go through -
-/// is made where it is read, with no question and no wait, and the reply says when it takes. This is
-/// the sentence a seat's `leticode_model` reports, and what `ask_when_between_turns` answers `Plain`
-/// for.
+/// A plain line taken at the raw door - the one a program's line and a card's own answer go through
+/// - is made where it is read, with no question and no wait, and the reply says when it takes.
 #[test]
 fn a_plain_line_between_turns_is_made_at_once_with_no_card() {
     let (dir, cfg) = scratch("raw-door");
@@ -335,11 +327,9 @@ fn models_cancel_calls_off_the_waiting_switch_once() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The number on the card's first row is THIS conversation's count, read through the door the wall
-/// judges with (`note_switch_facts` → `Harness::wall_count`) and not a hand-built fact: the ledger
-/// is the only thing that says how big the next turn's cold request is, and a row priced from
-/// anything else prices the wrong choice. Waiting for the card on the hub is also the proof the
-/// door POSED it - the ack alone only says the question thread started.
+/// The number on the card's first row is this conversation's count, read through the door the
+/// wall judges with (`Harness::wall_count`) and not a hand-built fact. Waiting for the card on
+/// the hub is also the proof the door posed it - the ack says the thread began.
 #[test]
 fn the_cold_row_prices_this_sessions_own_ledger() {
     let (dir, cfg) = scratch("cold-count");

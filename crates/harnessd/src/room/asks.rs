@@ -1,11 +1,6 @@
-//! The room's asks, as rows on this session's board and as the answers that release them - the
-//! pass that runs beside the reminders' one, every five seconds.
-//!
-//! A question is not a message: `room ask` (through `todo_write`'s `wait_on`) makes the room hold an
-//! ask, and the room is the only place it ends. So one half of this pass turns the asks OF this
-//! session into rows it is nagged for, and the other half turns the asks BY it into the settled rows
-//! and the operator cards that its own plan is waiting for. Nothing here opens a socket: it is the
-//! decision, over two lists of `AskView`, and the harness does the waiting.
+//! The room's asks, as rows on this session's board and as the answers that release them. A
+//! question is not a message: the room is the only place an ask ends, and nothing here opens a
+//! socket - it is the decision over two lists of `AskView`, and the harness does the waiting.
 
 use std::collections::BTreeSet;
 
@@ -122,9 +117,8 @@ pub fn settle_class(settle: &AskSettle) -> &'static str {
 }
 
 /// The operator's question about an ask nobody can move - and the key the card is withdrawn by, so
-/// the words may not carry a clock or a duration: the same state must spell the same sentence.
-///
-/// The asker is told its target stopped; the target is told the session waiting on it is not running.
+/// the words may not carry a clock or a duration: one state must spell one sentence. The asker is
+/// told its target stopped; the target is told the session waiting on it is not running.
 pub fn escalation_question(ask: &AskView, me: &str) -> String {
     if ask.asker == me && !ask.cannot.is_empty() {
         return cannot_question(ask, &ask.cannot, me);

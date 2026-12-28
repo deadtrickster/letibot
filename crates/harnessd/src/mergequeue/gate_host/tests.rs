@@ -660,8 +660,8 @@ fn a_call_that_ran_out_of_the_clock_is_slow_and_one_that_never_started_is_gone()
 }
 
 /// The sentence a deadline carries names the bound the last poll was given - the last poll before a
-/// gate's deadline is bounded by what is left of it, and a verdict that says *not answered within 30 s*
-/// about a poll that was given four is a sentence about the wrong clock.
+/// gate's deadline is bounded by what is left of it, and a verdict that says the default bound
+/// about a poll that was given less is a sentence about the wrong clock.
 #[test]
 fn the_deadline_sentence_names_the_bound_the_last_poll_was_given() {
     let quiet = said_with_misses("the tail".into(), 0, "never", POLL_BOUND);

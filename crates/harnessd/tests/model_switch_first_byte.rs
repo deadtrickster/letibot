@@ -32,7 +32,7 @@ fn lock_env() -> std::sync::MutexGuard<'static, ()> {
 }
 
 /// A canned door that accepts the request and then holds the first byte for far longer than the
-/// test: the wait row's "attempt 1 of 3 · 21s of 5m00s".
+/// test: the wait row shows attempt 1 of 3 against a deadline it will not reach.
 struct Held {
     url: String,
     seen: Arc<AtomicU64>,

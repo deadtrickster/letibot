@@ -1,7 +1,6 @@
 //! Pending intents, the message family: what a parent says to a child that cannot hear it yet is
-//! kept in the store (`pending_intent`) and delivered once - after the brief of a child that was
-//! queued, after the restart notice of a child whose daemon died mid-turn - and dropped, with the
-//! sender told, when the child is withdrawn before it starts. A running child's message is as it was.
+//! kept in the store (`pending_intent`) and delivered once - after the brief of a queued child, or
+//! after a restart notice - and dropped, with the sender told, when the child is withdrawn.
 
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};

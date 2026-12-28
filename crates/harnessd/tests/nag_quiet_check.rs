@@ -1,13 +1,6 @@
-//! The idle plan-check that names nothing the model can act on is a RECORD, not a turn.
-//!
-//! The check is composed locally, without a model. Two of its sentences ask the model for
-//! nothing it could answer from a cold context: the plan is parked on a person's answer, and the
-//! plan is on a wait that reports its own ending, re-asked after its silence. Both were pushed in
-//! as a prompt anyway, and the session spent its whole resident prompt reading them — a 900
-//! k-token wake on a cloud door whose prompt cache had long expired, for a sentence with no act
-//! in it. A third sentence, `NOTHING can start`, DOES name an act (unblock a row) and still runs.
-//! The predicate is `letibot_tools::builtins::todo::check_names_no_act`, shared with the bridge's
-//! seat so the two doors cannot disagree about which sentences those are.
+//! The idle plan-check that names nothing the model can act on is a record, not a turn: the check
+//! is composed locally, and a sentence asking for nothing answerable from a cold context would
+//! spend the resident prompt on it. `check_names_no_act` is the predicate the two doors share.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};

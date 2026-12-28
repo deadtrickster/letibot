@@ -1,52 +1,11 @@
-//! `letibot-m1` as a FUNCTION, so more than one binary can be it.
-//!
-//! The M1 exit criterion: a fixed 30-turn script replayed against a client, with a judge. Offline
-//! apart from the model endpoint, which is why it is checked by its USAGE paths rather than by a
-//! run - those need no server and they are what a dispatcher can get wrong.
-//!
-//! `die` is kept: every caller is a usage error whose contract is exit 2 with a message, several
-//! inside a closure that borrows the argument iterator.
+//! `letibot-m1` as a function, so more than one binary can be it: a fixed 30-turn script replayed
+//! against a client, with a judge, checked by its usage paths since those need no server. The
+//! criterion is C1-C10 passing and `f_keep` p10 >= 0.99; the run exits 1 unless `M1 EXIT` says MET.
 //!
 //! ```text
 //! letibot-m1 [--workspace DIR] [--turns N] [--dialect qwen|glm] [--effort low]
 //!            [--endpoint HOST:PORT] [--model ALIAS] [--vocab GGUF] [--json FILE]
 //! ```
-//!
-//! The M1 exit is C1-C10 passing and `f_keep` p10 >= 0.99 over the scripted session. Every C-test
-//! it can reach is reported, and the ones it cannot are named `NOT RUN` with the reason, never
-//! folded into a pass count.
-//!
-//! # What each C-test becomes on the token-array path
-//!
-//! `tests/fidelity/run_gate.py` gives C2 and is not re-run here; the rest are measured from the
-//! ledger and from `turn_metrics`.
-//!
-//! | # | here |
-//! |---|---|
-//! | C1 | the submitted token vector at turn N is an exact prefix of turn N+1's. Read off the ledger, not inferred from cache numbers. |
-//! | C2 | NOT RUN - it is the fidelity gate, which needs no model. |
-//! | C3 | the engine's own `PrefixCheck`, which is the prefix invariant: turn N+1's prompt begins with turn N's plus what the model generated. Read off, never recomputed. |
-//! | C4 | `f_keep` p10/p50/p99 and p99 re-prefill over the session, with `f_keep` in the settled form - `cached_tokens(N+1) / (prompt_tokens(N) + committed_generated(N))`. Those are C3's own two numbers, so C3 and C4 are read from one `PrefixCheck`. |
-//! | C5 | `f_keep` does not collapse on the submission that follows an assistant turn carrying reasoning. |
-//! | C6 | every assistant item with tool calls and empty text still owns a non-empty ledger row. |
-//! | C7 | NOT RUN live - see below. |
-//! | C8 | every turn's `finish_reason` reaches `turn_metrics`; a `length` is never recorded as a completed turn. |
-//! | C9 | a mid-session system change leaves the stable prefix byte-identical and appends at the tail, and `f_keep` stays high across it. |
-//! | C10 | the server's own `n_prompt_tokens` equals ours, and equals `cached + processed`. |
-//!
-//! C7 cannot be produced live, deliberately: it needs a `length` finish, which needs either an
-//! `n_predict` cap - it was removed on purpose and no test may add it back - or a 262,144-token
-//! context filled on a production box. The policy is exercised exhaustively offline in
-//! `letibot_turn::length`; what is measured here is the server half, that `finish_reason` arrives.
-//!
-//! The run ends with one `M1 EXIT` line and exits 1 unless that line says `MET`. The criterion is
-//! that the checks pass, so `NOT RUN` and `PARTIAL` count against it - the exit status is not
-//! "nothing said FAIL", which a run that measured nothing would pass - and the two checks this
-//! instrument cannot produce are named on the line rather than counted as failures.
-//!
-//! C4's `f_keep` is `lcp / cached_entry`. llama's `f_sim` (`cached_tokens / prompt_tokens`) is
-//! printed beside it under its own name; its denominator is the new prompt, so it falls as the
-//! conversation grows and cannot reach 0.99 on a session that returns tool output.
 
 use std::path::PathBuf;
 
@@ -67,13 +26,11 @@ struct Row {
 }
 
 /// Run the M1 script over `args`, returning the process exit code. `args` is what followed
-/// the program name. A usage error exits 2 from `die` rather than returning, which is
-/// stated in the module docs above.
+/// the program name. A usage error exits 2 from `die` rather than returning.
 pub fn run(args: &[String]) -> i32 {
     let mut cfg = Config::for_this_box(std::env::current_dir().expect("a working directory"));
-    // A measurement of a live session on this box, so it reads this box: the instruction
-    // file and the skills index are part of what a session costs, and leaving them out would
-    // measure a prompt nobody runs.
+    // The session is measured as this box would run it: the instruction file and the skills index
+    // are part of what a session costs, and leaving them out would measure a prompt nobody runs.
     cfg.read_the_box();
     cfg.socket = std::env::temp_dir().join(format!("letibot-m1-{}.sock", std::process::id()));
     cfg.effort = Some("low".into());

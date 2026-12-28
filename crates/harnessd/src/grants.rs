@@ -234,8 +234,7 @@ pub fn queue_for(cfg: &Config) -> Option<String> {
 
 /// The scopes `cfg`'s session reads its grants from: its own, its tree's, and its queue's. A view
 /// grant is kept at the tree's root, so a session that never answered a card still finds the one a
-/// sibling or the parent answered - that is the whole of *a grant answered by any session of a
-/// tree is in the view of every session of that tree opened afterwards*.
+/// sibling or the parent answered: a grant answered by any session of a tree reaches every later one.
 pub fn scopes_for(cfg: &Config, root: &str) -> Vec<Scope> {
     let mut out = vec![Scope::Session(cfg.session_id.clone())];
     if root != cfg.session_id {

@@ -29,8 +29,8 @@ const CHECKOUT: &str = "git worktree add";
 /// What the fake host says when it is told to refuse the checkout.
 const NO_ROOM: &str = "fatal: the fake host has no room for a checkout";
 
-/// How long the held step may be held: the step runs under the call bound (`STEP_BOUND`, 20 s),
-/// and a hold past it is a timeout this test did not mean.
+/// How long the held step may be held: the step runs under the call bound (`STEP_BOUND`), and a
+/// hold past that bound is a timeout this test did not mean.
 const HOLD: Duration = Duration::from_secs(10);
 
 #[test]

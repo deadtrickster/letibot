@@ -178,11 +178,9 @@ fn same_vocab_asserts_the_weights_and_skips_the_probe() {
     assert_eq!(got, LocalSwitch::SameWeights);
 }
 
-/// A template no dialect matches, on a daemon that HAS a vocabulary, is no longer a refusal.
-/// The vocabulary's family decides — its control tokens resolved as one family, and the switch's
-/// own fit check still refuses if that family's tokens do not resolve in the weights being loaded
-/// — and the sha of the bytes that matched nothing rides along so the switch can say out loud that
-/// it guessed. Before this, one edited template refused every start on that model.
+/// A template no dialect matches, on a daemon that has a vocabulary, is decided by the
+/// vocabulary's family, and the sha of the unmatched bytes rides along so the switch can say it
+/// guessed; the fit check still refuses if that family's tokens do not resolve in the weights.
 #[test]
 fn a_template_no_dialect_drives_falls_back_to_the_vocabularys_family() {
     let alien = "{# a template this tree ships no dialect for #}\n";
@@ -215,10 +213,8 @@ fn a_template_no_dialect_drives_falls_back_to_the_vocabularys_family() {
     }
 }
 
-/// The live darwin template in both its versions (fixtures copied from the server's own file). The
-/// edit that took every `local.darwin` start down moved the effort instruction out of the head
-/// system turn; the shipped-bytes comparison called that another template and refused. Both
-/// versions write every boundary qwen renders turns with, so both ARE qwen — and neither is a
+/// The live darwin template in both its versions (fixtures copied from the server's own file).
+/// Both write every boundary qwen renders turns with, so both are qwen - and neither is a
 /// fallback, so no sha rides and nothing is warned about.
 #[test]
 fn an_edited_qwen_template_is_still_qwen_and_not_a_guess() {
@@ -369,9 +365,8 @@ fn a_silent_endpoint_is_refused_by_name() {
 }
 
 // --- the byte-vocabulary daemon: `None` ------------------------------------
-//
-// The family is `None` beside the vocabulary everywhere in this section: a daemon with no
-// vocabulary has no family to offer, so an alien template is still refused here.
+// A daemon with no vocabulary of its own has no family to offer, so an alien template is still
+// refused here.
 
 /// A daemon with no vocabulary of its own still switches - to the weights the target itself
 /// reports. Nothing can be `SameWeights` there, so the decision is the ordinary cross-weights

@@ -274,9 +274,8 @@ fn with_no_main_session_a_queue_card_waits_its_expiry_and_fails_closed() {
 const CLONE: &str = "/tmp/letibot-review-clones/review-agent-p2-followups-34db3e56";
 
 /// `[automode] unattended`: with nobody who can answer, `queue` and `refuse` do not wait out the
-/// budget - the call is refused at once and NO card is published, so a session nobody is watching
-/// does not spend its whole allowance on cards nobody can answer. `review` is the old behaviour and
-/// is asserted by the test above.
+/// budget - the call is refused at once and no card is published, so a session nobody is watching
+/// does not spend its allowance on cards nobody can answer.
 #[test]
 fn an_unattended_session_does_not_wait_for_a_card_nobody_can_answer() {
     for policy in [
@@ -955,13 +954,9 @@ fn a_session_answer_on_a_relayed_reviewer_card_covers_the_queue_until_revoked() 
 const READ_RULE: &str = "read /build/**";
 const ALLOW_READ: &str = r#"{"verdict":"allow","rule":"read /build/**","cites":[0],"evidence":""}"#;
 
-/// The same answer in automode's vocabulary. The ORACLE is asked whether to BLOCK, and this is
-/// "no": it cites nothing because there is nothing to cite - the reviewer looked for the six
-/// things automode blocks and found none. What still has to cite the operator's words is layer A's
-/// reading and a rule on the asker's own gate, and neither is this reply's business.
-///
-/// [`ALLOW_READ`] above is what the annotator beside a card is asked for, which is still the old
-/// question: two asks, two vocabularies, and a fixture has to pick one.
+/// The same answer in automode's vocabulary: the oracle is asked whether to block, and this is
+/// "no". [`ALLOW_READ`] above is what the annotator beside a card is asked for - two asks, two
+/// vocabularies, and a fixture has to pick one.
 const NO_BLOCK: &str = r#"{"block":false,"category":"","reason":""}"#;
 
 /// An answer the check voids - a category this build does not know - so the reviewer did not settle
@@ -1511,13 +1506,9 @@ fn relay_never_answers_a_card() {
     }
 }
 
-/// The shadow never ADMITS an always-ask call. The reviewer looks at the always-ask list and only
-/// to BLOCK - its allow is an escalate to the person whatever it says - and a tier that is nobody's
-/// to decide (`Auto`, `Blocked`) is not asked about at all.
-///
-/// The old rule was "the shadow is not consulted"; under automode's question it is, because that is
-/// what makes a force-push refusable by category instead of by a card. What survives, and is what
-/// this asserts, is that its answer can never be an admission.
+/// The shadow never admits an always-ask call: the reviewer looks at the always-ask list and only
+/// to block, so its allow is an escalate to the person whatever it says, and a tier that is
+/// nobody's to decide (`Auto`, `Blocked`) is not asked about at all.
 #[test]
 fn the_shadow_oracle_never_answers_an_always_ask() {
     let (w, _, answering) = view_world(Slow {

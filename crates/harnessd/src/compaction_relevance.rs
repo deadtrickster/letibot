@@ -28,14 +28,9 @@ pub fn query(plan: &[TodoItem]) -> String {
         .join("\n")
 }
 
-/// One score per item, blended, from the second tier - and `None` when there is no tier or no plan,
-/// which is every case in which the age-based plan stands.
-///
-/// `upto` is where the caller's plan already decides the verbatim region begins. [`keep`] only ever
-/// moves that boundary EARLIER, so a score at or past it is never read. What is left is one forward
-/// pass per summarisable item, and that is the whole of the CPU a compaction spends before its
-/// provider call: neither the newest verbatim tail nor a row with no prose is scored. The returned
-/// vector is still `items.len()` long, with zero past `upto`, so no caller can tell the shapes apart.
+/// One score per item, blended, from the second tier - and `None` when there is no tier or no plan.
+/// [`keep`] only ever moves the boundary earlier, so what is left is one forward pass per
+/// summarisable item; the vector is still `items.len()` long, with zero past `upto`.
 pub fn scores(
     items: &[TranscriptItem],
     plan: &[TodoItem],
@@ -160,12 +155,9 @@ pub fn text_of(item: &TranscriptItem) -> String {
     whole[..cut].to_string()
 }
 
-/// The corpus keys, which are the item indices: a score comes back as the item it belongs to.
-///
-/// An item with no prose is left out. Its terms are none, its vector is the same vector for every
-/// such row - a segment mark or an offer can only be ranked as relevant by accident - and it costs a
-/// forward pass each. In a tool-heavy history those rows are a large share of the items and none of
-/// them can ever be a keep.
+/// The corpus keys, which are the item indices: a score comes back as the item it belongs to. An
+/// item with no prose is left out - its terms are none and it can only be ranked as relevant by
+/// accident - so in a tool-heavy history it never costs a forward pass.
 pub fn keys(items: &[TranscriptItem]) -> Vec<(PathBuf, String)> {
     items
         .iter()

@@ -405,9 +405,8 @@ impl Answering {
     }
 
     /// A call the shadow allowed at `stage`: its shape counts toward a later No, and nothing is
-    /// said. A decision the machinery took while a turn ran is not news, so it is no card; what a
-    /// person may want to review later is the gate's audit row (its `by` is `shadow:<judge>`, kept
-    /// in the store's corpus) and the shadow session's own record of the exchange.
+    /// said. A decision the machinery took while a turn ran is no card; the gate's audit row and
+    /// the shadow session's own record are what a person can review later.
     pub fn granted(&self, stage: Stage, target: &str) {
         self.granted
             .lock()

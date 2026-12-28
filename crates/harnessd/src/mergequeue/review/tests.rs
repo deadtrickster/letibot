@@ -771,9 +771,8 @@ fn an_owed_refusal_expires_and_one_whose_row_moved_on_is_forgotten() {
 #[test]
 fn a_refusal_reaches_the_live_session_of_the_workspace_when_the_branchs_tree_is_dead() {
     let (dir, store, key) = the_queue_in_a_repository("workspace");
-    // Seated in the FOLDER the repository is in, not in the repository: that is how a session is
-    // seated on this box, and it is the arm of the workspace rule a path comparison would pass by
-    // accident.
+    // Seated in the FOLDER the repository is in, not in the repository: the arm of the workspace
+    // rule a path comparison would pass by accident.
     seated(&store, LIVE, None, &dir.0.display().to_string());
     seated(
         &store,
@@ -963,7 +962,7 @@ fn a_refusal_is_delivered_once_not_on_every_pass() {
     assert!(heard.raised("refusal_undelivered").is_empty());
 }
 
-/// A SECOND refusal of the same row is a second message, with the SECOND verdict's words. A
+/// A second refusal of the same row is a second message, with the second verdict's words. A
 /// branch that moves after a refusal goes back to review, so one row can be refused twice -
 /// the second time about a branch somebody has since repaired.
 #[test]
@@ -1609,11 +1608,9 @@ fn a_reviewer_on_this_machine_works_in_a_checkout_of_the_head_it_judges() {
     );
 }
 
-/// A runner whose start does what the race needs: the row MOVES between the spawn and the queue's
+/// A runner whose start does what the race needs: the row moves between the spawn and the queue's
 /// own `reviewer … started` move, so that move fails and the pass has to end the child it just
-/// started. The child is a handle here and nothing more - what a killed reviewer does with its life
-/// is `opening_kill_tests::a_kill_between_spawn_and_registration_ends_the_child_with_no_turn`'s,
-/// which is the half that makes this kill a stop rather than a dropped error.
+/// started. The child is a handle here and nothing more.
 struct MovedUnderStart {
     db: PathBuf,
     killed: Arc<Mutex<Vec<String>>>,
@@ -2619,10 +2616,9 @@ fn a_verdict_about_a_tree_that_went_away_is_a_wait_and_says_so() {
 
 // ===== The base a reviewer is given, and the tree a verdict is about =====
 
-/// One reviewer's verdict handed in with a request the TEST wrote: the row claimed, the desk opened
-/// with `req`, the submission, one pass of [`serve`]. `judge` and `judged_under` cannot be used here:
-/// what is under test is the request a verdict stamps from, and both hard-code one. The tree is the
-/// helper's own - a verdict about a `cwd` that is not a directory is a wait, not a verdict.
+/// One reviewer's verdict handed in with a request the test wrote: the row claimed, the desk opened
+/// with `req`, the submission, one pass of [`serve`]. `judge` and `judged_under` cannot be used
+/// here, because both hard-code a request and the request is what is under test.
 fn judged_with(
     store: &Store,
     reviewer: &str,
@@ -2741,11 +2737,9 @@ fn a_row_in_a_repository(
         .expect("the review row");
 }
 
-/// The base a reviewer is GIVEN is `merge-base <target> <head>` read NOW, not the row's `base_sha`.
-/// That field answers the question once, when the branch was put up, and a target that takes commits
-/// of its own under the branch leaves it behind: a reviewer told the old one reads `base..head` and
-/// finds the target's work listed as though the author had written it. The row keeps its own - it is
-/// the branch's birth fact and readers key on it - and the request carries both, each named.
+/// The base a reviewer is given is `merge-base <target> <head>` read now, not the row's `base_sha`:
+/// that field answers once, when the branch was put up, and a target that takes commits of its own
+/// leaves it behind. The row keeps its own and the request carries both, each named.
 #[test]
 fn a_reviewer_is_given_the_merge_base_and_not_the_sha_the_branch_was_cut_from() {
     use crate::mergequeue::serve::tests::{branch, commit, repo, sh};
@@ -2824,9 +2818,8 @@ fn a_reviewer_is_given_the_merge_base_and_not_the_sha_the_branch_was_cut_from() 
 }
 
 /// A red target row is about the target itself, and its `base_sha` is the red commit's parent by
-/// design (`{sha}^`, written at the enqueue). `merge-base <target> <head>` answers the HEAD for it -
-/// the head IS the target's tip - which would leave an empty range and a prompt with nothing in it.
-/// So this kind is asked nothing, and the row's own field is what the brief carries.
+/// design (`{sha}^`, written at the enqueue). `merge-base <target> <head>` would answer the target's
+/// tip - an empty range and a prompt with nothing in it - so this kind is asked nothing.
 #[test]
 fn a_red_target_keeps_the_parents_own_commit_as_its_base() {
     use crate::mergequeue::serve::tests::{commit, repo, sh};
@@ -2857,11 +2850,9 @@ fn a_red_target_keeps_the_parents_own_commit_as_its_base() {
     );
 }
 
-/// A verdict stamps the tree it was GIVEN. The row belongs to the branch, and the branch can move
-/// while a reviewer works: stamping the row's own fields would record an accept on a head nobody read
-/// and leave a reader no way to see the difference. So `reviewed_sha` and `reviewed_base` are the
-/// request's, `head_sha` stays where the branch is, the landing is born at the head that was judged,
-/// and the move's words say the two are not the same commit.
+/// A verdict stamps the tree it was given: the row belongs to the branch, and the branch can move
+/// while a reviewer works. `reviewed_sha` and `reviewed_base` are the request's, `head_sha` stays
+/// where the branch is, and the move's words say the two are not the same commit.
 #[test]
 fn a_verdict_stamps_the_head_and_base_it_was_handed_and_says_the_row_is_elsewhere() {
     let (_dir, store) = the_queue("stamped");
@@ -3175,10 +3166,9 @@ fn a_flagged_test_left_unanswered_is_not_a_verdict() {
     );
 }
 
-/// The verdict's three facts are one state, so the four doors that clear a verdict clear its base
-/// with it: a base left on a row that names no verdict is one nothing judged, and the first reader of
-/// `reviewed_base` would take it for evidence of a tree nobody looked at. The door here is
-/// `/queue restart` on a row a reviewer refused.
+/// The verdict's three facts are one state, so the doors that clear a verdict clear its base with
+/// it: a base left on a row that names no verdict is one nothing judged, and a reader of
+/// `reviewed_base` would take it for evidence. The door here is `/queue restart` on a refusal.
 #[test]
 fn a_verdict_that_is_cleared_takes_its_base_with_it() {
     let (_dir, store) = the_queue("cleared-base");

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::journal::Learned;
 
-/// One call's patience: ~0.7 s to the first token leaves ~1.3 s of decode for 16 tokens.
+/// One call's patience: a short wait for the first token and the decode of a one-line answer.
 pub const TIMEOUT: Duration = Duration::from_secs(2);
 
 /// The door asked, unless `LETIBOT_PLACEMENT_BRAIN` names another or says `off`.

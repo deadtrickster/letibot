@@ -1,9 +1,6 @@
-//! A prompt sent while the session re-prefills rides the reprefill.
-//!
-//! A re-ingest carries the whole conversation onto a prompt the server reads from the beginning
-//! and holds the worker for its length. These tests hold three claims: the prompt rides the one
-//! prefill and there is one turn; its row is not left in the queue lane; and a carry that fails
-//! leaves it pending, said once, never doubled.
+//! A prompt sent while the session re-prefills rides the reprefill. These tests hold three claims:
+//! the prompt rides the one prefill and is one turn, its row is not left in the queue lane, and a
+//! carry that fails leaves it pending, said once, never doubled.
 
 use super::*;
 use letibot_sessionlog::{CommandKind, PromptDelivery, protocol::Caps};
@@ -306,10 +303,9 @@ fn a_failed_re_seat_keeps_the_prompt_pending_and_says_it_once() {
         "also check the flaky test",
         PromptDelivery::Steer,
     );
-    // The carry fails, and it fails AFTER the lane was drained: the conversation no longer fits in
-    // front of the window verbatim, which is the commonest way a re-ingest refuses and the one that
-    // changes nothing at all. With no provider to count it, the fit is measured in this box's own
-    // ledger - the fixture has no vocabulary, so bytes - against a window that cannot hold them.
+    // The carry fails after the lane was drained: the conversation no longer fits in front of the
+    // window verbatim, the commonest refusal. With no provider to count it, the fit is read in this
+    // box's own ledger - bytes - against a window that cannot hold it.
     h.provider = None;
     h.cfg.context_window = Some(1);
     let out = h.reingest();

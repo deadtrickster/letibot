@@ -1,17 +1,6 @@
-//! The prefill bar for a door that says nothing about its own prefill.
-//!
-//! llama.cpp answers `return_progress` with `prompt_progress` frames and sushi publishes
-//! `/metrics.json`, so those doors have a measured bar (`super::prefill_watch`). A self-hosted door
-//! that is neither - a TensorFold route under `[provider.mia]`, say, which ignores `return_progress`
-//! and answers no `/slots`, `/metrics` or `/metrics.json` - leaves a 140 000-token prompt with
-//! nothing on the screen for a minute and a half, which reads as a hang. The session still knows two
-//! things about that wait: how big the prompt is, and how fast this door has read a prompt before.
-//! That is enough for a bar, and the bar says `est.` because it is one.
-//!
-//! The frame carries no rate of its own: `processed` advances at the door's speed from the round's
-//! start, so `computed() / time_ms` IS the rate on the head's side, and a frame whose `processed`
-//! never leaves `cache` is the indeterminate case - a bar that knows where the prompt starts and not
-//! where it is.
+//! The prefill bar for a door that says nothing about its own prefill: llama.cpp and sushi publish
+//! their own progress, so those doors have a measured bar (`super::prefill_watch`). A door that is
+//! neither still knows how big the prompt is and how fast it has read one before.
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
@@ -96,14 +85,9 @@ fn speeds() -> &'static Mutex<BTreeMap<String, Speed>> {
     SPEEDS.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
-/// What one round taught about this door: it read `tokens` prompt tokens - what its own answer
-/// reported as uncached - in `ms`. A round whose frames the door did send is measured by
-/// [`letibot_sessionlog::prefill::PrefillWindow`] instead and comes here as that rate; a door that
-/// says nothing at all is measured by its time to first token, which is the only clock it gives.
-///
-/// The two are not the same measurement - the first byte's wait holds whatever the door queued in
-/// front of us, so this is a floor on the speed and the bar runs long. It is labelled `est.`, and a
-/// bar that says 90 s and answers in 70 is a better screen than a blank one.
+/// What one round taught about this door: it read `tokens` prompt tokens in `ms` - the first byte's
+/// wait, which holds whatever the door queued, so it is a floor and the bar runs long. A door that
+/// sent frames is measured by `PrefillWindow` instead and arrives as `learn_rate`.
 pub(crate) fn learn(door: &str, tokens: u64, ms: u64) {
     if door.trim().is_empty() || tokens == 0 || ms < MIN_MEASURE_MS {
         return;
@@ -111,10 +95,9 @@ pub(crate) fn learn(door: &str, tokens: u64, ms: u64) {
     learn_rate(door, tokens as f64 * 1000.0 / ms as f64);
 }
 
-/// What one round taught, already divided: a door that DOES send `prompt_progress` frames has a
-/// rate measured over the last few seconds of its own prefill, which is a better number than any
-/// first byte's wait. The same door keeps one speed whichever way it was measured, and the same
-/// cap on how many rounds go into it.
+/// What one round taught, already divided: a door that does send `prompt_progress` frames has a
+/// rate measured over its own prefill, a better number than any first byte's wait. The same door
+/// keeps one speed whichever way it was measured.
 pub(crate) fn learn_rate(door: &str, rate: f64) {
     if door.trim().is_empty() || !rate.is_finite() || rate <= 0.0 {
         return;
@@ -147,12 +130,8 @@ pub(crate) fn rate_of(door: &str) -> Option<f64> {
 }
 
 /// The estimated frame to publish at `since`, or `None` when there is nothing to estimate, the door
-/// has begun to speak of its own accord, or the round has not been silent long enough.
-///
-/// `silent` is the caller's reading of the round's flags: no frame on its stream, no reading the
-/// watch took, no queue depth, no token. The measured bar always wins - the moment the door says
-/// anything the guess stops, and what the head has already drawn is replaced by the frame that is
-/// true.
+/// has begun to speak of its own accord, or the round has not been silent long enough. `silent` is
+/// the caller's reading of the round's flags, and the measured bar always wins.
 pub(crate) fn frame(
     estimate: Option<Estimate>,
     silent: bool,
@@ -168,9 +147,8 @@ mod tests {
     use super::*;
 
     /// A door key. One port per test, on purpose: the speed store is a single process-wide map and
-    /// these tests run on parallel threads, so a key derived from a name's LENGTH makes two unrelated
-    /// tests measure the same door (`"ttfb"` and `"cccc"` are both four letters) and the unmeasured
-    /// door of one is the measured door of the other.
+    /// these tests run on parallel threads, so a key derived from a name's length would let two
+    /// unrelated tests measure the same door.
     fn door(port: u16) -> String {
         format!("127.0.0.1:{port}")
     }

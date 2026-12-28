@@ -1,16 +1,6 @@
-//! The seats a model server has, and what this session does when they are all working.
-//!
-//! `max_concurrent = N` on a `[provider.<name>]` is a promise about a MACHINE, not about this
-//! daemon: a fleet is several hosts driving one llama-server, and only the server knows how many of
-//! its requests are working. The reading — the `/metrics` gauges, the `/props` cap, the `/slots`
-//! fallback — its cache and the said-once rule are [`letibot_provider::seats`]; this is the three
-//! decisions a session takes from it — a MOVE onto a full door is refused with the numbers, a full
-//! door is skipped as a `[fallback]` candidate, and a round already on one waits, said, until a
-//! seat frees or the bound is spent.
-//!
-//! `Harness::open` is deliberately NOT guarded: that path is also the resume path, and refusing a
-//! resume would strand a stored session that nothing can move. A spawn onto a full box reaches the
-//! round wait instead, where the person driving the session can see why it has not started.
+//! The seats a model server has, and what this session does when they are all working: a move onto
+//! a full door is refused with the numbers, and a round already on one waits, said, until a seat
+//! frees. `Harness::open` is deliberately unguarded - that path is also the resume path.
 
 use std::time::{Duration, Instant};
 
@@ -24,8 +14,8 @@ use letibot_provider::seats::Reading;
 /// for an hour.
 const WAIT_BOUND: Duration = Duration::from_secs(600);
 
-/// The beat the wait asks on. It must be LONGER than the provider module's cache window (2 s), or
-/// every beat re-reads the same cached answer and the wait never notices a seat that freed.
+/// The beat the wait asks on. It must be longer than the provider module's cache window, or every
+/// beat re-reads the same cached answer and the wait never notices a seat that freed.
 const PROBE_BEAT: Duration = Duration::from_secs(3);
 
 /// What a wait for a seat ended on.
@@ -103,11 +93,9 @@ impl Harness {
         })
     }
 
-    /// What the server says about one door's seats, WITHOUT the exemption a move gets: `(taken,
-    /// capacity)` for the door this session is already on included. That exemption is a rule about
-    /// refusing a MOVE; a record of what the round knew has to say the number even when it is the
-    /// door the round is sitting in. `None` is the door that states no `max_concurrent`, or
-    /// answers neither `/metrics` nor `/slots`.
+    /// What the server says about one door's seats, without the exemption a move gets: `(taken,
+    /// capacity)` for the door this session is already on too, since a record of what the round knew
+    /// has to say the number. `None` for a door that states no `max_concurrent` or answers neither.
     pub(crate) fn seat_numbers_for_name(&self, name: &str) -> Option<(usize, usize)> {
         let (provider, model) = crate::slash::split_model_name(name);
         let pc = crate::config::ProviderConfig {

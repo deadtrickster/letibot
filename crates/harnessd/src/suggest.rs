@@ -24,10 +24,8 @@ pub struct LocalSuggester {
     endpoint: Endpoint,
     model: String,
     /// The router key to ask under: this session's id with `-suggest` on it, by
-    /// [`crate::oracle::side_key`]. `None` sends no key.
-    ///
-    /// An unkeyed request is placed by round-robin and takes a replica's sequence slot from a
-    /// waiting conversation; the prompt shares the conversation's prefix, so it keys with it.
+    /// [`crate::oracle::side_key`]. `None` sends no key. An unkeyed request is placed by round
+    /// robin and takes a replica's sequence slot from a waiting conversation, so it keys with it.
     cache_key: Option<String>,
 }
 

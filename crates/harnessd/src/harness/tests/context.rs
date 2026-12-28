@@ -204,9 +204,9 @@ fn a_fork_rebases_the_count_and_a_local_session_counts_the_ledger() {
     assert_eq!(local.tokens, w.len(), "ratio 1 by construction");
 }
 
-/// A fork of a metered session is sized in the provider's units, not the ledger's bytes: a reingested transcript's sent
-/// rows came to 1,276,902 bytes where deepseek had counted 598k, so the estimate fired an ordinary fold of a
-/// conversation with 400k of its window free. The sent-to-provider ratio carries across the fork.
+/// A fork of a metered session is sized in the provider's units, not the ledger's bytes: the
+/// sent-to-provider ratio carries across the fork, so the estimate does not fire a fold the
+/// conversation has room for.
 #[test]
 fn a_fork_of_a_byte_ledger_is_sized_by_the_last_measured_ratio() {
     let mut w = Wall::new(120_000);
@@ -314,8 +314,7 @@ fn the_compacted_line_is_one_unit_said_once() {
         since: 0,
     };
     let said = super::compacted_line(937_686, base, "deepseek tokens", true);
-    // An estimate is labelled as one: ≈ 1,039,055 printed and
-    // judged as if measured; the provider then counted 507,355.
+    // An estimate is labelled as one, so the head does not read it as measured.
     assert!(
         said.starts_with("compacted: 937686 → ≈ 75408 deepseek tokens resident"),
         "{said}"
@@ -605,9 +604,8 @@ fn a_fresh_provider_is_judged_by_the_scale_the_model_before_it_measured() {
         !super::wall_stops_this_round(0, ledger, 20_000, cfg.headroom(), window, cfg.wall_basis()),
         "an estimate may decide, and this one says the prompt fits"
     );
-    // And the pre-emptive door judges it by the estimate: 2,708,271 ledger bytes are 677,067
-    // tokens at four bytes each - under the wall, where the raw count was past it. The refused
-    // door - the provider's own answer - is untouched by this and compacts when it is refused.
+    // The pre-emptive door judges it by that estimate, so it does not compact; the refused door -
+    // the provider's own answer - is untouched and compacts when it is refused.
     assert_eq!(
         crate::config::estimated_before_a_scale(None, ledger, true),
         677_067
@@ -745,11 +743,9 @@ fn the_ladder_rungs_carry_less_verbatim_and_the_sliced_one_ignores_size() {
     }
 }
 
-/// A fold's own tail is not free, and it is counted BEFORE the summary turn rather than after it.
-/// Lead 61 measured one: 3874 items kept verbatim and a 6935-character record took 984574 to 983066
-/// of 1048576 - 1.5k freed for a full summary turn, against the 65536 the next turn needed, and the
-/// fold that helped came only afterwards. The fixture is that shape: enough small rows that the
-/// split lands before one huge tool result and keeps it.
+/// A fold's own tail is not free and is counted before the summary turn: a split that keeps a
+/// huge row verbatim can still sit at the wall once the record and the next turn's headroom are
+/// counted. The fixture keeps small rows so the split lands before one huge tool result.
 #[test]
 fn a_fold_whose_tail_sits_at_the_wall_is_passed_over_before_its_summary_turn() {
     let (window, headroom, prefix) = (1_048_576u64, 65_536u64, 15_000u64);
@@ -883,9 +879,8 @@ fn a_verbatim_reseat_is_refused_only_over_the_window() {
 }
 
 /// A fold whose estimate said its base fitted, and whose next round measured it at the wall, is one
-/// warning under its own code - and it names the items the base spends its room on. Said ONCE: the
-/// measurement has already moved the ladder, so a second count on a base nobody folded again must
-/// not repeat it.
+/// warning under its own code naming the items the base spends its room on - said once, since the
+/// measurement has already moved the ladder.
 #[test]
 fn a_fold_that_said_it_fitted_and_did_not_is_one_warning_naming_the_items() {
     let dir = letibot_sessionlog::testing::scratch_root()
@@ -898,7 +893,7 @@ fn a_fold_that_said_it_fitted_and_did_not_is_one_warning_naming_the_items() {
     let hub = Hub::new(&cfg.session_id);
     let mut h = Harness::open(&parts, cfg, hub).expect("the session opens");
     let transcript = h.transcript_id().to_string();
-    // A fold that said 400,000 of a 1,000,000 window: it fits, with the 62,500 reserve.
+    // A fold whose estimate said the base fitted under the window's reserve.
     let kept = vec![crate::wall::Kept {
         what: "`bash` sed -n '1,400p' tools/server/server-slot-sched.cpp".into(),
         tokens: 14_193,
@@ -913,7 +908,7 @@ fn a_fold_that_said_it_fitted_and_did_not_is_one_warning_naming_the_items() {
         ),
         "the session was armed, so nothing was un-stuck"
     );
-    // The provider counts 940,000 on the base those numbers describe.
+    // The provider counts the base at the wall.
     h.observe_wall(940_000);
     let said = |h: &Harness, code: &str| -> Vec<String> {
         h.hub

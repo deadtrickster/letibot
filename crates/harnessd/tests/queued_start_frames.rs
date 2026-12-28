@@ -1,19 +1,6 @@
-//! The three frames a `leticode_start` queues for a session its worker has not
-//! opened yet - the model, the point, the brief - land in that order BEFORE the first
-//! request, and a first round that comes back refused sends the SAME prompt to the
-//! fallback.
-//!
-//! * **A** - the three frames arrive on a session that is not open. A prompt opens one; a queued
-//!   model line and a queued point frame must open it the same way, or the FIFO order the answer
-//!   promised breaks and a refused frame is lost.
-//! * **B** - the first round of the brief's turn is refused by a rate limit and the session moves
-//!   to the fallback. The continuation must carry the brief: a fallback is the same work on
-//!   another door, not a new session.
-//!
-//! One `#[test]`, two scenarios in sequence: `XDG_CONFIG_HOME` is process-global and libtest runs
-//! a binary's tests in parallel.
-//!
-//! `cfg.vocab_gguf = None` is the byte vocabulary, so no real GGUF is needed.
+//! The three frames a `leticode_start` queues for a session its worker has not opened yet - the
+//! model, the point, the brief - land in that order before the first request, and a first round
+//! the door refuses sends the same prompt to the fallback. One test, two scenarios in sequence.
 
 use std::collections::VecDeque;
 use std::io::Write;

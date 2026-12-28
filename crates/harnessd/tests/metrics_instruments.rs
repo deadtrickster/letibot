@@ -190,8 +190,8 @@ fn a_turn_emits_its_start_end_rounds_and_tool_call_keyed_by_one_turn_id() {
     );
 }
 
-/// The claim's window is the window - 1,000,000 configured, 1,000,000 recorded; the jsonl's
-/// `999999` was `shown_tokens(planning_window)`, a round trip through the ratio.
+/// The claim's window is the window itself, not `shown_tokens(planning_window)`: the recorded
+/// number is the configured one, not the ratio's round trip.
 #[test]
 fn a_context_claim_row_carries_the_real_window_and_its_sentence() {
     let Some(_) = letibot_harnessd::vocab_gguf() else {

@@ -1369,9 +1369,8 @@ fn a_handed_up_settlement_names_its_owner_and_sends_nobody_to_a_shut_door() {
     );
 }
 
-/// A finished foreground command is not a job anybody acts on: the host gives every command a job id, so `/job` after
-/// a turn listed one line per grep, cat and sed of the whole session. Measured in the operator's store: of 1,210 tool
-/// results, exactly 2 were backgrounded.
+/// A finished foreground command is not a job anybody acts on: the host gives every command a job
+/// id, so `/job` after a turn would list one line per grep, cat and sed of the whole session.
 #[test]
 fn only_background_and_still_running_jobs_are_listed() {
     use letibot_tools::exec::{JobId, JobState, JobView};

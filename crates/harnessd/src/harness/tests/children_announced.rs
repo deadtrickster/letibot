@@ -1,9 +1,6 @@
-//! A session's OPEN announces the children it already has. A child the store says is running is
-//! either one this open brings back - whose spawn thread publishes its own `opening`/`running`
-//! seconds later - or one this daemon already holds, which `subagent_record::decide` answers
-//! `Leave` for: nothing spawns it, so nothing says a word about it, and a parent reopened inside
-//! one daemon (`a parked session, a /resume`) drew no row for a child that was working the whole
-//! time. The door is [`TaskRunner::announce_children`], taken at the open.
+//! A session's open announces the children it already has, through
+//! [`TaskRunner::announce_children`]: a child the store says is running is either one this open
+//! brings back or one this daemon already holds, and the held one gets a row too.
 
 use std::sync::Arc;
 

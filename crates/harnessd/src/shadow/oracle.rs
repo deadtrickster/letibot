@@ -1,8 +1,6 @@
 //! The permission job as layer B: an `AuthorisationOracle` behind `ModelAdjudicator`, so a shadow
 //! answer has the gate's brief, its trail, its scope and its corpus row. It answers the stages the
-//! operator promoted (`[shadow] answers`) - reads past the shadow's denylist, writes inside the
-//! workspace AND inside the roots the operator granted writable, exec in either - while the breaker
-//! is armed, and never the always-ask list.
+//! operator promoted, while the breaker is armed, and never the always-ask list.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -28,8 +26,7 @@ use super::verdict::{Decision, Shown, Verdict};
 
 /// The scope the stages in force earn. `reads` reaches outside the project at most; exec reaches
 /// the host when the call only looks at it (see [`stage_of`]) and the workspace plus the operator's
-/// writable grants when it writes, which one scope cannot say per call; `publish` reaches off the
-/// box, and only a stage the operator promoted puts `external` in the scope.
+/// writable grants when it writes; `publish` reaches off the box.
 pub fn stage_scope(stages: &BTreeSet<Stage>) -> OracleScope {
     let mut intents: BTreeSet<Intent> = BTreeSet::new();
     let mut reach = EffectScope::HostProject;
@@ -89,16 +86,8 @@ pub fn stage_scope(stages: &BTreeSet<Stage>) -> OracleScope {
 }
 
 /// The stage a call belongs to, or why no stage answers it. A call is one stage's: the narrowest
-/// that covers every intent it carries, and a stage the operator promoted is checked by the caller.
-/// Tier, a secret flow and a path that leaves the reach are refusals here, so the person is asked
-/// without the model being consulted. `granted` is the writable half of the session's view, so a
-/// denylist check treats a granted folder as the workspace it was made into.
-///
-/// A reading that did not resolve is NOT one of those refusals: the intents layer A did find still
-/// place the call, the constructs it could not place already widened the reach, and the reviewer
-/// judges the command's text where no parser produced its meaning. Refusing it here sent an
-/// inspection under a `for` loop and a variable to the operator while the model that exists to
-/// judge exactly that was never asked.
+/// that covers every intent it carries. Tier, a secret flow and a path that leaves the reach are
+/// refusals here, so the person is asked without the model being consulted.
 pub fn stage_of(
     req: &AdjudicationRequest,
     home: &Path,
@@ -107,10 +96,9 @@ pub fn stage_of(
 ) -> Result<Stage, String> {
     match &req.tier {
         Tier::MayApprove => {}
-        // Automode's reviewer judges the always-ask list too, and only to BLOCK: its allow is not
-        // an admission ([`ShadowAdjudicator::decide`] answers an escalate instead of one), so the
-        // operator's card still stands when the reviewer sees nothing wrong. That is what makes a
-        // force-push refusable by category instead of by a card.
+        // Automode's reviewer judges the always-ask list too, and only to block: its allow is not
+        // an admission, so the operator's card still stands when the reviewer sees nothing wrong.
+        // That is what makes a force-push refusable by category instead of by a card.
         Tier::AlwaysAsk { .. } => {}
         other => {
             return Err(format!(
@@ -138,15 +126,8 @@ pub fn stage_of(
         stage_for(&reading.intents)?
     };
     // Reach is per call because a scope carries one reach for every intent it holds. Only the
-    // intents decide it: `Region::Device` is a place inside the host, so `/sys`, `ip neigh` and
-    // `networkctl status` land at `host_other`, while a class reaches `external` only through the
-    // network intent - which is what makes such a call the publish stage's and no other's.
-    //
-    // An always-ask call is not screened for reach, and that is the whole reason it is here: the
-    // reviewer is asked about it only to BLOCK, and a block is a refusal whatever the call's reach
-    // or the guard's lexical screen would have said. Screening it first turned `rm -rf /usr` into
-    // "the shadow does not answer it", so the one call the categories exist for was never judged
-    // by them.
+    // intents decide it: `Region::Device` is a place inside the host, and a class reaches
+    // `external` only through the network intent. An always-ask call is not screened for reach.
     let always_ask = matches!(req.tier, Tier::AlwaysAsk { .. });
     let looks_only = !reading.intents.contains(&Intent::WriteFile)
         && !reading.intents.contains(&Intent::Destroy);
@@ -177,11 +158,8 @@ pub fn stage_of(
         temp: super::guard::temp_roots(home),
     };
     // Before either screen below. Two cases ask every word the question a placed operand is asked:
-    // a command this build could not read, which has not shown which of its words are places at all,
-    // and one whose reading already names a secret store, where an unresolved neighbour could be the
-    // word that carries it (`X=~/.ssh/id_ed25519; cat "$X"` places the store on the assignment and
-    // nothing on the use). Every other reading gets the key store alone, which layer A cannot place
-    // in a relative spelling: `cat .config/letibot/keys/x` is a workspace read to it.
+    // a command this build could not read, and one whose reading already names a secret store. Any
+    // other reading gets the key store alone - layer A cannot place it in a relative spelling.
     let names_a_secret = reading
         .regions
         .iter()
@@ -196,8 +174,7 @@ pub fn stage_of(
     if stage != Stage::Reads && !always_ask {
         // The lexical screen a shadow allow meets anyway: privilege, a write, a redirect or a
         // file-tool path outside the workspace, and the key store. A push is the publish stage's
-        // subject - the reviewer judges it by category - so only the stages that do not answer it
-        // keep the lexical refusal.
+        // subject, so only the stages that do not answer it keep the lexical refusal.
         let pushes = match stage {
             Stage::Publish => super::guard::Pushes::Answered,
             _ => super::guard::Pushes::Refused,
@@ -312,7 +289,7 @@ fn judge_of(cell: &Cell) -> Option<String> {
         .and_then(|(s, _)| s.label(Job::Permission))
 }
 
-/// The shadow's permission job, asked the oracle's one question under its own 2.5s deadline.
+/// The shadow's permission job, asked the oracle's one question under a deadline of its own.
 pub struct ShadowOracle {
     pub cell: Cell,
     pub answering: Arc<Answering>,
@@ -617,11 +594,9 @@ impl Adjudicator for ShadowAdjudicator {
         *self.last.lock().unwrap_or_else(|e| e.into_inner()) = self.model.last_advice();
         self.said(&mut d, stage);
         let target = target_of(req);
-        // An always-ask call is the operator's however far the reviewer's reach goes, and this is
-        // where that is enforced rather than assumed: a reviewer that would not block it answers an
-        // escalate to the person, never an admission. The advice is kept, so the card says the
-        // reviewer looked and why. A BLOCK still stands below - that is what makes a force-push
-        // refusable by category instead of by a card.
+        // An always-ask call is the operator's however far the reviewer's reach goes: one that
+        // would not block it answers an escalate to the person, never an admission. The advice is
+        // kept, so the card says the reviewer looked and why.
         if let Tier::AlwaysAsk { rule, .. } = &req.tier
             && matches!(&d.outcome, DecisionOutcome::Selected { option_id } if option_id == "allow_once")
         {

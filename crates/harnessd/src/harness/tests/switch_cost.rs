@@ -1,7 +1,6 @@
-//! A switch to a door this session has never been sent to says what it costs - the whole
-//! prompt is a cold prefill there. The claim rests on what this daemon knows (which doors it has
-//! sent this session's prompt to), never on a guess about a vendor's cache, so a door that has
-//! carried this session says nothing.
+//! A switch to a door this session has never been sent to says what it costs - the whole prompt is
+//! a cold prefill there, resting on which doors this daemon has sent the prompt to, never on a
+//! guess at a vendor's cache. A door that has carried this session says nothing.
 
 use super::*;
 
@@ -34,8 +33,8 @@ fn open(cfg: &Config) -> Harness {
     Harness::open(&parts, cfg.clone(), Hub::new(cfg.session_id.clone())).expect("the session opens")
 }
 
-/// What the door that answered last reported this conversation as: 676,847 tokens, the count the
-/// operator's own session carried when the switch went wrong.
+/// What the door that answered last reports this conversation as - the reading a switch's cost line
+/// quotes.
 fn measured(h: &mut Harness) {
     h.reported = Some(ReportedUsage {
         transcript: h.session.transcript_id.clone(),

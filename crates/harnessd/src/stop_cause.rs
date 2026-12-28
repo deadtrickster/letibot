@@ -1,18 +1,6 @@
-//! WHO stopped a session: the two spellings of one fact, converted in one place.
-//!
-//! A cause has two homes because it is decided at a door and written on a row, and those two ends
-//! are in crates that cannot see each other:
-//!
-//! - [`letibot_sessionlog::stop::StopCause`] is what the HUB carries. `CommandKind::Interrupt` and
-//!   `Work::Close` hold one, filled in by the door that took the act - the head's role for a frame
-//!   from a connection, or the daemon's own word for one of its doors.
-//! - [`letibot_tools::builtins::task::StopBy`] is what the RUNNER speaks: what a stop is submitted
-//!   under, what the child is told, and the word `subagent_run.stopped_by` holds.
-//!
-//! Neither crate can depend on the other, so this module is the seam - and it is deliberately the
-//! ONLY one: both directions are exhaustive `match`es, so a cause added on either side does not
-//! compile here until somebody says what it means on the other, and
-//! `the_two_spellings_of_a_cause_say_one_thing` round-trips every value there is.
+//! Who stopped a session: the hub's `StopCause` and the runner's `StopBy`, converted in one place.
+//! Neither crate can depend on the other, so this module is the seam - and deliberately the only
+//! one: both directions are exhaustive matches, so a new cause cannot compile here unconverted.
 
 use letibot_sessionlog::stop::StopCause;
 use letibot_tools::builtins::task::StopBy;

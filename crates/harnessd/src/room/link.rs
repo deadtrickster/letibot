@@ -188,9 +188,8 @@ fn links() -> &'static Mutex<std::collections::BTreeMap<String, Weak<SessionRoom
 }
 
 /// One room message whole, read in `session`'s own name: a head's popup asks for the record a chat
-/// row points at, and the row's text is a pointer because the room files long posts. Only the two
-/// ends of a dm may read it, and the operator's seat is neither of them, so the read is the
-/// session's link's.
+/// row points at, because the room files long posts. Only the two ends of a dm may read it, and
+/// the operator's seat is neither, so the read is the session's link's.
 pub fn record(session: &str, room: &str, seq: u64) -> Result<Option<String>, String> {
     let link = links()
         .lock()
@@ -317,10 +316,9 @@ impl SessionRoom {
         let named = letibot_room::room_name(&key, project);
         let client = Client::connect_named(socket, Speaker::top_level(session), named, wake)
             .map_err(|e| e.to_string())?;
-        // Where the room says this seat's model stands is where this daemon starts from. A daemon
-        // that restarted, or a session reopened, has no memory of what it said; the room kept the
-        // cursor, and a line at or below it is dropped at the push however the room comes to push
-        // it again. Read before the chat hook is installed, so the join digest is judged by it too.
+        // Where the room says this seat's model stands is where this daemon starts from: the room
+        // kept the cursor, and a line at or below it is dropped at the push however it is pushed
+        // again. Read before the chat hook is installed, so the join digest is judged by it too.
         wake::said_through(session, client.welcome().cursor);
         // Chat: kept for the feed, and a message wakes a turn when it names this session, comes
         // from the operator, or is said to a room it sits in. A tag's agent and the arbiter work
@@ -381,15 +379,12 @@ impl SessionRoom {
                 let wakes = m.kind != letibot_room::Seat::System || names;
                 // A peer's passing line rings only a seat whose work it touches (an owned scope, an
                 // edited file, its branch), or a seat with nothing to judge by; the rest take it as a
-                // note. An `fyi` and an `announce` ask nothing of their reader: they ring exactly whom
-                // they NAME and ride everyone else's next turn as a `[meanwhile]` note. A `blocker`
-                // always rings.
+                // note. A `blocker` always rings.
                 if plain && wakes && m.reaches(&me, names, &sits_in) {
                     let reach = wake::reach(m, names);
                     // An `fyi` and an `announce` ask nothing of their reader: they ring exactly whom
-                    // they NAME and ride everyone else's next turn as a `[meanwhile]` note. A plain
-                    // post that passes by rings only the seat whose work it touches; any other line
-                    // is a note too, and a note never opens a turn of its own.
+                    // they name and ride everyone else's next turn as a `[meanwhile]` note. A plain
+                    // post that passes by rings only the seat whose work it touches; the rest are notes.
                     let note = matches!(
                         m.say_kind(),
                         letibot_room::SayKind::Fyi | letibot_room::SayKind::Announce
@@ -835,9 +830,8 @@ impl SessionRoom {
     }
 
     /// The room's cursor is where its digest starts at the next join. An ack sent while the link
-    /// was down never landed, and from then on every reconnect would tell this session what it has
-    /// already read - as a digest, which is a turn. Each new connection's `welcome` is read once:
-    /// a cursor behind what this session has read is answered with the ack the room missed.
+    /// was down never landed, and every reconnect would then tell this session what it has already
+    /// read - as a digest, which is a turn - so a cursor behind it gets the ack the room missed.
     fn reack_what_the_room_missed(&self) {
         let generation = self.client.generation();
         {
@@ -886,10 +880,8 @@ impl SessionRoom {
     }
 
     /// One room message, whole, read as this session - what a head's popup asks for when the row
-    /// it opened is a record: the room filed the text and carried the first line and a pointer.
-    ///
-    /// `since`/`before` bound the read to exactly `seq`, because a read answers the NEWEST rows it
-    /// was asked for: `since = seq - 1` alone would bring the message after it.
+    /// it opened is a record. `since`/`before` bound the read to exactly `seq`, because a read
+    /// answers the newest rows it was asked for: `since = seq - 1` alone would bring the next one.
     pub fn record(&self, room: &str, seq: u64) -> Result<Option<String>, String> {
         let answer = self
             .client

@@ -46,7 +46,7 @@ pub fn socket_path() -> Option<PathBuf> {
     Some(letibot_room::socket_path(&dir, &letibot_room::host_key()))
 }
 
-/// The coordinator's lease on this box - the file that makes *one coordinator* true.
+/// The coordinator's lease on this box - the file that makes one coordinator true.
 pub fn lease_path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os(SOCKET_ENV).filter(|v| !v.is_empty()) {
         // The lease lives beside the socket it belongs to, so a test that moves one moves both.
@@ -94,12 +94,8 @@ pub fn socket_exists() -> bool {
 }
 
 /// Whether a session is a top-level service, the kind that joins the room. A subagent speaks
-/// through its parent, and a package a Claude Code seat started is not top-level either - but it IS
-/// in a room: its project's, which is where the seat and the rest of that tree are.
-///
-/// A tag's agent is the exception: a child that holds a seat of its own. A session a seat STARTED is
-/// asked at the open instead (`crate::room::roster::Roster::seat_of`), which is the question about
-/// the tree and not about the config.
+/// through its parent, and a package a Claude Code seat started is not top-level either, though it
+/// is in its project's room; a tag's agent is the exception, a child holding a seat of its own.
 pub fn is_top_level(cfg: &crate::config::Config) -> bool {
     if cfg.parent_seat.is_some() {
         return false;

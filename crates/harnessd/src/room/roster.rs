@@ -184,13 +184,9 @@ impl Roster {
 }
 
 impl Roster {
-    /// This session's own CHAIN, from the store's index: [`Registry::brief`] is one `lookup` per
-    /// hop, so a session's parent edge costs a row per level and never a listing of the store.
-    ///
-    /// The open asks [`Self::seat_of`] and [`Self::room_key_of`] before it knows whether a session
-    /// joins a room, so these must not take the whole snapshot (a scan of every session on the
-    /// box); the snapshot is taken lazily, on first room use. A brief answers from the live row
-    /// even when the store has none yet, which is the session that has just opened.
+    /// This session's own chain, from the store's index: [`Registry::brief`] is one `lookup` per
+    /// hop, so a session's parent edge costs a row per level and never a scan of the store. A brief
+    /// answers from the live row even when the store has none yet, the session just opened.
     fn chain_of(&self, id: &str) -> Vec<SessionBrief> {
         // The same bound `project_of_session` walks with: a chain that loops is not a chain.
         const HOPS: usize = 64;
@@ -209,9 +205,7 @@ impl Roster {
 
     /// The room key a session joins: the project of its chain's top row, so a child or a clone
     /// under a temp dir is in its parent's room, and a package a Claude/MCP seat started is in the
-    /// project it works in - the one room its seat and the rest of that tree are in. A queue
-    /// reviewer's key is the one its id carries. `parent` and `workspace` stand in for a session the
-    /// registry has not got yet.
+    /// project it works in. `parent` and `workspace` stand in for a session the registry lacks.
     pub fn room_key_of(&self, id: &str, parent: Option<&str>, workspace: &str) -> String {
         if letibot_sessionlog::is_gatekeeper_session(id)
             && let Some(key) = id
@@ -331,8 +325,7 @@ pub fn members_of(
 
 /// Whether `name` is a Claude/MCP seat's identity rather than a session's: the local half of a seat
 /// id (`cc-<conversation>`, which is what a bridge writes as a session's parent), a full seat id
-/// whose local half is one, or the `cc@<folder>:<name>` handle an older `--parent-seat` carried. A
-/// session id, a gatekeeper's and anything else answer no: only a seat starts packages.
+/// whose local half is one, or a `cc@<folder>:<name>` handle. Everything else answers no.
 pub fn is_seat(name: &str) -> bool {
     let name = name.trim();
     if let Some(id) = letibot_room::SeatId::parse(name) {
@@ -342,9 +335,8 @@ pub fn is_seat(name: &str) -> bool {
 }
 
 /// The seat a session's whole chain hangs from, or `None` when it hangs from a session or from
-/// nothing. The top of the chain is walked first, and two facts can say which seat it is: the
-/// store's `starter` for that row (what a bridge or a daemon wrote down), or - before that write
-/// lands - a parent edge that names no session at all.
+/// nothing. Two facts can say which seat it is: the store's `starter` for the top row, or - before
+/// that write lands - a parent edge that names no session at all.
 pub fn starter_of_row(
     rows: &[Row<'_>],
     starters: &HashMap<String, String>,
@@ -485,9 +477,8 @@ fn group_of(rows: &[&Row<'_>], row: &Row<'_>) -> Group {
         }
     }
     // A parent no row in this tree answers to is not a parent. A session a bridge started hangs
-    // off the SEAT's own conversation (`cc-<id>`), which is not a session at all; drawn as a child
-    // of a row nobody has, the room refused its id as an addressee (`is_known` reads top-level
-    // members only) while the picker drew it at the top. It is at the top: nothing holds it.
+    // off the seat's own conversation (`cc-<id>`), which is not a session at all, and the room
+    // refuses an id it reads as a child of nobody: it is at the top, and nothing holds it.
     if row
         .parent
         .is_some_and(|p| rows.iter().any(|r| r.session == p))

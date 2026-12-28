@@ -1186,8 +1186,8 @@ fn the_builtin_transcript_layer_is_on_the_daemons_stack_and_answers_its_hook() {
 }
 
 /// A session that declared no tool from a layer gets no built-in layer at all - the half of the
-/// test above that costs CPU. Compiling the binary's tool layer is ~2 s in a debug host, and a
-/// session that seats no layer tool cannot call it: the `PluginTool` is what a declaration seats.
+/// test above that costs CPU. A session that seats no layer tool cannot call it: the `PluginTool`
+/// is what a declaration seats.
 #[test]
 fn a_session_that_declared_no_tool_installs_no_builtin_layer() {
     let workspace = tempdir("builtin-none");

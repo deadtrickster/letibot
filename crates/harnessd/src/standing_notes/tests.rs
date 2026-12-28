@@ -144,9 +144,8 @@ fn over_budget() -> String {
     "filler sentence that exists only to spend the budget. ".repeat(80)
 }
 
-/// The index has a budget of its own, and past it a note is COUNTED and said so - newest
-/// first, since `gather` walks in that order. Without it a notes directory of a few hundred notes
-/// was 92% of a fresh session's first request (134,926 of 147,350 tokens on lab2x1).
+/// The index has a budget of its own, past which a note is counted and said so - newest first,
+/// since `gather` walks in that order.
 #[test]
 fn over_the_index_budget_the_oldest_notes_are_counted_and_said() {
     let ws = dir("index-budget");
@@ -351,11 +350,9 @@ fn a_headingless_note_is_indexed_by_its_paragraphs() {
     let _ = std::fs::remove_dir_all(&ws);
 }
 
-/// A note this seat's own `read` cannot open is never handed out as "`read` this path": mac1
-/// #4491, a reviewer child (role reviewer) was given an index entry for a note in the letibot
-/// store, ran `read` on the path and was refused with "inside the letibot store ... on the
-/// never-grant list". The sentence names the door that is open instead, and the index itself - the
-/// headings, the ranges, the leads - is unchanged, because it is what the prompt has of the note.
+/// A note this seat's own `read` cannot open is never handed out as "`read` this path": the
+/// sentence names the door that is open instead, and the index itself - the headings, the ranges,
+/// the leads - is unchanged, because it is what the prompt has of the note.
 #[test]
 fn an_index_names_the_door_a_seat_can_actually_open() {
     let ws = dir("door");

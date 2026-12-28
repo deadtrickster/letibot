@@ -1079,9 +1079,8 @@ fn a_default_that_names_a_door_goes_on_provider_as_written() {
 }
 
 /// A catalogue carrying deepseek's two models and a providers.toml that holds its key, both in
-/// their own directory under `dir`. The windows are larger than the vendored floor's, which `load`
-/// merges under any file: an equal window would let the snapshot's own models decide the rule. The
-/// caller pins the catalogue because `EnvGuard` is not reentrant.
+/// their own directory under `dir`. The windows are larger than the vendored floor, because an
+/// equal window would let the snapshot's own models decide the rule.
 fn door_fixture(
     dir: &TempDir,
     name: &str,
@@ -2355,9 +2354,8 @@ fn show_session_prints_one_fact_per_line_and_the_archive_reason() {
 }
 
 /// The operator's rules for reopening a package a seat started - not closed, not landed, an owner
-/// that is live - read off the owner row and nothing else, because that row is the only place the
-/// two facts live. Nothing to obey is `None`: a session older than the lifecycle rows, or one whose
-/// owner was never recorded, is reopened exactly as it always was.
+/// that is live - read off the owner row and nothing else. Nothing to obey is `None`: a session
+/// older than the lifecycle rows is reopened exactly as it was.
 #[test]
 fn reopen_refusal_reads_the_owners_row_and_nothing_else() {
     use letibot_tokencore::store::{OwnerKind, OwnerRow, OwnerState, SessionRecord};
@@ -2479,10 +2477,9 @@ fn ended(store: &letibot_tokencore::store::Store, session: &str, handle: &str) {
     store.put_process(&p).expect("the ended row");
 }
 
-/// A store file of this test's own, answered as (its directory, the file). A record is opened on
-/// it per site rather than shared: `Store` is not `Clone`, and two `Store::open`s of one path are
-/// one connection in this process - so the row a thread writes is the row the loop reads, in the
-/// order the watcher itself writes and rings in.
+/// A store file of this test's own, answered as (its directory, the file). A record is opened on it
+/// per site rather than shared: `Store` is not `Clone`, and two `Store::open`s of one path are one
+/// connection in this process, so the row a thread writes is the row the loop reads.
 fn a_store(tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {
     let dir = letibot_sessionlog::testing::scratch(&format!("letibot-oneshot-{tag}"));
     std::fs::create_dir_all(&dir).expect("the scratch dir");
@@ -2662,10 +2659,9 @@ fn a_taken_name_names_the_way_out() {
     );
 }
 
-/// A platform with no cgroups says nothing about them. The Mac's `rooms.log` carried `memory caps
-/// OFF` 190 times - one per start of a daemon the manager respawns - which is a fact of the
-/// platform and not of that start. The Linux answer is three lines, in `cap_lines`' body; a test
-/// does not ask for them, because `delegate_memory`'s probe moves this process into a cgroup leaf.
+/// A platform with no cgroups says nothing about them: a daemon the manager respawns would say it
+/// again at every start, which is a fact of the platform and not of that start. The Linux answer is
+/// three lines in `cap_lines`' body, and no test asks for them.
 #[test]
 fn a_platform_with_no_cgroups_has_no_cap_lines_to_say() {
     assert!(

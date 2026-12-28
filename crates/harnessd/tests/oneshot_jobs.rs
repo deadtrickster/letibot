@@ -1,13 +1,6 @@
-//! A one-shot's own background jobs: the run does not exit while one it started is open.
-//!
-//! The bug this pins is the one an operator hit twice: `letibot --mode allow-all "…"` printed the
-//! answer, said `kept (one-shot ended): a job is open`, and exited 0 with the work half done. A
-//! foreground command past `[exec] foreground_seconds` is promoted to a job, so this is the
+//! A one-shot's own background jobs: the run does not exit while one it started is open, since a
+//! foreground command past `[exec] foreground_seconds` is promoted to a job and that is the
 //! ordinary path of any one-shot that runs a build.
-//!
-//! The three cases are the whole rule: a job that ends gives the run another turn and a pass; a
-//! job that never ends stops at the budget with its own exit status and one line; and a run with
-//! no jobs is untouched.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -319,7 +312,7 @@ fn a_job_that_never_ends_stops_at_the_budget_with_its_own_exit_status() {
         log.contains("budget of 30s"),
         "the line does not say which budget it ran out of; log:\n{log}"
     );
-    // 30 s is the bound, not the job's 600: this is the budget ending the run, not the job.
+    // The budget is the bound, not the job's own sleep: this is the budget ending the run.
     assert!(
         started.elapsed() < Duration::from_secs(110),
         "the run outlived its budget by more than its orderly tail: {:?}",

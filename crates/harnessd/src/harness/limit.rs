@@ -23,10 +23,9 @@ pub struct LimitPark {
     pub model: String,
     /// The provider's own words, one line - the operator's copy, never the model's.
     pub said: String,
-    /// Whether `reset_ms` is an instant the PROVIDER stated - a wall clock in its prose, or the
-    /// reset its own usage endpoint reports - rather than one this build inferred from the width
-    /// of a window (`for 5 hour`) or from a bare `Retry-After`. Every sentence about the park is
-    /// worded from this: a guessed instant has not arrived merely because the clock passed it.
+    /// Whether `reset_ms` is an instant the provider stated - a wall clock in its prose, or the
+    /// reset its own usage endpoint reports - rather than one this build inferred from the width of
+    /// a window (`for 5 hour`) or a bare `Retry-After`. Every park sentence is worded from it.
     #[serde(default)]
     pub stated: bool,
 }
@@ -47,10 +46,8 @@ pub(crate) struct LimitReturn {
     pub model: String,
     pub at_ms: u64,
     /// The model the limit moved this session to, while the work it carried is still owed: the
-    /// continuation failed there - a dead account, another limit, anything - and nothing re-ran
-    /// the turn. The operator's 11:41: the limit lifted, the session was put back on its model, and
-    /// it sat idle. `None` once any model answered, which is what the operator typing on does
-    /// too. At the lift this is the turn taken up ONCE ([`Harness::take_the_turn_a_limit_owed`]).
+    /// continuation failed there and nothing re-ran the turn. `None` once any model answered, and
+    /// at the lift this is the turn taken up once ([`Harness::take_the_turn_a_limit_owed`]).
     #[serde(default)]
     pub owed: Option<String>,
     /// A model a person or a seat chose while this way back stood. The lift undoes only the
@@ -214,12 +211,9 @@ impl Harness {
         Some(now.saturating_add(u64::try_from(step.as_millis()).unwrap_or(u64::MAX)))
     }
 
-    /// The next ask of a park whose last ask was REFUSED, which is a different question from the
-    /// early re-try above: the instant that ask waited for has just been contradicted, so the
-    /// next one is a step from `now` and nothing pulls it back to the instant that failed. The
-    /// step is [`crate::config::Config::limit_probe`]'s, whose LAST entry is therefore the cap the
-    /// interval grows to; with probing off there is no schedule, and the park's own bound is the
-    /// only one.
+    /// The next ask of a park whose last ask was refused: the instant that ask waited for has been
+    /// contradicted, so the next one is a step from `now` and nothing pulls it back. The step is
+    /// [`crate::config::Config::limit_probe`]'s, whose last entry is the cap it grows to.
     fn step_from(&self, now: u64, jitter: u64) -> u64 {
         let steps = &self.cfg.limit_probe;
         let ms = steps
@@ -399,8 +393,7 @@ impl Harness {
 
     /// When the next limit clock falls due, from now: the park that resumes the parked turn, and
     /// the switch back a limit owes. `None` when nothing is limited - the common case, which arms
-    /// no deadline. The one instant every reader of this harness waits on: a session the daemon
-    /// holds ([`crate::sessions::Sessions::next_idle_at`]) and a child's own thread alike.
+    /// no deadline. The one instant every reader of this harness waits on.
     pub fn limit_due_at(&self) -> Option<std::time::Instant> {
         let clock = self.limit_now_ms();
         let due = [self.limit_park_until(), self.limit_return_at()]
@@ -436,11 +429,9 @@ impl Harness {
         super::door_limits::note_limited(super::door_limits::door_of(model), until_ms);
     }
 
-    /// What the policy says about one failure, asked once the ladder is spent. The reset is the
-    /// provider's own instant, unbounded, so a weekly limit is recorded as the day it lifts; a rate
-    /// limit that named none is the long retry, not a park, because there is no instant to park until.
-    /// `stated_by_the_plan` comes from [`Harness::with_the_plans_reset`]; a clock in the refusal's
-    /// own prose states it too, and a window's width does not.
+    /// What the policy says about one failure, asked once the ladder is spent: the provider's own
+    /// reset, unbounded, so a weekly limit is recorded as the day it lifts; a rate limit that named
+    /// none is the long retry, not a park. `stated_by_the_plan` comes from the plan's reset.
     pub(crate) fn limit_answer(
         &mut self,
         e: &letibot_turn::HttpError,
@@ -463,10 +454,8 @@ impl Harness {
     }
 
     /// Park this session on the reset at `reset_ms` and say it with `words`: the status row, the
-    /// session's own log, and the turn's ending. The park itself is bounded by
-    /// [`letibot_http::reset::LONGEST`], so a weekly limit is asked again rather than slept through.
-    /// `stated` is whether the provider said that instant itself; a park on a guessed one writes no
-    /// transcript row until a round is taken (see [`Harness::a_round_answered`]).
+    /// session's own log, and the turn's ending. `stated` says the provider named that instant
+    /// itself; the park is bounded by [`letibot_http::reset::LONGEST`], so a week is re-asked.
     pub(crate) fn park_until(
         &mut self,
         reset_ms: u64,
@@ -477,10 +466,9 @@ impl Harness {
         let model = self.model_name();
         let said = said_one_line(&e.to_string(), 200);
         let now = self.limit_now_ms();
-        // A re-try that was refused again moves the next one a step out, and the instant it waited
-        // for is disproved: from now on the next ask is a step from HERE. That is what stops a
-        // short or wrong instant - a bare `Retry-After`, a window read off prose - from being
-        // asked at the same minute for hours on end.
+        // A re-try refused again moves the next one a step out, and the instant it waited for is
+        // disproved: from here on the next ask is a step from now, which stops a short or wrong
+        // instant - a bare `Retry-After`, a window read off prose - being asked for hours on end.
         let disproved = self.limit_probing.asked.take().is_some();
         if !disproved {
             // A fresh refusal rather than this episode's re-ask, so the episode's row is owed
@@ -543,8 +531,7 @@ impl Harness {
 
     /// The reset has come: clear the park, say it, and hand back the notice the resumed turn opens
     /// with. `None` when this session is not parked or the instant has not arrived. An empty notice
-    /// is the ask going out with NO row: the instant this park waited for was guessed, so nothing
-    /// has been proved yet that the transcript should carry.
+    /// is the ask going out with no row: the instant this park waited for was guessed.
     pub fn take_a_due_park(&mut self) -> Option<String> {
         if !self.limit_park_due(self.limit_now_ms()) {
             return None;
@@ -554,8 +541,7 @@ impl Harness {
         }
         // The cheap question first, where the door answers it: the plan's report of its own windows
         // is one small GET, and one that still shows a window spent means the parked conversation
-        // would only be refused again. The turn stays parked and NOTHING IS SENT - which is what
-        // keeps a session from re-sending megabytes of context once a minute for hours.
+        // would only be refused again, so the turn stays parked and nothing is sent.
         let parked = self.limit_park.clone()?;
         if let Some(at) = self.the_plans_reset_now() {
             self.hold_the_park_for_the_plan(&parked, at);
@@ -618,8 +604,7 @@ impl Harness {
 
     /// The plan still reports one of its windows spent and says when that lifts: the parked turn
     /// stays parked, to the earlier of the plan's instant and the next step of the backoff, and no
-    /// request goes out. The step advances, so a plan that keeps saying `spent` is read again on a
-    /// growing interval rather than every beat.
+    /// request goes out. The step advances, so a plan that keeps saying `spent` is read less often.
     fn hold_the_park_for_the_plan(&mut self, parked: &LimitPark, at: u64) {
         let now = self.limit_now_ms();
         self.limit_probing.refused += 1;
@@ -688,10 +673,9 @@ impl Harness {
         self.limit_record = None;
         let riding = self.batch_riding_in();
         let batch = riding.as_ref().map(|b| b.text()).unwrap_or_default();
-        // The episode says itself ONCE, however many times the parked turn is asked again: rows are
-        // append-only, and one per wake grows the conversation for ever and claims a lift each time.
-        // An empty `notice` is `take_a_due_park` saying the instant was guessed and there is
-        // nothing true to say yet - then the ask goes out with no row at all.
+        // The episode says itself once, however many times the parked turn is asked again: rows are
+        // append-only, and one per wake grows the conversation for ever. An empty `notice` is the
+        // instant guessed and nothing true to say yet, so the ask goes out with no row at all.
         let say = !notice.is_empty() && !(batch.is_empty() && self.limit_probing.noted);
         let mut text = if say { notice } else { String::new() };
         if !batch.is_empty() {
@@ -731,10 +715,9 @@ impl Harness {
         out
     }
 
-    /// Record the way back a switch earns: the model the limit moved this session off, and when
-    /// its limit lifts - and `owed`, the model it moved to, which owes the turn until one answers.
-    /// Called where the switch is RECORDED, so the return can never point at a move that did not
-    /// happen.
+    /// Record the way back a switch earns: the model the limit moved this session off, and when its
+    /// limit lifts, plus `owed`, the model it moved to, which owes the turn until one answers.
+    /// Called where the switch is recorded, so the return names only a move that happened.
     pub(crate) fn note_the_way_back_from_a_limit(
         &mut self,
         model: &str,
@@ -750,12 +733,9 @@ impl Harness {
         self.save_limit_state();
     }
 
-    /// The way home a `[fallback]` move left open, asked again at a turn boundary. The one fact that
-    /// ends the move is the one this box can know without spending a call: the door it moved off is
-    /// no longer marked as unable to pay, because a call on its account succeeded - the main door
-    /// ANSWERED again. A mark still standing means the move stands, and this is asked again at the
-    /// next boundary; nothing is probed, because the rule is that a marked account is never sent
-    /// a call it cannot pay. The switch goes through `/models`' own door, as the limit's way back does.
+    /// The way home a `[fallback]` move left open, asked again at a turn boundary: it ends when the
+    /// door it moved off is no longer marked unable to pay, since a call on its account succeeded.
+    /// Nothing is probed - a marked account is never sent a call it cannot pay.
     pub(crate) fn reconsider_the_fallback_home(&mut self) {
         let Some(home) = self.fallback_home.clone() else {
             return;
@@ -925,10 +905,9 @@ impl Harness {
         }
     }
 
-    /// Take up what the limit clocks owe this session, in order: the parked turn - asked again at
-    /// the reset, or now on the model a switch chose - then the way back with the turn it owed, once.
-    /// One body for both threads that may drive a harness ([`crate::sessions::Sessions::resume_due_limits`],
-    /// and a child's own in `harness::serve_child_with`); `turn` is the caller's own `Door::Limit` door.
+    /// Take up what the limit clocks owe this session, in order: the parked turn, asked again at
+    /// the reset or now on the model a switch chose, then the way back with the turn it owed, once.
+    /// One body for both threads that may drive a harness; `turn` is the caller's own door.
     pub fn resume_due_limits_with(
         &mut self,
         mut turn: impl FnMut(&mut Harness, String) -> Option<Result<Reply, HarnessError>>,

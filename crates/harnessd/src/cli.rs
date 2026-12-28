@@ -1,7 +1,6 @@
 //! The daemon's command line, as a function rather than a `main`.
 
 //! `harnessd` - the daemon.
-//!
 //! ```text
 //! harnessd [--workspace DIR] [--socket PATH] [--store DIR] [--project KEY]
 //!          [--dialect glm|qwen] [--model ALIAS] [--endpoint HOST:PORT]
@@ -22,21 +21,8 @@
 //! harnessd --store PATH --rename ID TITLE
 //! harnessd --store PATH --delete ID
 //! ```
-//!
-//! With no `--prompt` it serves the socket and waits. Attach a head with
-//! `letibot-tui --socket PATH`.
-//!
-//! # The store queries answer before anything is loaded
-//!
-//! `--list-sessions` and its three siblings return before `Parts::load`, before
-//! the endpoint health check and before the socket is bound. That is not an
-//! optimisation: `letibot --sessions` has to work when the model server is down, and
-//! a listing that first insisted on a 0.6-second GGUF load and a live `/health`
-//! would be a listing you cannot use to find out what went wrong.
-//!
-//! With one or more `--prompt` it runs them in order and exits - which is what
-//! makes a scripted session a shell command rather than a program, and it is how
-//! `letibot-m1` drives its own measurement.
+//! With no `--prompt` it serves the socket and waits; a head attaches with `letibot-tui`.
+//! The `--list-sessions` family answers before anything is loaded, so no model server is needed.
 
 use std::path::PathBuf;
 
@@ -176,9 +162,8 @@ pub(crate) enum CliModel {
 }
 
 /// A `--model` on a line with no `--provider`: a word that is a door - or a `door/MODEL` pair - is
-/// that door and the model it sends, which is what the request would otherwise send as the model
-/// id. Anything else keeps today's meaning, the local binding. In a function so the rule is
-/// testable without opening a session.
+/// that door and the model it sends. Anything else keeps today's meaning, the local binding. In a
+/// function so the rule is testable without opening a session.
 pub(crate) fn cli_door_model(cfg: &mut Config, given: &str) -> CliModel {
     let cat = letibot_provider::catalogue::Catalogue::load();
     let r = letibot_provider::name::resolve(given, cfg.providers_file.as_deref(), &cat);
@@ -292,10 +277,9 @@ pub fn apply_default_choice(
     Ok(())
 }
 
-/// What `--spill-inline VALUE` and `--spill-lines VALUE` do to a `Config` - the flags' whole
-/// body, in a function so the one thing they must get right is a value a test can read. Each flag
-/// names one cap and leaves the other as the files set it; `--spill-inline 0` is the whole cap off,
-/// which is what that flag has always meant.
+/// What `--spill-inline VALUE` and `--spill-lines VALUE` do to a `Config`: each flag names one cap
+/// and leaves the other as the files set it, and `--spill-inline 0` is the whole cap off. In a
+/// function so the value they set can be read by a test.
 fn apply_spill_flag(cfg: &mut Config, arg: &str, value: &str) -> Result<(), String> {
     let n: usize = value.parse().map_err(|e| format!("{arg}: {e}"))?;
     match arg {
@@ -510,9 +494,8 @@ fn say_memory_caps() {
 }
 
 /// What the daemon says when raising its soft descriptor limit to the hard one changed it, and
-/// nothing when there was nothing to raise. One descriptor per head, per job and per ssh link,
-/// against a manager's soft 1024 under a hard limit in the six figures, is a daemon that closes
-/// the accept it cannot make - so the change is said, once, in the log an operator reads.
+/// nothing when there was nothing to raise. A daemon out of descriptors closes the accepts it
+/// cannot make, so the change is said once, in the log an operator reads.
 fn fd_limit_line(raised: Option<(libc::rlim_t, libc::rlim_t)>) -> Option<String> {
     let (was, now) = raised?;
     Some(format!(
@@ -1379,10 +1362,9 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
                 println!("{}", usage());
                 return Ok(0);
             }
-            // The version AND the commit, because an installer has to prove the binary runs and
-            // `letibot --migrate` has to ask a host's installed daemon WHICH build it is. Two
-            // words, the shape `letibot doctor` reads; no commit says `unknown` rather than
-            // passing for one (docs/remote-hosts.md RH4).
+            // The version and the commit, because an installer has to prove the binary runs and
+            // `letibot --migrate` has to ask a host's installed daemon which build it is; no commit
+            // says `unknown` rather than passing for one.
             "-V" | "--version" => {
                 let stamp = env!("LETIBOT_BUILD_STAMP");
                 let (version, commit) = stamp.split_once('+').unwrap_or((stamp, "unknown"));
@@ -1462,9 +1444,8 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
     crate::mergequeue::gate::set_gate_poll(cfg.gate_poll);
 
     // The standing log level, if a previous `/log-level … --persist` (or `letibot log-level …
-    // --persist`) left one: read here, before the first line this daemon prints, so the file
-    // decides what the start-up banner's neighbours look like. A file that cannot be read is
-    // said by `load_persisted` itself; absent is the default and says nothing.
+    // --persist`) left one: read before the first line this daemon prints, so the file decides
+    // what the start-up banner's neighbours look like.
     crate::loglevel::load_persisted();
 
     // The box's room coordinator (the room's slice 2). Configured here, after every flag
@@ -1783,10 +1764,9 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
         }
     };
 
-    // The user's `leticode.toml`, at one fixed path beside `providers.toml`. The box-wide
-    // level. A parse failure keeps the last copy that parsed cleanly (in memory for this process,
-    // else on disk) and says once what was kept and why; only no good copy at all leaves the
-    // built-in defaults, and that is said as loudly.
+    // The user's `leticode.toml`, at one fixed path beside `providers.toml`: the box-wide level. A
+    // parse failure keeps the last copy that parsed cleanly and says once what was kept and why;
+    // only no good copy at all leaves the built-in defaults.
     let loaded_user = crate::leticode_config::load_user_keeping_last_good();
     let user_level = loaded_user.config;
     for w in &loaded_user.warnings {
@@ -2136,9 +2116,8 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
             std::sync::Arc::new(move |session: &str| bell.ring_wake(session))
         };
         // The daemon's other door: a fact about the box rather than about one session, published to
-        // every session this daemon holds - the arbiter's and each tag agent's. A box whose beacon
-        // has been failing for minutes is exactly that, and the room's own blocker line is a chat
-        // row in a pane nobody is looking at.
+        // every session this daemon holds. A box whose beacon has been failing for minutes is that,
+        // and the room's own blocker line is a chat row in a pane nobody is looking at.
         let warn: crate::room::peering::Warn = {
             let registry = std::sync::Arc::clone(&registry);
             std::sync::Arc::new(move |event| {
@@ -2152,10 +2131,9 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
                 // is still there - so the upkeep is handed both and no bell
                 let ledger = letibot_room::AgentLedger::new();
                 c.server().with_agents(std::sync::Arc::clone(&ledger));
-                // And the door a MEANING watch is scored through: the box's own embedder, taken by
-                // its slot rather than its value, because a first-use fetch may still be running.
-                // A box with no `[embeddings]` gets a door that scores nothing, and a meaning watch
-                // filed on it is told so in the answer to the `add`.
+                // And the door a meaning watch is scored through: the box's own embedder, taken by
+                // its slot rather than its value, because a first-use fetch may still be running. A
+                // box with no `[embeddings]` gets a door that scores nothing.
                 c.server()
                     .with_meaning(crate::embeddings::doors(cfg.embedder.clone()));
                 crate::room::agents::spawn(
@@ -2201,10 +2179,8 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
     // is what lets this daemon go when it holds nothing anybody is running.
     crate::reap_pass::spawn(cfg.store_at(), registry.clone());
     // And the catalogue's own upkeep, from the same start: models.dev is fetched in the background
-    // when the cache is missing or a day old, so a box nobody runs a script on still plans against
-    // last month's windows. Its thread, so neither the start nor a turn waits for it. A one-shot
-    // is skipped: it is over in seconds, and the daemon that does live here refreshes the one cache
-    // this box has.
+    // when the cache is missing or a day old, on its own thread. A one-shot is skipped: it is over
+    // in seconds, and the daemon that lives here refreshes the one cache this box has.
     crate::catalogue_refresh::spawn(cfg.catalogue_refresh && !cfg.one_shot, registry.clone());
     let one_shot_store = cfg.store_at().filter(|_| cfg.one_shot);
     // The process supervisor, from the start - RH7. Its own thread, and its FIRST tick is
@@ -2474,11 +2450,9 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
                     }
                 }
             }
-            // A step's turn is not the end of the step: the jobs it STARTED are still running, and
-            // a one-shot that exits now leaves the work half done with nothing to resume it. This
-            // is the daemon's own door - the settlement the job's end rang, and `Sessions::wake` -
-            // run until no job is open. The budget is the only clock; a wedged job does not hang
-            // the run.
+            // A step's turn is not the end of the step: the jobs it started are still running, and a
+            // one-shot that exits now leaves the work half done. Run the settlement the job's end
+            // rang, and `Sessions::wake`, until no job is open; the budget is the only clock.
             if let (Some(at), Some(deadline)) = (&one_shot_store, one_shot_deadline)
                 && let Ok(store) = at.open()
             {
@@ -3312,11 +3286,9 @@ fn follow_the_session(cfg: &mut Config, project_given: bool) {
     cfg.store_key = Some(key);
 }
 
-/// A NEW session's project file: the folder's own, unless the folder already has rows in another
-/// one. A bridge spawns a daemon without a `cd`, so older rows may sit under the key of the folder
-/// the bridge stood in; the folder's own sessions record where its rows are, and the newest row
-/// that names a key wins. A folder with no rows of its own, or whose recorded file is gone, keeps
-/// the folder's hash, and `--project` overrides both.
+/// A new session's project file: the folder's own, unless its rows already sit in another one -
+/// a bridge spawns a daemon without a `cd`, so older rows may sit under the key of the folder it
+/// stood in. The newest row that names a key wins, and `--project` overrides both.
 fn follow_the_folder(cfg: &mut Config, at: &crate::config::StoreAt, project_given: bool) {
     if project_given {
         return;
@@ -3347,10 +3319,8 @@ fn follow_the_folder(cfg: &mut Config, at: &crate::config::StoreAt, project_give
 }
 
 /// The answers a query's own flags carry: what shape to print, whose rows count, and how many.
-///
-/// One value rather than five parameters, because `run_query` is the door every `--list-sessions`,
-/// `--find-session` and `--show-session` walks through and a sixth flag should be a field and not
-/// an argument nobody can read at the call site.
+/// One value rather than five parameters, because `run_query` is the door every `--list-sessions`
+/// and `--find-session` walk through and a sixth flag should be a field, not an unread argument.
 #[derive(Clone, Copy)]
 struct QueryAsk {
     tsv: bool,
@@ -3375,9 +3345,9 @@ fn run_query(
         any_origin,
         limit,
     } = ask;
-    // The three Claude Code verbs that need no store of ours, answered before `--store` is
-    // required - so `--list-claude` works on a box whose daemon has never started, and
-    // `--note`/`--revert` act on a file rather than on a session. Package H.
+    // The verbs that need no store of ours, answered before `--store` is required, so
+    // `--list-claude` works on a box whose daemon has never started and `--note`/`--revert` act on
+    // a file rather than on a session.
     match &q {
         Query::ListClaude => return list_claude(tsv),
         Query::Providers => return list_providers(cfg.providers_file.as_deref()),
@@ -3549,10 +3519,8 @@ fn run_query(
                  ask, twice: the old question in one prompt, and automode's block question.\n"
             );
             // One snapshot, both arms: the store is live, and two arms that read it separately
-            // would not be describing the same calls. It is the store AS THE DAEMON OPENS IT - a
-            // `--store` directory with a `--project` key is the split set - because a row's
-            // session is in `shared.db` and its adjudications are in `projects/<key>.db`, and a
-            // single-file open found no session for any row.
+            // would not be describing the same calls. It is the store as the daemon opens it - the
+            // split set, whose sessions and adjudications live in two files.
             let rows = crate::calibrate::rows_from(&store, limit)?;
             println!("  {} answered call(s) in the sample\n", rows.len());
             for arm in crate::calibrate::shadow::ARMS {
@@ -3748,10 +3716,9 @@ fn run_query(
                 .map_err(|e| e.to_string())?
                 .ok_or_else(|| no_such_session(format!("no such session: {id}")))?;
             print!("{}", show_session(&s, now_ms(), project.as_deref()));
-            // The two facts a START needs to reopen a package as the package it was: which seat
-            // started it (`--parent-seat` again), and whether it may come back at all. Both are
-            // the row's, and neither is guessable from the folder: `--parent-seat` lives in the
-            // daemon's command line and dies with that daemon.
+            // The two facts a start needs to reopen a package as the package it was: which seat
+            // started it (`--parent-seat` again), and whether it may come back at all. Both are the
+            // row's, and neither is guessable from the folder.
             let seat = store.session_starter(&id).map_err(|e| e.to_string())?;
             if let Some(seat) = &seat {
                 println!("{:<10}{seat}", "parent_seat");
@@ -3840,10 +3807,9 @@ fn run_query(
             // put out of sight is not listed: `--archived` adds those, `--archived-only` lists them alone.
             let all = scoped_archived(&store, scope, show_archived)?;
             if tsv {
-                // TSV is a data format and it does not change. Five fields, tab-separated, one
-                // conversation per line: that is what a script cuts, and a sixth column, a header or
-                // a truncation would break every reader for a fact a reader can compute. The width,
-                // the caps and the folder blocks below are the SCREEN's, and none of them reach here.
+                // TSV is a data format and it does not change: five fields, tab-separated, one
+                // conversation per line, which is what a script cuts. The width, the caps and the
+                // folder blocks below are the screen's, and none of them reach here.
                 for s in all.iter().filter(|s| is_conversation(s)) {
                     println!("{}", tsv_line(s));
                 }
@@ -3970,8 +3936,7 @@ fn scoped_archived(
 
 /// The session a name means in this project, by the same rule the launcher's `-r` uses: an id as
 /// typed, else the exact name (case-insensitive) or its slug. A prefix and an archived session are
-/// refused with the candidates rather than opened - a name that only starts like a session's is a
-/// question, and the answer decides which conversation a turn lands in.
+/// refused with the candidates, because the answer decides which conversation a turn lands in.
 fn resolve_session_name(
     all: &[letibot_tokencore::store::StoredSession],
     name: &str,
@@ -4049,9 +4014,8 @@ fn same_folder(ws: &std::path::Path, here: &std::path::Path) -> bool {
 }
 
 /// The row an ID named, as the one row to offer. `Named::of` answers `None` for an unnamed
-/// session, which is right for a NAME and wrong for an ID: an id names exactly one session however
-/// it is titled, so an untitled one is named by its id. (The launcher reads these rows as TABS, and
-/// a tab-separated empty field cannot survive that read - so the title is never empty here.)
+/// session, which is right for a name and wrong for an id: an id names exactly one session however
+/// it is titled, and the launcher reads these rows as tabs, where a title cannot be empty.
 fn named_by_id(s: &letibot_tokencore::store::StoredSession) -> letibot_tokencore::store::Named {
     let title = s
         .title
@@ -4070,10 +4034,9 @@ fn named_by_id(s: &letibot_tokencore::store::StoredSession) -> letibot_tokencore
     }
 }
 
-/// What a typed name means for `--continue`/`-r`, by the store's ONE rule
-/// ([`letibot_tokencore::store::meaning_of`]): an exact live name of this folder is opened; a prefix,
-/// an archived session or a session of another folder is OFFERED. An id skips the NAME search and
-/// still answers its FOLDER - a daemon started for a folder that merely contains it refuses it.
+/// What a typed name means for `--continue`/`-r`, by the store's one rule
+/// ([`letibot_tokencore::store::meaning_of`]): an exact live name of this folder is opened; a
+/// prefix, an archived session or one of another folder is offered. An id still answers its folder.
 fn find_session(
     all: &[letibot_tokencore::store::StoredSession],
     name: &str,
@@ -4199,16 +4162,15 @@ pub(crate) fn is_conversation(s: &StoredSession) -> bool {
 /// How a package's or a reviewer's brief opens. A child's title is the brief's first line
 /// (`subagent_title`), and these are the openings a package or a review brief is written with.
 const BRIEF_OPENINGS: [&str; 4] = [
-    "Package ",         // `Package R19. Read the brief …`
+    "Package ",         // a package's brief: `Package 12. Read the brief …`
     "Repo ",            // `Repo letibot (Rust), branch agent/x …` - a reviewer's brief
     "You are reviewer", // `You are reviewer 1 of 3`
     "Run `",            // a brief whose first line is the command to run
 ];
 
 /// A package's or a reviewer's row written before `session.origin` was recorded: the store cannot
-/// say what the row is, so its own marks must. Without this a listing offers a finished package's
-/// worktree, and its brief, as a conversation to continue - which is most of what made one
-/// machine's listing read as noise. `--session ID` and `--sessions --all` still reach such a row.
+/// say what the row is, so its own marks must - without this a listing offers a finished package's
+/// worktree, and its brief, as a conversation to continue.
 fn is_old_package_row(s: &StoredSession) -> bool {
     if s.origin.as_deref().is_some_and(|o| !o.is_empty()) {
         return false;
@@ -4300,13 +4262,9 @@ fn newest_conversation(
     })
 }
 
-/// The folder's own conversation, whatever STARTED it - what the launcher's `--continue` reopens.
+/// The folder's own conversation, whatever started it - what the launcher's `--continue` reopens.
 /// `is_conversation` would also refuse `origin = package`, which a seat records for every
-/// `--parent-seat` root. The harness's own work stays out: a child, the queue's session, a
-/// reviewer, a one-shot's row.
-///
-/// The operator's own conversation wins: a seat's root is newer by definition, so it is the pick
-/// only when the folder holds no conversation of theirs.
+/// `--parent-seat` root; the operator's own conversation wins over a seat's newer root.
 fn newest_in_folder(
     all: Vec<letibot_tokencore::store::StoredSession>,
     scope: Option<&std::path::Path>,
@@ -4387,8 +4345,7 @@ fn nothing_to_continue(latest: &Latest, scope: Option<&std::path::Path>) -> Stri
     if latest.hidden == latest.in_scope {
         // Named rather than counted as sub-sessions: a folder holding a package's own conversation,
         // a finished one-shot or the queue's row is not a folder of children, and saying it is
-        // sends the person looking for a subagent that was never there. The folder's own rule keeps
-        // a package's row - that is what it is for - so it must not claim to have walked past one.
+        // sends the person looking for a subagent that was never there.
         let kinds = match latest.rule {
             Pick::Folder => "a one-shot's, the queue's or a shadow's own",
             Pick::Conversation => "a package's, a one-shot's, the queue's or a shadow's own",
@@ -4417,18 +4374,8 @@ fn now_ms() -> i64 {
 }
 
 /// `session show`: one `key value` line per fact, so a shell can `awk` a field out of it.
-/// `project` is the key the SHARED index records, which is the one fact the row's own file cannot
-/// hold: it is the file the row is in. The launcher passes it as `--project` when it differs from
-/// the folder's own hash, and `-` means this store does not say.
-///
-/// `provider` is the door the session answers from (`name` or `name/model`), `-` for one that
-/// answers on the local server. The launcher reads it before refusing an attach over a model
-/// mismatch: a session on a door submits no token ids to that server, so what it serves says
-/// nothing about the session.
-///
-/// Two lines about a REOPEN are printed by the caller and not here, because each needs the store:
-/// `parent_seat SEAT` (the seat that started this session, `-` for one no seat started) and
-/// `reopen no WHY` when the rules below forbid bringing it back.
+/// `project` is the key the shared index records, since the row's own file cannot hold it, and `-`
+/// means this store does not say; `provider` is the door the session answers from, `-` for local.
 pub(crate) fn show_session(
     s: &letibot_tokencore::store::StoredSession,
     now: i64,
@@ -4463,12 +4410,9 @@ pub(crate) fn show_session(
     rows.iter().map(|(k, v)| format!("{k:<10}{v}\n")).collect()
 }
 
-/// Why a START must not reopen this session, or `None` when it may: the operator's rules for a
-/// package a seat started - not closed, not landed, an owner that is live.
-///
-/// Asked only for a session a SEAT started (`session.starter`). A person's own session has no such
-/// rules to obey, and refusing one would take `--continue` away from the conversation it exists
-/// for; a row with no owner at all (a session older than the lifecycle rows) obeys nothing either.
+/// Why a start must not reopen this session, or `None` when it may: the operator's rules for a
+/// package a seat started - not closed, not landed, an owner that is live. A person's own session
+/// obeys no such rules, and neither does a row with no owner at all.
 pub(crate) fn reopen_refusal(
     store: &letibot_tokencore::store::Store,
     s: &letibot_tokencore::store::StoredSession,

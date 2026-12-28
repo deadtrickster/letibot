@@ -1737,9 +1737,9 @@ fn the_dead_soon_warning_names_the_job_both_numbers_and_the_way_out() {
     assert!(note.contains("its output is partial"), "{note}");
     assert!(note.contains("job_extend"), "{note}");
     assert!(note.contains("job_kill"), "{note}");
-    // The two facts measured on the fleet, in the one notice that arrives before the kill: a job
-    // whose work is on another machine still counts as alive through its `ssh` child, and a
-    // `nohup` line inside a job does not outlive it while `setsid nohup` does.
+    // The two facts behind the notice that arrives before the kill: a job whose work is on
+    // another machine still counts as alive through its `ssh` child, and a `nohup` line inside a
+    // job does not outlive it while `setsid nohup` does.
     assert!(
         note.contains("ssh") && note.contains("counted as progress"),
         "an ssh child is why a silent job can still be alive: {note}"
@@ -1754,8 +1754,8 @@ fn the_dead_soon_warning_names_the_job_both_numbers_and_the_way_out() {
 }
 
 /// A background job's writes: the snapshot its `bash` call handed over at the spawn is what the
-/// settlement reads. No cgroup on this box, so the seam is driven directly: a real git tree, a real
-/// rewrite, and the queue's own read.
+/// settlement reads. With no cgroup to watch, the seam is driven directly: a real git tree and
+/// a real rewrite, and the queue's own read.
 #[test]
 fn a_jobs_spawn_snapshot_is_read_at_its_settlement() {
     let dir = std::env::temp_dir().join(format!("letibot-job-sweep-{}", std::process::id()));

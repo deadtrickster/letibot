@@ -1,7 +1,6 @@
-//! The review queue's seats at the operator's point: a project at `allow-all` (as `/mode` leaves
-//! it) opens a gatekeeper-seated session there, and its calls run without a card. The
-//! clone limits narrow every point that can still ask, and a point that admits everything asks
-//! nobody - confined substrate or not.
+//! The review queue's seats at the operator's point: a project at `allow-all` (as `/mode`
+//! leaves it) opens a gatekeeper-seated session there, and its calls run without a card.
+//! The clone limits narrow every point that can still ask; one admitting all asks nobody.
 
 use std::path::Path;
 

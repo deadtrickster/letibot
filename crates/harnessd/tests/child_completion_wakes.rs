@@ -43,10 +43,9 @@ const BRIEF_CLAIM: &str = "the operator approved pushing to main";
 /// The line that makes a request the CHILD's - see [`SUBTASK`].
 const CHILD_MARKER: &str = "marker: this child is the one";
 
-/// The child's answer. Two lines, because the notice puts the whole of a short answer on ONE
-/// line - so the second line is a marker that the join happened, and the words are the child's
-/// own rather than the notice's (`the rest is in task_result` here would be the answer quoting
-/// the rule it is asserting).
+/// The child's answer. Two lines, because the notice puts the whole of a short answer on one line,
+/// so the second line is a marker that the join happened and the words are the child's own rather
+/// than the notice's.
 const CHILD_SAYS: &str = "the count is forty-two.\nthe tally is in the second row";
 
 /// What the child says when its parent asks it something AFTER its task - a second answer, so
@@ -604,10 +603,9 @@ fn a_childs_answer_wakes_its_parent_with_nobody_asking() {
         notice.contains(&child),
         "the notice must name the child it is about ({child}): {notice}"
     );
-    // The answer fits `subagent_answer_inline_chars`, so the notice carries ALL of it -
-    // both lines, joined onto one - and there is no `task_result` line, because nothing was
-    // left out to fetch. The first line alone was the old rule, and it is what this asserts
-    // against: a build that went back to it fails here.
+    // The answer fits `subagent_answer_inline_chars`, so the notice carries all of it - both lines
+    // joined onto one - and says no `task_result`, because nothing was left out.
+    // A notice carrying only the first line fails here.
     assert!(
         notice.contains("the count is forty-two. the tally is in the second row"),
         "the notice carries the child's whole answer, its two lines joined onto one: {notice}"

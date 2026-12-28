@@ -335,14 +335,8 @@ impl JobWindow {
 }
 
 /// The window one read of a job's output answers with: the decision half of
-/// [`Harness::job_output_window`], which does the two reads and hands everything to this.
-///
-/// A command that redirects its output to a file answers with the file, read by the daemon since
-/// a head has no business reading the box's filesystem. The capture's bytes are not drawn, but the
-/// read says how many lie outside the window; one source keeps `produced`/`from`/`dropped` coherent.
-///
-/// `offset == 0` is the tail, the last `limit` bytes; any other offset is a forward window from
-/// there, so a reader can walk to the end of a long log.
+/// [`Harness::job_output_window`]. A redirect's file is read by the daemon, since a head reads no
+/// filesystem; `offset == 0` is the tail, any other offset a forward window from there.
 pub(crate) fn job_window_for(
     command: &str,
     state: &letibot_tools::exec::JobState,

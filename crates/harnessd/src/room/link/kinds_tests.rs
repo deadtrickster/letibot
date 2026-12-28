@@ -1,8 +1,6 @@
 //! What a `say`'s kind does to the wake path: an `fyi` and an `announce` are notes to the room they
-//! are said in and an ADDRESS to the reader they name, a `blocker` rings the room it was said in and
-//! arrives as a full turn, and an ordinary line keeps waking as before. The `announce` case is the
-//! reported one: a session whose own room is elsewhere met a host-room announcement with a turn of
-//! its own, for a line that asked it nothing.
+//! are said in and an address to the reader they name, a `blocker` rings the room it was said in and
+//! arrives as a full turn, and an ordinary line keeps waking as before.
 
 use super::*;
 

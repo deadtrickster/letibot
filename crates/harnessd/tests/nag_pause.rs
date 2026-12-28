@@ -245,8 +245,8 @@ fn a_paused_session_is_neither_armed_nor_checked() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `/nag pause 1s` turns itself back on - the clock's one deadline is the pause's end, and the
-/// delivery pass that reaches it lifts the pause, says so, re-arms the check, and runs no turn.
+/// `/nag pause` with an end turns itself back on - the clock's one deadline is the pause's end, and
+/// the delivery pass that reaches it lifts the pause, says so, re-arms the check, and runs no turn.
 #[test]
 fn a_pause_with_an_end_lifts_itself_and_re_arms() {
     let Some(_) = letibot_harnessd::vocab_gguf() else {

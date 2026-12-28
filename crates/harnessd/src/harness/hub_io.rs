@@ -135,10 +135,9 @@ pub struct HubSteering {
     /// An interrupt this turn took, shared with the harness the way `held` is: what the turn's
     /// ending is told, so a stop does not ring a wake of its own a moment after the operator's.
     pub(crate) stopped: Arc<AtomicBool>,
-    /// Whether this round is STALLED: its model server has said nothing past the slow-notice
-    /// threshold, set by the round's silence watch. A plain `/models NAME` line taken up while
-    /// this is set cuts the round as `now` would; while the turn is progressing it is
-    /// left for `apply_queued_model` at the attempt boundary, as it always was.
+    /// Whether this round is stalled: its model server has said nothing past the slow-notice
+    /// threshold, set by the round's silence watch. While it is set, a plain `/models NAME` line is
+    /// taken up here and cuts the round as `now` would.
     pub(crate) stalled: Arc<AtomicBool>,
     /// Whether the session is on another model's weights - the one fact `mid_turn_switch_ok`
     /// reads, so the stalled round's pickup refuses exactly what the attempt boundary would.
@@ -223,12 +222,8 @@ impl HubSteering {
     }
 
     /// Whether a queued line is `/models NAME` with a when-word the running turn acts on itself: a
-    /// shortcut's moment. The question (`Ask`) is NOT taken here - it is left for the turn's own
-    /// `apply_queued_model`, the one door with `&mut self` that can RECORD the moment and pose the
-    /// card, so a `when` pick mid-turn is no longer dropped. The plain line is left for the
-    /// same door at the next attempt, as it always was - unless the round is stalled, which
-    /// [`Self::switch_asked`] takes up here. `turn-end` is taken here too, so the line is answered
-    /// while the call in flight is silent rather than when it ends.
+    /// shortcut's moment. The question (`Ask`) is left for `apply_queued_model`, the one door with
+    /// `&mut self` that can record the moment and pose the card; the plain line waits for it too.
     fn asks_when(kind: &CommandKind) -> bool {
         match kind {
             CommandKind::Slash { line } => {
@@ -298,11 +293,9 @@ impl HubSteering {
                 }
             }
         }
-        // A PLAIN `/models NAME` while the round is STALLED - the model server has said
-        // nothing past the slow-notice threshold, the reading the status's `stall` carries - is
-        // taken up here and cut for, as `now` would: a round that never answers waits for an
-        // attempt boundary that never comes. While the turn is progressing the flag is down and
-        // the plain line waits for `apply_queued_model`, as it always has.
+        // A plain `/models NAME` while the round is stalled - the model server has said nothing
+        // past the slow-notice threshold - is taken up and cut for, as `now` would: a round that
+        // never answers waits for an attempt boundary that never comes.
         if self.stalled.load(Ordering::SeqCst) {
             let foreign = self.on_foreign_weights;
             while let Some(cmd) = self
@@ -458,14 +451,13 @@ impl SteeringSource for HubSteering {
                     }
                 }
                 CommandKind::Interrupt { reason, by } => {
-                    // The children first, then this session: the one door an interrupt reaches a turn in
-                    // flight through. Nothing here waits for the children, because a stop that blocked on
-                    // its subtree would hold the turn it is stopping open.
-                    //
+                    // The children first, then this session: the one door an interrupt reaches a
+                    // turn in flight through. Nothing here waits for the children, because a stop
+                    // that blocked on its subtree would hold the turn it is stopping open.
+
                     // The cause is the interrupt's own, carried from the door that took it: a daemon
-                    // closing a session interrupts it with `daemon:close`, and the children it takes
-                    // down with it are stopped by the DAEMON. None of that is read off the request id
-                    // beside it - a head's own id is `h1-7` and names no door.
+                    // closing a session interrupts it with `daemon:close`. None of that is read off
+                    // the request id beside it - a head's own id is `h1-7` and names no door.
                     stop_children_first(
                         self.subagents.as_ref(),
                         &self.hub,

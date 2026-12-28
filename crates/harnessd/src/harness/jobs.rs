@@ -35,13 +35,9 @@ impl Harness {
             .collect()
     }
 
-    /// Every process this session still holds open, by handle, from the two witnesses that have
-    /// one: the store's rows - `Store::open_processes_of`, this session's own rows, which is the
-    /// only read that costs one session rather than the store - and the live process host above. The
-    /// union, because either can be the only one that knows: a row whose host has been rebuilt since,
-    /// and a job the host has held since it spawned and whose row a settlement is still writing out.
-    /// Over-reporting a job is recoverable (its ending rings a wake, and a message reaches the
-    /// child); under-reporting one is a parent told work is done.
+    /// Every process this session still holds open: the store's own rows and the live process host,
+    /// unioned because either can be the only one that knows. Over-reporting a job is recoverable
+    /// (its ending rings a wake); under-reporting one is a parent told work is done.
     pub fn open_processes(&self) -> Vec<String> {
         let mut open: Vec<String> = self.open_jobs().iter().map(|j| j.id.0.clone()).collect();
         let rows = match self.store() {
@@ -97,12 +93,8 @@ impl Harness {
     }
 
     /// The jobs, as data, for any head that asks: the same list `job_lines` prints, before it is
-    /// prose. Every decision in it is the daemon's, so no head rebuilds these rows out of the
-    /// event stream and no head needs its own copy of the rules.
-    ///
-    /// The RUNNING children's jobs ride the same table, each carrying the child's name. A head that
-    /// shows a session shows the tree it is running: until now a job a child held was simply absent,
-    /// and an empty pane over a building child reads as an idle session.
+    /// prose. Every decision in it is the daemon's, and the running children's jobs ride the same
+    /// table carrying the child's name, so a head shows the tree the session is running.
     pub fn job_entries(&self) -> Vec<letibot_sessionlog::protocol::JobEntry> {
         let mut out: Vec<letibot_sessionlog::protocol::JobEntry> =
             match self.runtime.backend.processes() {
@@ -205,12 +197,9 @@ impl Harness {
             .set_monitors(&self.cfg.session_id, self.monitor_entries());
     }
 
-    /// This session's monitors as the wire carries them: every live one, then the ended ones
-    /// newest last ([`MONITORS_ENDED_SHOWN`] of them), each with how it ended. A continuous monitor
-    /// is one row however often it fired, with the count.
-    ///
-    /// Then its RUNNING children's, tagged — the same reading the tool gives, so the monitors pane
-    /// shows the watches the tree is holding rather than one session's share of them.
+    /// This session's monitors as the wire carries them: every live one, then the ended ones newest
+    /// last ([`MONITORS_ENDED_SHOWN`] of them), each with how it ended, a continuous monitor being
+    /// one row with the count. Then the running children's, tagged, as the tool gives them.
     pub fn monitor_entries(&self) -> Vec<letibot_sessionlog::protocol::MonitorEntry> {
         let now = letibot_sessionlog::registry::now_ms();
         let mut out = match self.monitors.as_ref() {
@@ -274,10 +263,9 @@ impl Harness {
         // session spawned, which is right for the host and wrong for a listing: three hundred
         // finished `grep` calls are not jobs anybody acts on.
         let jobs: Vec<_> = all.iter().filter(|j| Self::worth_listing(j)).collect();
-        // `/job` lists what THIS session can end, so a child's rows are not mixed in. But an operator
-        // who reads it while a child is building must not be told there are no jobs — that is the
-        // same empty answer that misled the model — so the children are counted in one line, and the
-        // jobs pane is named as where they are drawn with the child's name.
+        // `/job` lists what this session can end, so a child's rows are not mixed in; the children
+        // are counted in one line instead, since an empty answer over a building child reads as an
+        // idle session, and the jobs pane is named as where they are drawn.
         let mut child_jobs: Vec<letibot_sessionlog::protocol::JobEntry> = Vec::new();
         append_child_jobs(&mut child_jobs, self.subagents.as_ref());
         let child_note = (!child_jobs.is_empty()).then(|| {
@@ -583,10 +571,9 @@ impl Harness {
     }
 }
 
-/// Append the RUNNING children's jobs to a table this session built for itself. One function, so the
+/// Append the running children's jobs to a table this session built for itself: one function, so the
 /// pushed table, the head's live read and the model's `job_list` cannot become three listings of one
-/// tree. `child` is what makes each row safe to read: the handle belongs to the child's session, and
-/// a row without the tag invites a `job_kill` that must be, and is, refused.
+/// tree. `child` makes each row safe to read: the handle belongs to the child's session.
 pub(super) fn append_child_jobs(
     rows: &mut Vec<letibot_sessionlog::protocol::JobEntry>,
     tasks: &dyn letibot_tools::builtins::task::TaskRunner,

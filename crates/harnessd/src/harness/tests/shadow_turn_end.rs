@@ -8,8 +8,8 @@ use std::time::Duration;
 
 const ANNOUNCED: &str = "I'll run the parser tests next and report back.";
 
-/// The shape measured on db-fuzz's `s-1792687430252160872`: a turn that opens by naming the work
-/// it is doing next, with no future tense in it, and stops there.
+/// A turn that opens by naming the work it is doing next, with no future tense in it, and stops
+/// there: the shape that reaches the shadow's turn_end verdict.
 const ANNOUNCED_IN_PROGRESS: &str =
     "Resuming the two entries. The plpgsql entry I can do properly here";
 

@@ -1,14 +1,6 @@
-//! Keeping the model catalogue's cache fresh without a person running a script.
-//!
-//! ONE task per daemon, on a thread of its own: at start, and then once an hour, it asks whether
-//! the cache is missing or older than [`letibot_provider::refresh::AGE`] and - only then - walks
-//! to models.dev. Neither a start nor a turn ever waits for it, a failure is one line in the log
-//! and at most one warning row a day, and it is never a card: nobody is at the screen a card would
-//! need, and the catalogue that is there is the one the session goes on planning against.
-//!
-//! Why an hour rather than a day: the AGE check is what keeps the fetch to one a day, and an hour
-//! is short enough that a start which found no network is retried, rather than a day of a stale
-//! cache for a fault that lasted a minute.
+//! Keeping the model catalogue's cache fresh without a person running a script: one task per
+//! daemon, on a thread of its own, asks whether the cache is missing or older than
+//! [`letibot_provider::refresh::AGE`] and - only then - walks to models.dev.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -17,7 +9,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use letibot_provider::refresh;
 use letibot_sessionlog::registry::Registry;
 
-/// How often the task looks at the file's age. See the module's note on why it is not a day.
+/// How often the task looks at the file's age: the AGE check keeps the fetch to one a day, and an
+/// hour is short enough that a start which found no network is retried.
 pub const TICK: Duration = Duration::from_secs(60 * 60);
 
 /// What one look came to, in the words the daemon's log says.
@@ -139,9 +132,8 @@ fn run(enabled: bool, registry: Arc<Registry>) {
             let _ = letibot_provider::catalogue::Catalogue::load();
         }
         // What the refresh moved: a provider whose default is now a different model is said once,
-        // on every live session's hub and in this log, because the next session to start is on a
-        // model the operator did not choose. The record of what each provider started on is
-        // written by the same call, so a restart says nothing twice.
+        // on every live session's hub and in this log. The record of what each provider started on
+        // is written by the same call, so a restart says nothing twice.
         if let Some(path) = path.as_deref()
             && (matches!(look, Look::Written { .. })
                 || !letibot_provider::catalogue::defaults_path(path).exists())

@@ -1,9 +1,6 @@
-//! A session's own tmux server, opened by the daemon itself.
-//!
-//! A command like `tmux kill-server` in a session must not reach the operator's own server. The
-//! door is one pair in the environment every command of a session carries
-//! ([`letibot_tools::exec::tmux`]); this asserts the opener puts it there, for a subagent's
-//! session as much as for the person's.
+//! A session's own tmux server: a command like `tmux kill-server` in a session must not reach the
+//! operator's own server. The door is one pair in the environment every command of a session
+//! carries ([`letibot_tools::exec::tmux`]), and the opener puts it there.
 
 use super::*;
 
@@ -53,7 +50,7 @@ fn a_session_opens_with_a_tmux_directory_of_its_own_and_a_childs_is_its_own() {
     let Some(_) = a_scope_tree() else {
         return;
     };
-    // The owner roots sit under the cache dir, which on a box may be one this user cannot write.
+    // The owner roots sit under the cache dir, and that dir may be one this user cannot write.
     let own = OwnBox::new("own-tmux", "");
     let root = own.workspace();
     let parent = opened(root, "s-own-tmux");

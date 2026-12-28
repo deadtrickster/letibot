@@ -57,7 +57,7 @@ enum Refusal {
     Unauthorized = 2,
     /// `429` whose body says the account cannot pay.
     NoCredit = 3,
-    /// **HTTP 200** whose stream carries `{"error":{…}}` naming a drain: the in-band refusal an
+    /// HTTP 200 whose stream carries `{"error":{…}}` naming a drain: the in-band refusal an
     /// instance on its way out answers with.
     Draining = 4,
 }
@@ -502,7 +502,7 @@ fn what_is_retryable_and_what_the_operator_is_told() {
     let cfg = config(&scratch, "stopped-in-the-wait", 5);
     let rec = drive(&parts, cfg, move |client, rx, _hub, rec| {
         client.prompt(0, PROMPT).expect("the prompt is accepted");
-        // Two calls means the ladder's second wait (2s) is the one running.
+        // Two calls means the ladder's second wait is the one running.
         let deadline = Instant::now() + Duration::from_secs(30);
         while stub.seen() - before < 2 && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
@@ -534,11 +534,8 @@ fn what_is_retryable_and_what_the_operator_is_told() {
     );
 
     // ── G. An instance that is draining is an outage, and `[fallback]` is where the turn goes ──
-    // The measured shape: **HTTP 200** with `data: {"error":{…}}` naming a drain. The
-    // provider turns that chunk into a refusal wearing the response's status, and a 200 is no
-    // verdict on the prompt, so the turn retries, moves to the name in `[fallback]`, and the head
-    // is told - where before it ended in ONE call reading `a refusal is not retried`, over a
-    // server whose own sentence asked to be asked again somewhere else.
+    // The shape: HTTP 200 with `data: {"error":{…}}` naming a drain. A 200 is no verdict on the
+    // prompt, so the turn retries, moves to the name in `[fallback]`, and the head is told.
     endpoint.refuse(100, Refusal::Draining);
     let before = endpoint.seen();
     let spare_before = spare.seen();

@@ -279,8 +279,8 @@ pub fn render(o: &Outcome, arm: &Arm) -> String {
             100.0 * truncated as f64 / o.report.rows.len() as f64
         ));
         // The median, beside the mean the table already prints. The mean is what a per-source
-        // table wants; the median is what a *cost* wants, because one call that spends the whole
-        // 20 s budget drags a mean and says nothing about the ordinary case.
+        // table wants; the median is what a cost wants, because one call that spends the whole
+        // budget drags a mean and says nothing about the ordinary case.
         let mut ms: Vec<u64> = o.report.rows.iter().map(|r| r.ms).collect();
         ms.sort_unstable();
         let median = ms[ms.len() / 2];

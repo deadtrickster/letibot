@@ -1,10 +1,6 @@
-//! What a round is SENT above the history is the session's PINNED prefix: the system bytes and the
-//! tool list move only at a base rebuild - a re-seat or a compaction - so a note written off disk and
-//! a deploy that changes a tool's text leave every round until then byte-identical.
-//!
-//! The byte vocabulary throughout: a provider stub answers, so no GGUF and no server is needed, and
-//! these tests cannot be skipped by a build without `local` (`vocab_gguf()` is `None` there, and a
-//! fixture that returns early on it reports `ok` for a check that never ran).
+//! What a round is sent above the history is the session's pinned prefix: the system bytes and the
+//! tool list move only at a base rebuild - a re-seat or a compaction - so a note written off disk
+//! and a deploy that changes a tool's text leave every round until then byte-identical.
 
 use super::*;
 
@@ -380,10 +376,9 @@ fn a_tool_a_deploy_removed_is_not_sent_until_a_reseat() {
     );
 }
 
-/// The late tier's tool-policy block is the one the session was SEATED with until a
-/// re-seat. A box that comes up with another threshold in force - as a deploy that changes the
-/// wording does - still gets the seated sentence on the resumed session's rounds, and only the
-/// re-seat composes the new one.
+/// The late tier's tool-policy block is the one the session was seated with until a re-seat: a box
+/// that comes up with another threshold in force still gets the seated sentence on the resumed
+/// session's rounds, and only the re-seat composes the new one.
 #[test]
 fn a_resumed_session_keeps_the_tool_policy_it_was_seated_with() {
     let dir = Scratch::new("pin-tool-policy");
@@ -440,10 +435,9 @@ fn a_resumed_session_keeps_the_tool_policy_it_was_seated_with() {
     );
 }
 
-/// The tool text a restarted daemon sends is the STORED row's, byte for byte: the record of what the
-/// conversation was seated with, never what the new build would render. Staged here by rewriting
-/// that row, which is the only place a deploy's older text can live - a session cannot be handed a
-/// build it was not opened by.
+/// The tool text a restarted daemon sends is the stored row's, byte for byte: the record of
+/// what the conversation was seated with, never what the new build would render. Staged by
+/// rewriting that row, which is the only place a deploy's older text can live.
 #[test]
 fn the_stored_tool_text_is_what_a_restarted_session_sends() {
     let dir = Scratch::new("pin-tools");
@@ -518,10 +512,9 @@ fn the_stored_tool_text_is_what_a_restarted_session_sends() {
     assert_ne!(third.1, now[1].1, "and it is not the stored copy");
 }
 
-/// The FIRST request of a fresh session has a budget, and the size of the notes directory
-/// does not set it. Three hundred notes here and every tool seated: the prefix (system + tool
-/// schemas) is in bytes on the byte vocabulary, and the budget is the number a change adding a
-/// tool's prose or a second copy of a note has to stay under.
+/// The first request of a fresh session has a budget, and the size of the notes directory does not
+/// set it: the prefix (system + tool schemas) is in bytes on the byte vocabulary, and the budget is
+/// the number a change adding a tool's prose or a second copy of a note has to stay under.
 #[test]
 fn a_fresh_sessions_first_request_is_bounded_whatever_the_notes_directory_holds() {
     let dir = Scratch::new("first-request-budget");

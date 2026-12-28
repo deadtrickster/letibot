@@ -184,8 +184,7 @@ pub struct QueueEnv {
     /// STEPS' budget: it starts at the first step's command, not at the run.
     pub gate_deadline: Duration,
     /// The run's own bound on its setup - the scratch, the cgroup, the spawn - before the first
-    /// step's command starts (R748). The steps' budget covers none of it, and it covers none of
-    /// the wait for the box's lock.
+    /// step's command starts. The steps' budget covers neither it nor the wait for the box's lock.
     pub gate_setup_deadline: Duration,
     /// The box's one-workspace-run lock, the file `scripts/gate-at.sh` takes: a gate on this
     /// machine waits for it before its first step and holds it to the last. `None` takes none.
@@ -369,14 +368,12 @@ struct InFlight {
     /// The row this run published. Kept, not re-derived, so a pass can put it back when a reader's
     /// copy has gone - a run that published nothing is measured from its predecessor's start.
     row: letibot_tokencore::store::LiveGate,
-    /// How long the steps may have, in the store's clock. The budget is the STEPS': it runs from
-    /// `armed_ms`; the setup before it has its own bound
-    /// ([`QueueEnv::gate_setup_deadline`]), measured from `begun_ms` (R748).
+    /// How long the steps may have, in the store's clock, from `armed_ms`; the setup before them
+    /// has its own bound ([`QueueEnv::gate_setup_deadline`]), measured from `begun_ms`.
     budget: Duration,
-    /// When the gate's thread took the run up - the box's lock held - as the watch recorded it:
-    /// 0 while the thread has not got there. The wait for the lock is the box's, nobody's
-    /// deadline, so the setup's bound is measured from this and not from the pass that published
-    /// the run.
+    /// When the gate's thread took the run up - the box's lock held - as the watch recorded it; 0
+    /// until then. The lock wait is the box's, nobody's deadline, so the setup's bound is measured
+    /// from this and not from the pass that published the run.
     begun_ms: u64,
     /// When the first step's command started, 0 before it: written by the runner's
     /// [`gate::GateControl::arm_at_step`]. Not read from the watch, which forgets a step that
@@ -399,8 +396,8 @@ enum Running {
     Done(GateRun),
 }
 
-/// Which of a run's two bounds the worker's clock passed (R748): the setup's own before the first
-/// step's command starts, the steps' budget from it.
+/// Which of a run's two bounds the worker's clock passed: the setup's own before the first step's
+/// command starts, the steps' budget from it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Late {
     /// Inside its bounds, or the run has not taken up its slot yet.
@@ -413,9 +410,8 @@ enum Late {
 }
 
 /// Which bound a run has passed, from the store's clock - pure, so the arithmetic is proved with
-/// made-up instants rather than wall time (R748). `begun_ms` is when the gate's thread took the
-/// run up (0 while it waits for the box's lock, which is the box's and nobody's deadline), and
-/// `step_started_ms` is when the first step's command started (0 before it does).
+/// made-up instants. `begun_ms` is when the gate's thread took the run up (0 while it waits for
+/// the box's lock); `step_started_ms` is when the first step's command started (0 before it does).
 fn late_at(
     now_ms: u64,
     begun_ms: u64,
@@ -886,9 +882,8 @@ impl RepoQueue {
     }
 
     /// Where a gate nobody placed runs: `[seat] default` for this repository (a VM), resolved
-    /// against this machine - and when it cannot start one, the steps run here with ONE warning
-    /// naming why. An ASK for firecode is not this: it leaves the tip UNJUDGED instead, because
-    /// somebody meant it and a green on weaker ground would say what they did not.
+    /// against this machine, or here with one warning when it cannot start one. An ASK for firecode
+    /// leaves the tip unjudged instead: a green on weaker ground would claim what nobody judged.
     fn seat_gate_in(&self) -> super::settings::GateIn {
         use crate::seat_default::{self, Seat};
         let (default, unreadable) = seat_default::default_for(&self.repo, true);
@@ -1220,10 +1215,9 @@ impl RepoQueue {
 
     // ===== The gate in flight =====
 
-    /// Start a gate on its own thread - under the same controls as ever: the deadline from
-    /// now, the daemon's stop (through `cancel`), and the lease (through [`Self::lease_ok`]).
-    /// `base` is what the run is compared against ([`gate::GateSubject`]): the target tip a branch
-    /// was rebased onto, or the last tip a full gate judged. Empty when nobody knows it.
+    /// Start a gate on its own thread, with the deadline from now, the daemon's stop (through
+    /// `cancel`) and the lease ([`Self::lease_ok`]). `base` is what the run is compared against
+    /// ([`gate::GateSubject`]): the target tip a branch was rebased onto, or the last judged tip.
     fn start_gate(&self, what: GateFor, wt: PathBuf, steps: Vec<String>, sha: &str, base: &str) {
         gate::watch(&wt, &self.key);
         let cancel = Arc::new(AtomicBool::new(false));
@@ -1275,7 +1269,7 @@ impl RepoQueue {
             .spawn(move || {
                 let alive = move || lease.load(Ordering::Relaxed);
                 // The wait for the lock is the box's, not the gate's, so the run is taken up -
-                // and the setup's own bound starts - once the lock is held (R748).
+                // and the setup's own bound starts - once the lock is held.
                 let _held = match lock {
                     Some(path) => match gate::wait_for_box_lock(&path, &stop, &alive) {
                         Ok(file) => Some(file),
@@ -1415,8 +1409,8 @@ impl RepoQueue {
                 &step.command,
                 step.started_ms,
             )?;
-            // Published for readers, and not work: the idle loop already looks for the gate's end
-            // every 100 ms, and a pass that counted this ran back to back for the whole gate.
+            // Published for readers, not counted as work: the idle loop looks for the gate's end on
+            // its own, and a pass that counted this would run back to back for the whole gate.
         }
         self.store
             .gate_pid_at(&self.key, &run_id, gate::running_pid(&self.key))?;
@@ -1449,9 +1443,8 @@ impl RepoQueue {
             return Ok(worked);
         }
         // The deadline, from the worker's own clock: the steps' budget from the first step's
-        // command, the setup's own bound before it (R748). A gate thread stuck inside one call
-        // answers nothing, so the deadline cannot be the runner's alone - the row is the runner's,
-        // and this is the worker's.
+        // command, the setup's own bound before it. A gate thread stuck inside one call answers
+        // nothing, so the worker keeps its own deadline beside the runner's.
         self.end_a_late_gate(&run_id)?;
         // A target's gate judges ONE tip. When the target has moved - another machine landed on it -
         // the run can only judge a tip nobody is waiting for, so it is stopped and the new head is
@@ -1563,9 +1556,8 @@ impl RepoQueue {
         };
         let run = g.run.wait();
         // A run the worker ended at one of its bounds is the worker's verdict, whatever the
-        // runner's thread had got to - except where the runner judged the tip itself: a run whose
-        // steps all finished inside the budget came back green or red, and a worker's clock that
-        // fired a heartbeat later does not un-judge it (R748).
+        // runner's thread had got to - except where the runner judged the tip itself: a worker's
+        // clock that fired a heartbeat after a green or red run does not un-judge it.
         let run = match g.late {
             Late::No => {
                 let asked =
@@ -1857,8 +1849,7 @@ impl RepoQueue {
                         }
                     }
                 }
-                // A verdict that answered a head the branch has since moved past is no verdict on
-                // the branch.
+                // A verdict on a head the branch has moved past is no verdict on the branch.
                 ReviewState::Rejected | ReviewState::CannotDecide
                     if r.kind == ReviewKind::Branch =>
                 {
@@ -2119,9 +2110,8 @@ impl RepoQueue {
             let Some(tip) = git::branch_head(&self.repo, &m.target) else {
                 continue;
             };
-            // The cheap rung first - an ancestor check is 12 ms where `git cherry` over a target
-            // thousands of commits ahead is 0.3 s, measured - and the two agree wherever the
-            // commit is on the target (`mergequeue/git/tests.rs` holds them together).
+            // The cheap rung first, and the two agree wherever the commit is on the target
+            // (`mergequeue/git/tests.rs` holds them together).
             let patches_only = !git::is_ancestor(&self.repo, &head, &tip).unwrap_or(false);
             let why = if patches_only {
                 match git::unlanded_patches(&self.repo, &tip, &head) {
@@ -2367,10 +2357,9 @@ impl RepoQueue {
             if !super::model_limit::is_a_limit_wait(r) {
                 continue;
             }
-            // A Claude wait lifts at the instant its run named, and nothing lifts it earlier: the
-            // row below is a SESSION's, and a Claude reviewer is a process with no row to ask and no
-            // door that speaks for it - so `the_limit_it_waits_for` would answer None at once and
-            // un-park a row whose window is still spent.
+            // A Claude wait lifts at the instant its run named: the row is a session's, and a
+            // Claude reviewer has no row to ask and no door to speak for it -
+            // `the_limit_it_waits_for` would answer None and un-park a row whose window is spent.
             if super::model_limit::is_a_claude_wait(r) && r.deadline_ms.is_some_and(|d| d > now) {
                 continue;
             }
@@ -2720,10 +2709,8 @@ impl RepoQueue {
             _ => String::new(),
         };
         // A gate that could not run waits out its retry window: the row is `gating` and carries the
-        // sentence that stopped it, so the tip is neither judged nor blocked and a host that is down is
-        // not dialled once a second. `Gating` with plain *gating* evidence is a gate on its thread now.
-        // A machine without the apparatus is not a passing outage: the same tip on the same machine
-        // waits for a new tip or a `/queue regate`, which rewrites the row.
+        // sentence that stopped it, so the tip is neither judged nor blocked and a down host is not
+        // dialled once a second. A machine without the apparatus waits for a new tip or a regate.
         if let Some(h) = self.store.target_health(&self.key, target)?
             && h.sha == tip
             && h.state == HealthState::Gating
@@ -2817,10 +2804,9 @@ impl RepoQueue {
         Ok(Health::Known(h, true))
     }
 
-    /// Whether a branch could land on `target` right now - the question the full gate's batching asks
-    /// before it takes the gate. Any row in line counts: `land_next` takes one per pass, and a row it
-    /// cannot take yet (a retry window) is one the batch waits out, which is bounded and said on that
-    /// row.
+    /// Whether a branch could land on `target` right now - the question the full gate's batching
+    /// asks before it takes the gate. Any queued row counts: `land_next` takes one per pass, and a
+    /// row it cannot take yet is one the batch waits out within a bounded, stated window.
     fn landable(&self, target: &str) -> bool {
         self.store
             .merge_rows(Some(&self.key))
@@ -2870,9 +2856,8 @@ impl RepoQueue {
                 match super::setup::setup_failure(&run.steps) {
                     Some(setup) => (HealthState::Blocked, format!("{setup}\n\n{w}"), run.steps),
                     // The batch the landings made is what a two-tier project's red is about: the
-                    // first red landing is bisected out and reverted rather than the tip being
-                    // parked on a person. A project with one section has no batch to blame - its
-                    // gate IS the landing's, and a red tip is the tip's own.
+                    // first red landing is bisected out rather than the tip being parked on a
+                    // person. A one-section project has no batch to blame - a red tip is its own.
                     None if two_tiers && !base.is_empty() => {
                         return self.start_bisect(h, base, run, w);
                     }
@@ -4989,13 +4974,9 @@ impl RepoQueue {
                 ),
             );
         }
-        // The gate passed on exactly this tree, so the target is green at it - not gated again. Through
-        // `target_is_green`, like any green : a pending review of a red tip is withdrawn and an
-        // alarm that stood is said to be over.
-        //
-        // A project with two tiers is the exception: its landing's green is the QUICK gate's, and the
-        // full gate is owed on this tip. The row says so and still says green, because nothing about
-        // this tip halts anything - main is judged by the full gate when the queue has nothing to land.
+        // The gate passed on exactly this tree, so the target is green at it - not gated again,
+        // through `target_is_green` like any green. A two-tier project still owes the full gate on
+        // this tip: the landing's green is the quick gate's, and the row says so.
         let owed = match landing.two_tiers {
             true => {
                 let since = match self.store.target_health(&self.key, &target)? {
@@ -5143,10 +5124,9 @@ fn with_deadline(run: GateRun, budget: Duration) -> GateRun {
     }
 }
 
-/// The verdict a run the WORKER ended at its SETUP bound carries: the machine could not get the
-/// gate to its first step's command in time, so nothing about the code was judged. `Infra` and
-/// not `timed_out`: it sends the tip back to `gating` for the next window instead of halting the
-/// queue on a slow box (R748).
+/// The verdict a run the worker ended at its setup bound carries: the machine could not reach the
+/// first step's command in time, so nothing about the code was judged. `Infra`, not `timed_out`:
+/// the tip goes back to `gating` for the next window instead of halting the queue on a slow box.
 fn with_setup_deadline(run: GateRun, bound: Duration) -> GateRun {
     let n = run.steps.len();
     GateRun {

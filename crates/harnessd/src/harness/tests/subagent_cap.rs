@@ -137,11 +137,9 @@ fn the_subagents_verb_moves_this_sessions_cap_and_the_row_keeps_it() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `/subagents` moves the whole TREE's number, so the row it keeps has to be
-/// the tree's. Run from a CHILD it wrote the child's row and moved the tree's cap - so the root's row
-/// said the old number, a restart read `open_tree(fresh, root_row)` and brought that back, and the
-/// child's row then overrode it on the child's own reopen. One row, at the root, and the child's
-/// stays empty.
+/// `/subagents` moves the whole tree's number, so the row it keeps has to be the tree's: one row at
+/// the root, the child's empty - the cap a restart reads is the root's, and a child's row would
+/// override it on the child's own reopen.
 #[test]
 fn the_verb_run_from_a_child_writes_the_trees_row_and_not_the_childs() {
     let dir = letibot_sessionlog::testing::scratch_root()

@@ -8,20 +8,8 @@
 //!                     the large-allocation backtraces.
 //! ```
 //!
-//! The level is a fact of the PROCESS, like the placement: it is per daemon, it dies with the
-//! daemon, and a change takes effect on the next line printed - there is nothing to restart,
-//! because there was nothing to reconfigure. The three doors onto it are the head's
-//! `/log-level` line, the CLI's `letibot log-level session|room` verb and the `Slash` frame
-//! both of those ride; all three land on [`crate::slash::log_level`], and none of them
-//! persists. Persistence is one word on the line (`--persist`): it writes the level to a file
-//! ([`persist_path`]) that every daemon on the box reads at start, because a level that dies
-//! with the daemon is right for a diagnosis and wrong for a box that wants to be quiet.
-//!
-//! The lines themselves are printed by the `log_info!` and `log_debug!` macros next to the
-//! `eprintln!` one in `lib.rs`: an `eprintln!` line is the warn class and prints at every
-//! level, a `log_info!` line prints at `info` and `debug`, a `log_debug!` line at `debug`
-//! alone. The gate is one atomic load, so it costs nothing on the hot path - the allocator
-//! checks it before it captures a backtrace, which is the whole point of demoting them.
+//! The level is a fact of the process: it dies with the daemon, and a change takes effect on the
+//! next line printed. `--persist` writes it to [`persist_path`] for the next daemon to read.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -43,8 +31,8 @@ pub fn persist_path() -> Option<PathBuf> {
 /// ordinals, so adding a level between two of these is one variant and no new rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
-    /// Warnings and the once-per-life lines. The default: what the log said before this module
-    /// existed, less the periodic readings.
+    /// Warnings and the once-per-life lines. The default: the daemon's own lines, less the
+    /// periodic readings.
     Warn = 0,
     /// Plus the idle pass's activity.
     Info = 1,
@@ -166,9 +154,8 @@ mod tests {
     use super::*;
 
     /// The level is process-wide state and these tests run in one process: the lock is what makes
-    /// "the default is warn" a true sentence while they run, and every test that moves the level
-    /// takes it and puts it back. The persist file is read through [`read_persisted_at`] at an
-    /// explicit path, so no test in here moves the process environment.
+    /// "the default is warn" true while they run, and every test that moves the level takes it and
+    /// puts it back. The persist file is read at an explicit path, never the environment.
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     /// Holds [`LOCK`] and leaves the level at `Warn`.
@@ -190,8 +177,8 @@ mod tests {
         }
     }
 
-    /// The default is the level a daemon starts on: what the log said before this module
-    /// existed, less the periodic readings.
+    /// The default is the level a daemon starts on: the daemon's own lines, less the periodic
+    /// readings.
     #[test]
     fn a_fresh_daemon_is_on_warn_and_warn_is_the_quietest_level() {
         // `set` is the only door, so the default is whatever the static starts at - pinned

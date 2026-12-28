@@ -9,7 +9,7 @@ use crate::restart::{
 use crate::subagent_record::{parent_reminded_line, parent_resumed_line};
 use letibot_tokencore::store::{JobRecord, StoredMonitor};
 
-/// 2026-10-12 08:10:56 UTC.
+/// The instant the fixture's clocks count back from, in Unix milliseconds.
 const BACK: u64 = 1_791_792_656_000;
 
 /// The operator's job: the command as their paste shows it, its elisions filled in.
@@ -85,8 +85,8 @@ fn the_tuis_restart_card_fixtures_are_what_the_daemon_writes() {
         &warning_detail(&text, &[said::job("j46", 0)]),
     );
 
-    // Under the threshold, with things brought back: two subagents, a monitor, and a job
-    // that is only ever reminded.
+    // Under the threshold, with things restored: two subagents, a monitor, and a job that is only
+    // ever reminded.
     let stop = Stopped::At {
         at_ms: BACK - 252_000,
         estimated_from: None,

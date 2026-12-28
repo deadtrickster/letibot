@@ -1,8 +1,6 @@
-//! A head's slash verb answered while this session's turn is in flight.
-//!
-//! The court thread that normally drains the queue is inside the turn, so a verb that waits
-//! there is a command nobody hears until the turn ends. These verbs need only the Harness: the
-//! turn answers them at its own polls (a streamed delta, a retry wait) through this module.
+//! A head's slash verb answered while this session's turn is in flight. The court thread that
+//! normally drains the queue is inside the turn, so a verb that waits there is a command nobody
+//! hears until the turn ends; the turn answers these at its own polls, through this module.
 
 use letibot_sessionlog::hub::{CommandKind, HeadCommandSink, Hub, QueuedCommand};
 use std::sync::{Arc, RwLock, Weak};

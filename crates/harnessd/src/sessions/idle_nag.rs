@@ -250,7 +250,7 @@ fn a_finished_plan_is_never_armed() {
         !nag_should_arm(&[], None, &no_children(), &no_jobs()),
         "no plan at all"
     );
-    // even if something WAS nagged before and has since been finished
+    // a nag said for a plan that is now finished
     assert!(!nag_should_arm(
         &[],
         Some("[todo check] 2 of 3"),
@@ -852,7 +852,7 @@ fn an_operator_add_earns_the_check_back_at_the_shorter_window() {
         "the operator's add is due at its own window, from the add"
     );
 
-    // A clock whose window is already shorter keeps it - a test's 300ms is not lengthened.
+    // A clock whose window is already shorter keeps it: an operator add does not lengthen one.
     let mut quick = super::TodoNagClock::with_window(Duration::from_millis(300));
     quick.operator_added(&added, t0, &no_children(), &no_jobs());
     assert_eq!(quick.due_at(), Some(t0 + Duration::from_millis(300)));

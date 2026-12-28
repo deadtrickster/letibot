@@ -1,14 +1,6 @@
-//! The `/models` door on a CHILD sitting between turns. A child's harness is held by its own thread,
-//! so the daemon's slash door never runs for it: the line arrives as a command on the child's hub and
-//! `child_command` answers it. Left at `apply_a_models_line`, a plain `models NAME` typed while
-//! looking at an idle subagent moved the model with no question, which is the switch the operator
-//! named that nobody was asked about - the next turn of THAT conversation pays for a cold cache.
-//!
-//! The one line at a child that is NOT a question is the one a parent's own switch forwards:
-//! `tell_the_children` for `--subagents` and `task_model` for one child, both submitted under the
-//! parent's identity (`agent:<parent>`). That parent asked once and chose. These drive a real parked
-//! child through its thread, both ways round, and the status row's `models cancel` through the same
-//! door.
+//! The `/models` door on a child between turns: a child's harness is held by its own thread, so the
+//! line arrives as a command on the child's hub and `child_command` answers it. The one line here
+//! that is not a question is a parent's own switch, forwarded under the parent's identity.
 
 use std::time::Duration;
 
@@ -315,10 +307,9 @@ fn a_models_line_at_a_parked_child_asks_when_and_moves_nothing() {
     kid.release();
 }
 
-/// The card's ANSWER is the child's switch, which is the whole thing the head is for: row 0 (the next
-/// turn) answered at the child's hub, and that child's model row says the new model. A card that poses
-/// and whose answer moves nothing is the same broken door as one that is never posed - the operator
-/// still cannot put a subagent on another model.
+/// The card's answer is the child's switch, which is the whole thing the head is for: row 0 (the
+/// next turn) answered at the child's hub, and that child's model row says the new model. A card
+/// whose answer moves nothing is the same broken door as one never posed.
 #[test]
 fn answering_the_childs_card_makes_the_switch_on_that_child() {
     let dir = TempDir::new("harnessd-child-models-answered");
@@ -415,12 +406,9 @@ fn a_parents_forwarded_models_line_switches_the_child_without_asking() {
     kid.release();
 }
 
-/// The same line with the DEFAULT moment spelled out (a parent's `task_model NAME` now sends
-/// `models NAME turn-end`) at a child that is PARKED. The word is read at this door and the switch
-/// is still made where it is read, because a parked child has no call in flight to wait out. THE
-/// RISK this pins is a door that starts KEEPING `turn-end` as a moment to wait for here: a parked
-/// child's turn never ends, so a switch waiting for one would never come, and the child would sit
-/// on a wait nobody can see it out of.
+/// The same line with the default moment spelled out (`models NAME turn-end`) at a child that is
+/// parked: the word is read here and the switch is made here, because a parked child's turn never
+/// ends, so a switch waiting for one would never come.
 #[test]
 fn a_turn_end_line_at_a_parked_child_is_made_where_it_is_read() {
     let dir = TempDir::new("harnessd-child-models-turn-end-parked");
@@ -457,11 +445,8 @@ fn a_turn_end_line_at_a_parked_child_is_made_where_it_is_read() {
 }
 
 /// The whole edge at a child, through the doors a head uses: the line poses the card, the answer is
-/// the `after the next compaction` row, the child WAITS without switching, and the status row's
-/// `models cancel` calls that wait off. The row is drawn for any session the head is looking at and
-/// the switch it calls off is this child's own field, so the two words reach the one door here too;
-/// before this change they were refused as a door a child does not own, which made a drawn word do
-/// nothing.
+/// the `after the next compaction` row, the child waits without switching, and the status row's
+/// `models cancel` calls that wait off - the drawn word reaches this child's own field.
 #[test]
 fn models_cancel_at_a_parked_child_calls_off_its_waiting_switch() {
     let dir = TempDir::new("harnessd-child-models-cancel");
@@ -555,15 +540,9 @@ fn models_cancel_at_a_parked_child_calls_off_its_waiting_switch() {
     kid.release();
 }
 
-/// A parent's `task_model NAME on-compaction` at a parked child: the MOMENT is the whole point of the
-/// call - the model the child is on writes the summary, the one named takes the round after it - so a
-/// line that carries it must not move the child. THE DEFECT, read off the tree: `apply_a_models_line`
-/// destructured the parse without its `when` and called `apply_models_line(.., None, ..)`, so this door
-/// made the switch the moment it read the line and the fold the caller named had nothing left to land
-/// on. The model moving is the red here; the fold that takes the wait is the lib test
-/// `a_fold_lands_the_switch_a_parents_line_pended_at_the_child`, which is the only place a child's fold
-/// door can be reached (a parked child's harness lives on its own thread, and the child's door has no
-/// compact arm to ask one for).
+/// A parent's `task_model NAME on-compaction` at a parked child names the moment, which is the
+/// point of the call: the model the child is on writes the summary, the one named takes the round
+/// after it - so a line carrying it must not move the child. The wait's fold is its own test.
 #[test]
 fn a_parents_on_compaction_line_waits_for_the_childs_fold() {
     let dir = TempDir::new("harnessd-child-models-on-compaction");
@@ -664,10 +643,8 @@ fn a_parents_now_line_moves_the_child_at_once() {
     kid.release();
 }
 
-/// A line that names NO moment asks when it will take effect, in either spelling that names
-/// nothing - the bare line and the ask word. The bare line is what
-/// `a_models_line_at_a_parked_child_asks_when_and_moves_nothing` drives; this adds the `when`
-/// spelling.
+/// A line that names no moment asks when it will take effect, in either spelling that names
+/// nothing - the bare line, which has its own lib test, and the `when` word, which this one adds.
 #[test]
 fn a_line_naming_no_moment_still_asks() {
     for (n, line) in ["models glm/glm-4.6", "models glm/glm-4.6 when"]
@@ -709,10 +686,9 @@ fn a_line_naming_no_moment_still_asks() {
     }
 }
 
-/// A wait a PARENT'S line pended at a child is cancellable the way a session's own is. `models cancel`
-/// reaches the child's `ModelsCancel` arm whoever sent it, but at BASE there was never a wait to call
-/// off - the line had already moved the child - so the drawn word had nothing to cancel. The red at
-/// base is the "called off" never arriving.
+/// A wait a parent's line pended at a child is cancellable like a session's own is: `models cancel`
+/// reaches the child's `ModelsCancel` arm whoever sent it, and the wait it calls off is the one a
+/// parent's line pended here.
 #[test]
 fn a_parents_on_compaction_line_is_cancellable_at_the_child() {
     let dir = TempDir::new("harnessd-child-models-on-compaction-cancel");

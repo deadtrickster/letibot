@@ -1,10 +1,6 @@
-//! The mode door on a CHILD that is sitting between turns. The point a `/mode` line moves is a
-//! field of the harness that serves the session, and a subagent's harness is held by its own
-//! thread - not by `Sessions::open`, which is what the worker's mode arm reads. Left as a door the
-//! child does not own, the operator typing `/mode read-only` while looking at an idle subagent got
-//! `child_door_refused` and the subagent stayed where it was. These tests drive a real parked child
-//! through the door: the line lands, the point moves, the row is written, and a program's answer to
-//! a confirmation is refused for its OWN reason rather than sent to the parent.
+//! The mode door on a child between turns: the point a `/mode` line moves is a field of the harness
+//! that serves the session, and a subagent's harness is held by its own thread, not by
+//! `Sessions::open`. These tests drive a parked child through the door, line, point and row.
 
 use std::time::Duration;
 

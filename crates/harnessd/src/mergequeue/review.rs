@@ -757,11 +757,9 @@ pub fn serve(p: &Pool) -> Result<Served, StoreError> {
                     p.keep_the_conversation(&r, answer.session_id.as_deref())?;
                     verdict(p, &r, &child, &open.req, answer.verdict)?;
                 }
-                // A run that ended without `structured_output`, and a run the queue ended at its
-                // time limit: neither judged anything, and both are one attempt spent. A limit of
-                // the run's own MODEL is not: the CLI names the instant in its own words
-                // (`Claude AI usage limit reached|<epoch>`, which `read_stdout` copies onto the row),
-                // so the row waits to it and spends nothing.
+                // A run with no `structured_output`, and one the queue ended at its time limit,
+                // judged nothing and spend one attempt. A limit of the run's own model does not:
+                // the row waits to the CLI's instant and spends nothing.
                 claude::Polled::Failed(why) | claude::Polled::TimedOut(why) => {
                     out.moved = true;
                     p.keep_the_conversation(&r, None)?;
@@ -1049,14 +1047,9 @@ fn what_a_row_is_about(r: &ReviewRow) -> String {
     }
 }
 
-/// The base a reviewer is GIVEN, asked now rather than read off the row: `merge-base <target>
-/// <head>` in the entry's own repository. The row's `base_sha` answers the same question once, at
-/// enqueue, and is never asked again; once the target has taken commits of its own under the branch
-/// the two part company, and a reviewer handed the row's old answer reads `base..head` and finds
-/// the target's work listed as though it were the author's. The row's field is kept beside it (as
-/// `cut_from`) so the brief can say which is which. `None` when git cannot name a base, which is a
-/// red target row (its head IS the target's tip, so its base is the red commit's parent by design)
-/// or a sha this repository no longer carries.
+/// The base a reviewer is given, asked now rather than read off the row: `merge-base <target>
+/// <head>` in the entry's own repository. The row's `base_sha` was answered once at enqueue, so a
+/// reviewer handed it would read the target's own work as the author's. `None` when git cannot.
 pub fn the_base_now(repo: &Path, r: &ReviewRow) -> Option<String> {
     if r.kind == ReviewKind::Target {
         return None;
@@ -1072,10 +1065,9 @@ fn request_of(repo: &Path, r: &ReviewRow, cwd: String) -> ReviewRequest {
     // The base a diff is read from, in the same order the prompt and the commands use it: the fresh
     // merge base, or the row's own cut point when git named none.
     let from = base_now.clone().unwrap_or_else(|| r.base_sha.clone());
-    // What this change did to the tests that already existed. This is a QUESTION for the
-    // reviewer, not a gate. A diff git would not answer is NOT "nothing changed": the reason rides on
-    // `unreadable`, and the brief then says the list is INCOMPLETE and tells the reviewer to read the
-    // diff for themselves, rather than showing an empty list that reads as a clean change.
+    // What this change did to the tests that already existed: a question for the reviewer, not a
+    // gate. A diff git would not answer is not "nothing changed" - the reason rides on `unreadable`
+    // and the brief says the list is incomplete, rather than an empty list reading as clean.
     let test_changes = if from.trim().is_empty() {
         TestChanges::default()
     } else {
@@ -1089,11 +1081,9 @@ fn request_of(repo: &Path, r: &ReviewRow, cwd: String) -> ReviewRequest {
     ReviewRequest {
         brief: r.brief.clone(),
         branch: r.branch.clone(),
-        // The base the diff runs from: the fresh merge base when git named one, and EMPTY when it
-        // did not - a red-target row (whose base is the red commit's parent by design) or a
-        // repository that could not answer. Empty is what tells the prompt not to print a
-        // merge-base label over a sha that is only the row's cut point. `cut_from` is the row's field
-        // either way, and the prompt says it only when the two part company.
+        // The base the diff runs from: the fresh merge base when git named one, EMPTY when git did
+        // not - which tells the prompt not to print a merge-base label over a sha that is only the
+        // row's cut point. `cut_from` is the row's field either way.
         base_sha: base_now.unwrap_or_default(),
         cut_from: r.base_sha.clone(),
         head_sha: r.head_sha.clone(),
@@ -1428,9 +1418,8 @@ pub fn red_target_prompt_with(
 }
 
 /// A verdict handed in - moved onto the row conditionally, and acted on. `asked` is the desk's own
-/// record of what this reviewer was GIVEN (its tree, its head, its base), and it is read before the
-/// verdict is: see the check below. The stamp the verdict leaves is `asked`'s, not the row's, so the
-/// books name the tree that was actually judged.
+/// record of what this reviewer was given (its tree, its head, its base), and the stamp the verdict
+/// leaves is `asked`'s, not the row's, so the books name the tree that was actually judged.
 fn verdict(
     p: &Pool,
     r: &ReviewRow,
@@ -1482,28 +1471,24 @@ fn verdict(
         return Ok(());
     }
     let by = format!("reviewer:{child}");
-    // The tree THIS verdict is about: the head the reviewer was handed, and the base it was told to
-    // diff from. Not the row's fields read again now: a branch that moved while its reviewer worked
-    // would otherwise be stamped with a commit nobody looked at, and an accept on the head judged
-    // and an accept on the head that has since landed would read identically in the books. An empty
-    // head in the request means "the branch as it is", and then the row's head is the honest answer.
+    // The tree this verdict is about: the head the reviewer was handed, not the row's fields read
+    // again now - a branch that moved while its reviewer worked would be stamped with a commit
+    // nobody looked at. An empty head in the request means "the branch as it is".
     let judged_sha = if asked.head_sha.trim().is_empty() {
         r.head_sha.clone()
     } else {
         asked.head_sha.clone()
     };
-    // The base the reviewer was TOLD to diff from - the merge base git named, or the row's own cut
-    // point when it named none - because that is the tree the verdict is about. Not `base_sha` bare:
-    // a red-target row's is empty by design, and an empty stamp would say the verdict judged no base
-    //.
+    // The base the reviewer was told to diff from - the merge base git named, or the row's own cut
+    // point when it named none. Not `base_sha` bare: a red-target row's is empty by design, and an
+    // empty stamp would say the verdict judged no base.
     let judged_base = asked.diff_from().to_string();
     // A second opinion on a head that is not the row's current one is said as one, in the words the
     // operator and the session both read.
     let moved = judged_sha != r.head_sha;
-    // A flagged test the reviewer answered NOTHING about is not a verdict the queue can take: it has
-    // judged the branch without the one thing it was asked about. That is a question for a person, so
-    // the decision becomes `needs_human` and the row goes to the operator - not a refusal of the
-    // author, who has done nothing since the last verdict.
+    // A flagged test the reviewer answered nothing about is not a verdict the queue can take: it
+    // judged the branch without the one thing it was asked about. So the decision becomes
+    // `needs_human` and the row goes to the operator, not a refusal of the author.
     if let Some(gate) = test_gate(asked, &said) {
         let unanswered = test_change_names(&gate.unanswered);
         if !unanswered.is_empty() {
@@ -1517,11 +1502,9 @@ fn verdict(
     // Read before the sentences this pass adds, so what a verdict is said to rest on is what the
     // reviewer said.
     let reasons_line = said.reasons.join("; ");
-    // A `restore` stops the landing whatever the rest of the verdict says: the reviewer is saying a
-    // person asked for the behaviour the test pinned, and it was removed. The sentence naming it goes
-    // into the reasons the ROW carries - the move's `why` is one line, and both a person reading the
-    // row and the author reading their refusal read the reasons. The operator hears of it under its own
-    // code besides: a refused test is the kind of thing a queue that goes green swallows.
+    // A `restore` stops the landing whatever the rest of the verdict says: the reviewer says a
+    // person asked for the behaviour the test pinned and it was removed. The sentence naming it goes
+    // into the reasons the row carries, so both a person and the author read it.
     let restore_names = test_gate(asked, &said)
         .map(|g| test_change_names(&g.restore))
         .unwrap_or_default();

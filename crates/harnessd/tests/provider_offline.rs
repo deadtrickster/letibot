@@ -1,7 +1,6 @@
 //! A turn whose provider name stops resolving, through a real daemon, a real head and a loopback
 //! stub: it waits the no-network budget out and finishes when the name comes back, and ends saying
-//! it was offline when it does not. The resolver is the test's, so no DNS is asked and no packet
-//! leaves the box.
+//! it was offline when it does not. The resolver is the test's, so no packet leaves the box.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -194,9 +193,8 @@ fn answers(hub: &letibot_sessionlog::hub::Hub) -> usize {
 }
 
 /// A config for one session of this file, on the byte vocabulary and a loopback provider - so
-/// nothing here needs a GGUF, a llama.cpp or a model file of any kind. The budget comes from the
-/// workspace's `leticode.toml`; `session_fallback` is the daemon's private door, so the file's span
-/// is put where that door puts it.
+/// nothing here needs a GGUF, a llama.cpp or a model file. The budget comes from the workspace's
+/// `leticode.toml`; `session_fallback` is the daemon's private door, so the file's span goes there.
 fn config(scratch: &std::path::Path, tag: &str, budget: &str) -> Config {
     let ws = scratch.join(format!("ws-{tag}"));
     std::fs::create_dir_all(&ws).expect("the workspace");
@@ -329,7 +327,7 @@ fn a_turn_waits_out_a_name_that_will_not_resolve_and_gives_up_when_the_budget_ru
     *parts.mode_store.write().unwrap() = letibot_harnessd::modes::ModeStore::default();
 
     // ── A. The name comes back and the turn finishes ──────────────────────────────────────────
-    // The fault answers for the first 2.2 s of the turn and then lets the resolver through, which
+    // The fault answers for the first moments of the turn and then lets the resolver through, which
     // is an outage that ends: the ladder has to outlive it rather than fail the round.
     let outage = Outage::new(Duration::from_millis(2200));
     outage.install();

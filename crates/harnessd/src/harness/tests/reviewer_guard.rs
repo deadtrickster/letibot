@@ -1,6 +1,5 @@
-//! An unattended reviewer whose guard does not answer is refused, and nobody is asked. The
-//! operator: *the guard oracle `qwen-3.8-27b` at `127.0.0.1:8081` "did not answer · 0 ms"*, and
-//! the card for it reached their own head. A card is for a seat with a person.
+//! An unattended reviewer whose guard does not answer is refused, and nobody is asked: a card
+//! is for a seat with a person.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -48,8 +47,8 @@ impl Drop for Scratch {
     }
 }
 
-/// A loopback port nothing listens on: a connection to it is refused at once, which is the
-/// guard's "did not answer · 0 ms".
+/// A loopback port nothing listens on: a connection to it is refused at once, which is the guard's
+/// own "did not answer".
 fn a_dead_guard() -> Endpoint {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
     let port = listener.local_addr().expect("the address").port();
@@ -62,8 +61,8 @@ fn config(id: &str, dir: &Path, seat: Seat, guard: Endpoint) -> Config {
     cfg.dialect = crate::Dialect::Qwen;
     cfg.session_id = id.into();
     cfg.seat = seat;
-    // A fixture opens on a box with no namespaces: the gatekeeper seat wants a confined backend
-    // where there is one, and nothing here asserts a boundary.
+    // A fixture opens with no namespaces: the gatekeeper seat wants a confined backend where there
+    // is one, and nothing here asserts a boundary.
     cfg.unconfined = true;
     cfg.allow_bash = true;
     // Automode, the point a reviewer of a project at the default stands at, with the guard.
@@ -240,7 +239,8 @@ fn a_reviewer_whose_guard_does_not_answer_is_refused_and_nobody_is_asked() {
                 .admit(&a_push(&args, &ws))
         })
     };
-    // A regression puts the call to a person and waits out the card's budget: say so in 20 s.
+    // A regression puts the call to a person and waits out the card's budget: the wait is
+    // bounded so it says so rather than hanging.
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(ask.join());

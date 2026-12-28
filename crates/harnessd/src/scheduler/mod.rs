@@ -121,10 +121,9 @@ impl Live {
         self.0.lock().expect("the live runs").remove(&pid);
     }
 
-    /// The row whose run the process at `pid` is, when it is still the process recorded there.
-    /// A start time of 0 is a run whose start was never read, so it is matched on its pid alone -
-    /// the same rule the engine's own waits use. A pid nobody recorded is nobody's run, however
-    /// alive it is.
+    /// The row whose run the process at `pid` is, when it is still the process recorded there. A
+    /// start time of 0 is a run whose start was never read, so it is matched on its pid alone; a pid
+    /// nobody recorded is nobody's run, however alive it is.
     pub fn schedule_of(&self, pid: u32) -> Option<String> {
         let (id, start) = self.0.lock().expect("the live runs").get(&pid).cloned()?;
         letibot_tools::exec::procs::alive_edge(pid, start).then_some(id)

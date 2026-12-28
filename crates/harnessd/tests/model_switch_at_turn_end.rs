@@ -1,17 +1,6 @@
 //! A model switch takes effect when the turn ends, never inside one: a round re-issued on a new
-//! model would carry the old model's tool-call rounds of the current turn, which deepseek's
-//! thinking mode rightly refuses.
-//!
-//! Sessions against two loopback stubs through the daemon's socket, nothing mocked above it:
-//! * A - a switch during a running turn: the turn stays on the old model and ends FAILED, and the
-//!   new model's first request ends in a user message with no tool-call round after it.
-//! * B - a switch during a failing round's retries: every attempt still goes to the old model,
-//!   and the new one is sent nothing until the next prompt.
-//! * C - `[fallback]` follows the same rule for the daemon's own switch.
-//! * D - an interrupted turn still applies the pending switch.
-//!
-//! One test, four sessions in sequence: `XDG_CONFIG_HOME` is process-global and libtest runs a
-//! binary's tests in parallel. `slash.rs` has the same shape for the same reason.
+//! model would carry the old model's tool-call rounds, which deepseek's thinking mode rightly
+//! refuses. One test, four sessions, because `XDG_CONFIG_HOME` is process-global.
 
 use std::io::Write;
 use std::net::TcpListener;
@@ -223,8 +212,8 @@ fn new_model() -> Model {
     model(&[Act::Answer])
 }
 
-/// The model an INTERRUPT is measured on: the same tool round and refusal, and then a slow
-/// answer - so the operator's interrupt arrives at a round that is generating and is heard there.
+/// The model the interrupt scenario uses: the same tool round and refusal, and then a slow answer,
+/// so the operator's interrupt arrives at a round that is generating and is heard there.
 fn slow_model() -> Model {
     model(&[Act::ToolCall, Act::Refuse, Act::Slow])
 }
@@ -493,10 +482,9 @@ fn config(
     // No ladder unless a scenario asks for one. A 429 that names a reset time is not something
     // to wait out: the turn ends, which is what these scenarios need to see.
     cfg.http_retries = 0;
-    // And none of the daemon's outage rungs either (the rule, `store_writes.rs:47`):
-    // `Config::for_this_box` carries `endpoint_waits` of MINUTES, and a round whose failure is
-    // retryable is RE-TAKEN after each one, so the refusing door this file stands in would be
-    // waited out for an hour instead of ending the turn the scenario is about.
+    // And none of the daemon's outage rungs either: `Config::for_this_box` carries
+    // `endpoint_waits` of minutes, and a round whose failure is retryable is re-taken after each
+    // one, so the refusing door this file stands in would be waited out instead of ending the turn.
     cfg.endpoint_waits = Vec::new();
     // A limit with no reset is retried later rather than failed; this file's turns fail.
     cfg.limit_retry_rounds = 0;

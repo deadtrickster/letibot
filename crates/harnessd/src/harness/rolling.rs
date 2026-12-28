@@ -1,10 +1,6 @@
 //! Rolling compaction, level 1: chunk summaries written in a session's pauses, at batch priority,
-//! and a wall that composes its base from them with no summary turn. Off unless
-//! `LETIBOT_ROLLING_COMPACTION` is on; the fold at the wall is today's whenever no chunk is stored.
-//!
-//! The base a swap leaves is `segments + facts + tail`. Segments the transcript already opens with
-//! are carried byte for byte and new ones appended, so the door re-prefills from the first new
-//! segment on (`letibot_turn::chunks`).
+//! and a wall that composes its base from them with no summary turn. The base a swap leaves is
+//! `segments + facts + tail`, carried byte for byte so the door re-prefills from the new one on.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};

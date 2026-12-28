@@ -1,11 +1,6 @@
-//! A daemon started by a process that had the stop signals blocked still takes its stop.
-//!
-//! `letibot-mcp` blocks SIGTERM around the daemons it starts, and a signal MASK survives `exec`:
-//! the daemon inherits it, every thread it spawns inherits it, and its SIGTERM stays pending for
-//! ever - only SIGKILL takes it. Measured here: two `--parent-seat` daemons were still up 30s
-//! after SIGTERM, with no `signal:` line, and `letibot --restart` spent its turn for nothing.
-//!
-//! `pre_exec` sets the mask, which is the state the bridge hands a daemon over.
+//! A daemon started by a process that had the stop signals blocked still takes its stop:
+//! `letibot-mcp` blocks SIGTERM around the daemons it starts, and a signal mask survives `exec`, so
+//! the daemon inherits it. `pre_exec` sets the mask, which is the state the bridge hands it over.
 
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};

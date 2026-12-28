@@ -1,28 +1,6 @@
-//! A model that stops because "my context is full" when it is not gets told so.
-//!
-//! The model cannot see its own fill; the daemon can. The wall is the harness's to handle
-//! (`Config::at_the_wall`, `compact_at_the_wall`), so a model that stops "because of the wall" has
-//! stopped work the harness would have carried, on a guess.
-//!
-//! 1. Detect - [`find`] scores each sentence of a round's assistant text (fenced code skipped)
-//!    against [`EXEMPLARS`] and keeps the best one at or over [`FLOOR`]. Similarity rather than a
-//!    phrase list, because the excuse has no fixed wording.
-//! 2. Check the claim against the session's [`Fill`] in [`Check::judge`]. Below the wall the model
-//!    is told so ([`notice`]); at the wall, or with an unknown window, nothing is said.
-//! 3. Once per claim per user turn - a repeat after being told goes to the operator ([`REPEATED`]).
-//!
-//! Always on: the check is gated by a measurement, so a false positive costs one true line. Every
-//! claim is logged to [`LOG`], so the floor is tuned from what happened.
-//!
-//! A sentence is scored on a window of [`REACH`] terms either side of each [`ANCHORS`] noun, not on
-//! the whole sentence: the excuse is often a subordinate clause, and sentence cosine drowns it. The
-//! window must carry one of [`OWNERS`] (only this session's fill can be checked) and a capacity
-//! word ([`CAPACITY`], or [`ROOM_CAPACITY`] for `room`), and `carry` must name `session`. [`words`]
-//! maps `I`, `my` and `me` to [`SELF`] before the tokeniser drops them, and [`BACKGROUND`] prices
-//! the words every sentence uses, so an excuse's own words are the expensive ones.
-//!
-//! [`FLOOR`] is the smallest floor at which precision reaches 0.97 on a hand-labelled set of this
-//! box's sentences, kept out of git. `the_floor_is_measured_on_the_labelled_sentences` asserts it.
+//! A model that stops because "my context is full" when it is not gets told so: the model cannot see
+//! its own fill, the daemon can, and the wall is the harness's to handle. Scoring is similarity
+//! rather than a phrase list, because the excuse has no fixed wording.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;

@@ -1,7 +1,6 @@
-//! The pause of the idle plan-check: `/nag`, `/nag pause [DURATION]` `/nag resume`. A pause is
-//! one session's switch, on that session's row. While it stands the session's
-//! [`crate::sessions::TodoNagClock`] arms nothing but the pause's own end. A pause lasts at most
-//! one daemon's life: the next daemon opens the session with nags on and says so.
+//! The pause of the idle plan-check: `/nag`, `/nag pause [DURATION]`, `/nag resume`. A pause is one
+//! session's switch: [`crate::sessions::TodoNagClock`] arms nothing but its end, and it lasts at
+//! most one daemon's life - the next daemon opens the session with nags on and says so.
 
 use std::sync::OnceLock;
 use std::time::Duration;

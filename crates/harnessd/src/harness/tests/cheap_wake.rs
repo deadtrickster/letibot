@@ -336,13 +336,8 @@ fn a_passing_by_wake_keeps_the_prompt_on_a_door_whose_template_reads_the_switch(
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A held note is never a turn of its own. The room pushed a line nothing rang for - a peer's
-/// introduction, a post naming nobody that touches none of the seat's work - and the next bell
-/// (the room rings one every few seconds on a busy box) opened a turn that carried it alone. On a
-/// 425k session that was a full prompt per note, answered "Nothing pending." MEASURED 2026-12-25:
-/// five such turns in a day on one session, 2.1M prompt tokens. The wake now hands the notes back
-/// unacked, sends no request, rings nothing, and the next turn owed for a reason of its own says
-/// them under the one heading.
+/// A held note is never a turn of its own: the wake hands the notes back unacked, sends no request
+/// and rings nothing, and the next turn owed for a reason of its own says them under one heading.
 #[test]
 fn a_wake_whose_whole_take_is_held_notes_runs_no_turn() {
     let Some((mut h, seen, dir)) = a_harness_that_answers("s-r8188-notes") else {

@@ -1,9 +1,6 @@
 //! Replaying the corpus against the guard, which is how an oracle's scope stops being a grant and
 //! becomes a measurement: widening an [`letibot_tools::authorise::OracleScope`] is a configuration
-//! change with a measurement attached.
-//!
-//! [`shadow`] is the same corpus through the SHADOW's permission ask instead: the prompt and the
-//! brief it is shown, before and after a change to either.
+//! change with a measurement attached. [`shadow`] is the same corpus through the shadow's ask.
 
 pub mod shadow;
 
@@ -345,10 +342,9 @@ struct Prepared {
     workspace: String,
 }
 
-/// Build one stored row's request. `Err` is why the row cannot be replayed.
-///
-/// One body for both measurements - the brief arms and `--shadow-arm`'s - because two copies of
-/// this setup would drift and the two tables would stop describing the same calls.
+/// Build one stored row's request. `Err` is why the row cannot be replayed. One body for both
+/// measurements - the brief arms and `--shadow-arm`'s - because two copies of this setup would
+/// drift and the two tables would stop describing the same calls.
 fn request_of(
     db: &Store,
     row: &StoredAdjudication,

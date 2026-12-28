@@ -307,10 +307,9 @@ fn an_evicted_turn_is_offered_when_the_operator_refers_back() {
     assert!(quiet.tail().is_empty());
 }
 
-/// Plan 1.7's own clause, kept as a test: a session archived a month ago still answers a recall
-/// after the reap pass has aged its record streams out. The logs are that session's debug trail;
-/// what a recall reads is the store, which archiving never touches - and the room notes it never
-/// took, which are its record, are not aged out at all.
+/// A session archived a month ago still answers a recall after the reap pass has aged its record
+/// streams out: recall reads the store, which archiving never touches, and room notes, its
+/// record, are not aged out at all.
 #[test]
 fn a_session_archived_a_month_ago_is_still_recalled_after_its_logs_are_reaped() {
     let d = Dir::new("archived-reap");

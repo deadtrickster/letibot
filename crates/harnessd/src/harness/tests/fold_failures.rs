@@ -1,17 +1,6 @@
-//! The two classes of pre-wall fold that failed on lab2x1 (85 of 304 in seven days, 2026-12; the
-//! counts are `~/.local/share/letibot/metrics.db`'s `kind = 'compaction'` rows, `name = 'pre-wall'`).
-//!
-//! Class A, 49 failures: a session switched from `glm-coding` to `deepseek41` carried a ~700k-token
-//! ledger onto a door with a smaller window. The fold was planned in ledger units through the ratio
-//! the session LEFT, so its passes were mis-sized for the door that had to read them; every refused
-//! pass failed the whole fold, and the next attempt re-read every pass before it. Class B, 20
-//! failures on `darwin`: the summary turn ran its full length and ended without a record (a tool
-//! call proposed instead, an empty answer, a record cut by the cap), and the fold was lost with it.
-//! The "<3% shrink" the rows showed was the same unchanged ledger counted twice: `n2` was the raw
-//! ledger, which leaves out the late block `n1` carries.
-//!
-//! Every door here is this file's own listener on a loopback port, named by the fixture's own
-//! providers file; the operator's `~/.config/letibot/providers.toml` is never read.
+//! Pre-wall fold failures: a fold planned in the units of a provider the session left, and a
+//! summary turn that ends without a record. Every door here is this file's own loopback
+//! listener from the fixture's providers file, never the operator's own `providers.toml`.
 
 use super::*;
 use crate::config::CarriedScale;
@@ -396,11 +385,9 @@ fn switched(
     h
 }
 
-/// CLASS A. A ledger of ~2 MB - 500k tokens as the wide door counted it - on a door whose window is
-/// 262144 and whose tokenizer reads the same bytes 30% denser. The first pass is planned by the
-/// wide model's measurement and refused; the fold then plans every pass by the door's own count of
-/// the pass before, keeps what it has read, and lands. Nothing that answered is sent twice, and no
-/// request after a refusal is one the door's numbers had already refused.
+/// CLASS A. A ledger far past the window of the door it was switched to: the first pass, planned by
+/// the wide model's measurement, is refused, after which each pass is planned by the door's own
+/// count of the pass before and the fold lands. Nothing that answered is sent twice.
 #[test]
 fn an_oversized_ledger_after_a_switch_is_folded_in_passes_the_door_holds() {
     let door = Door::start();
@@ -473,10 +460,9 @@ fn an_oversized_ledger_after_a_switch_is_folded_in_passes_the_door_holds() {
     );
 }
 
-/// CLASS A, the fast failure. A door whose window, over the prefix and the record's own reserve,
-/// leaves nothing for a slice: the fold is refused before a single request, with the numbers, and
-/// the conversation is where it was. Before this branch the same fold sent its first pass to be
-/// refused, re-planned under a window still too large, and gave up after four attempts.
+/// CLASS A, the fast failure: a door whose window, over the prefix and the record's reserve, leaves
+/// nothing for a slice, so the fold is refused before a single request, with the numbers, and the
+/// conversation is where it was.
 #[test]
 fn a_door_with_no_room_for_a_slice_refuses_the_fold_before_asking_it() {
     let door = Door::start();
@@ -516,11 +502,9 @@ fn a_door_with_no_room_for_a_slice_refuses_the_fold_before_asking_it() {
     );
 }
 
-/// CLASS A, a door that will not read the fold. Every pass refused with numbers that keep naming a
-/// window just under what was asked: the fold re-plans under the door's count up to its bound and
-/// then stops with the door's numbers, in a handful of requests, instead of four restarts of every
-/// pass. (Before: the same ask went out up to `MAX_FOLD_ATTEMPTS` times per plan, each restart
-/// re-reading the passes before the refused one.)
+/// CLASS A, a door that will not read the fold: every pass refused with numbers naming a window
+/// just under what was asked, so the fold re-plans under the door's count up to its bound and stops
+/// with the door's numbers in a handful of requests.
 #[test]
 fn a_door_that_keeps_refusing_ends_the_fold_at_its_bound_with_the_numbers() {
     let door = Door::start();
@@ -561,8 +545,7 @@ fn a_door_that_keeps_refusing_ends_the_fold_at_its_bound_with_the_numbers() {
 
 /// CLASS B. An agentic door with its tools in the cached prefix answers the summary turn with a
 /// tool call: asked once more, with the attempt taken back and the record named, it writes the
-/// record and the fold lands. Before this the first such answer refused the fold, and the whole
-/// generation was spent for nothing - one of the shapes a `darwin` fold failed in at ~280 s.
+/// record and the fold lands.
 #[test]
 fn a_summary_that_proposes_a_tool_call_is_asked_once_more_and_the_fold_lands() {
     let door = Door::start();
@@ -717,9 +700,8 @@ fn a_cold_wake_fold_is_metered_on_the_sent_prompt_on_both_sides() {
 }
 
 /// The shortest record worth writing is the model's tokens, and the ledger pays the measured pair
-/// for them: on a byte ledger against a door counting four bytes a token, 2,000 tokens are about
-/// 8,000 ledger units. Held back in the model's tokens alone, the base a fold aimed at sat up to
-/// 6,000 under the wall it was judged against.
+/// for them: held back in the model's tokens alone, the base a fold aimed at sat under the wall it
+/// was judged against.
 #[test]
 fn the_shortest_record_is_held_back_at_its_ledger_cost() {
     let door = Door::start();
@@ -751,11 +733,9 @@ fn the_shortest_record_is_held_back_at_its_ledger_cost() {
     );
 }
 
-/// The in-place gate holds back the request the in-place turn is SENT - the cap of the record's own
-/// budget plus the ask - and not the largest record any window buys. On a door counting one token a
-/// byte, a conversation the window's arithmetic admits in place (`resident + 8192 + thinking`) sits
-/// with 19,000 to spare: under the 22,000 the gate held back, over the cap the turn is sent. It
-/// stays in place, one request carrying the whole conversation.
+/// The in-place gate holds back the request the in-place turn is sent - the record's own budget
+/// plus the ask - and not the largest record any window buys: a conversation the window's
+/// arithmetic admits in place stays in place, one request carrying the whole conversation.
 #[test]
 fn a_fold_the_window_admits_in_place_stays_in_place_when_the_door_holds_the_request() {
     let door = Door::start();
@@ -767,8 +747,8 @@ fn a_fold_the_window_admits_in_place_stays_in_place_when_the_door_holds_the_requ
     text.push_str(&"h".repeat(20_000 - text.len()));
     h.system_update(&text)
         .expect("the history turn must answer");
-    // The window in the door's own count of the conversation as it stands, with the old path's
-    // room to spare: the request the turn is sent is the conversation, its instruction and the cap.
+    // The window in the door's own count of the conversation as it stands, with room to spare: the
+    // request the turn is sent is the conversation, its instruction and the cap.
     let counted = door
         .asks()
         .last()

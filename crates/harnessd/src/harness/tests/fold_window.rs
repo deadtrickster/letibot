@@ -1,7 +1,6 @@
-//! The arithmetic a fold uses when the door it asked refused the prompt for length. The window the
-//! next attempt plans against comes from the door's own two numbers, and the one promise the retry
-//! loop rests on is that it is smaller than the window that was refused: an identical request must
-//! never go out twice.
+//! The arithmetic a fold uses when the door it asked refused the prompt for length: the window the
+//! next attempt plans against comes from the door's own two numbers, and is smaller than the window
+//! that was refused, since an identical request must never go out twice.
 
 use super::*;
 use crate::config::{CarriedScale, ProviderConfig};
@@ -15,11 +14,9 @@ fn refusal(requested: Option<u64>, limit: Option<u64>) -> ContextLengthRefusal {
     }
 }
 
-/// The field body, in its own numbers: a session holding 718528 tokens on a 1M model was
-/// switched to a 262144 one, and its fold prompt came back refused at 265432 - the estimate that
-/// sized it was the model the session left. The next plan is the room the door named, less what a
-/// fold also asks to write and less the margin; it is smaller than the window it replaces, and it
-/// is not a collapse to a tenth of the window for an overshoot of 1.2%.
+/// The next plan is the room the door named, less what a fold also asks to write and less the
+/// margin: smaller than the window it replaces, and not a collapse to a tenth of it for a small
+/// overshoot.
 #[test]
 fn the_next_window_is_the_rooms_the_door_s_own_numbers_leave() {
     let next = wall::fold_window_after_refusal(
@@ -88,9 +85,8 @@ fn a_refusal_that_names_no_numbers_halves_the_budget() {
 }
 
 /// A fold planned on the standing measurement keeps a margin only when that measurement belongs to
-/// ANOTHER model, which is the standing state after a switch to a smaller window. A window measured
-/// on the door answering - or one nothing is measured on at all, where the plan is in the same
-/// units as the count - is planned whole, because a margin there is a fold smaller than it needs.
+/// another model; a window measured on the door answering - or nothing measured at all, where the
+/// plan is in the same units as the count - is planned whole.
 #[test]
 fn a_fold_planned_on_another_model_s_measurement_keeps_the_margin() {
     let mut cfg = Config::for_this_box("/tmp");

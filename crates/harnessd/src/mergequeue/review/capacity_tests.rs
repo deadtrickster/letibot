@@ -388,7 +388,7 @@ fn a_reviewer_with_no_free_vm_slot_waits_uncounted_and_is_reviewed_when_a_slot_f
 #[test]
 fn a_wait_past_thirty_minutes_raises_once_with_firecodes_sudo_lines() {
     let w = World::new("long", &[Next::NoSlot, Next::NoSlot, Next::NoSlot]);
-    // The wait began 31 minutes ago: a claim and a capacity refusal written then.
+    // The wait began past the raise threshold: a claim and a capacity refusal written then.
     let then = gate::now_ms() - 31 * 60_000;
     let s = w.store();
     let me = w.me();

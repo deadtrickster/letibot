@@ -169,10 +169,9 @@ fn a_reviewer_refuses_whole_suites_unless_its_project_opts_in() {
     assert!(refuses(&no_project), "--no-project-config reads no opt-in");
 }
 
-/// a seat the daemon refused a shell keeps the job verbs. They
-/// read and shape output a seat may still be shown - its own from an earlier open, a child's - and
-/// `crates/harnessd/tests/wired.rs`'s runner row is the same decision at the wiring level. Only
-/// `bash` goes, and this is the pure seam that says so without a boundary to build.
+/// A seat the daemon refused a shell keeps the job verbs: they read and shape output a seat may
+/// still be shown, and only `bash` goes. This is the pure seam that says so without a boundary to
+/// build.
 #[test]
 fn a_seat_refused_a_shell_keeps_the_job_verbs() {
     use crate::config::Seat;

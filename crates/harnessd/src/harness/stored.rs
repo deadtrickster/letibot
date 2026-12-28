@@ -9,10 +9,9 @@ use letibot_transcript::{SystemOrigin, TranscriptItem};
 use super::Harness;
 use super::wall::counted;
 
-/// What the next request will actually SEND for one row, in ledger tokens: the item as it will be
-/// sent, never the stored row's count when the payload it was counted from is bigger than the cap
-/// its tool renders under. A provider door renders items to text and carries the capped form; a local
-/// door sends the ledger's own tokens, which ARE the prompt, so its count stands.
+/// What the next request sends for one row, in ledger tokens. A provider door renders the capped
+/// form, so an over-cap payload costs less than its stored count; a local door sends the ledger's
+/// own tokens, which are the prompt, so its count stands.
 pub(crate) fn sent_row_tokens(
     vocab: &Vocab,
     item: &TranscriptItem,
@@ -114,10 +113,9 @@ impl Harness {
         )
     }
 
-    /// The prompt split into the six parts the compaction row's `sent_after` is summed from, on the
-    /// same basis [`Harness::sent_len`] uses: `system`, `tools` and `template` split the stable
-    /// prefix, `summary` is the leading run of `Update` system rows (0 when none) and `tail` the rest,
-    /// and `late` is the late block. The six sum to [`Harness::sent_len`] exactly.
+    /// The prompt split into the six parts the compaction row's `sent_after` sums over, on the same
+    /// basis as [`Harness::sent_len`]: `system`, `tools` and `template` split the stable prefix,
+    /// `summary` is the leading `Update` system rows, `tail` the rest, `late` the late block.
     pub(crate) fn sent_parts(&self) -> crate::instruments::SentParts {
         let vocab = self.engine.vocab();
         let prefix = u64::from(self.session.ledger.prefix_len());

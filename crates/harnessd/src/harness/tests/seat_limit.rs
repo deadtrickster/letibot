@@ -1,12 +1,6 @@
-//! A door that states `max_concurrent` is not entered when the server behind it says every
-//! seat is working. The count is read at the SERVER, so the sessions other hosts are running there
-//! hold a seat in it too. the count is its `/metrics` gauges and the capacity is the key
-//! capped by `/props` `parallel_max`, because a server run `--parallel 1 --parallel-max 2` lists
-//! one seat until it opens the second for a request that needs one. The slot list is the fallback,
-//! and there its own count still caps the key, so a `3` on a box that says it has one slot is one
-//! seat. A door with no key is today's door, however busy its server, and a server that answers
-//! neither `/metrics` nor `/slots` is said once and let through — a limit nobody will answer
-//! questions about is not enforced.
+//! A door that states `max_concurrent` is not entered when the server behind it says every seat is
+//! working: the count is read at the server, so the sessions other hosts run there hold a seat too.
+//! A door with no key is today's door, however busy its server.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -234,8 +228,8 @@ fn a_door_that_states_no_seats_is_entered_however_busy_its_server_is() {
     );
 }
 
-/// The server sets the capacity when it lists FEWER seats than the key — and only when its gauges
-/// are what this box has to go on: a `3` on a box that answers with one working slot and no
+/// The server sets the capacity when it lists fewer seats than the key - and only when its gauges
+/// are what there is to go on: a `3` against a server answering with one working slot and no
 /// `/metrics` is one seat, so the second session is refused at 1/1 rather than queued inside it.
 #[test]
 fn the_server_sets_the_capacity_when_it_lists_fewer_seats_than_the_key() {
@@ -277,10 +271,9 @@ fn a_door_that_opens_seats_on_demand_is_not_full_at_one_listed_slot() {
     );
 }
 
-/// The same box with both seats working: the refusal carries 2/2 — the key's two, counted from the
-/// gauges — where the slot list still holds a single entry, and one request queued in the server is
-/// the second seat taken. One fixture box: `letibot_testenv`'s env lock is not reentrant, so a test
-/// that opened a second one here would wait on it forever.
+/// The same door with both seats working: the refusal carries 2/2 - the key's two, counted from
+/// the gauges - where the slot list still holds a single entry. One fixture box:
+/// `letibot_testenv`'s env lock is not reentrant, so a second one here would wait forever.
 #[test]
 fn the_gauges_carry_the_numbers_a_full_door_is_refused_with() {
     let (url, answer) = slots_server_with_metrics(200, &slot_list(1, 1), Some(&gauges(2, 0)));

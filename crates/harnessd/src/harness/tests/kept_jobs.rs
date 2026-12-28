@@ -17,14 +17,9 @@ impl Scratch {
             letibot_sessionlog::registry::now_ms()
         ));
         std::fs::create_dir_all(&p).unwrap();
-        // The REAL path, because these tests hand absolute paths to a JOB - and a job under a wide
-        // seat runs in a view whose project is bound at its canonical path. `confine::prepared`
-        // makes every path the view names real precisely because bwrap cannot create a destination
-        // under a link whose target is not in the view; and `scratch_root()` answers the ALIAS
-        // `/tmp/lbt-<pid>` whenever `$TMPDIR` is longer than `SHORT_ROOT`. So a fixture spelled
-        // through the alias names a file the job never sees, and the job spins for ever on a
-        // `let-go` that is right there (`the job's own process never ended`, deterministic
-        // under gate-env, whose `TMPDIR=/var/tmp/letibot-gate/checkwt` is 28 bytes).
+        // The real path: these tests hand absolute paths to a job, and a job under a wide seat runs
+        // in a view bound at its canonical path. `scratch_root()` answers an alias when `$TMPDIR`
+        // is long, so a fixture spelled through it names a file the job never sees.
         let real = std::fs::canonicalize(&p).unwrap_or(p);
         Scratch(real)
     }
@@ -220,12 +215,9 @@ fn until(f: impl FnMut() -> bool) -> bool {
     crate::testing::wait_until(crate::testing::PATIENCE, f)
 }
 
-/// The stamp the SPAWN recorded for this job, `start:<ticks>`: the value a restart writes into the
-/// job's row, and the only fact a test needs to say "the row names the process the spawn started".
-///
-/// It is read from the job and not re-derived from `/proc`: the spawn takes that read at its join,
-/// so a second one is a second chance to lose the race with a process that ends at once - which is
-/// exactly the `pid <n> never had a stamp` failure `kept_jobs` gave under load.
+/// The stamp the spawn recorded for this job, `start:<ticks>`: the value a restart writes into the
+/// job's row. It is read from the job and not re-derived from `/proc`, since a second read is a
+/// second chance to lose the race with a process that ends at once.
 fn stamp_of(host: &dyn letibot_tools::ProcessHost, id: &letibot_tools::exec::JobId) -> String {
     let stamp = host
         .identity_of(id)
@@ -295,11 +287,9 @@ fn a_new_daemon_adopts_a_kept_job_and_says_so_once() {
     );
 }
 
-/// The daemon that takes a kept job back WATCHES it: the end it reaches under this daemon is
-/// noticed here - the row stops reading `running`, the pane stops drawing it, and the store holds
-/// the ending as one owed to the model - so a later restart does not find an ending nobody was
-/// told about. Measured on: a job reattached at one restart and ended a moment later was
-/// still `running` at the next one.
+/// The daemon that takes a kept job back watches it: the end it reaches there is noticed - the row
+/// stops reading `running`, the pane stops drawing it, and the store holds the ending as one owed
+/// to the model - so a later restart does not find an ending nobody was told about.
 #[test]
 fn a_reattached_jobs_end_is_noticed_by_the_daemon_that_adopted_it() {
     let _one = crate::testing::serial_stamps_still_env();
@@ -689,11 +679,9 @@ fn a_restart_keeps_the_job_through_every_stop_step_and_the_next_daemon_takes_it_
     assert!(text.contains("still running, reattached"), "{text}");
 }
 
-/// A CHILD's host job is kept by a restart exactly as a root session's is - the scope is left
-/// alone, the rows say `detached`, and the daemon that brings the child back takes the job over and
-/// hands the child its end. Measured on: three of a child's jobs were killed with
-/// `killed by the session scope ending` at the restart that was supposed to keep them, because a
-/// child's own ending settled its estate and ended every scope it held.
+/// A child's host job is kept by a restart exactly as a root session's is - the scope is left
+/// alone, the rows say `detached`, and the daemon that brings the child back takes the job
+/// over and hands the child its end.
 #[test]
 fn a_childs_host_job_is_kept_by_a_restart_and_its_end_reaches_the_child_that_comes_back() {
     let _one = crate::testing::serial_stamps_still_env();

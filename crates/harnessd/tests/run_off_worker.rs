@@ -727,11 +727,9 @@ fn sigint_ignored() -> bool {
         .is_some_and(|mask| mask & 0b10 != 0)
 }
 
-/// Esc at a head, on a `! sleep 600`: the `InterruptShell` frame reaches the run's own wait loop,
-/// the run ends at once on the interrupt, and its row says it was interrupted and how it ended.
-/// The test makes its own process ignore SIGINT and SIGQUIT first - a daemon started under a
-/// wrapper or a screen inherits exactly that - so the proof is that the run still takes the
-/// interrupt.
+/// Esc at a head, on a `! sleep 600`: the `InterruptShell` frame reaches the run's own wait loop and
+/// ends it at once, with a row saying it was interrupted. The process ignores SIGINT and SIGQUIT
+/// first - as a daemon under a wrapper or a screen inherits - so the proof is it still takes it.
 #[test]
 fn an_interrupt_frame_stops_the_bang_run_and_its_row_says_how_it_ended() {
     let Some(_) = letibot_harnessd::vocab_gguf() else {

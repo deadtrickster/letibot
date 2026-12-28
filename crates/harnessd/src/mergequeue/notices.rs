@@ -1066,9 +1066,9 @@ mod tests {
     use super::*;
     use letibot_tokencore::store::HealthState;
 
-    /// The red `main` the operator pasted, as the store holds it: `bin/firecode test` failed at 60bf819c
-    /// in firecode, its output cut at the front the way `gate::tail` cuts it and ending with the gate's
-    /// memory line.
+    /// The red `main` the operator pasted, as the store holds it: a `bin/firecode test` step that
+    /// failed in firecode, its output cut at the front the way `gate::tail` cuts it and ending with
+    /// the gate's memory line.
     fn firecode_red() -> TargetHealth {
         let mut out = String::from("… [12500 byte(s) dropped from the front]\n");
         for i in 0..96 {

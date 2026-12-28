@@ -454,9 +454,8 @@ impl Harness {
     }
 
     /// The one row for the findings nobody has been told yet, and no row at all when every one of
-    /// them is about an action this session already met. The monitor re-reads every row since the
-    /// last operator prompt at each turn end, so a turn that did nothing finds the same action
-    /// again: told once, it is not told again at a later turn end or at a turn a restart wakes.
+    /// them is about an action this session already met: the monitor re-reads every row since the
+    /// last operator prompt at each turn end, and what was told once is not told again.
     fn file_monitor_findings(
         &mut self,
         found: &[crate::shadow::overreach::Finding],

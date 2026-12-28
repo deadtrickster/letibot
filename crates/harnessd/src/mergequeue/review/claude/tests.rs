@@ -166,10 +166,9 @@ fn a_decision_outside_the_set_is_refused_by_name() {
     assert!(read_stdout(none).unwrap_err().contains("`decision`"));
 }
 
-/// The headless door is asked the same question the native reviewer is: an answer on every
-/// test the change deletes, renames or rewrites. The field is in the schema, carries the two words,
-/// and each item must name the test it answers - while staying OPTIONAL, so a change with nothing
-/// flagged is not asked to invent an answer.
+/// The headless door is asked the same question the native reviewer is: an answer on every test the
+/// change deletes, renames or rewrites. The field carries the two words and each item names its
+/// test, while staying optional so a change with nothing flagged is not asked to invent an answer.
 #[test]
 fn the_schema_asks_for_an_answer_on_each_changed_test() {
     let s = schema();

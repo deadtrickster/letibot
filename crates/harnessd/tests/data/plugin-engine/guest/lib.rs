@@ -1,28 +1,12 @@
-//! The four hook kinds and nothing else - the guest behind `../plugin.wasm`.
-//!
-//! Every hook this host runs is a `(ptr, len) -> i32` call through rano's ABI v1: the input is
-//! (ptr, len) in this module's memory, and the answer is the offset of an 8-byte result block -
-//! `out_ptr` and `out_len` as little-endian `u32`s - or `-1` for *unchanged*. A hook that answers a
-//! constant needs no allocator, no copy and no import, so this is the whole of it: four exports
-//! over four static sentences.
-//!
-//! `condition_engine` is named rather than numbered because a condition's name is the word a
-//! `monitor` call asks for (`{"plugin": "engine"}`), the same way `notice_job` names the notice
-//! KIND it rewords (`docs/plugins-plan.md`).
-//!
-//! # How `../plugin.wasm` was built, and how to build it again
+//! The four hook kinds and nothing else - the guest behind `../plugin.wasm`: four exports over four
+//! static sentences, each a constant, so no allocator, no copy and no import. `condition_engine` is
+//! named rather than numbered: a condition's name is the word a `monitor` call asks for.
 //!
 //! ```sh
 //! rustc --edition 2021 --crate-type cdylib --target wasm32-unknown-unknown \
 //!       -C opt-level=s -C panic=abort -C debuginfo=0 \
 //!       -o plugin.wasm lib.rs
 //! ```
-//!
-//! It is committed rather than built by the test for the reason `plugins/examples/plan-dashboard`'s
-//! module is: a test that shells out to a compiler is a test that fails on a box without a wasm
-//! target, and a module this small never changes. It has no imports at all, which is what rano's
-//! linker grants by default (a plugin's capabilities are letibot's looks, enforced in Rust, not
-//! rano capabilities).
 
 #![no_std]
 

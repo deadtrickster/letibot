@@ -709,9 +709,7 @@ fn a_host_line_between_others_does_not_wake_a_project_session() {
 
     // The host room's chatter between two others: one of my project's sessions naming a seat of
     // another. A mention is the one way a session's host-room line is admissible without being an
-    // announcement, and an announcement now says what it is and wakes the whole room - so it
-    // cannot be the vehicle for "chatter between others" any more. Neither line is mine, and
-    // neither is a room I sit in.
+    // announcement, and neither line is mine or in a room I sit in.
     same.call(
         "say",
         &serde_json::json!({"room": "host",

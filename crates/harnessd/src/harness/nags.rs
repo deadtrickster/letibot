@@ -257,10 +257,9 @@ impl Harness {
         let resolved = board.resolve_waits(
             |need| match need {
                 TodoNeed::Job { handle } => {
-                    // Only a word that says the job ENDED frees the wait. A row still reading
-                    // `running` has no ending to report, and a handle with no row at all is an
-                    // absence: freeing on it would end a wait nothing can speak for (pinned by
-                    // `lost_job_waits::a_handle_the_store_never_heard_of_keeps_its_wait`).
+                    // Only a word that says the job ended frees the wait. A row still reading
+                    // `running` has no ending to report, and a handle with no row is an absence:
+                    // freeing on it would end a wait nothing can speak for.
                     let state = match self.job_fate(handle) {
                         JobFate::Running => return None,
                         _ if graced(handle) => return None,
@@ -270,13 +269,9 @@ impl Harness {
                         JobFate::Lost => letibot_tokencore::store::LOST_AT_RESTART.to_string(),
                         JobFate::Unknown => return None,
                     };
-                    // The instant is DECORATION and the `?`s are not this closure's: a plain block
-                    // is not a try scope, so `?` here returned from the whole `|need| match need`
-                    // closure - "the condition is not met" - and a session with no store, a store
-                    // read that failed, a row whose `updated_ms` is NULL, or a job that ended in the
-                    // live table before its row was written left the row waiting for ever over a job
-                    // that had ended. An inner closure gives the `?`s their
-                    // own scope and `at` its `None`.
+                    // The instant is decoration, and a plain block is not a try scope: an inner
+                    // closure gives these `?`s their own scope, so a missing store or row leaves
+                    // `at` as `None` rather than dropping the whole wait.
                     let at = (|| {
                         let store = self.store.as_ref()?;
                         let ms = store.job_updated_ms(&self.cfg.session_id, handle).ok()??;
@@ -320,10 +315,9 @@ impl Harness {
                         Err(_) => None,
                     }
                 }
-                // A merge-queue row: LANDED closes the todo (the second closure does it, in this same
-                // write) and says so; a row that ended without landing frees the wait and leaves the row
-                // open, with the reason. An id that names nothing is no answer - an absence is not an
-                // ending.
+                // A merge-queue row: landed closes the todo (the second closure does it, in this
+                // same write) and says so; a row that ended without landing frees the wait and
+                // leaves the row open. An id naming nothing is no answer.
                 TodoNeed::Queue { id } => {
                     let store = self.store.as_ref()?;
                     let row = merge_row_of(store, id).ok().flatten()?;
@@ -439,10 +433,9 @@ impl Harness {
         self.nag_next
     }
 
-    /// Take the fact that the last plan-check was SAID FOR THE RECORD: it named no act, so
+    /// Take the fact that the last plan-check was said for the record: it named no act, so
     /// `nag_turn` published the line and opened no turn. Whoever holds the clock records that
-    /// delivery as said here, because the shared tail - which would have done it - never ran.
-    /// Taken rather than read, so one check cannot be said for two.
+    /// delivery as said here; taken rather than read, so one check cannot be said for two.
     pub fn take_nag_for_the_record(&mut self) -> bool {
         std::mem::take(&mut self.nag_for_the_record)
     }
@@ -582,13 +575,12 @@ impl Harness {
         // what reaches a session that has a plan and nobody typing.
         let riding = self.batch_riding_in();
         // Two checks name nothing for the model to do - the plan is parked on a person's answer,
-        // or this is the re-ask of a wait that reports its own ending. Either would spend a whole
-        // prefill to read "keep waiting", so the line is logged as a warning instead and marked
-        // said; what ends the wait wakes the session by itself. Two things still spend the turn:
-        // a batch waiting to ride in, and a stale-prompt sentence the model has not heard. The
-        // test is on the words after the layer has had them, so a layer that turns either line
-        // into an act gets its turn.
-        // The take answers an empty batch rather than none, and held room notes open no turn.
+        // or this is the re-ask of a wait that reports its own ending - and either would spend a
+        // whole prefill to read "keep waiting". What ends the wait wakes the session by itself.
+
+        // Two things still spend the turn: a batch waiting to ride in, and a stale-prompt sentence
+        // the model has not heard, with the test on the words after the layer has had them. The
+        // take answers an empty batch rather than none, and held room notes open no turn.
         let nothing_rides = riding
             .as_ref()
             .is_none_or(|now| now.is_empty() || now.notes_only());
@@ -862,9 +854,9 @@ impl Harness {
 }
 
 /// The merge row a queue need names: the id `queue enqueue` answered is a REVIEW row's, and the
-/// landing that answers it is the merge row that names that review. So both spellings are read, and
-/// the merge row - which is where `landed`, `failed`, `withdrawn` and the sha live - is what comes
-/// back.
+/// landing that answers it is the merge row naming that review. Both spellings are read, and the
+/// merge row - where `landed`, `failed`, `withdrawn` and the sha live - is what comes back.
+
 /// When the plan-check may next run after the provider refused `run.0` turns in a row: an hour
 /// after the last, doubling, at most eight. `None` once that has passed, so the check due then
 /// runs as the probe; a hold left in the past would re-arm the clock at a deadline already spent.

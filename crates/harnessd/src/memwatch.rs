@@ -60,10 +60,9 @@ fn large(size: usize, how: &str) {
         return;
     }
     LARGE.fetch_add(1, Ordering::Relaxed);
-    // The count stands whatever the level says - `heap()` answers with it - but the line and
-    // its backtrace are the `debug` class, and the backtrace is the expensive half: captured
-    // and thrown away at the default level, it is the daemon spending cycles on a log nobody
-    // is reading. One atomic load gates both.
+    // The count stands whatever the level says - `heap()` answers with it - but the line and its
+    // backtrace are the `debug` class, and a backtrace captured and thrown away is the daemon
+    // spending cycles on a log nobody reads. One atomic load gates both.
     if !crate::loglevel::at_least(crate::loglevel::Level::Debug) {
         return;
     }
@@ -163,10 +162,8 @@ fn watch(registry: Arc<Registry>, every: Duration, leaf: Option<PathBuf>) {
         let (live, peak, large_n) = heap();
         let census = registry.census();
         let threads = thread_names();
-        // The per-minute reading is the `debug` class: every daemon wrote one a minute whatever
-        // it was doing, and on a box with a dozen daemons that is the log - the 20 MB one this
-        // demotion answers was 99.9% these lines. The readings still go to the instruments
-        // (the metrics DB) whatever the level says; the alarms below still print.
+        // The per-minute reading is the `debug` class. The readings still go to the instruments
+        // (the metrics DB) whatever the level says, and the alarms below still print at any level.
         log_debug!(
             "memwatch: {}",
             summary(rss, live, peak, large_n, threads.values().sum(), &census)
@@ -357,10 +354,8 @@ pub fn creep(before: &BTreeMap<String, i64>, now: &BTreeMap<String, i64>) -> Str
 }
 
 /// How many readings a daemon gets before its growth can be creep. The first minutes of a daemon
-/// are loading - the registry, the stores, the first session's rows - and the resident count climbs
-/// while nothing the census names has grown yet. The 12-24 sweep saw `memory_creep` on a daemon
-/// four minutes old, at 715 MiB, with nothing wrong; ten readings is the first age at which three
-/// growing ones say something about a leak rather than about a start.
+/// are loading - the registry, the stores, the first session's rows - and the resident count
+/// climbs while nothing the census names has grown, so ten is the first age a leak can be said.
 pub const WARMUP_READINGS: u64 = 10;
 
 /// When a creep is news, kept by the watchdog: the first reading of an episode, and then each
@@ -373,10 +368,9 @@ pub struct Creep {
 }
 
 impl Creep {
-    /// Whether `creeping` consecutive growing readings, with the census unable to account for
-    /// them, are worth another notice. A reading that does not grow ends the episode, and a daemon
-    /// younger than [`WARMUP_READINGS`] has none to give: `tick` is the reading's number since the
-    /// watchdog started.
+    /// Whether `creeping` consecutive growing readings, with the census unable to account for them,
+    /// are worth another notice. A reading that does not grow ends the episode, and a daemon
+    /// younger than [`WARMUP_READINGS`] has none to give: `tick` is the reading's number.
     pub fn says(&mut self, creeping: u32, unaccounted: bool, tick: u64) -> bool {
         if creeping == 0 {
             self.said_at = 0;

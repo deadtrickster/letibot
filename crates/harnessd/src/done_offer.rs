@@ -22,8 +22,8 @@ pub const COMMITS: usize = 200;
 pub const LOG: &str = "done-offers.jsonl";
 
 /// The file the session's cut point is kept in, beside the log: `HEAD` at the session's first
-/// turn. A package is cut from a commit whose subject names its own brief (the TODO entry it is
-/// for), so the base and the history under it are never offered as the session's work.
+/// turn. A package is cut from a commit whose subject names its own brief, so the base and the
+/// history under it are never offered as the session's work.
 pub const CUT: &str = "cut-point";
 
 /// One record: a commit with the score that earned it. `commit` stays so older log rows still parse.

@@ -41,8 +41,8 @@ fn within<T: Send>(what: &str, f: impl FnOnce() -> T + Send) -> T {
 }
 
 /// Every process on this box whose command line names the rig's directory - the "host" is a
-/// directory here, so this is what *still running on the host* looks like: a step's launcher is
-/// `bash <rig>/…/run/step-N.sh`, and the step itself is that launcher's group.
+/// directory here, so this is what a step still running on the host looks like: a launcher is
+/// `bash <rig>/.../run/step-N.sh`, and the step itself is that launcher's group.
 fn running_under(rig: &Rig) -> Vec<String> {
     let out = std::process::Command::new("ps")
         .args(["-eo", "command"])
@@ -422,9 +422,9 @@ fn a_step_that_outlives_the_deadline_is_killed_on_the_host() {
     }
 }
 
-/// A fake ssh whose polls are slow. The steps are `echo`s and finish in milliseconds; what
-/// takes the time is the QUESTION, because the machine was busy compiling something else. The first
-/// poll sleeps twelve seconds (longer than the ten a poll was once allowed), the second 35.
+/// A fake ssh whose polls are slow. The steps are `echo`s and finish at once; what takes the
+/// time is the question, as on a machine busy compiling: the first poll sleeps past the poll's
+/// bound, and the second longer still.
 const SLOW_POLL_SSH: &str = "#!/bin/bash\n\
      export HOME=\"$FAKE_HOME\"\n\
      export PATH=\"$FAKE_PATH\"\n\
@@ -454,9 +454,9 @@ const SLOW_POLL_SSH: &str = "#!/bin/bash\n\
 fn a_slow_poll_is_asked_again_and_does_not_kill_the_step() {
     let _only = only_rig();
     let rig = Rig::new("slowpoll", SLOW_POLL_SSH);
-    // The gate's deadline is far above what these two steps cost, the 12 s and the 35 s the
-    // fake host spends answering included: what this test measures is the RETRY, and a deadline a
-    // loaded box could reach would measure the box instead.
+    // The gate's deadline is far above what these two steps cost, the fake host's answering
+    // included: what this test measures is the retry, and a deadline a loaded box could reach
+    // would measure the box instead.
     let run = rig.gate(&["echo the first step", "echo the second step"], 300);
     assert_eq!(run.verdict, GateVerdict::Passed, "{run:#?}");
     assert_eq!(run.steps[0].outcome, MergeGateOutcome::Passed);
@@ -472,8 +472,8 @@ fn a_slow_poll_is_asked_again_and_does_not_kill_the_step() {
         run.steps[1]
     );
     // The miss was asked again - the host's own count of the polls it was given. Its second
-    // answer sleeps 35 s, past the 30 s a poll is allowed, so a third ask can only happen if the
-    // miss was retried rather than read as a verdict about the step.
+    // answer sleeps past the bound a poll is allowed, so a third ask can only happen if the miss
+    // was retried rather than read as a verdict about the step.
     let asked = std::fs::read_to_string(rig.dir.join("home/polls"))
         .map(|s| s.trim().parse::<u32>().unwrap_or(0))
         .unwrap_or(0);
@@ -659,7 +659,7 @@ fn a_machine_that_cannot_meet_the_demand_blocks_the_step() {
     assert!(!run.steps[0].output.contains("TAKEN OFF"), "{run:#?}");
 }
 
-/// A machine that HAS the apparatus runs the project's step exactly as it was written, and the
+/// A machine that has the apparatus runs the project's step exactly as it was written, and the
 /// row says nothing - a gate on a box with everything is byte for byte what it was.
 #[test]
 fn a_machine_with_the_apparatus_runs_the_demand_as_the_project_wrote_it() {

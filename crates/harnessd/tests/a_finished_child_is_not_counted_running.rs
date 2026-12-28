@@ -1,11 +1,6 @@
-//! A child that has ANSWERED must not be counted as running by its parent.
-//!
-//! The count is the `[subagents (N running)]` line of the `harness` view (`harnessd::facts`), and
-//! the word it reads is the child's row on the PARENT's hub - not the store's `subagent_run` row.
-//! Two acts can leave that row on a word that is not an ending: a later turn that said no ending,
-//! and a note that says one field and wipes the rest (the fold, in `crates/sessionlog/src/view.rs`).
-//! Every door that can run a child's later turn is named by `place_of` below; the daemon worker's
-//! door is the crate's own and is pinned in `harness::tests::worker_door`.
+//! A child that has answered must not be counted as running by its parent. The count is the
+//! `[subagents (N running)]` line of the `harness` view, read off the child's row on the parent's
+//! hub and not the store's `subagent_run` row. Every door that can run a later turn is named here.
 
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
@@ -237,8 +232,7 @@ enum Place {
 
 /// The census: each door of the tail, and where a child's later turn of that door is run. The match
 /// is exhaustive on purpose - a new `turn_tail::Door` variant must say which place it holds before
-/// this file compiles. A door that reaches a child's later turn by a NEW route belongs here AND in
-/// `ALL_DOORS`.
+/// this file compiles. A door that reaches a child's later turn by a new route belongs here too.
 fn place_of(door: &Door) -> Place {
     // `serve_child_with` answers an operator's line at `children.rs:1878` and `:1903` and hears a
     // parent's message at `:1928`; each is `later_turn`, which owes the row its ending.
@@ -316,10 +310,9 @@ fn the_census_names_every_door_and_where_its_row_is_said() {
     }
 }
 
-/// A turn that RAN says its ending on the parent's hub, whatever the door announced going in.
+/// A turn that ran says its ending on the parent's hub, whatever the door announced going in.
 /// `a_later_turn_runs` decides which doors say `running` first, and the ending is a different
-/// question: a row left on the word of the turn BEFORE this one is read as work still running. The
-/// doors come out of `place_of`; the `wake` row is the shape the report was met at.
+/// question: a row left on the word of the turn before this one is read as work still running.
 #[test]
 fn every_door_a_childs_own_thread_runs_says_its_ending() {
     for door in ALL_DOORS
@@ -393,10 +386,8 @@ fn no_door_says_an_ending_for_a_turn_that_did_not_run() {
 }
 
 /// The route the report was met at, end to end: a child parked on a job of its own is reached by a
-/// parent's MESSAGE, runs a later turn, answers - and a note about its model is then said on that
-/// same row. The count lets go only if the turn says its ending AND a note carrying one field
-/// leaves the rest standing, which is the fold in `crates/sessionlog/src/view.rs`: it replaced the
-/// row and put the child back on the wall under its own answer.
+/// parent's message, runs a later turn, answers - and a note about its model is then said on that
+/// same row. The count lets go only if the turn says its ending and the fold keeps the rest.
 #[test]
 fn a_parents_message_to_a_parked_child_is_answered_and_a_model_note_keeps_it_answered() {
     let mut a = a_child("parents-message", true);

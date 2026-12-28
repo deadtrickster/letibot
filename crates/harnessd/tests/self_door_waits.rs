@@ -1,10 +1,6 @@
-//! A `hosting = "self"` door that refuses a connection is usually our own server restarting,
-//! so a refused connection is retried briefly (three tries over five seconds) and answers
-//! when the door comes back inside that bound. A cloud door keeps the fail-fast.
-//!
-//! The self door's brief bound became a restart ladder - 2 s doubling, capped at 30 s per
-//! wait, up to an hour in total - and the waiting is said once as a notice, not per attempt. After
-//! each wait the door is probed cheaply and the round is sent again only once it answers.
+//! A `hosting = "self"` door that refuses a connection is usually our own server restarting, so it
+//! is retried on a doubling ladder capped per wait and in total, said once as a notice, with the
+//! door probed between waits; a cloud door keeps the fail-fast.
 
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
@@ -232,9 +228,9 @@ fn a_self_door_that_refuses_for_twenty_seconds_then_answers() {
     );
 }
 
-/// Refused past the whole budget, the turn fails with the ending that names the window and
-/// offers `/retry`. The budget is shortened here so the test does not wait an hour; the waits are
-/// still the real 2 s doubling and the door is probed between sends.
+/// Refused past the whole budget, the turn fails with the ending that names the window and offers
+/// `/retry`. The budget is shortened here so the test need not wait it out; the waits are still the
+/// real doubling, with the door probed between sends.
 #[test]
 fn a_self_door_refused_past_the_budget_fails_with_todays_sentence_and_the_waited_time() {
     let scratch = letibot_sessionlog::testing::scratch("letibot-self-door-over-budget");

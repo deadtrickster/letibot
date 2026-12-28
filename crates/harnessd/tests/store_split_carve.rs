@@ -1,8 +1,6 @@
-//! Carving one project at a time out of `sessions.db`: one key's file is written and verified,
-//! the key recorded, and only then its rows deleted, so other projects' daemons keep running.
-//! `--finish` renames what is left once only the shared tables remain.
-//!
-//! Every path is under `$TMPDIR`: the carve deletes rows, so it only ever sees a test's store.
+//! Carving one project at a time out of `sessions.db`: one key's file is written and verified, the
+//! key recorded, and only then its rows deleted; `--finish` renames what is left once only shared
+//! tables remain. Every path is under `$TMPDIR`, so the carve only ever sees a test's store.
 
 use std::path::{Path, PathBuf};
 
@@ -129,9 +127,8 @@ fn carved_rows(fixture: &Fixture) -> Vec<String> {
 }
 
 /// `harnessd --store DATA --list-sessions --all`, as the launcher runs it: the real binary, so the
-/// answer a person gets is what this asserts. `--all` is the census, and the census is what proves
-/// the index answers for every project - a plain listing is the pick list, which holds the
-/// conversations a person can resume and so leaves a task child out.
+/// answer a person gets is what this asserts. `--all` is the census, which proves the index answers
+/// for every project, where a plain listing leaves a task child out.
 fn listing(fixture: &Fixture) -> String {
     let out = letibot_testenv::command(env!("CARGO_BIN_EXE_harnessd"))
         .arg("--store")

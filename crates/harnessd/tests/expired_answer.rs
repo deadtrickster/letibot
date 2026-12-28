@@ -1,7 +1,6 @@
 //! An always-ask card nobody answers ends the call as timed out, with a sentence the model can
-//! act on, and an answer that arrives after the deadline is refused as `expired` - to a head over
-//! the session socket, saying when it expired and what the model was told - rather than dropped.
-//! The call is a real one through the gate and the runtime, so "nothing ran" is read off the disk.
+//! act on, and a late answer is refused as `expired` rather than dropped. The call is real,
+//! through the gate and the runtime, so "nothing ran" is read off the disk.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -25,8 +24,8 @@ use letibot_tools::{
 use letibot_transcript::{ToolCall, ToolOutcome};
 use serde_json::{Value, json};
 
-/// How long a card stays open in the late-answer test. Short: the deadline is this test's to wait
-/// out, and the product's 300 s is the same code path with another number.
+/// How long a card stays open in the late-answer test. Short: the deadline is this test's to
+/// wait out, and the product's own default is the same code path with another number.
 const BUDGET: Duration = Duration::from_millis(300);
 
 /// How long a wait for the daemon's word may take. One round trip, so a wait that runs out is this

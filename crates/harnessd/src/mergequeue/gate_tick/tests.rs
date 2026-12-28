@@ -15,7 +15,7 @@ fn tmp(name: &str) -> PathBuf {
 }
 
 /// The step's own far-side files under one directory, on a tick short enough to watch a real step:
-/// a tenth of a second, so the window is 400 ms and not the production 20 s.
+/// a fraction of the production window.
 fn files(dir: &Path, tick: Tick) -> crate::mergequeue::gate_host::Files {
     let run = dir.display().to_string();
     crate::mergequeue::gate_host::Files {

@@ -216,7 +216,7 @@ fn a_pane_whose_program_exited_frees_its_slot() {
     let (mut w, mut r) = attach(&registry, "s-ghost");
 
     // A program that prints one line and exits at once. `sh -c` rather than a name, so this does
-    // not depend on what is installed on the box - the shape `mc` on a box without it produced.
+    // not depend on what is installed on the box.
     open(&mut w, "!term sh -c 'echo one-line; exit 7'", 80, 24);
     let (said, reason) = read_to_end(&mut r);
     let text = String::from_utf8_lossy(&said);

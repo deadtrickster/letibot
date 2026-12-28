@@ -90,7 +90,7 @@ impl PaneMemory {
 
     /// The cap a pane in `workspace` runs under, or `None` on a box with no memory controller to
     /// hold one - the same answer `bash` gives there, so the two cannot disagree about what
-    /// *capped* means on this machine. The policy's CEILING: the most a call may take unasked.
+    /// *capped* means on this machine. The policy's ceiling: the most a call may take unasked.
     fn bytes(&self, workspace: &Path) -> Option<u64> {
         // One read of what is free, handed to the resolver: a fraction must mean the same bytes to
         // the policy and to the number written on the scope, and two reads are two moments.

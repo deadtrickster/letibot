@@ -1,9 +1,6 @@
-//! Standing notes: markdown files read into the system prompt, in the order they must arrive whole
-//! (the operator's instructions, the box-wide notes, the project's). Read at open and at every base
-//! rebuild, never mid-session: injecting into history invalidates the prefix (`docs/compaction.md`).
-//! A change written mid-session is therefore not injected and not announced either: the prompt the
-//! session speaks is the bytes it was seated with, and the section folds in at the next rebuild. The
-//! `notes` tool's own answer is where a writer learns what its write did.
+//! Standing notes: markdown files read into the system prompt, in the order they must arrive whole.
+//! Read at open and at every base rebuild, never mid-session: injecting into history invalidates
+//! the prefix, so a change written mid-session folds in at the next rebuild and is not announced.
 
 use std::path::{Path, PathBuf};
 
@@ -19,17 +16,14 @@ use letibot_tools::builtins::notes::{abstract_of, first_sentence};
 /// references. The compaction tail's 2 000 floor; raise it with a measurement.
 pub const NOTES_BUDGET_TOKENS: usize = 2_000;
 
-/// How many tokens the whole INDEX may spend - every indexed file's entry together. The verbatim
-/// budget bounds one file; without this a large notes directory fills most of a first request.
-/// The walk is `gather`'s order, newest first, so an over-budget index cuts the oldest notes and
-/// one sentence counts them - `notes list`, `notes search` and the per-round offer still reach
-/// them. Raise it with a measurement; a budget that grows with the directory is not a budget.
+/// How many tokens the whole index may spend - every indexed file's entry together. The verbatim
+/// budget bounds one file; without this a large notes directory fills most of a first request. The
+/// walk is `gather`'s order, newest first, so an over-budget index cuts the oldest notes.
 pub const NOTES_INDEX_BUDGET_TOKENS: usize = 8_000;
 
 /// How many characters of a section's first sentence a heading row carries after its heading. The
-/// author's heading is the section's own summary; the lead is a glimpse behind it, and at
-/// `ABSTRACT_CHARS` (240) it was twice the length of what it previewed - 57,681 of the 138,659
-/// tokens of this repository's notes block were leads.
+/// author's heading is the section's own summary; the lead is a glimpse behind it, and a longer one
+/// costs the whole notes block for lines that previewed nothing.
 const LEAD_CHARS: usize = 80;
 
 /// How many headings one file may contribute to its index - without it, a file of ten thousand
@@ -118,9 +112,8 @@ impl<'a> Reader<'a> {
     }
 
     /// Would this session's own `read` tool show `path`? [`ExecBackend::reads`] is the rule - the
-    /// root, then the fence - and it is asked here because the notes are read through this box's
-    /// disk, which a session's view does not reach: a note the model cannot fetch is the ordinary
-    /// case and not the exception.
+    /// root, then the fence - asked here because the notes are read through this box's disk, which
+    /// a session's view does not reach.
     pub fn readable(&self, path: &Path) -> bool {
         self.backend.reads(path)
     }
@@ -237,8 +230,7 @@ pub fn instructions_whole(
 
 /// The prompt's standing material split by stability. `shared` is the instruction files and the
 /// skill index (tier 2, identical across sessions of one project); `late` is the note listing
-/// (tier 3, which changes whenever a note is written). The envelope and the opening paragraph
-/// stay in `shared`, so every line the old single section carried is still present.
+/// (tier 3, which changes whenever a note is written). The envelope stays in `shared`.
 pub struct PromptSections {
     pub shared: Option<String>,
     pub late: Option<String>,
@@ -476,8 +468,7 @@ fn body(files: &[(PathBuf, String)], vocab: &Vocab, reader: &Reader<'_>) -> Stri
 
 /// How many files the index's budget counted out, in one sentence: the model is told the list it
 /// has is not the whole corpus and which verb reaches the rest. Without it a spent budget would
-/// read as "the project has these notes", which is the kind of quiet lie the index exists to
-/// prevent.
+/// read as "the project has these notes".
 fn counted_out(n: usize) -> String {
     format!(
         "{n} older note(s) are not indexed here: the notes index's budget is spent. `notes list` \
@@ -515,11 +506,9 @@ impl Form {
     }
 }
 
-/// The budget walk: each file's form, in order - the ONE place the per-file rule is applied.
-/// [`body`] renders what this decides and [`rows`] reports it to the pane, because *whether a note
-/// is verbatim or indexed* is the whole of what the pane shows. Two budgets, not one: the verbatim
-/// one bounds a file, and the index one bounds the sum of the entries - an index spends the
-/// index budget, and past it a file is counted instead of listed.
+/// The budget walk: each file's form, in order - the one place the per-file rule is applied. Two
+/// budgets, not one: the verbatim one bounds a file, and the index one bounds the sum of the
+/// entries, past which a file is counted instead of listed.
 fn plan(files: &[(PathBuf, String)], vocab: &Vocab, reader: &Reader<'_>) -> Vec<Form> {
     let mut verbatim = 0usize;
     let mut indexed = 0usize;
@@ -606,10 +595,8 @@ fn index_entry_named(name: &str, text: &str, readable: bool) -> String {
         lines.len(),
     );
     // The author's abstract, first, because it is the one line that says whether the rest is worth
-    // fetching. Only an AUTHORED one: a derived abstract is the first sentence of the first
-    // section, which the first heading row's lead already carries - the same sentence printed
-    // twice was 300-odd notes of the measured prompt. The pane still marks a derived one, for
-    // the reader who opens the file.
+    // fetching. Only an authored one: a derived abstract is the first sentence of the first
+    // section, which the first heading row's lead already carries.
     if let Some(abstract_) = abstract_of(text)
         && abstract_.written
     {

@@ -230,9 +230,8 @@ fn a_parent_folder_and_its_repository_share_one_notes_key() {
     let _ = std::fs::remove_dir_all(&parent);
 }
 
-/// Every declared local model reaches the picker's row. `/models dense78` worked and bare
-/// `/models` - which draws THIS row's `choices` - showed only the compiled-in presets. It passes
-/// vacuously on a box that declares nothing, and fails loudly on every box the feature is for.
+/// Every declared local model reaches the picker's row. It passes vacuously on a box that declares
+/// nothing, and fails loudly on every box the feature is for.
 #[test]
 fn the_model_row_offers_every_declared_local_model() {
     // This test reads config paths derived from HOME/XDG_CONFIG_HOME, and sibling tests swap
@@ -656,9 +655,8 @@ fn the_two_allow_all_points_do_not_borrow_each_others_sentences() {
     assert_ne!(Mode::ALLOW_ALL.name, Mode::ALLOW_ALL_HERE.name);
 }
 
-/// A carry is quoted in the units the operator can check. `/reseat` refused on `991596 token(s)
-/// in front of a 1000000-token window` while the header said 671k: both numbers were right, and the
-/// refusal compared the ledger's sum against a window expressed in the provider's units.
+/// A carry is quoted in the units the operator can check: the ledger's sum is converted into the
+/// provider's units before it is compared against the window.
 #[test]
 fn a_carry_is_converted_into_the_providers_units_before_it_is_judged() {
     let mut cfg = Config::for_this_box("/tmp");
@@ -790,8 +788,7 @@ fn a_metered_provider_takes_its_window_from_the_catalogue() {
         Some(1_000_000),
         "the wall the operator's session never had"
     );
-    // A model the catalogue does not carry stays `None` - the old behaviour
-    // for the case the old comment was actually about.
+    // A model the catalogue does not carry stays `None`.
     assert_eq!(pc(Some("no-such-model")).catalogue_window(None, &cat), None);
     // And a preset this build does not know.
     assert_eq!(
@@ -1474,10 +1471,9 @@ system_extra = "One short tool call beats a long plan."
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `Config::compose_for_seat` composes from the file and the session's model, and
-/// `prompt_model_name` names the model the way the operator sees it - the composition runs on the
-/// session's config, using the name the operator would write in `prompts.toml`.
-/// The head is the build's fixed head and the model's overrides ride in the late tier.
+/// `compose_for_seat` composes from the file and the session's model, using the name the operator
+/// would write in `prompts.toml`. The head is the build's fixed head and the model's overrides
+/// ride in the late tier.
 #[test]
 fn compose_for_seat_uses_the_session_model_name() {
     // A local session: the model name is the bare alias.
@@ -2484,8 +2480,7 @@ fn the_banner_says_whether_a_subagent_can_be_placed_in_a_vm() {
     assert!(line.contains("no layer inheritance"), "{line}");
     // A boundary is what the guest CANNOT reach, so the line states what it can: a VM child reads
     // this box's cargo dependency sources, and `git/db` there is a bare clone of every
-    // git-dependency repository. The guard is the box's own answer, so a host with no cargo home
-    // is not asked to claim a mount it does not make.
+    // git-dependency repository. A host with no cargo home claims no such mount.
     assert!(
         !line.contains("nothing else of the host"),
         "the VM line claims the guest holds nothing of this box: {line}"

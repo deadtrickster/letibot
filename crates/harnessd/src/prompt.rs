@@ -222,14 +222,9 @@ pub enum Interrupted {
 }
 
 impl Prompts {
-    /// A head's Esc on the operator's own run. `job` names the run it was aimed at, or is empty for
-    /// whatever is in flight; a name that is not the run in flight is refused, so an Esc that aimed
-    /// at a run which has ended cannot stop the next one. The request is RECORDED before anything is
-    /// written, so a run that ends on the interrupt character finds it when its wait loop wakes;
-    /// then the character goes down the run's terminal - Ctrl+C as the person would have pressed it,
-    /// and the one signal that reaches a `! sudo`'s root processes. The loop owes the SIGINT to the
-    /// cgroup, the grace and the SIGKILL, and the run's rows say how it ended. A password card this
-    /// run raised is settled here: its asker is about to die with the run.
+    /// A head's Esc on the operator's own run: `job` names the run, or is empty for whatever is in
+    /// flight, and a name that is not the run in flight is refused. The request is recorded before
+    /// anything is written, so the loop finds it; a password card the run raised is settled here.
     pub fn interrupt(&self, job: &str) -> Result<Interrupted, String> {
         let (command, stdin, job, again) = {
             let mut g = self.lock();
@@ -736,10 +731,8 @@ mod tests {
         );
     }
 
-    /// Esc on a run: the request is on the hub's channel - before anything is written, so the
-    /// run's wait loop finds it whenever it wakes - and the interrupt character went down the
-    /// run's own terminal. A run with no terminal (a pipe) is still recorded, and the loop's
-    /// SIGINT is the interrupt; a run whose input is closed is recorded too.
+    /// Esc records the request before anything is written, and writes the character down the run's
+    /// own terminal; a run with no terminal (a pipe) is still recorded.
     #[test]
     fn esc_on_a_run_records_the_request_and_writes_the_character_down_its_terminal() {
         let hub = a_hub();

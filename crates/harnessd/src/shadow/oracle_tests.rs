@@ -286,9 +286,8 @@ fn at_stage_three_a_command_inside_the_workspace_runs_and_the_card_names_the_sta
 }
 
 /// The always-ask list is the operator's whatever stages are on: the reviewer is asked whether to
-/// BLOCK it, and its allow is not an admission, so the person decides either way. The reviewer IS
-/// consulted - that is what makes a block on this list refusable by category instead of by a card -
-/// and what it may never do is admit.
+/// block it, and its allow is not an admission, so the person decides either way. The reviewer is
+/// consulted, and what it may never do is admit.
 #[test]
 fn the_always_ask_list_is_never_the_shadows_with_every_stage_on() {
     let destroy = serde_json::json!({ "command": "/usr/bin/rm -rf /usr" });
@@ -793,8 +792,7 @@ printf 'now:   '; ( cd "$L" && find guest -type f -print0 | sort -z | xargs -0 s
 
 /// An unresolved reading is layer A's best attempt, not a closed door: the intents it did find
 /// place the call at `exec`, and the reviewer is asked about the command itself. The fixture is a
-/// value that IS the program text - `bash -c` runs whatever those bytes say - which no ruling
-/// resolves.
+/// value that is the program text - `bash -c` runs whatever those bytes say.
 #[test]
 fn an_unresolved_inspection_reaches_the_reviewer_at_exec() {
     let (mut g, person, _, asked) = automode_gate(&all_stages(), ALLOW);

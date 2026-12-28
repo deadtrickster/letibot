@@ -1,11 +1,6 @@
-//! What a request CARRIES, on a door the operator hosts: `prompt_cache_key` is the session's id, and
-//! the session is the conversation it belongs to, not the process that is running it.
-//!
-//! A router in front of a fleet keys on this, so the three things that must not move it are the ones
-//! this file measures at the wire: a restart of the daemon (a new process, a new provider, a new
-//! engine - the same session), a compaction (a new transcript, a summary turn, the same session), and
-//! which session made the request (a child's own id, never its parent's). Every assertion reads the
-//! body the loopback door was SENT.
+//! What a request carries, on a door the operator hosts: `prompt_cache_key` is the session's id,
+//! and the session is the conversation it belongs to, not the process running it. A router in front
+//! of a fleet keys on this, so a restart, a compaction and a child's own id must not move it.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -197,10 +192,9 @@ fn config(scratch: &std::path::Path, session: &str, door: &str) -> Config {
     cfg.vocab_gguf = None;
     cfg.web_search = None;
     cfg.permission = Vec::new();
-    // No wall: one of the requests this file measures is a compaction's, and the compaction is the
-    // one `/compact` asks for rather than one a count decided. The window is huge because the byte
-    // vocabulary makes message zero (the system prompt and the tool schemas) ~70 000 of its units,
-    // and a window smaller than that refuses to compact at all.
+    // No wall: the compaction this file measures is the one `/compact` asks for, not one a count
+    // decided. The window is huge because the byte vocabulary makes message zero (the system prompt
+    // and the tool schemas) most of it, and a window smaller than that refuses to compact at all.
     cfg.auto_compact = false;
     cfg.context_window = Some(8_000_000);
     cfg.http_retries = 0;

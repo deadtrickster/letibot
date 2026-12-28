@@ -1,30 +1,10 @@
-//! A reply that cites code gets the code: the model writes an empty fence
-//! labelled `path:start-end` and the daemon fills it from the file when the reply
-//! lands. Copying lines by hand loses what a citation is for and costs the model
-//! the tokens of copying them.
-//!
+//! A reply that cites code gets the code: the model writes an empty fence labelled `path:start-end`
+//! and the daemon fills it from the file when the reply lands. `note` and `suggest` fences ride
+//! the same event with their body, so the editor draws a mark instead of a quotation.
 //! ````text
 //! ```flow/connectors/postgres/pgdump_schema.go:242-248
 //! ```
 //! ````
-//!
-//! The same fence may be a one-liner, its opening and closing runs on one line
-//! which is the spelling a model uses most. Both spellings, and the rule for a
-//! block that is never closed, are `letibot_transcript::citation`'s: the head
-//! fills these fences too, and the two halves must agree about which fences there
-//! are.
-//!
-//! The fence also MARKS lines: `note path:3-4` holds a sentence about them and
-//! `suggest path:3-4` a replacement for them, and both ride the same event with
-//! their body, so the editor draws a mark instead of a quotation.
-//!
-//! The lines are read once, when the reply lands, through the session's own
-//! backend (so a session in a VM reads the VM's tree), and stored
-//! ([`letibot_tokencore::store::Store::put_citations`]) keyed by the reply's text
-//! so a fork carrying the reply under a new row id still finds them. The reply is
-//! never rewritten, since the prompt cache is keyed on exactly it. A range an
-//! unsaved editor buffer covered is read from THAT text - the model was shown the
-//! buffer, so the box's file is the wrong anchor for the mark it made.
 
 use letibot_sessionlog::event::{Citation, CitationKind};
 use letibot_sessionlog::protocol::EditorContext;

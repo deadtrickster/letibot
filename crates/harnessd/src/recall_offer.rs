@@ -1,10 +1,6 @@
-//! A stretch of this project's conversation that the prompt no longer carries, offered at the TAIL
-//! of the request - never the prefix (a prefix change re-prefills) and never a row. Earned by the
-//! operator referring back or by a score over the floor, and silent otherwise, so it is not learned
-//! to be ignored.
-//!
-//! What it points at is `transcript` or `digest`, and the `match` it fills in is a term the row really
-//! carries - `transcript`'s `match` is a substring, not a bag of words.
+//! A stretch of this project's conversation that the prompt no longer carries, offered at the tail
+//! of the request - never the prefix (a prefix change re-prefills) and never a row. Earned, so it
+//! is not learned to be ignored; `match` is a term the row really carries, not a bag of words.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -19,7 +15,7 @@ use letibot_transcript::{Speaker, ToolCall, TranscriptItem, UserPart};
 /// take-up ratio in [`LOG`] is what moves it.
 pub const OFFER_FLOOR: f64 = 0.22;
 
-/// The score a unit has to reach when the operator DID refer back. The words carried the pointer,
+/// The score a unit has to reach when the operator did refer back. The words carried the pointer,
 /// so one shared term is enough - which is what keeps this working on a box with no embedder.
 pub const TRIGGER_FLOOR: f64 = 0.06;
 

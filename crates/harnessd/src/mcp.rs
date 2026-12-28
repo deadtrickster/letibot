@@ -504,9 +504,8 @@ impl Live {
     }
 
     /// `/mcp pin [PATH]`: write the `[mcp_projects.pinned]` line the warning printed, so the
-    /// checkout's servers start, and start them here rather than at the next daemon start. The
-    /// bytes pinned are the ones the warning was about; a file that moved since is refused rather
-    /// than trusted unseen, because pinning is the operator saying they read what is there.
+    /// checkout's servers start, and start them here rather than at the next daemon start. A file
+    /// that moved since the warning is refused: pinning says the operator read what is there.
     fn pin(&mut self, cfg: &mut Config, asked: Option<&str>) -> crate::slash::SlashReply {
         use crate::slash::SlashReply;
         let refuse = |why: String| SlashReply::refused(vec![format!("mcp: {why}")]);

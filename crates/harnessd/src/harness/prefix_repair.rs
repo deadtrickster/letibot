@@ -1,9 +1,6 @@
 //! Repair a transcript whose rows were written under a different prefix than the one it names, by
-//! forking it onto the prefix that re-chains it. Rows are copied, not re-rendered, and nothing
-//! stored is rewritten, so a wrong diagnosis cannot destroy the only copy of a conversation.
-//!
-//! Only one shape is repaired: row 0 starts past the end of the named prefix, and a stored prefix
-//! of exactly that length re-chains every row. Anything else keeps the refusal.
+//! forking it onto the prefix that re-chains it: rows are copied, never re-rendered, so a wrong
+//! diagnosis cannot destroy a conversation. Only one shape is repaired - see `rows_on_another_prefix`.
 
 use letibot_tokencore::TokenId;
 use letibot_tokencore::ledger::{LedgerError, LedgerRow};

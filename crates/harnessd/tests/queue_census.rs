@@ -371,7 +371,7 @@ fn a_stuck_row_wakes_the_model_and_a_recovered_queue_runs_no_turn() {
     // clocks are shortened only so a test can see them tick.
     sessions.set_nag_window(Duration::from_secs(60));
     // A whole second rather than a fifth of one: three passes below have to fit inside the
-    // interval, and how long a loaded box takes over three 20 ms sleeps is not a bet a test may make.
+    // interval, and how long a loaded box takes over three short sleeps is not a bet to make.
     sessions.set_stuck_repeat(Duration::from_secs(1));
 
     // One delivery, and it is a TURN - the model was asked, and what it was asked is the
@@ -565,8 +565,8 @@ fn a_census_and_a_plan_check_do_not_postpone_each_other() {
     sessions.set_stuck_repeat(Duration::from_secs(600));
 
     // The census first, while the plan's check is already due - the order that could starve it.
-    // The interval under test is the 1 ms nag window shortened above: the wall clock has to pass it
-    // before either door can be due at all, and nothing is observable in between.
+    // The interval under test is the shortened nag window above: the wall clock must pass it before
+    // either door can be due at all, and nothing is observable in between.
     std::thread::sleep(Duration::from_millis(20));
     assert_eq!(sessions.deliver_due_censuses(), 1, "the census ran");
     assert_eq!(stub.turns(), 1);
@@ -587,7 +587,7 @@ fn a_census_and_a_plan_check_do_not_postpone_each_other() {
         armed.is_some(),
         "the census is still armed after the plan's check ran"
     );
-    // A negative check: the anchor is 600 s away, so no pass inside this window may fire.
+    // A negative check: the anchor is far away, so no pass inside this window may fire.
     std::thread::sleep(Duration::from_millis(20));
     assert_eq!(
         sessions.deliver_due_censuses(),

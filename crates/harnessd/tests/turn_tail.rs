@@ -202,13 +202,9 @@ fn every_door_of_a_session_the_daemon_holds_runs_one_tail() {
     let hub = registry.get(id).expect("the hub");
     let head = hub.attach("tui", "dead", Caps::default(), 0);
 
-    // Each door: spend the sweep first (what the idle arm does), run the door, check the list. The
-    // pass spends a clock that has come DUE and leaves one that has not, so the slate is cleared by
-    // making the previous door's arm due rather than by waiting out its grace.
-    //
-    // The idle plan-check goes first: a provider refusing turns holds the plan-check, and this
-    // model refuses every request, so after any other door's failed turn its tail would have
-    // nothing to run.
+    // Each door: spend the sweep first (what the idle arm does), run the door, check the list - a
+    // clock that has come due is spent, one that has not is left. The idle plan-check goes first: a
+    // provider refusing turns holds it, and this model refuses every request.
     let door = |name: &str, sessions: &mut Sessions<'_>, run: &dyn Fn(&mut Sessions<'_>)| {
         sessions.arm_sweep(Duration::ZERO);
         sessions.sweep_abandoned_calls();
@@ -223,8 +219,8 @@ fn every_door_of_a_session_the_daemon_holds_runs_one_tail() {
 
     door("the idle plan-check", &mut sessions, &|s| {
         s.set_nag_window(Duration::from_millis(1));
-        // The 1 ms nag window is the interval on the wall clock, so this is the wait for it to pass,
-        // not a wait for anything the test can see.
+        // The nag window is the interval on the wall clock, so this sleeps for it to pass rather
+        // than waiting for anything the test can see.
         std::thread::sleep(Duration::from_millis(20));
         let _ = s.deliver_due_nags();
     });

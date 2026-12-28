@@ -318,8 +318,7 @@ fn wait_compaction(
 
 /// Wait for the daemon to confirm the level move - the `/log-level` warning whose detail echoes the
 /// line - so the readings below are taken at the level the switch set, not before it took effect.
-/// The confirmation is the warning every head attached to the session sees, the same frame a head
-/// draws; everything else on the stream is passed over.
+/// Everything else on the stream is passed over.
 fn wait_log_level(frames: &Receiver<ServerFrame>, scratch: &Scratch) {
     let end = Instant::now() + Duration::from_secs(30);
     let echo = "/log-level debug";

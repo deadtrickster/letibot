@@ -18,11 +18,9 @@ fn row<'a>(session: &'a str, title: &'a str, parent: Option<&'a str>) -> Row<'a>
     }
 }
 
-/// A session a bridge started hangs off the SEAT's own conversation (`cc-<id>`), which the store
-/// knows as a name and no row answers to. It is a TOP row: the room addresses a member by its id
-/// only at the top level (`Server::is_known`), so drawn as a child of a row nobody has, the seat
-/// that started it could not reach it - measured after an `/mcp` reconnect, where the seat's own
-/// session was `unknown addressee` while the picker drew it at the top.
+/// A session a bridge started hangs off the seat's own conversation (`cc-<id>`), which the store
+/// knows as a name and no row answers to. It is a top row: the room addresses a member by its id
+/// only at the top level (`Server::is_known`), so a child of nobody could not be reached.
 #[test]
 fn a_session_whose_parent_is_no_session_is_a_top_row() {
     let rows = vec![
@@ -320,9 +318,8 @@ fn a_child_and_a_gatekeeper_join_their_roots_project_room() {
 }
 
 /// A package a Claude/MCP seat started, and everything under it, are in the project the package
-/// works in. Its chain ends at the SEAT - which is no row - so the top row the store holds is the
-/// package itself, and a child's own workspace (which can be a review clone of another repository)
-/// does not place it anywhere.
+/// works in. Its chain ends at the seat - which is no row - so the top row the store holds is the
+/// package itself, and a child's own workspace, a review clone elsewhere, does not place it.
 #[test]
 fn a_package_and_its_children_are_in_the_projects_room() {
     let base = std::env::temp_dir().join(format!("letibot-roster-package-{}", std::process::id()));
@@ -577,7 +574,8 @@ mod cached {
         assert_ne!(live(&w), Some(true), "a closed session is not live");
     }
 
-    /// Prints the cost of 30 polls (one minute of a 2 s head) before and after caching.
+    /// Prints the cost of 30 polls (a minute of a head polling every two seconds) before and after
+    /// caching.
     #[test]
     fn measure_two_thousand_sessions() {
         let w = world(2000);

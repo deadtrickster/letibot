@@ -962,13 +962,8 @@ fn a_branch_that_moves_after_approval_goes_back_to_review_and_a_rebase_does_not(
 }
 
 /// Thirty minutes, then `timed out` - its own outcome, and the gate's whole process group is
-/// killed. Here the budget is ten seconds and the step sleeps a minute (R748).
-///
-/// The budget runs from the step's own command, not from the run: a loaded box's setup (the
-/// scratch, the cgroup, the spawn) is bounded by the setup's own bound and takes none of the
-/// steps' ten seconds, and the worker's clock and the runner's are armed at the same instant.
-/// That is what makes the outcome deterministic under load: the step's pid is written before any
-/// deadline can fire, the step is killed by its own deadline, and its row is `timed_out`.
+/// killed. Here the budget is ten seconds and the step sleeps a minute; the budget runs from the
+/// step's own command, so a loaded box's setup takes none of the steps' ten seconds.
 #[test]
 fn a_gate_past_its_deadline_is_killed_and_timed_out_is_its_own_outcome() {
     let w = World::new("deadline");
@@ -1049,9 +1044,9 @@ fn a_gate_past_its_deadline_is_killed_and_timed_out_is_its_own_outcome() {
     );
 }
 
-/// R748's arithmetic, on made-up instants: which of a run's two bounds the worker's clock has
-/// passed. The worker's clock must never fire before the runner's, and the setup must take none
-/// of the steps' budget - the two failures that made the deadline test flaky under load.
+/// The worker's arithmetic, on made-up instants: which of a run's two bounds the clock has passed.
+/// The worker's clock must never fire before the runner's, and the setup must take none of the
+/// steps' budget.
 #[test]
 fn the_workers_clock_is_the_steps_budget_from_the_step_and_the_setups_own_before_it() {
     let setup = Duration::from_secs(600);
@@ -1115,8 +1110,8 @@ impl GateRunner for NoStep {
     }
 }
 
-/// R748: a run whose setup never reaches its first step is ended at the SETUP's own bound, not at
-/// the steps' budget - and it is unjudged, because the machine that could not start a gate judged
+/// A run whose setup never reaches its first step is ended at the setup's own bound, not at the
+/// steps' budget - and it is unjudged, because a machine that could not start a gate judged
 /// nothing about the code. The tip goes back to `gating` rather than halting the queue.
 #[test]
 fn a_gate_that_never_reaches_its_first_step_is_ended_at_the_setups_bound_and_unjudged() {
@@ -2556,7 +2551,7 @@ struct StuckGate;
 impl GateRunner for StuckGate {
     fn run(&self, _wt: &Path, steps: &[String], ctl: &GateControl) -> GateRun {
         // Its step's command has started: the run's budget is armed, and from here only the worker's
-        // clock can end it (R748).
+        // clock can end it.
         ctl.arm_at_step();
         // Three seconds, not a minute: long enough that only a stop ends it in these tests, short
         // enough that a gate they forget to end costs the suite seconds rather than a minute.
@@ -3410,9 +3405,8 @@ fn a_rejected_branch_that_moves_goes_back_to_review() {
     let w = World::new("rejected-moves");
     let (wt, base, head) = branch(&w.repo, "rj", "rj.txt");
     w.enqueue("rj", &wt, &base, &head);
-    // The child that did the work is still there - the reviewer's complaints went back to it
-    // and it is expected to answer them in its own tree, so the tree is not the sweep's to take
-    // .
+    // The child that did the work is still there - the reviewer's complaints went back to it and
+    // it is expected to answer them in its own tree, so the tree is not the sweep's to take.
     w.door.live.lock().unwrap().push("s-rj".into());
     let q = w.worker(Arc::new(GreenGate), "a");
     run(&q, 1);
@@ -4047,7 +4041,7 @@ impl HeldProps {
 
 impl Drop for HeldProps {
     fn drop(&mut self) {
-        // A held connection would otherwise sit in `served_ctx`'s 180 s read timeout.
+        // A held connection would otherwise sit in `served_ctx`'s read timeout.
         self.release();
     }
 }
@@ -4823,9 +4817,8 @@ impl GateRunner for CouldNotRunGate {
     }
 }
 
-/// A gate that could not run does not halt the queue - the halt, pinned: a poll
-/// slower than ten seconds on a busy machine sent the target `blocked`, which stops BOTH
-/// queues, and four branches sat behind a healthy host.
+/// A gate that could not run does not halt the queue: the target stays `gating` and is tried
+/// again, never `blocked` - a blocked target halts both queues.
 #[test]
 fn a_gate_that_could_not_run_leaves_the_target_gating_and_tries_again_by_itself() {
     let w = World::new("unjudgedretry");
@@ -7932,12 +7925,9 @@ impl GateRunner for Recording {
     }
 }
 
-/// A `pass` loop that drives a row's OWN gate to its verdict without settling - a settle drives
-/// every gate the verdict starts, and a test that wants to look at what a landing leaves before the
-/// full gate takes the next pass must not let it.
-///
-/// Bounded by [`SERVE_BUDGET`], as [`pass_until`] is: the gate is a real process, and a count of
-/// passes is a guess at how fast a loaded box runs one.
+/// A `pass` loop that drives a row's own gate to its verdict without settling - a settle drives
+/// every gate the verdict starts, and a test that wants to look at what a landing leaves must not
+/// let it. Bounded by [`SERVE_BUDGET`], as [`pass_until`] is.
 fn drive(w: &World, q: &RepoQueue, id: &str) -> MergeState {
     let stop = AtomicBool::new(false);
     let state = || w.store().merge_row(id).unwrap().unwrap().state;

@@ -16,12 +16,9 @@ struct Said {
     out_of_room: bool,
 }
 
-/// How many output tokens the guard may spend on its answer, when nothing says otherwise.
-///
-/// `--oracle-max-tokens` is the knob. The ceiling is what makes a truncated reply rare rather
-/// than harmless: a cut reply still loses its verdict, and with the reasoning first that verdict
-/// is on the last line. [`UnsureKind::OutOfRoom`] tells it apart from an unreadable answer. The
-/// price is bounded latency.
+/// How many output tokens the guard may spend on its answer, when nothing says otherwise -
+/// `--oracle-max-tokens` is the knob. A cut reply loses its verdict, which sits on the last line
+/// with the reasoning first; [`UnsureKind::OutOfRoom`] tells it apart from an unreadable answer.
 pub const DEFAULT_MAX_TOKENS: usize = 400;
 
 pub struct HttpOracle {
@@ -107,10 +104,7 @@ impl HttpOracle {
 
     /// Name the router key this guard's calls carry. A guard is asked about a session, not inside
     /// one, so the name is [`guard_key`]'s - never the session's own id, which would let a verdict
-    /// claim the conversation's place on a replica. With no key at all the router answers by
-    /// round-robin, and every brief arrived as a NEW conversation on whichever replica was free:
-    /// on the reported box, 1065 of the 2673 requests placed that way were guard calls, up to
-    /// 29.7k tokens each, each taking a seat of the four a replica has.
+    /// claim the conversation's place on a replica. Unkeyed, the router answers by round-robin.
     pub fn with_cache_key(mut self, key: Option<String>) -> Self {
         self.cache_key = key;
         self
@@ -134,11 +128,9 @@ impl HttpOracle {
     /// caller treats as an unsure answer, because a transport failure must never read as
     /// authorisation.
     fn ask(&self, system: Option<&str>, prompt: &str) -> Option<Said> {
-        // The chat endpoint, and `enable_thinking: false`. `/completion` applies no chat template
-        // so the flag is inert there and the model spends tens of seconds in a `<think>` block on
-        // exactly the calls worth judging
-        // The question and the answer's form go as the system turn, identical on every call, so a
-        // server reuses their prefill and only the call's own facts are new.
+        // The chat endpoint, with `enable_thinking: false`: `/completion` applies no chat template,
+        // so the flag is inert there and the model spends its time in a `<think>` block. The system
+        // turn is identical on every call, so a server reuses its prefill.
         let mut messages = Vec::new();
         if let Some(system) = system {
             messages.push(serde_json::json!({ "role": "system", "content": system }));
@@ -155,13 +147,9 @@ impl HttpOracle {
             "chat_template_kwargs": { "enable_thinking": false },
         });
 
-        // The brief is one message and it changes on every call, so there is nothing for a replica
-        // to reuse - but "no key at all" is NOT the same as "nothing to reuse": a router places an
-        // unkeyed request by round-robin, so every brief took a seat on whichever replica was free,
-        // out of the four that replica has, and displaced somebody's conversation. Named, all of one
-        // session's briefs go to the same replica and stay out of a conversation's way.
-        // `x-request-class` is what the router journals, so a guard's row is never read as a turn.
-        // `interactive`: the session's tool call waits on this answer.
+        // A keyed brief keeps to one replica, out of a conversation's way; unkeyed, the router
+        // places it by round-robin. `x-request-class` is what the router journals, so a guard's
+        // row is never read as a turn; `interactive` because the session's tool call waits on it.
         let mut headers: Vec<(&str, &str)> = vec![
             ("x-request-class", "guard"),
             ("X-Llama-Priority", "interactive"),
@@ -204,12 +192,9 @@ impl HttpOracle {
     }
 }
 
-/// The two lines a verdict may be on: the first and the last.
-///
-/// The prompt asks for the reasoning and then the verdict on the last line, but a model that
-/// commits early must still parse. The first line is tried first: a line that does not begin
-/// with `ALLOW`/`DENY`/`UNSURE` is not a verdict ([`parse`]), so under the prompt's own order the
-/// check falls through to the last line at no cost. A one-line reply is both.
+/// The two lines a verdict may be on: the first and the last. The prompt asks for the verdict on
+/// the last line, but a model that commits early must still parse: a first line that does not
+/// begin with `ALLOW`/`DENY`/`UNSURE` is not a verdict ([`parse`]), so the check falls to the last.
 fn verdict_lines(answer: &str) -> (Option<&str>, Option<&str>) {
     let mut lines = answer
         .trim()
@@ -569,15 +554,9 @@ impl HttpOracle {
         }
     }
 
-    /// Which `Unsure` this is - and the four are not one fact.
-    ///
-    /// The model answered `UNSURE`; it scored the call between the thresholds; it ran out of room
-    /// at its own ceiling, a budget answered by raising the ceiling or retrying; or the bytes were
-    /// not a verdict. Only the last is a parse failure, and a multi-line reply ending `UNSURE` is
-    /// an answer, not noise.
-    ///
-    /// Pure and separate from `read`, so it can be pinned with a canned reply - a live guard model
-    /// cannot be asked for a multi-line `UNSURE`.
+    /// Which `Unsure` this is: the model answered `UNSURE`, it scored between the thresholds, it
+    /// ran out of room, or the bytes were not a verdict - only the last is a parse failure. Pure,
+    /// so a canned multi-line reply pins it without a live guard.
     fn unsure(&self, raw: &str, scored: &str, out_of_room: bool) -> OracleAnswer {
         let (why, kind) = if verdict_line(raw).eq_ignore_ascii_case("UNSURE") {
             (
@@ -622,10 +601,8 @@ impl HttpOracle {
 }
 
 /// The router key a session's one-shot side call goes out under: the session's name with the caller
-/// on the end, so every brief from one session lands on the same replica as its siblings instead of
-/// scattering over the fleet - and so it is NEVER the bare session id, which would put a one-shot
-/// conversation in the same place as the conversation it is talking about. `None` for no session,
-/// which is a caller with nothing to be about (a calibration run, a fixture).
+/// on the end, so one session's briefs land on one replica - and never the bare session id, which
+/// would share a place with the conversation it is about. `None` when there is no session.
 pub fn side_key(session: &str, side: &str) -> Option<String> {
     (!session.is_empty() && !side.is_empty()).then(|| format!("{session}-{side}"))
 }

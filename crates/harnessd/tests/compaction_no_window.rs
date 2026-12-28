@@ -1,9 +1,6 @@
-//! `/compact` on a METERED session with no context window known. `fold_budget` is
-//! `u64::MAX` without a planning window, so the plan fits any door and the first ask is the
-//! whole conversation - more than a vendor door can read, whatever its real window is, and the
-//! bill is not where to go learning it. The attempt is refused before the door sees a byte, and
-//! the refusal says what would bound it. (The daemon's own server keeps the old path: there the
-//! server answers with its own `n_ctx` and the refusal-replan sizes the next ask by them.)
+//! `/compact` on a metered session with no context window known. `fold_budget` is `u64::MAX`
+//! without a planning window, so the first ask is the whole conversation - more than a vendor door
+//! can read - and the attempt is refused before the door sees a byte, naming what would bound it.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};

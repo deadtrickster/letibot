@@ -356,10 +356,9 @@ impl Supervisor {
         report
     }
 
-    /// Renew the remote home's stamp on every host this box has a live owner on - whether or not
-    /// a job of that owner is open there. The open records are half the story: a session whose
-    /// commands all ran in the foreground leaves none, and a stamp only a job renews ages past
-    /// `idle_ttl + 1 h` while the session is still working, which the host reads as abandoned.
+    /// Renew the remote home's stamp on every host this box has a live owner on - whether or not a
+    /// job of that owner is open there: a session whose commands all ran in the foreground leaves
+    /// no open record, and a stamp only a job renews ages past `idle_ttl + 1 h` while it works.
     fn renew_leases(
         &self,
         groups: &BTreeMap<Option<String>, Vec<ProcessRecord>>,
@@ -389,10 +388,9 @@ impl Supervisor {
         }
     }
 
-    /// The hosts each owner this box still serves has a home on, once a minute: the owner row's
-    /// own daemon answers whether the session is live here, and a `home` holding says which host
-    /// it is working on. An owner whose daemon is gone renews nothing - its home is the host's to
-    /// reap, which is what the lease is for.
+    /// The hosts each owner this box still serves has a home on, once a minute: the owner row's own
+    /// daemon answers whether the session is live here, and a `home` holding says which host it is
+    /// working on. An owner whose daemon is gone renews nothing - the host reaps it.
     fn live_host_homes(&self, at: i64) -> BTreeMap<String, Vec<String>> {
         let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
         {

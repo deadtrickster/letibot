@@ -1,5 +1,4 @@
-//! The queues' per-project settings - the `[queue]` table of the project's `leticode.toml`
-//! found by walking up from the repository the way every `leticode.toml` is found.
+//! The queues' per-project settings - the `[queue]` table of the project's `leticode.toml`.
 //!
 //! ```toml
 //! [queue]
@@ -75,9 +74,8 @@
 //! timeout_seconds = 3600          # the row's own deadline, default the queue's hour
 //! ```
 //!
-//! `gate_carry` exists because the landing tree is a worktree with nothing gitignored. Entries stay
-//! inside the repository: absolute, `..`, `.git` and the root are refused here, a symlink out, a
-//! missing or a tracked path at gate time. Copied, never symlinked, so a gate cannot write back.
+//! `gate_carry` exists because the landing tree is a worktree with nothing gitignored: entries
+//! stay inside the repository, are copied and never symlinked, and a tracked path is refused.
 
 use std::path::{Path, PathBuf};
 
@@ -224,9 +222,8 @@ pub struct QueueSettings {
     /// person's to re-gate.
     pub gate_regates: u32,
     /// `[queue] auto_gate`: the opt-in for a daemon taking the queue to gate the target's tip on
-    /// its own and re-gate judged tips (`[queue] auto_gate`, or an `auto_gate = true` line in the
-    /// repository's AGENTS.md). Default `false`: a target gate runs only for an explicitly
-    /// enqueued branch, an explicit `/queue regate`, or this opt-in.
+    /// its own and re-gate judged tips, from the project's `leticode.toml` or an `auto_gate = true`
+    /// line in its AGENTS.md. Default `false`: a target gate runs only when asked explicitly.
     pub auto_gate: bool,
     /// `[queue] grant_ttl_hours`: how long a session answer on a relayed queue card covers the
     /// queue. It covers every later reviewer, so it is bounded in time rather than by one seat.
@@ -921,8 +918,7 @@ mod tests {
 
     /// `[queue] gate_cache_root`, `gate_cache_days` and `gate_min_free`: the build disk a gate
     /// writes its cache to, how long a cache may sit unwritten, and the floor below which a gate
-    /// does not start. Absent is every gate's behaviour before this key existed, and each refusal
-    /// names its own key rather than letting a typo become a default.
+    /// does not start. Each refusal names its own key rather than letting a typo become a default.
     #[test]
     fn the_gate_cache_keys_are_read_and_each_refusal_names_its_key() {
         let (dir, repo) = file("[queue]\ntarget = \"main\"\n");

@@ -1,12 +1,6 @@
-//! A provider that says the account cannot pay is not a rate limit, and the session does not
-//! spend a second call on it.
-//!
-//! Two loopback stubs: the pay-as-you-go door answers `429` with Zhipu's own sentence and the code
-//! that is the diagnosis, and the coding plan answers. A session on the first moves to the SAME
-//! model on the second, inside its own turn, and says so; a session that opens afterwards - the same
-//! daemon, so the door is still marked - is not sent a request at all.
-//!
-//! A real daemon, a real head, and the byte vocabulary, so nothing here needs a GGUF or a model file.
+//! A provider that says the account cannot pay is not a rate limit, and the session spends no
+//! second call on it: a session on the pay-as-you-go door moves to the same model on the coding
+//! plan inside its own turn, and one opened afterwards is not sent a request at all.
 
 use std::io::Write;
 use std::net::TcpListener;

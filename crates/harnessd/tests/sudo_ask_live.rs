@@ -432,9 +432,8 @@ fn a_run_still_writing_is_still_a_run_this_daemon_cannot_look_at() {
     let mut daemon = start_daemon(&dir, &log, &socket, &store, session);
     let (mut head, rx) = attach(&socket, session, &log, &mut daemon);
 
-    // ---- The run: a writer every 100 ms, and beside it a process that is not this daemon's to
-    // look at, blocked on the terminal the daemon holds - `apt`'s shape while it works, with the
-    // question one keystroke away.
+    // ---- The run: a writer that never stops, and beside it a process that is not this daemon's to
+    // look at, blocked on the terminal the daemon holds - `apt`'s shape while it works.
     let exe = std::env::current_exe().expect("this test binary's own path");
     let script = dir.join("streaming-run.sh");
     letibot_tools::testing::write_stub(
@@ -499,8 +498,8 @@ fn a_run_still_writing_is_still_a_run_this_daemon_cannot_look_at() {
     );
 }
 
-/// The operator's own run has no deadline - not even the 120 s one. The 120 s default is
-/// for a command the MODEL did not ask to run longer
+/// The operator's own run has no deadline, not even the model's own default, which is for a command
+/// the model did not ask to run longer.
 #[test]
 #[ignore = "live: a daemon, a vocabulary and an operator `!` line - run it with --ignored"]
 fn the_operators_own_run_outlives_the_models_deadline() {

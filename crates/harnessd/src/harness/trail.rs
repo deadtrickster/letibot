@@ -30,11 +30,9 @@ pub struct TrailMirror {
 #[derive(Default)]
 struct TrailInner {
     said: Vec<Said>,
-    /// The sentence this session opened with, held outside the window. `said` keeps the last
+    /// The sentence this session opened with, held outside the window: `said` keeps the last
     /// [`TRAIL_SCAN`] utterances and shows [`TRAIL_UTTERANCES`], so the brief is gone from what an
-    /// adjudicator is shown long before the delete it asked for. Set once, by the door that spoke
-    /// first - see [`TrailMirror::set_brief`] - and read two ways: [`TrailMirror::trail`] puts it
-    /// back in the list, [`TrailMirror::brief`] hands the whole text to the gate.
+    /// adjudicator sees long before the delete it asked for. Set once, by the first door to speak.
     brief: Option<Said>,
     /// Every transcript item this session has, of any kind. The denominator.
     items: usize,
@@ -103,12 +101,6 @@ impl TrailMirror {
     /// Record the session's opening sentence, once. Called by the door whose words are a person's
     /// or a peer's - never by the harness's own rows, since a composed notice that happens to name
     /// a path must not become authority for deleting it.
-    ///
-    /// This is the other half, and the one nothing else could fix: the window is
-    /// [`TRAIL_UTTERANCES`] of [`TRAIL_SCAN`], so by the time a session reaches the call the brief
-    /// asked for, the brief is not in what the adjudicator reads. The slot is not a promotion
-    /// either: the speaker recorded is the one the words arrived with, so a peer's brief is shown
-    /// as context and still cannot be cited as an operator's word.
     pub(crate) fn set_brief(&self, speaker: Speaker, text: &str, at: Option<Instant>) {
         if text.trim().is_empty() {
             return;
@@ -129,10 +121,9 @@ impl TrailMirror {
         });
     }
 
-    /// The session's opening sentence, unclipped - what
-    /// [`letibot_tools::briefed`] matches a delete against, through
-    /// [`AdjudicatedGate::with_brief_source`](letibot_tools::adjudicate::AdjudicatedGate::with_brief_source).
-    /// `None` until a door has spoken: a session that has said nothing has no brief.
+    /// The session's opening sentence, unclipped - what [`letibot_tools::briefed`] matches a delete
+    /// against, through the gate's `with_brief_source`. `None` until a door has spoken: a session
+    /// that has said nothing has no brief.
     pub fn brief(&self) -> Option<String> {
         self.lock().brief.as_ref().map(|b| b.text.clone())
     }
@@ -190,9 +181,7 @@ impl TrailMirror {
                 if g.brief.is_none()
                     // Words spoken TO the session, and not one of its own rows: a session's first
                     // `User` row is just as likely to be a turn-start notice the harness composed,
-                    // and a composed line that happens to name a path must not become authority
-                    // for deleting it. The same test the live door applies - see
-                    // [`TrailMirror::set_brief`].
+                    // and a composed line naming a path must not become authority for deleting it.
                     && matches!(
                         speaker,
                         letibot_transcript::Speaker::Operator
@@ -200,10 +189,8 @@ impl TrailMirror {
                     )
                 {
                     // A resumed session, or a child opened before this code existed, has no slot:
-                    // its first such row IS its brief, and the window will drop it like any other.
-                    // The speaker is the row's, so a parent's brief is still not this session's
-                    // operator's word - the same mapping the row gets, and the reason
-                    // [`letibot_tools::briefed`] matches on the path instead of citing it.
+                    // its first such row is its brief, and the window drops it like any other. The
+                    // speaker is the row's, so a parent's brief is not this operator's word.
                     g.brief = Some(Said {
                         speaker: row_speaker,
                         text: text.clone(),
@@ -254,12 +241,9 @@ impl TrailMirror {
         let g = self.lock();
         let now = Instant::now();
         let mut scanned = g.said.len().min(TRAIL_SCAN);
-        // The brief goes back into the list (the sentence that opened the session is the one
-        // the work was asked for by, and the window drops it long before the call it authorised).
-        // Shown, not promoted: the speaker is the one the words arrived with, so a peer's brief is
-        // context here and cannot be cited as an operator's word — the authority a brief carries
-        // for a delete is matched on the PATH at the gate's 4c, by
-        // [`letibot_tools::briefed`], and never read out of this list.
+        // The brief goes back into the list: the window drops the sentence the work was asked for
+        // by long before the call it authorised. Shown, not promoted - the speaker is the one the
+        // words arrived with, so a peer's brief is context and not an operator's word.
         let brief = g.brief.as_ref().and_then(|b| {
             let text: String = b.text.chars().take(UTTERANCE_CHARS).collect();
             // Still inside the window means it is already in the list below: a row shown twice is

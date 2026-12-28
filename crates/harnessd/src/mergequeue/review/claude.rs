@@ -1,12 +1,6 @@
-//! The queue's other reviewer: Claude Code, headless (`claude -p`).
-//!
-//! A letibot reviewer is a session that hands its verdict over through `review_verdict`. This one is
-//! a process: one prompt in, one JSON object out, the verdict the run's `structured_output` checked
-//! against the queue's own [`schema`]. The queue drives it like a child - start, poll, stop.
-//!
-//! The run's output is drained by a thread, or a reviewer that prints more than a pipe holds blocks
-//! for ever. The time limit sends `SIGINT`, not `SIGTERM` (exit 143 reads as a crash). `--resume
-//! <id>` continues the previous run, so a re-review of a new head keeps what was already read.
+//! The queue's other reviewer: Claude Code, headless (`claude -p`). One prompt in, one JSON object
+//! out, the verdict checked against the queue's own [`schema`]; the queue drives it like a child -
+//! start, poll, stop - and `--resume <id>` continues a re-review where the last run left off.
 
 use std::io::Read;
 use std::os::unix::process::CommandExt;
@@ -48,13 +42,8 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 pub(super) const STOP_GRACE_MS: u64 = 5_000;
 
 /// How often the `SIGINT` is repeated while a run is alive: longer than the cleanup a trapped
-/// handler plausibly takes (the tests' is a second), shorter than [`STOP_GRACE_MS`], so a run that
-/// swallowed the first ask is asked again twice before anything is killed.
-///
-/// The ask goes to the run's PROCESS GROUP, and a shell that cleans up after itself
-/// (`trap '…; exit 0' INT`) has that HANDLER restarted by every signal which lands while it runs.
-/// An ask on every request while the run is alive is therefore a storm, and a storm holds a run that
-/// had already begun to end all the way to the `SIGKILL` - the one outcome the grace exists to avoid.
+/// handler plausibly takes, shorter than [`STOP_GRACE_MS`]. The ask goes to the run's process
+/// group, so asking on every pass is a storm that restarts the handler a shell cleanup installed.
 pub(super) const STOP_REASK_MS: u64 = 2_000;
 
 /// What a project said about its Claude reviewers - `[queue.claude]`. Present only when the project
@@ -85,9 +74,8 @@ impl Settings {
 }
 
 /// The verdict schema a run is asked for: the queue's own verdict, field for field - the words of
-/// [`Decision::ALL`] and the three evidence fields - so the two reviewer kinds cannot answer
-/// differently and a panel can mix them. `test_changes` is OPTIONAL: it is required of a reviewer
-/// only when the change flagged a test, and the brief says so.
+/// [`Decision::ALL`] and the three evidence fields - so the two reviewer kinds answer alike.
+/// `test_changes` is optional here: it is required of a reviewer only when a test was flagged.
 pub fn schema() -> Value {
     let words: Vec<&str> = Decision::ALL.iter().map(|d| d.as_str()).collect();
     let answers: Vec<&str> = TestAnswer::ALL.iter().map(|a| a.as_str()).collect();
@@ -326,12 +314,8 @@ struct Run {
 
 impl Run {
     /// `SIGINT`, which ends a Claude Code turn cleanly; `SIGTERM` exits 143, which reads as a crash.
-    ///
-    /// Repeated while the run is alive - a reviewer that swallowed one (finishing its turn, say) must
-    /// be asked again - but at most once per [`STOP_REASK_MS`], because the signal is aimed at the
-    /// run's group and a shell cleaning up after itself restarts its handler on every signal that
-    /// lands. `stopped` keeps the FIRST ask: the grace is measured from when the run was first told,
-    /// not from the last time somebody shouted at it.
+    /// Repeated while the run is alive, but at most once per [`STOP_REASK_MS`]. `stopped` keeps the
+    /// first ask: the grace is measured from when the run was first told, not from the last shout.
     fn end(&mut self, now_ms: u64) {
         let first = self.stopped.is_none();
         if first {
@@ -479,10 +463,9 @@ impl Runs {
         };
         match inner[i].child.try_wait() {
             Ok(None) => {
-                // Already asked to end, by an earlier poll or a pass that dropped the row. Ask
-                // again - a `SIGINT` a shell's handler consumed is gone, and a run never asked twice
-                // would wedge the row for as long as the process lives - on `Run::end`'s cadence, so
-                // the asking is not a storm that restarts the cleanup the run is already doing.
+                // Already asked to end, by an earlier poll or a pass that dropped the row. Ask again
+                // - a `SIGINT` a shell's handler consumed is gone - on `Run::end`'s cadence, so the
+                // asking is not a storm that restarts the cleanup the run is already doing.
                 if inner[i].stopped.is_some() {
                     inner[i].end(now_ms);
                     return Polled::Running;

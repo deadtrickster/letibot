@@ -1,8 +1,6 @@
-//! A restart and a re-seat are one message, and a re-seat waits for the cache.
-//!
-//! The restart turn carries both sentences in one row with one prefill; a warm prefix is not
-//! re-ingested and raises one operator question instead; a door whose cache is gone coalesces
-//! as the re-seat always did.
+//! A restart and a re-seat are one message, and a re-seat waits for the cache: the restart turn
+//! carries both sentences in one row with one prefill, a warm prefix is not re-ingested and raises
+//! one operator question instead, and a door whose cache is gone coalesces.
 
 use super::*;
 use crate::prefix_cache::{PrefixCache, Reading, Remote, Warmth};
@@ -13,10 +11,9 @@ use letibot_tools::builtins::intent::{AskError, Questioner};
 /// moment this daemon opens the conversation again.
 const OLD: &str = "You are an assistant an older build described, with that build's tools.";
 
-/// A session no person sits at: `on_stale` is `Reseat` there (`one_shot` makes it unattended),
-/// so these tests are about whether the automatic re-seat fires and how it is delivered, not
-/// about who is asked. It is not the review queue's own session — a restart is never said for
-/// that one, because nobody reads it.
+/// A session no person sits at: `on_stale` is `Reseat` there (`one_shot` makes it unattended), so
+/// these tests are about whether the automatic re-seat fires and how it is delivered, not about who
+/// is asked. A restart is never said for the review queue's own session.
 const ID: &str = "s-restart-reseat-one-message";
 
 /// The earlier daemon's stop, and the conversation's age. Both well outside the open window, so
@@ -378,10 +375,9 @@ fn a_restart_onto_a_moved_prompt_says_restart_and_reseat_in_one_message() {
     assert!(line.contains("darwin-1"), "which replica answered: {line}");
 }
 
-/// A door with a reading of its own, and what it was asked with. the whole subject is what a
-/// reading does to the re-seat, so the reading is the test's to set; the count says it was asked ONCE
-/// and not once per turn, and the bodies say the question carried the session's own request body
-/// rather than one the harness shaped for it.
+/// A door with a reading of its own, and what it was asked with: the whole subject is what
+/// a reading does to the re-seat, so the reading is the test's to set; the count says it was
+/// asked once, and the bodies say the question carried the session's own body.
 #[derive(Clone)]
 struct StubDoor {
     reading: Reading,
@@ -793,9 +789,9 @@ fn a_warm_prompt_with_no_head_keeps_the_prompt_and_says_so() {
     );
 }
 
-/// a door that cannot say. `Unknown` is treated as `Gone` — the session does what it did
-/// before this seam existed, folded into one message — but it is not allowed to raise a question
-/// nobody can answer the reading of.
+/// A door that cannot say: `Unknown` is treated as `Gone`, so the session coalesces into one
+/// message as it does with no reading, but it may not raise a question nobody can answer the
+/// reading of.
 #[test]
 fn a_door_that_cannot_say_coalesces_and_asks_nothing() {
     let dir = Scratch::new("restart-reseat-unknown");
@@ -1068,10 +1064,9 @@ fn a_server_that_cannot_say() -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
     (at, asked)
 }
 
-/// the first turn after a daemon restarted onto a session whose model a server
-/// on ANOTHER box serves, at an address with no probe endpoint. The server's cache was gone with
-/// its own restart, but it cannot be asked, and a reading nobody could make is not a prompt the
-/// server holds — so the restart row carries the re-seat and the conversation is prefilled once.
+/// The first turn after a daemon restarted onto a session whose model a server on another box
+/// serves, at an address with no probe endpoint: its cache was gone with its own restart, but it
+/// cannot be asked, and a reading nobody could make is not a prompt the server holds.
 #[test]
 fn a_restart_on_a_door_that_cannot_say_coalesces_with_no_card() {
     let dir = Scratch::new("restart-reseat-door-cannot-say");

@@ -1,10 +1,6 @@
 //! A row that waits on another session's answer, end to end: two sessions with their own boards
-//! and room links against one coordinator, the shipped `todo_write` and `room` tools and pass.
-//! A asks, B answers, and A's row is released.
-//!
-//! Then B's connection goes away: past the grace the operator is asked to restart B and the row
-//! stays blocked. B comes back and answers, the card goes, the row is released. Then B's session
-//! is deleted and a second ask ends `DOWN`. [`letibot_harnessd::room::ASK_GRACE_ENV`] keeps it short.
+//! and room links against one coordinator. A asks, B answers, A's row is released; a B that goes
+//! away leaves it blocked, and a deleted B ends the ask `DOWN` (`ASK_GRACE_ENV` keeps it short).
 
 use letibot_harnessd::config::Config;
 use letibot_harnessd::harness::Parts;

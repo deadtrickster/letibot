@@ -98,10 +98,9 @@ fn the_default_session_is_read_only_and_seats_exactly_what_it_did() {
     let w = h.wiring();
 
     assert_eq!(w.role, "orchestrator");
-    // `todo_write` is the session's own list and `flowy` the door to the room (without a seat it says so and names `/flowy login`).
-    // `recall` arrived with the compacted base's map: it is a re-prefill for every stored session and a capability change, so it is asserted here.
-    // The three self verbs are the session's own door to what it would otherwise type into a pane.
-    // `config` is the operator's decision: a session proposes a config edit and only the operator applies it.
+    // `todo_write` is the session's own list and `flowy` the door to the room; `recall` is a
+    // re-prefill for every stored session; the three self verbs reach what the session would
+    // otherwise type into a pane; `config` is a proposal only the operator applies.
     assert_eq!(
         w.seated,
         vec![
@@ -909,11 +908,9 @@ fn leticode_cfg(session: &str) -> Option<Config> {
     cfg.session_id = session.into();
     cfg.allow_bash = true;
     cfg.mode = letibot_tools::mode::Mode::AUTO_EDITS;
-    // automode-edits needs an oracle to open, and open does not probe it (reachability is
-    // deliberately not probed at open) - so the probe is here, once, and it SKIPS with the
-    // sentence `serving` keeps. Without it a call under automode answers `nothing at
-    // 127.0.0.1:8080` after the adjudicator's own deadline, and the test reads that as the
-    // behaviour it came to assert.
+    // automode-edits needs an oracle to open, and open does not probe it, so the probe is here:
+    // without it a call under automode answers `nothing at 127.0.0.1:8080` after the adjudicator's
+    // own deadline, and the test reads that as the behaviour it came to assert.
     let oracle = letibot_turn::Endpoint::parse("127.0.0.1:8080").expect("endpoint");
     if letibot_turn::serving::skip_live_test(&oracle, "A leticode session's automode oracle") {
         return None;
@@ -941,10 +938,8 @@ fn consenting_to_allow_all_admits_a_shell_command_unasked() {
         .expect("consent moves the session");
     eprintln!("  set_mode_consented -> {said}");
     // A consented `allow-all` is the consented point on every box that is not a guest. What the
-    // move says about confinement is the substrate's fact, read off the session rather than the
-    // operating system: a Mac seat that opened narrower keeps its Seatbelt boundary, and a Linux
-    // session that opened at `allow-all` built none. `harness/tests/child_mode.rs` pins the same
-    // rule without an oracle, since this test skips wherever no guard model serves.
+    // move says about confinement is the substrate's fact, read off the session: a Mac seat that
+    // opened narrower keeps its Seatbelt boundary, and a Linux session at `allow-all` built none.
     assert!(
         said.contains("confirmation"),
         "a consented move always says what it stands on: {said}"

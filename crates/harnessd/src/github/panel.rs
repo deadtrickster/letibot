@@ -1,9 +1,6 @@
 //! The merge queue's review panel, on a GitHub pull request: the members judge, the gatekeeper
-//! decides, and one GitHub review comes out of the verdicts.
-//!
-//! A member is any reviewer that answers the queue's [`Verdict`]: a headless `claude -p` run
-//! ([`Claude`]), or a test's stand-in, so the panel is testable with no `claude` and no network.
-//! [`decide`] is the gatekeeper's rule, the same one the merge queue reads.
+//! decides, and one GitHub review comes out of the verdicts. A member is any reviewer that answers
+//! the queue's [`Verdict`] ([`Claude`], or a test's stand-in), so no test needs a network.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -267,9 +264,8 @@ pub fn request_of(job: &Job<'_>) -> ReviewRequest {
         );
     }
     // The same question the queue's reviewer is asked: what this change did to a test that already
-    // existed. A pull from a fork has no head in this tree, and a detector that cannot read the diff
-    // leaves the list empty and says nothing in the brief - the queue's own read is the one that
-    // blocks a landing.
+    // existed. A pull from a fork has no head in this tree, and a detector that cannot read the
+    // diff leaves the list empty - the queue's own read is the one that blocks a landing.
     let test_changes =
         letibot_tools::testchange::detect(&job.session.worktree, &pull.base_sha, &pull.head_sha)
             .map(letibot_tools::gatekeeper::TestChanges::from)

@@ -464,10 +464,9 @@ fn the_head_says_to_ask_about_an_unresolved_referent() {
     );
 }
 
-/// The head is one text per build on every real open path - the operator head session
-/// (leticode role), the coder package session, the child task session, a session with no seat
-/// overlay, and two projects on two boxes with their own AGENTS.md and notes. Every seat-specific
-/// sentence and every note rides in the late tier.
+/// The head is one text per build on every real open path - the operator head session, the coder
+/// package session, the child task session, a session with no seat overlay, and two projects on
+/// two boxes with their own AGENTS.md and notes; every seat-specific sentence rides the late tier.
 #[test]
 fn the_head_is_one_text_on_every_open_path() {
     let a = Dir::new("r614-project-a");

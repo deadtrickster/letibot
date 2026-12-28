@@ -1,8 +1,6 @@
-//! A `/models` typed mid-turn is a `model_switch` intent in the store: a daemon that dies before the
-//! turn ends leaves it for the next one, which draws the pending line again from the store, applies
-//! the switch at the next turn's start, and lets a later `/models` replace it, naming it.
-//! A switch whose moment is a FOLD is the same row with a moment no turn takes: only `compact_with`'s
-//! door applies it, and a restart brings it back still waiting for that fold.
+//! A `/models` typed mid-turn is a `model_switch` intent in the store: a daemon that dies before
+//! the turn ends leaves it for the next one, which draws the pending line, applies the switch at
+//! its start, and lets a later `/models` replace it. A fold-moment switch rides the same row.
 
 use super::*;
 use letibot_tokencore::store::IntentKind;
@@ -451,10 +449,9 @@ fn pending_row(
     })
 }
 
-/// ONE key, two doors. A switch pended at a turn end and a `next-round` line the steering poll has
+/// One key, two doors: a switch pended at a turn end and a `next-round` line the steering poll has
 /// taken up both publish `models.pending`, so a line coming off the stash must put the pended
-/// switch's row BACK: dropping the key blinds the head's pending line, its cancel shortcut and a
-/// parent's `task_result` until the next full publish, which on an idle session is never.
+/// switch's row back. Dropping the key blinds the head's pending line and its cancel shortcut.
 #[test]
 fn a_line_coming_off_the_stash_puts_a_pended_switchs_row_back() {
     let (dir, _store, cfg) = scratch("row-back");

@@ -580,10 +580,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// A git checkout and a worktree cut from it beside it, which is the shape `task_start`
-    /// arranges and the one place a child's view has to reach past its own tree. The commit is
-    /// given its own identity and no signing, because a box whose git signs commits would
-    /// otherwise fail a fixture over a key this test has no business holding.
+    /// A git checkout and a worktree cut from it beside it, the shape `task_start` arranges and the
+    /// one place a child's view reaches past its own tree. The commit carries its own identity and
+    /// no signing, so a box whose git signs commits does not fail the fixture over a missing key.
     fn repo_and_worktree(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
         let base = std::env::temp_dir().join(format!(
             "letibot-main-checkout-{tag}-{}",
@@ -668,9 +667,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(main.parent().expect("the parent"));
     }
 
-    /// **A child reads its MAIN checkout and writes only its own tree.** Reading the canonical
-    /// source cannot corrupt it, so it is in the view by construction and asks nobody; the SAME
-    /// read-only grant is what refuses a write there, so nothing about the write boundary moved.
+    /// A child reads its main checkout and writes only its own tree. Reading the canonical source
+    /// cannot corrupt it, so it is in the view by construction and asks nobody; the same read-only
+    /// grant refuses a write there, so the write boundary is unchanged.
     #[test]
     fn a_child_reads_its_main_checkout_and_writes_only_its_own_tree() {
         use letibot_tools::exec::confine::ViewSpec;

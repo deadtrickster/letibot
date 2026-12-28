@@ -236,8 +236,7 @@ fn an_item_is_scored_on_its_own_text() {
 
 /// A caller whose plans keep nothing verbatim - the local path, where a tail would compete with the
 /// KV pressure that called the compaction - asks for no scores at all, so not even the query is
-/// embedded. `Some` of zeros, because `None` would mean "there is no relevance pass"; the two are
-/// the same to a `keep` that is never called, and only one of them costs nothing.
+/// embedded. `Some` of zeros, because `None` would mean there is no relevance pass.
 #[test]
 fn a_plan_that_keeps_nothing_embeds_nothing() {
     let (items, _) = history();

@@ -118,8 +118,8 @@ fn a_childs_answer_is_settled_once_and_never_overwritten() {
     );
 }
 
-/// The turn boundary carries the intent finding and NOTHING about the plan. The old assertion joined the plan here to
-/// keep the one-nudge budget the operator rejected; the plan is now the idle clock's, and its tests live there.
+/// The turn boundary carries the intent finding and nothing about the plan: the plan is the idle
+/// clock's, and its tests live there.
 #[test]
 fn the_turn_boundary_says_what_the_turn_promised_and_not_what_the_plan_is() {
     // A session with nothing declared has nothing to say at the boundary - the common case,
@@ -185,11 +185,9 @@ fn an_injected_notice_is_never_read_back_as_the_operator() {
     );
 }
 
-/// The trail half. What an adjudicator is shown is the last `TRAIL_UTTERANCES` utterances, so
-/// the sentence that opened a session is gone by the turn that finally does what it asked — which is
-/// how `rm -rf` of a path named in that sentence came to be refused with *nothing in the trail asks
-/// for this*. The mirror keeps that one row: shown once, at the end of the list, inside the cap
-/// rather than added to it (the window gives up one of its own).
+/// The trail half: what an adjudicator is shown is the last `TRAIL_UTTERANCES` utterances, so
+/// the sentence that opened a session is gone by the turn that does what it asked. The mirror
+/// keeps that one row: shown once, at the end of the list, inside the cap rather than added.
 #[test]
 fn the_brief_is_still_in_the_trail_after_every_utterance_the_window_keeps() {
     let m = TrailMirror::default();

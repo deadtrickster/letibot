@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// A provider whose summary turn stops when the compaction's cancel flag fires, and otherwise
-/// answers with a partial record after a bounded wait so the old behaviour fails the test.
+/// answers with a partial record after a bounded wait, failing any test that expects the stop.
 struct Blocking {
     hub: Arc<Hub>,
     head: String,

@@ -1,7 +1,6 @@
-//! A giant tool result — 16 MB, the size measured in the field — can neither put the wall at
-//! its stored size nor make a compaction refuse. A store written before the write-side cap holds
-//! such a row whole; the request path carries its bounded form, the wall counts what will be SENT,
-//! and the fold clips it to a stub before it plans or builds a prompt.
+//! A giant tool result, one a store written before the write-side cap holds whole, can neither put
+//! the wall at its stored size nor make a compaction refuse: the request path carries its bounded
+//! form, the wall counts what will be sent, and the fold clips it to a stub before planning.
 
 use super::*;
 use std::sync::{Arc, Mutex};

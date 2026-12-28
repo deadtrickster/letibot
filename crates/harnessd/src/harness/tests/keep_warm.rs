@@ -1,8 +1,6 @@
-//! The arithmetic that decides what to do about a door's cache across an idle gap.
-//!
-//! This file is the decision alone - the door's record, the operator's word and the environment's,
-//! against how far off the wake is. The request it authorises and the row it leaves are driven in
-//! [`super::warm_after_switch`], which already holds a fake door to send them to.
+//! The arithmetic that decides what to do about a door's cache across an idle gap: the door's
+//! record, the operator's word and the environment's, against how far off the wake is. The
+//! request it authorises and the row it leaves are driven in [`super::warm_after_switch`].
 
 use letibot_provider::cache_rules::CacheRule;
 

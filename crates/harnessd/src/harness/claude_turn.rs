@@ -1330,9 +1330,8 @@ impl Harness {
 }
 
 /// `Some(reset)` when a turn ended on Claude Code's usage limit, with the reset when the CLI said
-/// one. Read off the stream's structure first - the limit seen on the way (`api_retry`,
-/// `rate_limit_event`) or the result's own error class (`api_error`) - and off the words only for
-/// an older CLI. `None` for any other ending.
+/// one. Read off the stream's structure first (`api_retry`, `rate_limit_event`, `api_error`) and
+/// off the words only for an older CLI. `None` for any other ending.
 fn limit_of(f: &Finish, now_ms: u64) -> Option<Option<u64>> {
     if let Some(limit) = &f.limit {
         return Some(limit.reset_ms.or_else(|| words_reset(f, now_ms)));

@@ -1,22 +1,11 @@
-//! The process: a socket, a registry of sessions, one worker, and a clean shutdown.
-//!
+//! The process: a socket, a registry of sessions, one worker, and a clean shutdown. The loop below
+//! is a dispatcher, and every session has a reader of its own, because a prompt to the second
+//! session must not wait for the first one's three-minute turn.
 //! ```text
 //!   head ──unix socket──> serve ──> Registry ──next_command──> worker ──> Harness::submit
 //!                                    │  Hub per session                        │
 //!                                    └────────────── events ───────────────────┘
 //! ```
-//!
-//! # One worker over many sessions
-//!
-//! The loop below is a dispatcher, and every session has a reader of its own
-//! ([`Sessions::serve_each_on_its_own_thread`] arms it, `Court` is the shape), because a
-//! prompt to the second session must not wait for the first one's three-minute turn.
-//!
-//! # Why there is no async runtime and no timer
-//!
-//! The daemon spawns no timer or poll loop for message delivery. [`Hub::take_own_work`] blocks on a condvar until something is pushed and the accept
-//! loop blocks on `accept`; a stop arrives on a self-pipe, because a signal handler may
-//! `write(2)` but may not take a mutex. One `poll` exists, and only after a signal.
 
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
@@ -336,10 +325,8 @@ impl Daemon {
         let sink: ReplySink = Arc::new(on_reply);
         sessions.serve_each_on_its_own_thread(sink.clone());
         // The worker's wait, with the clock as an input: `next_work_until` gives up at a deadline
-        // and says so, which is what lets this loop act on a PAUSE and not only on an event. Three
-        // clocks feed it and one never stands down
-        // Idle passes whose deadline was already due again when the pass ended: a clock nobody
-        // spends. Each pass opens the store, so a spun loop is a core; it is bounded and named.
+        // and says so, which is what lets this loop act on a pause and not only on an event. Idle
+        // passes whose deadline was already due spin, and each opens the store, so it is bounded.
         let mut spun = 0u32;
         loop {
             let mut deadline = sessions.daemon_idle_at();
@@ -408,10 +395,9 @@ impl Daemon {
                         if ran > 0 {
                             log_info!("  todo check -> {ran} session(s)");
                         }
-                        // And the doors' caches: a session waiting past its door's TTL is held open while
-                        // the door's own numbers say a keep costs less than the re-prefill it replaces,
-                        // and folded while the prefix is still cached where they do not. The keep is no
-                        // turn; the fold is a compaction and says so on the hub.
+                        // And the doors' caches: a session waiting past its door's TTL is held open
+                        // where the door's numbers say a keep costs less than the re-prefill it
+                        // replaces, and folded where they do not. The keep is no turn.
                         let pass = std::time::Instant::now();
                         let kept = sessions.keep_warms_due();
                         crate::instruments::worker_pass("cache", pass, kept);
@@ -467,9 +453,8 @@ impl Daemon {
                         sessions.plugin_tick();
                     }
                     // And a seat's question to the person, onto this daemon's main session: a
-                    // Claude Code seat has no head of its own, and its board is written by another
-                    // process, so this step is outside the per-session ones above and keeps its own
-                    // clock while a seat waits (`Sessions::relay_seat_asks`).
+                    // Claude Code seat has no head of its own, and its board is written elsewhere,
+                    // so this step keeps its own clock (`Sessions::relay_seat_asks`).
                     let pass = std::time::Instant::now();
                     let asked = sessions.relay_seat_asks();
                     crate::instruments::worker_pass("seat-ask", pass, asked);

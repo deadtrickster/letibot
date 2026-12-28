@@ -1,9 +1,6 @@
-//! Where a new package's branch is cut from: the repository's queue target by default, never the
-//! HEAD of whatever checkout happens to be open; `head` or a ref is an explicit opt-in.
-//!
-//! The target is the project's `[queue] target` (else `main`/`master`), fetched from `origin` into
-//! `refs/remotes/origin/<target>` when there is one, and falling back to the local branch when
-//! there is no remote.
+//! Where a new package's branch is cut from: the project's `[queue] target` (else `main`/`master`),
+//! fetched from `origin` when there is one and falling back to the local branch. Never the HEAD of
+//! whatever checkout happens to be open; `head` or a ref is an explicit opt-in.
 
 use std::path::Path;
 

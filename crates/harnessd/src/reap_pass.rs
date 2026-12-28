@@ -1,15 +1,6 @@
 //! The daemon's own reaper: close what is idle, past a hard TTL, or under a daemon that is gone,
-//! let go of it, and free its disk (`docs/lifecycle.md`).
-//!
-//! The same pass also runs as `letibot gc --now` and on a timer; this is the fast one, in a daemon
-//! that is up. It reads the store and the kernel and asks no daemon anything, so an owner whose
-//! daemon was SIGKILLed is closed by the one that replaced it.
-//!
-//! Every daemon runs the idle half each [`SWEEP`]. The disk half, which walks caches, shared
-//! targets and remote hosts over ssh, is one daemon's per box at `[gc] disk_every` ([`DiskTurn`]).
-//!
-//! A close here is the same close a `leticode_stop` is (registry entry, head detach, `Work::Close`,
-//! `close_settle`). This file adds the decision and the journal, never a second way to close.
+//! let go of it and free its disk (`docs/lifecycle.md`). It reads the store and the kernel and
+//! asks no daemon anything; a close here is the one `leticode_stop` is, never a second way.
 
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
@@ -98,10 +89,9 @@ fn sweep(
                     && registry
                         .close_session(&act.owner, letibot_sessionlog::stop::StopCause::DaemonClose)
                 {
-                    // This daemon held the session, so this close is its own act: the closed
-                    // session's own record must stop saying `running`, and `daemon:close` is the
-                    // cause a resume accepts. A session this daemon does not hold is another
-                    // daemon's to settle, and it is not closing anything here.
+                    // This daemon held the session, so its own record must stop saying `running`
+                    // and `daemon:close` is the cause a resume accepts; another daemon's session is
+                    // not this one's to settle.
                     if let Some(said) =
                         crate::subagent_record::closed_by_daemon(Some(store), registry, &act.owner)
                     {
@@ -258,17 +248,9 @@ pub fn live_hold(registry: &Registry, id: &str) -> Option<Option<String>> {
 /// shape as the walk in `harness::open`'s `unconfined_by_inheritance`.
 const MAX_ANCESTORS: usize = 32;
 
-/// Renew in `shared.db` the lease of every owner the TREE still holds: a head, a turn or a job of
-/// its own, or one of a session it started, at any depth. Idleness is measured from the lease, so
-/// a parent whose only activity is a child's turn must not age out and take the child with it.
-///
-/// The witnesses are a head (a landed package's head does not count, so it still idles out), a
-/// turn in flight, or a job through [`lifecycle::busy`] - the closer's own witness, so the lease
-/// renews on exactly what a close would refuse to fire on - and each renews its ancestors too.
-///
-/// Two readings, because a daemon sees its own hubs and the store sees the rest: a child another
-/// daemon serves is in no hub here, and this pass may not ask a daemon anything. A child that has
-/// answered and gone quiet holds nothing, so an idle parent still idles out.
+/// Renew in `shared.db` the lease of every owner the tree still holds: a head, a turn or a job of
+/// its own, or one of a session it started, at any depth. The witnesses are the ones a close
+/// itself refuses on, and idleness is measured from the lease, so a busy parent does not age out.
 fn renew_held(store: &Store, registry: &Registry, now: i64) {
     for id in registry.ids() {
         let Some(hub) = registry.get(&id) else {
@@ -301,10 +283,9 @@ fn renew_held(store: &Store, registry: &Registry, now: i64) {
     }
 }
 
-/// Touch `id` and every live ancestor of it. The parent edge is the registry's when it holds the
-/// session and the owner row's after that - both are written from the spawn's own parent. A parent
-/// that is not live has no lease to renew and nothing above it is reached: a closed parent takes
-/// its children with it (`close_due`'s first arm), so the chain is over there.
+/// Touch `id` and every live ancestor of it, the parent edge being the registry's while it holds
+/// the session and the owner row's after that. A parent that is not live has no lease to renew,
+/// and nothing above it is reached: a closed parent takes its children with it.
 fn renew_up(store: &Store, id: &str, parent: Option<String>, now: i64) {
     let _ = store.touch_owner(id, now);
     let mut parent = parent;

@@ -1,9 +1,6 @@
-//! A door that reports the request's place in its own queue. Under saturation darwin sent nothing
+//! A door that reports the request's place in its own queue: under saturation darwin sent nothing
 //! until a seat freed, the first-byte deadline closed the connection mid-queue, and the ladder sent
-//! the prompt again from the start. With the place on the wire the daemon waits while the line
-//! moves, and a line that stops is said as a stall and not sent again.
-//!
-//! One test, two scenarios in sequence: `XDG_CONFIG_HOME` is process-global.
+//! the prompt again. With the place on the wire the daemon waits while the line moves.
 
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
@@ -25,10 +22,10 @@ use support::stub::{answer_probe, is_probe, read_request};
 
 #[derive(Clone, Copy)]
 enum Act {
-    /// `: queued p/8` from 8 down to 1, 400 ms apart, then seated and answered: about 3.5 s,
-    /// past the first byte (1 s), the answer budget (2 s) and the stall bound (1 s).
+    /// `: queued p/8` from 8 down to 1, then seated and answered: long enough to be past the
+    /// first-byte deadline, the answer budget and the stall bound.
     Moving,
-    /// `: queued 3/8` every 200 ms for 10 s: a line that never moves.
+    /// `: queued 3/8` at a steady cadence for long enough: a line that never moves.
     Frozen,
 }
 
@@ -245,7 +242,7 @@ fn a_moving_queue_is_waited_out_and_a_frozen_one_is_said_once_and_not_resent() {
     .expect("leticode.toml");
     let parts = Parts::load(&config(&scratch, "probe")).expect("a provider session opens");
 
-    // Scenario 1: eight places in about 3.5 s. Answered on the one send.
+    // Scenario 1: eight places, then answered on the one send.
     fake.set(Act::Moving);
     let before = fake.requests();
     let rec = drive(&parts, config(&scratch, "moving"), |client, rx| {

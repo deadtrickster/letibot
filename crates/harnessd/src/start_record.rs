@@ -1,7 +1,6 @@
 //! The start record: what a daemon writes about itself before anything that can fail, and how it
-//! ended whenever it ends early. A daemon killed outright leaves the start line and the last step
-//! with no end after them, which is itself a fact; the parent that reaped it has the status.
-//! One file, one process: [`OPEN`] is how the hook, the handler and the exit paths reach it.
+//! ended whenever it ends early. A daemon killed outright leaves the start and the last step with
+//! no end after them. One file, one process: [`OPEN`] is how the hook and the exit paths reach it.
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;

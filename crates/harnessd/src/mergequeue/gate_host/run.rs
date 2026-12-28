@@ -1,11 +1,6 @@
-//! The record a gate run leaves in its run directory on the machine that runs it: who started it,
-//! which tree it is judging, which step it is on. One repository runs ONE gate at a time on one
-//! host, whatever daemon started it - so a daemon that takes the queue reads this record and waits
-//! for that run's verdict (or takes the directory from an owner that is gone) instead of starting a
-//! second suite beside it. It is also what a pane and `letibot holds` on that machine list.
-//!
-//! The format is `key=value`, one per line, because `scripts/gate-at.sh` writes the same file: a
-//! shape only this build can produce would say nothing about a hand-started gate.
+//! The record a gate run leaves in its run directory: who started it, which tree it is judging, and
+//! which step it is on. One repository runs one gate at a time on a host, whatever daemon started
+//! it, so a daemon that takes the queue reads this and waits rather than starting a second suite.
 
 /// The directory inside a gate's `<root>/gate/<repo>-<hex>/run` that a run holds - one `mkdir`,
 /// which is atomic on every host, so two daemons cannot both think they made it.

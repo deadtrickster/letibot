@@ -651,11 +651,9 @@ fn a_run_without_structured_output_is_a_failed_review() {
     );
 }
 
-/// A run that dies on its own USAGE LIMIT is not an attempt: the CLI names the instant in its own
-/// words (`Claude AI usage limit reached|<epoch>`) and `read_stdout` copies them onto the row, so the
-/// review waits to that instant, under a clause of its own (the lift check reads a SESSION's row and
-/// a process has none - `limit_tests::a_claude_wait_holds_until_the_instant_its_run_named` is where
-/// that is pinned).
+/// A run that dies on its own usage limit is not an attempt: the CLI names the instant and
+/// `read_stdout` copies it onto the row, so the review waits to it under a clause of its own -
+/// the lift check reads a session's row, and a process has none.
 #[test]
 fn a_run_that_dies_on_its_own_usage_limit_waits_to_the_reset_it_named() {
     use crate::mergequeue::model_limit;
@@ -692,10 +690,9 @@ fn a_run_that_dies_on_its_own_usage_limit_waits_to_the_reset_it_named() {
         "held to its own reset, not to a guess: {held_to} against {}",
         reset_s * 1000
     );
-    // The obstacle the clause exists for: the lift check reads the reviewer's SESSION row, and a
-    // Claude reviewer is a process with none - see
-    // `limit_tests::a_claude_wait_holds_until_the_instant_its_run_named`, where the queue's own pass
-    // is what tries to strip it. Here the pool's own facts: the clause, the hold, no attempt.
+    // The obstacle the clause exists for: the lift check reads the reviewer's session row, and a
+    // Claude reviewer is a process with none. Here the pool's own facts: the clause, the hold, and
+    // no attempt spent.
     assert!(
         row.deadline_ms.is_some(),
         "the row carries the hold the lift check will consult"

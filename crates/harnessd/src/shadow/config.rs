@@ -293,7 +293,7 @@ impl ShadowConfig {
     }
 }
 
-/// `[shadow] answers`, with `answer_reads = true` as the old spelling of `["reads"]`. Both
+/// `[shadow] answers`, with `answer_reads = true` as the older spelling of `["reads"]`. Both
 /// written is one setting twice, refused by name rather than silently preferring one.
 fn stages_of(lines: &letibot_provider::keys::ShadowLines) -> Result<BTreeSet<Stage>, String> {
     if lines.answers.is_some() && lines.answer_reads.is_some() {

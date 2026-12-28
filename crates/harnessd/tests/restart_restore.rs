@@ -515,12 +515,9 @@ fn a_child_running_when_the_daemon_stopped_resumes_and_its_answer_reaches_the_pa
         });
         hub.unwrap()
     };
-    // Same session, same worktree, and the restart notice in its own transcript.
-    //
-    // And the row a head COUNTS by, from the door that already said it: a resumed child comes back
-    // through the spawn (`HarnessTaskRunner::resume_run` -> `run_to_completion`), which publishes
-    // `opening` and then `running` on the parent's hub, so the pane counts a restored child that is
-    // working without being told anything else. This is the pin the later-turn doors were missing.
+    // Same session, same worktree, and the restart notice in its own transcript. The pane counts a
+    // restored child that is working by the `opening` then `running` the resume's spawn publishes
+    // on the parent's hub, without being told anything else.
     let child_rows = |d: &Daemon| -> Vec<String> {
         d.hub()
             .retained()
@@ -635,11 +632,9 @@ fn git_in(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
-/// A child stopped mid-turn keeps a worktree that holds NOTHING: no commit over the base it was
-/// cut from, and a clean tree - which is the whole of what a child still reading has. The stop is
-/// the daemon's ending and not the child's: its row stays `running` and the next daemon resumes it
-/// INTO that tree, so a stop that reaped the empty tree left the child to be abandoned by its own
-/// record, as *its worktree is gone*, by the daemon that replaced it.
+/// A child stopped mid-turn keeps a worktree that holds nothing: no commit over the base it was
+/// cut from, and a clean tree. Its row stays `running`, so the next daemon resumes it into that
+/// tree; a stop that reaped it would leave the child abandoned as its worktree is gone.
 #[test]
 fn a_stopped_childs_fresh_worktree_survives_the_stop_and_is_resumed_into() {
     let Some(_) = letibot_harnessd::vocab_gguf() else {
@@ -706,8 +701,7 @@ fn a_stopped_childs_fresh_worktree_survives_the_stop_and_is_resumed_into() {
 
     // `cli.rs`'s order - the registry first, then the children - with the in-flight call failing
     // between them, which is when a stop reaches a child that is mid-turn. The daemon goes by
-    // value, as `Daemon::stop` takes it: the next daemon cannot open the same session while this
-    // one holds its writer claim.
+    // value: the next daemon cannot open the same session while this one holds its writer claim.
     let old_instance = one.registry.instance().to_string();
     one.registry.close();
     stub.hang_up();
@@ -1206,11 +1200,8 @@ fn helpers_are_not_restored_and_a_recorded_child_reads_one_way() {
 }
 
 /// A child whose record was never written is still this session's child: listed, readable, and
-/// refused by name when nothing can bring it back. The store is staged as a lost spawn leaves it
-/// (child session, no `subagent_run` row, unended turn) and every door a model has is asked.
-///
-/// A child from before the store recorded any is absent from the list and told *this child is
-/// from before this store recorded any child*, not the refused-write sentence.
+/// refused by name when nothing can bring it back. A child from before the store recorded any is
+/// absent from the list, and told so in its own sentence.
 #[test]
 fn a_child_whose_record_was_never_written_is_still_listed_and_readable() {
     let Some(_) = letibot_harnessd::vocab_gguf() else {
@@ -1539,10 +1530,9 @@ fn a_child_whose_record_was_never_written_is_still_listed_and_readable() {
         "{}",
         by_name.payload
     );
-    // And `job_kill` does not call it a stranger either - it is in the list above, so *no
-    // subagent in this session* would contradict the list. Through the MODEL's door: a child this
-    // session started is its own to stop, so no card is raised - and this fixture seats nobody to
-    // answer one, so a card would be the 300 s wait that failed the gate.
+    // And `job_kill` does not call it a stranger either - it is in the list above, so "no subagent
+    // in this session" would contradict the list. Through the model's door, so no card is raised:
+    // a child this session started is its own to stop, and this fixture seats nobody to answer one.
     let stopped = d.call("job_kill", serde_json::json!({"job": lost}));
     assert!(
         matches!(
@@ -2829,10 +2819,9 @@ fn monitors_are_rearmed_and_jobs_reminded_and_the_reminder_is_a_turn() {
     registry.close();
 }
 
-/// The restart notice claims "re-armed" only for a monitor whose process actually
-/// started. A command that is dead when the daemon opens - the `sh -c` re-declare runs it
-/// and it exits at once - fails the re-declare, and the notice says NOT re-armed with the
-/// reason rather than claiming a monitor that never started was "re-armed".
+/// The restart notice claims "re-armed" only for a monitor whose process actually started: a
+/// command that is dead when the daemon opens fails the re-declare, and the notice says not
+/// re-armed, with the reason.
 #[test]
 fn a_dead_command_monitor_is_not_said_rearmed() {
     let Some(_) = letibot_harnessd::vocab_gguf() else {
@@ -2873,11 +2862,9 @@ fn a_dead_command_monitor_is_not_said_rearmed() {
     let sessions =
         Sessions::open_first(&parts, cfg.clone(), registry.clone()).expect("the daemon opens");
     let hub = registry.get(PARENT).unwrap();
-    // The guards above are for the box; this one is for the PROCESS. `host_tree()`
-    // refusing (no cgroup this process may write) withholds the whole exec surface -
-    // `bash`, the job verbs, `monitor` - and a session with no `monitor` tool cannot
-    // re-arm ANY monitor, so the frame would say NOT re-armed for a reason this test
-    // is not about. Skip rather than assert a miss that proves nothing.
+    // This guard is for the process: `host_tree()` refusing withholds the whole exec surface -
+    // `bash`, the job verbs, `monitor` - and a session with no `monitor` cannot re-arm any monitor,
+    // so the frame would say not re-armed for a reason this test is not about.
     if !warnings(&hub, "shell_withheld").is_empty() {
         letibot_tokencore::apparatus::absent(
             "a process host this user may write, so the session seats a `monitor`",
@@ -2911,11 +2898,9 @@ fn a_dead_command_monitor_is_not_said_rearmed() {
     registry.close();
 }
 
-/// a monitor that has ENDED - here its ttl passes before it ever looks -
-/// leaves the restore set the moment it stops watching, so the next daemon neither re-arms it
-/// nor names it as something it tried. Measured before: nothing but the restart path ever
-/// closed a row, so a monitor that ended during a run came back on EVERY restart and fired
-/// again each time (`00:17:02`, `00:19:43`).
+/// A monitor that has ended - here its ttl passes before it ever looks - leaves the restore set
+/// the moment it stops watching, so the next daemon neither re-arms it nor names it as something
+/// it tried.
 #[test]
 fn a_monitor_that_ended_before_a_restart_is_not_restored() {
     let Some(_) = letibot_harnessd::vocab_gguf() else {
@@ -2935,9 +2920,8 @@ fn a_monitor_that_ended_before_a_restart_is_not_restored() {
     let cfg = {
         let mut c = config(&dir.repo(), &dir.store(), stub.endpoint.clone());
         // `monitor` is an exec-class tool carrying no command, so under this file's mode it is a
-        // CARD - and a fixture has no head to answer one, so the declare fails closed at its
-        // deadline (300 s) and the test would be about the gate rather than about the restore.
-        // The rule is the one an operator writes to stand at "this tool, unasked".
+        // card, and a fixture has no head to answer one: the declare fails closed at its deadline
+        // and the test would be about the gate. The rule below stands at "this tool, unasked".
         c.permission = vec![letibot_tools::permission::Rule::new(
             "monitor",
             "*",
@@ -3185,7 +3169,7 @@ fn a_stop_no_record_dates_is_said_unknown_and_restores_nothing() {
                     state: "running".into(),
                     produced: 0,
                     elapsed_ms: 0,
-                    // What a running row looked like before this build: never filled.
+                    // A row an older build wrote: it stored no redirect.
                     redirect: None,
                 },
             )
@@ -3304,8 +3288,8 @@ fn under_the_threshold_a_session_with_only_a_job_is_reminded_not_restored() {
     assert!(notice.contains("Nothing above is running now."), "{notice}");
     assert!(warnings(&d.hub(), "restart_restored").is_empty());
     assert_eq!(warnings(&d.hub(), "restart_reminded").len(), 1);
-    // Said once: the row now reads `lost at restart`, an ending, and it was said - so the next
-    // open does not announce it again as an ending nobody was told about.
+    // Said once: the row reads `lost at restart`, an ending, so the next open does not announce
+    // it again as an ending nobody was told about.
     assert!(
         d.parent.restore_after_restart().is_none(),
         "the lost job was announced a second time"

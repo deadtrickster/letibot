@@ -1,7 +1,6 @@
-//! A watch and the row that waited on it: the wait ends when the watch ends, whatever ended it.
-//! The sweep that takes the edge off runs at open and at the idle pass, and a session that is kept
-//! busy by prompts reaches neither arm - which is the row found hanging on a monitor that had
-//! expired an hour before. The wake is the door every ending rings, so it is the door that frees.
+//! A watch and the row that waited on it: the wait ends when the watch ends, whatever ended it. The
+//! sweep that takes the edge off runs at open and at the idle pass, which a session kept busy by
+//! prompts never reaches - so the wake, the door every ending rings, is what frees it.
 
 use super::*;
 use letibot_tools::exec::monitor::{Fired, Monitors, Watch};

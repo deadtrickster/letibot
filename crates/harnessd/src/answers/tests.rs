@@ -123,12 +123,9 @@ fn a_head_answers_a_decision_the_daemons_stdin_could_not() {
     );
 }
 
-/// `leticode_answer` is a SEAT's answer: the bridge attaches a `remote` head under `MCP_IDENTITY`
-/// and answers with the same `ClientFrame::Answer` an operator's head sends. One socket frame, one
-/// sink, one `settle` - so a `grant read` a seat gives is read by the same gate code a person's is,
-/// and only the attribution differs. That is the door the report's card came through, and the reason
-/// its answer landed on a session whose tree a package started (`Hub::submit`'s own rule: a
-/// program's answer to a permission is consent only there).
+/// `leticode_answer` is a seat's answer: the bridge attaches a `remote` head under `MCP_IDENTITY`
+/// and answers with the same `ClientFrame::Answer` an operator's head sends, so a `grant read` a
+/// seat gives is read by the same gate code a person's is, and only the attribution differs.
 #[test]
 fn a_seats_answer_and_a_persons_take_the_same_door_and_differ_only_in_who() {
     fn answered(

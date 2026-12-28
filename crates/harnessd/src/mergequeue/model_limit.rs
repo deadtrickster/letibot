@@ -1,8 +1,6 @@
-//! A reviewer whose MODEL refused with a usage limit is not an attempt: nothing about the branch
-//! was judged, and the clock that lifts the refusal is the provider's, not the branch's fault.
-//! This is the review queue's copy of the rule [`crate::harness::limit`] applies to a session -
-//! never fail on a limit with a known reset, park to the reset, and ask again the moment the door
-//! says it has room rather than at the instant the provider named.
+//! A reviewer whose model refused with a usage limit is not an attempt: nothing about the branch
+//! was judged, and the clock that lifts the refusal is the provider's. This is the review queue's
+//! copy of [`crate::harness::limit`]'s rule: park to the reset, then ask again once there is room.
 
 use letibot_tokencore::store::{ReviewRow, Store};
 
@@ -11,10 +9,9 @@ use letibot_tokencore::store::{ReviewRow, Store};
 /// passes over, and what the pass re-reads to ask the door whether the limit has lifted.
 pub const WAITING_FOR_LIMIT: &str = "waiting for a model limit to lift";
 
-/// The clause a review waiting on a CLAUDE reviewer's limit leads with. It is the same move - no
+/// The clause a review waiting on a Claude reviewer's limit leads with. It is the same move - no
 /// attempt, held to the provider's instant - behind a different lift: a letibot reviewer's limit is
-/// a fact in its session ROW and a door can be asked about it, and a Claude run is a process with
-/// neither, so [`super::serve`]'s lift check leaves this one to the row's own not-before time.
+/// a fact in its session row that a door can be asked about, and a Claude run is a process with none.
 pub const WAITING_FOR_CLAUDE_LIMIT: &str = "waiting for its Claude reviewer's usage limit to lift";
 
 /// The clause a review waits under after a quota-class provider loss - a spent account or plan,
@@ -52,9 +49,9 @@ pub fn bounded_hold(reset_ms: u64, now_ms: u64) -> u64 {
     reset_ms.saturating_sub(now_ms).min(LONGEST_HOLD_MS)
 }
 
-/// The limit the reviewer child died under, read off the row IT wrote: the one place a reader can
-/// ask what a session that already ended was limited by, and ask AGAIN later - the failure's words
-/// say only what the park said at the time. `None` when nothing is in force now.
+/// The limit the reviewer child died under, read off the row the child wrote: the one place to ask
+/// what a session that already ended was limited by, and to ask again later - the failure's words
+/// say only what the park said when it was written. `None` when nothing is in force now.
 pub fn the_reviewers_limit(store: &Store, reviewer: &str, now_ms: u64) -> Option<ModelLimit> {
     let (model, reset_ms) = crate::harness::limit::the_limit_in_the_row(store, reviewer, now_ms)?;
     Some(ModelLimit { model, reset_ms })
@@ -113,14 +110,9 @@ pub fn is_a_claude_wait(r: &ReviewRow) -> bool {
     r.failure.starts_with(WAITING_FOR_CLAUDE_LIMIT)
 }
 
-/// The instant a Claude run's own words name, Unix millis, or `None` when they name none.
-///
-/// The CLI prints a spent window as `Claude AI usage limit reached|<epoch seconds>` - the number
-/// after the bar IS the reset, and it reaches this reader verbatim because `claude::read_stdout`
-/// copies a failed run's `result` into the queue's failure text. A run that names a wall clock
-/// instead goes through [`letibot_http::reset::from_prose`], the same reader a letibot session's
-/// 429 goes through. An instant already past is not a wait: the window is over, and the run's
-/// death is the attempt.
+/// The instant a Claude run's own words name, Unix millis, or `None` when they name none. The CLI's
+/// `|`-form reaches this reader verbatim; a wall clock goes through the same reader a letibot 429
+/// does ([`letibot_http::reset::from_prose`]). An instant already past is not a wait.
 pub fn reset_in_run_words(why: &str, now_ms: u64) -> Option<u64> {
     if why.to_ascii_lowercase().contains("limit reached")
         && let Some(at) = epoch_after_a_bar(why)
@@ -324,7 +316,7 @@ mod tests {
     /// an instant already past, are the run's death and not a wait.
     #[test]
     fn a_claude_run_names_its_reset_in_its_own_words() {
-        let now = 1_764_650_000_000; // 2025-12-02, so the CLI's own numbers are still ahead
+        let now = 1_764_650_000_000; // so the fixture's reset is still ahead of now
         let reset_s = 1_764_660_000u64;
         let said = format!(
             "the reviewer `claude-r-1-1` (claude in the tree) ended (exit 1) and the run says it \

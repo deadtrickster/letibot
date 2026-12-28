@@ -1,31 +1,6 @@
 //! A daemon restart - what a session was running when its daemon stopped, brought back or reminded
-//! when a daemon opens it again.
-//!
-//! Only a daemon stop triggers it. Every record is stamped with the instance that wrote it
-//! (`Registry::instance`), so a session opened by the daemon that already holds its records (a head
-//! attaching, a `/resume`, a parked child) finds nothing of its own. Each record acted on is
-//! re-stamped or closed.
-//!
-//! The down time comes from the previous daemon's `daemon_life` row ([`Lifeline`]): an orderly stop
-//! wrote its exact time, and after a crash the last heartbeat is the latest moment it is known to
-//! have been alive, so the down time can be up to one [`BEAT`] too long and the notice says so. It is
-//! measured from the stop to the session's open, not to the daemon's start, so a session opened
-//! hours later does not resume children on a stale tree. With no life row the stop is
-//! [`Stopped::Unknown`] and said to be, never "down 0s".
-//!
-//! Under the threshold (`Config::restore_within`): mid-task subagents are resumed
-//! (`crate::subagent_record`), monitors are declared again with the call that declared them (one that
-//! cannot be is reported, not dropped), and jobs are not re-run, because running a command twice can
-//! do harm - the model is reminded of each ([`job_line`]). Over it, or with an unknown down time,
-//! nothing is restored and the model gets one reminder turn with the call that brings each thing
-//! back. The warning is `restart_restored` or `restart_reminded` ([`Outcome`]).
-//!
-//! A restart with nothing running is said too, once per (session, restart), as a clock
-//! ([`nothing_running`]): filed into the session and read at the next turn, never a turn of its own.
-//! The exception is a session that owes work ([`Owed`]) or whose last words promised to act after a
-//! restart ([`promises_a_restart`]): it gets a turn with the work named, one instruction, and
-//! [`QUIET_END`] - an empty reply that renders nothing and leaves the session idle when there is
-//! nothing to do after all ([`nothing_running_but`]).
+//! when a daemon opens it again. Only a daemon stop triggers it: each record is stamped with the
+//! instance that wrote it, so a daemon opening its own records finds nothing, and each is re-stamped.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -201,8 +176,8 @@ impl Lifeline {
         let mut store = None;
         if let Some(at) = &at {
             // The daemon's very first store call, so a fresh data directory's two files are made
-            // here. The row itself is written off the boot path: a busy shared file held the
-            // start for 30-40 s on a row nothing at boot reads.
+            // here. The row itself is written off the boot path, since a busy shared file stalls
+            // the start for a row nothing at boot reads.
             match at.open() {
                 Ok(s) => {
                     // A second HANDLE on the same connection, moved to the heartbeat's thread
@@ -548,19 +523,14 @@ fn down_span(stop: &Stopped, back_ms: u64) -> String {
             span(Duration::from_millis(back_ms.saturating_sub(*at_ms)))
         ),
         // Not "down 0s": nobody knows when it stopped, and a restart with nothing running is
-        // exactly the one with no record to read it from - see the module docs.
+        // exactly the one with no record to read it from.
         Stopped::Unknown { .. } => "stop time unknown".to_string(),
     }
 }
 
-/// Whether a session's rows stop mid-turn, read as a turn's own state rather than as its last row:
-/// a turn is open from the row that starts it until the answer that ends it, and rows filed
-/// between turns say nothing about it.
-///
-/// A prompt, a peer's line or a delivered room message starts a turn; an `Assistant` with no call ends it; anything the
-/// model produced or was handed inside one leaves it open. A `Notice`, a `System` boundary and a
-/// `User` row in this session's own voice change nothing, or every restart would wake a session
-/// for work it had already done.
+/// Whether a session's rows stop mid-turn, read as a turn's own state rather than as its last
+/// row: a prompt, a peer's line or a delivered room message opens a turn and an `Assistant` with no
+/// call ends it, while a notice, boundary or `User` row in this session's voice changes nothing.
 pub fn mid_turn(items: &[TranscriptItem]) -> bool {
     cut_off(items).is_some()
 }
@@ -697,10 +667,9 @@ fn ends_a_park(item: &TranscriptItem) -> bool {
 /// the parked turn.
 pub const PARK_INTERRUPTED: &str = "[limit] the operator interrupted this turn";
 
-/// How the harness's row ENDING a limit episode begins: the turn was parked on a refusal that named
-/// no reset, and this says the provider took the work. Like the Esc, it is a row said after the
-/// turn, not one that re-opens it - it is written once the answer has landed, and a row that read
-/// as re-opening the turn would make a finished session look mid-turn to every reader of this.
+/// How the harness's row ending a limit episode begins: the turn was parked on a refusal naming no
+/// reset, and this says the provider took the work. It is said after the turn, like the Esc, never
+/// as a row that re-opens it: a finished session would then look mid-turn to every reader of this.
 pub const LIMIT_EPISODE_OVER: &str = "[limit] the usage limit that parked this turn is over:";
 
 /// Whether a row is the harness's notice re-opening a parked turn, refused or not.
@@ -1382,10 +1351,9 @@ pub fn backlog_jobs_line(
     line
 }
 
-/// Whether a restart report's ONLY news is the record of endings older than the last finished
+/// Whether a restart report's only news is the record of endings older than the last finished
 /// turn: that one row, nothing restored, nothing owed. Such a report is filed as a transcript row
-/// the model reads at its next real turn, and is not the opening line of a turn of its own - on
-/// a long session that turn is a whole prefill spent saying no action is needed.
+/// the model reads at its next real turn, not the opening line of a turn that says no action.
 pub fn nothing_to_act_on(
     lines: &[String],
     kept_block: bool,
@@ -1395,10 +1363,9 @@ pub fn nothing_to_act_on(
     !kept_block && !restored_any && !owed && lines.len() == 1 && lines[0].starts_with(BACKLOG_ROW)
 }
 
-/// Whether a job's recorded end is the RESTART's doing: the daemon's own stop, or a scope the stop
+/// Whether a job's recorded end is the restart's doing: the daemon's own stop, or a scope the stop
 /// ended under it (`end_scope` writes `killed by the <kind> scope ending`). A job that ended on its
-/// own says `exited N`, `signalled N` or `gone …`, never one of these - and saying "it had ended
-/// before the stop" about it is a lie the model would act on.
+/// own says `exited N`, `signalled N` or `gone …`, never this.
 pub fn stopped_by_the_restart(state: &str) -> bool {
     state
         .strip_prefix("killed by ")
@@ -1467,13 +1434,9 @@ pub fn rows_waiting_on(rows: &[TodoItem], handle: &str, slug: Option<&str>) -> V
         .collect()
 }
 
-/// Wire the store to the monitors' ENDINGS: a watch that is over - it fired,
-/// broke, expired, was retired, or lost its owner - leaves the restore set the moment it stops
-/// watching, so a restart cannot re-arm it. A continuous monitor that re-armed is still live in
-/// the table and keeps its row.
-///
-/// The daemon's half of [`letibot_tools::exec::monitor::Monitors::set_settle_sink`]: the tools
-/// crate has no store, and this is where the session's store is known.
+/// Wire the store to the monitors' endings: a watch that is over - it fired, broke, expired, was
+/// retired, or lost its owner - leaves the restore set the moment it stops watching, so a restart
+/// cannot re-arm it. The tools crate has no store, so the daemon wires it to the session's store.
 pub fn record_monitor_ends(
     monitors: &std::sync::Arc<letibot_tools::exec::monitor::Monitors>,
     at: Option<crate::config::StoreAt>,
@@ -2148,7 +2111,7 @@ mod tests {
         assert!(!h.contains("threshold"), "{h}");
     }
 
-    /// The threshold is measured to the OPEN, not to the daemon's return - the session's gap,
+    /// The threshold is measured to the open, not to the daemon's return - the session's gap,
     /// not the daemon's - and a reminded notice names the window and the gap it was opened over.
     #[test]
     fn a_session_opened_hours_after_the_stop_is_measured_from_the_open() {
@@ -2483,8 +2446,8 @@ mod tests {
         let t = std::time::Instant::now();
         let life = Lifeline::start(Some(dir.store()), registry.clone());
         let boot = t.elapsed();
-        // The lock is still held, so a start that writes inline waits out the whole busy ladder
-        // (90 s). The bound leaves room for other tests' opens, which share one registry lock.
+        // The lock is still held, so a start that writes inline waits out the whole busy ladder.
+        // The bound leaves room for other tests' opens, which share one registry lock.
         assert!(
             boot < Duration::from_secs(30),
             "the boot waited {boot:?} on another daemon's lock for its own life row"
@@ -2781,11 +2744,9 @@ mod journal_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// a monitor that has ENDED - fired, broke, expired, retired, owner gone -
-    /// leaves the restore set at the moment it stops watching, so a restart does not re-arm it;
-    /// a continuous monitor that re-armed is still live and keeps its row. Measured before this:
-    /// nothing but the restart path ever closed a row, so a dead command monitor came back on
-    /// every restart (`00:17:02`, `00:19:43`) and fired again each time.
+    /// A monitor that has ended - fired, broke, expired, retired, owner gone - leaves the restore
+    /// set the moment it stops watching, so a restart does not re-arm it; a continuous monitor that
+    /// re-armed is still live and keeps its row.
     #[test]
     fn a_monitor_that_ended_leaves_the_restore_set_and_a_continuous_one_keeps_its_row() {
         use super::record_monitor_ends;
@@ -2864,8 +2825,7 @@ mod journal_tests {
 
     /// A job whose output is still on disk is never said to be gone: the spill file the session's
     /// own host wrote is named, so the model can read it rather than being told the bytes died with
-    /// the daemon. Measured on, where both jobs the notice called gone still had
-    /// `tmp/spill/job-<id>.out`.
+    /// the daemon.
     #[test]
     fn a_spilled_jobs_notice_names_its_file_and_never_says_gone() {
         use letibot_tokencore::store::JobRecord;
@@ -2900,9 +2860,7 @@ mod journal_tests {
     }
 
     /// A job the restart itself killed was neither ended before it nor finished: the notice says
-    /// the stop is what killed it, in the record's own words. Measured on, where three
-    /// of a child's jobs were listed as `had ENDED before the stop - killed by the session scope
-    /// ending`, which is the restart's own kill dressed as the job's own end.
+    /// the stop is what killed it, in the record's own words.
     #[test]
     fn a_job_the_restart_killed_is_said_to_be_stopped_by_it_and_never_to_have_ended() {
         use letibot_tokencore::store::JobRecord;

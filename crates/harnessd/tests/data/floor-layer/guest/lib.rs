@@ -1,23 +1,12 @@
-//! The `adjudicate_` floor and nothing else - the guest behind `../plugin.wasm`.
-//!
-//! One export over one static sentence: a project says *this action is a production host, so a
-//! person decides it*. It exists so `crates/harnessd/src/harness/open.rs`'s test can prove a
-//! daemon-opened session's gate asks its layers at a real wasm boundary, not through a table.
-//!
-//! A hook is a `(ptr, len) -> i32` call through rano's ABI v1: the answer is the offset of an
-//! 8-byte result block - `out_ptr` and `out_len` as little-endian `u32`s - or `-1` for *unchanged*.
-//! Nothing here reads the input, so there is no allocator and no copy.
-//!
-//! # How `../plugin.wasm` was built, and how to build it again
+//! The `adjudicate_` floor and nothing else - the guest behind `../plugin.wasm`. One export, one
+//! static sentence: a project says *this action is a production host, so a person decides it*, so a
+//! gate test proves a daemon-opened session asks its layers at a real wasm boundary. Committed.
 //!
 //! ```sh
 //! rustc --edition 2021 --crate-type cdylib --target wasm32-unknown-unknown \
 //!       -C opt-level=s -C panic=abort -C debuginfo=0 \
 //!       -o plugin.wasm lib.rs
 //! ```
-//!
-//! Committed for the reason `data/plugin-engine/plugin.wasm` is: a test that shells out to a
-//! compiler fails on a box without a wasm target, and this module never changes.
 
 #![no_std]
 

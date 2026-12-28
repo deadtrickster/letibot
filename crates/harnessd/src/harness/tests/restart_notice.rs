@@ -1308,10 +1308,9 @@ fn told_already(store: &Store, sid: &str, handle: &str) -> bool {
         .all(|j| j.handle != handle)
 }
 
-/// The operator's report: a restart whose ONLY news is job results older than the last
-/// finished turn. Nothing came back and nothing is owed, so the report is a row the model reads
-/// at its next real turn - not a turn of its own, which on a 110k record is a prefill spent
-/// saying "no action needed".
+/// A restart whose only news is job results older than the last finished turn: nothing came
+/// back and nothing is owed, so the report is a row the model reads at its next real turn -
+/// not a turn of its own.
 #[test]
 fn job_results_older_than_the_last_turn_are_a_row_and_never_a_turn() {
     let dir = Scratch::new("restart-backlog-only");

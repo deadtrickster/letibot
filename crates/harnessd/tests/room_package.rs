@@ -1,10 +1,6 @@
 //! A package - a session a Claude Code seat started over MCP (`--parent-seat`), and the tree it is
-//! the top of - is in its PROJECT's room and nowhere else: its seat hears it there, its siblings and
-//! the operator do too, the host room is refused by name, and a package that is in no project has no
-//! room at all and says why. The fixture is the tree's own in-process `Server` - no coordinator.
-//!
-//! The room's socket is one process-wide setting, so each test takes the one lease over it and names
-//! its own: a test that leaves a session behind would otherwise be linking into a neighbour's room.
+//! the top of - is in its PROJECT's room and nowhere else: the host room is refused by name, and a
+//! package in no project has no room. The room socket is process-wide, so each test takes its lease.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
@@ -71,9 +67,8 @@ fn wire_room(server: &Server, key: &str) -> String {
 }
 
 /// One session, in a daemon's own registry shape: its entry is created with its parent edge before
-/// the harness opens, exactly as the daemon's worker does it. `parent` is the edge a subagent has;
-/// `parent_seat` is the `--parent-seat` a bridge-started daemon passes, which is what makes a
-/// session a PACKAGE.
+/// the harness opens. `parent` is the edge a subagent has; `parent_seat` is the `--parent-seat` a
+/// bridge-started daemon passes, which is what makes a session a package.
 fn open(
     parts: &Parts,
     registry: &Arc<Registry>,

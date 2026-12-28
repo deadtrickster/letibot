@@ -1,10 +1,5 @@
-//! A door that opened its stream, sent a few tokens and then stopped sending: the stall is SAID
-//! while it is happening, and the round ENDS rather than waiting out the stream's whole budget.
-//!
-//! Watching stopped at the first delta, and the instrument meant to cover what followed was ureq's
-//! `timeout_recv_body` — the body's whole budget, arriving as `io::ErrorKind::Other`, which is no
-//! trouble to a ladder that reads a timeout off the kind.
-//!
+//! A door that opened its stream, sent a few tokens and then stopped sending: the stall is said
+//! while it is happening, and the round ends rather than waiting out the stream's whole budget.
 //! One test, one scenario: `XDG_CONFIG_HOME` is process-global.
 
 use std::io::Write;
@@ -28,8 +23,8 @@ use support::stub::{answer_probe, is_probe, read_request};
 /// The question the session asks.
 const PROMPT: &str = "say hello";
 
-/// The door's silence on an OPEN stream: 2 s, its own key. The wait for a first byte stays at its
-/// default, so a round that ends at 2 s is bounded by the gap and one that ends at the stream's
+/// The door's silence on an open stream, its own key. The wait for a first byte stays at its
+/// default, so a round that ends at this gap is bounded by it and one that ends at the stream's
 /// whole budget (`answer_seconds`) is the bug this file reports.
 const SILENCE_SECS: u64 = 2;
 

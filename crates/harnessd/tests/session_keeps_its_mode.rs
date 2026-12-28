@@ -68,10 +68,9 @@ fn a_session_opens_at_its_own_point_over_its_projects() {
     assert_eq!(h.config().mode.name, Mode::READ_ONLY.name);
 }
 
-/// A restart brings back the LATER of the two rows. A project moved after the session was put
-/// somewhere is the operator's newest word for that project, so the session comes back at it - and
-/// says why. Observed live: db-fuzz had been put at `allow-all`, the project's row was later set to
-/// `automode`, and the restart brought the session back at `allow-all`.
+/// A restart brings back the later of the two rows: a project moved after the session was put
+/// somewhere is the operator's newest word for that project, so the session comes back at it, and
+/// says why.
 #[test]
 fn a_project_row_written_after_the_sessions_own_wins_at_reopen() {
     let dir = TempDir::new("later-project-row");
@@ -81,10 +80,8 @@ fn a_project_row_written_after_the_sessions_own_wins_at_reopen() {
     let mut modes = ModeStore::load(&db);
     modes.set(&ws, Mode::WRITES_ALLOWED).unwrap();
     modes.set_session("s-later", Mode::READ_ONLY, None).unwrap();
-    // The operator moves the PROJECT afterwards - from another session of it, or from `/mode` on
-    // a root. Only the project's row is touched here, which is the case that came back wrong.
-    // A clock guard, not a wait for work: the two rows must be stamped apart, so the later write is
-    // the later `set_at`.
+    // The operator moves the project afterwards - from another session of it, or from `/mode` on
+    // a root. A clock guard, not a wait for work: the two rows must be stamped apart.
     std::thread::sleep(std::time::Duration::from_millis(5));
     modes.set(&ws, Mode::ALWAYS_ASK).unwrap();
 

@@ -53,19 +53,9 @@ pub fn fault_note(embedder: Option<&Arc<Embedder>>) -> Option<String> {
     ))
 }
 
-/// The door a MEANING watch in a room is scored through: two texts as one cosine, from the box's
-/// own embedder - the same vectors `embeddings.db` already keeps. A box with no second tier gets a
-/// door that cannot score, and then a meaning watch is filed and matches nothing: the room's own
-/// answer to the `add` says so rather than leaving a rule that silently never fires.
-///
-/// The SLOT is taken rather than the embedder, because the coordinator may start before the box's
-/// embedder has finished opening (a first-use fetch runs on a thread of its own) and a door that
-/// captured `None` at start would be a tier that never came.
-///
-/// Deliberately the cheap side of the tier: `Embedder::vector` reads the cache first and embeds only
-/// what is not there, it memoises the texts it just saw, and the engine's own budget (30 queries a
-/// minute) is what bounds a busy room. A text it cannot vector scores `None` - an honest "this box
-/// cannot say", never a zero that would read as "nothing alike".
+/// The door a meaning watch in a room is scored through: two texts as one cosine from the box's own
+/// embedder. The slot is taken rather than the embedder, because the coordinator may start before
+/// the embedder has finished opening; a text it cannot vector scores `None`, not a zero.
 pub fn doors(slot: crate::config::EmbedderSlot) -> Arc<dyn letibot_room::watch::Meaning> {
     Arc::new(Means(slot))
 }

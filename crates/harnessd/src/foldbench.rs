@@ -1,32 +1,11 @@
-//! `letibot-fold-bench` — the tier-1 fidelity benchmark for rolling compaction.
-//!
-//! It replays cuts of real sessions against a door: at a cut the history BEFORE the cut is
-//! seated, the fold runs on it, and the model's next action is asked for under the full prompt
-//! and again under the compacted base. Both answers are scored against the action the recorded
-//! conversation took next, and the identifiers the next three exchanges used that the record
-//! does not name are counted.
-//!
+//! `letibot-fold-bench` — the tier-1 fidelity benchmark for rolling compaction: it replays cuts of
+//! real sessions against a door and scores each answer against the next recorded action.
 //! ```text
 //! letibot-fold-bench export --store <dir|file> [--session ID | --all] --out DIR
 //! letibot-fold-bench run --from DIR --providers FILE --door NAME [--model M] [--window N]
 //!                        [--cuts K | --at i,j,..] [--max-output N] [--scratch DIR]
 //!                        [--out FILE.jsonl] [--summary FILE.json]
 //! ```
-//!
-//! `export` reads a store READ-ONLY and writes one JSON file per session into `DIR`: the
-//! session's current transcript id, its parent and model, its stable prefix (`system`,
-//! `tools_json`), and every row as `{seq, kind, created_at, item}`.
-//!
-//! `run` loads those files, and for each cut seats the exported prefix and the history before
-//! the cut on a scratch harness, asks the door for the next action under the FULL prompt, runs
-//! today's fold on the same door, and asks again under the compacted prompt.
-//!
-//! # The providers file
-//!
-//! `--providers FILE` is the file the door is resolved from (`cfg.providers_file = Some(FILE)`);
-//! the box's `~/.config/letibot/providers.toml` is never read. Every request the benchmark
-//! makes goes at BATCH priority, so pin the door in that scratch file:
-//!
 //! ```toml
 //! [provider.darwin]
 //! protocol = "chat-completions"
@@ -37,10 +16,7 @@
 //! priority = "batch"
 //! window = 262144
 //! ```
-//!
-//! A door named in the file is required: no `--door` is refused with a sentence. The scratch
-//! store is a fresh temp directory unless `--scratch` names one, and a cut's store is removed
-//! when the temp directory was ours.
+//! `--providers FILE` is the door's file, not the box's; every request goes at batch priority.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -656,10 +632,9 @@ struct Ask {
     first_token_ms: Option<u64>,
 }
 
-/// The conversation's messages as the door serialises them, one string per message, with no
-/// system prompt and no tools: the door's body when it can show one, else the items themselves.
-/// The head is left out because the benchmark seats an exported prompt that its own daemon
-/// re-seats at any fold, which no session speaking its daemon's own prompt does.
+/// The conversation's messages as the door serialises them, one string per message, with no system
+/// prompt and no tools: the door's body when it can show one, else the items themselves. The head is
+/// left out because the benchmark seats an exported prompt its own daemon re-seats at any fold.
 fn wire_messages(h: &Harness, door: &dyn MessagesBackend) -> Vec<String> {
     let req = TurnRequest {
         system: "",

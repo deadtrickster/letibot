@@ -296,8 +296,8 @@ mod tests {
     }
 
     /// The delivery is still the plan's to decide (a settlement an open row `needs` is
-    /// handed over at once, one nothing needs is held), and the activity no longer reads the
-    /// board at all, because a held settlement still becomes a turn when it lands.
+    /// handed over at once, one nothing needs is held), and the activity does not read the board
+    /// at all, because a held settlement still becomes a turn when it lands.
     #[test]
     fn the_delivery_reads_the_plan_and_the_activity_does_not() {
         use letibot_tokencore::store::{TodoItem, TodoNeed, TodoStatus};

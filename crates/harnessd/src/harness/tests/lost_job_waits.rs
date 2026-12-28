@@ -89,9 +89,9 @@ fn said(h: &Harness) -> String {
     out.join("\n")
 }
 
-/// The operator's bug, measured on this box: a `letibot --restart` cut job `j19836` off and the store
-/// holds its row as `lost at restart`. The row is the work and stays open; the WAIT is over, and the
-/// sentence says which ending it was - a job that will not report did not end with a word.
+/// The store holds the lost job's row as `lost at restart`: the row is the work and stays open, the
+/// wait is over, and the sentence says which ending it was - a job that will not report did not end
+/// with a word.
 #[test]
 fn a_job_the_restart_lost_frees_its_wait_and_the_row_stays_open() {
     let dir = letibot_sessionlog::testing::scratch_root().join(format!(

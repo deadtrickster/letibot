@@ -1,11 +1,6 @@
-//! A `/reseat` reaches the model, in a turn of its own. The operator's report after
-//! re-seating a session: the nag reached the model and it started nagging them, so the
-//! re-seat's own result has to reach the model too, and start the turn.
-//!
-//! And the other half of it: a child nothing is running gets NO such turn. Its
-//! conversation ends on the `[parent]` brief it was spawned with, so "carry on" is that
-//! brief again - the reseat of an abandoned child re-ran the child's task, on this
-//! daemon's model, from a card a person only meant to look at.
+//! A `/reseat` reaches the model, in a turn of its own: the re-seat's own result has to reach the
+//! model and start the turn. A child nothing is running gets no such turn - its conversation ends
+//! on the `[parent]` brief, so "carry on" would re-run the child's task.
 
 use letibot_harnessd::config::Config;
 use letibot_harnessd::harness::{ForkTail, Harness};

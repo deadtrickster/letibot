@@ -120,8 +120,7 @@ pub fn vm_capacity(why: &str) -> Option<VmCapacity> {
     })
 }
 
-/// How long a review waits for a slot before it is tried again - the `nth` refusal in a row
-/// 1 minute, 2, 5, and every 5 after.
+/// How long a review waits for a slot before it is tried again - the `nth` refusal in a row.
 pub fn retry_after_ms(nth: u32) -> u64 {
     const MIN: u64 = 60 * 1000;
     match nth {
@@ -190,10 +189,9 @@ pub fn branch_wait(own: Streak, others: &[Streak]) -> BranchWait {
     }
 }
 
-/// Is a waiting row held back by a wait it did not spend an attempt on? - its `failure`
-/// leads with one of the wait clauses ([`WAITING_FOR_SLOT`], [`WAITING_FOR_ROOM`],
-/// [`crate::mergequeue::review::WAITING_FOR_TREE`] or either of
-/// [`crate::mergequeue::model_limit`]'s two limit clauses) and its not-before time is still ahead.
+/// Is a waiting row held back by a wait it did not spend an attempt on? - its `failure` leads with
+/// one of the wait clauses ([`WAITING_FOR_SLOT`], [`WAITING_FOR_ROOM`], `review`'s tree wait) or a
+/// model limit clause, and its not-before time is still ahead.
 pub fn held_until(failure: &str, deadline_ms: Option<u64>, now_ms: u64) -> bool {
     (failure.starts_with(WAITING_FOR_SLOT)
         || failure.starts_with(WAITING_FOR_ROOM)

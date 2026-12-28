@@ -1,6 +1,6 @@
 //! An unplaced child of a session at `allow-all` sits where its parent sits - the operator's
-//! decision that allow-all reaches children: no VM, no asks. `[seat] default` would otherwise
-//! put it in a VM, where a file on this box costs a `host` card to the operator.
+//! decision that allow-all reaches children: no VM, no asks. `[seat] default` would
+//! otherwise put it in a VM, where a file here costs a `host` card to the operator.
 
 use std::path::Path;
 
@@ -138,9 +138,9 @@ fn a_placement_somebody_asked_for_is_still_theirs() {
     }
 }
 
-/// A session open on this box at `at`, with a shell: its open puts it in the tree table at its
-/// point, which is what a spawn reads of a session that is not the parent. Bind it: dropped, it
-/// leaves the table.
+/// A session open here at `at`, with a shell: its open puts it in the tree table at its point,
+/// which is what a spawn reads of a session that is not the parent. Bind it: dropped, it leaves
+/// the table.
 fn open_at(parts: &Parts, dir: &Path, id: &str, at: Mode) -> Harness {
     let mut cfg = Config::for_this_box(dir);
     cfg.dialect = crate::Dialect::Qwen;
@@ -174,9 +174,9 @@ fn runner_of(parts: &Parts, dir: &Path, at: Mode) -> HarnessTaskRunner {
     )
 }
 
-/// The operator: *the rano session is allow-all, yet its queue reviewer put an exec card to me.*
-/// A reviewer is a child of the review queue's session and took ITS point, and the operator's
-/// allow-all is their own session's. It now takes the point of the session that put the branch up.
+/// A reviewer is a child of the review queue's session and took that session's point, so an
+/// allow-all owner still had its queue reviewer put an exec card to the operator: it takes the
+/// point of the session that put the branch up instead.
 #[test]
 fn a_reviewer_of_a_live_allow_all_owner_opens_at_its_point_with_no_asks() {
     use crate::config::Seat;
@@ -185,8 +185,8 @@ fn a_reviewer_of_a_live_allow_all_owner_opens_at_its_point_with_no_asks() {
     let _env = letibot_testenv::EnvGuard::lock();
     let dir = Scratch::new("seat-inherits-reviewer");
     let parts = Parts::load(&Config::for_this_box(&dir.0)).expect("the tokeniser loads");
-    // The owner: the operator's session at `allow-all`, as `/mode` leaves it on this box. And the
-    // review queue's own session, at a narrower point, which the reviewer must not inherit.
+    // The owner: the operator's session at `allow-all`, as `/mode` leaves it. And the review
+    // queue's own session, at a narrower point, which the reviewer must not inherit.
     let owner = open_at(&parts, &dir.0, "s-owner", Mode::ALLOW_ALL_HERE);
     let queue = open_at(&parts, &dir.0, "s-queue", Mode::WRITES_ALLOWED);
     let runner = runner_of(&parts, &dir.0, Mode::WRITES_ALLOWED);
