@@ -1,4 +1,4 @@
-//! `GET /v1/packages`: the packages letibot's store records, each with its change per project.
+//! `GET /v1/packages`: the packages letibot's store records, each with its change per repo.
 //! Reads only; `leticode_start`'s package is what writes one.
 
 use std::net::TcpStream;

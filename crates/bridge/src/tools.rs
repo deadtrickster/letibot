@@ -973,7 +973,7 @@ impl Bridge {
         letibot_tools::lifecycle::register(&store, &places, &row)
             .map_err(|e| format!("no root for {id}: {e}"))?;
         // The package's record too, for the same reason: it says which branch is about to be cut.
-        let project = crate::head_api::projects::name_of_repo(&repo.display().to_string());
+        let repo_at = repo.display().to_string();
         let record = PackageRow {
             id: id.clone(),
             name: dir.clone(),
@@ -981,8 +981,8 @@ impl Bridge {
             created_ms: now,
             updated_ms: now,
             changes: vec![PackageChange {
-                project: project.clone(),
-                repo: repo.display().to_string(),
+                project: crate::head_api::projects::name_of_repo(&repo_at),
+                repo: repo_at.clone(),
                 branch: letibot_tools::lifecycle::branch_name(&id, &dir),
                 base_sha: cut.sha.clone(),
                 state: ChangeState::Briefed,
@@ -1002,7 +1002,7 @@ impl Bridge {
             Ok(made) => made,
             Err(why) => {
                 store
-                    .set_package_change_state(&id, &project, ChangeState::Closed, now)
+                    .set_package_change_state(&id, &repo_at, ChangeState::Closed, now)
                     .ok();
                 store
                     .set_owner_state(
