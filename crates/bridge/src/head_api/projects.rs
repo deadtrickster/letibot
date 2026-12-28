@@ -743,11 +743,20 @@ pub fn one_route(stream: &mut TcpStream, server: &Server, name: &str) {
             &format!("no project `{name}`; `GET /v1/projects` lists them"),
         );
     };
-    reply::json(stream, 200, None, &one_body(b, name, &g.rooms_error));
+    match one_body(server, b, name, &g.rooms_error) {
+        Ok(body) => reply::json(stream, 200, None, &body),
+        Err(why) => api_error(stream, 500, "store_unreadable", &why),
+    }
 }
 
-/// One project's row with its sessions, seats, rooms and board rows.
-fn one_body(b: &Bucket, name: &str, rooms_error: &Option<String>) -> Value {
+/// One project's row with its sessions, seats, rooms and board rows, and the packages that have a
+/// change in it.
+fn one_body(
+    server: &Server,
+    b: &Bucket,
+    name: &str,
+    rooms_error: &Option<String>,
+) -> Result<Value, String> {
     let mut row = b.row(name);
     let rooms: Vec<Value> = row["boxes"]
         .as_array()
@@ -763,7 +772,8 @@ fn one_body(b: &Bucket, name: &str, rooms_error: &Option<String>) -> Value {
     row["seats"] = Value::Array(b.seats.clone());
     row["rooms"] = Value::Array(rooms);
     row["board"] = Value::Array(b.board.clone());
-    with_rooms_error(row, rooms_error)
+    row["packages"] = Value::Array(super::packages::rows(server, Some(name))?);
+    Ok(with_rooms_error(row, rooms_error))
 }
 
 /// A registry row "save as project" writes.
@@ -1002,7 +1012,10 @@ pub fn put_route(stream: &mut TcpStream, server: &Server, name: &str, body: &[u8
         return;
     };
     match g.buckets.get(name) {
-        Some(b) => reply::json(stream, 201, None, &one_body(b, name, &g.rooms_error)),
+        Some(b) => match one_body(server, b, name, &g.rooms_error) {
+            Ok(body) => reply::json(stream, 201, None, &body),
+            Err(why) => api_error(stream, 500, "store_unreadable", &why),
+        },
         None => api_error(
             stream,
             500,
@@ -1010,6 +1023,15 @@ pub fn put_route(stream: &mut TcpStream, server: &Server, name: &str, body: &[u8
             "the row written is not read back",
         ),
     }
+}
+
+/// The project a repository of this box is in: what a package's change is recorded under.
+pub fn name_of_repo(repo: &str) -> String {
+    let here = seats::seat_host();
+    let home = std::env::var("HOME").unwrap_or_default();
+    Projector::load(default_registry().as_deref(), &home, &here)
+        .of_place(&here, repo)
+        .name
 }
 
 /// The registry this box's head-api reads: `~/.config/letibot/projects.toml`.

@@ -11,8 +11,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use super::{
     CORPUS_INDEXES_SQL, NAME_INDEX_SQL, READER_FLOOR_SQL, RECALL_SQL, Result, SCHEMA_SQL,
     SCHEMA_VERSION, SESSION_INDEXES_SQL, Store, StoreError, citations, disclosures, grants,
-    intents, leases, marks, modes, owners, pragmas, procs, prompts, queues, seat, subagents, told,
-    transfer, writers,
+    intents, leases, marks, modes, owners, packages, pragmas, procs, prompts, queues, seat,
+    subagents, told, transfer, writers,
 };
 
 /// The shared file, beside the directory project files are in (§ The shape).
@@ -129,6 +129,9 @@ pub const SHARED_TABLES: &[&str] = &[
     "owner",
     "holding",
     "reap_event",
+    // a package spans projects, so no one folder's file could hold it
+    "package",
+    "package_change",
 ];
 
 /// Named by § Table assignment and created by no fresh store: the v24 arm's archive of the single
@@ -179,7 +182,7 @@ pub fn tables_in(file: StoreFile) -> impl Iterator<Item = &'static str> {
 
 /// The batches `Store::migrate` builds a fresh file from, in its own order, plus the reader-floor
 /// table its `ensure_reader_floor` runs. One list, so a batch added there is routed or refused here.
-pub(super) fn batches() -> [&'static str; 25] {
+pub(super) fn batches() -> [&'static str; 26] {
     [
         SCHEMA_SQL,
         SESSION_INDEXES_SQL,
@@ -199,6 +202,7 @@ pub(super) fn batches() -> [&'static str; 25] {
         prompts::PROMPTS_SQL,
         RECALL_SQL,
         owners::OWNERS_SQL,
+        packages::PACKAGES_SQL,
         grants::GRANTS_SQL,
         grants::BREAKER_SQL,
         READER_FLOOR_SQL,

@@ -101,7 +101,7 @@ pub(super) fn boards(server: &Server) -> Boards {
 
 /// This box's own seat host: what a seat id minted here carries, and the same name the coordinator
 /// and the bridge use.
-pub(super) fn seat_host() -> String {
+pub(crate) fn seat_host() -> String {
     letibot_room::id::seat_host(&crate::channel::data_dir())
 }
 

@@ -943,7 +943,8 @@ impl Bridge {
         name: &str,
         base: Option<&str>,
     ) -> Result<Prepared, String> {
-        use letibot_tokencore::store::OwnerKind;
+        use letibot_tokencore::store::{ChangeState, OwnerKind, PackageChange, PackageRow};
+        let dir = letibot_tools::lifecycle::package_dir(name)?;
         let repo = letibot_tools::git::repo_of_worktree(Path::new(source)).ok_or_else(|| {
             format!(
                 "`package` makes a worktree of the repository `worktree` names, and {source} is \
@@ -971,11 +972,37 @@ impl Bridge {
         // this whole lifecycle exists to stop.
         letibot_tools::lifecycle::register(&store, &places, &row)
             .map_err(|e| format!("no root for {id}: {e}"))?;
-        let made = match letibot_tools::lifecycle::make_worktree_from(
-            &places, &id, &repo, name, &cut.sha, &cut.from,
-        ) {
+        // The package's record too, for the same reason: it says which branch is about to be cut.
+        let project = crate::head_api::projects::name_of_repo(&repo.display().to_string());
+        let record = PackageRow {
+            id: id.clone(),
+            name: dir.clone(),
+            created_ms: now,
+            updated_ms: now,
+            changes: vec![PackageChange {
+                project: project.clone(),
+                repo: repo.display().to_string(),
+                branch: letibot_tools::lifecycle::branch_name(&id, &dir),
+                base_sha: cut.sha.clone(),
+                state: ChangeState::Briefed,
+                created_ms: now,
+                updated_ms: now,
+            }],
+        };
+        let made = store
+            .put_package(&record)
+            .map_err(|e| format!("no package record for {id}: {e}"))
+            .and_then(|()| {
+                letibot_tools::lifecycle::make_worktree_from(
+                    &places, &id, &repo, name, &cut.sha, &cut.from,
+                )
+            });
+        let made = match made {
             Ok(made) => made,
             Err(why) => {
+                store
+                    .set_package_change_state(&id, &project, ChangeState::Closed, now)
+                    .ok();
                 store
                     .set_owner_state(
                         &id,
@@ -989,7 +1016,7 @@ impl Bridge {
         };
         Ok(Prepared {
             id,
-            name: letibot_tools::lifecycle::package_dir(name)?,
+            name: dir,
             path: made.path,
             base_sha: cut.sha,
             base_from: cut.from,
