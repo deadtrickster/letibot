@@ -112,6 +112,17 @@ mod tests {
         assert!(why.contains("permission_rely"), "{why}");
     }
 
+    /// The whole file is parsed for one table, so a line broken in another table is this error too.
+    #[test]
+    fn a_broken_header_line_is_not_quoted() {
+        let why = BridgeSettings::from_toml(
+            "[mcp.a]\nheaders = { Authorization = \"Bearer fake-mcp-token-0123\"\n",
+        )
+        .unwrap_err();
+        assert!(!why.contains("fake-mcp-token"), "{why}");
+        assert!(why.contains("line 2"), "{why}");
+    }
+
     #[test]
     fn a_file_that_is_not_there_is_off() {
         let dir = std::env::temp_dir().join(format!("bridge-settings-{}", std::process::id()));

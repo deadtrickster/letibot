@@ -1710,6 +1710,8 @@ mod tests {
             "/mcp reload",
             "/mcp restart NAME",
             "headers",
+            // The way that keeps a token out of a file sessions read.
+            "token_file",
             "approve",
         ] {
             assert!(skill.body.contains(word), "the skill never names `{word}`");

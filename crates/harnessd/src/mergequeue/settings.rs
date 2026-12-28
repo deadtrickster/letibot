@@ -789,6 +789,17 @@ mod tests {
         (dir.clone(), dir.join("repo"))
     }
 
+    /// The whole file is parsed for `[queue]`, so a line broken in another table is this error too.
+    #[test]
+    fn a_broken_header_line_is_not_quoted() {
+        let (dir, _) =
+            file("[mcp.a]\nheaders = { Authorization = \"Bearer fake-mcp-token-0123\"\n");
+        let why = parse(&dir.join("leticode.toml")).unwrap_err();
+        assert!(!why.contains("fake-mcp-token"), "{why}");
+        assert!(why.contains("line 2"), "{why}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Decisions 4, 11 and 12 are per project, read from the project's own file, walked up to.
     #[test]
     fn a_project_names_its_target_its_red_policy_and_its_fallback() {

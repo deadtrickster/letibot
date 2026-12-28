@@ -3711,3 +3711,78 @@ fn the_project_level_keeps_its_last_good_too() {
     assert_eq!(fresh.config.main_model.as_deref(), Some("project-one"));
     assert_eq!(fresh.config.seat.default, Some(SeatDefault::Host));
 }
+
+/// A broken file is reported to a transcript, a log and `/mcp`, and the line it broke at can be the
+/// one holding a server's token.
+#[test]
+fn a_broken_header_line_is_named_and_never_quoted() {
+    let dir = project_dir("mcp_broken_header");
+    let path = write_file(
+        &dir,
+        "[mcp.knowledge]\nurl = \"https://h/mcp\"\n\
+         headers = { Authorization = \"Bearer fake-mcp-token-0123\"\n",
+    );
+    for level in [Level::User, Level::Project] {
+        let e = LeticodeConfig::load_as(&path, level).unwrap_err();
+        assert!(!e.contains("fake-mcp-token"), "{e}");
+        assert!(e.contains("line 3") && e.contains(FILE_NAME), "{e}");
+    }
+}
+
+/// With the quoted line gone, a value of the wrong type still says which key holds it.
+#[test]
+fn a_wrong_type_still_names_its_key_and_line() {
+    let dir = project_dir("wrong_type_key");
+    let path = write_file(&dir, "# a comment\nmain_model = 3\n");
+    let e = LeticodeConfig::load_as(&path, Level::User).unwrap_err();
+    assert!(e.contains("line 2") && e.contains("main_model"), "{e}");
+}
+
+/// A printed config says which headers and variables a server has, never what they hold.
+#[test]
+fn a_printed_mcp_table_shows_no_header_or_env_value() {
+    let dir = project_dir("mcp_debug");
+    let path = write_file(
+        &dir,
+        "[mcp.knowledge]\nurl = \"https://h/mcp\"\n\
+         headers = { Authorization = \"Bearer fake-mcp-token-0123\", X-Api-Key = \"fake-api-key-0123\" }\n\
+         [mcp.local]\ncommand = \"srv\"\nenv = { SRV_TOKEN = \"fake-env-token-0123\" }\n",
+    );
+    let printed = format!("{:?}", LeticodeConfig::load_as(&path, Level::User).unwrap());
+    for secret in ["fake-mcp-token", "fake-api-key", "fake-env-token"] {
+        assert!(!printed.contains(secret), "{printed}");
+    }
+    for name in ["Authorization", "X-Api-Key", "SRV_TOKEN", "https://h/mcp"] {
+        assert!(printed.contains(name), "{name}: {printed}");
+    }
+}
+
+/// A token written where its file's path belongs is refused without being repeated.
+#[test]
+fn a_token_in_place_of_its_files_path_is_not_echoed() {
+    let dir = project_dir("mcp_token_as_path");
+    let path = write_file(
+        &dir,
+        "[mcp.a]\nurl = \"https://h/mcp\"\ntoken_file = \"fake-mcp-token-0123\"\n",
+    );
+    let e = LeticodeConfig::load(&path).unwrap_err();
+    assert!(
+        e.contains("`token_file`") && e.contains("absolute path"),
+        "{e}"
+    );
+    assert!(!e.contains("fake-mcp-token"), "{e}");
+}
+
+/// A variable that cannot be expanded is described, not quoted: its default can be the secret.
+#[test]
+fn a_bad_variable_in_a_header_does_not_echo_its_default() {
+    let vars = |_: &str| None;
+    for bad in [
+        "Bearer ${TOKEN:-fake-mcp-token-0123",
+        "Bearer ${TOKEN:-${B}fake-mcp-token-0123}",
+        "Bearer ${TO KEN:-fake-mcp-token-0123}",
+    ] {
+        let e = mcp_expand(bad, &vars).unwrap_err();
+        assert!(!e.contains("fake-mcp-token"), "{e}");
+    }
+}
