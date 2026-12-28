@@ -607,3 +607,43 @@ pub fn said(t: &Turn, link: Option<&Link>) -> String {
         t.door, t.full_bytes, t.messages
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A `/props` that answered NOTHING is not an answer about the door. Caching it as "no deltas
+    /// here" for `PROPS_TTL` is exactly the wrong fact at the wrong moment: the probe fails when
+    /// the door is down, and the round that goes out next - the resend after the restart - then
+    /// sends the whole conversation to a server that kept its state and answers a tail.
+    #[test]
+    fn a_props_probe_that_answered_nothing_is_not_an_answer() {
+        let url = "http://props-no-answer.invalid/props";
+        let takes = serde_json::json!({ "delta_turns": { "enabled": true } });
+        reprobe(url);
+        assert!(
+            !enabled(url, || None),
+            "a door that answered nothing is not a door that takes deltas"
+        );
+        assert!(
+            enabled(url, || Some(takes.clone())),
+            "the failed probe was cached as an answer, so this request never asked the door again"
+        );
+    }
+
+    /// An ANSWER is cached, both ways: a door asked twice inside its TTL is asked once, and a
+    /// door that says it takes no deltas is not asked again on every turn.
+    #[test]
+    fn a_props_answer_is_cached_for_its_ttl() {
+        let url = "http://props-answered.invalid/props";
+        reprobe(url);
+        let mut asked = 0u32;
+        let mut ask = || {
+            asked += 1;
+            Some(serde_json::json!({ "delta_turns": { "enabled": true } }))
+        };
+        assert!(enabled(url, &mut ask));
+        assert!(enabled(url, &mut ask));
+        assert_eq!(asked, 1, "the second look read the cached answer");
+    }
+}
