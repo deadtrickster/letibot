@@ -509,6 +509,9 @@ impl Rig {
 
     /// One turn, so the session is open and stored.
     fn a_turn(&self, fake: &Fake, text: &str) {
+        wait_until("the daemon to bind its socket", || {
+            std::os::unix::net::UnixStream::connect(&self.socket).is_ok()
+        });
         let before = fake.rounds();
         let (mut head, _, reader) =
             HeadClient::attach(&self.socket, SESSION, 0, "mcp", "cc@fixture", caps())
