@@ -279,6 +279,7 @@ fn the_model_row_lists_claude_code_and_its_models_when_claude_is_on_the_path() {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let dirs = std::iter::once(bin.clone()).chain(std::env::split_paths(&path));
     env.set("PATH", std::env::join_paths(dirs).expect("a PATH"));
+    env.remove(letibot_paths::NO_CLAUDE_CODE);
     let cfg = Config::for_this_box("/tmp");
     let rows = cfg.settings("", false, &[]);
     let entries = crate::claude_engine::entries();

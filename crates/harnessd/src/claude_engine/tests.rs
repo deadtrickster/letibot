@@ -987,6 +987,21 @@ fn spend_deltas_a_cumulative_total_from_its_first_baseline() {
     assert_eq!(fresh.observe(0.30), (50_000, 300_000));
 }
 
+/// The switch wins over a `claude` that is on PATH.
+#[test]
+fn the_switch_turns_claude_code_off_whatever_is_on_the_path() {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = letibot_testenv::TempDir::new("letibot-claude-switch");
+    let path = Some(bin.as_os_str());
+    assert!(!available_given(false, path), "an empty folder has none");
+    let fake = bin.join("claude");
+    std::fs::write(&fake, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(available_given(false, path));
+    assert!(!available_given(true, path));
+    assert!(!available_given(false, None));
+}
+
 #[test]
 fn a_tight_narrowed_or_placed_seat_never_reaches_claude_code() {
     let at = |depth, narrowed, here, point| {

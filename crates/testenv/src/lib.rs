@@ -22,6 +22,8 @@ pub const KEPT: &[&str] = &[
     // Kept so a child a test starts is under test too: the store doors refuse the default data
     // directory while it is set, and a spawned daemon is the process most able to leak a row.
     letibot_paths::REFUSE_DEFAULT_STORE,
+    // Kept for the same child: a daemon it starts must not list the box's own Claude Code.
+    letibot_paths::NO_CLAUDE_CODE,
 ];
 
 /// Whether `name` is a door: a `LETIBOT_*` variable not in [`KEPT`].

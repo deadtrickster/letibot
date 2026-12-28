@@ -171,7 +171,7 @@ pub struct Entry {
 }
 
 /// The picker's rows: Claude Code on its own default model, then one per friendly name in
-/// [`MODELS`]. Empty on a box with no `claude` to run.
+/// [`MODELS`]. Empty where the engine is not [`available`].
 pub fn entries() -> Vec<Entry> {
     if !available() {
         return Vec::new();
@@ -342,11 +342,20 @@ impl Choice {
     }
 }
 
-/// Whether this box can run the engine: a `claude` on `PATH`. Read at each ask, so the answer is
-/// the `PATH` the process would be started with.
+/// Whether this box can run the engine: a `claude` on `PATH`, unless
+/// [`letibot_paths::NO_CLAUDE_CODE`] turns it off. Read at each ask, so the answer is the `PATH`
+/// the process would be started with.
 pub fn available() -> bool {
-    std::env::var_os("PATH").is_some_and(|p| {
-        std::env::split_paths(&p).any(|d| {
+    available_given(
+        letibot_paths::claude_code_is_off(),
+        std::env::var_os("PATH").as_deref(),
+    )
+}
+
+/// [`available`] with the switch and the `PATH` handed in, so its test sets no variable.
+fn available_given(off: bool, path: Option<&std::ffi::OsStr>) -> bool {
+    !off && path.is_some_and(|p| {
+        std::env::split_paths(p).any(|d| {
             use std::os::unix::fs::PermissionsExt;
             std::fs::metadata(d.join("claude"))
                 .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
@@ -392,6 +401,8 @@ pub fn seat_refusal(seat: Seat<'_>) -> Option<String> {
              auto mode; a Claude Code child needs a parent at automode or allow-all",
             seat.point
         )
+    } else if letibot_paths::claude_code_is_off() {
+        format!("`{}` turns it off here", letibot_paths::NO_CLAUDE_CODE)
     } else if !available() {
         "this box has no `claude` on PATH".to_string()
     } else {
