@@ -849,6 +849,24 @@ mod tests {
         );
     }
 
+    /// The firecode taps are part of a probe because they decide a placement: the box has that
+    /// many VM slots, and the ones with carrier are not free for a new guest. A machine with no
+    /// `/sys/class/net` says nothing at all, which is not the same as zero taps.
+    #[test]
+    fn the_probe_reports_the_taps_a_start_needs_to_place_a_vm() {
+        let f = crate::remote::facts_of("uname=lab1x1\nvm_taps=8\nvm_carrier=8\n");
+        assert_eq!(f.vm_taps, Some(8));
+        assert_eq!(f.vm_carrier, Some(8));
+        let f = crate::remote::facts_of("uname=lab1x2\nvm_taps=8\nvm_carrier=2\n");
+        assert_eq!(f.vm_carrier, Some(2));
+        // A box that made no tap answers zero, and that is a fact; silence is not.
+        let f = crate::remote::facts_of("uname=xmg\nvm_taps=0\nvm_carrier=0\n");
+        assert_eq!(f.vm_taps, Some(0));
+        let bare = crate::remote::facts_of("uname=spark\ncores=16\n");
+        assert_eq!(bare.vm_taps, None, "no /sys/class/net, no answer");
+        assert_eq!(bare.vm_carrier, None);
+    }
+
     /// A host with mise reports the version and what it pins, and a host without falls back
     /// to `PATH` - because on that machine `PATH` is the only door there is.
     #[test]
