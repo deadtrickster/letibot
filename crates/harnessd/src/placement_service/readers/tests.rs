@@ -289,3 +289,57 @@ fn origin_is_scheme_host_and_port() {
         "https://api.z.ai"
     );
 }
+
+/// The VM facts a start needs to choose host-or-VM ride on the same probe as the load numbers:
+/// the taps the box made, and how many of them carry a guest. A box that answers no tap lines is
+/// unknown, not full, and unknown refuses nothing.
+#[test]
+fn the_snapshot_carries_the_vm_facts_a_start_needs() {
+    let f = FakeFleet::new();
+    let s = snapshot(&f, true, &ProbeCache::default(), Instant::now());
+    let full = s.host("lab1x1").unwrap();
+    assert_eq!(full.vm_ready, Some(true));
+    assert_eq!(full.vm_free, Some(0), "8 taps, every one with carrier");
+    let room = s.host("lab1x2").unwrap();
+    assert_eq!(room.vm_free, Some(6));
+    let quiet = s.host("lubuntu3").unwrap();
+    assert_eq!(quiet.vm_ready, None, "no tap lines, no answer");
+    assert_eq!(quiet.vm_free, None);
+
+    // The ladder uses the fact: a headless start that must run on the full box runs on the box.
+    let Decision::Placed(p) = decide(
+        &s,
+        &Request {
+            needs: Needs::parse(&json!({"host": {"only": ["lab1x1"]}})).unwrap(),
+            requester: "lab2x1/cc-a".into(),
+            ..Request::default()
+        },
+    ) else {
+        panic!("lab1x1 takes the start");
+    };
+    assert_eq!(p.placement(), "host:lab1x1", "{:?}", p.why);
+    assert!(p.why.contains("no free firecode tap"), "{}", p.why);
+}
+
+/// A start that names no host need runs on this box and pays no ssh - and still knows this box's
+/// taps, because the box reads its own `/sys/class/net`.
+#[test]
+fn the_local_boxs_vm_facts_are_read_without_a_probe() {
+    let f = FakeFleet::new();
+    let s = snapshot(&f, false, &ProbeCache::default(), Instant::now());
+    assert_eq!(
+        s.host("lab2x1").unwrap().vm_free,
+        Some(5),
+        "8 taps, 3 with carrier, read with no ssh"
+    );
+    assert_eq!(
+        s.host("lab1x2").unwrap().vm_free,
+        None,
+        "a machine nobody probed is unknown, not full"
+    );
+    assert!(
+        f.asked.lock().unwrap().is_empty(),
+        "no host need, no probe: {:?}",
+        *f.asked.lock().unwrap()
+    );
+}
