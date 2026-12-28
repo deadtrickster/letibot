@@ -799,6 +799,7 @@ impl App {
                 | Key::Click { .. }
                 | Key::FocusIn
                 | Key::FocusOut
+                | Key::Visibility { .. }
                 | Key::Background { .. }
         );
         if reading {

@@ -647,12 +647,14 @@ impl App {
                 "background" => "batch",
                 _ => "",
             };
-            // The daemon's auto rule: the front queue while a person can see the session, and a
-            // terminal that has not yet said it is unfocused still counts as looking.
-            let auto = if self.focused == Some(false) {
-                "batch"
-            } else {
+            // The daemon's auto rule, as the head reads it: the front queue while a person can see
+            // the session, and a terminal that has not said otherwise still counts as looking. The
+            // same function the head sends the daemon, so the mark cannot claim a move the daemon
+            // would not have made.
+            let auto = if self.head_visible() {
                 "interactive"
+            } else {
+                "batch"
             };
             if !pinned.is_empty() && pinned != auto {
                 out.push((format!("priority {word}"), Role::Faint, false));
