@@ -91,8 +91,7 @@ fn chunked_server(chunks: Vec<Vec<u8>>) -> (letibot_http::Endpoint, std::thread:
 }
 
 // -----------------------------------------------------------------------------
-// And the allocation count. The six tests above pass on the old code as well, and
-// that is honest: they pin the framing's BEHAVIOUR. Only a counter sees the cost.
+// And the allocation count: a counter sees the cost the six tests above cannot.
 
 /// Every `data:` payload of a chunked SSE body, through the real client, counting the
 /// frames WITHOUT keeping their payloads: collecting them is an allocation per frame
