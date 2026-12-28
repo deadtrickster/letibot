@@ -1,6 +1,5 @@
-//! A door that reports where a request stands in its own queue. A moving line is waited for past
-//! every deadline, a still one is reported as a stall and not sent again, and a door that says
-//! none of it is read exactly as before.
+//! A door that reports where a request stands in its own queue. The line is waited for past every
+//! deadline, moving or still, and a door that says none of it is read exactly as before.
 
 use std::io::Write;
 use std::net::TcpListener;
@@ -26,7 +25,7 @@ enum Step {
         depth: u64,
         every: u64,
     },
-    /// The same comment `times` times, `every` ms apart: a line that never moves.
+    /// The same comment `times` times, `every` ms apart: a line that stands still.
     Frozen {
         line: &'static str,
         times: u32,
@@ -247,37 +246,26 @@ fn a_long_queue_that_keeps_moving_is_waited_out_and_sent_once() {
 }
 
 #[test]
-fn a_frozen_position_is_a_stall_after_its_bound_and_not_a_timeout() {
+fn a_position_that_stands_still_is_waited_out_and_sent_once() {
+    // Four seconds at one place: past every deadline this provider has.
     let d = door(
         ADMITTED,
-        vec![Step::Frozen {
-            line: ": queued 3/9",
-            times: 40,
-            every: 150,
-        }],
+        vec![
+            Step::Frozen {
+                line: ": queued 3/9",
+                times: 40,
+                every: 100,
+            },
+            Step::Line(": seated"),
+        ],
         ANSWER,
     );
     let said = Said::default();
     let (done, took) = round(&provider(&d.url, &said));
-    let err = done.expect_err("a queue that never moves is not waited on for ever");
-    match &err {
-        BackendError::Unreachable {
-            kind: Some(k),
-            message,
-        } => {
-            assert!(qp::is_stall(*k), "{err:?}");
-            assert!(message.contains("#3 of 9"), "{message}");
-        }
-        other => panic!("a stall is its own kind: {other:?}"),
-    }
-    assert!(
-        !err.timed_out(),
-        "a timeout is re-sent by the ladder: {err:?}"
-    );
-    assert!(took >= Duration::from_millis(700), "{took:?}");
-    assert!(took < Duration::from_secs(4), "{took:?}");
+    assert_eq!(done.expect("a still queue is waited for"), "hello");
+    assert!(took >= Duration::from_secs(4), "{took:?}");
     assert_eq!(d.requests.load(Ordering::SeqCst), 1);
-    assert_eq!(report(&said).outcome, "stalled");
+    assert_eq!(report(&said).outcome, "answered");
 }
 
 #[test]

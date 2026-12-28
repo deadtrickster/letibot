@@ -1,9 +1,9 @@
 //! A door that reports the request's place in its own queue. Under saturation darwin sent nothing
 //! until a seat freed, the first-byte deadline closed the connection mid-queue, and the ladder sent
-//! the prompt again from the start. With the place on the wire the daemon waits while the line
-//! moves, and a line that stops is said as a stall and not sent again.
+//! the prompt again from the start. With the place on the wire the daemon waits however long the
+//! line stands still, and sends the round again when the door cuts it.
 //!
-//! One test, two scenarios in sequence: `XDG_CONFIG_HOME` is process-global.
+//! One test, three scenarios in sequence: `XDG_CONFIG_HOME` is process-global.
 
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
@@ -26,10 +26,12 @@ use support::stub::{answer_probe, is_probe, read_request};
 #[derive(Clone, Copy)]
 enum Act {
     /// `: queued p/8` from 8 down to 1, 400 ms apart, then seated and answered: about 3.5 s,
-    /// past the first byte (1 s), the answer budget (2 s) and the stall bound (1 s).
+    /// past the first byte (1 s) and the answer budget (2 s).
     Moving,
-    /// `: queued 3/8` every 200 ms for 10 s: a line that never moves.
-    Frozen,
+    /// `: queued 3/8` every 200 ms for 5 s, then seated and answered.
+    Still,
+    /// The same still line, and then the door closes the connection with no seat given.
+    StillThenCut,
 }
 
 #[derive(Clone)]
@@ -55,7 +57,15 @@ impl Fake {
                     continue;
                 }
                 requests.fetch_add(1, Ordering::SeqCst);
-                let act = *a.lock().unwrap_or_else(|e| e.into_inner());
+                let act = {
+                    let mut now = a.lock().unwrap_or_else(|e| e.into_inner());
+                    let act = *now;
+                    // One cut per restart: the request sent again finds a line that moves.
+                    if matches!(act, Act::StillThenCut) {
+                        *now = Act::Moving;
+                    }
+                    act
+                };
                 std::thread::spawn(move || play(&mut s, act));
             }
         });
@@ -91,17 +101,19 @@ fn play(s: &mut TcpStream, act: Act) {
                 say(&format!(": queued {p}/8"));
                 std::thread::sleep(Duration::from_millis(400));
             }
-            say(": seated");
-            say("data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n");
-            say("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n");
-            say("data: [DONE]\n");
         }
-        Act::Frozen => {
-            for _ in 0..50 {
+        Act::Still | Act::StillThenCut => {
+            for _ in 0..25 {
                 say(": queued 3/8");
                 std::thread::sleep(Duration::from_millis(200));
             }
         }
+    }
+    if !matches!(act, Act::StillThenCut) {
+        say(": seated");
+        say("data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n");
+        say("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n");
+        say("data: [DONE]\n");
     }
     let _ = s.shutdown(std::net::Shutdown::Write);
 }
@@ -143,7 +155,7 @@ fn watch(rx: &Receiver<Inbound>, rec: &mut Rec, done: impl Fn(&Rec) -> bool) {
     assert!(done(rec), "the turn never came back within the deadline");
 }
 
-/// `http_retries` and one `endpoint_waits` rung, so a build that re-sends has every chance to.
+/// `http_retries` and one `endpoint_waits` rung: a door not marked as ours walks this ladder.
 fn config(scratch: &std::path::Path, tag: &str) -> Config {
     let ws = scratch.join(format!("ws-{tag}"));
     std::fs::create_dir_all(&ws).expect("the workspace");
@@ -217,7 +229,7 @@ where
 }
 
 #[test]
-fn a_moving_queue_is_waited_out_and_a_frozen_one_is_said_once_and_not_resent() {
+fn a_queue_is_waited_out_moving_or_still_and_a_cut_one_is_sent_again() {
     let scratch = letibot_sessionlog::testing::scratch("letibot-queue-position");
     std::fs::create_dir_all(scratch.join("letibot")).expect("the scratch config dir");
     // SAFETY: this binary has one test, and everything below runs in sequence on this thread or on
@@ -276,37 +288,38 @@ fn a_moving_queue_is_waited_out_and_a_frozen_one_is_said_once_and_not_resent() {
         rec.places
     );
 
-    // Scenario 2: the line stops at #3. Said once, never sent again, and the turn ends saying so.
-    fake.set(Act::Frozen);
-    let before = fake.requests();
-    let rec = drive(&parts, config(&scratch, "frozen"), |client, rx| {
-        client
-            .prompt(0, "say hello")
-            .expect("the prompt is accepted");
-        let mut rec = Rec::default();
-        watch(rx, &mut rec, |rec| !rec.failed.is_empty());
-        rec
-    });
-    assert_eq!(
-        fake.requests() - before,
-        1,
-        "a stalled queue is not re-sent: {:?}",
-        rec.said
-    );
-    let stalls: Vec<&String> = rec
-        .said
-        .iter()
-        .filter(|s| s.starts_with("door_queue_stalled:"))
-        .collect();
-    assert_eq!(stalls.len(), 1, "{:?}", rec.said);
-    assert!(stalls[0].contains("#3 of 8"), "{}", stalls[0]);
-    assert!(
-        !rec.said
-            .iter()
-            .any(|s| s.starts_with("first_byte_retry") || s.starts_with("endpoint_wait")),
-        "{:?}",
-        rec.said
-    );
-    let ending = &rec.failed[0];
-    assert!(ending.contains("nothing moved"), "{ending}");
+    // Scenarios 2 and 3: the line stands still for five times `queue_stall_seconds`, which older
+    // files still carry. It is waited out, and a cut after it is sent again.
+    for (act, tag, sends) in [(Act::Still, "still", 1), (Act::StillThenCut, "cut", 2)] {
+        fake.set(act);
+        let before = fake.requests();
+        let rec = drive(&parts, config(&scratch, tag), |client, rx| {
+            client
+                .prompt(0, "say hello")
+                .expect("the prompt is accepted");
+            let mut rec = Rec::default();
+            watch(rx, &mut rec, |rec| rec.ended >= 1);
+            rec
+        });
+        assert_eq!(
+            rec.failed,
+            Vec::<String>::new(),
+            "{tag}, warnings: {:?}",
+            rec.said
+        );
+        assert_eq!(
+            fake.requests() - before,
+            sends,
+            "{tag}, warnings: {:?}",
+            rec.said
+        );
+        assert!(
+            rec.places.contains(&DoorPlace::Queued {
+                position: 3,
+                depth: Some(8)
+            }),
+            "{tag}: {:?}",
+            rec.places
+        );
+    }
 }
