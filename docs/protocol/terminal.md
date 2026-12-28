@@ -33,6 +33,10 @@ Every message is binary. The first byte names the stream, the rest is that strea
 | `0x02` | client to server | raw bytes written to the pty |
 | `0x03` | both | JSON control |
 
+**The tag byte means something only in a binary data frame.** A close frame's payload is a
+two-byte status code, and `1000` begins with `0x03` — the tag a control body carries — so a reader
+that branches on the first byte alone parses a close as JSON. Branch on the frame's opcode first.
+
 Control messages:
 
 * server first: `{"type":"hello","target":"byobu"|"tui","name"|"session":…,"host":…,"rows":R,"cols":C,"marks":"133"}`
