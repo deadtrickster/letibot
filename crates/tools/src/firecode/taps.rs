@@ -26,6 +26,15 @@ pub fn taps(net_dir: &Path) -> Option<Vec<String>> {
     Some(out)
 }
 
+/// Whether a tap has carrier - whether a VM is on it, in firecode's own words ("N tap(s) exist
+/// and N have carrier"). A tap whose `carrier` cannot be read is NOT counted busy: a guest that
+/// is down reads as free, which is what a start wants.
+fn has_carrier(net_dir: &Path, tap: &str) -> bool {
+    std::fs::read_to_string(net_dir.join(tap).join("carrier"))
+        .map(|s| s.trim() == "1")
+        .unwrap_or(false)
+}
+
 /// One box's VM tap capacity, as its own records describe it at this moment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Capacity {
@@ -36,15 +45,20 @@ pub struct Capacity {
     pub held: Vec<String>,
     /// Live firecrackers firecode has a record of.
     pub live: usize,
+    /// The taps with carrier. This is what firecode counts when it says a slot is taken, and it
+    /// is the one fact that catches a VM that died without giving its tap back: its carrier
+    /// stays, so no new guest can be put on it.
+    pub carrier: Vec<String>,
     /// Those VMs themselves - run id, tap, pids, project - for a caller that names who holds
     /// each slot rather than counting them.
     pub vms: Vec<held::HeldVm>,
 }
 
 impl Capacity {
-    /// Slots in use: at least one per live VM, and at least every tap a jail names.
+    /// Slots in use: at least one per live VM, at least every tap a jail names, and at least
+    /// every tap with carrier - which is firecode's own measure of a taken slot.
     pub fn busy(&self) -> usize {
-        self.held.len().max(self.live)
+        self.held.len().max(self.live).max(self.carrier.len())
     }
 
     /// Taps nobody is holding. A VM that holds an unrecorded tap counts against the box, so this
@@ -60,8 +74,8 @@ impl Capacity {
         !self.taps.is_empty() && self.free() == 0
     }
 
-    /// The taps a start could have: the ones no live VM names. Empty whenever [`Capacity::free`]
-    /// is, and only exact when every live VM records its tap.
+    /// The taps a start could have: no live VM names one, and none of them has carrier. Empty
+    /// whenever [`Capacity::free`] is, and only exact when every VM records its tap.
     pub fn free_names(&self) -> Vec<String> {
         if self.free() == 0 {
             return Vec::new();
@@ -69,22 +83,32 @@ impl Capacity {
         self.taps
             .iter()
             .filter(|t| !self.held.iter().any(|h| h == *t))
+            .filter(|t| !self.carrier.iter().any(|c| c == *t))
             .cloned()
             .collect()
     }
 
-    /// "2 of 8 firecode taps are held by a live VM", with the clause that says there is no room.
+    /// "2 of 8 firecode taps are busy", with the clause that says there is no room. `busy` counts
+    /// live VMs and taps with carrier, whichever is more: a dead VM's tap is not free.
     pub fn busy_line(&self) -> String {
-        let head = format!(
-            "{} of {} firecode taps are held by a live VM",
-            self.busy(),
-            self.taps.len()
-        );
+        let head = format!("{} of {} firecode taps are busy", self.busy(), self.taps.len());
         if self.free() == 0 {
             format!("{head}; none is free")
         } else {
             head
         }
+    }
+
+    /// The taps with carrier that NO live VM's jail claims: the guest is gone and the tap was
+    /// never given back. These are the slots a start cannot use and no VM list explains, so a
+    /// refusal names them separately - and they are why `busy` counts carrier and not only the
+    /// live VMs.
+    pub fn stale(&self) -> Vec<String> {
+        self.carrier
+            .iter()
+            .filter(|c| !self.held.iter().any(|h| h == *c))
+            .cloned()
+            .collect()
     }
 
     /// One line per live VM holding a tap - the same line the merge queue's capacity notice
@@ -112,10 +136,16 @@ pub fn capacity(net_dir: &Path, runs_dir: &Path, proc_dir: &Path) -> Option<Capa
     let mut held_taps: Vec<String> = vms.iter().filter_map(|vm| vm.tap.clone()).collect();
     held_taps.sort();
     held_taps.dedup();
+    let carrier: Vec<String> = taps
+        .iter()
+        .filter(|t| has_carrier(net_dir, t))
+        .cloned()
+        .collect();
     Some(Capacity {
         taps,
         held: held_taps,
         live: vms.len(),
+        carrier,
         vms,
     })
 }
