@@ -1509,6 +1509,140 @@ mod tests {
         );
     }
 
+    /// One row on a package's OWN board, as its head folds it: open while the package works,
+    /// completed when it has closed that row out.
+    fn its_own_row(open: bool) -> letibot_sessionlog::event::TodoEntry {
+        letibot_sessionlog::event::TodoEntry {
+            content: "read the check result".into(),
+            status: if open {
+                letibot_sessionlog::event::TodoStatus::InProgress
+            } else {
+                letibot_sessionlog::event::TodoStatus::Completed
+            },
+            by: letibot_sessionlog::event::TodoBy::Model,
+            when: None,
+            needs: Vec::new(),
+        }
+    }
+
+    /// A package between turns with rows still open on its own board has not finished, so it is
+    /// still the seat's child and the row waiting on it keeps its wait. Its turn ends many times
+    /// while its work runs — a turn ends to wait for a room reply, a check on another box, the next
+    /// wake — and each of those endings re-asked the seat about the same row.
+    #[test]
+    fn a_package_between_turns_with_its_own_plan_open_is_still_a_child() {
+        let between_turns = |open: bool| State {
+            turn: Turn::Idle,
+            turned: true,
+            todos: vec![its_own_row(open)],
+            ..State::of("K2")
+        };
+        let window = Duration::from_millis(50);
+        let t0 = Instant::now();
+        let mut working = HashMap::new();
+        let (children, jobs, _) = read_packages(&[between_turns(true)], &mut working, t0);
+        assert!(
+            children.child("K2").is_some(),
+            "a turn end with its plan open is not the ending: {children:?}"
+        );
+
+        // The seat's pass over that reading: the row is blocked, not work that can start.
+        let mut waiting = row("K2 package", TodoStatus::InProgress);
+        waiting.needs = vec![TodoNeed::Child { id: "K2".into() }];
+        let rows = vec![waiting];
+        let mut clock = TodoNagClock::with_window(window).keyed_by_plan();
+        let said = a_pass(
+            &mut clock,
+            &rows,
+            &children,
+            &jobs,
+            true,
+            t0,
+            t0 + window,
+        );
+        assert!(
+            !matches!(&said, Some(Some(text)) if text.contains("waits on nothing")),
+            "{said:?}"
+        );
+
+        // The same package with its plan closed out IS the ending: that is how a finished package
+        // releases the row, and it is the only reading that does.
+        let (done, _, _) = read_packages(&[between_turns(false)], &mut working, t0);
+        assert!(
+            done.child("K2").is_none(),
+            "a turn end with nothing left on its own board is the package's answer"
+        );
+    }
+
+    /// What ends the wait whatever the package's board says: this bridge stopped the session, its
+    /// daemon closed the connection, its boot failed, or its turn ended in a failure. A reading with
+    /// nothing coming from it is an ending; a quiet one is not.
+    #[test]
+    fn a_stopped_closed_or_failed_package_ends_the_wait_with_its_plan_open() {
+        let plan_open = || State {
+            turn: Turn::Idle,
+            turned: true,
+            todos: vec![its_own_row(true)],
+            ..State::of("K2")
+        };
+        let ends_it = |state: State| {
+            let mut working = HashMap::new();
+            let (children, _, _) =
+                read_packages(std::slice::from_ref(&state), &mut working, Instant::now());
+            children.child("K2").is_none()
+        };
+        assert!(
+            ends_it(State {
+                stopped: true,
+                ..plan_open()
+            }),
+            "this bridge stopped it"
+        );
+        assert!(
+            ends_it(State {
+                closed: Some("the daemon closed the session".into()),
+                ..plan_open()
+            }),
+            "its daemon closed the connection"
+        );
+        assert!(
+            ends_it(State {
+                boot_failed: Some("its daemon's boot failed".into()),
+                ..plan_open()
+            }),
+            "its session can never run"
+        );
+        assert!(
+            ends_it(State {
+                turn: Turn::Failed("the provider refused".into()),
+                ..plan_open()
+            }),
+            "its turn ended in a failure"
+        );
+    }
+
+    /// A package whose head has not seen a turn yet is one that is STARTING, not one that ended: a
+    /// wait attached in the moment between `leticode_start` and the package's first turn must not
+    /// read as met.
+    #[test]
+    fn a_package_that_has_not_run_a_turn_yet_is_still_a_child() {
+        let starting = State {
+            turn: Turn::Idle,
+            turned: false,
+            ..State::of("K2")
+        };
+        let mut working = HashMap::new();
+        let (children, _, _) = read_packages(
+            std::slice::from_ref(&starting),
+            &mut working,
+            Instant::now(),
+        );
+        assert!(
+            children.child("K2").is_some(),
+            "a head that has run no turn is a package opening: {children:?}"
+        );
+    }
+
     /// A row a head filed lands on the operator's half once, is written through to the store, and
     /// the file is gone; a row already on the board is not added twice.
     #[test]
