@@ -14066,3 +14066,294 @@ fn a_package_is_read_whole_and_under_each_of_its_projects() {
     let (status, _) = call(addr, "POST", "/v1/packages", Some(TOKEN_A), Some("{}"));
     assert_eq!(status, 405);
 }
+
+/// `$LETIBOT_GC_ROOT` in the world's own directory while a test holds the env lock.
+struct GcRoot(std::path::PathBuf);
+
+impl GcRoot {
+    fn of(world: &World) -> GcRoot {
+        let root = world.dir.path().join("gc");
+        // SAFETY: under the binary's env lock, which the test holds for its whole run.
+        unsafe { std::env::set_var("LETIBOT_GC_ROOT", &root) };
+        GcRoot(root)
+    }
+
+    /// Every `<gc root>/<box>/<owner>/wt/<package>` there is.
+    fn worktrees(&self) -> Vec<std::path::PathBuf> {
+        let under = |dir: &Path| -> Vec<std::path::PathBuf> {
+            std::fs::read_dir(dir)
+                .map(|entries| entries.flatten().map(|e| e.path()).collect())
+                .unwrap_or_default()
+        };
+        under(&self.0)
+            .iter()
+            .flat_map(|box_| under(box_))
+            .flat_map(|owner| under(&owner.join("wt")))
+            .collect()
+    }
+}
+
+impl Drop for GcRoot {
+    fn drop(&mut self) {
+        // SAFETY: as above; the guard is dropped before the lock.
+        unsafe { std::env::remove_var("LETIBOT_GC_ROOT") };
+    }
+}
+
+/// The world's daemon answers for `folder` too: the socket of that folder is a link to its own.
+fn serve_folder(world: &World, folder: &Path) {
+    let real = folder.canonicalize().unwrap_or(folder.to_path_buf());
+    for path in [folder, real.as_path()] {
+        let socket = world
+            .rundir
+            .join(format!("{}.sock", letibot_bridge::daemon::key(path)));
+        let _ = std::os::unix::fs::symlink(&world.socket, socket);
+    }
+}
+
+/// Start a package while the world's daemon is made to serve the worktree the start cuts, whose
+/// path carries an id nobody knows beforehand.
+fn start_package(world: &World, gc: &GcRoot, addr: SocketAddr, body: Value) -> (u16, Value) {
+    let before = gc.worktrees();
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                for wt in gc.worktrees().iter().filter(|w| !before.contains(w)) {
+                    serve_folder(world, wt);
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let (status, text) = call(
+            addr,
+            "POST",
+            head_api::PATH_SESSIONS,
+            Some(TOKEN_A),
+            Some(&body.to_string()),
+        );
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+    })
+}
+
+fn git_in(dir: &Path, args: &[&str]) -> String {
+    let out = letibot_tools::testing::git(dir)
+        .args(args)
+        .output()
+        .expect("git runs");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// A repository on a side branch one commit ahead of `main`, so a cut from the queue target and a
+/// cut from the open checkout differ. Answers the folder and `main`'s commit.
+fn repo_on_side(world: &World) -> (std::path::PathBuf, String) {
+    let repo = world.dir.path().join("Projects/demo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let repo = repo.canonicalize().unwrap();
+    git_in(&repo, &["init", "-q", "-b", "main"]);
+    git_in(&repo, &["commit", "-q", "--allow-empty", "-m", "main"]);
+    let main = git_in(&repo, &["rev-parse", "HEAD"]);
+    git_in(&repo, &["checkout", "-q", "-b", "side"]);
+    git_in(&repo, &["commit", "-q", "--allow-empty", "-m", "side"]);
+    (repo, main)
+}
+
+/// `{"package"}` on a start: a worktree of its own on `pk/<id>/<name>`, cut from the repository's
+/// queue target, with the brief as the first turn and the caller as the starter.
+#[test]
+fn a_package_start_makes_a_worktree_on_its_own_branch_and_says_it() {
+    let _env = lock_env();
+    let world = World::start("startpkg", vec![Script::Text("packaged ok".into())]);
+    expose(&world);
+    let gc = GcRoot::of(&world);
+    let (repo, main) = repo_on_side(&world);
+    let addr = start_server(&world);
+    let (status, row) = start_package(
+        &world,
+        &gc,
+        addr,
+        json!({
+            "package": "fix-it",
+            "folder": repo.display().to_string(),
+            "brief": "say packaged ok",
+        }),
+    );
+    assert_eq!(status, 201, "{row}");
+    let id = row["id"].as_str().expect("the id").to_string();
+    assert_eq!(row["package"], "fix-it", "{row}");
+    assert_eq!(row["live"], true, "{row}");
+    assert_eq!(row["remote_control"], true, "a chat may talk to it: {row}");
+
+    let branch = letibot_tools::lifecycle::branch_name(&id, "fix-it");
+    assert_eq!(row["branch"], branch.as_str(), "{row}");
+    assert_eq!(
+        row["base_sha"],
+        main.as_str(),
+        "the queue target, not the open checkout's HEAD: {row}"
+    );
+    assert_eq!(row["base_from"], "main", "{row}");
+    let worktree = std::path::PathBuf::from(row["worktree"].as_str().expect("the worktree"));
+    assert_eq!(
+        gc.worktrees()
+            .iter()
+            .map(|w| w.canonicalize().unwrap())
+            .collect::<Vec<_>>(),
+        vec![worktree.canonicalize().unwrap()],
+        "one worktree, under the gc root: {row}"
+    );
+    assert_eq!(
+        git_in(&worktree, &["symbolic-ref", "--short", "HEAD"]),
+        branch
+    );
+    assert_eq!(git_in(&worktree, &["rev-parse", "HEAD"]), main);
+    assert_eq!(
+        git_in(&repo, &["symbolic-ref", "--short", "HEAD"]),
+        "side",
+        "the folder's own checkout is not moved"
+    );
+
+    wait_until("the brief reached the provider", || {
+        world
+            .fake
+            .requests()
+            .iter()
+            .any(|r| r.contains("say packaged ok"))
+    });
+    assert_eq!(
+        daemon_mode(&world, &id),
+        "writes allowed",
+        "the point a start opens at when none is named"
+    );
+    let store = Store::open(&world.store_path).expect("the store");
+    assert_eq!(
+        store.session_starter(&id).unwrap().as_deref(),
+        Some("librechat:alice"),
+        "the starter is the chat that asked"
+    );
+}
+
+/// A body that names no package starts in the folder itself, in a repository as anywhere else.
+#[test]
+fn a_start_without_a_package_cuts_no_worktree() {
+    let _env = lock_env();
+    let world = World::start("startplain", vec![Script::Text("plain ok".into())]);
+    expose(&world);
+    let gc = GcRoot::of(&world);
+    let (repo, _) = repo_on_side(&world);
+    serve_folder(&world, &repo);
+    let addr = start_server(&world);
+    let (status, row) = start_session(
+        addr,
+        TOKEN_A,
+        json!({ "folder": repo.display().to_string(), "host": "local" }),
+    );
+    assert_eq!(status, 201, "{row}");
+    assert_eq!(row["workspace"], repo.display().to_string(), "{row}");
+    for key in ["package", "worktree", "branch", "base_sha", "base_from"] {
+        assert!(row.get(key).is_none(), "{key} is a package's: {row}");
+    }
+    assert!(gc.worktrees().is_empty(), "{:?}", gc.worktrees());
+    assert_eq!(
+        git_in(
+            &repo,
+            &["for-each-ref", "--format=%(refname:short)", "refs/heads"]
+        ),
+        "main\nside"
+    );
+}
+
+/// What a package start refuses, each by a code and with nothing made.
+#[test]
+fn a_package_start_refuses_a_folder_that_is_no_repository_and_a_body_it_cannot_read() {
+    let _env = lock_env();
+    let world = World::start("startpkgbad", vec![Script::Text("never sent".into())]);
+    expose(&world);
+    let gc = GcRoot::of(&world);
+    let (repo, _) = repo_on_side(&world);
+    let addr = start_server(&world);
+
+    let (status, v) = start_session(
+        addr,
+        TOKEN_A,
+        json!({ "package": "fix-it", "folder": world.worktree(), "brief": "go" }),
+    );
+    assert_eq!(status, 400, "{v}");
+    assert_eq!(v["error"]["code"], "not_a_repository", "{v}");
+    let said = v["error"]["message"].as_str().unwrap();
+    assert!(
+        said.contains("not in a git repository") && said.contains("nothing was started"),
+        "{said}"
+    );
+
+    let folder = repo.display().to_string();
+    for body in [
+        json!({ "package": "fix-it", "folder": folder }),
+        json!({ "package": "fix-it", "folder": folder, "brief": "  " }),
+        json!({ "package": "fix-it", "folder": folder, "brief": "a", "prompt": "b" }),
+        json!({ "package": " ", "folder": folder, "brief": "go" }),
+        json!({ "package": "../", "folder": folder, "brief": "go" }),
+        json!({ "package": 7, "folder": folder, "brief": "go" }),
+        json!({ "folder": folder, "host": "local", "brief": "go" }),
+    ] {
+        let (status, v) = start_session(addr, TOKEN_A, body.clone());
+        assert_eq!(
+            (status, v["error"]["code"].as_str()),
+            (400, Some("invalid_request")),
+            "{body}: {v}"
+        );
+    }
+    assert_eq!(opened_ids(&world), Vec::<String>::new(), "nothing opened");
+    assert!(gc.worktrees().is_empty(), "{:?}", gc.worktrees());
+}
+
+/// A package's point is the body's, else its project's row's - and `allow-all` only the body's.
+#[test]
+fn a_package_start_takes_its_projects_mode_but_never_an_unasked_allow_all() {
+    let _env = lock_env();
+    let world = World::start("startpkgrow", vec![Script::Text("row ok".into())]);
+    expose(&world);
+    let gc = GcRoot::of(&world);
+    let room = Coordinator::start("startpkgrow");
+    let (repo, _) = repo_on_side(&world);
+    let row_with = |mode: &str| {
+        registry(
+            &world,
+            &format!(
+                "[project.demo]\nfolders = {{ lab2x1 = \"{}\" }}\nmode = \"{mode}\"\n",
+                repo.display()
+            ),
+        )
+    };
+    row_with("allow-all");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let by_folder = json!({
+        "package": "fix-it",
+        "folder": repo.display().to_string(),
+        "brief": "say row ok",
+    });
+    let by_project = json!({ "package": "fix-it", "project": "demo", "brief": "say row ok" });
+    for body in [&by_folder, &by_project] {
+        let (status, v) = start_session(addr, TOKEN_A, body.clone());
+        assert_eq!(
+            (status, v["error"]["code"].as_str()),
+            (400, Some("mode_not_asked")),
+            "{body}: {v}"
+        );
+    }
+    assert!(gc.worktrees().is_empty(), "{:?}", gc.worktrees());
+
+    row_with("read-only");
+    let (status, row) = start_package(&world, &gc, addr, by_folder);
+    assert_eq!(status, 201, "{row}");
+    assert_eq!(
+        daemon_mode(&world, row["id"].as_str().expect("the id")),
+        "read-only",
+        "the project row's point: {row}"
+    );
+}
