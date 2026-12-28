@@ -235,7 +235,8 @@ fn safesearch_goes_out_as_braves_own_parameter_and_is_absent_by_default() {
     let line = f.seen.lock().unwrap()[0].0.clone();
     assert!(line.contains("safesearch=strict"), "{line}");
 
-    // Omitted is the current behaviour: no parameter, so Brave's own default stands.
+    // Omitted is the default: the query carries the parameter in no spelling at all, so Brave's
+    // own default stands.
     let f = fake(TWO_HITS, 200);
     brave(&f)
         .search(&SearchQuery {
