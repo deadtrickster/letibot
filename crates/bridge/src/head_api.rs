@@ -5545,8 +5545,9 @@ pub const CHAT_MODES: &[(&str, &str)] = &[
 ];
 
 /// `GET /v1/sessions/{model}/status`: one session as its chips read it - what is running, what
-/// answers it, where it stands, how full its window is, the provider trouble still unresolved, and
-/// what its turn is doing right now (`progress`).
+/// answers it, where it stands, how full its window is, the provider trouble still unresolved,
+/// what its turn is doing right now (`progress`) and what its last finished turn cost it
+/// (`last_turn`).
 fn status_route(stream: &mut TcpStream, server: &Server, model: &str) {
     let row = match target(server, model) {
         Ok(row) => row,
@@ -5589,6 +5590,11 @@ fn status_route(stream: &mut TcpStream, server: &Server, model: &str) {
         // holds has nothing running, whatever an old fold of it remembers.
         "progress": server.progress_json(&row.session_id, snapshot.as_ref(), state != "stopped"),
     });
+    // Additive: the last finished turn's three figures, for a chat's header line. Absent - the
+    // key, not a null - while there is no finished turn to read them from.
+    if let Some(t) = last_turn_json(snapshot.as_ref()) {
+        body["last_turn"] = t;
+    }
     put_stale(&mut body, row.stale);
     reply::json(stream, 200, None, &body);
 }
@@ -5991,6 +5997,29 @@ fn ctx_json(row: Option<&StoredSession>) -> Value {
             _ => 0,
         },
     })
+}
+
+/// `last_turn`: the three figures of the last finished turn - the ones the TUI header puts after
+/// the model (`· 45 tok/s · 12.3s · 1k out`), read from the same `usage` and `timings` the
+/// terminal reads, so a chat's header and the terminal's cannot disagree. Absent when there is no
+/// finished turn - no daemon answers with the session, nothing has ended, or one is running - and
+/// a key inside it is absent when that one figure was never measured. `duration_ms` is the round's
+/// own wall clock: a status read has no turn clock of its own, and one round is the ordinary turn.
+fn last_turn_json(snapshot: Option<&Snapshot>) -> Option<Value> {
+    let figures = snapshot
+        .and_then(|s| s.turn.as_ref())
+        .and_then(|t| t.state.header_figures(None))?;
+    let mut o = serde_json::Map::new();
+    for (key, figure) in [
+        ("tok_per_s", figures.tok_per_s.map(Value::from)),
+        ("duration_ms", figures.duration_ms.map(Value::from)),
+        ("out_tokens", figures.out_tokens.map(Value::from)),
+    ] {
+        if let Some(v) = figure {
+            o.insert(key.to_string(), v);
+        }
+    }
+    Some(Value::Object(o))
 }
 
 /// What answers this session: the model the last turn named, then what the daemon wired it to,
