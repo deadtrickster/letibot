@@ -41,9 +41,8 @@ pub fn describe(f: &File, path: &str) -> Option<(&'static Table, &'static Key)> 
 
 /// Every file that has this key path, in the reference's own order.
 ///
-/// A key the reference lists as `<tool>` or `<name>` accepts any name at all, so asking what
-/// `answer_reads` does must not be answered with `permission.json`'s `<tool>`: a key the operator
-/// names is found by [`search`], and a path landing on one has told this function nothing.
+/// A key the reference lists as `<tool>` or `<name>` accepts any name at all, so this never
+/// answers with one of those: a key the operator names is found by [`search`].
 pub fn hits(path: &str) -> Vec<Hit> {
     let mut out = Vec::new();
     for f in ALL {
@@ -244,8 +243,8 @@ pub fn search(word: &str) -> Vec<Hit> {
 
 /// Whether a value under this key name is a credential: an API key, a token, a password.
 ///
-/// A key that NAMES one of those is not one - `key_env` is a variable's name and `token_path` a
-/// path - which is why the match is the whole leaf or a `_`-suffixed one, never `contains`.
+/// A key that names one of those is not one - `key_env`, `token_path` - so the match is the whole
+/// leaf or a `_`-suffixed one, never `contains`.
 pub fn is_credential(leaf: &str) -> bool {
     const WORDS: &[&str] = &[
         "key",

@@ -16,9 +16,8 @@ pub struct Redacted {
 
 /// `text` with every credential value replaced.
 ///
-/// A TOML file is walked by key, so an array of tokens or an inline table of headers is caught;
-/// a file whose keys are not values at all (`permission.json`, `modes.tsv`) is returned as it is,
-/// with a note saying that is what happened and why it is safe.
+/// A TOML file is walked by key, so an array of tokens or an inline table of headers is caught; a
+/// file whose keys are not values is returned as it is, with a note saying why that is safe.
 pub fn redact(text: &str, format: Format) -> Result<Redacted, String> {
     match format {
         Format::Toml => redact_toml(text),

@@ -6,9 +6,8 @@ use std::collections::BTreeMap;
 
 /// What a proposal asks for: key paths to set, and key paths to take out.
 ///
-/// A path is dotted, as the reference spells it: `shadow.answer_reads`, `provider.<name>.key`.
-/// A value is TOML source, parsed here rather than guessed at, so `"45m"` and `45m` cannot both
-/// look like the string they differ on.
+/// A path is dotted, as the reference spells it; a value is TOML source, parsed here rather than
+/// guessed at, so `"45m"` and `45m` cannot both look like the string they differ on.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Edits {
     pub set: BTreeMap<String, String>,
