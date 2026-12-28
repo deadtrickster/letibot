@@ -146,23 +146,32 @@ or ending one rewrote it: twenty of those in fifteen minutes were twenty checks 
 row. `TodoNagClock::keyed_by_plan` is the switch, `said_plan` records a delivery by the plan,
 and the repeat ladder paces the rest. A session keeps its sentence - its own jobs are its own work.
 
-## A package is a child while its turn is in flight
+## A package is a child until it ends, not until its turn ends
 
 The daemon's children are the task journal's `opening` and `running` entries
-(`crates/harnessd/src/sessions.rs:145`): a child that has ended is not in the snapshot at all, which
-is what makes its parent's `Child` need met. The seat's snapshot is the held heads whose turn is
-`Turn::Running` (`crates/bridge/src/head.rs:396`) - a package that ends its turn leaves it, and the
-`Child` need is met by the same rule, from the same function
-(`waits_on_a_child_with_room_to_breathe`, `crates/tools/src/builtins/todo.rs:991`).
+(`crates/harnessd/src/sessions.rs:150`), and that row becomes `done` only when the child's turn ends
+with nothing of its own left open (`harness/children.rs`, the record beside `waiting_said`). The
+seat's reading is the held heads (`still_a_child`, `crates/bridge/src/seat.rs`): a package is the
+seat's child while its turn runs, while it holds a job of its own, an ask, or anything the daemon's
+`waiting_on` names - and, between turns, while its OWN board still has a row open. A plain turn end
+frees nothing. A package ends many turns while its work runs - a turn ends to wait for a room reply,
+for a check on another box, for the next wake - and each of those endings freed the row and re-asked
+the seat about it (three times in twenty minutes, 2026-12-28).
+
+What ends a `child` wait, whatever the package's board holds: this bridge stopped the session
+(`leticode_stop`), its daemon closed the connection, its boot can never run, its turn ended in a
+failure, or it closed out its own plan - a turn ran and ended with no open row left on its board,
+which is the package's own word that it has answered. A head that has run no turn yet is a package
+opening, not one that ended. Its verdict is half the pass's signature, because closing out that last
+row is the change the check has to re-arm on.
 
 `age` is how long the package has been a child, and `quiet_for` is since it last visibly worked:
-its head changed, or it had a job of its own running. A package stays a child between turns while
-it has an open job, an ask, or anything the daemon's own `waiting_on` names - the last is not the
-same as an open job, because `waiting_on` is the job watcher's answer and `jobs_open` the process
-host's. The room to breathe (`CHILD_ROOM_TO_BREATHE`, thirty minutes) is
-measured from `quiet_for`, not `age`, so an hour-long package that is still moving keeps the row
-quiet, and one quiet for thirty minutes is the *stuck* case the notice steers to, exactly as a
-subagent is (`when_a_young_child_grows_up` arms that deadline).
+its head changed, or it had a job of its own running. The room to breathe
+(`CHILD_ROOM_TO_BREATHE`, thirty minutes) is measured from `quiet_for`, not `age`, so an hour-long
+package that is still moving keeps the row quiet, and one quiet for thirty minutes is the *stuck*
+case the notice steers to, exactly as a subagent is (`when_a_young_child_grows_up` arms that
+deadline). A package held between turns is said as what it is - `ChildDoing::BetweenTurns`, "nothing
+is running in it" - so the row that waits on one is not left in silence about why.
 
 A head the bridge could not read is the exception: a daemon from a NEWER build (`protocol_skew`,
 `State::unreadable_word`) or lines this build skipped (`unreadable`) mean the frames it missed may
