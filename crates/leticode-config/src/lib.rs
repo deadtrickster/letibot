@@ -1536,7 +1536,7 @@ pub fn io_policy(
 ///
 /// [mcp.docs]
 /// url = "http://127.0.0.1:8931/mcp"
-/// headers = { Authorization = "Bearer ..." }
+/// headers = { X-Client = "letibot" }
 /// timeout_seconds = 30
 ///
 /// [mcp.resolve]
@@ -1545,7 +1545,7 @@ pub fn io_policy(
 /// token_file = "~/mcp/resolve-token"
 /// connect_timeout_seconds = 3
 /// ```
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct McpServerKeys {
     pub command: Option<String>,
     pub args: Vec<String>,
@@ -1567,6 +1567,40 @@ pub struct McpServerKeys {
     pub enabled: bool,
     /// Where a stdio server runs: set for a project file's servers, which run in the checkout.
     pub cwd: Option<PathBuf>,
+}
+
+/// By hand, so a printed config names each header and variable and never its value. The pattern is
+/// whole, so a new field is a compile error here rather than a value printed unseen.
+impl std::fmt::Debug for McpServerKeys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use letibot_tools::exec::seat::named_only;
+        let McpServerKeys {
+            command,
+            args,
+            env,
+            url,
+            headers,
+            timeout_seconds,
+            ca_file,
+            token_file,
+            connect_timeout_seconds,
+            enabled,
+            cwd,
+        } = self;
+        f.debug_struct("McpServerKeys")
+            .field("command", command)
+            .field("args", args)
+            .field("env", &named_only(env))
+            .field("url", url)
+            .field("headers", &named_only(headers))
+            .field("timeout_seconds", timeout_seconds)
+            .field("ca_file", ca_file)
+            .field("token_file", token_file)
+            .field("connect_timeout_seconds", connect_timeout_seconds)
+            .field("enabled", enabled)
+            .field("cwd", cwd)
+            .finish()
+    }
 }
 
 /// The project file read for MCP servers, the shape pi, Claude Code and Cursor share.
@@ -1677,7 +1711,8 @@ pub fn mcp_pin(pinned: &BTreeMap<PathBuf, String>, file: &Path, sha256: &str) ->
 
 /// `${VAR}` and `${VAR:-default}`, as Claude Code reads them in `.mcp.json`. A variable that is
 /// unset and has no default refuses the server by name: an empty string is a value nobody wrote,
-/// and the failure it causes is far from the file that made it.
+/// and the failure it causes is far from the file that made it. A refusal never quotes the text,
+/// which can be a header's value or a default holding one.
 fn mcp_expand(text: &str, lookup: &dyn Fn(&str) -> Option<String>) -> Result<String, String> {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -1685,20 +1720,18 @@ fn mcp_expand(text: &str, lookup: &dyn Fn(&str) -> Option<String>) -> Result<Str
         out.push_str(&rest[..at]);
         let after = &rest[at + 2..];
         let Some(end) = after.find('}') else {
-            return Err(format!("`${{{after}` has no closing `}}`"));
+            return Err("a `${` has no closing `}`".into());
         };
         let inner = &after[..end];
         if inner.contains("${") {
-            return Err(format!(
-                "`${{{inner}}}` nests a variable, which is not expanded"
-            ));
+            return Err("a `${...}` nests a variable, which is not expanded".into());
         }
         let (name, default) = match inner.split_once(":-") {
             Some((n, d)) => (n, Some(d)),
             None => (inner, None),
         };
         if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-            return Err(format!("`${{{inner}}}` does not name a variable"));
+            return Err("a `${...}` does not name a variable".into());
         }
         // Set but empty is empty, as a shell reads `${VAR}`; `:-` is the form that takes the
         // default for an empty one too.
@@ -2029,7 +2062,12 @@ fn mcp_server_path(
     raw: &str,
 ) -> Result<PathBuf, String> {
     absolute_from_home(raw).ok_or_else(|| {
-        format!("{from}: [mcp.{name}] `{key}` is an absolute path (`~/` allowed), not `{raw}`")
+        // The likely wrong value of `token_file` is the token itself, so it is not repeated.
+        let not = match key {
+            "token_file" => String::new(),
+            _ => format!(", not `{raw}`"),
+        };
+        format!("{from}: [mcp.{name}] `{key}` is an absolute path (`~/` allowed){not}")
     })
 }
 
@@ -5696,17 +5734,20 @@ fn read_file(
     path: &Path,
     level: Level,
 ) -> Result<(LeticodeConfigFile, Vec<String>), String> {
-    let refuse = |e: toml::de::Error| format!("{}: {e}", path.display());
+    let refuse = |text: &str, e: toml::de::Error| {
+        let why = letibot_config_ref::redact::toml_error(text, e.span(), e.message());
+        format!("{}: {why}", path.display())
+    };
     let error = match toml::from_str::<LeticodeConfigFile>(text) {
         Ok(file) => return Ok((file, Vec::new())),
         Err(e) => e,
     };
     if level != Level::User {
-        return Err(refuse(error));
+        return Err(refuse(text, error));
     }
     // The document parsed, or the same parser refuses it in its own words; a refusal about
     // anything but a top-level table keeps serde's message and its line.
-    let doc: toml::Table = toml::from_str(text).map_err(refuse)?;
+    let doc: toml::Table = toml::from_str(text).map_err(|e| refuse(text, e))?;
     let mut kept = doc.clone();
     let mut skipped = Vec::new();
     for (key, value) in &doc {
@@ -5720,10 +5761,10 @@ fn read_file(
         }
     }
     if skipped.is_empty() {
-        return Err(refuse(error));
+        return Err(refuse(text, error));
     }
     let stripped = toml::to_string(&kept).map_err(|e| format!("{}: {e}", path.display()))?;
-    let file: LeticodeConfigFile = toml::from_str(&stripped).map_err(refuse)?;
+    let file: LeticodeConfigFile = toml::from_str(&stripped).map_err(|e| refuse(&stripped, e))?;
     Ok((file, skipped))
 }
 

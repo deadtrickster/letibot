@@ -18,6 +18,8 @@ serde_json.workspace = true
 # The section is read with the same parser `prompts.toml` uses: a hand-rolled
 # `key = value` reader is how a mangled setting gets through.
 toml.workspace = true
+# `redact::toml_error`: a refusal of `leticode.toml` that never quotes a line of it.
+letibot-config-ref.workspace = true
 # The cache's key is a content hash, and it is the same SHA-256 the ledger uses.
 sha2 = "0.10"
 # wordfreq ships its list as gzip; the same pure-Rust backend `tools` builds.
@@ -48,6 +50,3 @@ candle-transformers = { version = "0.9", features = ["accelerate"] }
 # The tiny BERT a test builds, for a crate that wants the internal path without a
 # 90 MB download: `letibot-embeddings = { path = "../embeddings", features = ["testing"] }`.
 testing = []
-
-[dev-dependencies]
-letibot-config-ref.workspace = true

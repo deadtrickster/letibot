@@ -113,8 +113,10 @@ fn check(f: &cref::File, text: &str, path: &Path) -> Result<String, String> {
         }
         _ => {
             if f.format == cref::Format::Toml {
-                toml::from_str::<toml::Value>(text)
-                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                toml::from_str::<toml::Value>(text).map_err(|e| {
+                    let why = cref::redact::toml_error(text, e.span(), e.message());
+                    format!("{}: {why}", path.display())
+                })?;
                 "reads as TOML; this file has no reader in the daemon, so a key its own reader \
                  would refuse is not caught here"
                     .to_string()
@@ -282,20 +284,30 @@ impl ConfigDesk for SessionConfig {
             ));
         }
         let check = check(f, &text, &path)?;
+        // The card is kept in the transcript, and its context lines can hold a key or a header.
+        let shown_before = cref::redact::redact(&before, f.format)?.text;
+        let shown_after = cref::redact::redact(&text, f.format)?.text;
+        if shown_before == shown_after {
+            return Err(format!(
+                "{} would change only in a credential value, which a card does not show. Put it \
+                 in the file yourself.",
+                path.display()
+            ));
+        }
         let preview = letibot_tools::edit::FileEdit {
             path: f.name.to_string(),
-            before: before.clone(),
-            after: text.clone(),
+            before: shown_before.clone(),
+            after: shown_after.clone(),
             created: before.is_empty(),
             before_digest: letibot_tools::spill::content_hash(before.as_bytes()),
             after_digest: letibot_tools::spill::content_hash(text.as_bytes()),
             replacements: 1,
-            changed: letibot_tools::edit::changed_span(&before, &text),
+            changed: letibot_tools::edit::changed_span(&shown_before, &shown_after),
         }
         .excerpt(CONTEXT, 400);
         Ok(Proposal {
             path: path.display().to_string(),
-            diff: unified(f.name, &before, &text),
+            diff: unified(f.name, &shown_before, &shown_after),
             before,
             text,
             check,

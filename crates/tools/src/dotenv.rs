@@ -277,7 +277,10 @@ impl Settings {
 
     /// One file's `[dotenv]` table. A key this build does not know is refused by name.
     pub fn parse(path: &Path, text: &str) -> Result<Settings, String> {
-        let file: File = toml::from_str(text).map_err(|e| format!("{}: {e}", path.display()))?;
+        let file: File = toml::from_str(text).map_err(|e: toml::de::Error| {
+            let why = letibot_config_ref::redact::toml_error(text, e.span(), e.message());
+            format!("{}: {why}", path.display())
+        })?;
         let Some(table) = file.dotenv else {
             return Ok(Settings::default());
         };

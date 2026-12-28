@@ -168,8 +168,13 @@ impl Settings {
     /// file with no such table is [`Mode::Off`], which is the default until the take-up
     /// log says otherwise.
     pub fn from_toml(text: &str) -> Result<Settings, ConfigError> {
-        let doc: toml::Value =
-            toml::from_str(text).map_err(|e| ConfigError::Toml(e.to_string()))?;
+        let doc: toml::Value = toml::from_str(text).map_err(|e: toml::de::Error| {
+            ConfigError::Toml(letibot_config_ref::redact::toml_error(
+                text,
+                e.span(),
+                e.message(),
+            ))
+        })?;
         match doc.get("embeddings") {
             None => Ok(Settings::default()),
             Some(value) => {

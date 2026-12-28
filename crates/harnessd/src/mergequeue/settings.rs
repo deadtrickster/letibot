@@ -441,8 +441,10 @@ pub fn agents_declares_auto_gate(repo: &Path) -> bool {
 /// Parse one file's `[queue]` table.
 pub fn parse(path: &Path) -> Result<QueueSettings, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let file: FileWithQueue =
-        toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let file: FileWithQueue = toml::from_str(&text).map_err(|e: toml::de::Error| {
+        let why = letibot_config_ref::redact::toml_error(&text, e.span(), e.message());
+        format!("{}: {why}", path.display())
+    })?;
     let Some(table) = file.queue else {
         return Ok(QueueSettings {
             path: Some(path.to_path_buf()),
