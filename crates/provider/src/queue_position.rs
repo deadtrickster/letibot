@@ -20,7 +20,8 @@ pub const TOKENS: &str = "tokens";
 pub const TIMINGS: &str = "timings";
 pub const QUEUED_MS: &str = "queued_ms";
 
-/// How long a queue may stand still before the wait is reported as stalled.
+/// How long the head of a queue may stand still before the wait is reported as stalled. A place
+/// further back waits longer, see [`Wait::bound`].
 pub const DEFAULT_STALL: Duration = Duration::from_secs(300);
 
 /// The io kind a stalled queue fails with. Not `TimedOut`: the ladder re-sends a timeout, and a
@@ -30,6 +31,15 @@ pub const STALL_KIND: std::io::ErrorKind = std::io::ErrorKind::ResourceBusy;
 /// Whether a failure is a stalled queue, read off the kind alone.
 pub fn is_stall(kind: std::io::ErrorKind) -> bool {
     kind == STALL_KIND
+}
+
+/// The io kind a connection cut in the queue fails with. The place went with the connection, so
+/// unlike a stall it is worth sending again.
+pub const LOST_KIND: std::io::ErrorKind = std::io::ErrorKind::ConnectionAborted;
+
+/// Whether a failure is a place lost with its connection, read off the kind alone.
+pub fn is_lost(kind: std::io::ErrorKind) -> bool {
+    kind == LOST_KIND
 }
 
 /// One thing the door said about where the request stands.
@@ -137,7 +147,7 @@ enum Phase {
 }
 
 /// One request's wait, from the response head on. Decides which bound is in force: none of these
-/// signals is today's stream, a moving queue has no bound, a still one stalls after `stall`.
+/// signals is today's stream, a moving queue has no bound, a still one stalls after [`Wait::bound`].
 #[derive(Debug)]
 pub struct Wait {
     stall: Duration,
@@ -145,6 +155,8 @@ pub struct Wait {
     phase: Phase,
     moved_at: Instant,
     since: Instant,
+    /// The first place the door gave and when: what the line's pace is measured from.
+    joined: Option<(u64, Instant)>,
     max_position: u64,
     queued: Duration,
     restoring: Duration,
@@ -162,6 +174,7 @@ impl Wait {
             phase: Phase::Silent,
             moved_at: now,
             since: now,
+            joined: None,
             max_position: 0,
             queued: Duration::ZERO,
             restoring: Duration::ZERO,
@@ -199,7 +212,10 @@ impl Wait {
             self.close(now);
         }
         match &next {
-            Phase::Queued { position, .. } => self.max_position = self.max_position.max(*position),
+            Phase::Queued { position, .. } => {
+                self.joined.get_or_insert((*position, now));
+                self.max_position = self.max_position.max(*position);
+            }
             Phase::Restoring { tier, .. } => self.tier = Some(tier.clone()),
             Phase::Seated => {
                 self.seated_at.get_or_insert(now);
@@ -246,11 +262,32 @@ impl Wait {
         self.seated_at.unwrap_or(self.started)
     }
 
-    /// Still in line and nothing moved for the stall bound.
+    /// How long this place may stand still: the base and a tenth of it per request ahead, or the
+    /// whole wait the line's own pace predicts from here, whichever is longer.
+    pub fn bound(&self) -> Duration {
+        let Phase::Queued { position, .. } = self.phase else {
+            return self.stall;
+        };
+        let places = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
+        let ahead = places(position.saturating_sub(1));
+        let by_place = self
+            .stall
+            .saturating_add((self.stall / 10).saturating_mul(ahead));
+        let by_pace = match self.joined {
+            Some((from, at)) if from > position => {
+                let each = self.moved_at.saturating_duration_since(at) / places(from - position);
+                each.saturating_mul(places(position))
+            }
+            _ => Duration::ZERO,
+        };
+        by_place.max(by_pace)
+    }
+
+    /// Still in line and nothing moved for [`Wait::bound`].
     pub fn stalled(&self, now: Instant) -> bool {
         self.waiting()
             && !self.stall.is_zero()
-            && now.saturating_duration_since(self.moved_at) >= self.stall
+            && now.saturating_duration_since(self.moved_at) >= self.bound()
     }
 
     /// How long nothing has moved.
@@ -258,9 +295,9 @@ impl Wait {
         now.saturating_duration_since(self.moved_at)
     }
 
-    /// The sentence a stall fails with.
-    pub fn stall_said(&self, now: Instant) -> String {
-        let at = match &self.phase {
+    /// Where the request stands, as a failure says it.
+    fn at(&self) -> String {
+        match &self.phase {
             Phase::Queued {
                 position,
                 depth: Some(d),
@@ -268,11 +305,25 @@ impl Wait {
             Phase::Queued { position, .. } => format!("at #{position}"),
             Phase::Restoring { tier, done } => format!("restoring from {tier} at {}", short(*done)),
             _ => "waiting".into(),
-        };
+        }
+    }
+
+    /// The sentence a stall fails with.
+    pub fn stall_said(&self, now: Instant) -> String {
+        let at = self.at();
         format!(
             "the door held the request in its queue {at} and nothing moved for {}s; not sent \
              again, since a new request joins the back of the same line",
             self.still_for(now).as_secs()
+        )
+    }
+
+    /// The sentence a connection lost in the queue fails with.
+    pub fn lost_said(&self, why: &str) -> String {
+        format!(
+            "the connection was lost while the door held the request in its queue {}, and the \
+             place with it: {why}",
+            self.at()
         )
     }
 
@@ -298,7 +349,7 @@ impl Wait {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Report {
     pub host: String,
-    /// `answered`, `stalled` or `failed`.
+    /// `answered`, `stalled`, `lost` or `failed`.
     pub outcome: &'static str,
     pub queued_ms: u64,
     pub restore_ms: u64,
@@ -385,26 +436,57 @@ mod tests {
         assert!(w.observe(&q(5, 5), t0));
         assert!(w.observe(&q(4, 5), t0 + Duration::from_secs(8)));
         assert!(!w.stalled(t0 + Duration::from_secs(16)));
-        // The line grows behind us: told, but not movement.
+        // The line grows behind us: told, but not movement. One place in 8 s from #4 allows 32 s.
         assert!(w.observe(&q(4, 9), t0 + Duration::from_secs(17)));
-        assert!(w.stalled(t0 + Duration::from_secs(18)));
+        assert!(!w.stalled(t0 + Duration::from_secs(39)));
+        assert!(w.stalled(t0 + Duration::from_secs(40)));
         // Restoring progress is movement.
         let r = |d| Seen::Restoring {
             tier: "disk".into(),
             done: d,
             total: 100,
         };
-        assert!(w.observe(&r(10), t0 + Duration::from_secs(19)));
-        assert!(w.observe(&r(20), t0 + Duration::from_secs(28)));
-        assert!(!w.stalled(t0 + Duration::from_secs(37)));
-        assert!(w.observe(&Seen::Seated, t0 + Duration::from_secs(40)));
+        assert!(w.observe(&r(10), t0 + Duration::from_secs(41)));
+        assert!(w.observe(&r(20), t0 + Duration::from_secs(50)));
+        assert!(!w.stalled(t0 + Duration::from_secs(59)));
+        assert!(w.observe(&Seen::Seated, t0 + Duration::from_secs(62)));
         assert!(!w.waiting());
         assert!(!w.stalled(t0 + Duration::from_secs(400)));
-        let r = w.report("h:1", "answered", t0 + Duration::from_secs(50));
+        let r = w.report("h:1", "answered", t0 + Duration::from_secs(72));
         assert_eq!(r.max_position, 5);
-        assert_eq!(r.queued_ms, 19_000);
+        assert_eq!(r.queued_ms, 41_000);
         assert_eq!(r.restore_ms, 21_000);
-        assert_eq!(r.seat_ms, Some(40_000));
+        assert_eq!(r.seat_ms, Some(62_000));
         assert_eq!(r.tier.as_deref(), Some("disk"));
+    }
+
+    #[test]
+    fn the_bound_grows_with_the_place_and_with_the_lines_own_pace() {
+        let t0 = Instant::now();
+        let at = |s| t0 + Duration::from_secs(s);
+        let q = |p| Seen::Queued {
+            position: p,
+            depth: Some(19),
+        };
+        let mut w = Wait::new(Duration::from_secs(300), t0);
+        w.observe(&q(1), t0);
+        assert_eq!(w.bound(), Duration::from_secs(300));
+        let mut w = Wait::new(Duration::from_secs(300), t0);
+        w.observe(&q(19), t0);
+        assert_eq!(w.bound(), Duration::from_secs(840));
+        // Two places in 240 s: seventeen more are 2040 s away.
+        w.observe(&q(17), at(240));
+        assert_eq!(w.bound(), Duration::from_secs(2_040));
+        // A place that went backwards has no pace, and one past any real line does not overflow.
+        w.observe(&q(u64::MAX), at(250));
+        assert!(!w.stalled(at(1_000_000)));
+        // A restore is not a place in line.
+        let r = Seen::Restoring {
+            tier: "disk".into(),
+            done: 1,
+            total: 2,
+        };
+        w.observe(&r, at(260));
+        assert_eq!(w.bound(), Duration::from_secs(300));
     }
 }

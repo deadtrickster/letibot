@@ -48,7 +48,7 @@ Usage limits and model API deadlines. A plugin layer answering `limit_decide` de
 | `stream_silence_seconds` | int >= 1 | 60 | both, project wins | silence on an OPEN stream that ends it. Not the first byte's number: a door we host is given longer for its first byte by the prompt's size, and a stalled answer is still judged in a minute |
 | `answer_seconds` | int >= 1 | 600 | both, project wins | budget for the whole answer |
 | `prefill_poll_seconds` | int >= 1 | 1 | both, project wins | how often a provider on this box is asked for prefill progress, when its stream does not carry it (its /slots or its /metrics.json) |
-| `queue_stall_seconds` | int >= 1 | 300 | both, project wins | how long a door's own reported queue (x-llama-queue-position) may stand still before the wait ends as a stall; a moving queue is waited for without limit, and a stalled one is not sent again |
+| `queue_stall_seconds` | int >= 1 | 300 | both, project wins | how long the head of a door's own reported queue (x-llama-queue-position) may stand still before the wait ends as a stall; each request ahead adds a tenth, and a slow line's own pace can add more; a moving queue is waited for without limit, a stalled one is not sent again, and a connection cut in the queue is no stall and is |
 | `max_images` | int >= 1 | none | both, project wins | the most pictures one request may carry; the newest are sent and the rest are named in place |
 | `max_image_bytes` | size (8M, 512K) | none | both, project wins | the most decoded picture bytes one request may carry |
 
