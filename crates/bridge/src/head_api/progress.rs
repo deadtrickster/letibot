@@ -12,9 +12,9 @@
 //! Two heads feed one [`Fold`] per session - the watch and every completion following the turn -
 //! so the fold keeps the seq of the last event it took and ignores one it has already seen. With
 //! no head on the session, a status read answers from the snapshot its own attach brought back
-//! ([`Fold::from_snapshot`]): the same phases, minus what only the events carry. A completion whose
-//! own prompt waits in the session's queue claims the row for it meanwhile ([`Queued`]), since no
-//! event says that wait.
+//! ([`Fold::from_snapshot`]): the same phases, minus what only the events carry, a phase's start
+//! among them. A completion whose own prompt waits in the session's queue claims the row for it
+//! meanwhile ([`Queued`]), since no event says that wait.
 //!
 //! ```text
 //! TurnStarted ─▶ prefill ─FirstByte─▶ prefill · DoorQueue n>0 ─▶ seat · PromptProgress ─▶ prefill{…}
@@ -73,14 +73,50 @@ pub struct RunningTool {
     pub started_ms: u64,
 }
 
-/// The door's wait for a round's first byte (R514): since the send, what the door last said about
-/// its own queue, and the last prefill frame. One per SEND, so a retry starts it over.
+/// An event's `ts` as a phase's start: an event that carried no time gives none.
+fn stamp(ts: u64) -> Option<u64> {
+    (ts != 0).then_some(ts)
+}
+
+/// The door's wait for a round's first byte (R514): what the door last said about its own queue,
+/// and the last prefill frame. One per SEND, so a retry starts it over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct DoorWait {
-    since_ms: u64,
+    /// The phase the wait reads as, and when it became that one.
+    phase: Phase,
+    since_ms: Option<u64>,
     /// How many requests the door says it is holding for a slot; `None` when it said none.
     queue: Option<u64>,
     frame: Option<PromptProgress>,
+}
+
+impl DoorWait {
+    fn new(since_ms: Option<u64>) -> DoorWait {
+        DoorWait {
+            phase: Phase::Prefill,
+            since_ms,
+            queue: None,
+            frame: None,
+        }
+    }
+
+    /// Read the phase again after the queue or the frame changed, and stamp it if it moved. A
+    /// frame that still moves is the prefill; a door holding requests is a seat wait, which is
+    /// what a full server's queue is; otherwise the first byte is awaited.
+    fn settle(&mut self, ts: u64) {
+        let moving = self
+            .frame
+            .is_some_and(|f| f.total > 0 && f.processed < f.total);
+        let phase = if self.queue.is_some() && !moving {
+            Phase::Seat
+        } else {
+            Phase::Prefill
+        };
+        if phase != self.phase {
+            self.phase = phase;
+            self.since_ms = stamp(ts);
+        }
+    }
 }
 
 /// The row as a status read answers it: the phase, when it began, and the one fact each phase
@@ -88,9 +124,9 @@ struct DoorWait {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Progress {
     pub phase: Phase,
-    /// Unix ms at which the phase began: the `ts` of the event that set it, `0` when that event
-    /// carried no time.
-    pub since_ms: u64,
+    /// Unix ms at which the phase began: the `ts` of the event that set it. `None` when that is
+    /// not known, and never the turn's start in its place.
+    pub since_ms: Option<u64>,
     /// `queued`: the prompts ahead of this one, the running turn counted.
     pub ahead: Option<u64>,
     /// `prefill`: the door's latest frame, as it came.
@@ -101,9 +137,13 @@ pub struct Progress {
 
 impl Progress {
     /// The row's JSON. The three detail keys are present in their phase and left out elsewhere,
-    /// so a client reads `phase` first and nothing else twice.
+    /// so a client reads `phase` first and nothing else twice; `since_ms` is left out when the
+    /// phase's start is not known.
     pub fn to_json(&self) -> Value {
-        let mut v = json!({ "phase": self.phase.word(), "since_ms": self.since_ms });
+        let mut v = json!({ "phase": self.phase.word() });
+        if let Some(since) = self.since_ms {
+            v["since_ms"] = json!(since);
+        }
         if let Some(ahead) = self.ahead {
             v["ahead"] = json!(ahead);
         }
@@ -119,7 +159,7 @@ impl Progress {
     fn tool(call: &RunningTool) -> Progress {
         Progress {
             phase: Phase::Tool,
-            since_ms: call.started_ms,
+            since_ms: stamp(call.started_ms),
             ahead: None,
             prefill: None,
             tool: Some((
@@ -143,8 +183,8 @@ pub struct Fold {
     /// The last event folded, so a second head seeing it again changes nothing.
     seq: u64,
     door: Option<DoorWait>,
-    /// The phase outside the door's wait, and when it began.
-    at: Option<(Phase, u64)>,
+    /// The phase outside the door's wait, and when it began, if that is known.
+    at: Option<(Phase, Option<u64>)>,
     /// The calls still running, in the order they started: the newest is the one that blocks.
     running: Vec<RunningTool>,
     /// The round's first byte arrived (R523): a delta on any channel, or a counter that moved.
@@ -200,7 +240,7 @@ impl Held {
         if let Some(q) = &self.queued {
             return Some(Progress {
                 phase: Phase::Queued,
-                since_ms: q.since_ms,
+                since_ms: stamp(q.since_ms),
                 ahead: Some(q.ahead),
                 prefill: None,
                 tool: None,
@@ -243,26 +283,23 @@ impl Fold {
                 self.running.clear();
                 self.round_saw_byte = false;
                 self.round_saw_delta = false;
-                self.at = Some((Phase::Prefill, ts));
+                self.at = Some((Phase::Prefill, stamp(ts)));
             }
             // R711: the round is not sent while every seat on the door works. Said once per wait;
             // what ends it is the send (`FirstByte`) or the turn's own ending.
             SessionEvent::Warning { code, .. } if code == SEAT_WAIT && self.turn_id.is_some() => {
                 self.door = None;
-                self.at = Some((Phase::Seat, ts));
+                self.at = Some((Phase::Seat, stamp(ts)));
             }
             // One per SEND: a fresh send knows nothing about the line in front of it, and a
             // retry's frames start over.
             SessionEvent::FirstByte { .. } => {
-                self.door = Some(DoorWait {
-                    since_ms: ts,
-                    queue: None,
-                    frame: None,
-                });
+                self.door = Some(DoorWait::new(stamp(ts)));
             }
             SessionEvent::DoorQueue { queued, .. } => {
                 if let Some(d) = self.door.as_mut() {
                     d.queue = (*queued > 0).then_some(*queued);
+                    d.settle(ts);
                 }
             }
             SessionEvent::PromptProgress { progress, .. } => {
@@ -270,12 +307,14 @@ impl Fold {
                 if self.round_saw_byte {
                     return;
                 }
-                let d = self.door.get_or_insert(DoorWait {
-                    since_ms: ts,
-                    queue: None,
-                    frame: None,
-                });
+                // A frame with no send seen: a prefill already on the row keeps its clock.
+                let since = match self.at {
+                    Some((Phase::Prefill, since)) => since,
+                    _ => stamp(ts),
+                };
+                let d = self.door.get_or_insert(DoorWait::new(since));
                 d.frame = Some(*progress);
+                d.settle(ts);
             }
             SessionEvent::TokensGenerated { .. } => {
                 // The counter moves once the door produces (R523's door), so the wait is over
@@ -286,7 +325,7 @@ impl Fold {
                     self.round_saw_byte = true;
                     self.door = None;
                     if matches!(self.at, Some((Phase::Prefill | Phase::Seat, _))) {
-                        self.at = Some((Phase::Thinking, ts));
+                        self.at = Some((Phase::Thinking, stamp(ts)));
                     }
                 }
             }
@@ -315,7 +354,7 @@ impl Fold {
                 // which is its own event.
                 if self.running.is_empty() {
                     self.door = None;
-                    self.at = Some((Phase::Prefill, ts));
+                    self.at = Some((Phase::Prefill, stamp(ts)));
                 }
             }
             SessionEvent::TurnFinished { ends_turn, .. } if *ends_turn => self.reset(),
@@ -348,7 +387,7 @@ impl Fold {
     /// not restart the clock.
     fn set(&mut self, phase: Phase, ts: u64) {
         if self.at.map(|(p, _)| p) != Some(phase) {
-            self.at = Some((phase, ts));
+            self.at = Some((phase, stamp(ts)));
         }
     }
 
@@ -370,21 +409,11 @@ impl Fold {
             return Some(Progress::tool(call));
         }
         if let Some(d) = &self.door {
-            // A frame that still moves is the prefill; a door holding requests is a seat wait,
-            // which is what a full server's queue is; otherwise the first byte is awaited.
-            let moving = d
-                .frame
-                .is_some_and(|f| f.total > 0 && f.processed < f.total);
-            let queue = d.queue.is_some();
             return Some(Progress {
-                phase: if moving || !queue {
-                    Phase::Prefill
-                } else {
-                    Phase::Seat
-                },
+                phase: d.phase,
                 since_ms: d.since_ms,
                 ahead: None,
-                prefill: if queue && !moving { None } else { d.frame },
+                prefill: d.frame.filter(|_| d.phase == Phase::Prefill),
                 tool: None,
             });
         }
@@ -400,8 +429,9 @@ impl Fold {
 
     /// What a snapshot says, for a head that attached into the middle of a turn: the same
     /// reading the live fold would have arrived at, minus what only the events carry - which
-    /// channel streamed last, whether the door is holding the request - so the phases are
-    /// conservative, and `since_ms` is the turn's own start, not the phase's.
+    /// channel streamed last, whether the door is holding the request, when a prefill or a
+    /// channel began - so the phases are conservative. Only a running call and a seat wait have
+    /// a start; the turn's own never stands in, since a turn can be hours older than its phase.
     pub fn from_snapshot(s: &Snapshot) -> Fold {
         let mut fold = Fold {
             seq: s.seq,
@@ -412,7 +442,6 @@ impl Fold {
         };
         fold.turn_id = Some(t.turn_id.clone());
         fold.began_ms = t.began_ms;
-        let began = t.began_ms.unwrap_or(0);
         if let Some(c) = t
             .calls
             .iter()
@@ -431,27 +460,30 @@ impl Fold {
             fold.round_saw_byte = true;
             fold.round_saw_delta = true;
             fold.at = Some(if t.text.is_empty() && t.raw_calls.is_empty() {
-                (Phase::Thinking, began)
+                (Phase::Thinking, None)
             } else {
-                (Phase::Writing, began)
+                (Phase::Writing, None)
             });
             return fold;
         }
         // Nothing has come back. The seat wait is said before the send and has no ending of its
-        // own, so the newest one of this turn still stands unless something proved the send.
-        if let Some(seat) = s
-            .warnings
-            .iter()
-            .rev()
-            .find(|w| w.code == SEAT_WAIT && (began == 0 || w.ts >= began))
+        // own, so the newest one still stands unless something proved the send: a frame, or a row
+        // that landed after it, which is a later round's.
+        let landed = s.items.iter().map(|i| i.ts).max().unwrap_or(0);
+        let after = landed.max(t.began_ms.unwrap_or(0));
+        if t.progress.is_none()
+            && let Some(seat) = s
+                .warnings
+                .iter()
+                .rev()
+                .find(|w| w.code == SEAT_WAIT && w.ts >= after)
         {
-            fold.at = Some((Phase::Seat, seat.ts));
+            fold.at = Some((Phase::Seat, stamp(seat.ts)));
             return fold;
         }
         fold.door = Some(DoorWait {
-            since_ms: began,
-            queue: None,
             frame: t.progress,
+            ..DoorWait::new(None)
         });
         fold
     }
@@ -609,8 +641,11 @@ mod tests {
             self
         }
 
+        /// The phase and its start; every event here carries a time, so a start is always known.
         fn phase(&self) -> Option<(Phase, u64)> {
-            self.fold.current().map(|p| (p.phase, p.since_ms))
+            self.fold
+                .current()
+                .map(|p| (p.phase, p.since_ms.expect("a live phase has a start")))
         }
     }
 
@@ -631,7 +666,7 @@ mod tests {
 
         d.say(first_byte()).say(progress_frame(frame(30)));
         let p = d.fold.current().unwrap();
-        assert_eq!((p.phase, p.since_ms), (Phase::Prefill, 1_020));
+        assert_eq!((p.phase, p.since_ms), (Phase::Prefill, Some(1_020)));
         assert_eq!(p.prefill, Some(frame(30)));
 
         d.say(delta(DeltaTarget::Reasoning, "hmm"));
@@ -689,19 +724,20 @@ mod tests {
         d.say(door_queue(3));
         assert_eq!(
             d.phase(),
-            Some((Phase::Seat, 1_030)),
+            Some((Phase::Seat, 1_040)),
             "the router holds the request for a slot"
         );
 
         // A frame that moves outranks the queue; one that is done does not; `0` clears it.
         d.say(progress_frame(frame(40)));
-        assert_eq!(d.phase(), Some((Phase::Prefill, 1_030)));
+        // Each is a phase of its own, clocked from the event that began it.
+        assert_eq!(d.phase(), Some((Phase::Prefill, 1_050)));
         assert_eq!(d.fold.current().unwrap().prefill, Some(frame(40)));
         d.say(progress_frame(frame(100)));
-        assert_eq!(d.phase(), Some((Phase::Seat, 1_030)));
+        assert_eq!(d.phase(), Some((Phase::Seat, 1_060)));
         assert_eq!(d.fold.current().unwrap().prefill, None);
         d.say(door_queue(0));
-        assert_eq!(d.phase(), Some((Phase::Prefill, 1_030)));
+        assert_eq!(d.phase(), Some((Phase::Prefill, 1_070)));
         assert_eq!(
             d.fold.current().unwrap().prefill,
             Some(frame(100)),
@@ -753,7 +789,7 @@ mod tests {
         assert_eq!(d.fold.current().unwrap().tool.unwrap().0, "bash");
         assert_eq!(
             d.fold.current().unwrap().since_ms,
-            1_040,
+            Some(1_040),
             "the call that is left began then"
         );
 
@@ -880,6 +916,25 @@ mod tests {
         );
     }
 
+    /// An event that carried no time starts a phase with no clock, not one at `0`; and a frame
+    /// with no send seen keeps the clock of the prefill already on the row.
+    #[test]
+    fn a_phase_with_no_known_start_says_none() {
+        let mut fold = Fold::default();
+        fold.apply(1, 0, &testing::turn_started("t1"));
+        assert_eq!(
+            fold.current().unwrap().to_json(),
+            json!({ "phase": "prefill" })
+        );
+        fold.apply(2, 0, &tool_started("c1", "bash"));
+        assert_eq!(fold.current().unwrap().since_ms, None);
+
+        let mut d = Drive::new();
+        d.say(testing::turn_started("t1"))
+            .say(progress_frame(frame(30)));
+        assert_eq!(d.phase(), Some((Phase::Prefill, 1_010)));
+    }
+
     fn snapshot(state: TurnState, turn: &str) -> Snapshot {
         Snapshot {
             session_id: "s".into(),
@@ -924,7 +979,7 @@ mod tests {
         held.seed(&running, Fed::Nobody);
         assert_eq!(held.turn_id.as_deref(), Some("t2"));
         let p = held.current().unwrap();
-        assert_eq!((p.phase, p.since_ms), (Phase::Prefill, 900));
+        assert_eq!((p.phase, p.since_ms), (Phase::Prefill, None));
         assert_eq!(p.prefill, None);
 
         held.apply(51, 1_000, &delta(DeltaTarget::Text, "x"));
@@ -1047,8 +1102,7 @@ mod tests {
     }
 
     /// What a snapshot alone can say: a running call, a frame, a channel by its rows, and a seat
-    /// wait by the warning of this turn - with the turn's start for the phase's, since that is
-    /// all a snapshot has.
+    /// wait by the warning of this round - and no start where a snapshot has none.
     #[test]
     fn a_snapshot_is_read_conservatively() {
         let between_rounds = snapshot(
@@ -1084,7 +1138,7 @@ mod tests {
                 started_ts: 950,
             });
         let p = Fold::from_snapshot(&with_call).current().unwrap();
-        assert_eq!((p.phase, p.since_ms), (Phase::Tool, 950));
+        assert_eq!((p.phase, p.since_ms), (Phase::Tool, Some(950)));
         assert_eq!(p.tool.unwrap().1, "Bash");
 
         let mut seat = snapshot(TurnState::Running, "t1");
@@ -1094,7 +1148,7 @@ mod tests {
             ts: 920,
         });
         let p = Fold::from_snapshot(&seat).current().unwrap();
-        assert_eq!((p.phase, p.since_ms), (Phase::Seat, 920));
+        assert_eq!((p.phase, p.since_ms), (Phase::Seat, Some(920)));
 
         // A warning from before this turn is not this turn's wait.
         seat.warnings[0].ts = 100;
@@ -1103,10 +1157,16 @@ mod tests {
             Phase::Prefill
         );
 
+        // Nor is one a frame has answered: the send went out, and its start is not in the view.
+        seat.warnings[0].ts = 920;
+        seat.turn.as_mut().unwrap().progress = Some(frame(0));
+        let p = Fold::from_snapshot(&seat).current().unwrap();
+        assert_eq!((p.phase, p.since_ms), (Phase::Prefill, None));
+
         let mut thinking = snapshot(TurnState::Running, "t1");
         thinking.turn.as_mut().unwrap().reasoning = "half a thought".into();
         let p = Fold::from_snapshot(&thinking).current().unwrap();
-        assert_eq!((p.phase, p.since_ms), (Phase::Thinking, 900));
+        assert_eq!((p.phase, p.since_ms), (Phase::Thinking, None));
     }
 
     /// A queued completion outranks the running turn's phase: that turn is not its wait.

@@ -640,8 +640,9 @@ the setting is explicit (the `background` setting is what the wire calls `batch`
 
 `progress` is what the turn in flight is doing, for a chat that polls while its reply is quiet, and
 `null` while no turn runs. `phase` is one of six words; `since_ms` is when that phase began, Unix
-ms, and `0` when the event carried no time; and each phase carries the one fact that is its own,
-left out everywhere else, so a client reads `phase` first and nothing else twice:
+ms, and is left out when that is not known - a client then draws the phase with no clock. It is
+never the turn's start and never `0`. Each phase carries the one fact that is its own, left out
+everywhere else, so a client reads `phase` first and nothing else twice:
 
 | `phase` | the turn is | the key it carries | where it comes from |
 |---|---|---|---|
@@ -657,7 +658,8 @@ queue - the TUI's own rules, read off the same events. Nothing is measured here:
 the daemon's, and a phase the wire cannot prove is not answered. The row is folded from the events
 head-api's heads already receive (the watch and each completion), so with no head on the session it
 is read off the status read's own snapshot instead: the same phases, minus what only the events
-carry, with the turn's start standing in for the phase's. `progress` is additive: a client that
+carry. A snapshot has a start for a running call and for a seat wait only, so a `prefill`,
+`thinking` or `writing` row read off one has no `since_ms`. `progress` is additive: a client that
 does not read it loses nothing.
 
 `…/modes` answers `{"modes":[{"mode","about"}],"current"}`: the three points a chat has words for,
