@@ -2002,7 +2002,7 @@ fn a_chats_steer_into_a_running_turn_is_the_operators_words() {
         Some(PAIRED),
         Some(&chat_lane_body(&model, "STEER-PLUM", Some("steer"))),
     );
-    wait_queue_len(addr, &model, 1);
+    wait_prompt_held(&world, "STEER-PLUM");
     gate.release();
     let (status, body) = read_all(steer);
     assert_eq!(status, 200, "{body}");
@@ -7735,6 +7735,16 @@ fn wait_queue_len(addr: SocketAddr, model: &str, want: usize) -> Vec<Value> {
     }
 }
 
+/// Wait until the daemon has the prompt that carries `marker`. The journal, not the queue: a round
+/// takes a steer off the queue at once, and the journal keeps it until the turn stores its row.
+fn wait_prompt_held(world: &World, marker: &str) {
+    letibot_sessionlog::testing::wait_until("the daemon to hold the steer", || {
+        Store::open(&world.store_path)
+            .and_then(|s| s.queued_prompts(&world.session))
+            .is_ok_and(|rows| rows.iter().any(|p| p.text.contains(marker)))
+    });
+}
+
 /// A steer with a turn running joins it: the fence is the steer stream's first paragraph and
 /// names the running turn, the marker reaches the model inside that same turn, and no second
 /// turn opens - the total is exactly the two rounds of the first one.
@@ -7765,7 +7775,7 @@ fn a_steer_joins_the_running_turn_and_says_so_first() {
             Some("steer"),
         )),
     );
-    wait_queue_len(addr, &model, 1);
+    wait_prompt_held(&world, "STEER-MARKER");
     gate.release();
     let (status, body) = read_all(steer);
     assert_eq!(status, 200, "{body}");
