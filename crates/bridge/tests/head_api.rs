@@ -6425,6 +6425,97 @@ fn the_status_route_names_the_running_turn() {
     stream.read_to_end(&mut rest).expect("the rest");
 }
 
+/// `last_turn` on the status body: the three figures the TUI header draws for the last finished
+/// turn (`· 45 tok/s · 12.3s · 1k out`), so a chat's header and the terminal's agree. Absent - the
+/// key, not a null - while nothing has finished: before the first turn and while one runs.
+#[test]
+fn the_status_route_carries_the_last_turns_figures() {
+    let _env = lock_env();
+    let gate = Gate::new();
+    let world = World::start(
+        "statusfigures",
+        vec![Script::HoldAfterFirst {
+            first: "held-open".into(),
+            // The answer, its ending, and the provider's own count of it: 64 tokens out.
+            rest: vec![
+                json!({"choices":[{"delta":{"content":" and done"}}]}),
+                json!({"choices":[{"delta":{},"finish_reason":"stop"}]}),
+                json!({"choices":[],"usage":{"prompt_tokens":50,"completion_tokens":64}}),
+            ],
+            gate: gate.clone(),
+        }],
+    );
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let path = status_path(&model);
+
+    let (status, body) = call(addr, "GET", &path, Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert!(
+        v.get("last_turn").is_none(),
+        "no turn has finished, so there are no figures to carry: {body}"
+    );
+
+    let body = json!({
+        "model": model,
+        "stream": true,
+        "messages": [{"role": "user", "content": "say it slowly"}],
+    })
+    .to_string();
+    let mut stream = request(addr, "POST", PATH_CHAT, Some(TOKEN_A), Some(&body));
+    let head = read_until(&mut stream, "held-open");
+    assert!(head.contains("held-open"), "{head}");
+
+    let (status, said) = call(addr, "GET", &path, Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{said}");
+    let v: Value = serde_json::from_str(&said).unwrap();
+    assert_eq!(v["state"], "running", "{said}");
+    assert!(
+        v.get("last_turn").is_none(),
+        "a turn still running has no last turn: {said}"
+    );
+
+    // Past the header's floor (250 ms of decode) so this is a round a rate can be drawn from.
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    gate.release();
+    let mut rest = Vec::new();
+    stream.read_to_end(&mut rest).expect("the rest");
+
+    // The hub folds the ending in on its own thread, so give it the same grace the chat's own
+    // stream had: the read below is the one a chat makes a moment after its turn ended.
+    let mut v: Value = serde_json::Value::Null;
+    for _ in 0..40 {
+        let (status, body) = call(addr, "GET", &path, Some(TOKEN_A), None);
+        assert_eq!(status, 200, "{body}");
+        v = serde_json::from_str(&body).unwrap();
+        if v.get("last_turn").is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let lt = v
+        .get("last_turn")
+        .cloned()
+        .unwrap_or_else(|| panic!("the turn finished and no figures came back: {v}"));
+    assert_eq!(
+        lt["out_tokens"], 64,
+        "the provider's own count of the answer: {lt}"
+    );
+    let duration_ms = lt["duration_ms"]
+        .as_u64()
+        .unwrap_or_else(|| panic!("a round held past the floor has a duration: {lt}"));
+    assert!(duration_ms >= 250, "the round was held for 400 ms: {lt}");
+    let tok_per_s = lt["tok_per_s"]
+        .as_f64()
+        .unwrap_or_else(|| panic!("a round this big and this long has a rate: {lt}"));
+    assert!(
+        (tok_per_s - 64.0 * 1000.0 / duration_ms as f64).abs() < 0.5,
+        "the rate is the answer over the decode: {tok_per_s} vs {lt}"
+    );
+}
+
 /// `GET /v1/sessions/{model}/modes`: the three points a chat has words for, in widening order,
 /// each with what it lets through unasked, and where this session stands among them.
 #[test]
