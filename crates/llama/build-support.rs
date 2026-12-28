@@ -14,9 +14,8 @@ const LLAMA_LIB_SUBDIRS: [&str; 2] = ["build-glm/bin", "build/bin"];
 const LLAMA_LIBRARIES: [&str; 3] = ["libllama.so", "libllama.dylib", "libllama.a"];
 
 /// The checkouts this box may have, in the order they are tried: the variable, then the
-/// conventional checkout under this home, under the home above CARGO_HOME and RUSTUP_HOME (a
-/// gate's HOME is a scratch with no checkout, but its CARGO_HOME is the real home's), then the
-/// box's own path.
+/// conventional checkout under this home and under the home above CARGO_HOME and RUSTUP_HOME (a
+/// gate's HOME is a scratch with no checkout), then the box's own path.
 #[allow(dead_code)] // each includer uses a subset of this file
 fn llama_checkout_candidates() -> Vec<std::path::PathBuf> {
     let mut dirs: Vec<std::path::PathBuf> = Vec::new();
