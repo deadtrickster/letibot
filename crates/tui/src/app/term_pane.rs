@@ -335,6 +335,81 @@ impl TermPane {
         }
         said
     }
+
+    /// This pane as an OSC 3008 context, when it is one: the type its command opens, and the
+    /// daemon's number. `None` while the number has not arrived, once the operator has left with
+    /// `ctrl-\` (the program runs, the screen does not have it), and for a command that is not
+    /// somewhere else — see [`context_kind`].
+    pub(crate) fn context(&self) -> Option<(&'static str, u32)> {
+        if self.detached {
+            return None;
+        }
+        Some((context_kind(&self.line)?, self.pane?))
+    }
+}
+
+impl App {
+    /// The context the head should have open on the glass right now — [`TermPane::context`], read
+    /// through whichever pane this head holds.
+    pub(crate) fn pane_context(&self) -> Option<(&'static str, u32)> {
+        self.term.as_ref().and_then(TermPane::context)
+    }
+}
+
+/// What kind of place a `!term` line opens, in the UAPI.15 words a terminal tints on: `remote`,
+/// `vm` or `container`. `None` is no context, and that is the common answer — an editor or a local
+/// shell is not somewhere else, and a tint for it would teach the person to ignore the tint.
+///
+/// The first word decides, and only the first: parsing an `ssh` command line for its host would
+/// mean understanding quoting, `-o ProxyCommand`, aliases and `~/.ssh/config`, and `type=` is all a
+/// terminal needs to colour a tab.
+pub(crate) fn context_kind(line: &str) -> Option<&'static str> {
+    let command = match letibot_sessionlog::term_line(line) {
+        Some(letibot_sessionlog::TermLine::Run(command)) => command,
+        _ => return None,
+    };
+    let program = command.split_whitespace().next()?.rsplit('/').next()?;
+    Some(match program {
+        "ssh" | "mosh" | "telnet" => "remote",
+        "firecode" => "vm",
+        "docker" | "podman" | "machinectl" | "nspawn" | "systemd-nspawn" | "lxc" | "nsenter" => {
+            "container"
+        }
+        _ => return None,
+    })
+}
+
+/// OSC 3008 `start=` (UAPI.15): the context a terminal follows. `type=` is the field one tints on;
+/// `comm=` says who opened it. ST is the `ESC \` the spec recommends over BEL.
+pub(crate) fn pane_context_start(id: &str, kind: &str) -> Vec<u8> {
+    format!(
+        "\x1b]3008;start={};type={kind};comm=letibot-tui\x1b\\",
+        context_id_text(id)
+    )
+    .into_bytes()
+}
+
+/// OSC 3008 `end=`: the context is over. It goes out on every way a pane leaves, including the
+/// head's own exit — Ghostty keeps the context stack across a reset, so a tint with no `end=`
+/// outlives the shell it was opened for.
+pub(crate) fn pane_context_end(id: &str) -> Vec<u8> {
+    format!("\x1b]3008;end={}\x1b\\", context_id_text(id)).into_bytes()
+}
+
+/// An id as UAPI.15 reads one: printable bytes, at most 64, `;` and the backslash written as the
+/// spec spells them. The ids this head builds are `letibot-<session>-p<pane>` and need none of
+/// this; it is the guard for a session id that is not what this build expects.
+fn context_id_text(id: &str) -> String {
+    id.chars()
+        .filter(|&c| c == ' ' || c.is_ascii_graphic())
+        // Backslash first: escaping the semicolon writes backslashes, and a second pass over
+        // those would turn `\x3b` into `\\x3b`.
+        .collect::<String>()
+        .replace('\\', "\\x5c")
+        .replace(';', "\\x3b")
+        .chars()
+        .take(64)
+        .collect()
 }
 
 /// What this head believes about the session's pane, as a three-state rather than an `Option`:
@@ -426,5 +501,82 @@ mod encode_tests {
             encode(&report(0, true), false, 5, 6),
             Some(vec![0x1b, b'[', b'M', 35, 37, 38])
         );
+    }
+}
+
+#[cfg(test)]
+mod context_tests {
+    use super::*;
+
+    #[test]
+    fn the_context_type_is_the_commands_first_word() {
+        for (line, want) in [
+            ("!term ssh dead@lab1x1", "remote"),
+            ("!term mosh user@host", "remote"),
+            ("!term /usr/bin/ssh host", "remote"),
+            ("!term firecode up", "vm"),
+            ("!term docker exec -it pg bash", "container"),
+            ("!term podman run -it alpine sh", "container"),
+            ("!term machinectl shell box", "container"),
+            ("!term nsenter -t 1 -m", "container"),
+        ] {
+            assert_eq!(context_kind(line), Some(want), "{line}");
+        }
+        // And nothing else is a context: an editor is not somewhere else, and a tint for every
+        // pane is a tint nobody reads.
+        for line in [
+            "!term",
+            "!term 2",
+            "!term close",
+            "!term close 2",
+            "!term bash",
+            "!term nano notes.txt",
+            // Not a hop: a daemon with the same stem, and a wrapper around one.
+            "!term sshd",
+            "!term sshpass -p x ssh host",
+            // Not a pane at all.
+            "!ssh dead@host",
+        ] {
+            assert_eq!(context_kind(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn the_context_bytes_are_the_uapi_spelling() {
+        assert_eq!(
+            String::from_utf8(pane_context_start("letibot-s-42-p1", "remote")).unwrap(),
+            "\x1b]3008;start=letibot-s-42-p1;type=remote;comm=letibot-tui\x1b\\"
+        );
+        assert_eq!(
+            String::from_utf8(pane_context_end("letibot-s-42-p1")).unwrap(),
+            "\x1b]3008;end=letibot-s-42-p1\x1b\\"
+        );
+    }
+
+    #[test]
+    fn an_id_is_printable_short_and_escaped_the_specs_way() {
+        // Backslash escapes before semicolon, or the semicolon's own escape is escaped twice.
+        assert_eq!(context_id_text("a;b\\cd"), "a\\x3bb\\x5ccd");
+        assert_eq!(context_id_text("a\u{0}\u{1b}b"), "ab");
+        assert_eq!(context_id_text(&"x".repeat(200)).len(), 64);
+        // The id this head builds passes through whole: the same text opens and closes the context.
+        let built = "letibot-s-1798403764321887976-p3";
+        assert_eq!(context_id_text(built), built);
+    }
+
+    #[test]
+    fn a_pane_is_a_context_with_its_number_and_the_screen_on_it() {
+        let mut p = TermPane::new("!term ssh dead@lab1x1", 80, 24);
+        // No number yet: the `TermAttached` has not arrived, and an id naming no pane is a guess.
+        assert_eq!(p.context(), None);
+        p.pane = Some(2);
+        assert_eq!(p.context(), Some(("remote", 2)));
+        // `ctrl-\` leaves the program running and the screen no longer has it: the tint goes.
+        p.detached = true;
+        assert_eq!(p.context(), None);
+        // A local pane is never a context, number or not.
+        let mut local = TermPane::new("!term nano notes.txt", 80, 24);
+        local.pane = Some(3);
+        assert_eq!(local.context(), None);
     }
 }
