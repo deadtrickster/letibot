@@ -1,6 +1,6 @@
 //! A package daemon's scope has a wall-clock bound. Past its age, the daemon restarts at an idle
-//! point, with a held head attached, so the bridge reopens the session in a fresh scope. A daemon
-//! in a fresh scope keeps running. The fixture sets process env: one test per binary.
+//! point, with a held head attached and a plugin pane redrawing, so the bridge reopens the session
+//! in a fresh scope. A daemon in a fresh scope keeps running. The fixture sets process env: one test per binary.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use letibot_harnessd::config::{Config, Seat};
 use letibot_harnessd::{Daemon, Dialect, Parts, Sessions};
+use letibot_sessionlog::event::SessionEvent;
 use letibot_sessionlog::protocol::Caps;
 use letibot_sessionlog::registry::{Registry, now_ms};
 
@@ -86,8 +87,9 @@ fn a_daemon_past_its_scope_age_restarts_at_an_idle_point_and_the_session_continu
         std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
         std::env::set_var("XDG_DATA_HOME", root.join("data"));
         std::env::set_var("LETIBOT_STORE", root.join("sessions.db"));
-        // The open itself is an event; the restart may come at once after it.
-        std::env::set_var("LETIBOT_REEXEC_QUIET_MS", "0");
+        // Longer than the gap between two pane redraws below, so a redraw that counted as the
+        // session's event would hold the restart for good.
+        std::env::set_var("LETIBOT_REEXEC_QUIET_MS", "2000");
     }
 
     // Its scope was made a day and a minute ago, and the bridge holds a head on its session.
@@ -95,7 +97,13 @@ fn a_daemon_past_its_scope_age_restarts_at_an_idle_point_and_the_session_continu
     let hub = old.get(SESSION).expect("the session's hub");
     let _held = hub.attach("tui", "bridge", Caps::default(), 0);
     let began = Instant::now();
+    let mut redraws = 0;
     while !worker.is_finished() {
+        redraws += 1;
+        hub.publish(SessionEvent::PluginPane {
+            pane: "irc/nicks".into(),
+            view: serde_json::json!({ "redraw": redraws }),
+        });
         assert!(
             began.elapsed() < PATIENCE,
             "a daemon past its scope's age, idle with a held head, never restarted"

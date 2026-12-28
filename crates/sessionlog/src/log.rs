@@ -56,6 +56,8 @@ pub struct SessionLog {
     head_seq: u64,
     /// How many events have fallen off the back. Present and zero, always.
     dropped: u64,
+    /// See [`SessionLog::last_ts`].
+    last_ts: u64,
     /// A scratch buffer for measuring an event's serialised size. `append` needs the
     /// encoded length, and a `Vec<u8>` on the log keeps its capacity from event to event:
     /// `to_writer` into it and take `.len()`, rather than building a `String` and dropping it.
@@ -71,6 +73,7 @@ impl SessionLog {
             bytes: 0,
             head_seq: 0,
             dropped: 0,
+            last_ts: 0,
             size_scratch: Vec::new(),
         }
     }
@@ -107,10 +110,11 @@ impl SessionLog {
         self.dropped
     }
 
-    /// `ts` of the newest retained event, or `0` when nothing has been appended. The log's
-    /// own clock, not the caller's wall clock, so a recorded log sorts as it did live.
+    /// `ts` of the newest event that is not a plugin pane's redraw, or `0` before one. The log's
+    /// own clock, so a recorded log sorts as it did live. A pane redraws on a timer whatever the
+    /// session does, and every reader of this asks how long the session has been quiet.
     pub fn last_ts(&self) -> u64 {
-        self.ring.back().map(|r| r.env.ts).unwrap_or(0)
+        self.last_ts
     }
 
     /// Append, stamping `(session_id, seq, ts)`.
@@ -122,6 +126,12 @@ impl SessionLog {
     /// its `ts` is when it was written, not when a resume read it back.
     pub fn append_at(&mut self, event: SessionEvent, ts: u64) -> Envelope {
         self.head_seq += 1;
+        if !matches!(
+            event,
+            SessionEvent::PluginPane { .. } | SessionEvent::PluginPaneGone { .. }
+        ) {
+            self.last_ts = ts;
+        }
         let env = Envelope {
             session_id: self.session_id.clone(),
             seq: self.head_seq,
@@ -198,6 +208,26 @@ mod tests {
         assert_eq!(log.append(warn("a")).seq, 1);
         assert_eq!(log.append(warn("b")).seq, 2);
         assert_eq!(log.head_seq(), 2);
+    }
+
+    #[test]
+    fn a_pane_redraw_is_not_the_sessions_last_event() {
+        let mut log = SessionLog::new("s", LogBounds::default());
+        let pane = "irc/nicks".to_string();
+        let view = serde_json::Value::Null;
+        log.append_at(warn("a"), 10);
+        log.append_at(
+            SessionEvent::PluginPane {
+                pane: pane.clone(),
+                view,
+            },
+            20,
+        );
+        log.append_at(SessionEvent::PluginPaneGone { pane }, 30);
+        assert_eq!(log.last_ts(), 10, "a redraw read as the session being busy");
+        assert_eq!(log.head_seq(), 3, "the redraws are still events");
+        log.append_at(warn("b"), 40);
+        assert_eq!(log.last_ts(), 40);
     }
 
     #[test]

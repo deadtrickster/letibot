@@ -956,7 +956,8 @@ pub struct SessionStatus {
     pub running: bool,
     /// The model the last turn named, or empty before the first turn.
     pub model: String,
-    /// `Envelope::ts` of the last event. Zero before anything has happened.
+    /// `Envelope::ts` of the last event, a plugin pane's redraws not counted
+    /// ([`crate::log::SessionLog::last_ts`]). Zero before anything has happened.
     pub last_ms: u64,
     /// Room lines this session's pen holds: what it has been told and its model has not been put
     /// in front of yet. Read off the last `HeldResults` the hub published, so it is zero for a
