@@ -13967,3 +13967,94 @@ fn save_as_project_appends_a_row_and_keeps_the_file() {
         "a refusal writes nothing"
     );
 }
+
+/// One project of two repos on one box: saved, read back, and a session in either is its own.
+#[test]
+fn a_project_of_two_repos_on_one_box_round_trips() {
+    let _env = lock_env();
+    let world = World::start("two-repos", vec![Script::Text("ok".into())]);
+    expose(&world);
+    let room = Coordinator::start("two-repos");
+    let second = world.dir.path().join("Projects/second");
+    std::fs::create_dir_all(&second).unwrap();
+    let (one, two) = (world.worktree(), second.display().to_string());
+    let store = Store::open(&world.store_path).expect("the store");
+    store
+        .put_session(&SessionRecord {
+            id: "s-head-second".into(),
+            title: Some("in the second repo".into()),
+            model_id: "glm".into(),
+            dialect_sha: String::new(),
+            workspace_root: two.clone(),
+            owner: "operator".into(),
+            approvers: Vec::new(),
+            role: None,
+            parent_session_id: None,
+        })
+        .unwrap();
+    store.set_remote_control("s-head-second", true).unwrap();
+    let reg = registry(&world, "");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let ask = |method: &str, path: &str, body: Option<Value>| {
+        let body = body.map(|b| b.to_string());
+        let (status, text) = call(addr, method, path, Some(TOKEN_A), body.as_deref());
+        (
+            status,
+            serde_json::from_str::<Value>(&text).unwrap_or(Value::Null),
+        )
+    };
+
+    let (status, v) = ask(
+        "PUT",
+        "/v1/projects/gone",
+        Some(json!({ "repos": { "local": [one, "/nonexistent/gone"] } })),
+    );
+    assert_eq!(
+        (status, v["error"]["code"].as_str()),
+        (400, Some("unknown_folder")),
+        "every repo is checked, not the first alone: {v}"
+    );
+    assert_eq!(std::fs::read_to_string(&reg).unwrap(), "");
+
+    // `local` and this box's name are one box, so its repos are one list.
+    let (status, put) = ask(
+        "PUT",
+        "/v1/projects/terminal",
+        Some(json!({ "folders": { "local": one }, "repos": { "lab2x1": [one, two] } })),
+    );
+    assert_eq!(status, 201, "{put}");
+    let (status, got) = ask("GET", "/v1/projects/terminal", None);
+    assert_eq!(status, 200, "{got}");
+    let (status, list) = ask("GET", "/v1/projects", None);
+    assert_eq!(status, 200, "{list}");
+    let listed = list["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "terminal")
+        .expect("listed");
+    for v in [&put, &got, listed] {
+        assert_eq!(v["folders"], json!({ "lab2x1": one }), "{v}");
+        assert_eq!(v["repos"], json!({ "lab2x1": [one, two] }), "{v}");
+        assert_eq!(v["boxes"].as_array().unwrap().len(), 1, "{v}");
+        assert_eq!(v["boxes"][0]["repos"][1]["path"], two, "{v}");
+    }
+    assert_eq!(listed["sessions"], 2, "{listed}");
+    for s in got["sessions"].as_array().unwrap() {
+        assert_eq!(s["project"], "terminal", "{got}");
+    }
+    let rooms: Vec<Value> = [&one, &two]
+        .iter()
+        .map(|p| json!({"room": format!("project/{}", letibot_room::project_key(p)), "box": "lab2x1"}))
+        .collect();
+    assert_eq!(got["rooms"], json!(rooms), "{got}");
+
+    // What a GET says is what a PUT takes.
+    let (status, again) = ask(
+        "PUT",
+        "/v1/projects/copy",
+        Some(json!({ "folders": got["folders"], "repos": got["repos"] })),
+    );
+    assert_eq!(status, 201, "{again}");
+    assert_eq!(again["repos"], got["repos"], "{again}");
+}
