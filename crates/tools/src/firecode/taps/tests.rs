@@ -21,6 +21,11 @@ fn fake_net(net_dir: &Path, names: &[&str]) {
     }
 }
 
+/// A tap with carrier - a guest is on it, which is firecode's own measure of a taken slot.
+fn with_carrier(net_dir: &Path, name: &str) {
+    std::fs::write(net_dir.join(name).join("carrier"), "1\n").unwrap();
+}
+
 /// A process in a fake `/proc`, and the run it is the firecracker of.
 fn fake_proc(proc_root: &Path, pid: u32, run: &str) {
     let d = proc_root.join(pid.to_string());
@@ -73,9 +78,10 @@ fn a_free_tap_is_one_no_live_vm_holds() {
     let c = capacity(&net, &runs, &proc_root).unwrap();
     assert_eq!(c.taps, vec!["fccode1", "fccode2", "fccode3"]);
     assert_eq!(c.held, vec!["fccode2"]);
+    assert_eq!(c.stale(), Vec::<String>::new());
     assert_eq!(c.free(), 2);
     assert!(!c.full());
-    assert_eq!(c.busy_line(), "1 of 3 firecode taps are held by a live VM");
+    assert_eq!(c.busy_line(), "1 of 3 firecode taps are busy");
     assert_eq!(c.free_names(), vec!["fccode1", "fccode3"]);
 }
 
@@ -94,15 +100,42 @@ fn a_box_with_every_tap_held_is_full_and_names_its_holders() {
     let c = capacity(&net, &runs, &proc_root).unwrap();
     assert_eq!(c.free(), 0);
     assert!(c.full());
-    assert_eq!(
-        c.busy_line(),
-        "2 of 2 firecode taps are held by a live VM; none is free"
-    );
+    assert_eq!(c.busy_line(), "2 of 2 firecode taps are busy; none is free");
     assert_eq!(c.free_names(), Vec::<String>::new());
     assert_eq!(c.holders(), vec![
         "fccode1: firecracker pid 1, run firecode-20261014-191759-812644 started 2026-10-14 19:17:59".to_string(),
         "fccode2: firecracker pid 2, run firecode-20261015-101010-2 started 2026-10-15 10:10:10".to_string(),
     ]);
+}
+
+/// A VM that died without giving its tap back is the case a start most needs to see: no
+/// firecracker is running, yet the tap keeps carrier and `firecode up` will refuse it. Carrier is
+/// what firecode counts, so it counts here too.
+#[test]
+fn a_tap_with_carrier_and_no_live_vm_is_still_busy() {
+    let root = tmp("carrier");
+    let (net, runs, proc_root) = (root.join("net"), root.join("runs"), root.join("proc"));
+    fake_net(&net, &["fccode1", "fccode2"]);
+    std::fs::create_dir_all(&runs).unwrap();
+    std::fs::create_dir_all(&proc_root).unwrap();
+    with_carrier(&net, "fccode1");
+
+    let c = capacity(&net, &runs, &proc_root).unwrap();
+    assert_eq!(c.live, 0);
+    assert_eq!(c.carrier, vec!["fccode1"]);
+    // No live VM claims it, so a refusal says so rather than pointing at nobody.
+    assert_eq!(c.stale(), vec!["fccode1"]);
+    assert_eq!(c.busy(), 1);
+    assert_eq!(c.free(), 1);
+    assert_eq!(c.free_names(), vec!["fccode2"]);
+    assert!(!c.full());
+
+    // The second one goes the same way and the box is out, with no VM running anywhere.
+    with_carrier(&net, "fccode2");
+    let c = capacity(&net, &runs, &proc_root).unwrap();
+    assert!(c.full());
+    assert_eq!(c.busy_line(), "2 of 2 firecode taps are busy; none is free");
+    assert_eq!(c.holders(), Vec::<String>::new());
 }
 
 /// A host on which no tap was ever made is not a shortage: nothing frees by waiting, and the
