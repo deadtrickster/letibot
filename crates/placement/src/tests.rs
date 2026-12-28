@@ -458,6 +458,64 @@ fn seat_default_keeps_an_interactive_seat_on_the_host_and_a_headless_one_in_a_re
     );
 }
 
+/// Firecode being ready is one fact; having a tap free for THIS guest is another. A box whose
+/// every tap carries a guest - live or one that died without giving it back - has no VM for
+/// this start, so the ladder says the plain host and the `why` names the taps. Taps nobody
+/// read leave `[seat] default` the one that decides: no facts, no refusal.
+#[test]
+fn a_headless_seat_takes_a_vm_only_where_a_tap_is_free() {
+    let mut s = fleet();
+    s.hosts[0].vm_ready = Some(true);
+    s.hosts[0].vm_free = Some(0);
+    let p = placed(decide(&s, &req(json!({}))));
+    assert_eq!(p.placement(), "host", "every tap is held: here, not in a guest");
+    assert!(p.why.contains("no free firecode tap"), "{:?}", p.why);
+
+    s.hosts[0].vm_free = Some(1);
+    assert_eq!(placed(decide(&s, &req(json!({})))).placement(), "vm");
+
+    s.hosts[0].vm_free = None;
+    assert_eq!(
+        placed(decide(&s, &req(json!({})))).vm,
+        None,
+        "taps nobody read: [seat] default decides"
+    );
+
+    // The same fact about the box the start is placed on, not only about this one.
+    s.hosts[0].vm_free = None;
+    let lab1x1 = s
+        .hosts
+        .iter_mut()
+        .find(|h| h.name == "lab1x1")
+        .expect("the fixture fleet has lab1x1");
+    lab1x1.vm_ready = Some(true);
+    lab1x1.vm_free = Some(0);
+    let on = |free: Option<usize>| {
+        s.hosts
+            .iter_mut()
+            .find(|h| h.name == "lab1x1")
+            .unwrap()
+            .vm_free = free;
+        placed(decide(&s, &req(json!({"host": {"only": ["lab1x1"]}}))))
+    };
+    let p = on(Some(0));
+    assert_eq!(p.placement(), "host:lab1x1");
+    assert!(p.why.contains("no free firecode tap"), "{:?}", p.why);
+    assert_eq!(on(Some(3)).placement(), "vm:lab1x1");
+}
+
+/// A seat with a head is never put in a VM, free taps or not: no card could be answered
+/// there. The tap fact does not override that.
+#[test]
+fn an_interactive_seat_stays_on_the_host_though_a_tap_is_free() {
+    let mut s = fleet();
+    s.hosts[0].vm_ready = Some(true);
+    s.hosts[0].vm_free = Some(4);
+    let mut r = req(json!({}));
+    r.seat = Seat::Interactive;
+    assert_eq!(placed(decide(&s, &r)).placement(), "host");
+}
+
 #[test]
 fn fitting_pools_names_every_server_a_start_could_wait_on() {
     let pools = ladder::fitting_pools(&fleet(), &req(json!({"window": "400k"})));
