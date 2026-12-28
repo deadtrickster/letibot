@@ -4,10 +4,8 @@
 //! Zed / Neovim ──stdio JSON-RPC (ACP)── letibot-acp ──unix socket── harnessd
 //! ```
 //!
-//! The mapping the daemon's vocabulary was shaped for, and nothing else: the head protocol
-//! ([`session`]), ranged resources as editor context ([`context`]), and changed lines as ACP
-//! `diff`s ([`marks`]). No model, store, daemon config or launcher choice: this is a head, and the
-//! session is the daemon's.
+//! A head and nothing else: the daemon's vocabulary ([`session`], [`context`], [`marks`]). No
+//! model, store, daemon config or launcher choice; the session is the daemon's.
 
 pub mod acp;
 pub mod context;

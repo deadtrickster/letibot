@@ -75,7 +75,7 @@ struct Session {
     calls: BTreeMap<String, ToolKind>,
     /// The client asked for this turn to stop: the answer is `cancelled` whatever the turn says.
     cancelled: bool,
-    /// R568: this prompt is a `/retry` waiting on the failed turn's re-asked request.
+    /// This prompt is a `/retry` waiting on the failed turn's re-asked request.
     retrying: bool,
     /// Why the connection is gone, once it is.
     closed: Option<String>,
