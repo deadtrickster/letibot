@@ -1,11 +1,6 @@
-//! The doors this box can answer on, as ONE list.
-//!
-//! A `task` spawn, a `/models` line and the `harness` view all had to say which doors exist, and
-//! each said it differently: the spawn refused a name it could not resolve with the registry's
-//! sentence, `/models` resolved aliases silently, and the model was told nothing at all - so on the
-//! Mac a session that had been told "use darwin subagents" read `darwin` as a machine, tried
-//! `local` on a daemon with no local vocabulary, and then `darwin/darwin`, which spawned and died
-//! with `404 Unknown model id` from the server. Three spawns spent on what one list answers.
+//! The doors this box can answer on, as one list. A `task` spawn, a `/models` line and the
+//! `harness` view all ask it, rather than each resolving a name its own way and disagreeing about
+//! which doors exist.
 
 use std::path::Path;
 
@@ -29,10 +24,8 @@ impl Seated {
 }
 
 /// Every door this box can actually answer on, with the model a bare word for it sends, and then
-/// every `[model."…"]` entry the file declares - that is, what `/models` would take today.
-///
-/// A door with no key is NOT here: a door this box cannot pay for is not a door a spawn can use,
-/// and listing it is the invitation that costs a spawn. The catalogue is read once for the lot.
+/// every `[model."…"]` entry the file declares - what `/models` would take today. A door with no
+/// key is not here: a door this box cannot pay for is not one a spawn can use.
 pub fn seated(file: Option<&Path>) -> Vec<Seated> {
     let cat = crate::catalogue::Catalogue::load();
     let mut out: Vec<Seated> = Vec::new();
@@ -67,12 +60,9 @@ pub fn seated_line(file: Option<&Path>) -> String {
     rows.join(", ")
 }
 
-/// The doors whose NAME starts with `word`, for a word no door answers by its own name or an alias
-/// (`darwin-lab` among the doors this box has). One is what the word meant; two is a question the
-/// word did not answer, and both are named by the caller rather than picked.
-///
-/// Built-ins are not here: they are reached by their own names and their aliases
-/// (`Preset::parse`), and none of them is a prefix of a name nobody means as a prefix.
+/// The doors whose name starts with `word`, for a word no door answers by its own name or an
+/// alias. One is what the word meant; two is a question the word did not answer, and the caller
+/// names both. Built-ins are not here: they are reached by their own names and their aliases.
 pub fn starting_with(word: &str, file: Option<&Path>) -> Vec<Seated> {
     let want = word.trim().to_ascii_lowercase();
     if want.is_empty() {
@@ -111,14 +101,9 @@ pub fn ambiguous_sentence(word: &str, candidates: &[Seated]) -> String {
     )
 }
 
-/// The model ids a door DECLARES for itself in its `[provider.<name>]` table. Meaningful for a door
-/// this box hosts - a llama-server answers the ids it was started with, and nothing else - and
-/// empty for a cloud door, whose `model` key is a default and not a list: refusing another model
-/// there would refuse the catalogue.
-///
-/// Read off the door itself (`Preset::fallback_model` is where `Registry::build` puts the entry's
-/// `model`), not off the file: a config door MUST declare one, so for a door this box hosts that
-/// field IS the model it serves, and reading the file again would only add a second spelling of it.
+/// The model ids a door declares for itself: a door this box hosts answers the ids it was started
+/// with and nothing else, where a cloud door's `model` key is a default and not a list. Read off
+/// the door (`Preset::fallback_model`), not off the file, which would add a second spelling.
 pub fn stated_models(preset: &Preset, file: Option<&Path>) -> Vec<String> {
     if !crate::registry::self_hosted(preset.name, file) {
         return Vec::new();
@@ -143,12 +128,8 @@ mod tests {
     }
 
     /// The list is what `/models` would take: doors with a key, each with the model a bare word for
-    /// it sends, and the file's own local models after them. A door the file declares and no key
-    /// backs is NOT one - a door this box cannot pay for is not a door a spawn can use.
-    ///
-    /// The keyless door is the fixture's OWN (`zzz-mine`, a metered door on a loopback address with
-    /// no key and a `key_env` nothing sets), because a built-in's key can come from the box's own
-    /// environment or its credential store - and a test of what this box holds is a test of the box.
+    /// it sends. The keyless door is the fixture's own, because a built-in's key can come from the
+    /// box's environment or credential store - and a test of what this box holds tests the box.
     #[test]
     fn a_door_with_no_key_is_not_a_door_this_box_can_answer_on() {
         let file = a_file(

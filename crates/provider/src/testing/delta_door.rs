@@ -1,9 +1,6 @@
 //! A loopback door that keeps the delta-turn contract (llama.cpp `docs/delta-turns.md`, "Shadow
-//! lineage"): each response's conversation under its id, the hash over the bytes that produced
-//! it, `409 resend_full` on a miss, and an extension (`max_tokens: 0`, no generation prompt)
-//! answered with an id, `delta_state` and no tokens. An id is kept only once its final chunk is
-//! sent, so a request stopped before then leaves none, and an extension that ends on an assistant
-//! message is a 500, as the template's `continue_final_message` is.
+//! lineage"): `409 resend_full` on a miss, and an extension (`max_tokens: 0`) answered with an id
+//! and no tokens. An id is kept only once its final chunk is sent.
 
 use std::collections::HashMap;
 use std::io::Write;

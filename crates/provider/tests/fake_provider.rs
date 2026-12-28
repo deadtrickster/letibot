@@ -98,7 +98,7 @@ fn provider(url: &str) -> OpenAiProvider {
         url: Some(url.into()),
     };
     // A box with no catalogue. `OpenAiProvider::new` prices a model by the catalogue it finds
-    // on the machine, so a fake whose turn is asserted to be UNPRICED only says that on a box
+    // on the machine, so a fake whose turn is asserted to be unpriced only says that on a box
     // without one.
     OpenAiProvider::new(
         &letibot_provider::presets::DEEPSEEK,
@@ -563,10 +563,9 @@ fn a_generic_parameter_refusal_on_pictures_is_retried_once_with_half_of_them() {
     );
 }
 
-/// The operator's report, as a test: the retry halves the pictures, and the NEXT turn must start at
-/// the halved number instead of sending 51 again and paying the same refusal - and the same halving -
-/// on every turn of the session. The ceiling is the session's own, learned from the one retry that
-/// was answered, and it travels in the marks a session keeps.
+/// The retry halves the pictures, and the next turn must start at the halved number instead of
+/// sending the refused count again on every turn. The ceiling is the session's own, learned from
+/// the one retry that was answered, and it travels in the marks a session keeps.
 #[test]
 fn a_learned_picture_ceiling_starts_the_next_turn_at_twenty_five_instead_of_fifty_one() {
     const REFUSAL: &str = "{\"error\":{\"code\":\"1210\",\"message\":\"Invalid API parameter\"}}";
@@ -643,11 +642,9 @@ fn a_learned_picture_ceiling_starts_the_next_turn_at_twenty_five_instead_of_fift
     );
 }
 
-/// The incident, as a test: a llama.cpp server does not drop the pictures over its
-/// `--vision-max-images`, it refuses the WHOLE request, and its refusal names the number. A session
-/// that had read sixty screenshots died on that 400 on every turn. The door's own number becomes the
-/// cap - said once with the provider's words, retried once at it, and kept so the next turn never
-/// pays the refusal again.
+/// A llama.cpp server does not drop the pictures over its `--vision-max-images`, it refuses the
+/// whole request and its refusal names the number. That number becomes the cap - said once with the
+/// provider's words, retried once at it, and kept so the next turn never pays the refusal again.
 #[test]
 fn a_refusal_that_names_its_picture_cap_is_retried_at_that_number_and_kept() {
     const REFUSAL: &str = "{\"error\":{\"code\":400,\"message\":\"a request may hold at most 50 \

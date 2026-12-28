@@ -564,9 +564,8 @@ fn hosting_self_marks_a_door_the_operator_runs() {
 }
 
 /// `mid_system` is the door's answer to whether a system message after the first may go as a
-/// `system` turn. An entry that says so wins over the protocol's default; an entry that says
-/// nothing leaves the default in force; and both a word this build does not know and `native` on a
-/// wire with no place to put the role are refused by name.
+/// `system` turn. An entry that says so wins over the protocol's default, and both a word this
+/// build does not know and `native` on a wire with no place to put the role are refused by name.
 #[test]
 fn mid_system_is_stated_refused_or_left_to_the_protocol() {
     let f = file(
@@ -666,9 +665,8 @@ fn max_concurrent_is_stated_or_refused_naming_the_key() {
 }
 
 /// `max_images` is the door's own word about the pictures one request to it carries, and it belongs
-/// to the door: an edited file is a DIFFERENT interned preset, not the stale one. A door that says
-/// nothing carries no count here - the number a self-hosted server refuses above is applied where
-/// the request is built (`budget::picture_budget`), because it is a default and not this file's word.
+/// to the door: an edited file is a different interned preset. A door that says nothing carries no
+/// count here - the server's own default is applied where the request is built.
 #[test]
 fn a_doors_max_images_lands_on_the_door_and_an_edit_is_a_different_door() {
     let f = file(

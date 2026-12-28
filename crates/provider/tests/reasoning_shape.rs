@@ -1,10 +1,6 @@
 //! A conversation built on one door, replayed to another: DeepSeek's thinking mode refuses a
 //! history whose assistant messages carry no `reasoning_content`, and a refusal that names the
-//! shape must cost one re-rendered request rather than the turn.
-//!
-//! The stub here is the door's documented rule and nothing else: while a request thinks, every
-//! assistant message carries the field — the text where this session has it, the empty string
-//! where it does not. No call leaves this box.
+//! shape must cost one re-rendered request rather than the turn. No call leaves this box.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;

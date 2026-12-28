@@ -1,7 +1,6 @@
 //! Stateful delta turns on a door we host: the request names the previous response and carries
 //! only the messages after it, and the server prefills only that tail from the state it kept.
-//! The contract is the server's `docs/delta-turns.md` (llama.cpp fork); every wire name lives in
-//! this module so a change to the draft is a change here. Design: `docs/delta-turns.md`.
+//! Every wire name lives here; design and the server's contract: `docs/delta-turns.md`.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

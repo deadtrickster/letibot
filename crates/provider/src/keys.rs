@@ -1,7 +1,6 @@
 //! Where a key comes from: `--api-key`, the provider's environment variable,
-//! `~/.config/letibot/providers.toml`, then opencode's store (`type: api` only).
-//! No fallback to another provider's key. A missing key is a refusal naming all three places -
-//! except on a door the operator runs (`hosting = "self"`), which takes no key at all.
+//! `~/.config/letibot/providers.toml`, then opencode's store (`type: api` only). No fallback to
+//! another provider's key; a missing one is a refusal, except on a door the operator runs.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -85,10 +84,9 @@ pub struct Gatekeeper {
     /// Tools the guard may answer about whatever rung they land on, by name. Raising
     /// `max_scope` to reach one off-box tool reaches all of them, this names doors instead.
     pub tools: Vec<String>,
-    /// Which guard answers a card when the endpoint and the shadow both could:
-    /// `endpoint`, `shadow`, or `both` (the endpoint first, the shadow when it does not
-    /// answer). Raw because the meaning is the daemon's to parse; absent is the default
-    /// that follows what is configured.
+    /// Which guard answers a card when the endpoint and the shadow both could: `endpoint`,
+    /// `shadow`, or `both` (the endpoint first, the shadow when it does not answer). Raw, as the
+    /// meaning is the daemon's to parse; absent follows what is configured.
     pub via: Option<String>,
 }
 
@@ -497,12 +495,8 @@ impl std::fmt::Display for Unreadable {
 impl std::error::Error for Unreadable {}
 
 /// The operator's standing choice, from `[default]`: which provider and model answer when a
-/// daemon starts without `--provider`. `Ok(None)` is no file, no section, no provider, or the local
-/// server; `Err` is the fault - the file exists and could not be read.
-///
-/// `model` may name a fleet entry: `[default] model = "local.qwe"` under `provider = "local"` (or
-/// under none) is how a box says *start on the model I declared*, where the entry's own block
-/// carries the address. Any other word there is the local server's alias, which the daemon has.
+/// daemon starts without `--provider`. `Ok(None)` is no file, no section, no provider, or the
+/// local server; `Err` is the file existing and not readable. `model` may name a fleet entry.
 pub fn default_choice(file: Option<&Path>) -> Result<Option<DefaultChoice>, Unreadable> {
     let file = file.map(Path::to_path_buf).unwrap_or_else(config_file);
     let parsed = if file.is_file() {
@@ -537,15 +531,13 @@ pub fn default_choice(file: Option<&Path>) -> Result<Option<DefaultChoice>, Unre
 }
 
 /// What answers when this session's model is out: `[fallback]`, in the order written. Absent or
-/// empty, the turn fails, since a daemon moving a conversation on its own is a surprise.
+/// empty, the turn fails, since a daemon moving a conversation on its own is a surprise; `Err` is
+/// the same fault [`default_choice`] names.
 ///
 /// ```toml
 /// [fallback]
 /// models = ["deepseek/deepseek-flash", "dense78"]
 /// ```
-///
-/// `Ok(vec![])` is no file, no section, an empty list. `Err` is the same fault
-/// [`default_choice`] names.
 pub fn fallback_models(file: Option<&Path>) -> Result<Vec<String>, Unreadable> {
     let file = file.map(Path::to_path_buf).unwrap_or_else(config_file);
     let parsed = if file.is_file() {
@@ -1006,12 +998,8 @@ fn parse_file(path: &Path) -> Result<ProvidersFile, String> {
 }
 
 /// Judge bytes rather than a path: what `config propose` holds a proposed `providers.toml` to, so
-/// a file the daemon would refuse is refused there, in this parser's own words. The file's shape
-/// stays private — a caller learns whether it parses and nothing else.
-///
-/// This is also the one place a `[provider.<name>]` key this build does not read is still refused:
-/// a running daemon says it and ignores it, so a typo has to be caught where a person is
-/// checking the file on purpose.
+/// a file the daemon would refuse is refused there, in this parser's own words. It is also the one
+/// place a `[provider.<name>]` key this build does not read is refused rather than ignored.
 pub fn validate_text(text: &str) -> Result<(), String> {
     let parsed = parse_text(text)?;
     let unread = crate::registry::unread_in(&parsed.sections);

@@ -1,11 +1,6 @@
-//! The model catalogue: limits and prices read from a file, never remembered.
-//! Sources, first that parses wins: `LETIBOT_MODELS_JSON`, this harness's cache, opencode's cache,
-//! the vendored snapshot floor. opencode is read as a courtesy, never depended on.
-//!
-//! The cache is [`crate::refresh`]'s to write - the daemon fetches models.dev once a day and trims
-//! it to the providers the presets name - and `scripts/refresh-models-snapshot.sh` can write it by
-//! hand for a box that wants a file now. Nothing here writes: a reader that could also write is a
-//! reader whose answer changes depending on who asked first.
+//! The model catalogue: limits and prices read from a file, never remembered. Sources, first that
+//! parses wins: `LETIBOT_MODELS_JSON`, this harness's cache, opencode's cache, the vendored
+//! snapshot floor. Nothing here writes, so an answer never depends on who asked first.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -162,10 +157,8 @@ pub struct Catalogue {
 }
 
 /// The catalogue a client plans against: the process's current one, re-read when the file behind
-/// it changes, or one a test pinned.
-///
-/// `Current` asks [`Catalogue::load`] at each request, so a cache refreshed mid-session reaches a
-/// running client. That is a `stat` and a map lookup - the parse itself is cached by file.
+/// it changes, or one a test pinned. `Current` asks [`Catalogue::load`] at each request, a `stat`
+/// and a map lookup, so a cache refreshed mid-session reaches a running client.
 #[derive(Debug, Clone, Default)]
 pub enum Shelf {
     /// Whatever [`Catalogue::load`] answers now.
@@ -295,9 +288,8 @@ pub fn known_defaults(path: &Path) -> BTreeMap<String, String> {
 }
 
 /// Note what this catalogue resolves each provider to now and answer one line per provider whose
-/// default moved: `<provider>: default is now <new> (was <old>)`. The record is written before the
-/// lines come back, so a restart says each one once. A failure to write says nothing rather than
-/// losing the lines.
+/// default moved: `<provider>: default is now <new> (was <old>)`. A failure to write says nothing
+/// rather than losing the lines, and the record is written before any line comes back.
 pub fn note_defaults(path: &Path) -> Vec<String> {
     let Ok(cat) = Catalogue::read(path) else {
         return Vec::new();
@@ -527,9 +519,8 @@ impl Catalogue {
     }
 
     /// Whether this model takes a PDF as a document: `Some(false)` when the catalogue lists its
-    /// inputs and `pdf` is not among them, `None` when nothing here knows. Absent is NOT a yes:
-    /// a document part sent to a door that cannot take one refuses the turn, where the extracted
-    /// text of the same file is always readable.
+    /// inputs and `pdf` is not among them, `None` when nothing here knows. Absent is not a yes: a
+    /// document part sent where it cannot be taken refuses the turn, where extracted text works.
     pub fn takes_pdfs(&self, provider: &str, model: &str) -> Option<bool> {
         self.model(provider, model)?.inputs.map(|i| i.pdf)
     }
@@ -570,21 +561,9 @@ impl Catalogue {
         self.pick(provider).map(|p| p.model)
     }
 
-    /// The model a provider's sessions start on, and the rung that chose it.
-    ///
-    /// A vendor's own listing says which model is the new one, and a rule written down here goes
-    /// stale the week a model ships - so the newest `release_date` among the provider's CHAT models
-    /// wins, as Claude Code picks up a new model by picking the most recent one:
-    ///
-    /// 1. chat models only: `modalities.output` names text and `tool_call` is true, and a row that
-    ///    says neither (an absent field is not a `no`) is kept;
-    /// 2. experiments are not a default: `-exp`, `-preview`, `-beta`, `-alpha`, and a dated
-    ///    snapshot where the undated name is carried too;
-    /// 3. the newest `release_date`; among one date's models the plainest name, then the cheaper
-    ///    input, then the shorter name;
-    /// 4. a model with no `release_date` ranks after every dated one, and among themselves they
-    ///    keep today's rule (largest window, cheapest input, plainest name, newest version) - a
-    ///    catalogue that publishes no dates then gets the answer it always got.
+    /// The model a provider's sessions start on, and the rung that chose it: the newest
+    /// `release_date` among the provider's chat models, experiments and dated snapshots of a name
+    /// carried undated skipped, and a model with no date ranked after every dated one.
     pub fn pick(&self, provider: &str) -> Option<Pick> {
         let models = &self.providers.get(provider)?.models;
         let chat = |m: &ModelFacts| m.output_is_text.unwrap_or(true) && m.tool_call.unwrap_or(true);

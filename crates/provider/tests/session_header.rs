@@ -1,12 +1,6 @@
 //! `X-Session-Id`: the conversation every request to a door the operator runs names itself by. A
-//! router in front of a fleet of one model's instances places a request on this header first and on
-//! the body's `prompt_cache_key` second, and a body a proxy rewrites keeps its headers - so the
-//! header is said on EVERY request to a `hosting = "self"` door, including one whose cache key the
-//! operator turned off. A door we do not run is told nothing at all: its own cache key is a
-//! per-instance name, and the session's id is not a fact a third-party API was ever given here.
-//!
-//! Every assertion reads the HEAD the door was sent, not a field of the provider: the id is only
-//! worth anything on the wire.
+//! router places a request on this header first, and a body a proxy rewrites keeps its headers, so
+//! it is said on every request to a host we run. Every assertion reads the head the door was sent.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -20,10 +14,9 @@ const ANSWER: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n
 data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n\
 data: [DONE]\n\n";
 
-/// A chat-completions door on loopback that records the HEAD and the BODY of every round. The
-/// door's own `/props` - a `GET`, asked once for a door we host - is not a round and is not
-/// recorded, so a request's index is counted from the rounds alone. Named `a_stub` because the test
-/// bodies bind the door they open to `stub`, and a binding shadows the function of the same name.
+/// A chat-completions door on loopback that records the head and the body of every round; the
+/// door's own `/props` is not a round and is not recorded. Named `a_stub` because the test bodies
+/// bind the door they open to `stub`, and a binding shadows a function of the same name.
 struct Stub {
     url: String,
     heads: Arc<Mutex<Vec<String>>>,

@@ -1,10 +1,6 @@
-//! A DSML door's tool call, end to end through the stream.
-//!
-//! DeepSeek V4 writes its calls as a `<｜DSML｜ calls>` block in the text and its server either
-//! parses it — usually echoing the block in `content` beside the `tool_calls` it made — or does not
-//! parse it, leaving the block as the call's only copy. A person reading the answer must see the
-//! words either way and the call must run exactly once. The block's shape is the one
-//! `crates/harnessd/tests/fixtures/deepseek-v4.1-flash.jinja` tells the model to write.
+//! A DSML door's tool call, end to end through the stream. DeepSeek V4 writes its calls as a
+//! `<｜DSML｜ calls>` block in the text, and its server either parses it or does not: a person
+//! reading the answer must see the words either way, and the call must run exactly once.
 
 use std::io::Write;
 use std::net::TcpListener;
@@ -27,9 +23,8 @@ const CALL: &str = "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\
      \"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"command\\\":\\\"ls | head\\\"}\"}}]}}]}";
 
 /// A chat-completions door on loopback. It answers `POST …/chat/completions` with `pieces` as
-/// separate `content` chunks, then `tail` (the parsed calls, the finish, or nothing), then
-/// `[DONE]`; and it answers `GET /props` with `template` when one is given, which is how a door
-/// says what its model writes.
+/// separate `content` chunks, then `tail`, then `[DONE]`; and `GET /props` with `template` when one
+/// is given, which is how a door says what its model writes.
 fn door(pieces: &[&str], tail: &str, template: Option<&str>) -> String {
     // Owned before the thread: the door outlives the call that made it.
     let pieces: Vec<String> = pieces.iter().map(|s| s.to_string()).collect();

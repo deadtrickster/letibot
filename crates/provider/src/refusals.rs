@@ -1,7 +1,6 @@
 //! What a provider refused, kept verbatim: the status, the response's headers and every byte of its
-//! body. The message a refusal is projected to (`BackendError::Refused.body`) is the part of the body
-//! a person reads, and it is exactly what loses the diagnosis: GLM's `1210` names no field, so the
-//! answer to "which parameter" is only in the bytes it came with.
+//! body. The message a refusal is projected to is the part a person reads, and it is what loses the
+//! diagnosis: GLM's `1210` names no field, so the answer is only in the bytes it came with.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

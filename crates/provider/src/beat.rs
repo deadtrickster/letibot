@@ -1,27 +1,6 @@
-//! The beat: how a provider waits for a silent door without going deaf.
-//!
-//! `ureq` blocks: a plain `post.send()` sits in the socket until the door answers, and nothing in
-//! this process runs in between. The engine asks its callback only at a delta
-//! ([`letibot_backend::Delta::Idle`] is "may I stop?"), so a backend that never reaches one never
-//! asks, and an interrupt - Esc, `/models --abort now`, a line typed mid-round - lands at the next
-//! byte instead of now; minutes of it on a door holding the request for a slot. The beat is 250 ms
-//! with one `Idle` each, over both halves: the POST, and a body that sent headers and is thinking.
-//!
-//! **What a `Stop` does NOT do is cancel the request.** The thread is left to finish and the
-//! connection closes when the door next answers: ureq owns the socket and hands out no way to shut
-//! it down, so an abandoned exchange cannot be recalled from here. Two consequences are worth
-//! knowing before reading an `Aborted` as a cancelled call:
-//!
-//! - a request already queued at a single-slot door is SERVED and thrown away, so the next one
-//!   queues behind it - a wasted prefill, never a lock;
-//! - the thread and its socket live until the agent's own deadlines end them, and they are the
-//!   ones the round was going to spend anyway: `timeout_recv_response` (the first byte, grown by
-//!   the prompt's size on a door we host) for the POST half, `timeout_recv_body` - a total, not per
-//!   read - for the body. Both are set from the session's config where the agent is built, so an
-//!   abandoned exchange ends there, not at Esc.
-//!
-//! [`silent_body`] bounds the SILENCE INSIDE a body: a total is not a bound on silence, so a door
-//! that opened its stream and then stopped sending would otherwise hold the round for that total.
+//! The beat: how a provider waits for a silent door without going deaf. `ureq` blocks and the
+//! engine asks its callback only at a delta, so an `Idle` goes out on each beat over the POST and
+//! the body; a `Stop` leaves the thread to its own deadlines, as ureq cannot shut the socket.
 
 use letibot_backend::{BackendError, Delta, StreamFlow};
 
@@ -75,15 +54,9 @@ pub(crate) fn lines_off_thread(
     rx
 }
 
-/// The body, with a bound on its SILENCE: `idle` with no byte at all fails the read as
-/// `io::ErrorKind::TimedOut`. ureq's `timeout_recv_body` is the body's total and not a per-read
-/// one, and it flattens its own `Error::Timeout` into `io::Error::other`, so a gap in a stream
-/// needs a bound of its own and a kind a caller can read; the door's first-byte deadline is the
-/// number that already means "how long this door may stay silent".
-///
-/// The blocking read cannot be interrupted and ureq hands out no way to shut the socket, so it
-/// runs on a thread and giving up drops it: the body goes with the receiver, and the connection
-/// closes here rather than when the door next speaks.
+/// The body, with a bound on its silence: `idle` with no byte at all fails the read as
+/// `io::ErrorKind::TimedOut`. ureq's `timeout_recv_body` is a total and not a per-read one, and it
+/// flattens its own timeout into `io::Error::other`, so a gap in a stream needs a bound of its own.
 pub(crate) fn silent_body(
     body: impl std::io::Read + Send + 'static,
     idle: std::time::Duration,

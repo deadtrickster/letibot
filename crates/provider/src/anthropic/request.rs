@@ -72,12 +72,9 @@ pub(super) struct Policy<'a> {
     pub replay_thoughts: bool,
 }
 
-/// The `system` field: the request's prompt, plus a leading `System` item ONLY when that item is
-/// the prompt itself (`Bootstrap`, a resumed or imported transcript's message 0) — see
-/// [`crate::mid_system::leads_with_the_prompt`]. The cache breakpoint goes on the last block, so
-/// this field is exactly the part of the prefix every request of the conversation shares; a fork's
-/// note joined here would move the breakpoint at the fork. A note is a turn, and `messages` gives
-/// it the shape every other `System` item gets here.
+/// The `system` field: the prompt, plus a leading `System` item only when that item is the
+/// prompt itself ([`crate::mid_system::leads_with_the_prompt`]). The cache breakpoint goes on
+/// the last block, so a fork's note is a turn here and never a breakpoint move.
 pub(super) fn system(system: &str, items: &[TranscriptItem], cache: bool) -> Option<Value> {
     let mut blocks: Vec<Value> = Vec::new();
     let (shared, late) = letibot_transcript::split_late_system(system);
