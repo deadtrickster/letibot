@@ -779,3 +779,80 @@ fn an_id_that_is_not_one_is_refused_at_the_door() {
     let _ = Attention::ToMe;
     server.stop();
 }
+
+/// A bridge's or a reader's connection as its `Hello` spells it, held open while the stream lives.
+fn hello(
+    server: &Server,
+    name: &str,
+    id: &str,
+    nick: &str,
+) -> std::io::BufReader<std::os::unix::net::UnixStream> {
+    use std::io::{BufRead, Write};
+    let mut out = std::os::unix::net::UnixStream::connect(server.path()).expect("a socket");
+    let frame = serde_json::json!({
+        "type": "hello",
+        "protocol": letibot_room::ROOM_PROTOCOL_VERSION,
+        "speaker": { "session": name, "parent": null },
+        "room": letibot_room::room_name(&server.name(), ""),
+        "seat": "external",
+        "share": true,
+        "id": id,
+        "nick": nick,
+    });
+    writeln!(out, "{frame}").expect("the hello is written");
+    let mut reader = std::io::BufReader::new(out);
+    let mut first = String::new();
+    reader.read_line(&mut first).expect("an answer");
+    assert!(first.contains("welcome"), "`{name}` is let in: {first}");
+    reader
+}
+
+/// The seat is drawn by its label and a dm written to the printed handle reaches it.
+fn answers_to_its_label(server: &Server) {
+    let want = "blue@lab2x1 [lab2x1/cc-2e4a9c1b]".to_string();
+    assert!(
+        roster(server, HOST_ROOM).contains(&want),
+        "{:?}",
+        roster(server, HOST_ROOM)
+    );
+    let from = seated(server, "s-lead", "", "", Seat::Session, "");
+    match from.call(Request::Dm {
+        id: "d1".into(),
+        to: "blue@lab2x1".into(),
+        text: "are you there".into(),
+        thread: None,
+        attachments: Vec::new(),
+    }) {
+        Response::Said { message, .. } => assert_eq!(message.to.as_deref(), Some("cc@dead")),
+        other => panic!("a dm to the printed handle: {other:?}"),
+    }
+}
+
+/// The head-api reads the folder's seat over a connection of its own that outlives the bridge. A
+/// bridge that reconnects behind it is still drawn by, and answers to, the label its hello names.
+#[test]
+fn a_reconnected_bridge_keeps_its_label_beside_an_older_reader() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let first = hello(&server, "cc@dead", "lab2x1/cc-2e4a9c1b", "blue");
+    let _reader = hello(&server, "cc@dead", "", "");
+    drop(first);
+    wait_until("the first bridge to be gone", || {
+        roster(&server, HOST_ROOM).contains(&"dead@lab2x1 [lab2x1/cc-2e4a9c1b]".to_string())
+    });
+    let _bridge = hello(&server, "cc@dead", "lab2x1/cc-2e4a9c1b", "blue");
+    answers_to_its_label(&server);
+    server.stop();
+}
+
+/// The same reader connected before any bridge, as after a coordinator restart: it names no id, so
+/// it stands under the bare name, and a label it carries is not another seat's.
+#[test]
+fn a_reader_that_connected_first_does_not_hold_the_label_against_its_own_seat() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let _reader = hello(&server, "cc@dead", "", "blue");
+    let _bridge = hello(&server, "cc@dead", "lab2x1/cc-2e4a9c1b", "blue");
+    answers_to_its_label(&server);
+    server.stop();
+}

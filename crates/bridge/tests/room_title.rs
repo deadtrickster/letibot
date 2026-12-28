@@ -103,5 +103,22 @@ fn a_seat_is_named_after_the_title_its_session_gave_itself() {
         format!("stroppy-rust@{seat_host}"),
         "the printed handle followed the `/rename` live"
     );
+
+    // A reader of the seat outlives the bridge and says no label: the title it can see is the
+    // seat's to say, and one it kept would still be drawn after the next rename.
+    drop(link);
+    let drawn = || -> Vec<String> {
+        let rows = server.roster_of("host").into_iter();
+        rows.filter(|r| r.connected).map(|r| r.name).collect()
+    };
+    let until = Instant::now() + Duration::from_secs(20);
+    while !drawn().is_empty() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(drawn(), Vec::<String>::new(), "the bridge is gone");
+    let reader = RoomLink::at(server.path());
+    reader.as_reader();
+    reader.ensure().expect("the reader connects");
+    assert_eq!(drawn(), ["stroppy-conformity@lab2x1"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
