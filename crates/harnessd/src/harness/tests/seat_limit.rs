@@ -443,6 +443,161 @@ fn a_round_waits_for_a_seat_and_goes_the_moment_one_frees() {
     );
 }
 
+/// The same door answering rounds as well as probes: every completion is held open for `hold`,
+/// and the server counts the requests it holds at once — the number the trouble line said `7/4`
+/// for. `/slots` says its seats are all free: the requests this box itself is holding are the
+/// one part of that count no reading of the server can be trusted to carry.
+fn idle_llama(hold: std::time::Duration) -> (String, Arc<Mutex<(usize, usize)>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!(
+        "http://{}/v1/chat/completions",
+        listener.local_addr().unwrap()
+    );
+    // (in flight now, peak held at once)
+    let live = Arc::new(Mutex::new((0usize, 0usize)));
+    let serving = live.clone();
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(conn) = conn else { continue };
+            let live = serving.clone();
+            std::thread::spawn(move || {
+                let mut conn = conn;
+                let mut reader = BufReader::new(conn.try_clone().unwrap());
+                let mut first = String::new();
+                if reader.read_line(&mut first).is_err() {
+                    return;
+                }
+                let asked = first.split_whitespace().nth(1).unwrap_or("").to_string();
+                let mut length = 0usize;
+                loop {
+                    let mut h = String::new();
+                    if reader.read_line(&mut h).unwrap_or(0) == 0 || h.trim().is_empty() {
+                        break;
+                    }
+                    if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = v.trim().parse().unwrap_or(0);
+                    }
+                }
+                // The whole request is read before any answer: a socket closed with unread
+                // bytes reaches the client as a reset, not as a refusal to count.
+                let mut body = vec![0u8; length];
+                if std::io::Read::read_exact(&mut reader, &mut body).is_err() {
+                    return;
+                }
+                let (status, reason, ctype, answer) = match asked.as_str() {
+                    "/slots" => (200, "OK", "application/json", slot_list(4, 0)),
+                    "/v1/chat/completions" => {
+                        {
+                            let mut n = live.lock().unwrap_or_else(|e| e.into_inner());
+                            n.0 += 1;
+                            n.1 = n.1.max(n.0);
+                        }
+                        std::thread::sleep(hold);
+                        {
+                            let mut n = live.lock().unwrap_or_else(|e| e.into_inner());
+                            n.0 -= 1;
+                        }
+                        (
+                            200,
+                            "OK",
+                            "text/event-stream",
+                            "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n\
+                             data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n\
+                             data: [DONE]\n\n"
+                                .to_string(),
+                        )
+                    }
+                    _ => (404, "Not Found", "text/plain", "not found".to_string()),
+                };
+                let head = format!(
+                    "HTTP/1.1 {status} {reason}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    answer.len()
+                );
+                let _ = conn.write_all(head.as_bytes());
+                let _ = conn.write_all(answer.as_bytes());
+                let _ = conn.flush();
+            });
+        }
+    });
+    (url, live)
+}
+
+/// One round of the fixture's capped door against the stand-in: the six threads of the test
+/// below are six sessions, six chunk pieces, whatever — a door's requests are its requests.
+/// The door's address rides in the providers file, as it does for every real session.
+fn one_round(providers: &std::path::Path, tag: &str) {
+    let hub = Hub::new(tag);
+    let pc = crate::config::ProviderConfig {
+        name: "capped".into(),
+        model: Some("m-capped".into()),
+        api_key: Some("k".into()),
+        thinking: false,
+    };
+    let p = crate::harness::open::build_provider(
+        &pc,
+        Some(providers),
+        crate::harness::open::provider_notes(&hub),
+        crate::leticode_config::Deadlines {
+            slow_notice: std::time::Duration::from_secs(15),
+            first_byte: std::time::Duration::from_secs(60),
+            stream_silence: std::time::Duration::from_secs(60),
+            answer: std::time::Duration::from_secs(600),
+            prefill_poll: std::time::Duration::from_secs(1),
+        },
+        None,
+        None,
+        letibot_provider::budget::Budget::NONE,
+        Some(tag),
+        None,
+        letibot_provider::priority::Waiting::nobody(),
+        None,
+    )
+    .expect("the capped door builds");
+    let items = [letibot_transcript::TranscriptItem::User {
+        speaker: Default::default(),
+        parts: vec![letibot_transcript::UserPart::Text { text: "hi".into() }],
+    }];
+    let req = letibot_backend::TurnRequest {
+        system: "",
+        tools_json: &[],
+        items: &items,
+        tail: &[],
+        max_output_tokens: None,
+        thinking: None,
+        json: false,
+    };
+    p.complete(&req, &mut |_| letibot_backend::StreamFlow::Continue)
+        .expect("the stub answers the round");
+}
+
+/// 7/4, this box's own doing: a door whose key says four seats and whose server says none of
+/// them are working. Six requests leave this daemon at once — six sessions' rounds, six chunk
+/// pieces, resends, whatever they are — and the server holds six, because the round check reads
+/// the SERVER's count and nothing here tied this box's own sends to its key. `max_concurrent`
+/// is how many rounds THIS box lets run on the door at once: it may never hold more of its own
+/// requests there than the number it states, resends and chunk pieces counted.
+#[test]
+fn the_box_never_holds_more_of_its_own_requests_on_a_capped_door_than_the_key_allows() {
+    let (url, live) = idle_llama(std::time::Duration::from_millis(800));
+    let (_h, bx) = opened_on("seat-own-overrun", &doors(&url, 4));
+    let providers = bx.providers().to_path_buf();
+    let mut rounds = Vec::new();
+    for i in 0..6 {
+        let providers = providers.clone();
+        rounds.push(std::thread::spawn(move || {
+            one_round(&providers, &format!("seat-own-overrun-{i}"))
+        }));
+    }
+    for r in rounds {
+        r.join().expect("every round ends");
+    }
+    let (_now, peak) = *live.lock().unwrap_or_else(|e| e.into_inner());
+    assert!(
+        peak <= 4,
+        "the box put {peak} requests on a door whose key allows four at once"
+    );
+}
+
 /// The operator's stop ends the wait at once rather than being waited out: the round was never
 /// sent, and what the caller gets back says so instead of a provider failure.
 #[test]
