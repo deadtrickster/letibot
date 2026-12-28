@@ -126,13 +126,17 @@ enum Start {
     Chat,
     /// `leticode_start`: the flag, the seat's name, and the start's own mode frame.
     Package,
+    /// `leticode_start` into a daemon already running: the seat is the session's parent edge, and
+    /// it asks for the mode by name.
+    PackageShared,
 }
 
-const STARTS: [Start; 4] = [
+const STARTS: [Start; 5] = [
     Start::PersonFlag,
     Start::PersonSlash,
     Start::Chat,
     Start::Package,
+    Start::PackageShared,
 ];
 
 struct Head {
@@ -185,6 +189,12 @@ impl World {
                 w.type_mode(SESSION, Mode::ALLOW_ALL);
             }
             Start::PersonFlag => w.up(Mode::ALLOW_ALL),
+            Start::PackageShared => {
+                w.up(Mode::WRITES_ALLOWED);
+                let mut h = w.head(SESSION, "remote");
+                h.client.mode_confirm(0, "allow-all", SEAT).expect("sent");
+                w.reaches(SESSION, Mode::ALLOW_ALL);
+            }
             Start::Chat | Start::Package => {
                 w.up(Mode::ALLOW_ALL);
                 // The bridge's own frame carries nobody's consent; refused or not, it must not
@@ -193,11 +203,7 @@ impl World {
                 h.client.set_mode(0, "allow-all", false).expect("the frame");
             }
         }
-        assert!(
-            wait_until(PATIENCE, || at(&w.mode(SESSION), Mode::ALLOW_ALL)),
-            "{start:?} never reached allow-all: `{}`",
-            w.mode(SESSION)
-        );
+        w.reaches(SESSION, Mode::ALLOW_ALL);
         w
     }
 
@@ -242,8 +248,9 @@ impl World {
         let parts: &'static Parts =
             Box::leak(Box::new(Parts::load(&cfg).expect("the byte vocabulary")));
         self.registry = Registry::new();
+        let parent = (self.start == Start::PackageShared).then(|| "cc-starter".to_string());
         self.registry
-            .create(SESSION, "", Sessions::wiring(&cfg))
+            .create_under(SESSION, "", Sessions::wiring(&cfg), parent)
             .expect("the registry takes the session");
         let daemon = Daemon::serve(self.registry.clone(), &cfg.socket).expect("the socket binds");
         let registry = self.registry.clone();
@@ -315,6 +322,16 @@ impl World {
         self.row(session, "mode")
     }
 
+    fn reaches(&self, session: &str, mode: Mode) {
+        assert!(
+            wait_until(PATIENCE, || at(&self.mode(session), mode)),
+            "{:?}: `{session}` never reached `{}`: `{}`",
+            self.start,
+            mode.name,
+            self.mode(session)
+        );
+    }
+
     fn published(&self, session: &str) {
         assert!(
             wait_until(PATIENCE, || !self.mode(session).is_empty()),
@@ -328,12 +345,7 @@ impl World {
         h.client
             .set_mode(0, mode.name, mode.name == Mode::ALLOW_ALL.name)
             .expect("the line goes out");
-        assert!(
-            wait_until(PATIENCE, || at(&self.mode(session), mode)),
-            "`/mode {}` never applied to `{session}`: `{}`",
-            mode.name,
-            self.mode(session)
-        );
+        self.reaches(session, mode);
         let _ = h.client.detach();
     }
 
@@ -660,17 +672,19 @@ fn over_a_fork() {
 /// not the folder every later session opens in.
 #[test]
 fn a_programs_mode_frame_leaves_the_project_alone() {
-    let w = World::started(Start::PersonSlash, "deepseek", &[]);
-    assert_eq!(w.project_mode(), Mode::ALLOW_ALL.name, "`/mode` records it");
+    let mut w = World::started(Start::PersonSlash, "deepseek", &[]);
+    assert!(
+        wait_until(PATIENCE, || w.project_mode() == Mode::ALLOW_ALL.name),
+        "`/mode` records it: {}",
+        w.project_mode()
+    );
     w.sibling();
     let mut h = w.head(SIBLING, "remote");
     h.client.set_mode(0, "writes-allowed", false).expect("sent");
-    assert!(
-        wait_until(PATIENCE, || at(&w.mode(SIBLING), Mode::WRITES_ALLOWED)),
-        "the frame never applied: `{}`",
-        w.mode(SIBLING)
-    );
+    w.reaches(SIBLING, Mode::WRITES_ALLOWED);
     assert!(wait_until(PATIENCE, || recorded(&w.db(), SIBLING)));
+    // The project's row is written after the session's, so read it once the daemon has closed.
+    w.down();
     assert_eq!(
         w.project_mode(),
         Mode::ALLOW_ALL.name,
