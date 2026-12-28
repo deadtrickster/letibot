@@ -227,9 +227,10 @@ impl App {
             (Target::WaitingMonitor, _) => {
                 return ControlFlow::Break(self.toggle_surface(Surface::Monitors));
             }
-            // A `file://` link opens in the editor pane at the line it names; anything else goes
-            // to the platform's opener, the only process that can open a URL from here - this head
-            // takes the mouse, so the terminal never gets the click to open it itself.
+            // A file link opens in the editor pane at the line its `rano://` URL names (a
+            // `file://` one still answers, for a frame drawn without the rewrite); anything else
+            // goes to the platform's opener, the only process that can open a URL from here - this
+            // head takes the mouse, so the terminal never gets the click to open it itself.
             (Target::Link, Some(k)) => {
                 let url = self.link_targets.get(k).cloned();
                 return ControlFlow::Break(url.and_then(|u| self.open_link(&u)));

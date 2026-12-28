@@ -380,6 +380,10 @@ impl App {
         // `[render]`: where a ```mermaid fence is drawn as a picture. Read here because the head
         // is the process that draws a picture and knows the terminal's theme.
         self.set_render_config(&cfg.render);
+        // `[links] host`: the host a file link's `rano://` URL carries. Read here because the head
+        // is the process that draws the link, and the box's own name is the answer only when the
+        // operator wrote no other. See `app::ranolinks`.
+        self.rano_links = crate::app::ranolinks::RanoLinks::new(cfg.links.host.clone());
         self.quiet = crate::app::Quiet {
             muted: cfg.warnings.mute.iter().map(|e| e.value.clone()).collect(),
         };
