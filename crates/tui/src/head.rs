@@ -1110,7 +1110,7 @@ fn live(
                 outside_the_frame(t, &mut app);
                 // The `!term` shell's context (OSC 3008), after the draw: it is a fact about what the
                 // person is looking at, and this is the one point a tick knows it.
-                pane_ctx.sync(t, app.session_id(), app.pane_context());
+                pane_ctx.sync(|b| t.write_raw(b), app.session_id(), app.pane_context());
                 // A CLOSED CHILD view aims the link at the parent: the seated child's session is gone,
                 // so a reconnect that named it would ask for a conversation that no longer exists. Said
                 // every tick and cheap - the aim holds the parent's id until a seating clears the view.
@@ -1663,9 +1663,11 @@ impl Drop for FocusReporting {
 /// and a tint with no `end=` outlives the head that opened it.
 #[derive(Default)]
 struct PaneContext {
-    /// The pane whose context is open: the daemon's number and the session it is in, which is the
-    /// whole id. Rebuilt rather than stored, so the same bytes close what opened.
-    open: Option<(u32, String)>,
+    /// The pane whose context is open: the daemon's number, the type it opened as, and the session
+    /// it is in — the number with the session is the whole id. Rebuilt rather than stored, so the
+    /// same bytes close what opened. The type is part of it because a number can come back holding
+    /// another program, and a `remote` colour over a container lies about where the shell is.
+    open: Option<(u32, &'static str, String)>,
 }
 
 /// The context id: this head's session and the daemon's pane number, both of which the terminal
@@ -1676,36 +1678,50 @@ fn pane_context_id(session: &str, pane: u32) -> String {
 
 impl PaneContext {
     /// Open, close or leave alone, as the pane says. Cheap when nothing changed, which is every
-    /// tick but the one where the pane arrived or went.
-    fn sync(&mut self, term: &Terminal, session: &str, pane: Option<(&'static str, u32)>) {
+    /// tick but the one where the pane arrived or went. `emit` is the tty in the head and a `Vec`
+    /// in the tests below: the contract is the order of the bytes, and only a sink can say what
+    /// one tick said.
+    fn sync(
+        &mut self,
+        mut emit: impl FnMut(&[u8]),
+        session: &str,
+        pane: Option<(&'static str, u32)>,
+    ) {
         let same = self
             .open
             .as_ref()
-            .is_some_and(|(p, s)| Some(*p) == pane.map(|(_, p)| p) && s == session);
+            .is_some_and(|(p, k, s)| pane == Some((*k, *p)) && s == session);
         if same {
             return;
         }
-        if let Some((p, s)) = self.open.take() {
-            term.write_raw(&crate::app::pane_context_end(&pane_context_id(&s, p)));
+        if let Some(end) = self.take_end() {
+            emit(&end);
         }
         if let Some((kind, p)) = pane {
-            term.write_raw(&crate::app::pane_context_start(
+            emit(&crate::app::pane_context_start(
                 &pane_context_id(session, p),
                 kind,
             ));
-            self.open = Some((p, session.to_string()));
+            self.open = Some((p, kind, session.to_string()));
         }
+    }
+
+    /// The `end=` for whatever is open, and the state cleared. `None` when nothing is open, which
+    /// is what most ways out look like.
+    fn take_end(&mut self) -> Option<Vec<u8>> {
+        let (p, _, s) = self.open.take()?;
+        Some(crate::app::pane_context_end(&pane_context_id(&s, p)))
     }
 
     /// The end, when one is open, for a path that never reaches `Drop`: the `/restart` handover
     /// `exec`s over this process, and an `exec` runs no destructors.
     fn close(&mut self) {
-        let Some((p, s)) = self.open.take() else {
+        let Some(end) = self.take_end() else {
             return;
         };
         use std::io::Write;
         let mut out = std::io::stdout();
-        let _ = out.write_all(&crate::app::pane_context_end(&pane_context_id(&s, p)));
+        let _ = out.write_all(&end);
         let _ = out.flush();
     }
 }
@@ -1716,6 +1732,111 @@ impl Drop for PaneContext {
         // the terminal is on its way out, and the byte has to reach the tty whichever way the rest
         // of the teardown goes.
         self.close();
+    }
+}
+
+#[cfg(test)]
+mod pane_context_tests {
+    use super::*;
+
+    fn text(bytes: &[u8]) -> String {
+        String::from_utf8(bytes.to_vec()).expect("the context bytes are ascii")
+    }
+
+    /// The guard's contract, on a sink instead of a tty: one `start=` when a pane arrives, nothing
+    /// on the ticks that change nothing, and an `end=` naming exactly what opened.
+    #[test]
+    fn one_pane_opens_once_and_closes_itself() {
+        let mut ctx = PaneContext::default();
+        let mut out: Vec<String> = Vec::new();
+        {
+            let mut emit = |b: &[u8]| out.push(text(b));
+            ctx.sync(&mut emit, "s-1", Some(("remote", 2)));
+            for _ in 0..9 {
+                ctx.sync(&mut emit, "s-1", Some(("remote", 2)));
+            }
+            assert_eq!(
+                out,
+                ["\x1b]3008;start=letibot-s-1-p2;type=remote;comm=letibot-tui\x1b\\"]
+            );
+            // `ctrl-\`: the screen no longer has the pane, so the tint goes and nothing opens.
+            ctx.sync(&mut emit, "s-1", None);
+            ctx.sync(&mut emit, "s-1", None);
+        }
+        assert_eq!(out.len(), 2, "the end is said once: {out:?}");
+        assert_eq!(out[1], "\x1b]3008;end=letibot-s-1-p2\x1b\\");
+    }
+
+    /// A second pane is not a second context left on top of the first: a terminal that follows
+    /// contexts keeps a stack, and the person would carry both tints.
+    #[test]
+    fn a_new_pane_closes_the_one_it_replaces() {
+        let mut ctx = PaneContext::default();
+        let mut out: Vec<String> = Vec::new();
+        {
+            let mut emit = |b: &[u8]| out.push(text(b));
+            ctx.sync(&mut emit, "s-1", Some(("remote", 2)));
+            ctx.sync(&mut emit, "s-1", Some(("container", 7)));
+        }
+        assert_eq!(
+            out,
+            [
+                "\x1b]3008;start=letibot-s-1-p2;type=remote;comm=letibot-tui\x1b\\",
+                "\x1b]3008;end=letibot-s-1-p2\x1b\\",
+                "\x1b]3008;start=letibot-s-1-p7;type=container;comm=letibot-tui\x1b\\",
+            ]
+        );
+    }
+
+    /// The number is the daemon's, and a number can come back holding something else. The type is
+    /// part of what is open, or a container keeps the colour of the ssh that had that pane.
+    #[test]
+    fn the_same_number_with_another_type_reopens() {
+        let mut ctx = PaneContext::default();
+        let mut out: Vec<String> = Vec::new();
+        {
+            let mut emit = |b: &[u8]| out.push(text(b));
+            ctx.sync(&mut emit, "s-1", Some(("remote", 4)));
+            ctx.sync(&mut emit, "s-1", Some(("vm", 4)));
+        }
+        assert_eq!(out.len(), 3, "end then start, not a silent keep: {out:?}");
+        assert_eq!(out[1], "\x1b]3008;end=letibot-s-1-p4\x1b\\");
+        assert!(
+            out[2].ends_with(";type=vm;comm=letibot-tui\x1b\\"),
+            "{out:?}"
+        );
+    }
+
+    /// ctrl-s switches the session this head serves. The `end=` names the id that was opened — the
+    /// old session's — and the start the new one, or a context nobody owns stays open.
+    #[test]
+    fn a_switched_session_closes_under_the_old_id() {
+        let mut ctx = PaneContext::default();
+        let mut out: Vec<String> = Vec::new();
+        {
+            let mut emit = |b: &[u8]| out.push(text(b));
+            ctx.sync(&mut emit, "s-old", Some(("remote", 1)));
+            ctx.sync(&mut emit, "s-new", Some(("remote", 1)));
+        }
+        assert_eq!(out.len(), 3, "{out:?}");
+        assert_eq!(out[1], "\x1b]3008;end=letibot-s-old-p1\x1b\\");
+        assert_eq!(
+            out[2],
+            "\x1b]3008;start=letibot-s-new-p1;type=remote;comm=letibot-tui\x1b\\"
+        );
+    }
+
+    /// The way out writes to stdout (captured here: this path has no tty handle left) and clears
+    /// the state, so `Drop` after a `/restart` handover has nothing left to say twice.
+    #[test]
+    fn close_leaves_nothing_for_drop_to_say() {
+        let mut ctx = PaneContext::default();
+        ctx.sync(|_: &[u8]| {}, "s-1", Some(("remote", 3)));
+        assert!(ctx.take_end().is_some(), "the context is open");
+        ctx.sync(|_: &[u8]| {}, "s-1", Some(("remote", 3)));
+        ctx.close();
+        assert!(ctx.open.is_none(), "the state is cleared, not only written");
+        assert!(ctx.take_end().is_none(), "a second way out says nothing");
     }
 }
 
