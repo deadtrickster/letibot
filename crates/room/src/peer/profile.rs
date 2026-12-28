@@ -1,9 +1,6 @@
 //! What a seat is working on, in the one spelling two boxes can compare: the repository by its
-//! IDENTITY - the root commit and where the remote says it lives - never by the path it was
-//! checked out at, because the Mac's checkout is not this box's path.
-//!
-//! A seat's profile is that plus its branch and the one line it is on, which is the whole of what
-//! another box's seat needs in order to be told who it now shares a room with.
+//! identity - the root commit and where the remote says it lives - never by the path it was checked
+//! out at, because the Mac's checkout is not this box's path.
 
 use std::collections::BTreeSet;
 
@@ -58,11 +55,9 @@ impl RepoIdentity {
     }
 }
 
-/// A remote URL as `host/path`, or `None` when it is not one two boxes could agree on.
-///
-/// `git@github.com:o/r.git`, `https://github.com/o/r` and `ssh://git@github.com:22/o/r.git` are one
-/// repository: user, scheme, port and `.git` are how a box reaches it. A PATH remote is dropped:
-/// two boxes never spell one path the same way, so it cannot be an identity.
+/// A remote URL as `host/path`, or `None` when it is not one two boxes could agree on. `git@`,
+/// `https://` and `ssh://git@` spellings of one repository are one: user, scheme, port and `.git`
+/// are how a box reaches it. A PATH remote is dropped, since two boxes spell a path differently.
 pub fn normalise_remote(url: &str) -> Option<String> {
     let url = url.trim();
     if url.is_empty() {
@@ -120,7 +115,7 @@ pub fn normalise_remote(url: &str) -> Option<String> {
 /// what a person would say about the seat in one breath.
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct SeatProfile {
-    /// `<host>/<local>`, the id lead 70 mints and nothing else.
+    /// `<host>/<local>`, the id [`crate::SeatId`] mints and nothing else.
     pub id: String,
     /// `github.com/o/r@1a2b3c4d`, or `local@1a2b3c4d` for a repository with no remote.
     #[serde(default)]

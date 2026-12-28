@@ -1,10 +1,6 @@
-//! What two coordinators say to each other: one line of JSON at a time, on a TCP connection that
-//! is one link between two boxes.
-//!
-//! The shape follows [`crate::wire`]'s for the same reason - a frame is a value, a line is a frame,
-//! and a reader that does not know a word says so rather than failing the link. What travels here
-//! is only what a peer cannot derive: the handshake's two proofs, the tick, the seats a box holds,
-//! and the messages addressed to a seat that lives on the other side.
+//! What two coordinators say to each other: one line of JSON at a time, over one TCP link between
+//! two boxes. The shape follows [`crate::wire`]'s: a frame is a value, and a reader that does not
+//! know a word says so rather than failing the link.
 
 use serde::{Deserialize, Serialize};
 
@@ -84,10 +80,9 @@ pub enum PeerFrame {
         /// Base64 of at most [`BLOB_CHUNK`] bytes.
         data: String,
     },
-    /// A chat message addressed to a ROOM rather than to a seat - an announcement, which names the
-    /// room and not anybody - so it crosses as itself and each box files it in its own copy of the
-    /// room. Not a protocol change: a box that does not know the word skips the line, and an
-    /// announcement is the one thing here a reader can do without.
+    /// A chat message addressed to a room rather than to a seat - an announcement, which names the
+    /// room and not anybody - so it crosses as itself and each box files it in its own copy. A box
+    /// that does not know the word skips the line, and an announcement is no loss.
     Broadcast { message: Message },
     /// Who may send whom direct messages across projects, as this box holds it: the whole table
     /// when a link comes up, and one row when a consent is given or taken back.

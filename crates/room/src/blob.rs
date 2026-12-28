@@ -245,9 +245,8 @@ impl Blobs {
     }
 
     /// One chunk of a blob a peer sent for the message that names it. Chunks may arrive in any
-    /// order and a repeat replaces itself; the store answers the attachment once the bytes named
-    /// are all here and hash to `id`, so the far box holds the blob under the same hash as the
-    /// sender. A chunk that cannot be kept is refused rather than stored under a wrong name.
+    /// order and a repeat replaces itself; the attachment is answered once the bytes named are here
+    /// and hash to `id`. A chunk that cannot be kept is refused, not stored under a wrong name.
     #[allow(clippy::too_many_arguments)]
     pub fn put_chunk(
         &mut self,

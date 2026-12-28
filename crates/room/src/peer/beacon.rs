@@ -1,10 +1,6 @@
 //! What a beacon loop does when its own socket stops working: say it once, open a new socket, and
-//! tell the operator the box is cut off.
-//!
-//! A coordinator started before the network is up - launchd's, on a Mac whose Local Network privacy
-//! was never granted - keeps a datagram socket the kernel will never route. Every send answers `No
-//! route to host` and the socket cannot recover: measured, 4383 lines in two and a half hours with
-//! no link at all, and the same binary started by hand linked to six boxes in a second.
+//! tell the operator the box is cut off. A coordinator started before the network is up - a Mac
+//! whose Local Network privacy was never granted - keeps a socket the kernel will never route.
 
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -22,9 +18,8 @@ pub trait BeaconSocket: Send {
     /// socket made after the network came back is the only cure there is.
     fn reopen(&mut self) -> io::Result<()>;
     /// The LAN this socket sees, as a string that changes when an interface or address does. A
-    /// socket bound before a sleep or a Wi-Fi move can keep sending without an error while nothing
-    /// hears it; a changed signature is the loop's reason to bind it again. `None` when the socket
-    /// cannot say - a test's own.
+    /// socket bound before a sleep or a Wi-Fi move keeps sending with no error while nothing hears
+    /// it, so a changed signature is the loop's reason to bind again; `None` if it cannot say.
     fn signature(&self) -> Option<String> {
         None
     }

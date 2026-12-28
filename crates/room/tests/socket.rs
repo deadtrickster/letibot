@@ -123,7 +123,7 @@ fn a_client_that_named_another_room_is_refused_with_both_names() {
     );
 
     // And the room's own name is let in - the same client, naming the right room, connects. (`connect`
-    // sends `host_name()`, which is what a server's default name IS; every other test here leans on that.)
+    // sends `host_name()`, which is what a server's default name is; every other test here leans on that.)
     let good = Client::connect_named(server.path(), Speaker::top_level("s-a"), "lab2x1", wake)
         .expect("the right room is reached");
     assert!(
@@ -390,7 +390,7 @@ fn a_closed_connection_gives_its_claim_back_at_once_and_says_so() {
 #[test]
 fn the_clock_takes_back_a_claim_whose_beat_stopped() {
     let scratch = Scratch::new("sweep");
-    // A room whose lease is 200 ms, so the test does not wait out the real ninety seconds.
+    // A room whose lease is 200 ms, so the test does not wait out the production lease.
     let server =
         Server::with_options(&scratch.socket(), Room::with_lease_ms(200), 50).expect("a socket");
     let (a, _ea) = client(&server, "s-a");
@@ -430,7 +430,7 @@ fn the_clock_takes_back_a_claim_whose_beat_stopped() {
 fn the_daemon_beats_for_a_session_while_its_turn_runs() {
     let scratch = Scratch::new("beat");
     // A lease of 300 ms: a session that never beats loses its item inside the test's patience, and
-    // one whose daemon beats keeps it. That difference IS the feature.
+    // one whose daemon beats keeps it. That difference is the feature.
     let server =
         Server::with_options(&scratch.socket(), Room::with_lease_ms(300), 100).expect("a socket");
     let (a, _ea) = client(&server, "s-a");
@@ -591,7 +591,7 @@ fn the_lease_refuses_a_second_coordinator_and_the_socket_is_not_bound() {
 
 #[test]
 fn a_mutex_guarded_room_is_one_writer_under_two_sessions_at_once() {
-    // Not a property test: the point is that the server's `&mut` is behind ONE lock, so two
+    // Not a property test: the point is that the server's `&mut` is behind one lock, so two
     // sessions claiming the same tag at the same instant cannot both win.
     let scratch = Scratch::new("race");
     let server = Server::serve(&scratch.socket(), Room::new()).expect("a socket");

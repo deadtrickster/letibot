@@ -512,10 +512,8 @@ fn read_thread(thread: u64) -> Request {
 }
 
 /// A dm thread is answered by the two people in it and nobody else. The reply names the `dm`
-/// room with no `to`, and the party is read off the root, for the operator as for a seat. A third
-/// seat cannot post into the thread with a forged `to`, by `say` or by `dm`, nor read it: the root
-/// is looked up under the reader's own visibility. And a dm to one seat cannot hang from a thread
-/// whose other party is somebody else.
+/// room with no `to`, the party read off the root, for the operator as for a seat. A third seat
+/// cannot post into it with a forged `to`, nor read it, and a dm to one cannot hang from another pair.
 #[test]
 fn a_dm_thread_is_answered_by_its_two_and_closed_to_everyone_else() {
     let dir = Scratch::new();
@@ -799,7 +797,7 @@ fn a_dm_across_projects_asks_the_addressee_and_needs_its_yes() {
     let Refused::DmNeedsConsent { ask, .. } = refusal else {
         unreachable!()
     };
-    // What the addressee is pushed is the CONSENT REQUEST, not the message: the dm is not
+    // What the addressee is pushed is the consent request, not the message: the dm is not
     // delivered, and the log's one row is the ask's own question.
     let (heard, _) = them.next();
     assert!(
@@ -848,7 +846,7 @@ fn a_dm_across_projects_asks_the_addressee_and_needs_its_yes() {
     );
 }
 
-/// The repeat test asks whether the SAME reader is being told the same thing twice. A dm's echo key
+/// The repeat test asks whether the same reader is being told the same thing twice. A dm's echo key
 /// carries its addressee, so the same words to two seats are two messages, not a repeat.
 #[test]
 fn the_same_words_to_two_seats_are_two_direct_messages() {
@@ -874,7 +872,7 @@ fn the_same_words_to_two_seats_are_two_direct_messages() {
     let (heard, _) = two.next();
     assert_eq!(heard.text, "the disk is full on lab2x1");
 
-    // And the same words to the SAME seat are still the repeat they are.
+    // And the same words to the same seat are still the repeat they are.
     let again = refused(me.dm("3", "s-one", "the disk is full on lab2x1"));
     assert!(
         matches!(again, Refused::EchoPost { seq } if seq == first.seq),
@@ -882,7 +880,7 @@ fn the_same_words_to_two_seats_are_two_direct_messages() {
     );
 }
 
-/// A one-message consent is spent by the message that ARRIVES, not by the attempt. A send the room
+/// A one-message consent is spent by the message that arrives, not by the attempt. A send the room
 /// refuses after the consent gate - here as a repeat - delivered nothing, so the grant is still
 /// there for the next one.
 #[test]
@@ -924,7 +922,7 @@ fn a_send_refused_after_the_consent_gate_does_not_spend_the_grant() {
     );
 }
 
-/// The consent is the ROOM's state, not the process's memory: a coordinator that restarts keeps the
+/// The consent is the room's state, not the process's memory: a coordinator that restarts keeps the
 /// pair it was told, and the seats do not have to ask again.
 #[test]
 fn a_consent_survives_a_coordinator_restart() {
@@ -991,8 +989,7 @@ fn a_session_consent_ends_with_the_session() {
 }
 
 /// `cc@<folder>` is a bridge's folder form, and the guide promises it reaches the seat. A folder
-/// with exactly one bridge in it IS that seat: it was refused as ambiguous with one candidate,
-/// which is a refusal that offers no way to say the name that works.
+/// with exactly one bridge in it is that seat.
 #[test]
 fn a_bridge_folder_holding_one_bridge_is_that_seat() {
     let dir = Scratch::new();

@@ -1,12 +1,6 @@
-//! A line addressed to a seat on a box this one CANNOT reach. The addressee is an id on another
-//! box and there is no link to it: the line is an address this box can hold for, not an unknown
-//! name - a coordinator that is restarting, or one whose first announcement has not arrived yet,
-//! looks exactly like a box with nothing behind it. A seat a box that IS answering did not
-//! announce is still refused, and a box that never comes back is answered in words rather than
-//! waited on for ever.
-//!
-//! The far box is a loopback socket that speaks the peer protocol and then does whatever the test
-//! wants, including nothing at all - how a link is made to go silent without stopping a process.
+//! A line addressed to a seat on a box this one cannot reach: a coordinator restarting or not yet
+//! announced looks like a box with nothing behind it, so the line is held. A box that is answering
+//! and did not announce the seat is refused; one that never answers is answered in words.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
@@ -262,7 +256,7 @@ fn a_line_to_a_seat_of_a_box_that_is_not_answering_is_held_and_shipped_when_it_r
     });
 }
 
-/// A box that IS answering gives the other answer: what it did not announce is nobody, refused by
+/// A box that is answering gives the other answer: what it did not announce is nobody, refused by
 /// name rather than waited on - and the seat it did announce is still taken.
 #[test]
 fn a_seat_a_box_that_is_answering_never_announced_is_still_refused() {

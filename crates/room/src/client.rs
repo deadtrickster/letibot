@@ -282,9 +282,8 @@ impl Client {
     }
 
     /// Say the seat this client is, before it connects: its stable id ([`crate::SeatId`]) and the
-    /// label it is drawn by. Both ride every `Hello`, including a reconnect's - which is the whole
-    /// point of the id: a bridge that reconnects under a new name is still the same seat, and what it
-    /// missed is still its own. A client that says neither is the seat its name always was.
+    /// label it is drawn by. Both ride every `Hello`, including a reconnect's - a bridge that
+    /// reconnects under a new name is still the same seat, and what it missed is still its own.
     pub fn with_seat(&self, id: impl Into<String>, nick: impl Into<String>) {
         *self.inner.seat_id.lock().expect("the seat lock") = id.into();
         *self.inner.nick.lock().expect("the nick lock") = nick.into();
@@ -318,12 +317,8 @@ impl Client {
     }
 
     /// Hear pushed chat. Replaces any earlier hook, and hands it what arrived before this call:
-    /// the first frames on a reconnected member's socket are the messages it missed.
-    ///
-    /// The hook is installed only once the early frames are all handed over, so the reader cannot
-    /// pass it a newer frame while older ones are still being replayed. A frame that arrives during
-    /// the replay joins the queue and goes in the next round. Called outside the lock, as the
-    /// reader calls it.
+    /// the first frames on a reconnected member's socket are the messages it missed. The hook is
+    /// installed only once those are handed over, so a newer frame cannot overtake a replayed one.
     pub fn on_chat(&self, hook: ChatHook) {
         loop {
             let early: Vec<(crate::chat::Message, bool)> = {

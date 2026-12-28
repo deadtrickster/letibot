@@ -1,10 +1,6 @@
 //! Finding the other boxes: one UDP datagram, on a multicast group, saying who this box is and
-//! where its coordinator listens. No configuration beyond the cookie, which is the whole of lead
-//! 71's *to start simple*.
-//!
-//! A beacon is a HINT and nothing more: it proves nothing and is trusted with nothing, so the only
-//! thing a forged one can do is make this box dial a stranger, and the handshake refuses a stranger
-//! that cannot prove the cookie. That is why discovery may be as loose as broadcast.
+//! where its coordinator listens. A beacon is a hint and nothing more - it proves nothing, so a
+//! forged one can only make this box dial a stranger, which the handshake then refuses.
 
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
@@ -126,8 +122,8 @@ fn shared(port: u16) -> io::Result<UdpSocket> {
             }
         }
         let addr = libc::sockaddr_in {
-            // **`sin_len` is a BSD/macOS field Linux does not have** — set it to the struct's own
-            // size or `bind` returns `EINVAL` on macOS, and gate it on `cfg` so Linux still compiles
+            // `sin_len` is a BSD/macOS field Linux does not have — set it to the struct's own size
+            // or `bind` returns `EINVAL` on macOS, and gate it on `cfg` so Linux still compiles
             // (the field does not exist there).
             #[cfg(target_os = "macos")]
             sin_len: std::mem::size_of::<libc::sockaddr_in>() as u8,
@@ -150,10 +146,8 @@ fn shared(port: u16) -> io::Result<UdpSocket> {
 
 impl Announcer {
     /// Bind `port` for the group's beacons and join `group`. Binding is `0.0.0.0` on purpose: the
-    /// datagram arrives on whichever interface the LAN uses, and a box with two has two.
-    ///
-    /// The port is SHARED - every box on the LAN binds the same one - so the socket is made by
-    /// hand for `SO_REUSEADDR`/`SO_REUSEPORT`, which `UdpSocket::bind` cannot set before it binds.
+    /// datagram arrives on whichever interface the LAN uses. The port is shared, so the socket is
+    /// made by hand to set `SO_REUSEADDR` before the bind.
     pub fn open(group: Ipv4Addr, port: u16) -> io::Result<Announcer> {
         let socket = shared(port)?;
         socket.join_multicast_v4(&group, &Ipv4Addr::UNSPECIFIED)?;

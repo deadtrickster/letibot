@@ -10,20 +10,8 @@ use crate::room::{
 };
 
 /// The room's protocol version, and the room's alone. The number moves at release points: a frame
-/// added mid-series rides the next number. 10 added `Ask`, 11 the ask by scope (`path`, `topic`),
-/// 12 `ArchiveRoom` and - under an unchanged number - `MayPrompt` and `Hello.share`/`family`; 13 is
-/// 12 with those counted, so only a 13 coordinator is known to read `may_prompt`; 14 adds `Nick`
-/// (`Hello.id`/`nick` ride an unknown field, which a 13 coordinator ignores); 15 adds `Seen` and the
-/// `seen` an inbox answer carries, which is how a bridge resumes where its channel already reached.
-/// 16 adds `Watch` - a seat's standing rule - and the `via` a watched message carries, which an
-/// older client ignores rather than misreads. 17 adds `Who`, the one discovery read: live seats by
-/// `name@box`, what each is doing, and `all` for the stopped, gatekeeper and bridge rows. 18 adds
-/// `Mesh`, the peering status read: each box's link state, when it was last heard, and the last
-/// error, plus this box's own beacon. 19 widens `MayPrompt`'s `because` from an operator's seq to a
-/// [`PromptBasis`]: a number still means the seq, a string names a consent the operator wrote
-/// beforehand. A 18 coordinator parses `because` as a number only, so a string fails its reader -
-/// which is why [`schedule_basis_refusal`] exists beside [`frame_refusal`]. `Welcome.cursor` rides
-/// under an unchanged number: an unknown field an older client ignores rather than misreads.
+/// added mid-series rides the next number, and a frame an older coordinator would misread names
+/// its own floor in [`frame_since`] or [`schedule_basis_refusal`].
 pub const ROOM_PROTOCOL_VERSION: u16 = 19;
 
 /// The oldest client this coordinator still serves. Only a bump that changes what an old client
@@ -208,9 +196,8 @@ impl SayKind {
     }
 
     /// Is this a word a stored message has to carry, because it changes how a reader treats it?
-    /// `post` and an unknown word do not: they read as they always did. An `announce` DOES: it
-    /// addresses the room and not a reader, so a reader that could not see the word would read it as
-    /// ordinary host chatter between others and leave the line unseen.
+    /// `post` and an unknown word do not. An `announce` must: it addresses the room and not a
+    /// reader, and one who could not see the word would leave the line unseen.
     pub fn recorded(self) -> bool {
         matches!(
             self,
@@ -283,11 +270,9 @@ pub enum Request {
         /// held it. Mail to the family reaches this connection too, under its own cursor.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         family: Option<String>,
-        /// The seat's stable identity ([`crate::SeatId`]): `<host>/<local>`, minted once by the
-        /// box that holds it. Empty from a client that predates it, and then the connection is the
-        /// seat it always was - `speaker.session` is the key, and a reconnect under another name is
-        /// another seat. What keys on it is the seat's own state (its cursor, what it missed), so a
-        /// bridge that reconnects under a new name keeps reading where it was.
+        /// The seat's stable identity ([`crate::SeatId`]): `<host>/<local>`. Empty from a client
+        /// that predates it, which is then the seat its connection name makes it. The seat's own
+        /// state keys on it, so a bridge reconnecting under a new name keeps reading where it was.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         id: String,
         /// The label the seat is drawn by ([`crate::chat::valid_nick`]): display only, changeable
@@ -403,7 +388,7 @@ pub enum Request {
     },
     /// Every marked message of `room`: its pins and its reactions. A read: it moves nothing.
     Marks { room: String },
-    /// Every dm on this box, of every pair, for the OPERATOR's seat only: the person reading what
+    /// Every dm on this box, of every pair, for the operator's seat only: the person reading what
     /// the box's seats say to each other. A read - it moves no cursor and marks nothing seen for
     /// either party - and a session that sends it is refused rather than shown another's talk.
     Dms {
@@ -449,8 +434,7 @@ pub enum Request {
     /// Move this principal's inbox cursor to `seq`.
     Ack { seq: u64 },
     /// A seat's standing rule: what it wants woken for that was not addressed to it. `add` files
-    /// one (refused by the seat's cap, a name already held, a matcher that cannot be built), `list`
-    /// reads them and `remove` takes one off. A watch is filed by the ROOM because the channel,
+    /// one, `list` reads them and `remove` takes one off. The room files it because the channel,
     /// `room-wait` and `room_inbox` must all deliver a watched message the same way.
     Watch {
         /// `add`, `list` or `remove`.
@@ -543,12 +527,9 @@ pub enum Request {
         rows: Vec<crate::tree::Member>,
         #[serde(default)]
         root: String,
-        /// This room is one Claude/MCP SEAT's subtree and no folder's - the daemon's word, and the
-        /// only way to tell it from an empty project room, so it can end with its last member
-        /// (`Server::end_if_empty`).
-        ///
-        /// `serde(default)`, no protocol bump: an older coordinator drops the field and never ends
-        /// such a room, and an older daemon sends `false`.
+        /// This room is one seat's subtree and no folder's - the daemon's word, and the only way
+        /// to tell it from an empty project room, so it can end with its last member
+        /// (`Server::end_if_empty`). `serde(default)`: an older coordinator drops the field.
         #[serde(default)]
         subtree: bool,
     },
@@ -598,11 +579,8 @@ pub enum Request {
     /// The open questions, oldest first - what the tie-breaker is asked.
     Questions,
     /// Ask `to` `question` in a room, and hold the ask: its id is the `seq` the question is said
-    /// with, and the room answers with [`Response::Asked`]. `room` empty is the room `say` would
-    /// default to. The same asker, target and question already open is that ask, not a second one.
-    ///
-    /// An ask may name a SCOPE instead - `path` (repo-relative) or `topic` - and the room resolves
-    /// it to the session that owns it ([`crate::scope`]). A scope and no `to` is the owner's ask.
+    /// with. The same asker, target and question already open is that ask. An ask may name a scope
+    /// instead - `path` or `topic` - which the room resolves to the session that owns it.
     Ask {
         id: String,
         #[serde(default)]
@@ -745,10 +723,9 @@ pub enum Response {
         /// drops marks it kept against the old one. `0` from a `Room` driven without a server.
         #[serde(default)]
         instance: u64,
-        /// Where the seat's model stands: the newest chat `seq` its last `ack` named. A client that
-        /// reconnects, or a daemon that restarted, drops a line at or below it - the room's delivery
-        /// is at least once, and this is the mark that makes what the model reads once. `0` from a
-        /// seat that never acked, from a wide seat, and from a `Room` driven without a server.
+        /// Where the seat's model stands: the newest chat `seq` its last `ack` named. A reconnect
+        /// or a restarted daemon drops a line at or below it, since delivery is at least once and
+        /// this mark makes what the model reads once. `0` from a seat that never acked.
         #[serde(default)]
         cursor: u64,
     },
@@ -778,9 +755,8 @@ pub enum Response {
         item: Item,
     },
     /// The label the room now holds for the seat, and what it was before (`previous` is empty for a
-    /// first nick). The seat's name is unchanged: a nick is display, and everything keyed on the
-    /// seat keys on its id. `asked` is what the caller wrote when the room took another label for
-    /// it - a Claude seat's own spelling (`cc@arangodb`) names a folder, not a label.
+    /// first nick). A nick is display only: a seat is keyed on its id. `asked` is what the caller
+    /// wrote when the room took another label - a Claude seat's spelling names a folder.
     Nicked {
         id: String,
         nick: String,
@@ -1311,7 +1287,7 @@ impl Room {
                 rows: self.open_questions().into_iter().cloned().collect(),
             }),
             // The pane's read, and the only frame with fields the room cannot fill: what this coordinator
-            // IS, who arbitrates it and who is connected to it are facts about a process, and this type has
+            // is, who arbitrates it and who is connected to it are facts about a process, and this type has
             // no clock and no socket. It answers the half it owns and `Server::answer_frame` fills the rest.
             Request::Room => Answer::quiet(Response::Room {
                 identity: String::new(),
@@ -1330,11 +1306,8 @@ impl Room {
 mod tests {
     use super::*;
 
-    /// The number is the contract: a version-11 coordinator knows no `ArchiveRoom` and would take a
-    /// room put away for one it cannot see, a version-12 one may have shipped before `MayPrompt`, a
-    /// version-13 one reads no `Nick`, a version-14 one reads no `Seen`, a version-15 one reads no
-    /// `Watch`, a version-16 one reads no `Who`, a version-17 one reads no `Mesh`, and a version-18
-    /// one parses `because` as a number and would fail a schedule's name.
+    /// The number is the contract: each bump is refused below the coordinator that reads its frame,
+    /// and a basis an older coordinator would misread is refused under a frame name it does know.
     #[test]
     fn the_protocol_is_nineteen() {
         assert_eq!(ROOM_PROTOCOL_VERSION, 19);

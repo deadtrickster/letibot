@@ -271,7 +271,7 @@ fn an_ask_says_who_it_is_for_and_is_held_for_them() {
 }
 
 /// An `fyi` asks nothing of the room it sits in - it is a note there - and everything of the room
-/// it NAMES: a mention is an address, so it wakes that reader and nobody else. A `blocker` is the
+/// it names: a mention is an address, so it wakes that reader and nobody else. A `blocker` is the
 /// opposite - it rings the room it was said in and the target it names.
 #[test]
 fn an_fyi_wakes_only_the_reader_it_names_and_a_blocker_wakes_its_room_and_its_target() {
@@ -350,10 +350,9 @@ fn an_fyi_wakes_only_the_reader_it_names_and_a_blocker_wakes_its_room_and_its_ta
     assert_eq!(fyi_dm.reach(false), chat::Reach::Passing);
 }
 
-/// An `announce` names the ROOM and not a reader, so every seat the room may show it to is owed it,
-/// a session whose own room is elsewhere included. It asks nothing, so it is a NOTE: a seat it does
-/// not name holds it for its next turn and is not woken, which would cost a cold prefill per idle
-/// session.
+/// An `announce` names the room and not a reader, so every seat the room may show it to is owed
+/// it, a session whose own room is elsewhere included. It asks nothing, so it is a note: a seat it
+/// does not name holds it for its next turn and is not woken.
 #[test]
 fn an_announcement_is_read_back_and_reaches_every_seat_of_the_room() {
     let dir = Scratch::new();
@@ -398,7 +397,7 @@ fn an_announcement_is_read_back_and_reaches_every_seat_of_the_room() {
         "{}",
         announce.delivered(false, 600)
     );
-    // A seat the announcement NAMES is addressed by it, and is woken.
+    // A seat the announcement names is addressed by it, and is woken.
     let named = said(a.call(Request::Say {
         id: "an2".into(),
         room: HOST_ROOM.into(),
@@ -421,8 +420,7 @@ fn an_announcement_is_read_back_and_reaches_every_seat_of_the_room() {
 
 /// A dm is answered in the dm. A seat that answers one with a plain room line that names the
 /// sender - no `to`, no `thread`, no room named - has the answer delivered privately, hanging from
-/// the dm it answers, and its tool result says so. In a room an `fyi` only passes everyone it
-/// does not name, so the sender would never be woken.
+/// the dm it answers, and its tool result says so.
 #[test]
 fn a_dm_is_answered_in_the_dm() {
     let dir = Scratch::new();

@@ -1,10 +1,6 @@
-//! The operator's cookie: one file of theirs, read by the coordinator and never written by it.
-//!
-//! Erlang says `~/.erlang.cookie` and this says `~/.config/letibot/cookie`; the rule is the same
-//! one, and so is the reason it is a FILE and not a key in a config: a secret is a thing the
-//! operator puts on a box, at a mode they can see, and no parse of a config decides whether a box
-//! peers. A file that anybody else may read is refused by name rather than used, because a cookie
-//! read by one more account is a cookie that is no longer the operator's alone.
+//! The operator's cookie: one file of theirs, read by the coordinator and never written by it. It
+//! is a file and not a config key because a secret is the operator's to put on a box; one anybody
+//! else may read is refused by name.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -138,9 +134,8 @@ impl Cookie {
     }
 
     /// The proof a handshake sends: HMAC-SHA256 with the cookie as the key, hex. Written out here
-    /// rather than taken from a crate for the reason the room takes no dependency it does not
-    /// read - and pinned by the RFC's own vectors below, so a wrong spelling fails a test rather
-    /// than a box.
+    /// rather than taken from a crate, because the room takes no dependency it does not read; the
+    /// RFC's own vectors below pin it, so a wrong spelling fails a test and not a box.
     pub fn proof(&self, what: &str) -> String {
         let mac = hmac_sha256(self.0.as_bytes(), what.as_bytes());
         mac.iter().map(|b| format!("{b:02x}")).collect()

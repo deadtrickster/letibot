@@ -84,13 +84,9 @@ pub fn project_key(root: &str) -> String {
 /// accident, and a seat renamed by hand cannot land on a project's key.
 const SUBTREE_DOMAIN: &str = "letibot/subtree/";
 
-/// The room one Claude/MCP seat's sessions share - the seat's SUBTREE room. `starter` is the seat's
-/// identity as the tree spells it: a full seat id (`lab2x1/cc-<conversation>`) or the local half
-/// alone (`cc-<conversation>`). Both answer the same key, because the digest is taken over the local
-/// half only - which is what lets an `--parent-seat` daemon and a session it creates later in the
-/// same seat meet in one room. Twelve hex, so a room's name keeps the one shape it has.
-///
-/// Empty for an empty starter: a seat nobody named is no room.
+/// The room one seat's sessions share, keyed on the local half of `starter` alone, so a full seat
+/// id and the local half answer one key and a daemon and a session it creates later meet in one
+/// room. Empty for an empty starter: a seat nobody named is no room.
 pub fn subtree_key(starter: &str) -> String {
     use sha2::Digest;
     let starter = starter.trim();

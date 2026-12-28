@@ -1,9 +1,6 @@
-//! Two coordinators in one process, on loopback, with two fake host names: the whole of lead 71's
-//! first slice, from the cookie to the introduction.
-//!
-//! The boxes dial each other by address rather than by beacon - a test may not depend on a LAN, and
-//! what discovery adds to a link is an address, which [`letibot_room::peer::announce`]'s own test
-//! covers on the box's real multicast stack.
+//! Two coordinators in one process, on loopback, with two fake host names: the cookie, the
+//! introduction, and a link between them. The boxes dial each other by address rather than by a
+//! beacon, since a test may not depend on a LAN; discovery has its own test.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
@@ -137,9 +134,8 @@ impl Box {
     }
 
     /// Announce this box's seats the way its daemon does on every change: its own `seat_rows`, each
-    /// with the repository identity of the project it is in. A name a person writes is not in these
-    /// rows by accident - `handle` is what the seat answers to here, which is what the far box is
-    /// being told.
+    /// with the repository identity of the project it is in. The far box is told the `handle` a
+    /// seat answers to here, not a name a person wrote.
     fn announces(&self, identity: &str) {
         let identity = RepoIdentity::named(identity);
         let seats: Vec<SeatProfile> = self
@@ -431,7 +427,7 @@ fn a_box_that_does_not_know_the_cookie_is_refused_by_its_name() {
     .expect("a peer");
     peer_a.connect_at(peer_b.addr());
     // A handshake that would succeed at once is answered by the refusal: waiting for the refusal
-    // is the later fact, and the two links are what must NOT exist.
+    // is the later fact, and the two links are what must not exist.
     wait_until("the wrong cookie's refusal to be recorded", || {
         !peer_a.refusals().is_empty()
     });
@@ -453,10 +449,9 @@ fn a_box_that_does_not_know_the_cookie_is_refused_by_its_name() {
     let _ = std::fs::remove_dir_all(small);
 }
 
-/// An old coordinator answers a newer box's handshake with a frame this build cannot read. That is
-/// a protocol the two do not share, so it is refused ONCE - with what to upgrade in the sentence -
-/// and the same word is not said again. Without this the link was made, refused, and made again
-/// every two seconds, and nobody was told.
+/// An old coordinator answers a newer box's handshake with a frame this build cannot read: a
+/// protocol the two do not share, refused once with what to upgrade in the sentence, and the same
+/// word is not said again.
 #[test]
 fn a_box_speaking_another_protocol_is_refused_once_and_says_so_once() {
     use std::io::{BufRead, BufReader, Write};
@@ -502,7 +497,7 @@ fn a_box_speaking_another_protocol_is_refused_once_and_says_so_once() {
     assert!(one.contains("upgrade"), "{said:?}");
     assert!(!peer.alive("lab1"), "the old box linked anyway");
 
-    // A second dial is a second connection and NOT a second sentence: the refusal is one fact.
+    // A second dial is a second connection and not a second sentence: the refusal is one fact.
     let first = answers.load(std::sync::atomic::Ordering::SeqCst);
     peer.connect_at(old);
     wait_until("the second dial to be answered", || {
@@ -547,8 +542,8 @@ fn a_cookie_at_another_mode_is_refused_by_name_and_no_peer_is_made() {
 
 #[test]
 fn a_link_that_misses_its_ticks_marks_that_box_away_and_hearing_it_again_brings_it_back() {
-    // One box dials, so no simultaneous-dial race is in play; the flake was the 240 ms window
-    // a loaded box missed, and the seats read before their frame arrived.
+    // One box dials, so no simultaneous-dial race is in play; the margin covers a loaded box that
+    // misses ticks, and the seats are read only after their frame arrived.
     let (a, b) = two_boxes_ticking(
         "ticks",
         &an_identity("1111aaaa2222"),
@@ -634,10 +629,9 @@ fn a_dm_to_seat_on_another_box_goes_over_the_link_and_reaches_that_seat() {
     );
 }
 
-/// An announcement names the ROOM and not a seat, so it crosses a link as itself: the far box files
-/// it in the room it was said in and pushes it to the seats here. Before this it never crossed at
-/// all - a link carried only what was addressed to a seat on the far side, and an announcement
-/// addresses nobody by construction.
+/// An announcement names the room and not a seat, so it crosses a link as itself: the far box files
+/// it in the room it was said in and pushes it to the seats there. A link carries what addresses
+/// somebody, and an announcement addresses nobody by construction.
 #[test]
 fn an_announcement_crosses_the_link_and_reaches_the_other_boxes_seat() {
     let (a, b) = two_boxes(
@@ -818,12 +812,9 @@ fn kept(dir: &std::path::Path, host: &str) -> Kept {
     Kept { server, peer }
 }
 
-/// MEASURED 2026-12-25 on lab2x1: one peer seat's introduction was in a project room's log 38 times
-/// in a month, a copy per coordinator restart - the restart has no memory of what it introduced, and
-/// every box re-links and announces the same seats in its first second. A restart whose replay window
-/// still held the id pushed the OLD line again, and the session that read it ran a turn per copy. The
-/// log is the memory: a seat whose introduction it already holds is not news. And the line is an
-/// `fyi`, because it asks nothing of anybody - a note in every reader's next turn, never a turn.
+/// The log is the memory of introductions: a restart has none, and every box re-links and announces
+/// the same seats in its first second, so a seat the log already holds is not news and is not
+/// introduced again. The line is an `fyi`, asking nothing of anybody.
 #[test]
 fn a_coordinator_that_restarted_introduces_no_seat_its_log_already_holds() {
     use letibot_room::peer::PeerFrame;
@@ -1027,7 +1018,7 @@ fn a_box_that_comes_back_with_an_unchanged_seat_list_has_its_seats_marked_here_a
         .unwrap_or_else(|| panic!("the away box's seat left the roster: {away:?}"));
     assert!(!row.connected, "an away box's seat is drawn away");
 
-    // The same box comes back on a new connection with the SAME list. The seats are marked here
+    // The same box comes back on a new connection with the same list. The seats are marked here
     // again - that is what a roster needs, and it is said once, not once per reconnect.
     let _second = FakeBox::up(a.peer.addr(), "lab2", &Cookie::of(COOKIE));
     wait_until("the box that came back to link", || a.peer.alive("lab2"));
@@ -1092,8 +1083,8 @@ fn tell(s: &Seated, rows: Vec<Member>) {
     );
 }
 
-/// A consent is room STATE and it travels: a pair allowed on one box is allowed on the other, so
-/// the same two seats are not asked twice. The pair is the two NAMES, which is why the rule holds
+/// A consent is room state and it travels: a pair allowed on one box is allowed on the other, so
+/// the same two seats are not asked twice. The pair is the two names, which is why the rule holds
 /// for a dm that would be judged by either box.
 #[test]
 fn a_consent_given_on_one_box_is_honoured_by_the_other() {
@@ -1110,7 +1101,7 @@ fn a_consent_given_on_one_box_is_honoured_by_the_other() {
     tell(&bx, vec![top("s-x", "x")]);
     tell(&by, vec![top("s-y", "y")]);
 
-    // Before anything is allowed, THIS box asks too: the pair is nobody's to assume.
+    // Before anything is allowed, this box asks too: the pair is nobody's to assume.
     let first = bx.dm("before", "s-y", "across");
     assert!(
         matches!(
@@ -1123,7 +1114,7 @@ fn a_consent_given_on_one_box_is_honoured_by_the_other() {
         "lab2 has its own reason to ask: {first:?}"
     );
 
-    // The consent is given on the OTHER box, where its addressee's word is enough for this one.
+    // The consent is given on the other box, where its addressee's word is enough for this one.
     let asked = ax.dm("a-1", "s-y", "may I write to you?");
     let Response::Refused {
         why: Refused::DmNeedsConsent { ask, .. },
@@ -1159,7 +1150,7 @@ fn a_consent_given_on_one_box_is_honoured_by_the_other() {
 
 /// A's box with a far box `lab2` that linked, announced one seat, and then went away: the seat is
 /// still in this box's mesh and its box is not answering. This is what a killed coordinator on the
-/// other side of the LAN leaves behind, and the case a dm to that seat used to be refused for.
+/// other side of the LAN leaves behind.
 fn a_box_with_an_away_peer(tag: &str) -> Box {
     let identity = an_identity("aaaa1111bbbb");
     let a = Box::open(&format!("{tag}-a"), "lab1", A);
@@ -1208,11 +1199,9 @@ fn a_dm_to_a_seat_on_an_away_box_is_taken_and_kept_for_it() {
     );
 }
 
-/// A box that is not answering is not nobody, and this covers both ways of not answering: a seat an
-/// away box never announced, and a box this one has never heard of at all. Neither can be asked
-/// whether the seat is real, so the line is kept for the host rather than refused; the refusal
-/// belongs to a box that IS answering - see
-/// [`a_seat_dropped_from_a_boxs_next_announcement_is_refused`].
+/// A box that is not answering is not nobody: a seat an away box never announced, and a box this
+/// one has never heard of. Neither can be asked whether the seat is real, so the line is kept for
+/// the host; a refusal belongs to a box that is answering.
 #[test]
 fn a_seat_no_box_announced_is_held_while_its_box_is_away() {
     let a = a_box_with_an_away_peer("away-stranger");
@@ -1381,11 +1370,9 @@ fn a_box_in(dir: &std::path::Path, host: &str) -> (Server, Peer) {
     (server, peer)
 }
 
-/// The store is written before the mesh answers that this box holds a peer's seats. A far box's
-/// list is kept by the coordinator's sink, which runs on the link's own thread as the frame
-/// arrives, so a coordinator stopped in that window comes back knowing the seat rather than having
-/// admitted one it forgot. The sink is parked inside the write here, which is what makes the
-/// question answerable: the mesh is read while that thread is still in the sink.
+/// The store is written before the mesh answers that this box holds a peer's seats, so a
+/// coordinator stopped in that window comes back knowing the seat rather than having admitted one
+/// it forgot. The sink is parked inside the write here, which makes the question answerable.
 #[test]
 fn a_peers_seat_list_is_written_down_before_the_mesh_holds_it() {
     let (peer, _events) = Peer::open(
@@ -1428,7 +1415,7 @@ fn a_peers_seat_list_is_written_down_before_the_mesh_holds_it() {
 
 /// A far box that announced one seat and then stopped answering, and a coordinator that restarted
 /// after it did. The mesh that held the seat was in memory, so only the chat store can say who the
-/// box's seats are - which is the case seen on lab2x1: mac1 linked for a few seconds and stopped.
+/// box's seats are.
 #[test]
 fn a_seat_announced_before_a_restart_is_still_held_with_its_box_away() {
     let dir = scratch("away-restart");
@@ -1785,9 +1772,8 @@ fn a_bridge_across_the_lan(tag: &str) -> (Box, Box, Seated, Seated) {
     (a, b, sender, target)
 }
 
-/// The sighting (mac1 #4468): from the Mac, a dm to `cc@dead` - a bridge of the box next to it - was
-/// refused as an unknown addressee, though the box had announced that seat. A bare name resolves
-/// through the link's own roster, to the id that box minted.
+/// A dm to `cc@dead` - a bridge of the box next to this one - reaches that seat: a bare name
+/// resolves through the link's own roster, to the id that box minted.
 #[test]
 fn a_dm_to_a_linked_boxes_bridge_by_its_handle_reaches_it() {
     let (_a, _b, sender, target) = a_bridge_across_the_lan("name-bare");
@@ -1833,7 +1819,7 @@ fn a_dm_to_a_linked_boxes_bridge_by_box_and_handle_reaches_it() {
     );
 }
 
-/// A bare name is looked for here AND on every linked box, so a name two seats answer to is two
+/// A bare name is looked for here and on every linked box, so a name two seats answer to is two
 /// addresses: neither is guessed, and the refusal names both - exactly what two of this box's own
 /// seats make of one handle.
 #[test]
@@ -2410,9 +2396,8 @@ fn a_host_room_say_to_a_far_seat_id_reaches_it() {
 }
 
 /// A room that answers a verb must keep answering every other one: take the server's locks from
-/// several directions at once - a peer's message naming a local seat, a local say with an
-/// `@mention`, the rooms list, the roster, and `identity_at` - and fail on a deadline rather than
-/// hang if one path holds a lock across a call that takes another, or takes one twice.
+/// several directions at once, and fail on a deadline rather than hang if one path holds a lock
+/// across a call that takes another, or takes one twice.
 #[test]
 fn concurrent_mention_rooms_roster_and_identity_paths_do_not_deadlock() {
     let identity = an_identity("dededededddd");

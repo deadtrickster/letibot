@@ -339,17 +339,15 @@ pub enum Refused {
     },
     /// A nick that is not a label: 1-24 of `[a-z0-9-]`, no edge `-`, not `operator`, a bridge
     /// alias, or a prefix that reads as a session's or a bridge's id. `next` is one free label the
-    /// seat can take instead - `arangodb-claude` for a folder's own Claude seat, else a numbered
-    /// one - so a refusal never leaves a seat guessing at the rule.
+    /// seat can take instead, so a refusal never leaves a seat guessing at the rule.
     BadNick {
         nick: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         next: Option<String>,
     },
     /// A nick a live seat already answers to. `held_by` is who holds it, drawn as that seat names
-    /// itself, and `next` is one free label the seat can take: a Claude seat asking for its own
-    /// folder's name is offered `<folder>-claude` first, then the next counter nobody has
-    /// (`db-fuzz-fable-2`) - `None` when nothing is free.
+    /// itself, and `next` is one free label the seat can take - `<folder>-claude` first for a
+    /// Claude seat asking for its own folder - or `None` when nothing is free.
     NickTaken {
         nick: String,
         held_by: String,

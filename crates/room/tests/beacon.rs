@@ -1,10 +1,5 @@
-//! A coordinator whose beacon cannot send: the loop says so once, opens a new socket, and tells the
-//! operator - with an injected socket, because a LAN that refuses a datagram cannot be arranged
-//! here.
-//!
-//! The shape is the Mac that started this: a coordinator under launchd logged a failed beacon every
-//! two seconds for two and a half hours with no link, and the same binary started by hand linked to
-//! six boxes in a second. Nothing in the room said it was unreachable.
+//! A coordinator whose beacon cannot send: the loop says so once, opens a new socket and tells the
+//! operator. The socket is injected, because a LAN that refuses a datagram cannot be arranged here.
 
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};

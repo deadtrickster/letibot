@@ -1,14 +1,6 @@
-//! A seat's standing rule: what it wants to be woken by that was not addressed to it.
-//!
-//! Attention is three fixed words (`to_me`, `mentions`, `all`); a watch says what else a seat
-//! cares about. The ROOM keeps them, not the bridge, because three readers have to agree about
-//! one message - the channel, `room-wait` and `room-inbox` - and a rule kept by one of them would
-//! make the other two deaf. So a watch is filed here beside the cursors, evaluated when a message
-//! is said, and delivered through the seat's one cursor like a direct message.
-//!
-//! Every bound in this file is a decision with a number in it, because a watch is a rule that runs
-//! against EVERY message on the box: the seat's cap, the pattern's size, the haystack a matcher
-//! reads, and the burst a wake is folded into.
+//! A seat's standing rule: what it wants to be woken by that was not addressed to it. The room
+//! keeps it, not the bridge, because the channel, `room-wait` and `room-inbox` must agree about
+//! one message; it is evaluated when a message is said and delivered on the seat's one cursor.
 
 use std::collections::BTreeMap;
 
@@ -17,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::chat::{Message, Seat};
 
 /// Watches one seat may keep. A seat typically watches a project, a person and a topic; eight is
-/// generous for that and caps what ONE message costs, because every message is tested against
+/// generous for that and caps what one message costs, because every message is tested against
 /// every seat's every watch.
 pub const MAX_WATCHES: usize = 8;
 
@@ -26,7 +18,7 @@ pub const MAX_WATCHES: usize = 8;
 pub const MAX_PATTERN: usize = 512;
 
 /// How many bytes of a message a matcher reads. `regex` is linear in its haystack by construction,
-/// so this number IS the run-time limit: no pattern can cost more than a walk over 4 KiB.
+/// so this number is the run-time limit: no pattern can cost more than a walk over 4 KiB.
 pub const MAX_SEARCHED: usize = 4096;
 
 /// The most rooms, authors and kinds one watch may name. A watch that names more is a watch that
@@ -226,7 +218,7 @@ pub struct Watch {
     #[serde(default)]
     pub until: Option<u64>,
     pub added_ms: u64,
-    /// The last time the seat keeping it was here: what *the session's life* is measured from.
+    /// The last time the seat keeping it was here: what the session's life is measured from.
     #[serde(default)]
     pub renewed_ms: u64,
 }
@@ -246,10 +238,9 @@ impl Watch {
             .unwrap_or_else(|| self.renewed_ms.saturating_add(LIFE_MS))
     }
 
-    /// Does `m` match this watch? `mine` says whether an author is the seat keeping the watch -
-    /// the author's own messages never match, and the caller is the one that can tell (a seat's id
-    /// and the name it writes under are two spellings the room resolves, not this file). The
-    /// filters are checked before the text, so a cheap refusal costs nothing.
+    /// Does `m` match this watch? `mine` says whether an author is the seat keeping the watch,
+    /// whose own messages never match. The filters are checked before the text, so a cheap
+    /// refusal costs nothing.
     pub fn matches(
         &self,
         m: &Message,
@@ -313,7 +304,7 @@ pub struct Ask {
     #[serde(default)]
     pub kinds: Vec<String>,
     /// How long it stands, as a caller writes it: `30m`, `2h`, `1d`, `90s`, or a bare number of
-    /// minutes. `None` is the seat's life. Read against the ROOM's clock, so two boxes with two
+    /// minutes. `None` is the seat's life. Read against the room's clock, so two boxes with two
     /// clocks file one expiry.
     #[serde(default)]
     pub until: Option<String>,

@@ -1,10 +1,6 @@
 //! Peering that recovers by itself: a beacon whose sends fail or whose LAN changed under it, a box
 //! that restarted on another port, held lines that go as soon as the link is back, and the status
-//! read an operator looks at.
-//!
-//! Two coordinators in one process, on loopback, sharing an in-memory LAN: each beacon socket
-//! delivers into the other's queue, and the test can make a socket answer `EHOSTUNREACH`, send into
-//! nothing, or refuse to open - the failures a real Wi-Fi blip, a sleep and a restart leave behind.
+//! read an operator looks at. Two coordinators in one process, on loopback, on an in-memory LAN.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
@@ -455,9 +451,8 @@ fn a_lan_that_changed_under_a_silent_socket_is_bound_again() {
     assert!(b.wire.reopens() >= 1, "b re-bound its socket");
 }
 
-/// The incident's other half: the box that is NOT the dialer heard the other's beacon for a box it
-/// could not reach, did nothing, and stayed away for as long as its own beacon was broken. A link
-/// that is away is dialled again on every beacon from that box.
+/// A box hears a beacon from a box it could not reach, does nothing, and stays away for as long
+/// as its own beacon is broken. A link that is away is dialled again on every beacon from that box.
 #[test]
 fn a_box_redials_an_away_box_on_the_beacons_it_hears() {
     let lan = Lan::new();

@@ -1,8 +1,6 @@
 //! Pins and reactions across peered boxes: a mark on a line that crossed a link reaches the copy
 //! on the other box, both ways, and one made while that box is away goes when it is back, after
-//! the lines it is about.
-//!
-//! The in-memory LAN of `peer_recovers.rs`: two coordinators in one process on loopback.
+//! the lines it is about. Two coordinators in one process on loopback.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io;

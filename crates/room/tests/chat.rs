@@ -1045,9 +1045,8 @@ fn say_to(s: &Seated, id: &str, to: &str, text: &str) -> Response {
     })
 }
 
-/// The one seat a name fits IS the address: a name, and a `host/name`, reach the seat they mean;
-/// two seats answering to one name are refused with both, and a name nobody answers to is refused
-/// as before. The full seat id keeps working exactly as it did.
+/// The one seat a name fits is the address: a name, and a `host/name`, reach the seat they mean;
+/// two seats answering to one name are refused with both, and a name nobody answers to is refused.
 #[test]
 fn a_name_in_a_to_reaches_the_one_seat_it_fits() {
     let dir = Scratch::new();
@@ -2184,9 +2183,9 @@ fn a_long_post_becomes_a_record_one_read_answers_whole() {
     assert_eq!(card.counts.get("record_made"), Some(&1), "{card:?}");
 }
 
-/// #8125: a person's seat is PUSHED a record whole. The pointer is for a model's wake, where a long
-/// body costs tokens; the operator's - a chat's live stream, the TUI's room pane - drew it until the
-/// view reloaded from history. The operator is an end of this dm, so it reads back the same text.
+/// A person's seat is pushed a record whole, where a model's wake gets the pointer: the pointer
+/// exists because a long body costs tokens. The operator is an end of this dm, so it reads back
+/// the same text.
 #[test]
 fn a_record_is_pushed_whole_to_the_operator() {
     let dir = Scratch::new();

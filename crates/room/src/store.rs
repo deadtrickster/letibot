@@ -1,11 +1,6 @@
 //! The rooms' items and leases, kept the way chat is: one append-only file beside the socket,
 //! one record per change, replayed from the top at start. No cursors and no tombstones: a record
 //! is the row as it then stood, so the last version of each id is the truth.
-//!
-//! Two files: the live one, rewritten from memory when it outgrows what is held - [`RING`] is the
-//! memory, not the store - and the closed one, appended to when a row leaves that window and never
-//! rewritten. A settled item, an answered question and a released claim are still the record of
-//! what happened, so they are filed rather than dropped.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -453,10 +448,9 @@ impl Store {
         self.compact();
     }
 
-    /// Append lines to one of the store's files, answering how many bytes they came to, and sync
-    /// them: a row the room says happened is on the disk before the next one is answered. A store
-    /// that will not take a line says so once and the rooms continue: the shadow is the truth this
-    /// process keeps, and the next compaction writes the file from it.
+    /// Append lines to one of the store's files and sync them: a row the room says happened is on
+    /// the disk before the next one is answered. A file that will not take a line says so once and
+    /// the rooms continue, the shadow being the truth the next compaction writes out.
     fn append(&self, path: &Path, records: &[Record]) -> Option<u64> {
         let mut buf = String::new();
         for record in records {
@@ -492,9 +486,8 @@ impl Store {
     }
 
     /// Rewrite the file from the shadow once it holds several times the live rows, so superseded
-    /// versions and trimmed history do not grow it without bound. The 512 bytes a row is a floor, not
-    /// a measure: it only keeps a small room from compacting on every beat. A file the open could not
-    /// read whole is never rewritten: the shadow is short of what the file holds.
+    /// versions do not grow it without bound. A file the open could not read whole is never
+    /// rewritten: the shadow is short of what the file holds.
     fn compact(&mut self) {
         if !self.whole {
             return;
