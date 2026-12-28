@@ -301,13 +301,12 @@ fn a_proposals_diff_and_panels_redact_the_lines_beside_the_change() {
     // A change nobody could see on the card is refused rather than asked about blind.
     let e = desk
         .propose(
-            "leticode.toml",
-            &edits(
-                &[("mcp.knowledge.headers.Authorization", "\"fake-other\"")],
-                &[],
-            ),
+            "providers.toml",
+            &edits(&[("glm.key", "\"sk-fake-other\"")], &[]),
         )
         .unwrap_err();
     assert!(e.contains("credential"), "{e}");
-    assert!(!e.contains("fake-"), "{e}");
+    for key in ["sk-fake-other", "sk-do-not-show-me"] {
+        assert!(!e.contains(key), "{e}");
+    }
 }
