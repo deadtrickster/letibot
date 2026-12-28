@@ -1653,9 +1653,6 @@ impl OpenAiProvider {
         let mut last_said = Instant::now();
         loop {
             let now = Instant::now();
-            if queue.wait.quiet(now) {
-                return Err(queue.lost("the door said nothing more of the place"));
-            }
             if (queue.wait.waiting() || self.self_hosted) && queue.vitals.gone(now) {
                 if queue.wait.waiting() {
                     return Err(queue.lost("it went quiet and its health check fails"));
@@ -1709,7 +1706,6 @@ impl OpenAiProvider {
                 }
             };
             queue.vitals.heard();
-            queue.wait.heard(Instant::now());
             let line = match line {
                 Ok(line) => line,
                 // A restarted door or router cuts every queued stream at once.
@@ -1957,7 +1953,10 @@ impl<'a> Queue<'a> {
 
     fn lost(&mut self, why: &str) -> BackendError {
         self.outcome = "lost";
-        BackendError::unreachable(self.wait.lost_said(why), Some(self.wait.lost_kind()))
+        BackendError::unreachable(
+            self.wait.lost_said(why),
+            Some(crate::queue_position::LOST_KIND),
+        )
     }
 }
 

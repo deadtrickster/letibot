@@ -25,7 +25,7 @@ enum Step {
         depth: u64,
         every: u64,
     },
-    /// The same comment `times` times, `every` ms apart: a line that stands still.
+    /// The same comment `times` times, `every` ms apart: a line that never moves.
     Frozen {
         line: &'static str,
         times: u32,
@@ -202,7 +202,7 @@ const ADMITTED: &str = "X-Llama-Queue-Position: 6\r\nX-Llama-Queue-Depth: 6\r\n"
 
 #[test]
 fn a_long_queue_that_keeps_moving_is_waited_out_and_sent_once() {
-    // Three seconds in line: past the first byte, the stream's silence and the answer's own budget.
+    // Three seconds in line: past the first byte, the silence bound and the answer's own budget.
     let d = door(
         ADMITTED,
         vec![
@@ -423,7 +423,7 @@ fn a_door_that_goes_quiet_for_ten_seconds_at_nineteen_deep_fails_nobody() {
 }
 
 #[test]
-fn a_line_that_stands_still_at_nineteen_deep_fails_nobody() {
+fn a_line_that_stands_still_past_the_base_bound_at_nineteen_deep_fails_nobody() {
     // The door goes on restating the place, so only the still line is in question.
     let mut script = vec![Step::Frozen {
         line: ": queued 18/19",
@@ -435,11 +435,16 @@ fn a_line_that_stands_still_at_nineteen_deep_fails_nobody() {
     all_answered(&d, nineteen(&d));
 }
 
-/// The message of a connection lost in line, which the ladder sends again without counting it.
+/// The kind of a lost connection, and its message.
 fn lost(done: Result<String, BackendError>) -> String {
     match done.expect_err("the connection is gone") {
         BackendError::Unreachable { kind, message } => {
-            assert!(kind.is_some_and(qp::is_cut_in_line), "{kind:?}: {message}");
+            assert_eq!(
+                kind,
+                Some(std::io::ErrorKind::ConnectionAborted),
+                "{message}"
+            );
+            assert!(!message.contains("nothing moved"), "{message}");
             message
         }
         other => panic!("{other:?}"),
@@ -447,7 +452,7 @@ fn lost(done: Result<String, BackendError>) -> String {
 }
 
 #[test]
-fn a_connection_cut_in_the_queue_is_a_lost_connection() {
+fn a_connection_cut_in_the_queue_is_a_lost_place_and_not_a_stall() {
     // A chunked body without its last chunk, as a proxy leaves when its backend restarts.
     let cut = door(
         "X-Llama-Queue-Position: 6\r\nX-Llama-Queue-Depth: 6\r\nTransfer-Encoding: chunked\r\n",
@@ -464,14 +469,15 @@ fn a_connection_cut_in_the_queue_is_a_lost_connection() {
 }
 
 #[test]
-fn a_quiet_door_whose_health_fails_is_given_up_soon() {
+fn a_quiet_door_whose_health_fails_is_given_up_long_before_the_stall_bound() {
     let d = door(
         ADMITTED,
         vec![Step::Line(": queued 5/6"), Step::Sleep(30_000)],
         ANSWER,
     );
     d.healthy.store(false, Ordering::SeqCst);
-    let (done, took) = round(&provider(&d.url, &Said::default()));
+    let p = provider(&d.url, &Said::default());
+    let (done, took) = round(&p);
     lost(done);
     assert!(took < Duration::from_secs(10), "{took:?}");
 }
