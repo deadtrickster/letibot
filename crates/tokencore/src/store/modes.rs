@@ -48,8 +48,7 @@ pub struct ProjectMode {
     pub root: String,
     pub mode: String,
     pub consented_at: Option<String>,
-    /// Unix ms when the row was last written. A restart compares it with a session's own row:
-    /// the later of the two is the operator's latest word.
+    /// Unix ms when the row was last written.
     pub set_at: i64,
 }
 
@@ -116,8 +115,7 @@ impl Store {
             .map(|(mode, when, _)| (mode, when)))
     }
 
-    /// [`Store::session_mode`], with the moment the row was written: a restart compares it with the
-    /// project's row so a project moved afterwards is not overruled by a point the session kept.
+    /// [`Store::session_mode`], with the moment the row was written.
     pub fn session_mode_at(
         &self,
         session_id: &str,

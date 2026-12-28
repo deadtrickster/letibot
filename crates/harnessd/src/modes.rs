@@ -30,8 +30,7 @@ pub struct ModeStore {
     /// The legacy `modes.tsv` still to import, taken at the first read.
     legacy: Option<PathBuf>,
     by_root: BTreeMap<PathBuf, Mode>,
-    /// When each project's row was written, unix ms, beside [`ModeStore::by_root`]. A restart
-    /// compares it with a session's own row: the later of the two is the operator's latest word.
+    /// When each project's row was written, unix ms, beside [`ModeStore::by_root`].
     set_at: BTreeMap<PathBuf, i64>,
     /// The operator's recorded consent, per root - the moment it was given, for the one
     /// point that needs one. `allow-all` on a bare host is reachable only through the
@@ -224,8 +223,7 @@ impl ModeStore {
         self.session_at(session_id).map(|(m, when, _)| (m, when))
     }
 
-    /// [`ModeStore::session`], with the moment the row was written: an open compares it with the
-    /// project's row so that a project moved LATER than the session is not overruled by it.
+    /// [`ModeStore::session`], with the moment the row was written.
     pub fn session_at(&self, session_id: &str) -> Option<RecordedPoint> {
         self.session_row(session_id).0
     }
