@@ -974,9 +974,9 @@ fn run(seat: &Arc<Seat>, outbox: &Arc<Outbox>) {
 }
 
 /// The packages and their open jobs out of the heads' snapshots, split from [`Seat::packages`] so a
-/// test states a reading as a value. A package is a child while its turn is in flight; one whose
-/// head could not be read says `cannot say`, never that it ended. A daemon from an older build is
-/// read like this one - every frame it sends is read - with the skew as a note beside the reading
+/// test states a reading as a value. A package is a child until it ends - see [`still_a_child`]. One
+/// whose head could not be read says `cannot say`, never that it ended. A daemon from an older build
+/// is read like this one - every frame it sends is read - with the skew as a note beside the reading
 /// (`RunningChild::older_daemon`), never as the reading's gap.
 fn read_packages(
     states: &[State],
@@ -994,12 +994,16 @@ fn read_packages(
         // board's sentence when the session restarts onto the new build, and that is a change in
         // the plan's reading like any other.
         let older_daemon = state.older_daemon();
+        // The child verdict is part of the reading, so it is half the signature too: closing out
+        // its last own row is the moment this package's wait is met, and a pass blind to that would
+        // sit out the one change it exists to notice.
+        let held = still_a_child(state);
         // The trust flag is half the signature: a head that starts or stops being readable is a
         // change in the plan's reading, so the check must re-arm on it. So is the job list's arrival:
         // the moment the head can answer for its jobs is the moment a row waiting on one may be asked
         // about again.
         signature.push_str(&format!(
-            "|{}:{running}:{}:{:?}:{older_daemon:?}:{}",
+            "|{}:{running}:{}:{:?}:{older_daemon:?}:{}:{held}",
             state.session,
             state.is_readable(),
             state.jobs_open,
@@ -1020,14 +1024,7 @@ fn read_packages(
         if blind_about_jobs {
             jobs = jobs.uncertain();
         }
-        if !blind_about_jobs
-            && !still_a_child(
-                running,
-                &state.jobs_open,
-                state.asks.len(),
-                !state.activity.waiting_on().is_empty(),
-            )
-        {
+        if !blind_about_jobs && !held {
             continue;
         }
         at_work.insert(state.session.clone());
@@ -1414,16 +1411,42 @@ fn render(rows: &[TodoItem]) -> String {
     out
 }
 
-/// A package is still the seat's child while its turn runs, it waits on its own job, holds an ask,
-/// or the DAEMON says it waits on anything. `waiting_on` is the job watcher's answer and
-/// `jobs_open` the process host's, and a job whose completion is queued is not running.
-fn still_a_child(
-    running: bool,
-    jobs_open: &std::collections::BTreeSet<String>,
-    asks: usize,
-    waiting: bool,
-) -> bool {
-    running || !jobs_open.is_empty() || asks > 0 || waiting
+/// A package is still the seat's child - its `child` wait holds - while its turn runs, it waits on
+/// a job of its own, holds an ask, or the DAEMON says it waits on anything; and, once its turn has
+/// ended, until it has closed out its own plan. A plain turn end is not an ending: a package ends
+/// many turns while its work runs - a turn ends to wait for a room reply, for a check on another
+/// box, for the next wake - and each of those endings used to free the seat's row and re-ask it.
+/// Its own board is the package's word on whether it is finished: a row it left open is work it has
+/// said is not over.
+fn still_a_child(state: &State) -> bool {
+    // Gone in a way nothing follows, whatever its board holds: this bridge stopped the session
+    // (`leticode_stop`), its daemon closed the connection, its boot can never run, or its turn ended
+    // in a failure. The open rows of a stopped package are a plan nobody is going to finish.
+    if state.stopped
+        || state.closed.is_some()
+        || state.boot_failed.is_some()
+        || matches!(state.turn, Turn::Failed(_))
+    {
+        return false;
+    }
+    matches!(state.turn, Turn::Running)
+        || !state.jobs_open.is_empty()
+        || !state.asks.is_empty()
+        // `waiting_on` is the job watcher's answer and `jobs_open` the process host's, and a job
+        // whose completion is queued is at work and not running.
+        || !state.activity.waiting_on().is_empty()
+        // A head that has never seen a turn is a package that is STARTING: a wait attached between
+        // `leticode_start` and the first turn must not read as one that has ended.
+        || !state.turned
+        // Between turns. Only an open row holds the wait: `postponed` and `cancelled` are the
+        // operator setting work aside, and a struck-off row is nobody's to finish.
+        || state.todos.iter().any(|row| {
+            matches!(
+                row.status,
+                letibot_sessionlog::event::TodoStatus::Pending
+                    | letibot_sessionlog::event::TodoStatus::InProgress
+            )
+        })
 }
 
 #[cfg(test)]
@@ -1441,6 +1464,29 @@ mod tests {
             by: TodoBy::Model,
             when: None,
             needs: Vec::new(),
+        }
+    }
+
+    /// A card the package is stopped on, as its head folds one - enough of one for the seat's
+    /// question, which is only whether the package is holding an ask.
+    fn an_ask() -> crate::head::Ask {
+        crate::head::Ask {
+            req_id: "adj-s-pkg-0001".into(),
+            kind: "permission".into(),
+            call_id: Some("call_1".into()),
+            tool: "bash".into(),
+            summary: "run the check on the build box".into(),
+            target: "ssh dead@192.168.1.145".into(),
+            access: String::new(),
+            options: vec![crate::head::AskOption {
+                option_id: "0".into(),
+                label: "allow once".into(),
+                kind: "allow".into(),
+            }],
+            options_note: String::new(),
+            choices: Vec::new(),
+            deadline: None,
+            from: None,
         }
     }
 
@@ -1521,21 +1567,30 @@ mod tests {
     /// has not finished, and the row is not "in progress and waits on nothing".
     #[test]
     fn a_package_waiting_on_its_own_job_between_turns_is_still_a_child() {
-        let jobs: std::collections::BTreeSet<String> = ["j84628".to_string()].into();
-        let none = std::collections::BTreeSet::new();
+        // Between turns, with nothing on its own board: the package's answer, and the wait met.
+        let idle = || {
+            let mut state = State::of("K2");
+            state.turned = true;
+            state
+        };
+        let mut on_a_job = idle();
+        on_a_job.jobs_open.insert("j84628".to_string());
+        assert!(still_a_child(&on_a_job), "idle on a job of its own");
+        let mut on_an_ask = idle();
+        on_an_ask.asks.push(an_ask());
+        assert!(still_a_child(&on_an_ask), "idle on an ask");
+        let mut on_the_workers_word = idle();
+        on_the_workers_word.activity = Activity::of(vec![Waiting::Job("j84628".into())]);
         assert!(
-            still_a_child(false, &jobs, 0, false),
-            "idle on a job of its own"
-        );
-        assert!(still_a_child(false, &none, 1, false), "idle on an ask");
-        assert!(
-            still_a_child(false, &none, 0, true),
+            still_a_child(&on_the_workers_word),
             "the worker sitting on something IS the fact"
         );
-        assert!(still_a_child(true, &none, 0, false), "mid-turn");
+        let mut mid_turn = idle();
+        mid_turn.turn = Turn::Running;
+        assert!(still_a_child(&mid_turn), "mid-turn");
         assert!(
-            !still_a_child(false, &none, 0, false),
-            "idle with nothing open has ended"
+            !still_a_child(&idle()),
+            "idle with its plan closed out has ended"
         );
 
         let window = Duration::from_millis(50);
@@ -1594,11 +1649,11 @@ mod tests {
     /// wake — and each of those endings re-asked the seat about the same row.
     #[test]
     fn a_package_between_turns_with_its_own_plan_open_is_still_a_child() {
-        let between_turns = |open: bool| State {
-            turn: Turn::Idle,
-            turned: true,
-            todos: vec![its_own_row(open)],
-            ..State::of("K2")
+        let between_turns = |open: bool| {
+            let mut state = State::of("K2");
+            state.turned = true;
+            state.todos = vec![its_own_row(open)];
+            state
         };
         let window = Duration::from_millis(50);
         let t0 = Instant::now();
@@ -1642,46 +1697,30 @@ mod tests {
     /// nothing coming from it is an ending; a quiet one is not.
     #[test]
     fn a_stopped_closed_or_failed_package_ends_the_wait_with_its_plan_open() {
-        let plan_open = || State {
-            turn: Turn::Idle,
-            turned: true,
-            todos: vec![its_own_row(true)],
-            ..State::of("K2")
-        };
         let ends_it = |state: State| {
             let mut working = HashMap::new();
             let (children, _, _) =
                 read_packages(std::slice::from_ref(&state), &mut working, Instant::now());
             children.child("K2").is_none()
         };
-        assert!(
-            ends_it(State {
-                stopped: true,
-                ..plan_open()
-            }),
-            "this bridge stopped it"
-        );
-        assert!(
-            ends_it(State {
-                closed: Some("the daemon closed the session".into()),
-                ..plan_open()
-            }),
-            "its daemon closed the connection"
-        );
-        assert!(
-            ends_it(State {
-                boot_failed: Some("its daemon's boot failed".into()),
-                ..plan_open()
-            }),
-            "its session can never run"
-        );
-        assert!(
-            ends_it(State {
-                turn: Turn::Failed("the provider refused".into()),
-                ..plan_open()
-            }),
-            "its turn ended in a failure"
-        );
+        let plan_open = || {
+            let mut state = State::of("K2");
+            state.turned = true;
+            state.todos = vec![its_own_row(true)];
+            state
+        };
+        let mut stopped = plan_open();
+        stopped.stopped = true;
+        assert!(ends_it(stopped), "this bridge stopped it");
+        let mut closed = plan_open();
+        closed.closed = Some("the daemon closed the session".into());
+        assert!(ends_it(closed), "its daemon closed the connection");
+        let mut boot_failed = plan_open();
+        boot_failed.boot_failed = Some("its daemon's boot failed".into());
+        assert!(ends_it(boot_failed), "its session can never run");
+        let mut failed = plan_open();
+        failed.turn = Turn::Failed("the provider refused".into());
+        assert!(ends_it(failed), "its turn ended in a failure");
     }
 
     /// A package whose head has not seen a turn yet is one that is STARTING, not one that ended: a
@@ -1689,11 +1728,8 @@ mod tests {
     /// read as met.
     #[test]
     fn a_package_that_has_not_run_a_turn_yet_is_still_a_child() {
-        let starting = State {
-            turn: Turn::Idle,
-            turned: false,
-            ..State::of("K2")
-        };
+        let mut starting = State::of("K2");
+        starting.turned = false;
         let mut working = HashMap::new();
         let (children, _, _) = read_packages(
             std::slice::from_ref(&starting),
