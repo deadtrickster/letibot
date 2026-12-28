@@ -4,7 +4,7 @@
 
 use std::io::Write;
 use std::net::TcpListener;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -50,6 +50,8 @@ struct Door {
     requests: Arc<AtomicU64>,
     /// Each request's head and body, lower-cased head.
     sent: Arc<Mutex<Vec<(String, String)>>>,
+    /// What `/health` answers. A probe is not counted as a request.
+    healthy: Arc<AtomicBool>,
 }
 
 /// A loopback door that answers every request with `headers`, then plays `script`, then `tail`.
@@ -63,12 +65,26 @@ fn door(headers: &'static str, script: Vec<Step>, tail: &'static [Step]) -> Door
     let seen = requests.clone();
     let sent: Arc<Mutex<Vec<(String, String)>>> = Default::default();
     let log = sent.clone();
+    let healthy = Arc::new(AtomicBool::new(true));
+    let health = healthy.clone();
     std::thread::spawn(move || {
         for conn in listener.incoming() {
             let Ok(mut conn) = conn else { continue };
             let Ok(req) = common::read_request(&mut conn) else {
                 continue;
             };
+            if req.path() == "/health" {
+                let status = match health.load(Ordering::SeqCst) {
+                    true => "200 OK",
+                    false => "503 Service Unavailable",
+                };
+                let _ = write!(
+                    conn,
+                    "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                common::finish(conn);
+                continue;
+            }
             log.lock().unwrap().push((
                 req.head.to_ascii_lowercase(),
                 String::from_utf8_lossy(&req.body).into_owned(),
@@ -112,6 +128,7 @@ fn door(headers: &'static str, script: Vec<Step>, tail: &'static [Step]) -> Door
         url,
         requests,
         sent,
+        healthy,
     }
 }
 
@@ -376,4 +393,109 @@ fn an_error_event_after_the_early_head_is_the_refusal_the_status_would_have_been
         other => panic!("an error event is the door's refusal: {other:?}"),
     }
     assert_eq!(d.requests.load(Ordering::SeqCst), 1);
+}
+
+/// Nineteen requests in one line, each on its own connection, as the fleet's sessions are.
+fn nineteen(d: &Door, stall: Duration) -> Vec<Result<String, BackendError>> {
+    std::thread::scope(|s| {
+        let asks: Vec<_> = (0..19)
+            .map(|_| {
+                s.spawn(|| {
+                    let p = provider(&d.url, &Said::default()).with_queue_stall(stall);
+                    round(&p).0
+                })
+            })
+            .collect();
+        asks.into_iter().map(|a| a.join().unwrap()).collect()
+    })
+}
+
+fn all_answered(d: &Door, done: Vec<Result<String, BackendError>>) {
+    let failed: Vec<_> = done.iter().filter_map(|r| r.as_ref().err()).collect();
+    assert!(
+        failed.is_empty(),
+        "{} of 19 failed: {}",
+        failed.len(),
+        failed[0]
+    );
+    assert_eq!(d.requests.load(Ordering::SeqCst), 19, "each sent once");
+}
+
+const DEEP: &str = "X-Llama-Queue-Position: 19\r\nX-Llama-Queue-Depth: 19\r\n";
+
+const RESUMED: [Step; 2] = [
+    Step::Moving {
+        from: 17,
+        depth: 19,
+        every: 20,
+    },
+    Step::Line(": seated"),
+];
+
+#[test]
+fn a_door_that_goes_quiet_for_ten_seconds_at_nineteen_deep_fails_nobody() {
+    let mut script = vec![Step::Line(": queued 18/19"), Step::Sleep(10_000)];
+    script.extend(RESUMED);
+    let d = door(DEEP, script, ANSWER);
+    all_answered(&d, nineteen(&d, Duration::from_secs(60)));
+}
+
+#[test]
+fn a_line_that_stands_still_past_the_base_bound_at_nineteen_deep_fails_nobody() {
+    // The door goes on restating the place, so only the stall bound is in question.
+    let mut script = vec![Step::Frozen {
+        line: ": queued 18/19",
+        times: 40,
+        every: 250,
+    }];
+    script.extend(RESUMED);
+    let d = door(DEEP, script, ANSWER);
+    all_answered(&d, nineteen(&d, Duration::from_secs(5)));
+}
+
+/// The kind of a lost connection, and its message.
+fn lost(done: Result<String, BackendError>) -> String {
+    match done.expect_err("the connection is gone") {
+        BackendError::Unreachable { kind, message } => {
+            assert_eq!(
+                kind,
+                Some(std::io::ErrorKind::ConnectionAborted),
+                "{message}"
+            );
+            assert!(!message.contains("nothing moved"), "{message}");
+            message
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_connection_cut_in_the_queue_is_a_lost_place_and_not_a_stall() {
+    // A chunked body without its last chunk, as a proxy leaves when its backend restarts.
+    let cut = door(
+        "X-Llama-Queue-Position: 6\r\nX-Llama-Queue-Depth: 6\r\nTransfer-Encoding: chunked\r\n",
+        vec![Step::Line("d\r\n: queued 5/6\n\r"), Step::Sleep(300)],
+        &[],
+    );
+    let said = Said::default();
+    let message = lost(round(&provider(&cut.url, &said)).0);
+    assert!(message.contains("#5 of 6"), "{message}");
+    assert_eq!(report(&said).outcome, "lost");
+    // And a body that ends cleanly, still queued.
+    let ended = door(ADMITTED, vec![Step::Line(": queued 5/6")], &[]);
+    lost(round(&provider(&ended.url, &Said::default())).0);
+}
+
+#[test]
+fn a_quiet_door_whose_health_fails_is_given_up_long_before_the_stall_bound() {
+    let d = door(
+        ADMITTED,
+        vec![Step::Line(": queued 5/6"), Step::Sleep(30_000)],
+        ANSWER,
+    );
+    d.healthy.store(false, Ordering::SeqCst);
+    let p = provider(&d.url, &Said::default()).with_queue_stall(Duration::from_secs(300));
+    let (done, took) = round(&p);
+    lost(done);
+    assert!(took < Duration::from_secs(10), "{took:?}");
 }
