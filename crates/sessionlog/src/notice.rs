@@ -134,8 +134,8 @@ fn warning_step(code: &str, detail: &str, ts: u64) -> Step {
             model: waiting_model(detail).unwrap_or_default(),
             at_ms: ts,
         }),
-        // The wait is over. `self_door_down` is the turn's own ending (the TUI filters it, the chat
-        // gets it as the completion's error): it takes the line down and says nothing of its own.
+        // The wait inside the turn is over. `self_door_down` is the turn's own ending: the TUI draws
+        // the same sentence on the ended turn, and the chat says it as the lift.
         "self_door_back" | "provider_answered" | "self_door_down" => Step::Lift(Line::Waiting),
         _ if LIMIT_NOTICES.contains(&code) => {
             let words = crate::warning::limit_words(code, detail);
@@ -372,7 +372,7 @@ mod tests {
                 shown(&warn("self_door_down", "gave up"), 40),
                 Step::Lift(Line::Waiting)
             ),
-            "and says nothing of its own: the turn's ending is the news"
+            "and stands for nothing: the turn's ending is the news"
         );
     }
 

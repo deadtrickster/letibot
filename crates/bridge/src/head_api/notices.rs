@@ -305,19 +305,17 @@ fn lift_retry(event: &SessionEvent) -> Option<Notice> {
     })
 }
 
-/// The waiting row's ending: the door answered. `self_door_down` is the turn's own ending, and the
-/// chat gets it as the completion's error rather than as a second sentence beside it.
+/// The waiting row's ending: the door answered, or it stayed down and the turn is parked on it. A
+/// parked turn ends as a stop, which says nothing to a chat, so the park's sentence is said whole.
 fn lift_wait(event: &SessionEvent) -> Option<Notice> {
     let SessionEvent::Warning { code, detail, .. } = event else {
         return None;
     };
-    if code == "self_door_down" {
-        return None;
-    }
+    let parked = code == "self_door_down";
     Some(Notice {
-        level: INFO,
+        level: if parked { WARN } else { INFO },
         code: code.clone(),
-        text: one_line(detail, 200),
+        text: one_line(detail, if parked { 600 } else { 200 }),
         model: String::new(),
         follow: None,
         action: None,
@@ -568,19 +566,14 @@ mod tests {
         assert_eq!(back.effect(), Effect::Lift);
         assert_eq!(back.level, INFO);
         assert_eq!(back.code, "self_door_back");
-        // The turn's own ending says the door stayed down: the chat gets it as the completion's
-        // error, not as a second sentence beside it.
-        assert!(
-            notice_of(
-                &warn(
-                    "self_door_down",
-                    "local at 127.0.0.1:8080: connection refused - the model server is not \
-                     running.",
-                ),
-                3,
-            )
-            .is_none()
-        );
+        // A door that stayed down parks the turn, which the chat sees only as a stop: this says why.
+        let parked = "local at 127.0.0.1:8080: connection refused - the model server is not \
+                      running. waited 30m, so the turn is parked and goes on by itself when it is \
+                      back";
+        let down = notice_of(&warn("self_door_down", parked), 3).expect("the park is a notice");
+        assert_eq!(down.effect(), Effect::Lift, "nothing waits in the turn now");
+        assert_eq!(down.level, WARN);
+        assert_eq!(down.text, parked, "the whole sentence");
         // A skip is said and then forgotten: the standing line outlives it.
         let skip = notice_of(
             &warn(
@@ -924,8 +917,7 @@ mod tests {
                 }
                 Step::Lift(l) => {
                     // The chat gets a lift for the two lines it holds; a limit line comes down on
-                    // a turn's end, which is no notice, and a door that stayed down is the
-                    // completion's own error.
+                    // a turn's end, which is no notice.
                     let turn_end = matches!(
                         e,
                         SessionEvent::TurnEnded { .. }
@@ -939,7 +931,6 @@ mod tests {
                         }
                         (Line::Waiting, Some(n)) => {
                             assert_eq!(n.effect(), Effect::Lift, "step {i}");
-                            assert_ne!(n.code, "self_door_down", "step {i}");
                         }
                         (_, None) => assert!(
                             turn_end || matches!(l, Line::Limit),
