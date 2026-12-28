@@ -4299,28 +4299,108 @@ mod tests {
         use letibot_harnessd::seat_default::{FELL_BACK, SeatDefault};
         let can = Machine(Ok("/tmp/firecode".into()));
         let cannot = Machine(Err("there is no `firecode` on this host's PATH".into()));
-        let (placement, said) = seat_placement_with(None, SeatDefault::Vm, None, None, &can);
+        let (placement, said) = seat_placement_with(None, SeatDefault::Vm, None, None, &can, None);
         assert_eq!(placement, Placement::Firecode);
         assert_eq!(said, None, "the ask was met, so nothing is owed: {said:?}");
 
         // `vm: false`: an ask, and it is this box whatever the file says.
-        let (placement, said) =
-            seat_placement_with(Some(Placement::Host), SeatDefault::Vm, None, None, &can);
+        let (placement, said) = seat_placement_with(
+            Some(Placement::Host),
+            SeatDefault::Vm,
+            None,
+            None,
+            &can,
+            None,
+        );
         assert_eq!(placement, Placement::Host);
         assert_eq!(said, None);
 
         // The file says host: also this box, and nothing to say about it.
-        let (placement, said) = seat_placement_with(None, SeatDefault::Host, None, None, &can);
+        let (placement, said) = seat_placement_with(None, SeatDefault::Host, None, None, &can, None);
         assert_eq!(placement, Placement::Host);
         assert_eq!(said, None);
 
         // No firecode here: the seat still starts, on this box, with ONE warning naming why.
-        let (placement, said) = seat_placement_with(None, SeatDefault::Vm, None, None, &cannot);
+        let (placement, said) =
+            seat_placement_with(None, SeatDefault::Vm, None, None, &cannot, None);
         assert_eq!(placement, Placement::Host);
         let (code, why) = said.expect("a fallback is owed a sentence");
         assert_eq!(code, FELL_BACK);
         assert!(why.contains("cannot start one"), "{why}");
         assert!(why.contains("PATH"), "the doctor's own words: {why}");
+    }
+
+    /// A box with every firecode tap held is a second reason a VM cannot be had, and it is told
+    /// the same way: the seat runs on this box with ONE warning naming the shortage, and a start
+    /// that ASKED for the VM keeps its refusal instead of being moved in silence.
+    #[test]
+    fn a_box_with_no_free_tap_runs_the_unasked_seat_here_and_says_so() {
+        use letibot_harnessd::seat_default::{FELL_BACK, SeatDefault};
+        let can = Machine(Ok("/tmp/firecode".into()));
+        let shortage = "no free firecode tap: 8 of 8 firecode taps are busy; none is free";
+
+        // Nobody asked for a place: the file's VM becomes this box, with the shortage named.
+        let (placement, said) =
+            seat_placement_with(None, SeatDefault::Vm, None, None, &can, Some(shortage));
+        assert_eq!(placement, Placement::Host);
+        let (code, why) = said.expect("a fallback is owed a sentence");
+        assert_eq!(code, FELL_BACK);
+        assert!(why.contains(shortage), "the shortage, in the reader's words: {why}");
+        assert!(why.contains("this box instead"), "{why}");
+
+        // The file already says host: nothing to say, because nothing was moved.
+        let (placement, said) = seat_placement_with(
+            None,
+            SeatDefault::Host,
+            None,
+            None,
+            &can,
+            Some(shortage),
+        );
+        assert_eq!(placement, Placement::Host);
+        assert_eq!(said, None);
+
+        // A session JOINING a VM that is already up needs no tap of its own.
+        let (placement, said) = seat_placement_with(
+            None,
+            SeatDefault::Vm,
+            None,
+            Some(Placement::Firecode),
+            &can,
+            Some(shortage),
+        );
+        assert_eq!(placement, Placement::Firecode);
+        assert_eq!(said, None, "the join was the ask: {said:?}");
+
+        // And a box that IS read as having room keeps the VM.
+        let (placement, _) = seat_placement_with(None, SeatDefault::Vm, None, None, &can, None);
+        assert_eq!(placement, Placement::Firecode);
+    }
+
+    /// The tap shortage is recognised in both places it is told - by this box before the boot and
+    /// by `firecode up` after it - and nothing else is mistaken for it.
+    #[test]
+    fn the_tap_shortage_is_named_whichever_said_it() {
+        // Said here, before anything was booted.
+        assert!(vm_slot_shortage(
+            "nothing was started: no free firecode tap: 8 of 8 firecode taps are busy"
+        ));
+        // Said by firecode: the tap it needed, and the taps with carrier.
+        assert!(vm_slot_shortage(
+            "firecode up refused (exit 1): this run needs tap fccode9, and creating one needs root. \
+             8 tap(s) exist and 8 have carrier, so the slots below this one were taken"
+        ));
+        assert!(vm_slot_shortage(
+            "placing this session in a firecode VM: slots below this one were taken"
+        ));
+        // Not the shortage: the boot queue timing out, a missing CLI, a dead guest.
+        assert!(!vm_slot_shortage(
+            "no VM boot slot came free in 30 min; run it on a host session instead"
+        ));
+        assert!(!vm_slot_shortage(
+            "there is no `firecode` on this host's PATH (nor $FIRECODE_BIN)"
+        ));
+        assert!(!vm_slot_shortage("the VM is up but takes no command"));
     }
 
     /// A daemon already up for the folder decides where a start it was given no placement for
@@ -4335,6 +4415,7 @@ mod tests {
             None,
             Some(Placement::Host),
             &can,
+            None,
         );
         assert_eq!(placement, Placement::Host);
         let (_, why) = said.expect("the join is worth a line");
@@ -4346,6 +4427,7 @@ mod tests {
             None,
             Some(Placement::Host),
             &can,
+            None,
         );
         assert_eq!(placement, Placement::Firecode);
         assert_eq!(said, None);
