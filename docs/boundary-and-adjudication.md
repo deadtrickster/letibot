@@ -359,7 +359,8 @@ point that stands for a person's confirmation must not be selectable by a string
 confirmation is recorded with the project and the session, so it survives a restart and is read aloud
 at every startup. `--mode allow-all` is the other door to it: the operator typed the word, so a host
 placement takes it as that confirmation (`ALLOW_ALL_HERE`) instead of refusing a confinement only a
-firecode VM can supply, and says so on the open's notes. `Mode::UNSEEN_PROJECT` is `automode`: a
+firecode VM can supply, and says so on the open's notes. The point is then the session's own, like
+a typed `/mode`, and a later run without the flag brings it back. `Mode::UNSEEN_PROJECT` is `automode`: a
 project root with no row is judged by the
 model, not put to a person. On a box with no oracle that point cannot be carried and the open
 **refuses by name**, naming `[gatekeeper] endpoint` and `--oracle` - it does not fall back to
