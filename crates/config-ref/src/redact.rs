@@ -145,6 +145,36 @@ secrets = [\"github\"]
         assert!(r.text.contains("[\"github\"]"), "{}", r.text);
     }
 
+    /// An operator who moves a token to a file comments the old line out, and it is still the token.
+    #[test]
+    fn a_commented_out_header_is_redacted_and_prose_is_not() {
+        let text = "\
+[mcp.knowledge]
+url = \"https://h/mcp\"
+# headers = { Authorization = \"Bearer fake-mcp-token-0123\" }
+#Authorization = \"Bearer fake-mcp-token-4567\"
+# the key is in the vault
+";
+        let r = redact(text, Format::Toml).unwrap();
+        assert!(!r.text.contains("fake-mcp-token"), "{}", r.text);
+        assert!(r.text.contains("# the key is in the vault"), "{}", r.text);
+        assert!(r.text.contains("https://h/mcp"), "{}", r.text);
+        assert_eq!(r.count, 2, "{}", r.text);
+    }
+
+    /// The parser's own message quotes the line it stopped at, which can be the header's.
+    #[test]
+    fn a_broken_files_refusal_names_the_line_and_never_quotes_it() {
+        let text = "[mcp.a]\nurl = \"https://h/mcp\"\n\
+                    headers = { Authorization = \"Bearer fake-mcp-token-0123\"\n";
+        let shown = redact(text, Format::Toml).unwrap_err();
+        let edited = crate::edit::apply(text, &Default::default()).unwrap_err();
+        for e in [shown, edited] {
+            assert!(!e.contains("fake-mcp-token"), "{e}");
+            assert!(e.contains("line 3"), "{e}");
+        }
+    }
+
     /// A file that does not parse is refused, because a line pass would guess which half of a
     /// line is the value.
     #[test]

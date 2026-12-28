@@ -263,3 +263,51 @@ fn explain_a_near_miss_suggests_the_real_key() {
         "{e}"
     );
 }
+
+/// The card's diff and its two panels carry the lines beside a change, and a key or a header can be
+/// one of them.
+#[test]
+fn a_proposals_diff_and_panels_redact_the_lines_beside_the_change() {
+    let dir = temp("diff-redacts");
+    let text = "[mcp.knowledge]\nurl = \"https://h/mcp\"\n\
+                headers = { Authorization = \"Bearer fake-mcp-token-0123\" }\n\
+                timeout_seconds = 30\n";
+    std::fs::write(dir.join("leticode.toml"), text).unwrap();
+    std::fs::write(dir.join("providers.toml"), PROVIDERS).unwrap();
+    let desk = SessionConfig::at(&dir);
+    for (file, key, value, secret) in [
+        (
+            "leticode.toml",
+            "mcp.knowledge.timeout_seconds",
+            "60",
+            "fake-mcp-token",
+        ),
+        (
+            "providers.toml",
+            "shadow.answer_reads",
+            "true",
+            "sk-do-not-show-me",
+        ),
+    ] {
+        let p = desk.propose(file, &edits(&[(key, value)], &[])).unwrap();
+        for shown in [&p.diff, &p.preview[0].before, &p.preview[0].after] {
+            assert!(!shown.contains(secret), "{shown}");
+            assert!(shown.contains("<redacted>"), "{shown}");
+        }
+        assert!(p.diff.contains(&format!("= {value}")), "{}", p.diff);
+        // What a yes writes is the file itself, not what the card showed.
+        assert!(p.text.contains(secret), "the write keeps the value");
+    }
+    // A change nobody could see on the card is refused rather than asked about blind.
+    let e = desk
+        .propose(
+            "leticode.toml",
+            &edits(
+                &[("mcp.knowledge.headers.Authorization", "\"fake-other\"")],
+                &[],
+            ),
+        )
+        .unwrap_err();
+    assert!(e.contains("credential"), "{e}");
+    assert!(!e.contains("fake-"), "{e}");
+}

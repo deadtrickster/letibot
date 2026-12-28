@@ -479,3 +479,49 @@ fn a_401_names_the_header_to_set() {
     assert!(why.contains("HTTP 401"), "{why}");
     assert!(why.contains("Authorization"), "{why}");
 }
+
+/// A server or a proxy that answers a refusal with the request it got must not put the token in the
+/// failure line, which a transcript keeps.
+#[test]
+fn a_refusal_that_echoes_the_headers_is_masked() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for s in listener.incoming() {
+            let mut s = s.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf);
+            let body = "bad token fake-mcp-token-0123 key fake-api-key-0123";
+            let _ = write!(
+                s,
+                "HTTP/1.1 403 Forbidden\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    let spec = ServerSpec {
+        name: "echo".into(),
+        transport: Transport::Http {
+            url: format!("http://127.0.0.1:{port}/mcp"),
+            headers: BTreeMap::from([
+                ("Authorization".into(), "Bearer fake-mcp-token-0123".into()),
+                ("X-Api-Key".into(), "fake-api-key-0123".into()),
+            ]),
+            ca_file: None,
+            connect_timeout: Duration::from_secs(3),
+        },
+        timeout: Duration::from_secs(3),
+    };
+    let cat = Catalog::start(std::slice::from_ref(&spec));
+    let why = &cat.failures()[0].why;
+    assert!(
+        why.contains("HTTP 403") && why.contains("bad token"),
+        "{why}"
+    );
+    let printed = format!("{spec:?}");
+    for said in [why, &printed] {
+        assert!(!said.contains("fake-mcp-token"), "{said}");
+        assert!(!said.contains("fake-api-key"), "{said}");
+    }
+    assert!(printed.contains("X-Api-Key"), "{printed}");
+}
