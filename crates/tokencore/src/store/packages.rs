@@ -1,5 +1,5 @@
 //! Packages: one task over one or more projects. A `package` row carries what is true of the task,
-//! and one `package_change` row per project carries the repository, the branch and how far it got.
+//! and one `package_change` row per repository carries its project, the branch and how far it got.
 
 use rusqlite::{OptionalExtension, params};
 
@@ -19,12 +19,13 @@ CREATE TABLE IF NOT EXISTS package (
     updated_ms INTEGER NOT NULL
 );
 
--- **What a package does in one project** (schema 82): one repository, one branch.
+-- **What a package does in one repository** (schema 82): one branch. A project holds several
+-- repositories, so a package can have several changes in one project.
 CREATE TABLE IF NOT EXISTS package_change (
     package_id TEXT NOT NULL,
     -- the project's name when the change was recorded, registered or auto
     project    TEXT NOT NULL,
-    -- the main checkout, on this box
+    -- the main checkout on this box, or the remote of a repository with none here
     repo       TEXT NOT NULL,
     branch     TEXT NOT NULL,
     base_sha   TEXT NOT NULL,
@@ -32,7 +33,7 @@ CREATE TABLE IF NOT EXISTS package_change (
     state      TEXT NOT NULL,
     created_ms INTEGER NOT NULL,
     updated_ms INTEGER NOT NULL,
-    PRIMARY KEY (package_id, project)
+    PRIMARY KEY (package_id, repo)
 );
 CREATE INDEX IF NOT EXISTS package_change_by_project ON package_change (project);
 "#;
@@ -85,7 +86,7 @@ impl ChangeState {
     }
 }
 
-/// What a package does in one project.
+/// What a package does in one repository, and the project that is in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageChange {
     pub project: String,
@@ -170,8 +171,8 @@ impl Store {
                     "INSERT INTO package_change (package_id, project, repo, branch, base_sha,
                                                  state, created_ms, updated_ms)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                     ON CONFLICT(package_id, project) DO UPDATE SET
-                       repo = excluded.repo, branch = excluded.branch,
+                     ON CONFLICT(package_id, repo) DO UPDATE SET
+                       project = excluded.project, branch = excluded.branch,
                        base_sha = excluded.base_sha, state = excluded.state,
                        updated_ms = excluded.updated_ms",
                     params![
@@ -190,23 +191,23 @@ impl Store {
         })
     }
 
-    /// Move one change to `state`. Refused when the package has no change in `project`.
+    /// Move one change to `state`. Refused when the package has no change in `repo`.
     pub fn set_package_change_state(
         &self,
         id: &str,
-        project: &str,
+        repo: &str,
         state: ChangeState,
         now_ms: i64,
     ) -> Result<()> {
         self.write_tx_at("package", |tx| {
             let moved = tx.execute(
                 "UPDATE package_change SET state = ?3, updated_ms = ?4
-                 WHERE package_id = ?1 AND project = ?2",
-                params![id, project, state.word(), now_ms],
+                 WHERE package_id = ?1 AND repo = ?2",
+                params![id, repo, state.word(), now_ms],
             )?;
             if moved == 0 {
                 return Err(StoreError::Refused(format!(
-                    "package `{id}` has no change in project `{project}`"
+                    "package `{id}` has no change in `{repo}`"
                 )));
             }
             tx.execute(
@@ -220,16 +221,13 @@ impl Store {
     /// One package by id, or `None`.
     pub fn package(&self, id: &str) -> Result<Option<PackageRow>> {
         Ok(self
-            .read_packages("WHERE p.id = ?1 ORDER BY c.created_ms, c.project", [id])?
+            .read_packages("WHERE p.id = ?1 ORDER BY c.created_ms, c.repo", [id])?
             .pop())
     }
 
     /// Every package, the last moved first.
     pub fn packages(&self) -> Result<Vec<PackageRow>> {
-        self.read_packages(
-            "ORDER BY p.updated_ms DESC, p.id, c.created_ms, c.project",
-            [],
-        )
+        self.read_packages("ORDER BY p.updated_ms DESC, p.id, c.created_ms, c.repo", [])
     }
 
     /// `tail` keeps one package's lines together, which is what folds them into one row.

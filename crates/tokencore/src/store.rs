@@ -3484,7 +3484,7 @@ impl Store {
             }
         }
         if from < 82 {
-            // v82: packages and their change per project. Additive: new tables, box-wide, so the
+            // v82: packages and their change per repo. Additive: new tables, box-wide, so the
             // v48 arm's rule keeps them out of a set's project file.
             if split::holds_for(file, "package")
                 && self.probe(
