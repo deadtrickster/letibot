@@ -566,15 +566,12 @@ pub const TMPFS_HOME: &str = "/run/letibot/home";
 
 /// The directory the system's `ssh_config` includes, one drop-in per file. OpenSSH refuses an
 /// included file owned by neither root nor the user who runs it, and in the view's user namespace
-/// the host's root is nobody: every file here answers `Bad owner or permissions on …`, so every
-/// `ssh` from a wide seat fails before it reaches a host. See [`drop_in_cover`] for what is put in
-/// its place.
+/// the host's root is nobody: every `ssh` from a wide seat fails before it reaches a host.
 pub const SSH_CONFIG_DROP_IN: &str = "/etc/ssh/ssh_config.d";
 
 /// The one file systemd puts in that directory, and the only one nothing is lost by dropping: it
-/// sets a `ProxyCommand` for `.host` and vsock machine names, which a session has none of. A drop-in
-/// with any other name is the operator's - their own `ProxyJump`, `Host` stanza or `IdentityFile` -
-/// and is copied instead of dropped.
+/// sets a `ProxyCommand` for `.host` and vsock machine names, which a session has none of. Any
+/// other name is the operator's own stanza, and is copied instead of dropped.
 pub const SYSTEMD_SSH_PROXY_DROP_IN: &str = "20-systemd-ssh-proxy.conf";
 
 /// What goes over the drop-in directory in a wide view, and why it is not always the same mount.
@@ -588,18 +585,9 @@ pub enum DropIns {
     Copy(PathBuf),
 }
 
-/// The mount for [`SSH_CONFIG_DROP_IN`], decided from what the directory actually holds.
-///
-/// The row's rule: cover it with a user-owned COPY, or empty when it holds only systemd's proxy
-/// drop-in. The mount has to be the user's, because OpenSSH accepts an included file only from root
-/// or from the user running it, and inside the view's user namespace the host's root is nobody.
-///
-/// `temp` is where the copy is built (this process's own temp directory, which is the HOST's, since
-/// the argv is built outside the view), and `copy_allowed` is false for an argv that will run on
-/// another machine: a path this process made is not there.
-///
-/// bwrap creates a mount point that is missing in the operator's REAL tree, so a directory this host
-/// does not have gets no mount at all.
+/// The mount for [`SSH_CONFIG_DROP_IN`]: a user-owned copy, empty when the directory holds only
+/// systemd's drop-in, nothing when there is nothing to keep. The copy is built under `temp`, and
+/// only when `copy_allowed` - OpenSSH takes an included file only from root or from that user.
 pub fn drop_in_cover(dir: &Path, temp: &Path, copy_allowed: bool) -> DropIns {
     if !dir.is_dir() {
         return DropIns::Nothing;
@@ -639,9 +627,8 @@ pub fn drop_in_cover(dir: &Path, temp: &Path, copy_allowed: bool) -> DropIns {
 }
 
 /// A user-owned copy of `files` under `temp`, rebuilt when the originals change. One directory per
-/// host, not one per spawn: a session spawns a command per call, and a copy per call would be a
-/// directory per call in the operator's temp. The name a copy is filed under says which build made
-/// it, so a restart after an upgrade does not reuse an older copy's directory.
+/// host, not one per spawn. The name a copy is filed under says which build made it, so a restart
+/// after an upgrade does not reuse an older copy's directory.
 fn copy_drop_ins(files: &[PathBuf], temp: &Path) -> Option<PathBuf> {
     let dest = temp.join("letibot-ssh-config.d");
     let mut want = String::new();
@@ -886,11 +873,8 @@ pub fn room_files() -> Vec<PathBuf> {
 }
 
 /// The directory to cover whole for a room file, when it is the room's own: a room socket and the
-/// lease and token beside it vanish when the coordinator stops, and a bind whose destination has
-/// gone refuses the start (`bwrap: Can't bind mount /oldroot/dev/null on ...`) or leaves the mount
-/// point bwrap made in the operator's own tree. One empty filesystem over the directory names
-/// nothing its owner can remove. A room file in a directory the view holds something of - the
-/// store, a project, `$HOME` - keeps the per-file mask.
+/// lease and token beside it vanish when the coordinator stops, and a bind whose destination is
+/// gone refuses the start. A room file beside what the view holds keeps the per-file mask.
 fn room_dir_to_cover(view: &ViewSpec, p: &Path) -> Option<PathBuf> {
     let dir = p.parent()?;
     if dir.is_dir() && room_dir_is_the_rooms_own(view, dir) {
@@ -1081,14 +1065,9 @@ pub const NETWORK_ROOTS: &[&str] = &[
 /// would be wrong in both directions, a keep list only in the visible one.
 pub const KEEP_ENV: &[&str] = &["PATH", "TERM", "LANG", "LC_ALL", "TZ"];
 
-/// The pair that dials the user's own systemd manager: `systemctl --user` and friends read
-/// `$DBUS_SESSION_BUS_ADDRESS`, then `$XDG_RUNTIME_DIR/bus`. Computed from the uid, not
-/// inherited, because the daemon's own `XDG_RUNTIME_DIR` is a scratch directory in tests and
-/// under the gate.
-///
-/// Whether the SOCKET is there is the mount view's answer: a wide seat sees
-/// `/run/user/<uid>/bus`, and a tight view's fresh `/run` has none, so `systemd-run --user` there
-/// reads as the absent manager it is.
+/// The pair that dials the user's own systemd manager: `systemctl --user` reads
+/// `$DBUS_SESSION_BUS_ADDRESS`, then `$XDG_RUNTIME_DIR/bus`. Computed from the uid, not inherited,
+/// because the daemon's own `XDG_RUNTIME_DIR` is a scratch directory in tests and under the gate.
 pub fn user_bus_env() -> [(&'static str, String); 2] {
     // SAFETY: `getuid` cannot fail and takes no arguments.
     let rd = format!("/run/user/{}", unsafe { libc::getuid() });
@@ -1194,15 +1173,9 @@ impl ViewSpec {
         self
     }
 
-    /// Put a grant in the view. A READ-ONLY one for a path the view already holds at a write is
-    /// not added: it adds no reach, and bwrap's later `--ro-bind-try` over the earlier `--bind` is
-    /// what turned every write in a session's own workspace into `EROFS`. One that would COVER a
-    /// writable root is kept - it does add the reads beside it - and `pieces_of` binds the writable
-    /// root again after it.
-    ///
-    /// A WIDE view keeps every grant, because it binds none of them (the machine is already there)
-    /// and a masked store's hole is built from this list: the ssh pair and a granted file inside
-    /// the config directory are readable only because a grant names them.
+    /// Put a grant in the view. A read-only one for a path the view already holds at a write is not
+    /// added: it adds no reach, and a later `--ro-bind-try` over the earlier `--bind` turns a write
+    /// there into `EROFS`. A wide view keeps them all, its masked holes being built from this list.
     pub fn granting(mut self, grant: Grant) -> ViewSpec {
         if matches!(grant, Grant::ReadOnly { .. })
             && !self.wide
@@ -1241,10 +1214,9 @@ impl ViewSpec {
         self
     }
 
-    /// Whether this view already holds `path` at a WRITE: the project root, a home of its own, and
-    /// every read-write grant. Read-only roots and a session's children's spills are inside it and
-    /// not writable, so they answer false - a path there is not one the view already lets a write
-    /// land in. A wide view holds the machine and answers true for everything.
+    /// Whether this view already holds `path` at a write: the project root, a home of its own, and
+    /// every read-write grant. Read-only roots and a child's spills answer false. A wide view holds
+    /// the machine and answers true for everything.
     pub fn holds_writable(&self, path: &Path) -> bool {
         if self.wide {
             return true;
@@ -1256,8 +1228,7 @@ impl ViewSpec {
 
     /// Every root this view holds read-write at its own host path: the project, each read-write
     /// grant, a stable mount and a home of the session's own. Not its `/tmp`, which the view holds
-    /// at `/tmp` and not at the host path a tool names - so a path there is not one this view
-    /// already lets a write land in under that spelling.
+    /// at `/tmp` and not at the host path a tool names.
     fn writable_roots(&self) -> Vec<PathBuf> {
         let mut out = vec![self.project.clone()];
         out.extend(self.grants.iter().filter_map(|g| match g {
@@ -1274,12 +1245,8 @@ impl ViewSpec {
     }
 
     /// The binds that make this view writable, as `(binding, source, destination)`: the project at
-    /// its own path, and every read-write grant and stable mount where it is mounted. A home of the
-    /// session's own is left out because its bind comes AFTER the grants, so no grant can cover it.
-    /// `pieces_of` reads this to release a writable root a read grant would otherwise take away, and
-    /// `binding` is the flag the view makes that bind with: a grant or a stable mount is bound `-try`
-    /// because a vanished source must not refuse the whole argv, and a re-bind that said plain
-    /// `--bind` would put that failure back in the one place the file's own comment guards against.
+    /// its own path, and every read-write grant and stable mount where it is mounted. A grant or a
+    /// stable mount is bound `-try`, because a vanished source must not refuse the whole argv.
     pub fn writable_binds(&self) -> Vec<(Binding, PathBuf, PathBuf)> {
         let mut out = vec![(Binding::Hard, self.project.clone(), self.project.clone())];
         for g in &self.grants {
@@ -1301,17 +1268,8 @@ impl ViewSpec {
     }
 
     /// The second way alone: the read-only bind at `path` would cover a path this view holds at a
-    /// write, and bwrap's mount covers everything under its destination. Such a grant still adds
-    /// reach - the reads beside the writable root - so it is kept and bound, and `pieces_of` binds
-    /// the writable root again after it. Together with [`Self::holds_writable`] this is the whole of
-    /// "a read grant never takes reach away".
-    ///
-    /// Compared at the DESTINATION, not at the host path: `/var/run/x` and `/run/x` are one mount
-    /// target, so a read-write grant of either is covered by a read grant of the other.
-    ///
-    /// A wide view answers `true` for everything, because the machine is inside it - which no caller
-    /// but a filtered one reads: `pieces_of` drops a wide view's read-only grants by
-    /// [`Self::holds_writable`] before it asks, and `ViewSpec::granting` never adds one there.
+    /// write, since a mount covers everything under its destination. Compared at the destination,
+    /// so `/var/run/x` and `/run/x` are one target, and `pieces_of` re-binds that root after it.
     pub fn read_only_covers_a_writable_root(&self, path: &Path) -> bool {
         if self.wide {
             return true;
@@ -1322,23 +1280,9 @@ impl ViewSpec {
             .any(|(_, _, dest)| dest.starts_with(&at))
     }
 
-    /// Whether a read-only bind of `path` would land on or under one of the view's OWN filesystems,
-    /// which is where a read grant adds nothing and can only take something away.
-    ///
-    /// AT OR UNDER `/run`, `/dev` and `/proc`, because those hold the view's own state and the
-    /// session's own writable corners: the agent socket, a tmpfs `$HOME` and every stable mount
-    /// under `/run`; the writable `/dev/shm`, `/dev/mqueue` and `/dev/pts`; and a procfs that shows
-    /// this command's processes and nobody else's (`/proc/self`). A bind at any of those names lands
-    /// after the view's own and hides it - `/dev/shm` went read-only exactly as the workspace did.
-    ///
-    /// EXACTLY at `/tmp` and `/var/tmp`, and the sentence that makes that true: their contents are
-    /// scratch the session owns, so a bind INSIDE one of them is a real widening - the host's path
-    /// appears at that name - and it takes only the name it names. Under `/var/tmp` (a fresh tmpfs
-    /// per command) nothing of the session's can be there before the command starts. Under `/tmp` it
-    /// can: a session whose `/tmp` is its own directory may already hold a file at that name, and the
-    /// bind then hides it and refuses writes to that name until the grant is revoked - the cost of the
-    /// widening, taken knowingly, on a name the session itself asked the host for. The view's `/tmp`
-    /// ITSELF is still never bound.
+    /// Whether a read-only bind of `path` would land on or under one of the view's own filesystems,
+    /// where a read grant adds nothing and can only take something away: `/run`, `/dev` and `/proc`
+    /// at or under, and `/tmp` and `/var/tmp` exactly, whose contents are session scratch.
     pub fn read_only_binds_a_fresh_filesystem(&self, path: &Path) -> bool {
         if self.wide {
             return false;
@@ -1352,23 +1296,9 @@ impl ViewSpec {
         at == Path::new("/tmp") || at == Path::new("/var/tmp")
     }
 
-    /// Would a READ-ONLY grant for `path` add any reach? The question the two grant doors ask - the
-    /// card, and the runtime that binds an answer - and a different one from the ARGV's, which only
-    /// asks whether a bind would take a write away.
-    ///
-    /// A tight view holds the workspace, a home of its own and its read-write grants, so the answer
-    /// is *not already writable*: a bind over a path a write lands in adds nothing and only takes
-    /// the write away. It is also *no* for a path that names one of the view's own fresh filesystems
-    /// (see [`Self::read_only_binds_a_fresh_filesystem`]): the host's directory there is not in the
-    /// view, so there is nothing for a grant to add.
-    ///
-    /// A wide view holds the machine and binds no read grant at all, so writability says nothing
-    /// about reach there. What such a grant can still add is a path INSIDE a mask, and of the masks
-    /// a seat draws only one is built from the grant list: `config_dir::readable` leaves through
-    /// `~/.config/letibot` every granted path that is `dir` itself or under it - which is how a
-    /// host's identity file answered for on a card, or a `--grant-ro`, shows through a mask present
-    /// in every seat. A path wider than the mask adds nothing (the mask still empties its own
-    /// subtree), and neither does the directory itself, which that rule never includes.
+    /// Would a read-only grant for `path` add any reach? The question the card and the binding door
+    /// ask. A tight view: not already writable, and no path in one of the view's own fresh
+    /// filesystems. A wide view: a path inside the `~/.config/letibot` mask, never the mask itself.
     pub fn read_grant_adds_reach(&self, path: &Path) -> bool {
         if !self.wide {
             return !self.holds_writable(path) && !self.read_only_binds_a_fresh_filesystem(path);
@@ -1751,10 +1681,9 @@ impl Boundary {
                 Egress::Host { why } => format!("the host's network, by decision — {why}"),
             }
         ));
-        // The user bus is part of what the environment carries, and it belongs to
-        // the VIEW and not to the namespace table: the wide seat holds the socket unmasked
-        // and is handed the address; the tight view's fresh `/run` holds no socket, and no
-        // pointer is offered either. A model decides `systemd-run --user` from this line.
+        // The user bus belongs to the VIEW and not to the namespace table: a wide seat holds the
+        // socket unmasked and is handed the address; a tight view's fresh `/run` gets neither. A
+        // model decides `systemd-run --user` from this line.
         if self.platform == Mechanism::Namespaces {
             let bus = user_bus_env();
             s.push_str(&format!(
@@ -2248,9 +2177,8 @@ pub enum Session {
     Detached,
     Kept,
     /// A process its client holds outright for its whole life: the pipes, the group, the kill. It
-    /// keeps the detached session and loses `--die-with-parent`, whose parent is the THREAD that
-    /// forked it — a client starts its server from a worker thread that ends as soon as the start
-    /// returns, and that SIGKILLs a server which is alive and answering.
+    /// keeps the detached session and loses `--die-with-parent`, whose parent is the thread that
+    /// forked it and ends as soon as the start returns.
     Owned,
 }
 
@@ -2624,7 +2552,7 @@ impl Bwrap {
         Bwrap::probe(ViewSpec::project_only(root), Egress::Denied)
     }
 
-    /// A boundary measured on ANOTHER machine, out of what [`probe_script`] printed there: the
+    /// A boundary measured on another machine, out of what [`probe_script`] printed there: the
     /// helper and the namespaces are that kernel's and the denominator is that box's own
     /// inodes, so the script prints both. The view's paths are checked at spawn, not here.
     pub fn measured_on_a_host(helper: PathBuf, boundary: Boundary) -> Result<Bwrap, ExecError> {
@@ -2790,14 +2718,9 @@ pub const GRANT_GLOBS: &[&str] = &[
     "$HOME/Projects/llama.cpp/build-*",
 ];
 
-/// The two refusals a command makes inside the wide seat that read as the user's own fault, and
-/// are the boundary's: `ssh` refusing a config or a key as not owned by you, and a build refusing a
-/// shared cache. Both have one cause - a user namespace maps an identity it does not carry to the
-/// overflow uid, so a file written by root (or by another namespace) reads here as `nobody` -
-/// and both have a remedy that is not "turn the check off".
-///
-/// Read off a command's OUTPUT, like [`Confinement::launcher_failure`], because that is the only
-/// channel a refused command has. `None` when neither sentence is there.
+/// The two refusals a command makes inside the wide seat that read as the user's own fault, and are
+/// the boundary's: `ssh` refusing a config or a key as not owned by you, and a build refusing a
+/// shared cache. Both come of an overflow uid; `None` when neither sentence is in the output.
 pub fn seat_ownership_note(output: &str) -> Option<String> {
     let refused_ssh = output.lines().find(|l| {
         let l = l.trim();
@@ -2836,10 +2759,9 @@ pub fn seat_ownership_note(output: &str) -> Option<String> {
     ))
 }
 
-/// The one script a remote probe runs: the same readback the local probe runs, plus the two
-/// facts a view needs (where that home is, which toolchain directories exist), the paths the caller
-/// wants asked about, and the denominator read outside the boundary. Nothing writes: a probe is a
-/// read.
+/// The one script a remote probe runs: the same readback the local probe runs, plus the two facts a
+/// view needs (where that home is, which toolchain directories exist), the paths the caller wants
+/// asked about, and the denominator read outside the boundary. Nothing writes: a probe is a read.
 pub fn probe_script(view: &ViewSpec, egress: &Egress, also: &[String]) -> String {
     let mut s = String::new();
     s.push_str("b=$(command -v bwrap 2>/dev/null || true)\n");
@@ -3052,14 +2974,9 @@ pub(crate) fn prepared(mut view: ViewSpec) -> Result<ViewSpec, ExecError> {
     {
         *d = c;
     }
-    // Every path the view NAMES - a grant, a mask, a protection, a cover - is made real: bwrap
-    // creates a mount's DESTINATION through the spelling, and one destination under a link whose
-    // target is not in the view refuses the WHOLE argv. A path that does not resolve is made real
-    // down to its deepest existing parent and the rest re-joined.
-    //
-    // A grant and a `covered` dir's kept NAME keep their last component as written
-    // (`made_real_name`): both exist so a program can spell them, and the last component is often
-    // a symlink itself.
+    // Every path the view names is made real: bwrap creates a mount's destination through the
+    // spelling, and one under a link whose target is not in the view refuses the whole argv. A
+    // grant and a covered dir's kept name keep their last component, often a symlink itself.
     for g in view.grants.iter_mut() {
         *g.path_mut() = made_real_name(g.path());
     }
@@ -3095,8 +3012,7 @@ fn made_real_name(path: &Path) -> PathBuf {
 
 /// [`Path::canonicalize`] for a path that may not be there: the deepest ancestor that resolves,
 /// with the rest of the spelling re-joined. A view names stores that may have been removed and
-/// must still be masked, and a path spelled through a symlink has to be the directory the view
-/// will really hold - see [`prepared`] for what a link costs when it is left in the argv.
+/// must still be masked, and a link left in the argv costs a mount - see [`prepared`].
 fn made_real(path: &Path) -> PathBuf {
     let mut head = path.to_path_buf();
     let mut rest: Vec<std::ffi::OsString> = Vec::new();
@@ -3391,11 +3307,9 @@ fn build_argv_with_program(
     .collect()
 }
 
-/// The one builder, in pieces: the local argv, the pane's argv and a command on another
-/// machine all come out of here. `helper` is a [`Piece`] because a remote probe has to spell
-/// it `"$(command -v bwrap)"`, which is not known here until that script has run. `secrets` says a
-/// `--setenv` payload arrives on [`SECRET_FD`] whatever these pairs are called, which is what a
-/// value a file or a command gave needs: its provenance is the secret, not its name.
+/// The one builder, in pieces: the local argv, the pane's argv and a command on another machine all
+/// come out of here. `helper` is a [`Piece`], because a remote probe spells it `"$(command -v
+/// bwrap)"`, unknown until that script runs; `secrets` says a payload arrives on [`SECRET_FD`].
 #[allow(clippy::too_many_arguments)] // one argv: every argument here decides a mount in it
 fn pieces_of(
     helper: Piece,
@@ -3451,8 +3365,7 @@ fn pieces_of(
         arg(&mut a, "/proc");
         // The system's ssh drop-ins, covered before any `ssh` can read them: see
         // [`SSH_CONFIG_DROP_IN`] and [`drop_in_cover`]. After the bind of `/`, so what is mounted
-        // here is what the view holds, and the copy a drop-in needs is this process's own (a remote
-        // one is made on the machine that runs it, so no copy is offered there).
+        // here is what the view holds, and the copy is this process's own - a remote one makes its.
         cover_drop_ins(
             &mut a,
             Path::new(SSH_CONFIG_DROP_IN),
@@ -3520,20 +3433,11 @@ fn pieces_of(
     for g in &view.grants {
         // `-try`, because a grant names a path that may not be there: an operator's `~/.gitconfig`
         // on a box whose home is a fixture one, a toolchain a build removed. bwrap refuses the
-        // WHOLE argv when a source is missing, so one absent dotfile would stop the session from
-        // opening at all.
+        // whole argv over a missing source, so one absent dotfile would stop the session opening.
         match g {
-            // A read grant never takes reach away, so one over a path the view already binds
-            // read-write is not in the argv at all: it adds no reach, and bwrap's later
-            // `--ro-bind-try` over the earlier `--bind` is what turned every write in a session's
-            // own workspace into `EROFS`. See [`ViewSpec::holds_writable`].
-            //
-            // Same for a path that lands on or under one of the view's OWN filesystems: the host's
-            // directory there is not the view's, and a bind would hide or narrow what the view keeps
-            // there instead of adding reach. `/run`, `/dev` and `/proc` are at-or-under (the socket,
-            // `shm`, the command's own procfs); `/tmp` and `/var/tmp` are exact, because their
-            // contents are the session's scratch and a bind at a name inside one of them is a real
-            // widening - see [`ViewSpec::read_only_binds_a_fresh_filesystem`] for the cost it takes.
+            // A read grant never takes reach away: one over a path the view already binds
+            // read-write, or on or under one of its own filesystems, is not in the argv at all.
+            // See [`ViewSpec::holds_writable`] and `read_only_binds_a_fresh_filesystem`.
             Grant::ReadOnly { .. }
                 if view.holds_writable(g.path())
                     || view.read_only_binds_a_fresh_filesystem(g.path()) => {}
@@ -3563,23 +3467,9 @@ fn pieces_of(
             }
         }
     }
-    // And the writable roots again, over any read grant that would have covered one: a mount
-    // covers everything under its destination, so a read grant of a directory ABOVE the workspace
-    // binds the workspace read-only with it. Re-bound last, so the last word about every writable
-    // root is read-write.
-    //
-    // The invariant, exactly, because "no writable path becomes read-only" is too broad to be true:
-    // after this argv, no read grant has left a WRITABLE DESTINATION read-only. Those are the project
-    // and every read-write grant and stable mount on their own paths (released here), the session's
-    // `/tmp` when it is a bind of its own directory (released here, see `writable_binds`), and the
-    // view's own filesystems - `/tmp` and `/var/tmp` exactly, `/run`, `/dev` and `/proc` at or under -
-    // for which a read grant is not bound at all (see `read_only_binds_a_fresh_filesystem`, which also
-    // says why `/tmp` and `/var/tmp` keep the narrower rule). What still lands after all of this is
-    // the operator's fence, which is not a grant: masks, `protecting` and `hidden` paths.
-    //
-    // Each re-bind carries the flag its OWN bind above used: a `[boundary] grants_rw` path or a
-    // stable mount that has gone must stay a `-try` here too, or this line turns a root that merely
-    // became read-only into an argv bwrap refuses whole - every later command failing.
+    // And the writable roots again, over any read grant that would have covered one: a mount covers
+    // everything under its destination, and each re-bind carries the flag its own bind above used,
+    // so a gone `grants_rw` path stays a `-try`. Masks and protections land after this, not grants.
     let covering: Vec<PathBuf> = view
         .grants
         .iter()
@@ -3655,9 +3545,8 @@ fn pieces_of(
                     }
                 }
                 // The session's config directory keeps the ssh pair readable — the host keys, which
-                // `ssh` opens before it authenticates, and `keys/`, the identity files the operator
-                // put there for this — and any file granted inside it. Everything else in it stays
-                // under the empty tmpfs, the providers file and the seed included.
+                // `ssh` opens before it authenticates, and `keys/` — and any file granted in it.
+                // Everything else in it stays under the empty tmpfs, the providers file included.
                 if p.ends_with(super::config_dir::CONFIG_REL) {
                     for e in super::config_dir::readable(p, view.grants.iter().map(|g| g.path())) {
                         arg(&mut a, "--ro-bind-try");
@@ -3691,10 +3580,9 @@ fn pieces_of(
         arg(&mut a, "--tmpfs");
         arg(&mut a, c.dir.display().to_string());
         for k in &c.kept {
-            // Read-WRITE, and `-try`: connecting to a unix socket needs write permission on it (a
+            // Read-write, and `-try`: connecting to a unix socket needs write permission on it (a
             // read-only mount answers `EROFS`), and the door may be gone, which is not a failure.
-            // Bound to its NAME inside the covered directory, so the spelling the socket was
-            // handed to us in cannot decide whether the door is there.
+            // Bound to its name inside the covered directory, whatever spelling it arrived in.
             if let Some(name) = k.file_name()
                 && k.exists()
             {
@@ -3834,13 +3722,9 @@ fn pieces_of(
         arg(&mut a, "TMPDIR");
         arg(&mut a, d.display().to_string());
     }
-    // The user's systemd bus. A wide seat is this machine as this user, and the view
-    // does not mask `/run/user/<uid>/bus` — the `--clearenv` above was the only thing
-    // keeping a command from dialing it, and a project rule that runs its servers under
-    // `systemd-run --user` needs the address to dial at all. A tight view gets no pair:
-    // its `/run` is a fresh tmpfs with no socket in the view, and a pointer to a bus the
-    // view does not hold reads as a broken manager rather than an absent one. The caller's
-    // own pairs come after, so a declared `XDG_RUNTIME_DIR` still wins, in either arm.
+    // The user's systemd bus: a wide seat is this machine as this user and does not mask
+    // `/run/user/<uid>/bus`, which `systemd-run --user` needs to dial. A tight view gets no pair,
+    // its fresh `/run` holding no socket; the caller's own pairs come after, so theirs still wins.
     if view.wide {
         match env {
             EnvSource::Process => {

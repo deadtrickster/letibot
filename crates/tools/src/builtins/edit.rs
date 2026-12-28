@@ -1,5 +1,4 @@
-//! `edit`: replace exact text in a file, and answer a miss with what is actually there. The first tool
-//! that can change the operator's tree, so the order of its checks is the design:
+//! `edit`: replace exact text in a file, and answer a miss with what is actually there.
 //! ```text
 //!   arguments (clause 2, in the runtime)
 //!     → the GATE (clause 4, in the runtime) - refuses with no adjudicator
@@ -9,9 +8,8 @@
 //!             → those lines shown, and current?  no  → the range to read
 //!               → apply, atomically
 //! ```
-//!
-//! Every `no` says more than the `yes`: a good miss report beats a model guessing at a file it is about
-//! to write. [`crate::files`] holds one fingerprint per shown line; an unseen or moved region is refused.
+//! Every `no` says more than the `yes`: a good miss report beats a model guessing. [`crate::files`]
+//! holds one fingerprint per shown line; an unseen region is refused.
 
 use serde_json::Value;
 
@@ -303,8 +301,7 @@ fn batch(ctx: &mut InvokeCtx<'_>, path: &str, args: &Value) -> Invocation {
     let disk_lines = display_lines(&file.lf).len();
     // Which line of the file on disk each line of `text` came from, `0` for text a step of this
     // batch wrote. A refusal must name the disk: the `read offset=` it tells the model to call is
-    // aimed at the file, not at this buffer. Line 161 of the text step 1 left is line 160 of the
-    // file, and a hint at 161 shows the wrong line.
+    // aimed at the file, not at this buffer, or a hint shows the wrong line.
     let mut disk_of: Vec<usize> = (1..=disk_lines).collect();
     // The shown-lines gate over a batch's steps: each step is checked against the text as the steps
     // before it left it, on a checkout of the ledger that is thrown away unless the whole batch
@@ -609,8 +606,8 @@ fn class_explains(class: &SpanClass, shown_read: bool) -> String {
 }
 
 /// The one `read` that shows a range, spelled as the call: path and all. A hint that named only
-/// `offset` and `limit` made the model rebuild the call, and the 4,022 refusals of this kind show
-/// that it often rebuilt it wrong - a range aimed at the file it had in mind, not the one named.
+/// `offset` and `limit` made the model rebuild the call and often wrongly - a range aimed at the
+/// file it had in mind, not the one named.
 fn read_call(path: &str, offset: usize, limit: usize, column: Option<usize>) -> String {
     let col = match column {
         Some(c) => format!(", \"column_offset\": {c}"),
@@ -1810,9 +1807,9 @@ mod batch_tests {
         assert!(after.contains("line nine"), "{after}");
     }
 
-    /// Both halves at once, in a batch: a step above moved the line, and the only thing that ever
-    /// showed it was a search hit that has since gone stale. The refusal names the disk line and
-    /// says a read is what is missing, not that the session saw these lines and they moved.
+    /// Both halves at once, in a batch: a step above moved the line, and the only thing that
+    /// showed it is a search hit that is now stale. The refusal names the disk line and says a
+    /// read is what is missing, not that the session saw these lines and they moved.
     #[test]
     fn a_batch_names_the_disk_line_and_says_a_search_hit_is_all_that_showed_it() {
         let mut h = writable_harness();

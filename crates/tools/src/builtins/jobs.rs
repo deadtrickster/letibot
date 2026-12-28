@@ -138,10 +138,9 @@ pub(crate) fn resolve_job_in(jobs: &[JobView], asked: &str) -> Result<JobView, I
     }
 }
 
-/// Whether `asked` names a job in this session's own table - the id the daemon minted, the name
-/// the agent stated, or a name two of its jobs answer to - and none of them is the operator's own
-/// run. [`Picked::Unknown`] is the one answer that is not the session's: nothing it started is
-/// called that, so whatever the caller meant, it was not started here.
+/// Whether `asked` names a job in this session's own table, and none of them is the operator's
+/// own run. [`Picked::Unknown`] is not the session's: nothing it started is called that, so
+/// whatever the caller meant, it was not started here.
 fn owns_the_job(host: &dyn ProcessHost, asked: &str) -> bool {
     let jobs = host.jobs();
     match pick_job(&jobs, asked) {
@@ -444,9 +443,7 @@ fn secs(d: Duration) -> String {
 
 // -------------------------------------------------------------- job_list
 
-/// The two lines a `job_list` opens with: the denominator, and where the rest went when
-/// nothing is running. Pure so the wording is assertable without a host or a cgroup tree.
-///
+/// The two lines a `job_list` opens with. Pure so the wording is assertable without a host;
 /// `child_rows` means the listing carries a RUNNING child's open work, so the opening must not
 /// say `Nothing is running` about a tree that is.
 fn job_list_summary(
@@ -526,10 +523,8 @@ const PID_CAVEAT: &str = "\nA pid above is a host pid, which your shell cannot s
      PID namespace): `ps` and `kill` prove nothing about these jobs. Use `job_kill`.\n";
 
 /// `child` tags the row as one of the session's RUNNING children's, named the way the parent calls
-/// that child. A parent that reads one listing must not take a child's job for its own — the handle
-/// is the child's, and `job_kill` would refuse it — so the tag is on the row rather than in a header
-/// a reader may have scrolled past. `None` is this session's own job, which is every row this
-/// function built before there were child rows.
+/// that child. A parent must not take a child's job for its own — the handle is the child's and
+/// `job_kill` would refuse it — so the tag sits on the row. `None` is this session's own job.
 fn job_row_said(
     j: &JobView,
     said: &mut std::collections::HashSet<String>,
@@ -631,12 +626,8 @@ const CHILDREN_LEAD: &str = "\nyour RUNNING children hold work of their own, lis
      finished one-shot commands are not listed here: ask the child, or read its session's `job_list`.\n";
 
 /// One RUNNING child's part of the parent's listing: a header naming the child and counting what it
-/// holds, then its rows, each tagged. Empty when it holds nothing this listing shows, so a parent of
-/// three idle children gets its own answer and no section.
-///
-/// The rule is the tool's own rule applied to the child: open work always, backgrounded work only
-/// under `all`, and a finished one-shot command never — a parent asking what its children are HOLDING
-/// is not asking for their history.
+/// holds, then its rows, each tagged. Empty when it holds nothing this listing shows. Open work
+/// always, backgrounded work only under `all`, a finished one-shot command never.
 fn child_listing(
     label: &str,
     jobs: Vec<JobView>,
@@ -1193,9 +1184,8 @@ impl Tool for JobWait {
 }
 
 /// What a wait on a handle this session's own record explains is told: an ending, which is what a
-/// wait is for. `LOST_AT_RESTART` is the row a restart leaves - no process ever reported it and
-/// none will - so there is nothing to wait for and nothing is coming, which is exactly what the
-/// model needs in place of a handle its live table no longer holds.
+/// wait is for. `LOST_AT_RESTART` is the row a restart leaves, with nothing to wait for and
+/// nothing coming.
 fn recorded_job_answer(id: &str, state: &str) -> Invocation {
     if state == letibot_tokencore::store::LOST_AT_RESTART {
         return Invocation::ok(format!(

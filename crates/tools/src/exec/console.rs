@@ -1,14 +1,9 @@
-//! What the operator's console gives a command: their interactive shell, so their rc
-//! and its aliases apply, and the environment their terminal is described by.
-//!
-//! [`shell`] is `/bin/bash -ic` because only an interactive shell reads the rc; [`env`] forces every pager
-//! to [`PAGER`] so nothing waits for a keystroke that cannot arrive.
+//! What the operator's console gives a command: their interactive shell, so their rc and its
+//! aliases apply, and their terminal's environment, every pager forced to [`PAGER`].
 //!
 //! ```text
 //! alias ls='ls --color=auto'
 //! ```
-//!
-//! A model's `bash` call gets none of this: it has no terminal.
 
 /// The console's shell, interactive. `-i` is the whole of it: bash reads `~/.bashrc`
 /// for an interactive shell and no other, and a rc that guards itself returns

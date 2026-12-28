@@ -60,9 +60,8 @@ impl Tool for Pkill {
             );
         }
         // Answers for the machine the session's tools run on: local `/proc`, or the placement's
-        // table through its own backend, so the signals go to the placed machine. Matching
-        // locally would signal this box's processes that share a name; an unreachable host
-        // refuses by naming it.
+        // table through its own backend, so the signals go to the placed machine. Matching locally
+        // would signal this box's processes that share a name.
         let placed = ctx.backend.host_label();
         // A placed session's rows are the placed machine's, so this daemon's protected set and
         // this session's job pids - which name processes of the daemon's box - mark nothing
@@ -265,12 +264,9 @@ fn listing(
     s
 }
 
-/// The placed machine's kill path: the same report as the local loop above, but every
-/// step is a step on that machine - the pids are re-checked there with one `ps -p` before any
-/// signal, the signal goes with the machine's own `kill`, and what is still running after the
-/// grace is re-listed there. A machine that cannot be reached mid-kill says so per pid: a
-/// signal that may have been sent is not "already gone", and a re-check that failed sends
-/// nothing at all rather than signalling blind.
+/// The placed machine's kill path: every step is a step on that machine, where the pids are
+/// re-checked with one `ps -p` before any signal. A machine unreachable mid-kill says so per pid:
+/// a signal that may have been sent is not "already gone".
 fn placed_kill(
     ctx: &InvokeCtx<'_>,
     host: &str,

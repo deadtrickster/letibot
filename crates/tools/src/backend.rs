@@ -128,17 +128,15 @@ pub trait ExecBackend: Send + Sync {
     }
 
     /// The places a command here could write, at their own host paths: what this session's view
-    /// holds read-write. Read by [`crate::created`] to tell a tree the command made itself from one
-    /// that was already there. Empty for a backend whose writes are not on this host's filesystem -
-    /// a VM's copy and another machine's checkout are the child's own tree there.
+    /// holds read-write, read by [`crate::created`] to tell a tree the command made from one that
+    /// was already there. Empty where the writes are not on this host's filesystem.
     fn writable_places(&self) -> Vec<PathBuf> {
         Vec::new()
     }
 
     /// Re-decide the network a command gets, after the point moved. The argv was built at probe
     /// time, so a session that widened keeps the empty namespace it opened with and one that
-    /// narrowed keeps the host's network. `Ok(None)` where this backend's network is not the
-    /// session's to move - a VM, another machine, a host with no view.
+    /// narrowed keeps the host's. `Ok(None)` where the network is not this session's to move.
     fn reseat_egress(
         &self,
         _egress: crate::exec::confine::Egress,
@@ -197,11 +195,8 @@ pub trait ExecBackend: Send + Sync {
     }
 
     /// Would this session's own `read` show `path`? Two facts, because either alone lies:
-    /// [`Self::file_refusal`] is silent about a path outside a confined root (its `resolve`
-    /// answers `Outside`, which a caller reading it as "no refusal" takes for a yes), and a wide
-    /// root's fence refuses the letibot store by name. A harness that hands the model a note to
-    /// fetch must ask this first: the notes are read off the daemon's disk, which no session's
-    /// view reaches, so a `read` of one is refused.
+    /// [`Self::file_refusal`] is silent about a path outside a confined root, and a wide root's
+    /// fence refuses the letibot store by name. A caller handing the model a note must ask first.
     fn reads(&self, path: &std::path::Path) -> bool {
         if let Some(root) = self.root_path() {
             let root = std::path::Path::new(&root);
@@ -226,10 +221,9 @@ pub trait ExecBackend: Send + Sync {
         None
     }
 
-    /// The session's own checkout under any OTHER name this backend gives it. Empty for a session
-    /// whose tree has one name. A host with `stable_paths` mounts the tree at a fixed name and keeps
-    /// it elsewhere, so a path spelled either way is the session's own work and the gate, which
-    /// places a path by name, has to be told both.
+    /// The session's own checkout under any other name this backend gives it. Empty for a session
+    /// whose tree has one name; a host with `stable_paths` mounts the tree at a fixed name and
+    /// keeps it elsewhere, so the gate, which places a path by name, is told both spellings.
     fn workspace_aliases(&self) -> Vec<String> {
         Vec::new()
     }
@@ -249,21 +243,15 @@ pub trait ExecBackend: Send + Sync {
     }
 
     /// The session's scratch directory, where tools put working artifacts too big for the
-    /// transcript. Per-session, set by whoever opened the session. `None` by default, so a tool
-    /// that wants one gets a refusal rather than a guess - and the gate asks here too, so a session
-    /// writes its own overflow without a card; see
-    /// [`crate::adjudicate::AdjudicatedGate::with_session_spilldir`].
+    /// transcript. Per-session, set by whoever opened it. `None` by default, so a tool that wants
+    /// one gets a refusal; the gate asks here too so a session writes its own spill without a card.
     fn scratch_dir(&self) -> Option<String> {
         None
     }
 
     /// The temp directory this session's own commands were given, when the substrate made one for
     /// it: `<owner root>/tmp/session`, bound as a confined command's `/tmp` and removed at
-    /// [`Self::close`]. `None` by default, because a substrate that runs the tools on another
-    /// machine has no directory of this one's to name - and a path from here would make a write
-    /// THERE look like the session's own work. The gate asks here so it can call that directory
-    /// the session's own; see
-    /// [`crate::adjudicate::AdjudicatedGate::with_session_tmpdir`].
+    /// [`Self::close`]. `None` by default, because a substrate running elsewhere has none to name.
     fn session_tmp(&self) -> Option<String> {
         None
     }
@@ -275,10 +263,8 @@ pub trait ExecBackend: Send + Sync {
     }
 
     /// The directory whose `.env` and `.env.local` every command of this session starts with, when
-    /// its files are on THIS machine and `[dotenv] load` is on. `None` by default, and `None` for a
-    /// placement whose files are on another machine: there the pairs are settled when it is placed.
-    /// The `bash` tool asks once per call ([`crate::dotenv::apply`]), so a file that changed is
-    /// picked up without a restart.
+    /// its files are on this machine and `[dotenv] load` is on. `None` by default, and `None` where
+    /// the files are elsewhere: there the pairs are settled at placement. Read once per call.
     fn dotenv_dir(&self) -> Option<std::path::PathBuf> {
         None
     }
@@ -350,10 +336,9 @@ pub trait ExecBackend: Send + Sync {
         None
     }
 
-    /// A head asked for the OPERATOR's own run to stop (Esc on a `!` line), and this is the job it
-    /// named. Taking it clears it, so the run's own `bash` wait loop acts once: it owes the SIGINT,
-    /// the grace and the SIGKILL after the interrupt character has gone down the run's terminal.
-    /// `None` by default: a backend with no exec path holds no run of the operator's.
+    /// A head asked for the operator's own run to stop (Esc on a `!` line), and this is the job it
+    /// named. Taking it clears it, so the run's own `bash` wait loop acts once and owes the SIGINT,
+    /// the grace and the SIGKILL. `None` by default: a backend with no exec path holds no run.
     fn run_interrupt_requested(&self) -> Option<String> {
         None
     }
@@ -698,11 +683,9 @@ impl HostBackend {
         {
             view = view.granting(g);
         }
-        // Only the tight view: a top-level session edits its own hooks and config, and a child
-        // gets every part of the repository a write could land itself with, one by one.
-        // One cover per runtime directory: a mask whose destination a socket's owner removes is a
-        // start that fails. A tight seat keeps no door and a wide one keeps only the socket `sudo
-        // -A` was given, so the heads' socket and the ssh masters are behind it either way.
+        // Only the tight view: a top-level session edits its own hooks and config, and a child gets
+        // every part of the repository a write could land itself with. One cover per runtime
+        // directory: a mask whose destination a socket's owner removes is a start that fails.
         if seat.home.is_none() {
             for p in crate::exec::seat::git_dir_protected(&project) {
                 view = view.protecting(p);
@@ -768,10 +751,8 @@ impl HostBackend {
     }
 
     /// The places this session's commands could write, out of the view that runs: the project, a
-    /// home of its own, its `/tmp`, and every read-write grant - "a place the command could write",
-    /// which is what [`crate::created`] watches for a tree the command made itself. A wide view
-    /// holds the machine and a path outside it is nobody's to refuse, so its only places are the
-    /// scratches a session was handed.
+    /// home of its own, its `/tmp`, and every read-write grant. A wide view holds the machine, so
+    /// its only places are the scratches a session was handed.
     fn writable_places_impl(&self) -> Vec<PathBuf> {
         let Some(view) = self.processes.as_ref().and_then(|h| h.current_view()) else {
             return Vec::new();
@@ -813,10 +794,9 @@ impl HostBackend {
             }
         };
         self.reshape_view(|view| view.granting(g)).inspect(|_| {
-            // The file tools' half of the SAME step: `read`, `write`, `edit`, `grep` and `glob`
+            // The file tools' half of the same step: `read`, `write`, `edit`, `grep` and `glob`
             // ask the fence, not the boundary, so a path bound into the view here and not added
-            // there is refused by the next call in the boundary's own words - the operator's
-            // card answered `bash` and then `read` of the same tree went out of the view again.
+            // there is refused by the next call in the boundary's own words.
             if let Some(fence) = &self.fence {
                 fence.granting(path, writable);
             }
@@ -1382,10 +1362,8 @@ impl ExecBackend for HostBackend {
 /// have refused too, so no legitimate tree becomes unusable.
 const MAX_SYMLINK_HOPS: usize = 40;
 
-/// A `realpath` for a path whose tail may not exist yet: a missing component ends the resolving,
-/// a symlink is replaced by its target and resolved in turn, and `..` past the root is a refusal.
-/// A leading `~` is the operator's home, read the way a shell reads it - and a ledger key's
-/// expansion is this one ([`crate::files::FileLedger::key`]).
+/// A leading `~` is the operator's home, read the way a shell reads it; the ledger key's expansion
+/// is this one ([`crate::files::FileLedger::key`]).
 pub(crate) fn expand_tilde(path: &str, home: &Path) -> String {
     if home.as_os_str().is_empty() {
         return path.to_string();
@@ -1595,12 +1573,8 @@ fn on_named_chain(path: &str, named: &[String]) -> bool {
 }
 
 /// [`walk`] with git's ignore rules honoured, as ripgrep honours them: `.gitignore` files,
-/// `$GIT_DIR/info/exclude` and the global excludes file. Hidden files are still listed, and
-/// `named` paths (and their ancestors) bypass the rules and [`default_skip`]. Every rule file is
-/// read in one `read_many` after the walk, so a backend over ssh pays one round trip, not one per dir.
-///
-/// `home` is the operator's home as THIS backend spells paths ([`ExecBackend::home_path`]), where
-/// the global excludes file lives; `None` asks for none.
+/// `$GIT_DIR/info/exclude` and the global excludes file under `home` (`None` for none). Hidden
+/// files are listed, `named` paths bypass the rules, and rule files are read in one `read_many`.
 pub fn walk_ignoring(
     backend: &dyn ExecBackend,
     root: &str,
@@ -1738,10 +1712,8 @@ pub fn walk_ignoring(
 }
 
 /// git's two exclude files for the tree under `root`, each with the directory its patterns are
-/// relative to: `$GIT_DIR/info/exclude`, then the global excludes file. Found by the paths git
-/// derives them from and read through the backend, so a walk over ssh needs no command to ask.
-/// A file that cannot be reached - a home outside a remote backend's root, say - is one rule set
-/// lost, which is the same stance `.gitignore` parsing takes.
+/// relative to: `$GIT_DIR/info/exclude`, then the global excludes file, found by the paths git
+/// derives them from and read through the backend. A file not reached is a lost rule set.
 fn exclude_files(
     backend: &dyn ExecBackend,
     root: &str,
@@ -2040,9 +2012,8 @@ mod tests {
     }
 
     /// git's two exclude files are read as git reads them, from the paths git derives them from:
-    /// the repository's `info/exclude` and the operator's global excludes file, which is spelled
-    /// inside the tree here because that is the only place a backend rooted here can reach. A named
-    /// path still bypasses them, as it bypasses a `.gitignore`.
+    /// the repository's `info/exclude` and the operator's global excludes file, spelled inside the
+    /// tree here so a backend rooted here can reach it. A named path still bypasses them.
     #[test]
     fn the_exclude_files_are_read_and_a_named_path_still_bypasses_them() {
         let d = tempdir::TempDir::new();
@@ -2683,12 +2654,9 @@ pub mod tempdir {
         #[allow(clippy::new_without_default)]
         pub fn new() -> Self {
             let n = N.fetch_add(1, Ordering::Relaxed);
-            // Two things a fixture directory must be, and neither is free:
-            //
-            // SHORT, because a test that binds a unix socket under it has `sun_path` (104 bytes on a
-            // Mac) to fit in, and a Mac's `$TMPDIR` is a long `/var/folders/...`; and CANONICAL,
-            // because `$TMPDIR` there is a symlink (`/tmp` is `/private/tmp`), so a product that
-            // canonicalises a path and a fixture that does not would disagree about one directory.
+            // Two things a fixture directory must be, and neither is free: SHORT, because a test
+            // binding a unix socket under it has `sun_path` to fit in; and CANONICAL, because a
+            // symlinked temp dir would make a product and a fixture disagree about one directory.
             let root = std::path::Path::new("/tmp");
             let root = match root.is_dir() {
                 true => root.to_path_buf(),

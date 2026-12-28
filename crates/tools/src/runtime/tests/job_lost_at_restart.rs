@@ -1,11 +1,6 @@
-//! A `job_wait` on a job the LIVE table no longer holds, and the session's record explains: the
-//! wait ends, and it ends with the word the record carries.
-//!
-//! A daemon's restart writes `lost at restart` over a job it never adopted (the process died with
-//! the daemon that held it, and nothing will ever report a state for it). The tool was handed only
-//! the process table, so the call answered `no job called j…` and a model that had a handle from
-//! before the restart kept retrying it. The table in memory here holds ONE job, and never the one
-//! asked for, so this measures the answer and not a box.
+//! A `job_wait` on a job the live table does not hold ends with the word the session's record
+//! carries: a restart writes `lost at restart` over a job it never adopted, and the wait names that
+//! rather than an unknown job. The table here holds no such job.
 
 use std::sync::Arc;
 use std::time::Duration;

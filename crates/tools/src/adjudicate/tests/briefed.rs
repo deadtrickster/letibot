@@ -58,10 +58,9 @@ fn a_delete_of_the_path_the_brief_named_is_admitted_without_asking_anybody() {
     );
 }
 
-/// The spellings briefs actually use. The one that filed this rule named its build directory as
-/// `CARGO_TARGET_DIR=/build/target-pkg-r430` — a token that does not start with `/` — and closed the
-/// instruction with a full stop. Both are the same path, so the delete of it is the delete the
-/// brief asked for.
+/// The spellings briefs actually use: an assignment's token, which does not start with `/`, and a
+/// sentence closed with a full stop name the same path, so a delete of it is the delete the brief
+/// asked for.
 #[test]
 fn a_path_a_brief_assigned_to_a_variable_is_the_path_the_brief_named() {
     let brief = "Build with CARGO_TARGET_DIR=/build/target-pkg-r430. \
@@ -168,9 +167,8 @@ fn a_delete_the_brief_did_not_name_still_asks() {
 }
 
 /// The hardest edge, and the one that decides whether this rule is safe: a `Blocked` call is
-/// settled by layer A before any rung, and a brief naming that very path does not reach it. The
-/// brief is the widest thing a session may be given authority by, and it stops at the fixed list —
-/// a secret store is refused outright, and no adjudicator is even asked.
+/// settled by layer A before any rung, so a brief naming that very path does not reach it. A secret
+/// store is refused outright, and no adjudicator is asked.
 #[test]
 fn a_blocked_delete_is_refused_although_the_brief_names_that_exact_path() {
     let (mut g, asks) = gate(

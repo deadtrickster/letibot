@@ -502,8 +502,8 @@ fn the_session_is_put_away_when_its_work_is_settled() {
     );
 }
 
-/// A package started on a linked worktree of the repository starts at THAT worktree's HEAD, and
-/// not at the main checkout's: a package pointed at a stack continues the stack (lead 74).
+/// A package started on a linked worktree of the repository starts at that worktree's HEAD, not
+/// at the main checkout's: a package pointed at a stack continues the stack.
 #[test]
 fn a_package_cut_from_a_linked_worktree_starts_at_that_worktrees_head() {
     let f = Fixture::new("cut-base");
@@ -547,7 +547,7 @@ fn a_package_cut_from_a_linked_worktree_starts_at_that_worktrees_head() {
 }
 
 /// A worktree whose HEAD cannot be read is refused, and the sentence names the base it would have
-/// used instead (lead 74).
+/// used instead.
 #[test]
 fn a_package_cut_from_a_worktree_with_no_head_is_refused_by_name() {
     let f = Fixture::new("cut-nohead");

@@ -1,7 +1,6 @@
-//! A boundary is built while the sockets in its runtime directory come and go, and none is
-//! refused. A mask per socket is a start that depends on the socket still being there when bwrap
-//! mounts it — a daemon's short-lived peer socket is not — so the fence is one mount per directory
-//! and this churns exactly what a busy box churns.
+//! A boundary is built while the sockets in its runtime directory come and go, and none is refused:
+//! a mask per socket is a start that depends on the socket still being there when bwrap mounts it, so
+//! the fence is one mount per directory.
 
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};

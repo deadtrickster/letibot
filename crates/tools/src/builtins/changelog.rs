@@ -60,8 +60,8 @@ pub struct Change {
     pub who: String,
 }
 
-/// A change marked undone. A second line, never an edit: the change keeps its own line, and
-/// the pair is what a reader a month later needs - *this was changed, and then put back*.
+/// A change marked undone. A second line, never an edit: the change keeps its own line, and the
+/// pair is what a reader a month later needs - the change, and then its undoing.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Revert {

@@ -1,5 +1,4 @@
 //! What a box's `leticode.toml` says about docker (`docs/lifecycle.md` d.7).
-//!
 //! ```toml
 //! [docker]
 //! engine = "/run/docker.sock"   # the real engine the proxy forwards to
@@ -10,10 +9,8 @@
 //! prune_images_unused_for = "30d"
 //! prune_label = ["com.docker.compose.project=bench-*"]
 //! ```
-//!
 //! `[gc.docker]` is the one part of this the timer acts on, and it removes nothing unless the
-//! operator wrote it: letibot cannot prove another project's images are its own, so the default is
-//! a report (`letibot gc --docker-report`) and never a prune (`docs/lifecycle.md` d.7).
+//! operator wrote it: letibot cannot prove another project's images are its own.
 
 use std::path::{Path, PathBuf};
 

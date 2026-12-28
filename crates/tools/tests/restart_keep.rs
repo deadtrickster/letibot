@@ -84,7 +84,7 @@ fn text(host: &HostProcesses, id: &JobId) -> String {
         .unwrap_or_default()
 }
 
-/// A job that counts, one line every 50 ms, so a gap or a repeat in its output is visible.
+/// A job that counts, one line per tick, so a gap or a repeat in its output is visible.
 const COUNTER: &str = "i=0; while :; do echo tick $i; i=$((i+1)); sleep 0.05; done";
 
 /// Every `tick N` in `text`, in order.

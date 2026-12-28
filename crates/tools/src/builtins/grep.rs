@@ -578,8 +578,7 @@ fn window<'a>(files: &[&'a DirEntry]) -> Window<'a> {
 
 /// The search as `rg` runs it on the machine the backend reads, when that machine has one. `None`
 /// is the in-process scan's turn: no `rg`, a backend that cannot run a command, a dialect that
-/// refuses the pattern, or a run that failed. Nothing here is ever approximated - an answer this
-/// cannot give exactly is an answer it does not give.
+/// refuses the pattern, or a run that failed. Nothing here is ever approximated.
 fn pushed_down(
     ctx: &mut InvokeCtx<'_>,
     pattern: &Pattern,
@@ -858,13 +857,8 @@ fn match_slice(
 }
 
 /// The answer's first `max` hits by `(path, line)`. Both readings answer in this order, so the
-/// result does not depend on which files a substrate happened to read first, and a cap then cuts
-/// the same hits wherever the search ran.
-///
-/// A CAPPED answer is the one place the two can disagree about WHICH hits they keep: the in-process
-/// scan stops a page after it has enough (see `read_and_match`), so a tree of more than one page can
-/// hand it a different `max` than a host's `rg` saw. The count, and the note about the cap, are the
-/// same either way, and both are true of a tree the model asked to truncate.
+/// result does not depend on which files a substrate read first, and a cap cuts the same hits.
+/// A capped answer can keep different hits (see `read_and_match`); count and note are the same.
 struct Best {
     max: usize,
     hits: Vec<Hit>,
@@ -1845,8 +1839,7 @@ mod pushdown_tests {
 
     /// A fixture tree holding every shape the two readings have to agree about: a gitignored tree,
     /// the repository's own exclude file, the operator's global excludes file, a hidden file, a
-    /// binary file, one over the ceiling, context lines, CRLF, Cyrillic/CJK/emoji, and a line far
-    /// longer than a hit shows.
+    /// binary file, one over the ceiling, context lines, CRLF, non-ASCII, and a very long line.
     struct Tree(TempDir);
 
     impl Tree {
@@ -2228,10 +2221,8 @@ mod timing {
     use crate::events::RecordingToolSink;
     use crate::runtime::ToolRuntime;
 
-    /// One `grep` over THIS repository, timed: what a change to a search's cost is reported with.
-    /// `--ignored`, because a wall clock is not an assertion, and the fastest of three, because a
-    /// box under load says more about the box than about the tool.
-    ///
+    /// One `grep` over this repository, timed: what a change to a search's cost is reported with.
+    /// `--ignored`, because a wall clock is not an assertion, and the fastest of three.
     /// ```text
     /// cargo test -p letibot-tools --lib a_grep_over_this_tree -- --ignored --nocapture
     /// ```

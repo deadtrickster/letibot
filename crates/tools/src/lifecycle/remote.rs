@@ -1,26 +1,6 @@
 //! Owners on another machine: the host's own pass, the bundle it leaves, and the lease that says
-//! whether the home box is still alive (`docs/lifecycle.md` d.4's last row, d.10's two remote rows).
-//!
-//! The home box renews a lease; a host-local reaper reads `<root>/.letibot-home/<owner>/owner.json`
-//! and, when the lease is older than the owner's idle TTL plus an hour, ends that owner's processes,
-//! removes its build output and BUNDLES its work - never deletes it. The bundle is a `work` holding
-//! until the home box fetches it into `refs/letibot/archive/<owner>/`, and the fetch removes it.
-//! The home box then frees what the owner home regenerates and removes its ledgers and fanout dirs
-//! once it is settled or reaped ([`sweep_script`], `remove_script`).
-//!
-//! **A build's output is the bytes.** `target`, `target-<name>`, `build`, `tmp` and `.cache` inside
-//! an owner home are [`REGENERABLE`]: they go at a settle and at a reaped lease, and `owner.json`
-//! stays so the home is still attributable to an owner. The checkout goes only when every commit in
-//! it is somewhere else and its tree is clean, because the branch is the work.
-//!
-//! **What no home and no row explains is found by listing the root.** A checkout whose home was
-//! removed, or one made before the owner scheme, and a `fanout-<call>` dir whose row was never
-//! written, are [`Orphan`]s: [`list_script`] names every directory beside the homes, and
-//! [`orphans_script`] frees one only where no process's cwd is inside it and nothing has written it
-//! for an idle TTL plus an hour - both read on that host's clock. A checkout keeps its sources.
-//!
-//! Leases are compared as "seconds since the last renewal by this box's clock", so clock skew
-//! between two machines does not matter: what is compared is an age, never two wall clocks.
+//! whether the home box is still alive (`docs/lifecycle.md` d.10). A reaped lease bundles the work
+//! and never deletes it; a lease is judged as an age, never against the other box's wall clock.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -37,8 +17,8 @@ pub const LEASE_GRACE_MS: i64 = 60 * 60 * 1000;
 /// grace is never spent by a box that is alive, cheap enough to be one `sed` on one file.
 pub const RENEW_MS: i64 = 60 * 1000;
 
-/// The idle TTL a stamp with no TTL of its own is judged by: a package's 30 minutes, which is what
-/// an owner root written by an older build carries.
+/// The idle TTL a stamp with no TTL of its own is judged by: a package's, which is what an owner
+/// root written by an older build carries.
 pub const DEFAULT_IDLE_TTL_MS: i64 = super::PACKAGE_IDLE_TTL_MS;
 
 /// The names inside an owner's home on a host that a build regenerates: `target`, the operator's
@@ -73,8 +53,7 @@ pub fn freed_kind(path: &str) -> &'static str {
 
 /// The shell that frees one owner home's regenerable output: a `FREED <kib> <path>` line per
 /// directory that is gone afterwards, a `KEPT <why>` for one that is not, and nothing for one that
-/// was never there. `home` is a shell EXPRESSION - `"$home"` in the host's own pass, a quoted path
-/// at a settle - because that is the one thing the two callers spell differently.
+/// was never there. `home` is a shell expression, because the two callers spell it differently.
 fn sweep_of(home: &str) -> String {
     format!(
         "for d in {home}/target {home}/target-* {home}/build {home}/tmp {home}/.cache; do\n\
@@ -91,8 +70,7 @@ fn sweep_of(home: &str) -> String {
 
 /// The shell that takes one placement's checkout off a host, when `may_go` says its work is
 /// elsewhere: nothing in the tree is uncommitted and no branch of it holds a commit the placement's
-/// own branch does not. That branch is `remote/<the checkout's own directory name>`, the rule
-/// [`crate::remote::SshBackend::place`] and [`crate::remote::collect`] both name it by.
+/// own branch does not. That branch is `remote/<the checkout's own directory name>`.
 fn checkout_of(work: &str, may_go: Option<&str>) -> String {
     let Some(why) = may_go else {
         let take = format!(
@@ -155,11 +133,8 @@ pub enum Checkout {
 }
 
 /// The script that frees a settled owner's build output on a host, and takes its checkout when the
-/// caller proves the branch is home: refused whole while a process of it lives, and every removal
-/// checked by looking. Answers `LIVE <pids>` first, then `FREED <kib> <path>`, `ABSENT <home>` and
-/// `KEPT <why>` lines - the shape [`parse_sweep`] reads. A home the host does not have says so:
-/// silence there is read as a sweep that freed what was there to free. The home is expanded far
-/// side because a holding row records it `~/…` and only the host's own `$HOME` says where that is.
+/// caller proves the branch is home: refused whole while a process of it lives, and checked by
+/// looking. Answers `LIVE`, `FREED`, `ABSENT` and `KEPT` lines, which [`parse_sweep`] reads.
 pub fn sweep_script(
     owner: &str,
     home: &str,
@@ -249,13 +224,9 @@ pub const ORPHAN_FLOOR_S: i64 = (DEFAULT_IDLE_TTL_MS + LEASE_GRACE_MS) / 1000;
 /// one call: what does not fit waits for the next pass, which is said.
 pub const ORPHANS_SCRIPT_MAX: usize = 96 * 1024;
 
-/// The script that frees what nobody owns on a host: every `/proc/<pid>/cwd` read once for the
-/// whole pass, then each candidate kept while a process stands in it or while anything has written
-/// it inside [`ORPHAN_FLOOR_S`], and otherwise its build output - or, for a checkout this box could
-/// prove the branch of, the tree. A checkout it could not stays, and the line says why.
-///
-/// It stops adding candidates at [`ORPHANS_SCRIPT_MAX`] and answers how many it took, so a long
-/// list takes several passes rather than one command line too long. The rest wait, said.
+/// The script that frees what nobody owns on a host: every `/proc/<pid>/cwd` read once for a whole
+/// pass, then each candidate kept while a process stands in it or anything has written it inside
+/// [`ORPHAN_FLOOR_S`]. It stops at [`ORPHANS_SCRIPT_MAX`], so a long list takes several passes.
 pub fn orphans_script(root: &Path, orphans: &[Orphan]) -> (String, usize) {
     let mut s = format!(
         "root={root}\n\
@@ -486,10 +457,8 @@ pub fn owner_root(root: &Path, owner: &str) -> PathBuf {
 }
 
 /// The one round trip that lists a host's owner roots and what sits beside them: every `owner.json`
-/// under `.letibot-home`, with its path on one line and its content on the next, then every
-/// directory a placement or a fanout left at the root - `<root>/<repo>/<short>` and
-/// `<root>/fanout-<call>`. The second half is the whole point: a checkout whose home was removed,
-/// or which was made before the owner scheme, is named here or by nothing at all.
+/// under `.letibot-home`, with its path and its content, then every directory a placement or a
+/// fanout left at the root. A checkout whose home was removed is named here or by nothing at all.
 pub fn list_script(root: &Path) -> String {
     format!(
         "root={root}\n\
@@ -630,11 +599,9 @@ pub fn owner_checkout(host: &str, owner: &OwnerRow) -> Checkout {
     }
 }
 
-/// Which owner rows claim one listed checkout, by FULL id. The checkout's own stamp answers first;
-/// without one, the home whose stamp points at this exact tree answers; and only then the eight
-/// characters of the directory's name, which two sessions share whenever the tails of their ids
-/// agree. Both are returned in that case rather than the first, because the name proves nothing
-/// about which tree is whose.
+/// Which owner rows claim one listed checkout, by full id: the checkout's own stamp answers first,
+/// then the home whose stamp points at this exact tree, then the eight characters of the
+/// directory's name - and two matches are both returned, since the name proves nothing alone.
 fn checkout_rows<'a>(
     dir: &RootDir,
     homes: &[(String, RemoteOwner)],
@@ -670,12 +637,9 @@ fn lease_fresh(owner: &RemoteOwner, now: i64) -> bool {
     now.saturating_sub(owner.lease_ms) < ttl.saturating_add(LEASE_GRACE_MS)
 }
 
-/// Step 2 of a host's pass: the work, before any cache goes. Writing a bundle is the most
-/// expensive thing a pass does - a tree's whole history, on every pass, for every stale owner -
-/// so a bundle already there is not written again. Its heads are compared with the tree's, and
-/// the home box's own mark (`<bundle>.home`, the heads it fetched) says whether the copy it keeps
-/// is this tree as it stands. The `BUNDLE` line carries what the file IS, so the home box can
-/// recognise the one it already has.
+/// Step 2 of a host's pass: the work, before any cache goes. Writing a bundle is the most expensive
+/// thing a pass does, so a bundle already there is not written again: its heads are compared with
+/// the tree's, and the home box's `<bundle>.home` mark says whether the copy it keeps is current.
 fn bundle_step() -> String {
     String::from(
         "if [ -n \"$work\" ] && [ -d \"$work\" ] && git -C \"$work\" rev-parse --git-dir >/dev/null 2>&1; then\n\
@@ -709,9 +673,7 @@ fn bundle_step() -> String {
 
 /// The script that ends one stale owner's compute, frees its build output, takes its checkout when
 /// the bundle holds everything in it, and bundles its work. It prints one `ACT`/`BUNDLE`/`FREED`/
-/// `KEPT`/`SAID` line per fact, each after looking, so the home box reads what happened rather than
-/// inferring it from an exit status.
-/// `home` is the directory the listing found the stamp in: a placement names it after the short id.
+/// `KEPT`/`SAID` line per fact, after looking. `home` is where the listing found the stamp.
 pub fn reap_script(root: &Path, home: &str, owner: &RemoteOwner, now: i64) -> String {
     // The same sweep a session's own close runs, by the mark and the ledger: a host has no cgroup,
     // so those two are what prove a process is this owner's.
@@ -765,14 +727,9 @@ pub fn reap_script(root: &Path, home: &str, owner: &RemoteOwner, now: i64) -> St
     )
 }
 
-/// One host's own pass. `Err` is a host this box could not ask: the caller marks its holdings
-/// `lost` and removes nothing local for it.
-///
-/// `known` is what this store records on that host; the orphan half never touches it. `owners` is
-/// the store's owner rows, or `None` on a one-owner pass, which sweeps nothing of nobody's.
-///
-/// `held` names owners whose session is running on this box now: nothing of theirs is taken,
-/// however stale the lease reads, since a session waiting between jobs looks abandoned.
+/// One host's own pass. `Err` is a host this box could not ask: the caller marks its rows `lost`
+/// and removes nothing local. `known` is what this store records there, which the orphan half never
+/// touches; `held` names owners running here now, and nothing of theirs is taken.
 pub fn host_pass(
     host: &str,
     root: &Path,
@@ -1118,11 +1075,7 @@ pub fn parse_stamps(listed: &str) -> Vec<RemoteOwner> {
 
 /// Bring one bundle home, fetch it into the archive namespace, and only then remove it from the
 /// host: the home box's half of a host pass, and the point at which a bundle stops being `work`.
-///
-/// `scratch` is where the copy waits for `git` to read it - a box's own `[gc] root`, never the
-/// root disk's `/tmp`, because one bundle is as big as the work it holds. And nothing is read over
-/// the wire until this box has somewhere to fetch it INTO: an owner whose `repo` is not a git
-/// repository here is the answer with no bytes moved.
+/// `scratch` is where the copy waits for `git`, never the root disk's `/tmp`: a bundle is big.
 pub fn collect_bundle(
     hands: &dyn Hands,
     host: &str,
@@ -1178,10 +1131,8 @@ pub fn collect_bundle(
 }
 
 /// Say on the host that a bundle is home, then remove it: the heads it held are written beside it
-/// (`<bundle>.home`), so the host's own pass can tell that this tree's work is already in the
-/// archive and stop writing a bundle of it every pass. One round trip, because the mark and the
-/// removal are one fact - a mark without the removal is what leaves the next pass with nothing to
-/// do but rewrite the file.
+/// (`<bundle>.home`), so the host's own pass can tell this tree's work is already in the archive.
+/// One round trip, because a mark without the removal leaves the next pass rewriting the file.
 pub fn retire_bundle(
     hands: &dyn Hands,
     host: &str,
@@ -1209,9 +1160,8 @@ pub fn retire_bundle(
 }
 
 /// The script that renews one owner's lease on a host: one `sed` on the field, so the rest of the
-/// stamp - the box it belongs to, the kind, its work - is untouched. The file is FOUND by the owner
-/// id it carries rather than by its directory's name, because the placement names that directory
-/// after the session's short id and the stamp after the session.
+/// stamp is untouched. The file is found by the owner id it carries, not by its directory's name,
+/// because a placement names that directory after the session's short id.
 pub fn renew_script(root: &Path, owner: &str, now: i64) -> String {
     // The one needle the file must carry: the owner id, as the stamp writes it.
     let needle = crate::remote::quote(&format!("\"owner\":\"{owner}\""));
@@ -1376,10 +1326,9 @@ pub fn removable_shape(handle: &str) -> bool {
     }
 }
 
-/// The paths on a host that are the MACHINE's and never one session's: `cargo_home`, `sccache_dir`
-/// and the directory the wrapper itself lives in. Every session there shares them, so no pass
-/// removes one - a reaped cargo home is a whole machine's registry, and a reaped cache dir is
-/// rebuilt by everybody's next build.
+/// The paths on a host that are the machine's and never one session's: `cargo_home`, `sccache_dir`
+/// and the directory the wrapper lives in. Every session there shares them, so no pass removes one:
+/// a reaped cargo home is a whole machine's registry, and a reaped cache dir every rebuild wants.
 pub fn shared_paths(host: &crate::remote::Host) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for at in [host.cargo_home.as_deref(), host.sccache_dir.as_deref()] {
@@ -1423,14 +1372,8 @@ pub fn is_shared(path: &str, shared: &[String]) -> bool {
 }
 
 /// The far side's liveness check for one owner: a process carrying its session mark, or a pid in
-/// one of its ledgers whose launcher is still running. Prints `LIVE <pids>` when there is one.
-///
-/// The mark an entry carries is the session id with the placement's `-<pid>-<n>` on the end, so the
-/// entry is matched exactly or at that dash: a bare substring would read a longer id as this owner,
-/// and a whole-line match alone sees none of a placement's processes. It is matched per entry, so a
-/// `LETIBOT_COMMAND` that quotes the mark is not a process of it. Nothing above this script, and
-/// nothing it starts, is the session; a sibling - another command of the same session running now -
-/// is exactly the session working there.
+/// one of its ledgers whose launcher is still running. Prints `LIVE <pids>` when there is one. The
+/// mark is matched per entry, at the mark or its dash: a quoted mark is not a process.
 fn live_check(owner: &str, ledgers: &[String]) -> String {
     let ledgers: Vec<String> = ledgers
         .iter()
@@ -1477,12 +1420,9 @@ fn live_check(owner: &str, ledgers: &[String]) -> String {
     )
 }
 
-/// The script that removes a settled owner's dirs on a host: refused whole while any process of
-/// it lives, a home whose stamp names another owner is kept, and each removal is checked by looking.
-/// Go's module cache is read-only, so `chmod -R u+w` runs before `rm -rf`. Answers one
-/// `LIVE`/`GONE <i> <kib>`/`ABSENT <i>`/`KEPT <i> <why>` line per fact, `i` indexing `paths`.
-/// `GONE` is a path that was there and is not now; `ABSENT` is one the host never had at that path,
-/// which freed nothing and is not the same answer.
+/// The script that removes a settled owner's dirs on a host: refused whole while any process of it
+/// lives, a home whose stamp names another owner is kept, and each removal is checked by looking.
+/// Go's module cache is read-only, so `chmod -R u+w` runs before `rm -rf`; `GONE` is not `ABSENT`.
 pub fn remove_script(owner: &str, ledgers: &[String], paths: &[String]) -> String {
     let mut s = live_check(owner, ledgers);
     s.push_str(
@@ -1840,8 +1780,7 @@ mod tests {
 
     /// The mark a placement puts on every command it runs is `<session>-<pid>-<n>`
     /// (`SshBackend::place_until`), because two daemons can place one session id on one host. A
-    /// liveness check that matches the bare session id as a WHOLE environment line finds none of
-    /// them, and a sweep that finds nothing removes what it was told to keep.
+    /// check matching only the bare id finds none of them and removes what it should keep.
     #[test]
     fn a_sweep_refuses_while_a_process_carries_the_placements_mark() {
         let dir = std::env::temp_dir().join(format!("letibot-live-mark-{}", std::process::id()));

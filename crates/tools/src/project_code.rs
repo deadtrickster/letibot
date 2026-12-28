@@ -95,26 +95,9 @@ fn stage_runs_project_code(stage: &letibot_code::shell::Stage) -> Option<Found> 
     None
 }
 
-/// The script a session grant could be pinned to: an interpreter stage handed ONE script file whose
-/// bytes the gate actually read - on a line by itself, or on a compound line whose every OTHER stage
-/// only moves or reads the shell (`cd …`, `| tail`), so the script is the one stage that does
-/// anything. The SAME file run twice on one line (`sh x.sh -p a | tail && sh x.sh -p b | tail`) is
-/// that one act REPEATED and pins as one: the pin is the file's bytes, the arguments are deliberately
-/// not part of it, and the answer the operator gives covers the line. `None` for `bash -c` and every
-/// other argument runner, for a line where a second stage does work (`bash a.sh && rm -rf /w/build`,
-/// where the grant would cover the second half and nothing was asked about it), for two scripts at
-/// two paths, for a word nobody could read, and for a script the gate could not read - each of those
-/// is a call whose contents no grant could promise anything about, and `None` is the answer that keeps
-/// asking.
-///
-/// Paths are compared AS SPELLED, which is how the digest lookup is keyed too: `sh x.sh && sh ./x.sh`
-/// is two names and asks again. Narrower than the truth on purpose - a grant is never taken over a
-/// file the card did not name in those words.
-///
-/// The pin is the whole reason a script run can be granted at all. Without it the grant would be on
-/// the PATH, and this session writes through the gate too: rewrite the script between the grant and
-/// the next call and the approval is over code nobody saw. With it, the next run is the same program
-/// or it is not covered.
+/// The script a session grant could be pinned to: an interpreter stage handed one script file
+/// whose bytes the gate read, compared as spelled. The pin is the file's bytes, not its path, so
+/// any other shape - a doing stage beside it, `bash -c`, two paths - returns `None`.
 pub fn pinned_script(
     baseline: &Baseline,
     scripts: &[crate::runtime::ScriptSource],
@@ -126,9 +109,8 @@ pub fn pinned_script(
     }
     let n = baseline.command.as_ref()?;
     // The stages that are script runs: an interpreter handed a script file, read the way
-    // `scripts_for` and the classifier read it - `timeout 900 bash a.sh` is `bash a.sh`, not
-    // `timeout`. Several runs of the SAME file are one act twice and pin once; a second script at a
-    // second path is a second act, and no single digest can promise anything about it.
+    // `scripts_for` and the classifier read it - `timeout 900 bash a.sh` is `bash a.sh`. A second
+    // script at a second path is a second act, and no single digest can promise anything about it.
     let mut script_stages: Vec<usize> = Vec::new();
     let mut script_path: Option<String> = None;
     for (index, stage) in n.stages.iter().enumerate() {
@@ -155,22 +137,17 @@ pub fn pinned_script(
         }
     }
     let path = script_path?;
-    // Every other stage must MOVE or READ, not do: a `cd` places the run, a `tail` rewrites a
-    // stream and an `nproc` prints a kernel counter, and none of them is work a grant could be taken
-    // over instead of the script. Anything else doing anything - `&& rm -rf /w/build`, a second
-    // build - is a second act the pin was never asked about, and the line keeps asking. The three
-    // families are one answer, in [`crate::grant::only_reads_or_moves`], because `Grant::covers`
-    // filters the same bystanders out of what a grant has to name.
+    // Every other stage must move or read, not do: a `cd` places the run and a `tail` rewrites a
+    // stream, and none of them is work a grant could be taken over instead of the script. Anything
+    // else - `&& rm -rf /w/build` - is a second act the pin was never asked about.
     for (i, stage) in n.stages.iter().enumerate() {
         if script_stages.contains(&i) {
             continue;
         }
         let name = stage.program_name()?;
-        // The status line is a bystander in the shape that REPORTS: `echo "exit=$?"`, where the
-        // gate has already written the shell's numbers out as `0`, so the words are literal. The
-        // same verb with a redirection to a file is a write or a read (`echo x > ~/.bashrc` is a
-        // write the classifier puts in the home region), and a word nobody could read is not plain
-        // text. The name excuses the verb; the shape decides whether this one is inert.
+        // A status line is a bystander only in the shape that reports: `echo "exit=$?"`, whose
+        // numbers the gate has already written out as `0`, so the words are literal. The name
+        // excuses the verb; the shape decides whether this one is inert, and a write is not it.
         let bystander =
             match name {
                 "echo" | "printf" => {
@@ -220,10 +197,9 @@ fn subcommand_that_runs_code(program: &str, argv: &[String]) -> Option<String> {
             }
             runs.contains(&verb).then(|| verb.to_string())
         }
-        // `pytest` is a runner whatever it is handed; `python -m pytest` is the same act
-        // and is caught by the `-m` arm below.
-        // `ctest` runs the binaries the project's CMake built; `npx` and `bunx` run a package
-        // binary, which loads the project's own config (`vitest.config.ts`, `jest.config.js`).
+        // `pytest` is a runner whatever it is handed; `python -m pytest` is the same act and is
+        // caught by the `-m` arm below. `ctest` runs the binaries the project's CMake built; `npx`
+        // and `bunx` run a package binary, which loads the project's own config.
         "pytest" | "py.test" | "tox" | "nox" | "ctest" | "npx" | "bunx" => Some(String::new()),
         "go" => match words.first().copied()? {
             v @ ("test" | "run" | "generate") => Some(v.to_string()),

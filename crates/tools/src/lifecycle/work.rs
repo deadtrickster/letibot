@@ -1,10 +1,6 @@
 //! Settling an owner's work: keep it in `refs/letibot/archive/<owner>/`, then remove it, then put
-//! the session away (`docs/lifecycle.md` d.3's settle triggers and d.8's procedure).
-//!
-//! The order inside one owner is the design's: compute (G2), then work, then caches and records
-//! (G4). This file is the middle step, and it is the only place a `work` holding is removed - with
-//! the archive written and read back in the same pass, or not at all. Nothing here acts on a live
-//! owner, and nothing here acts inside a grace.
+//! the session away. The archive is written and read back in the same pass or a `work` holding is
+//! not removed at all; nothing here acts on a live owner or inside a grace (`docs/lifecycle.md`).
 
 use std::path::PathBuf;
 
@@ -147,10 +143,9 @@ pub(super) fn settle(
     Ok(())
 }
 
-/// One worktree: prove it is the owner's, archive it, and only then remove it. `Ok(false)` is
-/// *kept*; `Err` is *tried and it did not work*.
-// Every argument is one of the pass's own (store, places, hands, owner, what was found, the row,
-// the clock, the report): a struct for them would be a second spelling of `Pass`.
+/// One worktree: prove it is the owner's, archive it, and only then remove it. `Ok(false)` means
+/// kept; `Err` means tried and it did not work.
+// Every argument is one of the pass's own: a struct for them would be a second spelling of `Pass`.
 #[allow(clippy::too_many_arguments)]
 fn settle_worktree(
     store: &Store,

@@ -417,16 +417,8 @@ impl TermSession {
             (Some(tree), Some(scope)) => Some(tree.end(scope)),
             _ => {
                 // `setsid` made the child its group leader, so `-pid` is the group; the child
-                // itself goes second, for a pane that somehow never got one.
-                //
-                // This is a request, not a killing, and the difference is not theoretical: a
-                // program that BLOCKS `SIGHUP` sits there with the signal queued for its own
-                // length. `/bin/sleep` on lab2x1 is uutils coreutils, which does exactly that
-                // (`SigBlk` 0000000000004001 - bit 0 is `SIGHUP`, `SigIgn` and `SigCgt` both
-                // clear for it): 20 of 20 `sleep 30` processes, each its own session leader,
-                // took the two `SIGHUP`s below and ran on. Repeating the signal cannot help a
-                // blocked one, which is why the scope above is the mechanism and this arm is
-                // the fallback.
+                // itself goes second. This is a request, not a killing: a program that blocks
+                // `SIGHUP` queues it, which is why the scope above is the fallback.
                 unsafe {
                     libc::kill(-self.pid, libc::SIGHUP);
                     libc::kill(self.pid, libc::SIGHUP);
@@ -644,8 +636,8 @@ mod tests {
         );
     }
 
-    /// A pane on this box's real tree, in a scope of its own capped at `cap` bytes. The scope is
-    /// the caller's to end: `drop` of the session does it, as a pane's close would.
+    /// A pane on the real tree here, in a scope of its own capped at `cap` bytes. The scope is the
+    /// caller's to end: `drop` of the session does it, as a pane's close would.
     #[cfg(target_os = "linux")]
     fn scoped(
         tree: &Arc<dyn ScopeTree>,
@@ -879,13 +871,9 @@ mod tests {
         assert_eq!(sink.ended().as_deref(), Some("the program exited with 3"));
     }
 
-    /// Closing kills the program and the operator is told they closed it. The program is
-    /// proved up before liveness is asked about: a live pane and a never-started program are
-    /// different things a loaded box can produce.
-    ///
-    /// `read` is a builtin, so this is ONE process with no clock of its own: only the close can
-    /// end the pane. `exec sleep` would not do - uutils `sleep` blocks `SIGHUP`, and a timer
-    /// ending would mask a missing close. See TODO R476 for what remains of the flake.
+    /// Closing kills the program and the operator is told they closed it, proved on a `read` that
+    /// is one process with no clock of its own: uutils `sleep` blocks `SIGHUP`, so a timer ending
+    /// would mask a missing close.
     #[test]
     fn closing_kills_the_program_and_says_the_operator_closed_it() {
         let (mut s, sink) = pane("echo up; read x");

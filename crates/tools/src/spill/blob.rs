@@ -323,7 +323,7 @@ mod tests {
         let done = migrate(&spills, s.blobs(), true);
         assert_eq!((done.files, done.removed), (1, 1), "{:?}", done.failed);
         assert!(!spills.join("letibot-0123456789ab").join(&hash).exists());
-        // The old file is gone; the same hash now reads from its blob.
+        // With the file moved, the same hash reads from its blob.
         assert_eq!(s.get(&hash, None).unwrap(), body);
         assert_eq!(s.size(&hash), Some(body.len()));
         // A second run finds nothing left to move.

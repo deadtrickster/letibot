@@ -1,7 +1,5 @@
 //! `gate_corpus`: replay a gate-decision corpus through today's parser and gate.
 //!
-//! The command line for `letibot_tools::corpus_replay`; corpus files are named as arguments.
-//!
 //! ```sh
 //! cargo run --offline -p letibot-tools --example gate_corpus -- \
 //!     --home /home/someone --workspace /home/someone/project \

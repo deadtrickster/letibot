@@ -307,9 +307,8 @@ fn a_scope_that_ends_records_what_it_killed_and_the_processes_are_actually_gone(
     );
     assert!(r.clean());
 
-    // ABSENCE, measured on the world and not on the record: the pids are gone
-    // from /proc. A record that said "killed" while the processes ran would be
-    // exactly the unfalsifiable zero this exists to prevent.
+    // Absence read off /proc and not off the record: a record that said "killed" while the
+    // processes ran would be exactly the unfalsifiable zero this exists to prevent.
     for p in &r.observed {
         assert!(
             std::fs::metadata(format!("/proc/{}", p.pid)).is_err()
@@ -600,10 +599,8 @@ fn the_exec_surface_of_each_role_is_exactly_what_was_decided() {
     }
 
     // `coder` names the exec surface by decision, and this is an exact set rather than a
-    // contains-check: a role that quietly grew a tool alongside it would pass the latter.
-    //
-    // The job verbs travel with the shell ([`letibot_tools::runtime::BESIDE_BASH`]) and go away
-    // with it.
+    // contains-check: a role that quietly grew a tool alongside it would pass the latter. The job
+    // verbs travel with the shell ([`letibot_tools::runtime::BESIDE_BASH`]) and go away with it.
     let coder = roles::m2_coder();
     let coder_exec: Vec<&str> = EXEC_TOOLS
         .iter()

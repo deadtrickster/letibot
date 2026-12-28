@@ -38,9 +38,8 @@ pub trait RoomLink: Send + Sync {
 }
 
 /// No room behind this tool - a registry built without a daemon above it - and the sentence it says.
-/// It says what is true of every session that meets it, and the coordinator is not one of those
-/// facts: a session whose daemon opened a link joined by itself, so this refusal is not news about a
-/// box's room being down.
+/// It says what is true of every session that meets it: a session whose daemon opened a link joined
+/// by itself, so this refusal is not news about a box's room being down.
 pub struct NoRoom;
 
 impl RoomLink for NoRoom {
@@ -1281,7 +1280,7 @@ mod tests {
     }
 
     /// The refusal must not claim the socket was missing at open: on a box whose coordinator was
-    /// up the whole time, a model reads that as *the room is down, wait*.
+    /// up the whole time, a model reads that as "the room is down, wait".
     #[test]
     fn a_refusal_does_not_blame_a_coordinator_that_is_running() {
         let (ok, text) = invoke(Arc::new(NoRoom), json!({"verb": "rooms"}));

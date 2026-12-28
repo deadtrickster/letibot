@@ -100,7 +100,7 @@ fn web_search_passes_safesearch_and_refuses_a_level_it_does_not_know() {
     );
     assert!(r.render().contains("safesearch strict"), "{}", r.render());
 
-    // Omitted is the current behaviour: each backend's own default.
+    // Omitted leaves each backend's own default.
     let r = h.call("web_search", r#"{"query":"rust"}"#);
     assert_eq!(
         r.outcome,

@@ -1,14 +1,6 @@
-//! `room_watch` is a seat's standing rule: what the ROOM wakes it for although nothing was
-//! addressed to it. One tool and a `verb`, like `room` - and the same socket behind it, so a
-//! subagent is refused at the door and a session's own daemon speaks for it.
-//!
-//! The rule lives in the coordinator and not here: three readers have to agree about one message
-//! (the channel, `room-wait` and `room-inbox`), and a rule kept by one of them would leave the
-//! other two deaf. This tool only says which rule.
-//!
-//! A LETIBOT session's `room` tool still answers attention (`to_me`, `mentions`, `all`); a watch is
-//! the fourth answer, and it is the one a seat writes itself: "anything naming serenedb", "a line
-//! about the store being slow", "a regex for a number I care about".
+//! `room_watch` is a seat's standing rule: what the room wakes it for although nothing was
+//! addressed to it. The rule lives in the coordinator, not here, because three readers have to
+//! agree about one message; this tool only says which rule.
 
 use std::sync::Arc;
 

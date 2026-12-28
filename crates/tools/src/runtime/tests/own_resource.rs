@@ -256,10 +256,9 @@ struct Tree {
     hosts: Vec<ChildHost>,
 }
 
-/// A runner that records WHICH stop door it was reached through, and with what cause. `job_kill`
-/// has one fact to get right about a child: whether a PERSON stood at it or the session did. The
-/// only carrier of that fact between the tool and the runner is the method it called and the
-/// `StopBy` it handed over, so a fixture about that must be a runner that can tell the two apart.
+/// A runner that records which stop door it was reached through, and with what cause: the only
+/// carrier of "a person stood at it" between the tool and the runner is the method it called and the
+/// `StopBy` it handed over.
 #[derive(Default)]
 struct Doorman {
     stops: Mutex<Vec<String>>,
@@ -869,12 +868,9 @@ fn a_childs_handle_is_not_the_parents_to_kill() {
     assert!(table.killed().is_empty());
 }
 
-/// A person's `job_kill` on a subagent is a PERSON's act, and the row must say so: the base handed
-/// every stop to the runner's `kill`, which reads the cause off who owns the child's slot - and the
-/// slot's owner is the parent. A person stopping a child through the head went through the PARENT's
-/// runtime (the `!` line and a card's verb run there), so the row recorded the parent's act and the
-/// resume door refused in the parent's name. The other half matters as much: a call the MODEL made
-/// claims no person, and the runner keeps the reading it can support.
+/// A person's `job_kill` on a subagent must record a person's act: the slot's owner is the parent,
+/// so reading the cause off ownership would name the parent, and the resume door would refuse in the
+/// parent's name. A call the model made claims no person.
 #[test]
 fn only_a_persons_door_records_a_person_stopping_a_child() {
     let door = Arc::new(Doorman::default());

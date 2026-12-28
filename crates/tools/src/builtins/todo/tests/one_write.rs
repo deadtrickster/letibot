@@ -43,10 +43,9 @@ fn ok(inv: &Invocation) -> bool {
     inv.outcome == ToolOutcome::Ok
 }
 
-/// The call the operator reported: a row marked in progress AND the wait it is in progress for, in
-/// one call. A reader must never see the status without the edge - which is what the ONE version
-/// bump proves, since the version is the only thing the harness writes and announces on. Three
-/// writes would be three.
+/// A row marked in progress and the wait it is in progress for, in one call: a reader must never
+/// see the status without the edge, which is what the one version bump proves, the version being
+/// the only thing the harness writes and announces on.
 #[test]
 fn a_row_marked_in_progress_and_its_wait_are_one_write() {
     let board = Arc::new(TodoBoard::new(Vec::new()));

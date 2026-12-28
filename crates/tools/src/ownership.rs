@@ -1,15 +1,6 @@
-//! What a session OWNS, so automode can tell its own work from a widening.
-//!
-//! A session owns the worktree it works in, its scratch, the system temp directories, the paths
-//! its own commands created (read live off [`crate::view::ViewGrants`], which is where
-//! [`crate::created`]'s findings are recorded), and its branches. A call whose every effect lands
-//! there is the session doing the job it was opened for, so automode runs it with no card and no
-//! model call - the operator approved essentially every card for months, and a card about the
-//! session's own `/var/tmp` is the ask this screen exists to stop.
-//!
-//! This is a screen over layer A's reading and nothing else: it never widens a tier, it refuses
-//! `AlwaysAsk` and `Blocked` outright (the always-ask list is the operator's whatever the session
-//! owns), and a call it cannot place is not owned.
+//! What a session owns, so automode can tell its own work from a widening: the worktree it works
+//! in, its scratch, the temp directories, the paths its own commands created, and its branches.
+//! This screen never widens a tier: `AlwaysAsk` and `Blocked` are refused outright.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -202,9 +193,8 @@ impl Landed {
 
 /// `Ok` when every effect this call has lands where the session owns it.
 ///
-/// The tier is not widened here and cannot be: only `MayApprove` is a call the ladder would have
-/// put to somebody, so `AlwaysAsk` (destruction outside the project, privilege, credentials, a
-/// first host) and `Blocked` (a secret about to move) are refused by name rather than admitted.
+/// The tier is not widened here: only `MayApprove` is a call the ladder would have put to
+/// somebody, so `AlwaysAsk` and `Blocked` are refused by name rather than admitted.
 pub fn admits(
     req: &AdjudicationRequest,
     owned: &Owned,
@@ -240,10 +230,9 @@ pub fn admits(
     {
         return Err("it names ~/.config/letibot/keys, which no session owns".into());
     }
-    // The parts the grammar could not spell out widen the call only when they come from
-    // outside it. A loop variable this command's own `read` binds, a name it assigns, or the output
-    // of its own substitution is the session's own data: the stages say what runs and where it
-    // lands, and the unknown word is an argument inside them.
+    // The parts the grammar could not spell out widen the call only when they come from outside
+    // it: a loop variable this command's own `read` binds, a name it assigns, or the output of its
+    // own substitution is the session's own data, and the unknown word is an argument inside them.
     let unresolved = reading
         .command
         .as_ref()
@@ -320,9 +309,8 @@ fn effects(
                 ));
             }
             // `bound_within` refused an unknown destination, an unknown program and every destroy
-            // intent, so what is left here is the artefact of an unknown ARGUMENT carried by a
-            // program whose write is its own tree: `cargo test -- "$t"` writes the build tree, which
-            // the regions below place, and the unknown word is a test name.
+            // intent, so what is left is the artefact of an unknown argument carried by a program
+            // whose write is its own tree: `cargo test -- "$t"` writes the build tree.
             continue;
         }
         let p = Path::new(t);
@@ -336,23 +324,15 @@ fn effects(
             .ok_or_else(|| format!("it writes {t}, and that is not the session's"))?;
         placed = Some(at);
     }
-    // A call that names no write this build could place - a read, a build, a commit - is the
-    // session's own work only where layer A can say where it goes. Two ways it cannot, and both
-    // are the screen refusing rather than the session being trusted:
-    //
-    // * the program is one this build never heard of, so its effects are unknown and a screen
-    //   over them is a screen over nothing (`nmcli`, `ip`, `networkctl`);
-    // * it touched a place the session does not own - the host, the operator's home, another
-    //   session's tree. A read changes nothing, and it is still a read of something that is not
-    //   this session's, which is what the shadow's `reads` stage exists to judge.
+    // A call that names no write this build could place - a read, a build, a commit - is owned only
+    // where layer A can say where it goes: an unknown program has no placeable effects, and a place
+    // the session does not own is refused even where the call only reads.
     match placed {
         Some(at) => Ok(at),
         None => {
-            // A box fact is the machine's own state - how full a disk is, how many cores, the
-            // load, the account this runs as - and `df -h /build` names a FILESYSTEM rather than
-            // opening `/build`. So a line of nothing but these is the session looking at the host it
-            // was given. `cat /etc/hostname` is not a box fact and still asks: reading a file the
-            // session does not own is not its own work, whatever the file is about.
+            // A box fact is the machine's own state - how full a disk is, how many cores, the load,
+            // the account this runs as - and `df -h /build` names a filesystem rather than opening
+            // `/build`. A file the session does not own is still not its own work.
             if all_box_facts(reading) {
                 return owned
                     .covers(workspace)
@@ -375,11 +355,9 @@ fn effects(
                 ) {
                     continue;
                 }
-                // A pure read whose every placed path is the session's own - `git -C <the
-                // worktree it added> branch --show-current` reads a path its own command created,
-                // and the region alone cannot say which path made it. The reading's own placed
-                // paths are the answer: every anchored path a read verb landed on must be covered,
-                // and a call that placed no path at all keeps the ask.
+                // A pure read whose every placed path is the session's own - `git -C <the worktree
+                // it added> branch --show-current` reads a path its own command created - and the
+                // region alone cannot say which path made it. Every anchored path must be covered.
                 if reads_covered(reading, owned) {
                     continue;
                 }
@@ -395,10 +373,9 @@ fn effects(
     }
 }
 
-/// Whether every anchored path a read verb landed on is a place this session owns - a worktree it
-/// was opened in, its scratch, a temp directory, or a path its own command created. A call
-/// that placed no path at all is `false`: an unplaced region is a widening, not a read of the
-/// session's own work.
+/// Whether every anchored path a read verb landed on is a place this session owns. A call that
+/// placed no path at all is `false`: an unplaced region is a widening, not a read of the session's
+/// own work.
 fn reads_covered(reading: &Baseline, owned: &Owned) -> bool {
     !reading.read_targets.is_empty()
         && reading
@@ -407,29 +384,9 @@ fn reads_covered(reading: &Baseline, owned: &Owned) -> bool {
             .all(|t| owned.covers(Path::new(t)).is_some())
 }
 
-/// Every path this call writes or destroys is one THIS session's own command created - a log
-/// its build redirected into, a tree its `git worktree add` left behind. A path the session created
-/// is owned for the session's lifetime, so working on it is the session working on its own work,
-/// and a card about its artefact is the boundary asking about the session itself.
-///
-/// `Some(the row's basis)` when the call is exactly that, `None` when it is not - in which case it
-/// goes on being judged exactly as it was before this function existed. The match is deliberately
-/// mechanical, in [`crate::briefed`]'s shape:
-///
-/// * an automode reading, and nothing this build could not place: the construct is resolved, no
-///   flow leaves the command, and the intents are looking, reading, writing and removing only -
-///   the network, a privilege, a credential, a permission change, code whose text is not in this
-///   command are a different question, and not this one;
-/// * at least one destroy or write target, so a pure read - even a read of the record's own path -
-///   keeps the ladder that judges it;
-/// * every write and destroy target placed and covered **as created** - not merely as owned: `/tmp`
-///   is the session's temp directory and a delete there still asks, and the record is what makes
-///   the difference. A parent of a created path is not its record, which is how `rm -rf /tmp` of a
-///   file inside it keeps asking, as [`Owned::covers`] already reads it.
-///
-/// The rung is not tier-gated and does not reach the permission config: a `deny` written beside
-/// the creation still refuses, because the caller checks `deny` and the operator's No to this very
-/// call before this function runs.
+/// Every path this call writes or destroys is one this session's own command created, covered as
+/// created and not merely as owned: `/tmp` is the session's temp dir and a delete there still
+/// asks. `Some(basis)` for a call that is exactly that, which keeps the ladder for everything else.
 pub fn admits_created_paths(reading: &Baseline, owned: &Owned) -> Option<String> {
     if !reading.resolved {
         return None;
@@ -481,11 +438,8 @@ pub fn admits_created_paths(reading: &Baseline, owned: &Owned) -> Option<String>
 }
 
 /// The intents a reading may carry while some part of it is unresolved and still be the session's
-/// own work: looking, reading, writing where the check above places it, and running its own code.
-/// Everything else - a delete, the network, privilege, a permission, a process, a device, an
-/// install, a publish, a change that outlives the session, the machine itself - is an effect an
-/// unknown word could aim anywhere, so the widening stays. A positive list, so a new [`Intent`] is
-/// refused by default rather than admitted by omission.
+/// own work. Everything else - a delete, the network, privilege, a permission, a device, the
+/// machine itself - could be aimed anywhere by an unknown word, so the list is positive.
 const OWNABLE_WHILE_UNRESOLVED: [Intent; 4] = [
     Intent::Inspect,
     Intent::ReadFile,
@@ -495,11 +449,8 @@ const OWNABLE_WHILE_UNRESOLVED: [Intent; 4] = [
 
 /// Whether the parts of this reading the grammar could not resolve widen the call.
 ///
-/// `Ok` when each of them is a value this command makes for itself - a variable its own `read`
-/// binds, a name it assigns in the same line, or the output of a command this reading resolved as a
-/// stage of its own - and none of them decides *which program runs* or *where the bytes go*. Those
-/// two are the ways an unknown value gets outside the command's own text; an argument of a program
-/// this screen has already placed is the session's own data.
+/// `Ok` when each of them is a value this command makes for itself and none decides which program
+/// runs or where the bytes go; the placed half stays [`effects`]' business.
 ///
 /// ```text
 /// while read -r t; do cargo test -p x -- "$t"; done < /tmp/tests.txt   Ok: the loop's own name
@@ -507,12 +458,6 @@ const OWNABLE_WHILE_UNRESOLVED: [Intent; 4] = [
 /// while read -r f; do echo hi > "$f"; done < /tmp/list.txt             Err: an unknown destination
 /// cat $FILE                                                            Err: a value from outside
 /// ```
-///
-/// Judged on the constructs and the stages, never on the prose findings: a finding says the word's
-/// scope is "the widest it could reach", which is true of the word and is not a claim about the
-/// command. The placed half stays [`effects`]' business - a loop that reads its list out of
-/// `/home/dead/list.txt`, or writes to `/home/dead/out.log`, is refused because that file is not the
-/// session's.
 pub fn bound_within(reading: &Baseline, owned: &Owned, workspace: &Path) -> Result<(), String> {
     let n = reading
         .command
@@ -584,9 +529,8 @@ pub fn bound_within(reading: &Baseline, owned: &Owned, workspace: &Path) -> Resu
 }
 
 /// The names this command binds for itself: `read`'s operands (its input is a file the command
-/// opened, so the values it reads in are the session's own data) and every `VAR=` it makes. A `for`
-/// list the grammar could unroll is already substituted into the stages, so no variable of it is
-/// left to judge; a list built from a glob is not unrolled, and stays a widening.
+/// opened) and every `VAR=` it makes. A `for` list the grammar could unroll is already substituted
+/// into the stages; a list built from a glob is not unrolled, and stays a widening.
 fn bound_names(n: &Normalised) -> BTreeSet<&str> {
     let mut out = BTreeSet::new();
     for a in n
@@ -611,10 +555,8 @@ fn bound_names(n: &Normalised) -> BTreeSet<&str> {
 }
 
 /// The programs that may be handed a word nobody can spell out, because they take it as a name to
-/// open, a filter to apply, or a target of their own build - never as a place to write. Everything
-/// else keeps the widening, which is the safe direction: the ask stands. `git` is deliberately
-/// absent, because `git rm "$t"` and `git checkout -- "$t"` write exactly where the word points, and
-/// so are the formatters, because `-w` and `-i` rewrite the file named.
+/// open, a filter to apply, or a target of their own build - never as a place to write. `git` is
+/// absent, since `git rm "$t"` writes where the word points, and so are the formatters.
 const UNKNOWN_IS_DATA: &[&str] = &[
     // Readers: the word names something to open.
     "cat",
@@ -715,9 +657,7 @@ const RUNS_CODE: [&str; 14] = [
 /// Whether the program receiving this word can do nothing but read it or filter it.
 ///
 /// A shell or an interpreter is the case worth the walk: `sh "$t"` runs a script nobody can name,
-/// while `sh scripts/check.sh $(git diff --name-only)` runs one named literally, inside the session's
-/// own tree, and the unknown words are that script's arguments - the same call the gate already
-/// admits with the script's body unread.
+/// while `sh scripts/check.sh $(git diff --name-only)` runs one named literally.
 fn unknown_is_data(stage: &Stage, owned: &Owned, workspace: &Path) -> bool {
     let Some(prog) = stage.program_name() else {
         // Nobody can name the program, so nothing here says what the word becomes.

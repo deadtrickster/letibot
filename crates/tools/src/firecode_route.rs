@@ -257,9 +257,8 @@ pub trait Vm: Send + Sync {
 type VmFor = Box<dyn Fn(&std::path::Path) -> Arc<dyn Vm> + Send + Sync>;
 
 /// Runs a call between a snapshot of its repository and a restore of everything but
-/// `node_modules/` and the manifests. The repository is the nearest one holding the call's `cwd`
-/// inside the session's folder, and its VM mounts that repository alone, so a workspace of many
-/// repositories routes each call to the one it names. A call no repository holds is not routed.
+/// `node_modules/` and the manifests. It routes to the nearest repository holding the call's
+/// `cwd`, whose VM mounts that repository alone; an unhoused call is refused.
 pub struct GuardedVm {
     vm_for: VmFor,
     pub root: std::path::PathBuf,

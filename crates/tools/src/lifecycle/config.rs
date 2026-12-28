@@ -1,5 +1,6 @@
-//! What a box's `leticode.toml` says about disks: where owner roots live, which build targets
-//! are shared, and where firecode keeps its state (`docs/lifecycle.md` d.4, d.5, d.7).
+//! What a box's `leticode.toml` says about disks (`docs/lifecycle.md` d.4, d.5, d.7): where owner
+//! roots live, which build targets are shared, and where firecode keeps its state. A key this
+//! build does not know is refused by name: a typo in `quota` meaning "no quota" fills the disk.
 //!
 //! ```toml
 //! [gc]
@@ -21,11 +22,6 @@
 //! state = "/build/firecode/state"  # FIRECODE_STATE, handed to `firecode up`
 //! runs = "/build/firecode/runs"    # FIRECODE_RUNS
 //! ```
-//!
-//! `[gc] root` is the one that matters: on a box whose root disk is small, every owner's build
-//! target and `/tmp` land here instead, which is the whole of "builds never fill the root disk".
-//! A key this build does not know is refused by name, never defaulted - a typo in `quota` that
-//! quietly meant "no quota" is a disk filling without a reason anybody can read.
 
 use std::path::{Path, PathBuf};
 

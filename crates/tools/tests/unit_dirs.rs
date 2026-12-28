@@ -1,14 +1,6 @@
-//! What a target dir does under repeated builds, and what the prune leaves of it.
-//!
-//! Cargo 1.100 keeps one artifact directory per unit under `<target>/<profile>/build/<package>/
-//! <hash>` and never removes a hash whose build configuration stopped being used, so one probe
-//! crate built in three configurations is three directories of the SAME unit. The assertion that
-//! matters is that the second and third builds ADD a directory and that [`prune`] takes them back
-//! to `KEEP` - one dir per unit per kept configuration - because a pruner that keeps "the newest
-//! few of the package" instead would relink every test binary on every build.
-//!
-//! This drives the real `cargo`: the layout is cargo's, so a fixture of directories would prove
-//! nothing about it.
+//! What a target dir does under repeated builds, and what the prune leaves of it: cargo keeps one
+//! artifact directory per unit per used configuration and never removes an abandoned hash, so
+//! `prune` keeps one dir per unit per kept configuration - not the newest few of the package.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

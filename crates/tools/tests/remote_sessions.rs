@@ -428,7 +428,7 @@ fn a_write_is_one_session_whatever_its_size() {
 }
 
 /// A script a remote session rewrites keeps its executable bit, and so the commit that comes home is
-/// 100755 (lead 75). The bit is what `mv` publishes: the temp file is the umask's 0644 otherwise.
+/// 100755. The bit is what `mv` publishes: the temp file is the umask's 0644 otherwise.
 #[test]
 fn a_script_rewritten_on_the_far_side_comes_home_executable() {
     use std::os::unix::fs::PermissionsExt as _;
@@ -1171,13 +1171,9 @@ fn six_sessions_at_once_on_one_host_all_place_over_one_connection() {
     );
 }
 
-/// One repository's `git worktree add`s never overlap.
-///
-/// `git worktree add` reads the `commondir` of every worktree the repository has, so two adds at
-/// once can read a half-written one and die (`failed to read …/commondir: Success`, which a gate
-/// saw with six packages starting together). The far side's `git` here holds each add until every
-/// add that is coming has arrived, and then a moment longer, so an unserialised pair overlaps
-/// every run rather than once in a few hundred.
+/// One repository's `git worktree add`s never overlap: `git worktree add` reads the `commondir` of
+/// every worktree the repository has, so two adds at once can read a half-written one and die. The
+/// far side's `git` here holds each add until every add that is coming has arrived.
 #[test]
 fn worktree_adds_into_one_repository_never_overlap() {
     let Some(_) = letibot_tokencore::apparatus::present(
@@ -1344,18 +1340,14 @@ fn a_cap_below_the_bound_is_reported_by_name() {
     }
 }
 
-/// The entry's own *Done when*, on a real machine: six sessions placed on one host at once all place, work and
-/// come back, with no call refused, dropped or timed out. It needs a real sshd, so it runs only when asked, with
-/// `LETIBOT_R99_HOST` naming a host from `hosts.toml`:
+/// The entry's own done-when, on a real machine: six sessions placed on one host at once all place,
+/// work and come back, with no call refused, dropped or timed out. It needs a real sshd, so it runs
+/// only when asked, with `LETIBOT_R99_HOST` naming a host from `hosts.toml`:
 ///
 /// ```sh
 /// LETIBOT_R99_HOST=lab2x1 cargo test --offline -p letibot-tools --test remote_sessions \
 ///   -- --ignored six_packages_on_a_real_host_at_once_are_never_refused
 /// ```
-///
-/// `LETIBOT_R99_N` is the number of sessions (six by default) and `LETIBOT_R99_SOURCE`
-/// the repository they are placed from, this tree by default. Each close leaves its branch here as
-/// `remote/<host>/<short id>`, exactly as a real placement does.
 #[ignore = "live: places six sessions on a real host - LETIBOT_R99_HOST=<name> and --ignored"]
 #[test]
 fn six_packages_on_a_real_host_at_once_are_never_refused() {

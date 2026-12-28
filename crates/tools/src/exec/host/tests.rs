@@ -35,7 +35,7 @@ fn a_join_waits_thirty_seconds_backs_off_and_says_what_the_box_was_doing() {
     assert_eq!(load_of("not a load", 32), None);
     let unexplained = not_joined_said(42, JOIN_DEADLINE, None);
     assert!(unexplained.contains("after 30s;"), "{unexplained}");
-    // One millisecond for the first 50 ms, then ten, then fifty: a busy loop is load, not a wait.
+    // A busy wait is load, not a wait: the pause grows, so a long join does not spin.
     assert_eq!(join_pause(Duration::ZERO), Duration::from_millis(1));
     assert_eq!(
         join_pause(Duration::from_millis(49)),
@@ -82,10 +82,9 @@ fn a_job_is_ended_only_when_neither_output_nor_cpu_has_moved_for_the_whole_windo
     assert_eq!(step(false, w, w, true), Step::Dead);
 }
 
-/// A tree of directories this test owns. The dead check reads `cpu.stat` off a scope's PATH, so
-/// a directory with a number in it is a cgroup as far as the rule is concerned, and `end` only
-/// records that it was asked. This is how the mechanism is measured on a box whose own cgroup
-/// subtree is not delegated: real `Job`s, the real tick thread, real files.
+/// A tree of directories this test owns: the dead check reads `cpu.stat` off a scope's PATH, so a
+/// directory with a number in it is a cgroup as far as the rule is concerned. Real `Job`s, the real
+/// tick thread, real files, where the cgroup subtree is not delegated.
 struct FakeTree {
     root: PathBuf,
     ended: Mutex<Vec<String>>,
@@ -211,10 +210,8 @@ fn a_job_whose_cpu_and_output_never_move_is_ended_as_dead() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// A job whose work is on ANOTHER machine: it writes nothing here (its output goes to a remote
-/// file) and burns no CPU here (it is blocked in `poll`), and its one local process is the `ssh`
-/// waiting for the build. Measured on a fleet box: three builds read as idle, were ended at the
-/// window, and kept running - so the check must count the client.
+/// A job whose work is on another machine writes nothing here and burns no CPU here: its one local
+/// process is the `ssh` waiting for the build, so the dead check must count that client.
 #[test]
 fn a_job_waiting_on_a_live_ssh_child_is_not_dead() {
     let root = std::env::temp_dir().join(format!("letibot-remote-child-{}", std::process::id()));
@@ -224,10 +221,9 @@ fn a_job_waiting_on_a_live_ssh_child_is_not_dead() {
         root: root.clone(),
         ended: Mutex::new(Vec::new()),
     });
-    // A process whose command line NAMES `ssh`: `/bin/sh` with argv[0] `ssh`. Not a symlink to a
-    // multicall binary - uutils refuses a link named `ssh` and exits at once. Two commands, not
-    // one: a shell given `-c` and one simple command execs it, and the process would be `sleep`.
-    // The `:` after it makes the shell fork and wait.
+    // A process whose command line names `ssh`: `/bin/sh` with argv[0] `ssh`, not a symlink, since
+    // uutils refuses a link named `ssh`. Two commands, not one: a shell given `-c` and one simple
+    // command execs it, and the `:` after it makes the shell fork and wait.
     use std::os::unix::process::CommandExt as _;
     let mut child = std::process::Command::new("/bin/sh")
         .arg("-c")
@@ -264,10 +260,8 @@ fn a_job_waiting_on_a_live_ssh_child_is_not_dead() {
     liveness.scan(tree.as_ref(), window);
     std::thread::sleep(window + Duration::from_millis(80));
     liveness.scan(tree.as_ref(), window);
-    // The facts a red run needs, read at the moment of the question and not remembered from the
-    // fixture: this test is green on a Mac and was red 3 of 3 on a Linux gate host, with the
-    // fixture's own check green and the scan's end still arriving - so whatever differs is in one
-    // of these four readings, and the failure message carries all of them.
+    // The facts a failure message needs, read at the moment of the question and not remembered
+    // from the fixture, so whatever differed is in one of these four readings.
     let remote_now = crate::exec::scope::remote_work_in(&scope);
     let members_now = crate::exec::scope::members_pids(&scope);
     let child_now = child.try_wait();
@@ -570,8 +564,8 @@ fn the_harness_protects_itself_without_being_asked() {
 
 #[test]
 fn a_listener_resolves_to_the_pid_holding_it() {
-    // Bind a real socket so the test depends on nothing running on this box. Guard the fact,
-    // not the proxy: the assertion is that the pid found is OURS.
+    // Bind a real socket so the test depends on nothing running here: the assertion is that the pid
+    // found is ours.
     let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = l.local_addr().unwrap().port();
     match listener_pid(port) {
@@ -610,13 +604,9 @@ fn a_host_with_no_scope_tree_refuses_to_spawn() {
     assert!(format!("{e}").contains("nothing would reap it"), "{e}");
 }
 
-/// The reap at a job's end does not always finish (`settle_scope` says what it could not kill), and
-/// the scope it leaves behind is looked at again — a spawn is when this host already does this
-/// housekeeping. The ask is not repeated on that second look, because a spawn must not stall behind
-/// a grace for somebody else's leftover.
-///
-/// The "member" is a pid no kernel can hand out: `settle_scope` signals whatever `members` answers,
-/// and a stand-in that existed would be a live process this test then had to kill.
+/// A reap at a job's end does not always finish, and the spawn is where this host looks again at
+/// the scope it left behind - without repeating the ask, since a spawn must not stall behind a
+/// grace for somebody else's leftover. The "member" is a pid no kernel can hand out.
 #[test]
 fn a_scope_whose_reap_left_a_process_is_looked_at_again_by_the_next_spawn() {
     let root = std::env::temp_dir().join(format!("letibot-kept-scope-{}", std::process::id()));
@@ -762,10 +752,9 @@ impl ScopeTree for UnfinishedReap {
     }
 }
 
-/// A directory per scope and a `cgroup.procs` a test writes into: what a kernel would answer,
-/// on a box with no cgroup v2 to delegate. The join script writes a real pid, so the spawn path
-/// under test is the host's own rather than a fake of it. The `.env` tests build one too: a
-/// command's environment is the spawn's, and this is the only way to reach a spawn on this box.
+/// A directory per scope and a `cgroup.procs` a test writes into: what a kernel would answer, on a
+/// box with no cgroup v2 to delegate. The join script writes a real pid, so the spawn path under
+/// test is the host's own rather than a fake of it.
 pub(crate) struct PlainTree {
     root: PathBuf,
 }
@@ -1380,8 +1369,8 @@ fn a_spill_file_holds_no_secret() {
     std::fs::create_dir_all(&root).unwrap();
     let scratch = std::env::temp_dir().join(format!("letibot-mask-out-{}", std::process::id()));
     std::fs::create_dir_all(&scratch).unwrap();
-    // The plain tree: this measures what reaches the file, not the kernel, and a fixture that
-    // skipped on a box without a delegated cgroup would be a green that measured nothing.
+    // The plain tree: this shows what reaches the file, not the kernel, and a fixture that skipped
+    // where no cgroup is delegated would be a green that proved nothing.
     let h = HostProcesses::with_tree(&root, PlainTree::over(root.join("tree")));
     h.set_scratch_dir(&scratch);
     h.set_secret_env(crate::exec::seat::SecretEnv(vec![(
@@ -1921,9 +1910,9 @@ fn a_live_child() -> (std::process::Child, u32, String) {
     (child, pid, format!("start:{start}"))
 }
 
-/// A hand-over must not take back a job nothing can identify. `survivors` invents an empty
-/// identity where `/proc` could not be read, and `""` never matches `start:<n>` - so the
-/// heir's watcher settled a LIVE process `Dead` on its first look, 500 ms later.
+/// A hand-over must not take back a job nothing can identify: `survivors` invents an empty
+/// identity where `/proc` could not be read, and `""` never matches `start:<n>`, so the heir's
+/// watcher would settle a live process `Dead` on its first look.
 #[test]
 fn a_job_with_no_readable_identity_is_refused_rather_than_settled_dead() {
     let (h, dir) = host_and_root("by-no-identity");
@@ -2302,13 +2291,9 @@ fn a_job_kill_reaches_a_process_a_restarted_daemon_never_saw() {
     let _ = std::fs::remove_dir_all(&parent);
 }
 
-/// A bash job ran `caffeinate -ims &` and settled; the backgrounded process must die with the job,
-/// not live on under launchd in the job's process group.
-///
-/// This is the Mac's path run on Linux: `ProcessGroups` is what
-/// [`super::super::scope::host_tree`] answers on macOS, compiled for every unix so it can be
-/// tested here. Spawn group, join, `members_of_groups`, SIGTERM and `killpg` are the Mac's code;
-/// no cgroup is involved. Not a measurement on macOS itself.
+/// A process a job backgrounded must die with the job, not live on under launchd in the job's
+/// process group. This is the Mac's path run on Linux: `ProcessGroups` is what
+/// [`super::super::scope::host_tree`] answers on macOS, compiled for every unix to be tested here.
 #[cfg(unix)]
 #[test]
 fn a_process_a_job_backgrounded_dies_with_the_job_where_no_cgroup_exists() {
@@ -2328,20 +2313,8 @@ fn a_process_a_job_backgrounded_dies_with_the_job_where_no_cgroup_exists() {
     let id = h
         .spawn(&SpawnRequest {
             // The operator's shape, with a `sleep` where `caffeinate` was: a process the command
-            // started, backgrounded, and never waited for. Two details make the shape reproducible,
-            // and both are the reason it is hard to see:
-            //
-            //  * `exec`. This box's `/bin/sh` is dash, and dash waits for its background jobs before
-            //    it exits, so without the `exec` the LEADER never ends and the job never settles at
-            //    all (measured: still `Running` past its 30 s wait). A mac needs no `exec` — its
-            //    `/bin/sh` is bash, and `bash -c 'sleep 25 & echo done'` returns at once (measured
-            //    here). That is how the operator's job ended while `caffeinate` went on.
-            //  * `>/dev/null 2>&1` on the backgrounded process. A leftover that keeps the job's
-            //    output open holds the detach wrapper's `| cat` (`super::detach::WRAPPER`) from its
-            //    EOF, so the wrapper — the group leader — never exits, the job stays `Running`, and
-            //    the dead check ends it and its group at the silence window. The leak needs a
-            //    leftover that is silent about its output, which is what `caffeinate` is, and what
-            //    `nohup` makes anything else.
+            // started, backgrounded, never waited for. `exec` because dash waits for its background
+            // jobs, and `>/dev/null 2>&1` so the leftover does not hold the wrapper's `| cat` open.
             command: "sleep 300 >/dev/null 2>&1 & exec echo done".into(),
             slug: None,
             cwd: "/".into(),
@@ -2372,8 +2345,8 @@ fn a_process_a_job_backgrounded_dies_with_the_job_where_no_cgroup_exists() {
     // left of the job once the leader is gone. The backgrounded child inherited that group and never
     // left it: that is the whole of the leak.
     let gid = view.pid;
-    // Nothing on either host kills a group at a job's end unless the settle does, so the `sleep`
-    // would otherwise live out its 300 s untracked.
+    // No host kills a group at a job's end unless the settle does, so the `sleep` would otherwise
+    // outlive the job untracked.
     let gone = wait_within(LEFTOVER_GRACE * 5, || {
         super::super::procs::members_of_groups(&[gid]).is_empty()
     });
@@ -2383,10 +2356,9 @@ fn a_process_a_job_backgrounded_dies_with_the_job_where_no_cgroup_exists() {
         super::super::procs::members_of_groups(&[gid])
     );
 
-    // And it is SAID, in the log `job_list` shows: that the job had a process left in it, what ended
-    // them, and that the job — not a person, not a later sweep — was the one that ended them. The
-    // count is at least one rather than one: the wrapper's own `cat` can still be on its way out of
-    // the group when the scope is read, and it is reaped too.
+    // And it is said, in the log `job_list` shows: that the job had a process left in it, what
+    // ended them, and that the job instead of a person or a later sweep was the one that ended
+    // them. At least one, not one: the wrapper's own `cat` can still be leaving the group.
     let r = wait_for("the reap of the leftover, recorded", || {
         h.reap_log().into_iter().find(|r| r.scope == scope)
     });
@@ -2401,10 +2373,9 @@ fn a_process_a_job_backgrounded_dies_with_the_job_where_no_cgroup_exists() {
         "the record names what it killed, and the only `sleep` here is the leftover: {}",
         r.summary()
     );
-    // `Reaping::mechanism` is the tree's own answer for the kill IT made, and a leftover that stops
-    // on the SIGTERM leaves that kill with nothing to signal ("nothing to kill"), so the record is
-    // asserted on the note, which says both halves. `killpg` itself is exercised by the session-close
-    // test below: it ends a scope whose group is still alive and asks nothing of it first.
+    // The record is asserted on the note, which says both halves, rather than on
+    // `Reaping::mechanism`: that is the tree's own answer for the kill it made, and a leftover
+    // that stops on the SIGTERM leaves it with nothing to signal. `killpg` is exercised below.
     let note = r.note.unwrap_or_default();
     assert!(
         note.contains("belong to the job") && note.contains("asked to stop (SIGTERM)"),
@@ -2414,9 +2385,8 @@ fn a_process_a_job_backgrounded_dies_with_the_job_where_no_cgroup_exists() {
 }
 
 /// Closing the session reaps every group it owns, even with one detached background job spared
-/// for the next restart: a group any other job left behind must not outlive the session.
-///
-/// Also on the macOS tree, for the same reason as the test above.
+/// for the next restart: a group any other job left behind must not outlive the session. On the
+/// macOS tree too, for the same reason as the test above.
 #[cfg(unix)]
 #[test]
 fn a_session_close_reaps_every_group_it_owns_and_spares_only_the_detached_job() {
@@ -2702,15 +2672,8 @@ fn a_job_and_everything_under_it_keep_no_core_dump() {
 }
 
 /// A job gives itself a deliberate `oom_score_adj` rather than the inherited one, and a process
-/// under it keeps it. The score is INHERITED, so a box whose launcher, tmux server or PID 1 sits at
-/// `-1000` hands `-1000` to every job under it — and a job at `-1000` cannot be killed at its memory
-/// cap: the memcg OOM killer finds no process it is allowed to kill, reclaims to the wall and
-/// retries, and the kernel log it writes on each pass is what filled the root disk.
-///
-/// What this test can honestly compare is its own score beside the job's, since it IS the job's
-/// parent: the work must be strictly more killable than the process that started it. Where a box
-/// already runs everything at the chosen value or above, the value is still asserted and the
-/// strictness is not this box's to claim.
+/// under it keeps it. The score is inherited, so a job under a launcher at `-1000` cannot be
+/// killed at its memory cap: the OOM killer finds no process it is allowed to kill.
 #[test]
 fn a_job_gives_itself_a_deliberate_oom_score_and_its_children_keep_it() {
     let Some(_) = letibot_tokencore::apparatus::applies(
@@ -2782,14 +2745,9 @@ fn own_oom_score() -> Option<i32> {
         .ok()
 }
 
-/// A job that allocates past its cap is killed WHOLE, and the job beside it survives: the cap is the
-/// cgroup's, and `memory.oom.group` takes every process in it - the difference between one runaway
-/// test and half a test run left behind (G5, `docs/lifecycle.md` d.7). The line the session gets is
-/// the job's own memory clause, asserted where it is built
-/// (`builtins::jobs::tests::a_job_killed_at_its_cap_says_the_cap_and_not_a_finish`).
-///
-/// Skips where this box has no cgroup v2 subtree to delegate: a test cannot make one, and a cap that
-/// could not be written would be measured as a cap that never fired.
+/// A job that allocates past its cap is killed whole, and the job beside it survives: the cap is
+/// the cgroup's, and `memory.oom.group` takes every process in it. Skips where there is no cgroup
+/// v2 to delegate: a test cannot make one, and a cap never written reads as a cap that never fired.
 #[test]
 fn a_job_past_its_cap_is_killed_whole_while_its_neighbour_survives() {
     const INNER: &str = "LETIBOT_CAP_WHOLE_INNER";

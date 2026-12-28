@@ -1,7 +1,5 @@
-//! A real shell says what it holds, and the next command is read against it.
-//!
-//! The shell's own tests cover the trailer and the filter, the resolver's cover the order and
-//! the card; only this file covers the join, which is the chain below.
+//! A real shell says what it holds, and the next command is read against it: only this file covers
+//! the join, which is the chain below.
 //!
 //! ```text
 //!   ShellSession::run("export LT_DIR=…")   →   the trailer's NAME=value pairs
@@ -9,9 +7,7 @@
 //!        →  Baseline::of_command("cat $LT_DIR/file")
 //! ```
 //!
-//! No cgroup and no boundary: `ShellConfig::scope` is `None`, so nothing writes `cgroup.procs`
-//! and nothing nests `bwrap`, which is what lets this run inside a confined session's own
-//! boundary. It needs a pty and a bash with `compgen -e`, and says so where either is absent.
+//! No cgroup and no boundary: nothing nests `bwrap`, so this runs inside a confined session.
 
 use std::time::Duration;
 
@@ -19,9 +15,9 @@ use letibot_tools::exec::{ShellConfig, ShellSession};
 use letibot_tools::intent::env::SessionEnv;
 use letibot_tools::intent::{Baseline, Region, ShellTrust, Surroundings};
 
-/// The bash these tests drive, `LETIBOT_TEST_BASH` first: a box whose bash is somewhere else can
-/// still run them, and pointing it at nothing is how the skip below is measured on a box that has
-/// `/bin/bash`.
+/// The bash these tests drive, `LETIBOT_TEST_BASH` first: a machine whose bash is somewhere else
+/// can still run them, and pointing it at nothing is how the skip below is reached where
+/// `/bin/bash` exists.
 fn bash_path() -> std::path::PathBuf {
     std::env::var_os("LETIBOT_TEST_BASH")
         .map(std::path::PathBuf::from)

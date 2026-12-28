@@ -2477,7 +2477,7 @@ mod tests {
     }
 
     /// A built-in is the build's own words, so the `mcp__`/connector half its author guessed is
-    /// skipped - but `requires` is a fact about the SEAT, and every source pays it.
+    /// skipped - but `requires` is a fact about the seat, and every source pays it.
     #[test]
     fn a_built_in_skill_honours_requires_and_unless() {
         let built_in = Skill {

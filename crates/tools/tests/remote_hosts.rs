@@ -483,7 +483,7 @@ fn a_path_spelled_the_way_the_placing_box_does_is_the_checkout() {
             "the placing box's spelling is not a root on the host: {:?}",
             b.workspace_aliases()
         );
-        // A read through that spelling reaches the checkout's file, not the copy on this box.
+        // A read through that spelling reaches the checkout's file, not the local copy.
         let read = b
             .read(&format!("{said}/README"))
             .expect("the checkout has the file");
@@ -910,9 +910,8 @@ fn the_head_goes_out_and_the_branch_comes_back() {
 }
 
 /// Close leaves what it did where a stop of the same session reads it: the branch home, and the
-/// sentence the settle's own sweep answered - freed or not, with the pids read at its own end.
-/// Without it a stop waits for a daemon that never settles, or sweeps while the close's marked ssh
-/// steps still run on the host.
+/// sentence the settle's own sweep answered. A stop would otherwise wait for a daemon that never
+/// settles, or sweep while the close's ssh steps still run on the host.
 #[test]
 fn a_close_leaves_the_settle_a_stop_waits_on() {
     let mut rig = Rig::new("settle-record");
@@ -1856,7 +1855,7 @@ fn a_jobs_output_and_kill_stop_at_their_bound() {
             .is_some_and(|n| n.contains("UNKNOWN") && n.contains("fake")),
         "the record has to say what it does not know: {reaping:?}"
     );
-    // And the process on this box is really gone: the test's own cleanup, not the backend's.
+    // And the process is really gone: the test's own cleanup, not the backend's.
     let _ = std::process::Command::new("kill")
         .args(["-KILL", &pid.to_string()])
         .output();
@@ -2429,9 +2428,9 @@ fn a_cancelled_command_leaves_nothing_running_on_the_far_side() {
     let _ = std::fs::remove_dir_all(&fake.dir);
 }
 
-/// A job's wait is a heartbeat and does not fill the record ring, since a status poll is one ssh call
-/// every 120 ms and one `job_wait` would evict every call a reader could act on. A failed poll is still
-/// recorded.
+/// A job's wait is a heartbeat and does not fill the record ring, since a status poll is one ssh
+/// call per tick and one `job_wait` would evict every call a reader could act on. A failed poll is
+/// still recorded.
 #[test]
 fn a_jobs_polling_does_not_fill_the_record_ring() {
     let host = format!("polls-{}", std::process::id());

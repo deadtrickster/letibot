@@ -1139,7 +1139,7 @@ fn a_fetch_that_queued_for_a_slot_runs_on_what_is_left_of_its_bound() {
     let ssh = Ssh::connect(host, Some(program.clone()), paths).expect("the connection opens");
 
     // Eight fetches ahead of this one, as a fanout of eight closes would be: the slot comes free
-    // 800 ms into a 2 s bound, so a fresh bound for the run would take the call to 2.8 s.
+    // part way into this call's bound, so a fresh bound for the run would overrun it.
     let held: Vec<rpc::Entered> = (0..rpc::MAX_SESSIONS_PER_HOST)
         .map(|_| rpc::enter_git("git-deadline", Duration::from_secs(1)).expect("a free slot"))
         .collect();
@@ -1233,9 +1233,8 @@ fn a_fetch_that_is_killed_says_how_long_it_was_given() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// One path outside the view must not be the whole page's answer, which the trait reads as *the
-/// channel failed and says nothing about any file* - so every path in a page of 64 went back to
-/// one round trip of its own, for a verb's whole budget.
+/// One path outside the view must not be the whole page's answer, which the trait reads as the
+/// channel having failed and saying nothing about any file: the rest still reads through.
 #[test]
 fn a_page_with_one_path_outside_the_view_still_reads_the_rest() {
     let seen = std::cell::RefCell::new(Vec::new());
@@ -1419,10 +1418,6 @@ fn a_silent_host_is_unknown() {
 /// Pattern B's door, unit by unit: the argv carries a reverse socket forward in front of the
 /// destination, the command carries the variables the three programs read, and the far side's
 /// helper is a script rather than a program it must already have.
-///
-/// The argv is what a fake ssh has to tolerate, so this is the whole of what a placement can
-/// prove on a box with no other machine: the forward exists, names BOTH ends, and rides every
-/// command the connection runs.
 #[test]
 fn a_placement_carries_the_askpass_forward_in_its_ssh_argv() {
     use super::*;

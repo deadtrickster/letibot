@@ -1,14 +1,10 @@
-//! A command that exits 125 is not a command that never ran.
-//!
-//! 125 is a legitimate exit code, so a state derived from the exit code alone reported a
-//! command that chose 125 as a launcher failure, and the model read that word as fact:
+//! A command that exits 125 is not a command that never ran: 125 is a legitimate exit code, so a
+//! state derived from the exit code alone calls a command that chose it a launcher failure. Both
+//! directions are asserted, or a head that never classified one at all would pass.
 //!
 //! ```text
 //! Some(EXIT_NOT_SCOPED) => JobState::NotScoped,     // host.rs
 //! ```
-//!
-//! Both directions are asserted, because a one-directional test would pass on a head that
-//! stopped classifying launcher failures at all.
 
 use letibot_tools::exec::{
     Cgroup2, ExecError, HostProcesses, JobId, JobState, ProcessHost, Reaping, ScopeId, ScopeKind,

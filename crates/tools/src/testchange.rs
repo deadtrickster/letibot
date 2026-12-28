@@ -1,8 +1,5 @@
-//! The changed-test detector: the tests a branch DELETES, RENAMES or REWRITES, as distinct from
-//! the ones it only adds. A test that changes is a behaviour change, and a green suite cannot tell
-//! a rewrite that was meant from one that quietly dropped a promise: 9cf82ec7f removed an
-//! operator-requested feature and rewrote the tests that pinned it to expect the opposite, so
-//! everything stayed green.
+//! The changed-test detector: the tests a branch deletes, renames or rewrites, as distinct from the
+//! ones it only adds. A rewrite can turn a promise into its opposite and leave the suite green.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -153,9 +150,8 @@ struct Files {
 /// The file's contents at `rev`, or `None` when that tree does not hold it. A git failure is not
 /// absence: it goes on `unreadable`, because a landing must not rest on an empty read.
 fn blob(repo: &Path, rev: &str, path: &str, found: &mut Found) -> Result<Option<String>, String> {
-    // `ls-tree` answers 0 whether or not the path is in the tree, and its OUTPUT says which. That is
-    // the pair `cat-file -e` conflates: measured on this box, a missing PATH and a missing REV both
-    // exit 128, so the exit code cannot tell absence from a broken read. `:(literal)` keeps a name
+    // `ls-tree` answers 0 whether or not the path is in the tree, and its output says which; the
+    // exit code of `cat-file -e` cannot tell absence from a broken read. `:(literal)` keeps a name
     // holding `*` or `?` from being read as a pattern.
     let listing = git::git(repo, &["ls-tree", rev, "--", &format!(":(literal){path}")])?;
     if listing.trim().is_empty() {
@@ -695,10 +691,9 @@ refusal \"a removed flag\" 2 \"$out\" \\
         assert_eq!(found[3].end, 5, "{:?}", found[3]);
     }
 
-    /// A case's body key is the call WITHOUT its name: that is what lets a renamed case be found as
-    /// the same test. The assertion word stays in the body, because `expect` becoming `refuse` is a
-    /// different promise; the name stays in the span key, so the pair reads as a rename rather than
-    /// as a test nobody touched.
+    /// A case's body key is the call without its name: that is what lets a renamed case be found as
+    /// the same test. The assertion word stays in the body, and the name in the span key, so the pair
+    /// reads as a rename.
     #[test]
     fn a_case_key_survives_its_own_name() {
         let old = "expect \"the old name\" \"$out\" \"^harnessd \"\n";

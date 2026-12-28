@@ -11,7 +11,7 @@ use letibot_tools::exec::{Bwrap, ExecError};
 use letibot_tools::mode::Mode;
 
 /// What a skip here names, for [`letibot_tokencore::apparatus::absent`]: no namespace means no
-/// network namespace either, so the command below cannot be run anywhere on this box.
+/// network namespace either, so the command below cannot run anywhere here.
 const BOUNDARY: &str = "a usable confinement boundary (bwrap, an unprivileged user namespace)";
 
 /// A skip the require-switch can refuse, announced before the absence so a run that demands the
@@ -137,8 +137,8 @@ fn a_production_tight_seat_can_enclose() {
     );
 }
 
-/// A boundary with every namespace entered and both seals held, as the probe answers on a box
-/// that can confine. Only the egress varies in the assertion above, and it is the seat's.
+/// A boundary with every namespace entered and both seals held, as the probe answers where a
+/// boundary is possible. Only the egress varies in the assertion above, and it is the seat's.
 fn measured_boundary() -> letibot_tools::exec::Boundary {
     use letibot_tools::exec::{Namespace, NsState, Seal, SealKind};
     let mut ns = std::collections::BTreeMap::new();
@@ -171,8 +171,8 @@ fn measured_boundary() -> letibot_tools::exec::Boundary {
     }
 }
 
-/// End to end. It cannot run on a box with no user namespace, and it says so
-/// rather than passing quietly.
+/// End to end. It cannot run where there is no user namespace, and it says so rather than passing
+/// quietly.
 #[test]
 fn a_tight_seat_command_cannot_reach_loopback() {
     let seat = tight_seat();

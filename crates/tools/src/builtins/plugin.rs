@@ -1,12 +1,9 @@
 //! `plugin`: a session's model builds and loads a plugin pane while the session runs, no restart.
-//!
 //! ```text
 //! scaffold → edit the view → build → test → load → (edit → build → load again, hot)
 //! ```
-//!
-//! `scaffold` writes a source, `build` compiles it, `test` calls one hook, `load` proves the layer on a shadow stack
-//! before applying it hot. The live `Stack` is the daemon's, reached through [`PluginDesk`]. Scope is the session;
-//! only `read` is granted.
+//! `load` puts a layer through the shadow gate before applying it hot; the live `Stack` is the
+//! daemon's, reached through [`PluginDesk`]. Scope is the session, and only `read` is granted.
 
 use std::sync::Arc;
 

@@ -196,11 +196,9 @@ pub fn examine(command: &str, protected: &[Protected]) -> Verdict {
     for p in preds {
         let mut witnesses = Vec::new();
 
-        // 1. The shell that will run this. Only for a full-command-line match: a
-        //    predicate on the process NAME sees `sh`, not the command text, and
-        //    claiming otherwise would be a diagnosis that is wrong. A predicate inside an
-        //    `ssh` operand runs on the far side, where the remote shell holds the same text
-        //    (and the ssh process here carries it) - the same hazard, said where it happens.
+        // 1. The shell that will run this. Only for a full-command-line match: a predicate on the
+        //    process name sees `sh`, not the command text. An `ssh` operand runs on the far side,
+        //    where the remote shell holds the same text - the same hazard, said where it happens.
         if p.full_cmdline && matches(&p.pattern, command) {
             witnesses.push(Witness {
                 pid: None,
@@ -355,9 +353,8 @@ fn basename(w: &str) -> &str {
 }
 
 /// Every process predicate in a command, with what it would do - including ones an `ssh` operand
-/// runs on the FAR side (`while ssh h 'pgrep -f X'; do …; done`), where the remote shell holds the
-/// pattern in its own command line. The operand is read by [`crate::intent::remote_command`], the
-/// same reader the kill case uses.
+/// runs on the far side (`while ssh h 'pgrep -f X'; do …; done`), where the remote shell holds
+/// the pattern in its own command line. The operand is read by [`crate::intent::remote_command`].
 pub fn predicates(command: &str) -> Vec<Predicate> {
     let ws = words(command);
     let lowered: Vec<String> = ws.iter().map(|w| basename(w).to_string()).collect();
@@ -397,14 +394,9 @@ pub fn predicates(command: &str) -> Vec<Predicate> {
     out
 }
 
-/// Which words of one command are POLLED - inside a `while`/`until`'s condition, or inside a
-/// `while`/`until`'s body - and are therefore a wait when a predicate sits there. A `for`/`select`
-/// body is not a poll: it iterates a list and ends.
-///
-/// The shape is a small stack over the token stream, not a parser: `while`/`until` open a
-/// condition that a `do` turns into a body, `for`/`select` open a body that is never a wait, and
-/// `done` closes whichever is innermost. Nested means the OUTER while still counts (a `for` inside
-/// a `while` body is polled).
+/// Which words of one command are polled - inside a `while`/`until`'s condition or its body - and
+/// are a wait when a predicate sits there. A `for`/`select` body is not a poll: it iterates a list
+/// and ends. The shape is a small stack over the token stream, not a parser.
 fn wait_positions(lowered: &[String]) -> Vec<bool> {
     #[derive(Clone, Copy)]
     enum Frame {
@@ -497,11 +489,9 @@ fn predicates_over(
             "grep" | "egrep" | "fgrep" if saw_ps => {
                 let (pattern, _) = operand(&ws[i + 1..]);
                 let Some(pattern) = pattern else { continue };
-                // A `ps | grep` only READS. `killing` is a `kill` ANYWHERE in the line, and
+                // A `ps | grep` only reads: `killing` is a `kill` anywhere in the line, and
                 // `ps aux | grep foo; kill -0 $!` is not a grep that kills. What decides is whether
-                // this stage's output is fed to a kill later in the SAME pipeline
-                // (`ps | grep x | xargs kill`) — the words after the pattern and before the next
-                // `;`/`&`/newline, so neither the pattern itself nor a later command counts.
+                // this stage's output is fed to a kill later in the same pipeline.
                 let after = &ws[i + 1..];
                 let at = after
                     .iter()
@@ -565,10 +555,9 @@ fn operand(rest: &[String]) -> (Option<String>, bool) {
     (None, full)
 }
 
-/// The refusal body: the diagnosis, what it currently matches, and the command that does what
-/// was meant. One function so the shape cannot drift between the kill and the wait case, since
-/// a refusal missing the third part is one the model routes around. `seat` is what this session
-/// holds, and the remedy names only those verbs.
+/// The refusal body: the diagnosis, what it currently matches, and the command that does what was
+/// meant. One function so the shape cannot drift between the kill and the wait case, since a
+/// refusal missing the third part is one the model routes around.
 pub fn refusal(command: &str, hazards: &[Hazard], seat: crate::runtime::Seat) -> String {
     let mut s = String::new();
     s.push_str(
@@ -615,8 +604,7 @@ pub fn refusal(command: &str, hazards: &[Hazard], seat: crate::runtime::Seat) ->
 }
 
 /// What to call instead, and the point of the whole module: the alternative has no pattern, so
-/// there is nothing that can match the caller. Every verb named is one this seat holds: a child
-/// with `bash` has `job_wait`, `job_kill` and `job_list` ([`crate::runtime::BESIDE_BASH`]) and a
+/// there is nothing that can match the caller. Every verb named is one this seat holds, and a
 /// narrowed seat is told what it can still do.
 pub(crate) fn remedy(hazards: &[Hazard], seat: crate::runtime::Seat) -> String {
     // The handle verbs as this seat spells them, so a sentence is never advice it cannot take.
@@ -1073,10 +1061,8 @@ mod tests {
         assert_eq!(note.matches("the evaluating shell").count(), 1, "{note}");
     }
 
-    /// A `ps | grep` READS. It was classed as a kill whenever the word `kill` appeared
-    /// anywhere in the line, so `ps aux | grep foo; kill -0 $!` was reported as "it would kill
-    /// these" about a grep that only counted; the intent is what consumes this stage's output, in
-    /// the SAME pipeline. Red on the old rule for the first case (it answered `Kill`).
+    /// A `ps | grep` reads: the intent is what consumes this stage's output, in the same pipeline,
+    /// so a `kill` later in the line does not make a grep into a kill.
     #[test]
     fn a_ps_grep_that_reads_is_not_a_kill() {
         // A read, with a `kill` in a later command that consumes nothing from it.

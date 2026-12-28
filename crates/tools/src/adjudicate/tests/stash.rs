@@ -1,11 +1,6 @@
 //! One `git stash` list, shared by every worktree of one repository.
-//!
-//! Git files no owner on a stash entry and `refs/stash` lives in the COMMON git directory, so two
-//! package sessions take from one stack. The rule is a stamp
-//! (`git stash push -m "<session id>: …"`) and a refusal of any op that would take or clear an
-//! entry stamped as somebody else's; `list` and `show` stay free.
-//!
-//! The fixture repository is built with git in a temp directory, so no real stash is touched.
+//! Git files no owner on a stash entry and `refs/stash` lives in the common git directory, so the
+//! rule is a stamp (`git stash push -m "<session id>: …"`) and a refusal of another's entry.
 
 use super::*;
 
@@ -25,9 +20,8 @@ fn git(dir: &Path, args: &[&str]) {
 }
 
 /// One repository and two package worktrees of it, in the shape
-/// [`crate::lifecycle::is_package_worktree`] recognises: `<base>/repo`, and
-/// `<base>/gc/<box>/s-<owner>/wt/<package>` - so the trees are two sessions' (`s-aaa` and
-/// `s-bbb`) and every one of them shares one `refs/stash`.
+/// [`crate::lifecycle::is_package_worktree`] recognises: `<base>/repo` and
+/// `<base>/gc/<box>/s-<owner>/wt/<package>`, so all share one `refs/stash`.
 struct Pair {
     /// The main checkout: the same repository, and not a package worktree.
     repo: PathBuf,
@@ -523,10 +517,9 @@ fn an_unreadable_entry_or_tree_is_not_assumed() {
     }
 }
 
-/// A session whose own tree is NOT a package worktree is outside the rule: a person's own
-/// checkout, or a plain clone, has one `git stash` and it is theirs. The incident's command is
-/// admitted there, and so is one whose directory the grammar cannot read - the rule has no claim
-/// to make a refusal from.
+/// A session whose own tree is not a package worktree is outside the rule: a person's own
+/// checkout, or a plain clone, has one `git stash` and it is theirs. So is a directory the
+/// grammar cannot read - the rule has no claim to make a refusal from.
 #[test]
 fn a_session_outside_a_package_worktree_is_unruled() {
     let pair = Pair::new("unruled");

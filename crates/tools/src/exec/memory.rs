@@ -212,10 +212,9 @@ impl Meminfo {
     }
 }
 
-/// The most a watched job is held to when it asked for nothing: 16 GiB. The cap itself is a
-/// fraction of the box ([`POLL_CAP_FRACTION`]); this is the ceiling on it, because a 512 GiB box
-/// does not need a 128 GiB bound to stop a loop that grows without end, and a job that genuinely
-/// wants more than 16 GiB is a job that should say so and be asked.
+/// The most a watched job is held to when it asked for nothing: the ceiling on a cap that is a
+/// fraction of the box ([`POLL_CAP_FRACTION`]). A job that genuinely wants more should say so and
+/// be asked.
 pub const POLL_CAP_MAX: u64 = 16 << 30;
 
 /// The fraction of the box's RAM a watched job is held to by default: a quarter. Enough for a
@@ -244,9 +243,8 @@ pub fn total_ram() -> Option<u64> {
 }
 
 /// The machine a command's cap is decided against: this box, or a placement and what its
-/// `/proc/meminfo` last said. Two spellings rather than one optional number, because *this box has
-/// no controller* (macOS) runs a command uncapped while *a placement did not answer* has an answer
-/// nobody here can give — a cap sized from this box's figures is the fault this type exists to end.
+/// `/proc/meminfo` last said. Two spellings rather than one optional number: no controller here
+/// runs a command uncapped, while an unanswered placement has an answer nobody here can give.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Machine {
     /// This box. `None` is a platform with no `/proc/meminfo`.
@@ -723,7 +721,7 @@ mod tests {
             !note.contains("cap"),
             "no second statement of the cap: {note}"
         );
-        // 2 GiB killed gives 32 GiB, granted at once on a box with 100 GiB free.
+        // A larger cap killed asks proportionally more, up to the ceiling the box grants at once.
         assert!(ask_after_kill(2 * GIB, Some(&mem(100))).contains("\"32G\""));
         // On a box with 20 GiB free the ceiling is 10 GiB, and that is what is offered.
         let tight = ask_after_kill(2 * GIB, Some(&mem(20)));

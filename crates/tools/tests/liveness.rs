@@ -53,8 +53,8 @@ fn host(window: Duration) -> Option<HostProcesses> {
     }
 }
 
-/// Wait until `f` says so, bounded. Only ever used to wait for a decision the check takes on its
-/// own clock; nothing here sleeps a window out and calls that a measurement.
+/// Wait until `f` says so, bounded. It waits for a decision the check takes on its own clock;
+/// nothing here sleeps a window out and calls that a measurement.
 fn until(limit: Duration, f: impl FnMut() -> bool) -> bool {
     wait_within(limit, f)
 }

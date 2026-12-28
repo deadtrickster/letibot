@@ -1,16 +1,6 @@
 //! The session's brief as authority for one thing: a path it names exactly.
-//!
-//! The oracle requires the operator's words, but its trail is only the last [`crate::authorise`]
-//! window, so a turn-1 brief is gone by the time its delete comes. The brief is matched here by
-//! path instead of handed to a model as prose, and mechanically:
-//!
-//! * only a path spelled out absolute, at least two components below the root, counts;
-//! * punctuation, backticks or a `CARGO_TARGET_DIR=` around it do not matter; a `$`, `*` or
-//!   relative value means the sentence did not choose a directory;
-//! * every destroy and write must land on one of those paths exactly - a delete of the PARENT asks;
-//! * a `chmod` rides along only on paths this same line destroys;
-//! * every other path the call touches is inside the session or one of those paths;
-//! * it applies only to [`RULE`], the always-ask entry it is the exception to.
+//! The oracle's trail is only the last [`crate::authorise`] window, so a turn-1 brief is gone by
+//! its delete; the brief is matched here by path and mechanically, not handed to a model as prose.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -22,12 +12,9 @@ use crate::intent::{Baseline, Intent, Region};
 /// entry cannot quietly switch this rule off.
 pub const RULE: &str = "destruction_outside_the_project";
 
-/// Every absolute path the prose names, in the order it names them, without repeats.
-///
-/// Punctuation a sentence puts around a path is trimmed, a `KEY=` is read as the pointer it is, and
-/// a token that is not a path — a glob, a variable, a redirect, anything with a shell
-/// metacharacter in it — is not one: a brief that says `rm -rf /build/target-*` names a *pattern*,
-/// and a pattern is not the operator choosing a directory.
+/// Every absolute path the prose names, in the order it names them, without repeats. Punctuation
+/// around a path is trimmed and a `KEY=` is read as the pointer it is, but a glob, a variable or a
+/// shell metacharacter is not a path: a pattern is not the operator choosing a directory.
 pub fn paths_named(prose: &str) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
     for token in prose.split_whitespace() {
@@ -52,16 +39,9 @@ pub fn paths_named(prose: &str) -> Vec<PathBuf> {
     out
 }
 
-/// A token as the sentences of a brief spell a path, however it is spelled: the token with the
-/// punctuation around it taken off, and — when the token is an assignment — the value it assigns.
-///
-/// Both halves are about the *same* path being written differently. A brief ends a sentence with a
-/// path and a full stop, wraps it in a backtick, or sets it in a variable to hand it to a command
-/// (`CARGO_TARGET_DIR=/build/target-pkg-x`, `--target-dir=/build/target-pkg-x`); in every one of
-/// those the path is the path, and a rule that read only the bare token would refuse the delete it
-/// was written for. What is *not* taken off is anything that changes what is being named: a
-/// variable's `$` and a pattern's `*` stay disqualifying, because they mean the sentence has not
-/// chosen a directory.
+/// A token as a brief's sentences spell a path: with the punctuation around it taken off, and,
+/// when the token is an assignment, the value it assigns. A brief ends a sentence on a path, wraps
+/// it in backticks or sets it in a variable; `$` and `*` still disqualify what they name.
 fn spellings(token: &str) -> Vec<&str> {
     let t = trimmed(token);
     match t.split_once('=') {
@@ -106,10 +86,8 @@ fn is_key(key: &str) -> bool {
 }
 
 /// Why this call is exactly the delete the brief asked for, or `None` when it is not — in which
-/// case the call goes on being judged exactly as it was before this file existed.
-///
-/// The sentence names the paths this call destroys and says what was not asked about, because the
-/// audit row is what a person reads afterwards to check the rule's reasoning.
+/// case the call goes on being judged as before. The sentence names the paths the call destroys
+/// and what was not asked about, because a person reads the audit row to check the reasoning.
 pub fn admits(reading: &Baseline, brief: &str) -> Option<String> {
     // An unread construct names nothing this can match: `rm -rf $X` may be the brief's path or
     // it may be `/`, and the grammar already said it could not tell.
@@ -164,10 +142,8 @@ pub fn admits(reading: &Baseline, brief: &str) -> Option<String> {
                 destroyed.push(p);
             }
         } else {
-            // The rest of the call is looked at, not touched: inside the session's own ground, or
-            // one of the brief's paths, and nothing else. `Unbounded` and `Remote` fail here, and
-            // so does a read of `/etc` or of the operator's home — the brief named a build
-            // directory, it did not authorise reading anything else on the box.
+            // The rest of the call is looked at, not touched: inside the session's own ground or
+            // one of the brief's paths. `Unbounded` and `Remote` fail; so does a read of `/etc`.
             if !matches!(s.region, Region::Workspace | Region::Scratch | Region::None)
                 && !placed(s.target.trim(), reading.cwd()).is_some_and(|p| named.contains(&p))
             {
@@ -179,13 +155,9 @@ pub fn admits(reading: &Baseline, brief: &str) -> Option<String> {
         return None;
     }
 
-    // A permission change is admitted only as the way to the delete. Every stage that runs a
-    // member of the permission family must act on places this very line also destroys: each of its
-    // path operands has to be one of the brief's paths AND one of `destroyed`, and a stage with no
-    // path operand at all keeps the ask. `chmod -R u+rwX /build/tmp/x && rm -rf /build/tmp/x` is
-    // the delete with its modes loosened first; a `chmod` of anything else is a different act than
-    // the one the brief spoke for. A word that is not a literal — a glob, an array, anything the
-    // grammar did not resolve to bytes — fails closed here too.
+    // A permission change is admitted only as the way to the delete: every stage that runs one
+    // must act on places this line also destroys, and a stage with no path operand keeps the ask.
+    // A word that is not a literal — a glob, an array — fails closed here too.
     if reading.intents.contains(&Intent::ChangePermissions) {
         let Some(cmd) = &reading.command else {
             return None;
@@ -240,9 +212,8 @@ pub fn admits(reading: &Baseline, brief: &str) -> Option<String> {
 }
 
 /// The token as an absolute path, normalised lexically (`.` dropped, `..` folded), or `None` when
-/// it is not a path this file may read. No `canonicalize`: a brief may name a directory that does
-/// not exist yet, and resolving through symlinks would make the match depend on what the box holds
-/// rather than on what the operator typed.
+/// it is not a path this file may read. No `canonicalize`: a brief may name a directory not there
+/// yet, and following symlinks would make the match depend on the box, not on what was typed.
 fn clean(token: &str) -> Option<PathBuf> {
     let mut parts: Vec<String> = Vec::new();
     for c in Path::new(token).components() {
@@ -267,10 +238,8 @@ fn clean(token: &str) -> Option<PathBuf> {
 }
 
 /// What a scoped target resolves to, or `None` when this file cannot place it. An absolute target
-/// is normalised; a relative one only when the stage's own literal `cd` says where it runs.
-///
-/// `pub(crate)` because the created-paths rung ([`crate::ownership::admits_created_paths`]) places
-/// its targets the same way, and the two must not disagree.
+/// is normalised, a relative one only when the stage's own literal `cd` says where it runs.
+/// `pub(crate)` because [`crate::ownership::admits_created_paths`] places targets the same way.
 pub(crate) fn placed(target: &str, cwd: Option<&str>) -> Option<PathBuf> {
     if target.is_empty() || target == crate::intent::UNRESOLVED_TARGET {
         return None;
@@ -375,9 +344,8 @@ mod tests {
         assert!(paths_named("DIR==/build/../build/x").is_empty());
     }
 
-    /// The brief that asked for this fix, as it was sent. It names the path twice — once as a
-    /// sentence and once as the value of the variable the build was run with — and both spellings
-    /// are the one path.
+    /// A brief that names the path twice — once in a sentence and once as the value of the
+    /// variable the build was run with — gives the one path for both spellings.
     #[test]
     fn the_brief_that_asked_for_this_fix_names_the_path_it_asks_to_delete() {
         let brief = "Fix TODO.md R430: `rm -rf /build/target-pkg-localreds` was refused although \

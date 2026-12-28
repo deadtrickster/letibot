@@ -4,9 +4,7 @@
 //! cargo run --offline -p letibot-tools --example d16_corpus -- \
 //!     --workspace /home/dead/Projects/letibot ~/letibot-corpus/mac.json
 //! ```
-//!
-//! Read-only; numbers only, as the corpus holds real sessions and no command is printed. A row lacks
-//! the confinement it ran in, so the boundary half is assumed.
+//! Read-only, numbers only; a row lacks its confinement, so the boundary half is assumed.
 use std::path::Path;
 
 use letibot_tools::corpus_replay::{Unasked, unasked};

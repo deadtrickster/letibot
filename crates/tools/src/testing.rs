@@ -259,9 +259,8 @@ pub fn allow_all() -> Box<dyn crate::runtime::Gate> {
 }
 
 /// The gate that refuses every gated call, with a workspace in its surroundings, so a refusal's
-/// payload can be asserted on: the test reads what the model would read. It stands at
-/// `always-ask`, so that "every gated call" includes the ones automode would admit as the
-/// session's own work - an owned write is gated at this point and refused.
+/// payload can be asserted on. It stands at `always-ask`, so "every gated call" includes the ones
+/// automode would admit as the session's own work.
 pub fn deny_all() -> Box<dyn crate::runtime::Gate> {
     use crate::adjudicate::{AdjudicatedGate, AdjudicationDecision, AskAdjudicator};
     let surroundings = crate::intent::Surroundings::from_env("/home/dead/Projects/letibot");
@@ -543,13 +542,9 @@ pub fn confined_harness_with_gate(
     })
 }
 
-/// A session whose commands really RUN (a plain process-group tree, which needs no cgroup) while
-/// the view the runtime reasons about is one a real boundary measured. On a box whose `bwrap`
-/// cannot make a namespace there is no measured boundary to test against, and what such a test can
-/// still measure is everything the runtime decides ABOUT the view: which places a command could
-/// write, what a grant does to it, and which of a call's findings become a card. `wrap` returns no
-/// argv, so the boundary is described and not enforced - and a test over it must not read its
-/// success as proof that the boundary holds.
+/// A session whose commands really run (a plain process-group tree, which needs no cgroup) while the
+/// view the runtime reasons about is one a real boundary measured. `wrap` returns no argv, so the
+/// boundary is described and not enforced: a test over it must not read success as proof it holds.
 pub fn carrying_view_harness(
     gate: Box<dyn crate::runtime::Gate>,
     view: impl FnOnce(&std::path::Path) -> crate::exec::confine::ViewSpec,
@@ -1311,10 +1306,9 @@ pub fn wait_within(limit: std::time::Duration, cond: impl FnMut() -> bool) -> bo
     cond()
 }
 
-/// A backend that answers [`ExecBackend::host_label`] with a host name: a session placed on
-/// another machine. Nothing runs and no file is read - every operation refuses - so a
-/// tool that reaches for this machine instead of the placement says so by running it, and the
-/// refusal it owes is the only answer it can get.
+/// A backend that answers [`ExecBackend::host_label`] with a host name: a session placed on another
+/// machine. Nothing runs and no file is read, so a tool that reaches for this machine instead of
+/// the placement says so by running it, and the refusal is the only answer it can get.
 pub struct PlacedHost {
     /// The name [`ExecBackend::host_label`] answers, as `SshBackend` spells one.
     pub host: String,
@@ -1357,11 +1351,9 @@ impl crate::backend::ExecBackend for PlacedHost {
     }
 }
 
-/// A placed machine that ANSWERS: a canned `ps` table and the pids `kill` succeeds on.
-/// Both doors a placed session's process tools go through - the backend's `run` and the
-/// monitor poller's [`crate::exec::ProcessHost::probe`] - dispatch into the same table, so a
-/// test says once what the machine's processes are and every tool answers from there. A
-/// successful `kill` removes the row, as a real machine's table does once the process is dead.
+/// A placed machine that answers: a canned `ps` table and the pids `kill` succeeds on. Both doors a
+/// placed session's process tools go through dispatch into the same table, and a successful `kill`
+/// removes the row, as a real machine's table does once the process is dead.
 pub struct PlacedMachine {
     /// The machine's process table, in the columns `ps -eo user=,pid=,ppid=,state=,etimes=,pcpu=,rss=,args=`
     /// prints: `user pid ppid state etimes pcpu rss args…`. The user column is the machine's
@@ -1384,10 +1376,9 @@ impl PlacedMachine {
         }
     }
 
-    /// One command's answer, as the machine would give it: (stdout, exit). The commands are
-    /// the ones [`crate::exec::placed`] sends - `sh -c` for the table, `ps -p … -o …`,
-    /// `kill -N pid` - and a command that is none of those gets a shell's 127, so a test whose
-    /// tool started sending something else fails loudly instead of quietly.
+    /// One command's answer, as the machine would give it: (stdout, exit). The commands are the
+    /// ones [`crate::exec::placed`] sends, and anything else gets a shell's 127, so a test whose
+    /// tool changed to sending something else fails loudly instead of quietly.
     pub fn step(&self, argv: &[String]) -> (String, i32) {
         match argv.first().map(|s| s.as_str()) {
             Some("kill") => {
@@ -1510,10 +1501,9 @@ impl PlacedMachine {
     }
 }
 
-/// A placement that ANSWERS: [`ExecBackend::host_label`] names the machine, `run` goes
-/// to a [`PlacedMachine`], and `processes_arc` hands out the process host the monitor polls
-/// through - the shape a placed session's `ps`, `pkill` and `monitor` tests need. `processes`
-/// is `None` for the tools that never reach a process host, and the monitor tests fill it in.
+/// A placement that answers: [`ExecBackend::host_label`] names the machine, `run` goes to a
+/// [`PlacedMachine`], and `processes_arc` hands out the process host the monitor polls through.
+/// `processes` is `None` for the tools that never reach a process host.
 pub struct PlacedRemote {
     /// The name [`crate::backend::ExecBackend::host_label`] answers, as `SshBackend` spells one.
     pub host: String,

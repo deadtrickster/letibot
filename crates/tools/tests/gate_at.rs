@@ -59,10 +59,9 @@ fn gate_with_path(tag: &str, steps: &[&str], cargo_body: &str, path: Option<&str
     gate_with(tag, steps, cargo_body, path, &[], None, None)
 }
 
-/// The same, with the three things a changed-test case needs: extra environment for the gate,
-/// a commit of its own on top of `the-base` (path, contents) so there is a diff to read, and a stub
-/// `letibot-test-changes` to point the check at. The stub is written INSIDE the scratch the gate runs
-/// on, which `scratch` would otherwise have just wiped.
+/// The same, with extra environment for the gate, a commit of its own on top of `the-base` (path,
+/// contents) so there is a diff to read, and a stub `letibot-test-changes`. The stub is written
+/// inside the scratch the gate runs on, which `scratch` would otherwise have just wiped.
 fn gate_with(
     tag: &str,
     steps: &[&str],
@@ -334,8 +333,8 @@ fn a_change_with_nothing_test_shaped_never_reaches_the_detector() {
     );
 }
 
-/// A gate whose caller named no jobs defaults the build to 8: cargo's own default is the core
-/// count (32 on lab2x1), and a full-width gate took the box to load 400.
+/// A gate whose caller named no jobs defaults the build to 8 rather than cargo's own core count: a
+/// full-width build is more work than the box can serve at once.
 #[test]
 fn the_gate_defaults_cargo_build_jobs_to_8() {
     let r = gate(

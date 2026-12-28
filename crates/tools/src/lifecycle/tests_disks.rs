@@ -1,8 +1,6 @@
-//! G4's done-whens, each against a fixture: caches gone one pass after a close with the worktree
-//! still there, a shared target under its lock, a firecode run retired by whichever door this CLI
-//! has, a copy-out archived before it is removed, a stale remote lease swept and bundled, and a host
-//! this box could not reach marked `lost` and retried. Plus the one the box found for us: a session's
-//! `/tmp` is not on the runtime tmpfs.
+//! The garbage collector's done-whens against a fixture: caches gone a pass after a close with
+//! the worktree still there, a shared target under its lock, a retired firecode run, a copy-out
+//! archived before removal, a swept stale remote lease, and an unreachable host marked `lost`.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -200,8 +198,8 @@ fn git(root: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// **Done when** a package that builds leaves no directory under its owner root's `target/` and
-/// `tmp/` one pass after close, and its worktree (a `work` holding) is still there.
+/// A package that builds leaves no directory under its owner root's `target/` or `tmp/` one pass
+/// after close, and its worktree (a `work` holding) is still there.
 #[test]
 fn a_closed_owner_loses_its_caches_and_keeps_its_worktree() {
     let f = Fixture::new("caches");
@@ -285,8 +283,8 @@ fn the_pass_that_closes_an_owner_frees_its_caches_and_a_hold_keeps_both() {
     );
 }
 
-/// **Done when** a shared target over its quota with no lock held is removed, and one with the lock
-/// held is kept and said. The lock is a real `flock` and the answer is a real `/proc/locks` read.
+/// A shared target over its quota with no lock held is removed; one with the lock held is kept
+/// and said. The lock is a real `flock` and the answer is a real `/proc/locks` read.
 #[test]
 fn a_shared_target_over_its_quota_goes_only_under_a_free_lock() {
     let f = Fixture::new("shared");
@@ -399,7 +397,7 @@ fn a_run_directory_is_retired_by_the_verb_or_by_the_move() {
     assert!(!moved.with_file_name(run2).exists(), "nothing was moved");
 }
 
-/// **A copy-out is work**: its commits are fetched into `refs/letibot/archive/<owner>/` and read
+/// A copy-out is work: its commits are fetched into `refs/letibot/archive/<owner>/` and read
 /// back before the directory goes.
 #[test]
 fn a_copy_out_is_in_the_archive_namespace_before_it_is_removed() {
@@ -462,9 +460,9 @@ fn a_copy_out_is_in_the_archive_namespace_before_it_is_removed() {
     );
 }
 
-/// **Done when** a remote owner whose lease is not renewed has its processes ended and its caches
-/// removed by the host's own pass, a bundle holds its unfetched commit, and the home box later
-/// fetches that bundle into the archive namespace - after which the bundle goes.
+/// A remote owner whose lease is not renewed has its processes ended and its caches removed by
+/// the host's own pass, a bundle holds its unfetched commit, and the home box later fetches that
+/// bundle into the archive namespace, after which the bundle goes.
 #[test]
 fn a_stale_remote_lease_is_swept_bundled_and_fetched_home() {
     let f = Fixture::new("remote");
@@ -667,8 +665,8 @@ fn stale_owner_on_host(
     work
 }
 
-/// **Done when** one pass collects one bundle ONCE however many owner homes name it, and the copy
-/// it fetches through waits on this box's gc root rather than the root disk's `/tmp`.
+/// One pass collects one bundle once however many owner homes name it, and the copy it fetches
+/// through waits on this box's gc root rather than the root disk's `/tmp`.
 #[test]
 fn a_pass_collects_one_bundle_once_however_many_homes_name_it() {
     let f = Fixture::new("bundle-once");
@@ -726,9 +724,9 @@ fn a_pass_collects_one_bundle_once_however_many_homes_name_it() {
     );
 }
 
-/// **Done when** a bundle whose fetch cannot work is recorded on its holding row, said ONCE, and
-/// not read again until the wait is over. Measured: the owner's `repo` here is a plain directory
-/// (a fuzzing tree, not a checkout), so every pass read 116 MB to fail the same way, for ever.
+/// A bundle whose fetch cannot work is recorded on its holding row, said once, and not read again
+/// until the wait is over. The fixture's `repo` is a plain directory, not a checkout, so every
+/// pass would read the whole tree to fail the same way.
 #[test]
 fn a_bundle_whose_fetch_fails_is_recorded_said_once_and_waited_for() {
     let f = Fixture::new("bundle-backoff");
@@ -790,8 +788,8 @@ fn a_bundle_whose_fetch_fails_is_recorded_said_once_and_waited_for() {
     assert_eq!(hands.reads(), 0, "and still nothing was read");
 }
 
-/// **Done when** a bundle this box already fetched is not read a second time: its row's `stamp` is
-/// the file the host still holds, so the pass retires it instead of pulling it home again.
+/// A bundle this box already fetched is not read a second time: its row's `stamp` is the file the
+/// host still holds, so the pass retires it instead of pulling it home again.
 #[test]
 fn a_bundle_already_home_is_retired_not_read_again() {
     let f = Fixture::new("bundle-already-home");
@@ -846,9 +844,9 @@ fn a_bundle_already_home_is_retired_not_read_again() {
     );
 }
 
-/// **Done when** the copy a bundle is fetched through is written where the caller put it: the
-/// production pass names the box's gc root, and a file in that place stops it there rather than
-/// quietly landing the bytes somewhere else.
+/// The copy a bundle is fetched through is written where the caller put it: the production pass
+/// names the box's gc root, and a file in that place stops it there rather than quietly landing
+/// the bytes somewhere else.
 #[test]
 fn a_bundle_is_fetched_through_the_scratch_it_is_given() {
     let f = Fixture::new("bundle-scratch");
@@ -893,9 +891,8 @@ impl Hands for Says {
     }
 }
 
-/// **Done when** the host's own pass writes no bundle it already has, and nothing at all once this
-/// box has said that tree's heads are in the archive - the 59 bundles of one old tree that were
-/// rewritten every pass on xmg.
+/// The host's own pass writes no bundle it already has, and nothing at all once this box has said
+/// that tree's heads are in the archive.
 #[test]
 fn a_host_does_not_bundle_a_tree_twice() {
     let f = Fixture::new("bundle-reuse");
@@ -1030,12 +1027,9 @@ fn a_stale_lease_takes_a_clean_checkout_once_the_bundle_holds_it() {
     );
 }
 
-/// **Done when** a session a daemon on this box still serves is left alone by the host's own pass,
-/// however stale its lease reads. A lease is renewed while a job of the session is open
-/// (`supervise::tick` takes its sessions from the open process records), so a live session that runs
-/// its builds in the foreground lets its stamp age past `idle_ttl + 1 h` with its working copy
-/// sitting there. The owner row's own daemon answers whether the session is live, keyed on the
-/// session id, and a live one is nobody's to sweep, bundle or remove.
+/// A session a daemon on this box still serves is left alone however stale its lease reads: a
+/// foreground build lets the stamp age past `idle_ttl`, so the owner's daemon is asked if it is
+/// live, and a live one is nobody's to sweep, bundle or remove.
 #[test]
 fn a_session_a_live_daemon_holds_is_never_reaped_however_stale_its_lease() {
     let f = Fixture::new("remote-live-session");
@@ -1165,8 +1159,8 @@ fn a_session_a_live_daemon_holds_is_never_reaped_however_stale_its_lease() {
     );
 }
 
-/// **Done when** a pass with the remote unreachable marks its holdings `lost`, removes nothing local
-/// that belongs to it, and succeeds on the next pass.
+/// A pass with the remote unreachable marks its holdings `lost`, removes nothing local that
+/// belongs to it, and succeeds on the next pass.
 #[test]
 fn an_unreachable_host_is_lost_and_the_next_pass_succeeds() {
     let f = Fixture::new("lost");
@@ -1519,10 +1513,9 @@ fn holding(store: &Store, owner: &str, kind: &str) -> Option<HoldingRow> {
         .find(|r| r.kind == kind)
 }
 
-/// A placed session's home (with a read-only Go module cache and a build's output in it), its
-/// ledger, and a fanout call's work dir and ledger, all recorded on one host, under one owner in
-/// `state`. The checkout is a `git` tree on the branch a placement names it by, so a pass can tell
-/// whether its work is elsewhere.
+/// A placed session's home (a read-only Go module cache and a build's output in it), its ledger,
+/// and a fanout call's work dir and ledger, all on one host under one owner in `state`. The
+/// checkout is a `git` tree on the branch a placement names it by.
 fn remote_fixture(f: &Fixture, store: &Store, id: &str, state: OwnerState) -> Vec<PathBuf> {
     let root = f.at("host");
     let home = remote::owner_root(&root, id);
@@ -1723,9 +1716,9 @@ fn remote_rows(store: &Store, id: &str) -> Vec<HoldingRow> {
         .collect()
 }
 
-/// **Done when** a settled owner's build output on a host is gone after one pass, its `owner.json`
-/// and a read-only module cache's siblings are still there, its ledger and fanout dirs are gone,
-/// and its checkout went because its branch is home here.
+/// A settled owner's build output on a host is gone after one pass, its `owner.json` and a
+/// read-only module cache's siblings are still there, its ledger and fanout dirs are gone, and its
+/// checkout went because its branch is home here.
 #[test]
 fn a_settled_owners_remote_build_output_is_freed_and_its_stamp_kept() {
     let f = Fixture::new("remote-settled");
@@ -2008,9 +2001,9 @@ fn host_with_a_held_owner(f: &Fixture, store: &Store, id: &str) -> Vec<PathBuf> 
     paths
 }
 
-/// **Done when** a checkout whose owner home is gone loses its build output in one pass and keeps
-/// every file of its tree: what xmg held 650G of was these `target`s, and a source is not output.
-/// The checkout itself stays - no row here proves its branch is home - and the pass says so.
+/// A checkout whose owner home is gone loses its build output in one pass and keeps every file of
+/// its tree: a source is not output. The checkout itself stays - no row here proves its branch is
+/// home - and the pass says so.
 #[test]
 fn an_orphan_checkouts_build_output_goes_and_its_sources_stay() {
     let f = Fixture::new("orphan-checkout");
@@ -2232,9 +2225,8 @@ fn a_checkout_inside_a_live_lease_is_kept() {
 }
 
 /// Two sessions share the eight characters a checkout is named for whenever the tails of their ids
-/// agree, and then the directory's name is not an identity. A pass that asks the name alone keeps a
-/// dead owner's tree because a live one shares it, or takes the live one's on the dead one's proof.
-/// The tree says whose it is: a placement stamps the owner's full id where git keeps its own state.
+/// agree, so the directory's name is not an identity. A placement stamps the owner's full id where
+/// git keeps its own state, so the pass asks the tree, not the name.
 #[test]
 fn an_orphan_dir_is_judged_by_its_own_owner_stamp_not_by_its_directory_name() {
     let f = Fixture::new("orphan-stamped");
@@ -2338,9 +2330,9 @@ fn two_owners_sharing_a_checkouts_name_keep_both_trees_and_say_so() {
     );
 }
 
-/// **Done when** a fanout call's work dir that no row records is reaped once nothing works in it and
-/// it is past the floor, while one a process stands in stays - and a dir a held owner recorded is
-/// that owner's business, not the pass's.
+/// A fanout call's work dir that no row records is reaped once nothing works in it and it is past
+/// the floor, while one a process stands in stays - and a dir a held owner recorded is that
+/// owner's business, not the pass's.
 #[test]
 fn a_fanout_dir_nobody_records_is_reaped_and_a_live_one_kept() {
     let f = Fixture::new("fanout-orphan");

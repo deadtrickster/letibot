@@ -1,10 +1,6 @@
-//! The programs whose work is a build: the one class `bash` refuses to start under the built-in cap.
-//! A compile or a link regularly outgrows 64 MiB, and a job killed at its cap leaves what it was
-//! writing partial or gone - a linker deletes the file it was producing - so the refusal is said
-//! before anything starts. The class is this table of program names, matched on the PROGRAM WORD of
-//! each simple command and never on substrings of the line: `make` is a build, `Makefile` is not.
-//! A program of the class asked to print its own version or help, or a driver asked for a subcommand
-//! that does not compile, is not a build: it holds nothing, and a refusal on it would be false.
+//! The programs whose work is a build: the one class `bash` refuses to start under the built-in
+//! cap, because a compile or a link outgrows it and a job killed at its cap leaves what it was
+//! writing partial or gone. Matched on a simple command's program word, never a substring of it.
 
 use letibot_code::shell::{self, Stage, Word};
 
@@ -85,11 +81,9 @@ enum Class {
 /// refusing it under the built-in cap would be a false positive on the first day.
 const ASKS: &[&str] = &["--version", "-V", "-v", "version", "--help", "-h", "help"];
 
-/// The compiling subcommands of the two drivers in the class. Every other subcommand they run -
-/// `cargo fmt`, `cargo metadata`, `go env` - is cheap, and `cargo build` is not the same call as
-/// `cargo --version`. `clippy` stays because it runs the compiler over the crate; `cargo publish`
-/// and `cargo add` are left out because they are rare and a wrongly refused call costs more than a
-/// build that was measured afterwards.
+/// The compiling subcommands of the two drivers in the class: every other subcommand they run
+/// (`cargo fmt`, `cargo metadata`, `go env`) is cheap. `clippy` stays, since it runs the compiler;
+/// `cargo publish` and `cargo add` are left out, because a wrongly refused call costs more.
 const CARGO_BUILDS: &[&str] = &[
     "build", "check", "test", "bench", "run", "rustc", "install", "doc", "clippy",
 ];
@@ -136,10 +130,9 @@ fn asks_for_version_or_help(arg: &str) -> bool {
             && arg[1..].chars().all(|c| matches!(c, 'V' | 'v' | 'h')))
 }
 
-/// The word that names a subcommand: a flag or a `+toolchain` is not it. A flag's VALUE is not
+/// The word that names a subcommand: a flag or a `+toolchain` is not it. A flag's value is not
 /// skipped either, so an unknown flag before the subcommand (`cargo --color always build`) reads as
-/// no subcommand at all and the refusal does not fire - a build measured afterwards rather than a
-/// call refused wrongly, which is the direction this rule errs in.
+/// no subcommand and the refusal does not fire - errs towards a build over a wrong refusal.
 fn subcommand(argv: &[Word]) -> Option<&str> {
     argv.iter()
         .filter_map(Word::text)

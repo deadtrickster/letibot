@@ -1,4 +1,6 @@
-//! Cgroup-scoped process lifetime, and the record that makes its zero falsifiable.
+//! Cgroup-scoped process lifetime, and the record that makes its zero falsifiable. A process joins
+//! its cgroup before `exec`, so nothing can fork outside it, and every end counts what was there
+//! and what survived. Three scopes and no fourth: `explicit` is a sibling the session never reaps.
 //!
 //! ```text
 //!   letibot.<pid>.<n>/                  one tree's root - see `probe_under`
@@ -7,10 +9,6 @@
 //!         job.<n>/                      one command
 //!     explicit.<name>/                  ScopeKind::Explicit - a SIBLING of the session
 //! ```
-//!
-//! Three scopes and no fourth: `explicit` is a sibling so ending the session does not reap
-//! it. A process joins its cgroup before `exec`, so nothing can fork outside it, and every
-//! end produces a [`Reaping`] that counts what was there before the kill and what survived.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -302,8 +300,7 @@ pub trait ScopeTree: Send + Sync {
 
     /// Re-attach a job's process to `scope` after a restart lost the tree's memory of it, from
     /// facts the kernel keeps: the leader pid is its group id, and `identity` (`start:<n>`) tells
-    /// the leader from a later process with that number. Returns how many members the scope has
-    /// afterwards. A tree whose membership survives a restart needs nothing and answers 0.
+    /// the leader from a later process with that number. Returns the scope's members afterwards.
     fn claim(&self, _scope: &ScopeId, _pid: u32, _identity: &str) -> usize {
         0
     }
@@ -329,21 +326,16 @@ pub trait ScopeTree: Send + Sync {
         self.memory_caps()
     }
 
-    /// Whether a scope of this tree IS a process group, so a run opened in it must LEAD one
+    /// Whether a scope of this tree is a process group, so a run opened in it must lead one
     /// (`process_group(0)`) or the `$$` its wrapper records names a group the run is not in.
-    ///
-    /// `false` for a cgroup tree, where membership is `cgroup.procs`. Asked instead of
-    /// `cfg!(target_os)`: it is the TREE that is a process group, and Linux tests use it too.
+    /// `false` for a cgroup tree. Asked instead of `cfg!(target_os)`: the tree is what decides.
     fn scope_is_process_group(&self) -> bool {
         false
     }
 
-    /// Whether a cap this tree is given is HELD BY THE KERNEL (`memory.max`, enforced at the
-    /// instant; no reader beats a runaway).
-    ///
-    /// `false`, the default, records the number without enforcing it; on such hosts
-    /// [`crate::exec::capwatch::CapWatch`] reads [`memory_use`](Self::memory_use) once a second
-    /// and ends the scope itself. A `true` tree is watched by nobody.
+    /// Whether a cap this tree is given is held by the kernel (`memory.max`, enforced at the
+    /// instant). `false`, the default, records the number without enforcing it: on such hosts
+    /// [`crate::exec::capwatch::CapWatch`] reads the use once a second and ends the scope itself.
     fn memory_cap_is_kernel_held(&self) -> bool {
         false
     }
@@ -381,9 +373,8 @@ pub trait ScopeTree: Send + Sync {
 }
 
 /// What a scope's memory did, as the kernel counted it: the cap it ran under, what it holds, the
-/// most it ever held, and how many of its processes the kernel killed for reaching the cap.
-/// `oom_kills` is what lets a result say killed at its memory cap rather than leaving the model
-/// to read `137`; `current` is what stops a listing calling a running job killed.
+/// most it ever held, and how many processes the kernel killed for reaching the cap. `oom_kills`
+/// lets a result say killed at its memory cap; `current` stops a listing calling a live job killed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct MemoryUse {
     /// `None` is `memory.max` reading `max`: the scope ran uncapped.
@@ -674,10 +665,9 @@ const CPU_SAMPLE: Duration = Duration::from_millis(100);
 /// too far apart to call an interval, and the entry is one more finished job's path in memory.
 const FORGET_AFTER: Duration = Duration::from_secs(30 * 60);
 
-/// What one scope's cgroup holds at one instant, read when a job is listed: the processes in it
-/// and what they are, and the two facts a total cannot give. This is the answer to *is this job
-/// alive* that a shell inside the sandbox cannot get from `ps` - the sandbox has its own PID
-/// namespace, so every pid it can see is a pid that is not the job's.
+/// What one scope's cgroup holds at one instant, read when a job is listed: the processes in it and
+/// what they are, and the two facts a total cannot give. This answers "is this job alive" where a
+/// shell inside the sandbox cannot: its own PID namespace makes every pid it sees not the job's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Holding {
     /// Live processes anywhere under the scope, `cgroup.procs` counted recursively.
@@ -880,10 +870,9 @@ pub fn holding_of(dir: &Path, pid: u32) -> Holding {
     now
 }
 
-/// The most numerous command names among `pids`, by `comm` - the kernel's own name for a process,
-/// which is what `ps` would read as COMMAND and the shortest thing that says what a job is made of.
-/// A pid whose name cannot be read is counted as `?`: it exited between the two reads, and a row
-/// that dropped it would undercount the cgroup.
+/// The most numerous command names among `pids`, by `comm` - the kernel's own name, what `ps` reads
+/// as COMMAND. A pid whose name cannot be read is counted as `?`: it exited between the two reads,
+/// and dropping it would undercount the cgroup.
 fn top_commands(pids: &[u32], proc_root: &Path) -> Vec<(String, usize)> {
     let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
     for pid in pids {
@@ -1340,12 +1329,9 @@ pub fn members_pids(scope: &ScopeId) -> Vec<u32> {
         .collect()
 }
 
-/// A live client of another machine inside this job's tree, by pid: `ssh`, `scp`, `sftp`, `rsync`,
-/// `autossh`, `mosh-client`, `sshfs`.
-///
-/// This is the second half of *is a silent job dead*: a build on another machine writes nothing
-/// here and burns no CPU here while it runs, and the local process is the client waiting for it.
-/// Measured on a fleet box: three builds read as idle and were ended at the dead check's window.
+/// A live client of another machine inside this job's tree, by pid. A build on another machine
+/// writes nothing here and burns no CPU here while it runs, and the local process is the client
+/// waiting for it: this is the second half of whether a silent job is dead.
 pub fn remote_work_in(scope: &ScopeId) -> Option<u32> {
     members_pids(scope).into_iter().find(|pid| {
         super::procs::read(*pid).is_some_and(|p| super::procs::remote_client(&p.cmdline))
@@ -1433,19 +1419,9 @@ pub fn keep_no_core(_cmd: &mut std::process::Command) {}
 /// daemon inherited. See [`raise_oom_score`].
 pub const JOB_OOM_SCORE_ADJ: i32 = 500;
 
-/// Give this child a deliberate `oom_score_adj` before it execs, leaving this process alone.
-///
-/// The score is INHERITED from wherever the daemon was started, and a job at `-1000` cannot be
-/// OOM-killed: the memcg killer finds nothing it may kill and reclaims forever, flooding the logs.
-/// 500 is above what a plain process, the daemon and the operator's shell carry, so the job that
-/// outgrew its cap is the one that dies. The daemon keeps its own value.
-///
-/// The write is to `/proc/self` (the CHILD after the fork) and survives `exec` and every fork. It
-/// only ever raises - lowering is `EACCES` unprivileged. A failure leaves the command running
-/// unhardened rather than failing the spawn.
-///
-/// Nothing between the fork and the exec allocates: a `malloc` in a forked child of a
-/// multithreaded process can deadlock on a lock another thread held at the fork.
+/// Give this child a deliberate `oom_score_adj` before it execs, leaving this process alone: the
+/// score is inherited, and a job at `-1000` cannot be OOM-killed, so the job that outgrew its cap
+/// is the one that dies. The write survives `exec` and every fork and only ever raises.
 #[cfg(unix)]
 pub fn raise_oom_score(cmd: &mut std::process::Command) {
     use std::os::unix::process::CommandExt;
@@ -1933,16 +1909,8 @@ pub fn live_members(scope: &ScopeId) -> Vec<u32> {
 }
 
 /// Ask every process in a scope to stop, and wait `grace` for the ones that will do it themselves.
-/// Returns the processes the scope held when the ask was made, EACH NAMED, and the ones STILL there
-/// when the grace ran out (often none - the reason the ask comes before the kill).
-///
-/// The first list is read before any signal: [`Reaped::observe`] takes the command line while the
-/// process still has a `/proc` entry, since a pid alone identifies nothing an hour later. A zero
-/// `grace` asks without waiting and reports everyone as still there.
-///
-/// The kill stays the tree's ([`ScopeTree::end`]); this is the courtesy before it. Members are
-/// signalled by pid, the one ask both trees can make; a process forked during the grace is taken
-/// by the `end` that follows.
+/// Returns the members when the ask was made, each named, and the ones still there when the grace
+/// ran out. The first list is read before any signal, while each still has a `/proc` entry.
 pub fn ask_to_stop(
     tree: &dyn ScopeTree,
     scope: &ScopeId,
@@ -1955,10 +1923,9 @@ pub fn ask_to_stop(
     // Named first, then signalled: one that stops on the ask is unnameable afterwards.
     let seen: Vec<Reaped> = pids.iter().map(|pid| Reaped::observe(*pid)).collect();
     for pid in &pids {
-        // A member list that contained 0 or a number above `pid_t`'s ceiling would be a BROADCAST:
-        // `kill(0)` is the caller's own process group and `kill(-1)` every process this user may
-        // signal. Neither can come from a kernel's member list, and a caller that fakes a tree can
-        // write one, so the ask says nothing rather than signalling the wrong thousand things.
+        // A member list with 0 or a number above `pid_t`'s ceiling would be a broadcast: `kill(0)`
+        // is the caller's own process group and `kill(-1)` every process this user may signal. A
+        // faked tree can write one, so the ask says nothing rather than signalling the wrong ones.
         let Ok(target) = i32::try_from(*pid) else {
             continue;
         };
@@ -1992,13 +1959,9 @@ pub(crate) fn populated_at(dir: &Path) -> bool {
     !pids.is_empty()
 }
 
-/// Process groups - the same three scopes with a weaker floor. The tree keeps the cgroup layout (a
-/// directory per scope, a `cgroup.procs` of group ids) and membership is read from the kernel, but
-/// a process that calls `setsid` leaves its scope, and group ids are pids.
-///
-/// This is the tree macOS runs on (`host_tree`), and the one a Linux box with no delegated cgroup
-/// is built with in tests. It is compiled for every unix so the half that has no kernel controller
-/// - and therefore has a watcher holding its caps - can be tested on the box that has one.
+/// Process groups - the same three scopes with a weaker floor. Membership is read from the kernel,
+/// but a process that calls `setsid` leaves its scope, and group ids are pids. This is the tree
+/// macOS runs on (`host_tree`), and the one Linux tests use where no cgroup is delegated.
 #[cfg(unix)]
 #[derive(Debug, Clone)]
 pub struct ProcessGroups {
@@ -2186,11 +2149,9 @@ impl ScopeTree for ProcessGroups {
         true
     }
 
-    /// No kernel memory controller — there is no such thing for a process group — and this is the
-    /// question [`memory_caps`] asks, so it is answered honestly rather than stretched to cover the
-    /// cap this tree DOES take. A cap here is recorded and held by the daemon's poller
-    /// ([`crate::exec::capwatch::CapWatch`]), one second late at worst, which on a host with no
-    /// controller is the only holding there is.
+    /// No kernel memory controller - there is none for a process group - answered honestly rather
+    /// than stretched to cover the cap this tree does take. A cap here is recorded and held by the
+    /// daemon's poller ([`crate::exec::capwatch::CapWatch`]), one second late at worst.
     fn memory_caps(&self) -> Result<(), String> {
         Err(
             "this host's lifetime mechanism has no memory controller: a cap here is recorded and \
@@ -2200,10 +2161,8 @@ impl ScopeTree for ProcessGroups {
     }
 
     /// Write the cap into the scope directory under the cgroup's own filename, so a scope on this
-    /// tree and a scope on a cgroup tree are read the same way. `Ok` is the promise that the cap
-    /// will be held — by [`crate::exec::capwatch::CapWatch`], because
-    /// [`memory_cap_is_kernel_held`](ScopeTree::memory_cap_is_kernel_held) is false here — and it
-    /// is a promise the job's row is then allowed to make.
+    /// tree and one on a cgroup tree are read alike. `Ok` is the promise that the cap will be held,
+    /// by [`crate::exec::capwatch::CapWatch`], and a promise the job's row may then make.
     fn cap_memory(&self, scope: &ScopeId, bytes: u64) -> Result<(), String> {
         std::fs::write(scope.path.join("memory.max"), bytes.to_string()).map_err(|e| {
             format!(
@@ -2213,13 +2172,9 @@ impl ScopeTree for ProcessGroups {
         })
     }
 
-    /// What the scope's processes hold, summed. A cgroup's `memory.current` is the kernel's own
-    /// hierarchical number and is exact; this is a poll of the members, which is why a member whose
-    /// memory cannot be read makes the whole reading `None` rather than a smaller number: a cap
-    /// judged against a reading that missed the biggest process is a cap that never fires.
-    ///
-    /// `oom_kills` is always 0 and stays 0: there is no kernel counter to read, and a kill the
-    /// poller made is said in the job's own ending, not invented here.
+    /// What the scope's processes hold, summed. A member whose memory cannot be read makes the
+    /// whole reading `None` rather than a smaller number: a cap judged against a reading that
+    /// missed the biggest process is a cap that never fires. `oom_kills` stays 0, with no counter.
     fn memory_use(&self, scope: &ScopeId) -> Option<MemoryUse> {
         if std::fs::metadata(&scope.path).is_err() {
             return None;
@@ -2696,13 +2651,9 @@ mod tests {
         assert_eq!(cmdline_of(b"sleep\x00100\x00"), "sleep 100");
     }
 
-    /// A scope whose member list names nothing the kernel can hand out. `kill(0)` is the caller's
-    /// OWN process group and `kill(-1)` every process this user may signal, so [`ask_to_stop`] must
-    /// ask neither: a member list is read from a file a test (or a stranger) can write.
-    ///
-    /// RED without the guard is not a failed assert - the signal this checks is NOT sent is one this
-    /// very process would take, and the run ends by it. That is the honest shape for a test of a
-    /// broadcast: there is nothing to point at afterwards.
+    /// A scope whose member list names nothing the kernel can hand out: `kill(0)` is the caller's
+    /// own process group and `kill(-1)` every process this user may signal, so [`ask_to_stop`] must
+    /// ask neither. Without the guard this test would end by the very signal it checks.
     #[cfg(unix)]
     #[test]
     fn a_member_list_that_names_no_process_is_never_signalled() {

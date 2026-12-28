@@ -82,10 +82,9 @@ pub struct ReviewRequest {
     /// The branch the work landed on. Named in the verdict, because a verdict
     /// against a branch nobody can name is not evidence.
     pub branch: String,
-    /// The base the diff RUNS FROM: `merge-base <branch> <target>` at the moment this reviewer was
+    /// The base the diff runs from: `merge-base <branch> <target>` at the moment this reviewer was
     /// started, which is what `base...head` and `base..head` both mean. Not the sha the branch was
-    /// cut from - that is [`ReviewRequest::cut_from`], and the two part company as soon as the
-    /// target takes commits of its own under the branch.
+    /// cut from - [`ReviewRequest::cut_from`] - and the two part company once the target commits.
     pub base_sha: String,
     /// The base the ROW records, written once when the branch was enqueued. The prompt names it
     /// only when it disagrees with `base_sha`, so a reviewer is never left wondering which of two
@@ -105,11 +104,9 @@ pub struct ReviewRequest {
 }
 
 impl ReviewRequest {
-    /// The sha a DIFF is read from: the merge base when git could name one, and otherwise the point
-    /// the row records - a red target's base is its head's parent by design, and a row whose
-    /// `merge-base` git could not answer still has one. This is what a command is built from;
-    /// [`ReviewRequest::base_sha`] is what the prompt's LABEL rests on, an empty one there meaning
-    /// "not a merge base".
+    /// The sha a diff is read from: the merge base when git could name one, and otherwise the point
+    /// the row records - a red target's base is its head's parent by design. A command is built
+    /// from this; the prompt's label rests on [`ReviewRequest::base_sha`].
     pub fn diff_from(&self) -> &str {
         let base = self.base_sha.trim();
         if base.is_empty() {
@@ -348,8 +345,7 @@ pub fn test_change_names(list: &[TestChange]) -> String {
 
 /// The flagged tests against the answers that came back. `None` when the change flagged nothing,
 /// which is every change that only adds tests: no question was asked, so none can be missing.
-/// An answer keyed on a test that was never flagged is refused at the door
-/// ([`crate::builtins::verdict::ReviewDesk::submit`]), so only real names are matched here.
+/// An answer keyed on a test never flagged is refused at the door, so only real names match.
 pub fn test_gate(req: &ReviewRequest, said: &Submission) -> Option<TestGate> {
     if req.test_changes.changes.is_empty() {
         return None;
@@ -368,9 +364,8 @@ pub fn test_gate(req: &ReviewRequest, said: &Submission) -> Option<TestGate> {
 }
 
 /// Which door a review's verdict goes through: the `review_verdict` tool a letibot reviewer holds,
-/// or the structured output of a headless Claude Code run (`claude -p --json-schema`). The verdict
-/// behind either is the same one - [`Decision`], the reasons, what it looked at - and that is what
-/// makes a Claude reviewer and a letibot reviewer interchangeable in a panel.
+/// or the structured output of a headless Claude Code run (`claude -p --json-schema`). Either way
+/// the verdict is the same one - [`Decision`], the reasons, what it looked at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Door {
     /// A session reviewer: it hands its verdict in by calling the tool.
@@ -475,19 +470,15 @@ impl Door {
 }
 
 /// The exact text the gatekeeper is asked with: the brief, the placement, and the rules. The
-/// brief is the only framing and it is there verbatim; the verdict is the `review_verdict`
-/// call, and one simple command per call is the prompt's half of a rule the seat cannot refuse.
-/// With no `review_` layer answering this is the whole prompt; [`review_prompt_with`] is the same
-/// text with a layer's words where the policy stood.
+/// brief is the only framing and it is there verbatim; the verdict is the `review_verdict` call,
+/// and one simple command per call is the prompt's half of a rule the seat cannot refuse.
 pub fn review_prompt(req: &ReviewRequest) -> String {
     review_prompt_with(req, Door::Tool, None)
 }
 
 /// [`review_prompt`] for a reviewer that answers through `door` and with a `review_brief` layer's
-/// answer. The facts - the ask, the branch, the head, the base, the tree - are the host's: a
-/// layer says what the reviewer is told, never what it is told about. `shape.brief` replaces the
-/// policy body (the host's own being the fallback a silent or trapping layer falls to),
-/// `brief_add` is appended, and `require` becomes its rules.
+/// answer. The facts - the ask, the branch, the head, the base, the tree - are the host's: a layer
+/// says what the reviewer is told, never what it is told about.
 pub fn review_prompt_with(
     req: &ReviewRequest,
     door: Door,
@@ -522,10 +513,9 @@ pub fn review_prompt_with(
             cut_from = req.cut_from.trim()
         )
     };
-    // The base line, and its range. Three shapes, and the label says which: a branch row whose
-    // merge base git answered; a red-target row, whose base is the red commit's PARENT by design;
-    // and a row where git could not answer at all. A cut sha printed under a merge-base label is
-    // the confusion this prompt exists to end, so the label is only used when it is true.
+    // The base line and its range. Three shapes, and the label says which: a branch row whose
+    // merge base git answered; a red-target row, whose base is the red commit's parent by design;
+    // and a row where git could not answer at all. The label is used only where it is true.
     let (base_line, range_line) = if !req.base_sha.trim().is_empty() {
         (
             format!(
@@ -609,11 +599,9 @@ pub fn native_policy(req: &ReviewRequest, door: Door) -> String {
     } else {
         req.head_sha.clone()
     };
-    // What a command is built from, and the rule that says so. A base that is empty here would spell
-    // `git diff ...<head>`: in a reviewer's clone, which is at `<head>`, that is `HEAD...<head>` - an
-    // empty diff, and an empty diff read as a small change. So the row's own cut point is used when
-    // git named no merge base (a red target's is its head's parent), and with neither the reviewer is
-    // pointed at the history instead of at a command that answers nothing.
+    // What a command is built from. A base empty here would spell `git diff ...<head>`, which in a
+    // reviewer's clone at `<head>` is an empty diff. The row's own cut point stands in when git
+    // named no merge base, and with neither the reviewer is sent to the history.
     let from = req.diff_from();
     let (first_rule, shapes) = if from.is_empty() {
         (
@@ -791,9 +779,8 @@ mod tests {
     }
 
     /// The reviewer is told which commits are its to judge: the base is named as the merge base read
-    /// NOW, and the range is the branch's own work with a sentence saying what a commit outside it is.
-    /// Without that sentence a reviewer handed one sha and a range reads anything the target committed
-    /// under the branch as the author's work - which is what cost a real review its verdict.
+    /// now, and the range is the branch's own work with a sentence saying what a commit outside it
+    /// is, or the target's own commits read as the author's.
     #[test]
     fn the_prompt_names_the_merge_base_and_the_range_that_is_the_branchs_own_work() {
         let mut req = request();

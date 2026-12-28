@@ -1,7 +1,6 @@
 //! Keys and mouse reports as the bytes a terminal sends. Text is literal and `<Name>` is a key:
-//! `<Enter>`, `<Esc>`, `<Tab>`, `<BTab>`, `<Space>`, `<BSpace>`, `<Up>` `<Down>` `<Left>` `<Right>`,
-//! `<Home>`, `<End>`, `<PgUp>`, `<PgDn>`, `<Ins>`, `<Del>`, `<F1>`..`<F12>`, with `C-`, `M-`, `S-`
-//! prefixes (`<C-c>`, `<M-x>`, `<C-M-Left>`). `<<` is a literal `<`.
+//! `<Enter>`, `<Esc>`, `<Tab>`, `<BTab>`, `<Space>`, `<BSpace>`, the arrows and `<Home>`/`<End>`/
+//! `<PgUp>`/`<PgDn>`/`<Ins>`/`<Del>`/`<F1>`..`<F12>`, with `C-`, `M-`, `S-` prefixes. `<<` is `<`.
 
 use letibot_vt::{MouseMode, MouseTracking};
 

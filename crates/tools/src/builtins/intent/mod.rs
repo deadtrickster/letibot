@@ -1,13 +1,11 @@
-//! Intent: the list, the goal, plan mode, and asking a person. [`ledger::IntentSink`] measures the effect and
-//! [`ledger::IntentLedger::reconcile`] diffs it against intent at the turn boundary.
+//! Intent: the list, the goal, plan mode, and asking a person. [`ledger::IntentSink`] measures the
+//! effect and [`ledger::IntentLedger::reconcile`] diffs it against intent at the turn boundary.
 //! ```text
 //!   let rec = ledger.reconcile(&turn.turn_id, assistant_text_of(&turn.items));
 //!   if let Some(text) = rec.steering() {
 //!       steering_tx.send(SteeringMessage::normal(text));   // §5.8, already built
 //!   }
 //! ```
-//!
-//! `letibot_turn::steering` already injects at a step boundary; only the call site is missing.
 //! An unwired encoder is a declared state ([`ledger::Verification::NoEncoder`]), not a silent zero.
 
 pub mod ask;
@@ -33,15 +31,13 @@ pub use write_plan::{PLAN_DIR, PLAN_EXT, WritePlan};
 
 use crate::runtime::{RegisterError, Registry};
 
-/// /// The turn-boundary hook: given the finished turn, returns the steering text, or `None` (the common case).
-///
+/// The turn-boundary hook: given the finished turn, returns the steering text, or `None`
+/// (the common case). It reads only the assistant's text; tool calls are already in the ledger.
 /// ```ignore
 /// if let Some(text) = intent::close_the_turn(&ledger, &turn.turn_id, &turn.items) {
 ///     steering.send(SteeringMessage::normal(text));   // §5.8, already built
 /// }
 /// ```
-///
-/// /// It reads only the assistant's text; tool calls are already in the ledger, put there by the encoder.
 pub fn close_the_turn(
     ledger: &IntentLedger,
     turn_id: &str,

@@ -1,18 +1,11 @@
-//! `transcript`: read this session's own conversation out of the store, the door to what compaction removed.
-//!
-//! `history` is on by default and the search walks the fork chain.
-//!
-//! The shape is find's: `match` is the text, the rest narrow it, so a model never spells a store path or table. Without it:
-//!
+//! `transcript`: read this session's own conversation out of the store, the door to what
+//! compaction removed. `history` is on by default and the search walks the fork chain; the shape
+//! is find's, so a model never spells a store path or table. Nothing here can write.
 //! ```text
 //! bash {"command": "sqlite3 /home/dead/.local/share/letibot/sessions.db \"SELECT
 //!   seq, kind, substr(item_json,1,120) FROM transcript_item WHERE
 //!   transcript_id='s-1789639478142928813#t7' ORDER BY seq DESC LIMIT 15\""}
 //! ```
-//!
-//! Arguments are predicates ANDed like find's (`kind`, `tool`, `last`, `from`/`to`, `session`), with `limit` explicit.
-//! Big matches go through the spiller, with `read_spill` for bytes and `digest` for an answer. Another session may
-//! be named. Nothing here can write: transcripts are append-only in the store.
 
 use std::sync::Arc;
 

@@ -436,8 +436,7 @@ pub fn a_durable_rule_can_apply(command: &str) -> bool {
 
 /// The rule an "always allow" answer over one simple command writes down: that command, exactly.
 /// A rule wider than the answered call would admit flags and paths nobody was shown, so `rm a.txt`
-/// never becomes `rm*`. `None` when the text holds a wildcard character, since a rule spelled
-/// with it would match more than this call.
+/// never becomes `rm*`. `None` when the text holds a wildcard character.
 pub fn exact_rule_for(segment: &str) -> Option<String> {
     let seg = segment.trim();
     if seg.is_empty() || seg.contains(['*', '?']) {
@@ -448,8 +447,7 @@ pub fn exact_rule_for(segment: &str) -> Option<String> {
 
 /// A segment's action, with the one narrowing a prefix rule needs: its wildcard never stands for
 /// a flag that turns a reading program into a write or an exec (see [`write_or_exec_flag`]). The
-/// operator's literal text still wins, so `sort -o*` admits `sort -o out`, and a bare `*` is a
-/// blanket rule the operator wrote on purpose.
+/// operator's literal text still wins, so `sort -o*` admits `sort -o out`; a bare `*` is blanket.
 fn evaluate_segment(seg: &str, rulesets: &[&Ruleset]) -> Action {
     let rule = evaluate("bash", seg, rulesets);
     if rule.action == Action::Allow && wildcard_admits_a_write(seg, &rule.pattern) {
@@ -542,9 +540,6 @@ pub enum Writes {
 /// Programs whose name reads as a read, but which write a file or run a command through a flag or
 /// a second operand. One list, because two readers must agree: the seed's fixture test walks it,
 /// and layer A adds the intent its matcher finds, so the narrowing is the same on both sides.
-/// `date -s` moves the clock, which is neither, so it is in the fixtures and not here; `sed` and
-/// `git` are matched below, because a `sed` script is a language of its own and git is read per
-/// verb.
 pub const READS_UNTIL_A_FLAG: &[&str] =
     &["file", "less", "rg", "sort", "tree", "ugrep", "uniq", "xxd"];
 
@@ -827,8 +822,7 @@ fn short_or_long<'a>(
 
 /// `sed`'s words read against what only prints: `-n`, `-E`, `-r`, `-s`, `-u`, `-z` and their long
 /// names, and scripts of `p`, `q` and `=` over line and regex addresses. `None` is the index of the
-/// first word that can do more - `w`, `W`, `r`, `e`/`s///e`, `-i`, `-f` - and two questions read it
-/// ([`write_or_exec_in`]'s and `crate::intent`'s), so the two cannot drift.
+/// first word that can do more - `w`, `W`, `r`, `e`/`s///e`, `-i`, `-f` - which two questions read.
 fn sed_unreadable(args: &[Option<&str>]) -> Option<usize> {
     const READ_LONG: &[&str] = &[
         "quiet",
@@ -932,9 +926,8 @@ fn sed_write(args: &[ShellWord]) -> Option<&ShellWord> {
 }
 
 /// A `sed` script made only of printing commands: `p`, `q` and `=`, each behind at most a line
-/// range of numbers, `$` and `/regex/` addresses. GNU sed also takes a line OFFSET as a range's
-/// second address - `addr,+N`, "from the first address through N lines past it" - and the
-/// offset is a count, not a place, so it opens no file however the script is aimed.
+/// range of numbers, `$` and `/regex/` addresses. GNU sed also takes a line offset as a range's
+/// second address - `addr,+N` - and the offset is a count, not a place, so it opens no file.
 fn sed_prints_only(script: &str) -> bool {
     use std::sync::LazyLock;
     static PRINT: LazyLock<regex::Regex> = LazyLock::new(|| {

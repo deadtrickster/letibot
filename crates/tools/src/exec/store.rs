@@ -1,11 +1,6 @@
-//! The letibot data directory (`~/.local/share/letibot`) as a seat sees it: its data is
-//! readable and never writable, its secrets and live control files are neither. One rule set,
-//! read by the macOS profile, the bwrap view and the file tools, so they cannot drift.
-//!
-//! Data: `shared.db*`, `projects/**` (a split store's index and its per-project files),
-//! `sessions.db*`, `metrics.db*`, `embeddings.db*`, `logs/**`, `panes/**`, `room-*.chat`.
-//! Everything else in the directory stays fenced (`sessions/<id>/` is writable only by its
-//! own session, through the file tools), and `~/.config/letibot` is not in this directory.
+//! The letibot data directory (`~/.local/share/letibot`) as a seat sees it: its data is readable
+//! and never writable, its secrets and live control files are neither. One rule set, read by the
+//! macOS profile, the bwrap view and the file tools, so they cannot drift.
 
 use std::path::{Path, PathBuf};
 
@@ -104,10 +99,9 @@ pub fn secrets_within(entries: &[PathBuf]) -> Vec<(PathBuf, bool)> {
     out
 }
 
-/// The note a failed command earns when what it names is inside the letibot store. A command's
-/// view does not hold the store's session directories (`store.rs` is the rule), so an ENOENT
-/// there is the fence rather than a missing file, and the note names the tools that do see it.
-/// Two spellings are recognised: the absolute store and `~/<store>`, as an output may print either.
+/// The note a failed command earns when what it names is inside the letibot store: a command's view
+/// does not hold the store's session directories, so an ENOENT there is the fence rather than a
+/// missing file. Two spellings are recognised: the absolute store and `~/<store>`.
 pub fn fence_note(body: &str, store: &Path) -> Option<String> {
     let absolute = store.display().to_string();
     let home = format!("~/{STORE_REL}");

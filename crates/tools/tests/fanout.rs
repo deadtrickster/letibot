@@ -341,9 +341,8 @@ fn a_run_with_no_daemon_writes_no_records_and_still_works() {
 
 // ------------------------------------------------- `background: true` (FB)
 
-/// The session's own job table, on a box with no cgroup to delegate: the branches are jobs of the fake
-/// remotes' own tables, so no process of this box is started and this rig runs on a container as happily
-/// as on a desktop.
+/// The session's own job table, over plain directories: each branch is a job in a fake remote's
+/// table, so no process is started and this rig runs in a container as happily as on a desktop.
 fn session_host(tag: &str) -> Arc<HostProcesses> {
     let root = std::env::temp_dir().join(format!(
         "letibot-fanout-bg-{tag}-{}-{}",

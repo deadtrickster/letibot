@@ -247,8 +247,8 @@ fn a_miss_walks_each_scope_once_and_not_once_per_rung() {
     );
 }
 
-/// The channel that fails the page: the retry is bounded, so 1 500 candidates cost a handful of
-/// round trips and a result that says the substrate stopped answering - not 1 500 reads at 120 s.
+/// The channel that fails the page: the retry is bounded, so a page of candidates costs a handful
+/// of round trips and the result says the substrate stopped answering, not one read per file.
 #[test]
 fn a_page_that_fails_does_not_become_a_read_per_file() {
     let (result, meter, spent) = over_a_repository(
@@ -374,7 +374,7 @@ fn the_round_trip_census() {
         r#"{"pattern":"quokka_sentinel","path":"d07"}"#,
     );
     assert!(miss.render().contains("relaxations tried"));
-    // The two failing channels, at the cost a guest's own channel has: 10 ms a call.
+    // The two failing channels, at the cost a guest's own channel has: a delay on every call.
     let (sick, sick_meter, sick_spent) = over_a_repository(
         |root| Channel::new(root).failing_page().failing_reads(),
         Limits::default(),

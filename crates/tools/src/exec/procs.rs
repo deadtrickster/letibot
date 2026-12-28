@@ -198,9 +198,8 @@ pub fn self_and_ancestors() -> Vec<u32> {
     out
 }
 
-/// The programs that mean a job's work is on ANOTHER machine: the client it is waiting on. A
-/// silent job holding one of these is not idle, which is the fact a dead check has to know -
-/// measured on a fleet box, three builds were ended as idle while the builds kept running.
+/// The programs that mean a job's work is on another machine: the client it is waiting on. A
+/// silent job holding one of these is not idle, which is the fact a dead check has to know.
 const REMOTE_CLIENTS: &[&str] = &[
     "ssh",
     "scp",
@@ -294,14 +293,9 @@ pub fn pgid(pid: u32) -> Option<u32> {
     }
 }
 
-/// Every live process whose process group is one of these. The caller read the groups off its own
-/// record, so a pid is included by its group alone: the group number is a pid, and a dead group's
-/// number can be a stranger's by now, which is why every caller of this checks the process before
-/// it acts (`ProcessGroups::still_ours`).
-///
-/// A zombie is not returned, on either host - the same skip `darwin::members_of_groups` makes, and
-/// for the same reason: a group whose only member is a zombie is a group that has ended, and a
-/// caller that waits for the scope to empty would wait for a parent that may never reap it.
+/// Every live process whose process group is one of these, zombies excluded: a group whose only
+/// member is a zombie has ended, and a caller waiting for the scope to empty would wait for a
+/// parent that may never reap it. A group number is a pid, so every caller re-checks first.
 pub fn members_of_groups(pgids: &[u32]) -> Vec<u32> {
     if pgids.is_empty() {
         return Vec::new();
@@ -369,14 +363,9 @@ pub fn comm(pid: u32) -> Option<String> {
     }
 }
 
-/// What one process is holding in memory, in bytes. This is the number a cap is judged against,
-/// so what it means matters: on macOS it is `ri_phys_footprint` (see [`super::darwin::phys_footprint`],
-/// which is why it is not the resident set), on Linux `/proc/<pid>/statm`'s resident pages. It is
-/// read straight from the one call or one file that answers, not from [`read`]: a cap is polled
-/// once a second over every process in a job, and `read` also pulls the command line.
-///
-/// `None` means it could not be read - the process is gone, or it is a zombie, which has no task
-/// left. It is never read as zero: see [`rss_bytes_of`].
+/// What one process holds in memory, in bytes: `ri_phys_footprint` on macOS, `/proc/<pid>/statm`'s
+/// resident pages on Linux. Read from the one call or file that answers rather than [`read`], which
+/// also pulls the command line. `None` is a process gone or a zombie, never a zero.
 pub fn rss_bytes(pid: u32) -> Option<u64> {
     #[cfg(target_os = "macos")]
     let measure = || -> Option<u64> {
@@ -397,8 +386,8 @@ pub fn rss_bytes(pid: u32) -> Option<u64> {
 const PAGE_BYTES: u64 = 4096;
 
 /// The same, summed over a set. `None` when the set is not empty and nothing in it could be read:
-/// a job whose memory cannot be measured is not a job measured at zero, and a false zero is the
-/// reading that lets a runaway run past the cap that was supposed to end it.
+/// a job whose memory cannot be read is not a job using no memory, and a false zero is the reading
+/// that lets a runaway run past the cap that was supposed to end it.
 pub fn rss_bytes_of(pids: &[u32]) -> Option<u64> {
     let mut total = 0u64;
     let mut any = false;

@@ -12,14 +12,9 @@ fn file(p: &Path, bytes: usize) {
     std::fs::write(p, vec![b'x'; bytes]).unwrap();
 }
 
-/// `down_all` brings down every live backend in the process, other tests' included - so
-/// the test of it and a test that asserts a VM stays up must not run at the same time. The
-/// attach test failed about one run in five on the parent's VM being "downed" under it.
-///
-/// The rescue tests are the same hazard with a quieter failure: `down` carries the guest's work
-/// out only while this backend still holds the VM in the list (`was_live`), so a `down_all` that
-/// empties it first leaves the rescue unsaid and `close` reports a copy that "changed nothing" -
-/// the very sentence the rescue test exists to refuse.
+/// `down_all` brings down every live backend in the process, other tests' included, so the test of
+/// it and a test that asserts a VM stays up must not run at the same time: an emptied list makes a
+/// `down` leave the rescue unsaid and `close` report the copy that "changed nothing".
 static DOWN_ALL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// A stub firecode: `<root>/bin/firecode`, a shell script whose `case "$1"` arms are
@@ -189,9 +184,9 @@ fn a_firecode_without_layer_inherit_still_places_the_vm_and_says_so() {
     );
 }
 
-/// `down` waits while firecode says the copy-out is still running, however long that is: a
-/// fixed wait reported a child's work missing while it was still being delivered, and the
-/// directory appeared two minutes later. The stub's copy-out takes 12 s; the old wait gave up at 10.
+/// `down` waits while firecode says the copy-out is still running, however long that is: a fixed
+/// wait reported a child's work missing while it was still being delivered. The stub's copy-out
+/// outlasts `LEGACY_WAIT`, the wait a firecode without a copy-out record gets.
 #[test]
 fn down_waits_while_the_copy_out_is_pending() {
     let root = tmp("pending");
@@ -452,10 +447,9 @@ fn the_acceptance_check_is_handed_to_firecode_up() {
     );
 }
 
-/// The dependency sources are bound READ-ONLY at the paths they have here, so a `~/.cargo/git`
-/// checkout a child wants to read exists INSIDE the guest. Read-only is what firecode's flag IS
-/// ("extra host dir, read-only at the same path it has out here"), so the assertion is that it is
-/// the ONLY door these paths take: no `--disk`, which attaches writable blocks, no `--mount-rw`.
+/// The dependency sources are bound read-only at the paths they have here, so a `~/.cargo/git`
+/// checkout a child reads exists inside the guest: `--add-dir` is read-only, and the assertion is
+/// that it is the only door these paths take - no `--disk`, no `--mount-rw`.
 #[test]
 fn a_boot_binds_the_cargo_dependency_sources_read_only() {
     let root = tmp("dep-sources");
@@ -507,9 +501,8 @@ fn a_boot_binds_the_cargo_dependency_sources_read_only() {
 }
 
 /// What is bound is this box's dependency sources and nothing else: `<cargo home>/git` and
-/// `<cargo home>/registry`, each only when it is there, and never `~/.cargo` itself - that holds
-/// `credentials.toml`, and firecode refuses a directory containing a credential instead of
-/// mounting it.
+/// `<cargo home>/registry`, each only when it is there, and never `~/.cargo` itself, which holds
+/// `credentials.toml` - firecode refuses a directory containing a credential.
 #[test]
 fn the_dependency_sources_are_the_two_under_the_cargo_home_that_exist() {
     let root = tmp("dep-sources-in");
@@ -608,8 +601,7 @@ fn the_answer_carries_the_checks_verdict_and_where_the_work_is() {
     }
 }
 
-/// A failed copy-out is said as one, and points at the copy that is now the only place
-/// the work is, never "nothing appeared within 10 s".
+/// A failed copy-out is said as one, and points at the copy that is now the only place the work is.
 #[test]
 fn a_failed_copy_out_is_reported_as_a_failure_not_as_silence() {
     let root = tmp("copy-failed");
@@ -1484,11 +1476,9 @@ fn a_rescue_reads_out_the_bundle_its_own_guest_staged() {
     );
 }
 
-/// A copy of a WORKTREE must not keep the source's `gitdir` link. A worktree's `.git` is a
-/// file naming `<main>/.git/worktrees/<name>`, so a copy that keeps it is a second working tree
-/// attached to the same admin entry: `git add` in the copy writes the source's index and `git
-/// commit` moves the source's branch. The copy gets a repository of its own - a bare clone that
-/// alternates on the source's objects - and this asserts the source is not touched.
+/// A copy of a worktree must not keep the source's `gitdir` link: a worktree's `.git` file names
+/// `<main>/.git/worktrees/<name>`, so `git add` in the copy would write the source's index and
+/// `git commit` move its branch. The copy gets a repository of its own; the source stays untouched.
 #[test]
 fn a_copied_worktree_gets_a_repository_of_its_own() {
     let root = tmp("own-git");

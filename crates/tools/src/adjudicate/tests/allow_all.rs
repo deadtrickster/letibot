@@ -1,7 +1,6 @@
-//! A point that admits everything asks nobody, whatever the class of the call. The card
-//! this is filed for was "asks every time: it runs code the agent wrote, and this host has no
-//! boundary" - a venv python outside the worktree, put to the seat before every suite run, in a
-//! session the operator had put at allow-all. The rule (operator, twice): allow-all is literal.
+//! A point that admits everything asks nobody, whatever the class of the call: allow-all is
+//! literal, which is the operator's rule. A venv python outside the worktree, in a session the
+//! operator put at allow-all, is the case this file pins.
 
 use super::*;
 

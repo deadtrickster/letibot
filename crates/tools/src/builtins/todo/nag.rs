@@ -451,10 +451,9 @@ impl TodoNagClock {
         let floor = self.window;
         let askable = the_plan_as_checked(todos, children, jobs);
         let text = unfinished_plan(&askable, todos, children, jobs);
-        // A PARKED plan is said once and then left alone: the person's answer is what wakes the
-        // session, so a ladder repeating "parked" is a reminder about a question already in front
-        // of them. Its TEXT is the identity here, a seat's clock too, whose key moves with its
-        // packages' jobs and would otherwise say the same parked line again for nothing.
+        // A parked plan is said once and then left alone: the person's answer is what wakes the
+        // session, so a repeating ladder is a reminder about a question already in front of them.
+        // The text is the identity here, not the clock, whose key moves with the packages' jobs.
         if super::parked_on_the_operator(todos, children, jobs).is_some() {
             let fresh = now + floor;
             let news = self.should_arm(&askable, text.as_deref());
@@ -467,10 +466,9 @@ impl TodoNagClock {
             self.arm_census(now);
             return;
         }
-        // EVERY ROW WAITS ON SOMETHING THAT CANNOT BE MOVED HERE. The clock is then the re-ask
-        // schedule, not the ladder: an `external` wait is asked about at each doubling instant, a
-        // waited-on process on its poll, and otherwise nothing until a wait resolves. The ladder's
-        // identity is a sentence, and one carrying a child's age is news every minute.
+        // Every row waits on something not movable here. The clock is then the re-ask schedule,
+        // not the ladder: an `external` wait is asked about at each doubling instant, a waited-on
+        // process on its poll, and otherwise nothing until a wait resolves.
         if super::plan_is_all_waits(todos, children, jobs) {
             self.armed_for = None;
             self.due = when_an_external_wait_is_reasked(todos, jobs)

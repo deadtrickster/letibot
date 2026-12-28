@@ -22,10 +22,8 @@ const WAIT: Duration = Duration::from_secs(55);
 const LINE_MAX: u64 = 48 * 1024 * 1024;
 
 /// Where the browser bridge's socket is, and the one answer the bridge binds, so the two cannot
-/// disagree. Linux: `$XDG_RUNTIME_DIR/letibot`, else `/run/user/<uid>/letibot` - a directory the
-/// user's own manager makes. A Mac: the data directory, never the per-user temp dir: launchd makes a
-/// socket's missing parent as root at login, and a boot empties that temp dir, so a socket there left
-/// letibot's runtime directory root's and no daemon could start.
+/// disagree. On a Mac the data directory, never the per-user temp dir: launchd makes a socket's
+/// missing parent as root at login, which would leave letibot's runtime directory root's.
 pub fn browser_socket() -> PathBuf {
     if let Some(d) = std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()) {
         return PathBuf::from(d).join("letibot").join("browser.sock");

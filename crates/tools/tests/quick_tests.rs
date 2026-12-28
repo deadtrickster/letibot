@@ -1,10 +1,6 @@
-//! `scripts/quick-tests.sh` maps the paths a gate run changed to the crates they are in, and runs
-//! nextest over those crates and what depends on them. The mapping is the step's whole judgement:
-//! a path in a crate selects that crate, a change that can reach everything selects everything,
-//! and prose selects nothing.
-//!
-//! The command LINE is held too: a build with no `local` feature skips every vocabulary test, and
-//! a skip counts as a pass.
+//! `scripts/quick-tests.sh` maps the paths a gate run changed to the crates they are in and runs
+//! nextest over those crates and what depends on them: a path in a crate selects that crate, a
+//! change that can reach everything selects everything, and prose selects nothing.
 
 use std::path::{Path, PathBuf};
 
@@ -142,9 +138,8 @@ fn a_run_with_no_list_is_refused() {
 }
 
 /// The command line the step would run, as `--print-command` prints it: one word per line, the
-/// environment assignments first. `env` decides the two facts the step reads - where the box's
-/// vocabulary is, and whether the run already demands its apparatus - so a case answers for itself
-/// and not for the box it happens to run on.
+/// environment assignments first. `env` decides the two facts the step reads, so a case answers
+/// for itself and not for the box it runs on.
 fn printed_command(
     tag: &str,
     paths: &[&str],

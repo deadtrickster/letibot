@@ -1,11 +1,6 @@
-//! What a command CREATED on the host: a path that was not there before the call and is after it,
-//! under a place the command could write. Such a path is the session's own work - its `git worktree
-//! add`, its `git clone`, its `mkdir -p` - so it joins the session's view read-write without a card.
-//! Four cards for one tree the child had just built is the boundary asking about its own work.
-//!
-//! The measurement is a directory's own listing: a new entry at a place the command could write was
-//! created by it, and a directory whose mtime moved has something new inside it, so only the
-//! subtrees the command touched are read. What it cannot see is named on [`Created::created_since`].
+//! What a command created on the host: a path that was not there before the call and is after it,
+//! under a place the command could write, so it joins the session's view read-write without a
+//! card. The scan is a directory's own listing; what it misses is on [`Created::created_since`].
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -41,9 +36,7 @@ pub struct Created {
     roots: Vec<(PathBuf, Listed)>,
     /// The absolute paths the command's own text names as the places it writes - a redirect target,
     /// a `git worktree add` operand, a `mkdir` operand - and whether each existed at the snapshot.
-    /// A named path that was NOT there before and is there after is a creation even where the
-    /// listing could not see it: the target a redirect writes sits INSIDE a directory that was not
-    /// watched, and the tree `git worktree add` made is outside the view.
+    /// One not there before and there after is a creation even where the listing cannot see it.
     named: Vec<(PathBuf, bool)>,
     /// The wall clock the snapshot was taken at: an entry inside a changed directory is this
     /// command's when its mtime is at or after it.
@@ -66,9 +59,8 @@ impl Created {
     }
 
     /// Add the paths the command's text names as its own destinations, each with whether it exists
-    /// NOW - at the snapshot, before the command ran. A named path the command did not make (it was
-    /// already there: an overwrite, a `mkdir -p` of an existing directory) is not a creation, which
-    /// is exactly what the flag says.
+    /// at the snapshot, before the command ran: a path already there (an overwrite, a `mkdir -p` of
+    /// an existing directory) is not a creation, which is what the flag says.
     pub fn before_named(&mut self, named: Vec<PathBuf>) {
         self.named = named
             .into_iter()
@@ -79,16 +71,9 @@ impl Created {
             .collect();
     }
 
-    /// The paths this command created. A new entry at a place the command could write is one, and so
-    /// is anything a directory whose mtime moved holds that was written at or after the snapshot. A
-    /// new DIRECTORY is taken whole: a `git clone` makes its tree, and every file in it is new work.
-    ///
-    /// What this cannot see, and the report says rather than hiding: a creation under a place the
-    /// command could write that was not among the places (a path outside the view and not a bind
-    /// source); anything a container wrote where the session gave it no `-v`; a creation by a
-    /// BACKGROUND command, whose scan would have to run when the job ends rather than when the call
-    /// returns; a write INTO an existing file (only new paths are found); and a directory too deep
-    /// ([`MAX_DEPTH`]) or a listing cut short ([`MAX_LISTED`]).
+    /// The paths this command created: a new entry at a place it could write, anything inside a
+    /// directory whose mtime moved written at or after the snapshot, and a new directory taken
+    /// whole. What it cannot see the report names rather than hides.
     pub fn created_since(&self) -> New {
         let mut out = New::default();
         let mut budget = MAX_LISTED;
@@ -187,11 +172,8 @@ fn list(dir: &Path) -> Listed {
 }
 
 /// The host paths a command hands a container to write, from `docker run -v SRC:DST`,
-/// `--volume SRC:DST`, `--volume=SRC:DST` and `--mount ...,source=SRC,...`.
-///
-/// These count as places the command could write and not as grants of their own: what a container
-/// creates under one is the session's own work, and what the session may reach is still the view it
-/// had. A `-v` naming a docker VOLUME rather than a path is skipped, because a name is not a place.
+/// `--volume SRC:DST`, `--volume=SRC:DST` and `--mount ...,source=SRC,...`. These count as places
+/// the command could write and not as grants: what the session may reach is still the view it had.
 pub fn bind_sources(command: &str) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
     let tokens: Vec<&str> = command.split_whitespace().collect();
@@ -246,22 +228,9 @@ fn host_path_of(value: &str) -> Option<PathBuf> {
     path.is_absolute().then(|| path.to_path_buf())
 }
 
-/// The absolute paths a command's own text names as places it WRITES, read off the command line the
-/// way [`bind_sources`] reads a bind mount: plain words, absolute-only, one shape at a time. Three
-/// shapes, because each names a creation the listing scan structurally cannot see - a redirect
-/// target inside a directory nobody watched, a worktree outside the view:
-///
-/// * a write redirection: `>`, `>>`, `&>`, `2>` and their attached spellings, to an absolute path.
-///   `2>&1` and the other descriptor duplications, a here-document's own marker, a non-absolute or
-///   metacharacter target are skipped: each is either not a file or not readable here;
-/// * `git [-C DIR] worktree add <path>`, the first operand that is not a flag or the value of one
-///   (`-b`, `-B`, `--reason`): the tree the command makes;
-/// * `mkdir`'s absolute operands: the directories the command makes.
-///
-/// A candidate is only ever a CANDIDATE: [`Created::before_named`] records whether the path existed
-/// at the snapshot, and [`Created::created_since`] reports it as created only when it was not there
-/// before and is there after - so an overwrite, an existing `mkdir -p` and a failed command all
-/// report nothing, exactly as the listing scan reports them.
+/// The absolute paths a command's own text names as places it writes, read off the command line the
+/// way [`bind_sources`] reads a bind mount: plain words, absolute-only. Three shapes, each a
+/// creation the listing scan cannot see: a write redirection, a `git worktree add`, a `mkdir`.
 pub fn named_creations(command: &str) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
     let tokens: Vec<&str> = command.split_whitespace().collect();

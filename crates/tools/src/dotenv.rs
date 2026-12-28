@@ -1,21 +1,12 @@
 //! A project's `.env` files: which ones a placement carries, how one is parsed, and the env every
-//! command of a session starts with (`docs/config/dotenv.md`).
-//!
+//! command of a session starts with (`docs/config/dotenv.md`). Values are secrets: a name is all a
+//! line about them may carry, and none is ever written to a transcript row or the store.
 //! ```dotenv
 //! # a comment
 //! export KO_DOCKER_REPO=kind.local
 //! KUBECONFIG=./.kube/config
 //! GREETING="hello\nworld"
 //! ```
-//!
-//! Precedence is docker compose's: a pair letibot set, or one the call itself named, wins over the
-//! file. Within a file set the later file wins, so `.env.local` overrides `.env`.
-//!
-//! Values are secrets. Each one of eight bytes or more joins the session's [`SecretEnv`], which is
-//! what masks a tool's output, and none of them is ever written to a transcript row or the store. A
-//! name is all a line about them may carry.
-//!
-//! [`SecretEnv`]: crate::exec::seat::SecretEnv
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -27,9 +18,8 @@ use std::time::SystemTime;
 pub const LOADED: [&str; 2] = [".env", ".env.local"];
 
 /// Whether `name` is one of the files a placement carries: `.env`, `.env.local`, `.env.<name>` and
-/// `.env.<name>.local`. `.envrc` is not one, and deliberately so: direnv runs it as code, which is
-/// `firecode_route::guard`'s `AUTO_FILES` rule, and a file another program executes is not a
-/// variable list.
+/// `.env.<name>.local`. `.envrc` is not one: direnv runs it as code, and a file another program
+/// executes is not a variable list.
 pub fn is_name(name: &str) -> bool {
     let Some(rest) = name.strip_prefix(".env.") else {
         return name == ".env";
@@ -39,9 +29,8 @@ pub fn is_name(name: &str) -> bool {
 }
 
 /// The carried files `dir` holds, in the order a tree is read: the two loaded ones first, then the
-/// named ones by name, so a listing reads the same way twice. Something that is not a regular file
-/// is here too - a symlink named `.env` is refused by [`carry::read_one`] BY NAME, which is a line a
-/// person can act on, and a link in a guest's copy is removed rather than followed.
+/// named ones by name, so a listing reads the same way twice. A symlink named `.env` is here too:
+/// `carry::read_one` refuses it by name, and a link in a guest's copy is removed, not followed.
 pub fn names_in(dir: &Path) -> Vec<String> {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -69,11 +58,8 @@ pub struct Parsed {
 }
 
 /// Parse one file. `base` answers a name for `${VAR}`; an earlier key in this file is asked first.
-///
-/// The grammar is dotenv's basics and nothing more: `KEY=value`, an optional `export `, `#` at the
-/// start of a line, blank lines, `'single'` quoted values literally and `"double"` quoted with
-/// `\n`, `\t`, `\r`, `\"`, `\\` and `\$`. There is no command substitution and no backtick: a file
-/// is data, and one that could run a command would be a shell letibot sourced.
+/// The grammar is dotenv's basics: `KEY=value`, an optional `export `, `#` comments, blank lines,
+/// and quoted values. There is no command substitution: a file is data, never a shell letibot ran.
 pub fn parse(text: &str, base: &dyn Fn(&str) -> Option<String>) -> Parsed {
     let mut out = Parsed::default();
     let mut seen: BTreeMap<String, String> = BTreeMap::new();
@@ -368,9 +354,8 @@ fn watch() -> &'static Mutex<BTreeMap<PathBuf, Cached>> {
 }
 
 /// The pairs `dir`'s `.env` and `.env.local` give, the later file winning, with `${VAR}` read from
-/// the daemon's own environment (`HOME`, `USER`, …) and from earlier keys. Plus the notices a NEW
-/// version of the files earns: one per line that is not a `KEY=value`, by number and never by
-/// content, said once per version.
+/// the daemon's own environment (`HOME`, `USER`, …) and from earlier keys. Plus the notices a new
+/// version of the files earns: one per bad line, by number and never by content, once a version.
 pub fn read(dir: &Path) -> (Vec<(String, String)>, Vec<String>) {
     let signature = signature_of(dir);
     let mut watch = watch().lock().unwrap_or_else(|e| e.into_inner());

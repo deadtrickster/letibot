@@ -122,8 +122,8 @@ fn an_unknown_command_name_is_reported() {
     assert!(s.hit.is_none() && !s.unseen.is_empty());
 }
 
-/// A `make` target that calls `npm` is invisible to the grammar. Routing does not claim it: the
-/// seat's deny of the runtime is what holds, and it is measured in `tests/seatbelt.rs`.
+/// A `make` target that calls `npm` is invisible to the grammar, so routing does not claim it: the
+/// seat's deny of the runtime is what holds there.
 #[test]
 fn a_makefile_is_not_seen_through() {
     assert_eq!(hit("make build"), None);

@@ -255,10 +255,9 @@ fn three_told_refusals_still_open_the_breaker() {
     );
 }
 
-/// The breaker's other half: the seat that started this session may say "ask again", and
-/// the next call reaches the adjudicator instead of the breaker's sentence. `reopen_breaker`
-/// answers WHAT was open, so the reply can name the directions it lifted instead of claiming a
-/// change that was not needed.
+/// The breaker's other half: the seat that started this session may say "ask again", and the next
+/// call reaches the adjudicator instead of the breaker's sentence. `reopen_breaker` answers what
+/// was open, so the reply names the directions it lifted.
 #[test]
 fn reopening_the_breaker_lets_the_next_call_be_asked_again() {
     let consulted = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));

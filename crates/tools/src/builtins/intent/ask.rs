@@ -1,11 +1,10 @@
-//! `ask_user_question` - the only tool whose result is a claim about what a person said. If nobody
-//! answered, the outcome is [`ToolOutcome::NotRun`], never a default or a guess.
+//! `ask_user_question` - the only tool whose result is a claim about what a person said; a
+//! nobody-answered outcome is [`ToolOutcome::NotRun`], never a default or a guess.
 //! ```text
 //!   QuestionAnswer { option: Option<usize>, note: Option<String>, free: Option<String>,
 //!                    abstain: bool }
 //! ```
-//! Separate fields keep a note with the option it qualifies; [`QuestionAnswer::validate`] is the only
-//! door into an `Ok`. An abstention has its own class, `Abstained`, not `not_run`.
+//! [`QuestionAnswer::validate`] is the only door into an `Ok`; `Abstained` is not `not_run`.
 
 use letibot_transcript::ToolOutcome;
 use serde_json::Value;
@@ -23,8 +22,8 @@ pub struct Question {
     /// empty where no option carries one. The model OFFERS it; running it is the harness's act,
     /// under the identity of the person who chose it - see [`Questioner::take_verb_run`].
     pub verbs: Vec<Option<String>>,
-    /// Why the model is stuck, in one line. Shown to the person; never used to
-    /// derive an answer.
+    /// Why the model is stuck, in one line. Shown to the person; never an input to
+    /// the answer.
     pub because: String,
     /// The option the model would take if nobody answers in time, as an index into
     /// `options`: the model's choice and never the person's, said to be one and logged
@@ -878,7 +877,7 @@ mod tests {
         assert!(r.render().contains("without a `default`"), "{}", r.render());
     }
 
-    /// The timeout is held to its bounds, and is 300s when not given.
+    /// The timeout is held to its bounds, and has its own default when not given.
     #[test]
     fn the_timeout_is_bounded_and_has_its_own_default() {
         let q = Arc::new(Logged(ScriptedQuestioner::silent()));

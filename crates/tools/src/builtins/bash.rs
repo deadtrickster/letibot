@@ -361,9 +361,8 @@ fn memory_arg(p: &MemoryPolicy) -> String {
 }
 
 /// The sentence the description ends with: the default in force and who set it, and the one class
-/// of command that is REFUSED under the built-in default instead of measured afterwards, with the
-/// two ways out. A model reads this before its first call, and a build killed at 64 MiB is the
-/// defect it exists to prevent.
+/// of command refused under the built-in default instead of measured afterwards, with the two ways
+/// out. A model reads this before its first call.
 fn default_sentence(p: &MemoryPolicy) -> String {
     format!(
         " **A call that names no `memory` runs under {}** ({}). When that default is the built-in \
@@ -421,9 +420,8 @@ fn memory_note(job: &crate::exec::jobs::Job, said: &mut Option<String>) -> Optio
 
 impl Bash {
     /// The cap this call runs under, or the result that says why it did not start. `machine` is the
-    /// BACKEND's, read by the caller once so the build refusal and the decision see one reading: a
-    /// placement's cap is decided from its host's memory and never from this box's, and
-    /// [`decide_memory`] is where that rule is.
+    /// backend's, read once so the build refusal and the decision see one reading: a placement's
+    /// cap is decided from its host's memory, never this box's.
     fn memory_for(
         &self,
         ctx: &InvokeCtx<'_>,
@@ -437,11 +435,9 @@ impl Bash {
     }
 }
 
-/// The refusal a build meets under the BUILT-IN cap, or `None` when the cap in force is anybody's
-/// but the built-in default. A compile or a link outgrows 64 MiB and a job killed at its cap leaves
-/// what it was writing partial or gone, so this class is refused before anything starts instead of
-/// measured afterwards. Three facts and no more: the cap in force, why this command is in the class,
-/// and the two ways out.
+/// The refusal a build meets under the built-in cap, or `None` when the cap in force is anybody's
+/// but the built-in default. A compile or a link outgrows it and a job killed at its cap leaves
+/// what it was writing partial or gone, so this class is refused before anything starts.
 fn refuse_a_build_under_the_default(
     policy: &MemoryPolicy,
     command: &str,
@@ -603,9 +599,8 @@ fn deadline_killed(body: &str, label: &str, secs: f32, search: bool) -> String {
 }
 
 /// What a job killed at its memory cap says: the numbers it died at, what its death may have
-/// broken, and the ask that sizes the next run. The damage half is not decoration - a linker
-/// deletes the file it was producing, so a killed build's output may not be there at all, and a
-/// model that assumed "the run failed" would read the tree as though nothing had changed.
+/// broken, and the ask that sizes the next run. A linker deletes the file it was producing, so the
+/// output may not be there at all and a model must not read the tree as unchanged.
 fn killed_at_cap_body(body: &str, label: &str, command: &str, clause: &str, next: &str) -> String {
     format!(
         "{body}\n\n[the kernel killed `{label}` when it reached its memory cap — {clause}]\n  \
@@ -1687,11 +1682,8 @@ fn stop_run(
 }
 
 /// The rest of Ctrl+C on the operator's own run, when a head asked for it
-/// ([`ExecBackend::run_interrupt_requested`]): the interrupt character has already gone down the
-/// run's terminal from the thread that read the frame, which is the half that reaches a `! sudo`'s
-/// root processes. This is the other half - SIGINT to whatever is in the cgroup, [`OPERATOR_GRACE`]
-/// for it to go, and the SIGKILL - and the record of how the run ended, for the row. `None` when
-/// nobody asked, or when the ask named another job: one that is gone, and nobody's to take.
+/// ([`ExecBackend::run_interrupt_requested`]): this is the half that reaches what the interrupt
+/// character did not - SIGINT to the cgroup, [`OPERATOR_GRACE`], the SIGKILL. `None` when unasked.
 fn operator_stop(
     ctx: &InvokeCtx<'_>,
     host: &dyn ProcessHost,
@@ -1838,7 +1830,7 @@ struct Told {
     /// nothing of what the program already wrote, or half a line of it.
     seen: Option<(u64, Option<String>)>,
     /// Whether the daemon has already said this run is slow. Once per run: the
-    /// condition does not un-cross, and a line every 500 ms for one fact is the
+    /// condition does not un-cross, and a line on every beat for one fact is the
     /// liveness signal this loop refuses to be.
     slow: bool,
     /// Whether the daemon has already said it cannot tell whether this run is waiting. Once
@@ -2026,8 +2018,8 @@ fn ask_if_waiting(
         // reading our pipe. Nothing to say.
         crate::exec::ask::Waiting::No => return,
         // The signal could not be read, which is not the card's kind of fact: it is the absence of a
-        // reading, a fact about permissions rather than about the clock, and exactly as true at a
-        // 100 ms write interval. One sentence, once per run, naming which of the two facts it is.
+        // reading, a fact about permissions rather than about the clock. One sentence, once per
+        // run, naming which of the two facts it is.
         crate::exec::ask::Waiting::Unreadable => {
             if !told.unreadable {
                 told.unreadable = true;

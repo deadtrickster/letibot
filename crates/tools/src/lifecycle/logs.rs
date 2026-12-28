@@ -1,9 +1,6 @@
 //! Files that grow on their own: daemon logs, a session's own record streams, job captures and
-//! store journals.
-//!
-//! A daemon rotates its own log, because only the writer can reopen its descriptor. A session's
-//! record streams are rotated and aged out by the reap pass, because their appenders open the file
-//! per line (`docs/lifecycle.md` G4).
+//! store journals. A daemon rotates its own log, because only the writer can reopen its descriptor;
+//! a session's record streams are rotated and aged out by the reap pass (`docs/lifecycle.md` G4).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -373,10 +370,9 @@ pub fn session_logs(
     out
 }
 
-/// Rotate each live record stream past `max_bytes`: `letibot gc --now`'s session half. The
-/// daemon's appenders open the file per line, so a rename is safe and the next write makes a fresh
-/// one. A session about to be aged out is not rotated, and the rotated files a lowered `keep`
-/// leaves behind are the plan's `reap` list, removed by the same pass.
+/// Rotate each live record stream past `max_bytes`: `letibot gc --now`'s session half. The daemon's
+/// appenders open the file per line, so a rename is safe and the next write makes a fresh one. A
+/// session about to be aged out is not rotated; what a lowered `keep` leaves is the `reap` list.
 pub fn rotate_session_logs(
     root: &Path,
     policy: &LogPolicy,

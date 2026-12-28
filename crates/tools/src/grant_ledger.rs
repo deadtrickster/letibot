@@ -1,7 +1,6 @@
 //! Where a gate's session grants are kept so they outlive the process: view widenings,
-//! `allow_session` answers and the memory ceiling. The gate holds a copy and reloads it when
-//! anything kept or revoked one, in this process or through the store, so a revoke reaches a
-//! live session.
+//! `allow_session` answers and the memory ceiling. The gate holds a copy and reloads it when any
+//! is kept or revoked, in this process or through the store, so a revoke reaches a live session.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -90,10 +89,9 @@ pub enum Kept {
     Allow(Grant),
     /// `None` is uncapped.
     Memory(Option<u64>),
-    /// An action the operator DENIED: the shape and the target they refused, refused without
+    /// An action the operator denied: the shape and the target they refused, refused without
     /// another card for this session's tree until the row is revoked. Not a grant - it narrows
-    /// where the others widen - and it lives in the same row, the same scopes and under the same
-    /// revoke that lifts it.
+    /// where the others widen - and it lives in the same row and under the same revoke.
     Deny {
         shape: String,
         target: String,
@@ -119,11 +117,9 @@ impl Kept {
                 .iter()
                 .map(|c| {
                     let intents: Vec<&str> = c.intents.iter().map(|i| i.as_str()).collect();
-                    // The pin is part of the key, and without it two script grants would be the same
-                    // row: `bash a.sh` and `bash b.sh` share a program, a class and an intent set,
-                    // so the second write would have REPLACED the first and the first script would
-                    // have stopped being allowed. Same for the bytes - a re-approved edit of one
-                    // script is a new grant over that row.
+                    // The pin is part of the key: `bash a.sh` and `bash b.sh` share a program, a
+                    // class and an intent set, so without it a second write replaces the first.
+                    // The same for the bytes: a re-approved edit is a new grant over that row.
                     let pin = match &c.script {
                         Some(p) => format!(" @{}#{}", p.path, p.digest),
                         None => String::new(),
@@ -220,10 +216,9 @@ impl Kept {
                                 .iter()
                                 .map(|i| Intent::parse(i.as_str()?))
                                 .collect::<Option<BTreeSet<_>>>()?,
-                            // Read back when it is there and absent when it is not, so a grant kept
-                            // by an older daemon still parses. A pin that failed to read whole would
-                            // be a grant over a script nobody pinned, and `parse` answers `None` for
-                            // a row it cannot read whole rather than guessing.
+                            // Read back when there, absent when not, so a grant kept by an older
+                            // daemon still parses. A half-read pin would be a grant over a script
+                            // nobody pinned, so `parse` answers `None` for a row it cannot read.
                             script: match c.get("script") {
                                 None | Some(serde_json::Value::Null) => None,
                                 Some(s) => Some(ScriptPin {

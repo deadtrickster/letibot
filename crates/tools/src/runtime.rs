@@ -12,10 +12,9 @@ use crate::result::ToolResult;
 use crate::schema::{Access, ToolSchema, lint_description};
 use crate::spill::{SpillContext, Spiller};
 
-/// What came back from asking whether a path may enter the session's view.
-/// The outcomes are not two: a refusal is somebody saying no, `Covered` is a grant already in
-/// hand (so no question was asked), and `NotAsked` is nobody having been asked at all, which is
-/// the same distinction `not_run` draws.
+/// What came back from asking whether a path may enter the session's view. The outcomes are not
+/// two: a refusal is somebody saying no, `Covered` is a grant already in hand (so no question was
+/// asked), and `NotAsked` is nobody having been asked at all, as `not_run` also distinguishes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ViewGrant {
     Granted {
@@ -49,15 +48,13 @@ pub struct Invocation {
     pub payload: String,
     /// Clause 1's voice: what the tool did about a miss.
     pub notes: Vec<String>,
-    /// Both sides of every file this call changed, for a head to draw. Empty for every
-    /// tool that changed nothing, including a write that was a no-op: a diff of no
-    /// change draws an empty card, and an empty card reads as a bug. `edit`/`write` push
-    /// one; a `bash` call that swept several pushes each.
+    /// Both sides of every file this call changed, for a head to draw. Empty for every tool that
+    /// changed nothing, including a write that was a no-op: a diff of no change draws an empty
+    /// card, and an empty card reads as a bug.
     pub edits: Vec<crate::edit::FileEdit>,
-    /// Paths this call could not see because they are outside the session's
-    /// filesystem view, and what the call wanted to do with each. Read off the boundary, not
-    /// guessed from the output; empty for every call that saw everything it named. Non-empty
-    /// raises a grant decision.
+    /// Paths this call could not see because they are outside the session's filesystem view, and
+    /// what the call wanted to do with each. Read off the boundary, not guessed from the output;
+    /// empty for every call that saw everything it named. Non-empty raises a grant decision.
     pub needs_in_view: Vec<crate::view::ViewAsk>,
     /// Bytes this call read that are not text, an image today. A field and not an event
     /// because the row is the durable artifact; unlike `edit`, which is display-only,
@@ -203,11 +200,9 @@ pub struct Limits {
     /// extracted to text instead, so the cap bounds the prompt rather than refusing the read: a
     /// base64 document is 4/3 of its file in every request that carries it.
     pub max_document_bytes: u64,
-    /// The wall clock one call may spend before it stops and says so. Enforced by the tools
-    /// that walk and read in loops, through [`InvokeCtx::out_of_time`]: the bound travels as a fact
+    /// The wall clock one call may spend before it stops and says so. Enforced by the tools that
+    /// walk and read in loops, through [`InvokeCtx::out_of_time`]: the bound travels as a fact
     /// rather than as a thread to kill, because a call borrows the session's own sink and backend.
-    /// `bash` keeps its own deadlines, and a tool that waits on a person or a job is bounded by
-    /// what it waits on.
     pub call_timeout: std::time::Duration,
 }
 
@@ -274,12 +269,9 @@ pub type CompletionWanted = std::sync::Arc<dyn Fn(&str, WantedNow) + Send + Sync
 /// unreported. Same shape as [`CompletionWanted`]: `crates/tools` never learns what a delivery is.
 pub type CompletionRead = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
 
-/// What this session's RECORD says became of a handle its process table no longer holds - the
+/// What this session's record says became of a handle its process table no longer holds - the
 /// state word a job row carries (`exited 0`, `lost at restart`), or `None` when the store has no
-/// row for it either. The one question a `job_wait` on a job a restart cut off can still be
-/// answered from: without it the call reads `no job called j…` and leaves a model retrying a
-/// handle its own record explains. Same shape as [`CompletionDelivered`], for the same reason -
-/// the store is the daemon's, and a tool is handed the answer rather than the store.
+/// row for it either. Same shape as [`CompletionDelivered`]: the daemon holds the store.
 pub type JobFates = std::sync::Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 /// What the daemon is told about the operator's own run, while it runs. The `!` line is
@@ -329,11 +321,8 @@ pub enum OperatorRun<'a> {
 pub type OperatorRuns = std::sync::Arc<dyn Fn(OperatorRun<'_>) + Send + Sync>;
 
 /// The whole job surface, seated with `bash` on every role that holds one, so every sentence that
-/// names a job verb (`bash`'s description, `STILL_RUNNING`, the dead-soon warning, the disk floor,
-/// the own-job-poll refusal) is true wherever the job could have started.
-///
-/// A seat refused a shell keeps these too: it may still be shown a job (its own from an earlier
-/// open, a child's). `crates/harnessd/tests/wired.rs` holds that.
+/// names a job verb is true wherever the job could have started. A seat refused a shell keeps
+/// these too: it may still be shown a job (its own from an earlier open, a child's).
 pub const BESIDE_BASH: [&str; 7] = [
     "job_list",
     "job_output",
@@ -345,10 +334,8 @@ pub const BESIDE_BASH: [&str; 7] = [
 ];
 
 /// Which of the tools a message might name this seat actually holds. Every sentence a result says
-/// about a job is composed from it, because advice a seat cannot take is not advice.
-///
-/// The default is every verb; a caller that knows a narrower seat says so - the runtime from its
-/// registry, the gate from the schemas seated at open.
+/// about a job is composed from it, because advice a seat cannot take is not advice. The default
+/// is every verb; a caller that knows a narrower seat says so.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Seat {
     pub job_list: bool,
@@ -445,9 +432,8 @@ impl Seat {
     }
 
     /// The same, for a sentence whose handle [`Seat::look`] has just given: the verb without the id.
-    /// A result that spells one fact twice reads as two facts - `background.rs` pins the
-    /// `STILL_RUNNING` body to one `job=` for exactly that reason - and the handle is in the
-    /// sentence before it, which is the one the reader acts on.
+    /// A result that spells one fact twice reads as two facts, and the handle is in the sentence
+    /// before it.
     pub fn stop_here(&self) -> String {
         match self.job_kill {
             true => "`job_kill` stops it.".to_string(),
@@ -908,10 +894,9 @@ pub enum Holds {
 pub trait Tool: Send + Sync {
     fn schema(&self) -> ToolSchema;
 
-    /// The schema the prompt HEAD carries for this tool: one fixed text per build, the same in
-    /// every session on every box. Most tools have no box-dependent prose, so the default
-    /// is [`Tool::schema`]; a tool whose description embeds a session's policy, seats or box
-    /// returns the invariant text here and the facts ride in the late tier.
+    /// The schema the prompt head carries for this tool: one fixed text per build, the same in
+    /// every session on every box. Most tools have no box-dependent prose, so the default is
+    /// [`Tool::schema`]; a tool whose description embeds a session's policy returns the invariant.
     fn head_schema(&self) -> ToolSchema {
         self.schema()
     }
@@ -928,9 +913,6 @@ pub trait Tool: Send + Sync {
     /// argument, because supplying one would be inventing meaning.
     fn invoke(&self, ctx: &mut InvokeCtx<'_>, args: &Value) -> Invocation;
 
-    /// What this call does, when a tool's verbs differ in kind. The schema's class is one
-    /// value for the whole tool, so a tool that dispatches on an argument would get its most
-    /// consequential verb's class for every verb. A tool may only narrow, never widen.
     /// How long this call may hold the turn, and what happens then. `None` for a tool with no
     /// such rule.
     fn holds(&self, _args: &Value) -> Option<Holds> {
@@ -944,6 +926,9 @@ pub trait Tool: Send + Sync {
         false
     }
 
+    /// What this call does, when a tool's verbs differ in kind. The schema's class is one value
+    /// for the whole tool, so a tool that dispatches on an argument would get its most
+    /// consequential verb's class for every verb. A tool may only narrow, never widen.
     fn access_for(&self, _args: &Value) -> Option<crate::schema::Access> {
         None
     }
@@ -954,12 +939,9 @@ pub trait Tool: Send + Sync {
         None
     }
 
-    /// What this call would CHANGE, worked out before it runs so the permission card can show the
+    /// What this call would change, worked out before it runs so the permission card can show the
     /// diff it is asking about. Asked of the tool rather than worked out beside it, because only
-    /// the tool knows where its file is: `notes` writes outside the session's tree, through a
-    /// directory this crate's caller never sees. `backend` is the session's own, which is what the
-    /// tool would write through. `None` for a tool that changes no file, and for a call that names
-    /// none.
+    /// the tool knows where its file is. `None` for a tool that changes no file.
     fn preview(
         &self,
         _backend: &dyn ExecBackend,
@@ -1023,13 +1005,9 @@ pub struct ScriptSource {
     /// file is not there" and "these are the bytes" are three facts, and an adjudicator that
     /// cannot tell them apart reads a missing file as an empty one.
     pub body: ScriptBody,
-    /// sha256 of the script's bytes AS READ, hex, or `None` when there were no bytes to hash - a
-    /// store path, a missing file, a directory, a binary. A session grant over a script run is keyed
-    /// on this rather than on the path, because the session writes through the gate too: a grant on
-    /// the path alone would let it rewrite the script between the grant and the next call, and then
-    /// the approval would be over code nobody saw. Over the digest, the next run is the same
-    /// program or it is not covered. `body` cannot serve - it is capped, so a script past the cap
-    /// has only a head, and a pin on a head is not a pin.
+    /// sha256 of the script's bytes as read, hex, or `None` when there were no bytes to hash - a
+    /// store path, a missing file, a directory, a binary. A session grant over a script run is
+    /// keyed on this and not the path: a grant on the path could cover rewritten code.
     pub digest: Option<String>,
 }
 
@@ -1176,10 +1154,9 @@ pub trait Gate: Send + Sync {
         self.admit(call)
     }
 
-    /// The same decision for a call the tool has said acts on the session's OWN resource
+    /// The same decision for a call the tool has said acts on the session's own resource
     /// ([`Tool::owns_target`]): nobody is to be put in front of it. The default is the ordinary
-    /// decision, which is what a gate that makes nothing of the fact should answer - so a gate
-    /// wrapping another one keeps the fact only by forwarding this door to its inner gate.
+    /// decision, so a gate wrapping another keeps the fact only by forwarding this door inward.
     fn admit_own(&mut self, call: &GateCall<'_>) -> GateDecision {
         self.admit(call)
     }
@@ -1192,9 +1169,8 @@ pub trait Gate: Send + Sync {
     }
 
     /// May this session see `path` at `access`? Asked when a call named something the boundary
-    /// hid, so the operator gets the question instead of the model getting a dead end. The
-    /// access is part of the question: a read-only grant answers a read and not a write. The
-    /// default is `NotAsked`: not a refusal, because nobody decided, and not silence.
+    /// hid, so the operator gets the question instead of the model a dead end. The access is part
+    /// of the question, and the default is `NotAsked`: not a refusal, and not silence.
     fn grant_view(
         &mut self,
         _path: &std::path::Path,
@@ -1216,19 +1192,16 @@ pub trait Gate: Send + Sync {
         None
     }
 
-    /// The directory a card just granted READ of, and the sentence saying why: the card offered
+    /// The directory a card just granted read of, and the sentence saying why: the card offered
     /// `grant read of <dir>` because every construct in it only read, and the operator took it.
-    /// The runtime binds it read-only into this session's view - the door `--grant-ro` takes - so
-    /// the call that was admitted runs with the path already there. Taken, not read, so one answer
-    /// widens one view once; the default is none, for a gate with nothing to grant.
+    /// Taken, not read, so one answer widens one view once; the default is none.
     fn read_grant_taken(&mut self) -> Option<(std::path::PathBuf, String)> {
         None
     }
 
-    /// A path this session's own command CREATED, and the runtime has just bound into its view.
+    /// A path this session's own command created, and the runtime has just bound into its view.
     /// Not a decision by anybody: the record holds it so a later ask for the same path raises no
-    /// card, and the ledger holds it so the session's children inherit it. The default keeps
-    /// nothing, for a gate with no record.
+    /// card, and the ledger holds it so the session's children inherit it.
     fn own_created(&mut self, _path: &std::path::Path) {}
 
     /// Paths taken back out of this session's view since the last call, to unbind before the
@@ -1247,10 +1220,9 @@ pub trait Gate: Send + Sync {
         crate::exec::memory::MemoryGrant::NotAsked
     }
 
-    /// May a spawn give a child a WIDER perimeter than the spawning session holds? Asked before the
-    /// child exists, as an always-ask: a mode decides no part of it, and the answer is recorded on
-    /// that child only. The default is `NotAsked`, and a spawn does not run on a question nobody
-    /// answered.
+    /// May a spawn give a child a wider perimeter than the spawning session holds? Asked before
+    /// the child exists, as an always-ask: a mode decides no part of it, and the answer is recorded
+    /// on that child only. The default is `NotAsked`, and a spawn does not run without an answer.
     fn grant_perimeter(
         &mut self,
         _ask: &crate::exec::perimeter::PerimeterAsk,
@@ -1258,11 +1230,9 @@ pub trait Gate: Send + Sync {
         crate::exec::perimeter::PerimeterGrant::NotAsked
     }
 
-    /// May this session read a config file, or write a proposed change to one? Put to the
-    /// OPERATOR alone: the config directory is masked inside a session so a model cannot grant
-    /// itself anything, and a card a mode, a standing grant, a bridge seat or a guard model could
-    /// answer would hand that power back. The default is `NotAsked` - not a refusal, because
-    /// nobody decided - and nothing is shown or written on a question nobody answered.
+    /// May this session read a config file, or write a proposed change to one? Put to the operator
+    /// alone: the config directory is masked inside a session so a model cannot grant itself
+    /// anything, and a card any standing grant could answer would hand that power back.
     fn ask_config(
         &mut self,
         _ask: &crate::builtins::config::ConfigAsk,
@@ -1296,10 +1266,9 @@ pub trait Gate: Send + Sync {
         Err("this gate has no mode to move".into())
     }
 
-    /// Reopen the consecutive-refusal circuit breaker for every direction at once, and answer
-    /// with the keys that were open. A gate that keeps no breaker answers `None` - which is not
-    /// "nothing was open", because the difference decides whether the caller's sentence may say
-    /// the session can ask again.
+    /// Reopen the consecutive-refusal circuit breaker for every direction at once, and answer with
+    /// the keys that were open. A gate that keeps no breaker answers `None`, which is not "nothing
+    /// was open": the difference decides whether a caller may say the session can ask again.
     fn reopen_breaker(&mut self) -> Option<Vec<String>> {
         None
     }
@@ -1601,8 +1570,7 @@ pub mod roles {
                 "job_kill",
                 // `job_extend`: the way out of the harness's own clocks - a background job has no
                 // deadline of its own, and one whose window is running out can be told to wait
-                // longer. Seated with the job verbs, because the warning that precedes a dead
-                // check names it.
+                // longer. Seated with the job verbs, because the dead-soon warning names it.
                 "job_extend",
                 // `job_resume`: the way out of a freeze by the disk floor, whose row names it.
                 "job_resume",
@@ -1694,9 +1662,8 @@ pub mod roles {
                 "todo_read",
                 "room",
                 // `config`: a setting that is wrong is the model's to see and the operator's to
-                // change. The tool reads the reference, shows a redacted file and puts a
-                // proposal on a card nobody but the operator answers; without it the only way
-                // to a key is asking somebody to read their own config dir aloud.
+                // change. The tool reads the reference, shows a redacted file and puts a proposal
+                // on a card only the operator answers; without it, a key means asking them to read.
                 "config",
             ],
         )
@@ -1754,11 +1721,9 @@ pub mod roles {
         )
     }
 
-    /// What M2 can seat: the `coder` table, with `bash` listed and then stripped unless the
-    /// daemon was started with `--bash`, so a shell never arrives without a decision.
-    ///
-    /// The job verbs sit beside `bash` ([`super::BESIDE_BASH`]): a shell that can background a
-    /// command with no verb to read or stop it leaves the model hunting a pid.
+    /// What M2 can seat: the `coder` table, with `bash` listed and then stripped unless the daemon
+    /// was started with `--bash`, so a shell never arrives without a decision. The job verbs sit
+    /// beside `bash` ([`super::BESIDE_BASH`]): a shell that can background a job needs the verbs.
     pub fn m2_coder() -> Role {
         let mut r = Role::new(
             "coder",
@@ -1797,18 +1762,16 @@ pub mod roles {
                 "task_start",
                 // No `hosts`, `task_model` or `task_resume`: a child starts, reads and corrects
                 // children but does not place work on other machines or move a child's model.
-                // Twenty-two against `DEFAULT_MAX_TOOLS` (17), declared here where somebody
-                // deciding can read it.
+                // The count is this role's own, declared here where somebody deciding can read it.
             ],
         );
         r.max_tools = 22;
         r
     }
 
-    /// The only role that can run a command: the exec surface is five seats, `monitor` the
-    /// sixth, and the rest read. `glob` is given up on purpose, because a shell has `find` and
-    /// nothing substitutes for `read_blob`. `max_tools` is this role's own number, and it took
-    /// `job_extend` and `job_resume` with the rest of the job surface.
+    /// The only role that can run a command: the exec surface is five seats, `monitor` the sixth,
+    /// and the rest read. `glob` is given up on purpose, because a shell has `find` and nothing
+    /// substitutes for `read_blob`.
     pub fn m2_runner() -> Role {
         let mut r = Role::new(
             "runner",
@@ -2192,10 +2155,8 @@ pub struct ToolRuntime {
     pub backend: std::sync::Arc<dyn ExecBackend>,
     pub spiller: Spiller,
     /// Behind a shared mutex because the runtime is shared and the gate is the one field that
-    /// mutates in place. Shared so a reader that needs only the gate (the head's immediate
-    /// command door) can hold it without keeping the runtime alive. The mutex is the gate's,
-    /// held only across the decision, and the ungated path never takes it: there is nobody left
-    /// to ask, so nothing to wait behind.
+    /// mutates in place, and so a reader that needs only the gate can hold it without keeping the
+    /// runtime alive. The ungated path never takes it: nobody is left to ask.
     pub gate: std::sync::Arc<std::sync::Mutex<Box<dyn Gate>>>,
     pub limits: Limits,
     /// Session-scoped, and on the runtime rather than on a tool because
@@ -2287,8 +2248,7 @@ what it said.";
 impl ToolRuntime {
     /// What a result is masked against: the backend's list now, which is the seat's plus whatever
     /// the `bash` tool loaded from a project's `.env`, and the snapshot this runtime opened with
-    /// when the backend answers nothing. A redaction costs one lock and one clone per call, and a
-    /// call costs far more than that.
+    /// when the backend answers nothing.
     fn masking_secret(&self) -> crate::exec::seat::SecretEnv {
         let now = self.backend.secret_env();
         match now.0.is_empty() {
@@ -2424,7 +2384,7 @@ impl ToolRuntime {
 
     /// Wire the fact that makes `job_wait` refuse to block on its own promise, see
     /// [`CompletionDelivered`]. A daemon supplies a closure over its per-session job watchers;
-    /// a runtime that wires nothing keeps the old behaviour.
+    /// a runtime that wires nothing blocks on its own promise.
     pub fn with_completion_delivered(mut self, f: CompletionDelivered) -> Self {
         self.completion_delivered = Some(f);
         self
@@ -2474,9 +2434,8 @@ impl ToolRuntime {
     }
 
     /// Keep the shown-lines ledger in `path` across processes: the file is read here, at the
-    /// open, and written at the end of every call that showed or changed a line. A session resumed
-    /// after a restart, a child restored or a daemon reopened then holds what it was shown, as its
-    /// own memory of the file does.
+    /// open, and written at the end of every call that showed or changed a line, so a session
+    /// resumed after a restart still holds what it was shown.
     pub fn with_shown_journal(mut self, path: impl Into<std::path::PathBuf>) -> Self {
         self.files = std::mem::take(&mut self.files).with_journal(path);
         self
@@ -2642,21 +2601,17 @@ impl ToolRuntime {
     }
 
     /// The places this call could write, as they stand now, for [`crate::created`]: the view's
-    /// read-write roots, every bind-mount source the command hands a container, and nothing when
-    /// the session has no view to widen. `None` is *nothing to watch*, so a call that could not
-    /// create anything pays one comparison - and a session with NO boundary is `None` too: what its
-    /// commands create is already reachable, and a grant would be a note about nothing.
+    /// read-write roots and every bind-mount source the command hands a container. `None` is
+    /// nothing to watch, which a session with no boundary is too: what it creates is reachable.
     fn created_watch(&self, args: &Value) -> Option<crate::created::Created> {
         self.backend.boundary()?;
         let mut places = self.backend.writable_places();
         let mut named: Vec<std::path::PathBuf> = Vec::new();
         if let Some(command) = args.get("command").and_then(|v| v.as_str()) {
             places.extend(crate::created::bind_sources(command));
-            // The destinations the command's own text names - a redirect target, a
-            // `worktree add` operand, a `mkdir` operand - are watched by NAME, not by listing:
-            // their parent is not a place the view holds, so the listing scan cannot see them.
-            // [`crate::created::Created::before_named`] records which existed already, and only
-            // the ones the command actually made are reported.
+            // The destinations the command's own text names - a redirect target, a `mkdir`
+            // operand - are watched by name, not by listing: their parent is not a place the view
+            // holds, so the listing scan cannot see them.
             named = crate::created::named_creations(command);
         }
         places.sort();
@@ -2670,9 +2625,8 @@ impl ToolRuntime {
     }
 
     /// Bind what this call created into the session's view: a directory the session's own command
-    /// made is its work, so it is read-write without a card, and its children's, because the record
-    /// is the tree's. A path the view already holds at a write is skipped - every file a heredoc
-    /// leaves in the workspace is such a path, and a grant restating the view is noise.
+    /// made is its work, so it is read-write without a card. A path the view already holds at a
+    /// write is skipped, since a grant restating the view is noise.
     fn own_created(
         &self,
         mut invocation: Invocation,
@@ -2843,13 +2797,8 @@ impl ToolRuntime {
     }
 
     /// Bind a directory a `grant read` answer gave into this session's view, and the line the
-    /// call's result carries. Read-only, through the `--grant-ro` door: the boundary's argv is
-    /// re-probed and the file tools' fence told in the same step.
-    ///
-    /// `ViewSpec::read_grant_adds_reach` decides whether the bind adds anything, as for the card.
-    /// One that adds nothing is not made - a read-only bind over a writable path would turn the
-    /// session's own writes into `EROFS`. A WIDE view adds only a mask's hole
-    /// (`config_dir::readable`), so it is not short-circuited by writability.
+    /// call's result carries. Read-only, through the `--grant-ro` door; one that adds nothing is
+    /// not bound, since a read-only bind over a writable path turns a write into `EROFS`.
     fn bind_read_grant(&self, dir: &std::path::Path, why: &str) -> String {
         if self
             .backend
@@ -2879,13 +2828,9 @@ impl ToolRuntime {
         }
     }
 
-    /// Whether a call may run beside its neighbours in the round.
-    ///
-    /// A call that WRITES is a barrier, and so is one whose tool declares itself `exclusive`, and
-    /// an unknown name: two writes to one file, a write and the read beside it, or a tool that
-    /// says its calls must not overlap cannot run at once. Everything else - reads, shell, session
-    /// and network calls - shares the round's pool, so a slow `digest` no longer holds a `bash`.
-    /// `[tools] parallel = false` is the whole off switch: every batch is then one call.
+    /// Whether a call may run beside its neighbours in the round: a call that writes is a barrier,
+    /// and so is one whose tool declares itself `exclusive`, and an unknown name. Everything else
+    /// shares the round's pool, so a slow `digest` does not hold a `bash`.
     pub fn runs_pooled(&self, call: &ToolCall) -> bool {
         if !self.parallel_reads {
             return false;
@@ -2925,14 +2870,9 @@ impl ToolRuntime {
         out
     }
 
-    /// Runs calls concurrently, at most [`POOL_WIDTH`] at once, and answers in call order with
-    /// each call's start. Events reach `sink` on this thread as they happen, keyed by call id,
-    /// so a head sees every call live while the rows still commit in model order.
-    ///
-    /// A stop that arrives mid-group takes the calls the pool has not started yet: they are
-    /// answered as not run rather than started by a turn that has been told to end. The calls
-    /// already running are joined, not abandoned - no read tool polls the backend's interrupt - so
-    /// the group cannot outlive this call and every call the model made still has its row.
+    /// Runs calls concurrently, at most [`POOL_WIDTH`] at once, and answers in call order with each
+    /// call's start. A stop that arrives mid-group answers the calls the pool has not started as
+    /// not run; the ones already running are joined, so no call is lost or outlives this one.
     pub fn invoke_pooled(
         &self,
         turn_id: &str,
@@ -3055,11 +2995,9 @@ impl ToolRuntime {
         r
     }
 
-    /// The body of both, with the gate the one thing that varies. A panic anywhere in the call —
-    /// the gate, the tool, a plugin layer — is answered as this call's failure: unwinding out of
-    /// here would end the thread the turn is waiting on, and the turn would then wait for a
-    /// `ToolResult` that never comes. The one place a call becomes a result, so the one place
-    /// this has to be caught.
+    /// The body of both, with the gate the one thing that varies. A panic anywhere in the call -
+    /// the gate, the tool, a plugin layer - is answered as this call's failure: unwinding would
+    /// end the thread the turn waits on, for a `ToolResult` that never comes.
     fn run(
         &self,
         turn_id: &str,
@@ -3128,9 +3066,8 @@ impl ToolRuntime {
         proposed: std::time::Instant,
     ) -> ToolResult {
         // No stop check here: the flag is read, not taken, so it may be an earlier turn's stop
-        // still in the queue. A call that is already under way lets its tool decide - `bash` ends
-        // a turn-scoped run and leaves a background or kept one - and the round's queue is where
-        // a call that never began is answered as not run.
+        // still in the queue. A call that is already under way lets its tool decide, and the
+        // round's queue is where a call that never began is answered as not run.
         let Some(schema) = self.registry.get(&call.name).map(|t| t.schema()) else {
             // An unknown tool name is a miss, and clause 1 applies to it: the model
             // gets the list it can choose from and the nearest thing to what it
@@ -3238,13 +3175,9 @@ impl ToolRuntime {
             None => (call, args, schema),
         };
 
-        // Clause 4: the gate is consulted only when the declared access is not read. What this
-        // call amounts to can be narrower than the schema's class; a tool may not declare its
-        // way past the gate, so the narrower answer is used only when it is less consequential.
-        //
-        // The one answer that is not narrower and is taken is `Exec` over `Network`: an MCP door
-        // whose server is a process on this box is judged as a command here, not as a reach
-        // outside it, and the schema cannot say which of its servers a call names.
+        // Clause 4: the gate is consulted only when the declared access is not read. What a call
+        // amounts to can be narrower than the schema's class, and the narrower answer is used only
+        // when it is less consequential; `Exec` over `Network` is the exception, for an MCP door.
         let declared = schema.access;
         let effective = self
             .registry
@@ -3268,15 +3201,9 @@ impl ToolRuntime {
         // into this session's view before the call ran, and the model is owed that fact.
         let mut bind_note: Option<String> = None;
         if gated && !effective.is_unattended() {
-            // The workspace, not the root: unconfined means `/`, which answers "is this inside
-            // the boundary" and not "where is this session working", and this string is what the
-            // head prints on the gate card. `root_path` and `describe` are the fallbacks.
-            //
-            // A PATH and nothing else. This string is also what a relative argument is joined to,
-            // and a card that carried the machine in it - `/run/letibot/work (on xmg over ssh)` -
-            // made every absolute argument read as outside the session's tree and every relative
-            // one resolve to a directory that does not exist. The machine reaches the card through
-            // the gate's own host label instead.
+            // The workspace, not the root: unconfined means `/`, which answers "is this inside the
+            // boundary" and not "where is this session working". A path and nothing else - this
+            // string is what a relative argument is joined to; the machine rides the host label.
             let workspace = self
                 .backend
                 .workspace_path()
@@ -3293,7 +3220,7 @@ impl ToolRuntime {
             let preview = self.preview_of(&schema.name, &args);
             let gate_call = GateCall {
                 name: &schema.name,
-                // The class this call is JUDGED at, which a tool may narrow - or, for an MCP
+                // The class this call is judged at, which a tool may narrow - or, for an MCP
                 // door, make stricter: a stdio server's call is a command on this box.
                 access: effective,
                 args: &args,
@@ -3315,9 +3242,8 @@ impl ToolRuntime {
                 });
             }
             // The lock is the gate's and is held across the decision on purpose: a `/mode` typed
-            // while a card is up must not move the gate out from under it. The ungated path
-            // never reaches this line. The grant the answer bought is taken under the same lock,
-            // so a second call's answer cannot be read as this one's.
+            // while a card is up must not move the gate out from under it. The grant the answer
+            // bought is taken under the same lock, so a second call's answer cannot be read here.
             let (decision, read_grant) = {
                 let mut gate = self.gate.lock().unwrap_or_else(|e| e.into_inner());
                 let decision = if own {
@@ -3359,10 +3285,9 @@ impl ToolRuntime {
             holds: self.registry.get(&call.name).and_then(|t| t.holds(&args)),
         });
 
-        // A tree this call makes ITSELF is the session's own work, not a widening to ask about: a
-        // `git worktree add` inside a place the session can write left a directory that did not
-        // exist before the call, and every path under it was refused afterwards. Watched from
-        // before the call to after it, so what appeared is known to be this command's.
+        // A tree this call makes itself is the session's own work, not a widening to ask about:
+        // a `git worktree add` inside a place the session can write left a directory that was
+        // refused afterwards. Watched from before the call to after, so it is known to be ours.
         let created = (gated && schema.name == "bash")
             .then(|| self.created_watch(&args))
             .flatten();
@@ -3530,12 +3455,9 @@ impl ToolRuntime {
             invocation.payload = digest.payload;
         }
 
-        // Clause 5, on every payload. The budget bounds the tool's output; the envelope and
-        // `[note]` lines are the harness's own bytes and are added after.
-        //
-        // Masked before the spill writes these bytes to a file. A redaction, not a boundary. Read
-        // off the BACKEND, not the open snapshot: the first `bash` call loads a project's `.env`,
-        // and that value must mask the very result that carries it.
+        // Clause 5, on every payload: the budget bounds the tool's output, and the envelope and
+        // `[note]` lines are added after. Masked before the spill writes to a file, read off the
+        // backend now, since the first `bash` call can load a project's `.env`.
         let secret = self.masking_secret();
         if !secret.0.is_empty() {
             invocation.payload = secret.mask_str(&invocation.payload);
@@ -3607,11 +3529,9 @@ impl ToolRuntime {
     }
 }
 
-/// Run ONE tool with no session behind it: no gate, no ledger, no scratchpad, no events.
-///
-/// This is what `letibot-mcp web` calls to serve `web_search` and `web_fetch` to a foreign client.
-/// `Tool::invoke` is the code that runs, over the [`crate::backend::Detached`] backend, so an
-/// answer here cannot drift from a turn's: only the context behind it is thinner.
+/// Run one tool with no session behind it: no gate, no ledger, no scratchpad, no events. This is
+/// what `letibot-mcp web` calls to serve `web_search` and `web_fetch` to a foreign client, over
+/// the [`crate::backend::Detached`] backend, so an answer cannot drift from a turn's.
 pub fn standalone(tool: &dyn Tool, call_id: &str, args: &Value) -> ToolResult {
     let backend = crate::backend::Detached;
     let spiller = Spiller::unset();

@@ -1,8 +1,6 @@
 //! A session's own tmux server: the two variables that decide which socket a bare `tmux` reaches.
-//!
 //! A bare `tmux` resolves `/tmp/tmux-<uid>/default`, the operator's server, and `tmux kill-server`
-//! there takes down their whole session. Every exec door of a session points `TMUX_TMPDIR` at a
-//! directory of its own and drops `TMUX`, at any mode.
+//! there takes down their whole session, so every exec door points `TMUX_TMPDIR` at its own.
 
 use std::path::{Path, PathBuf};
 
@@ -46,24 +44,17 @@ pub fn fits(base: &Path) -> bool {
     base.as_os_str().len() <= BASE_MAX && socket_path(base).as_os_str().len() < SUN_PATH_MAX
 }
 
-/// The directory a session's tmux sockets live in, made 0700 if it is not there; the base may not
-/// be the session's own directory, see [`own_server`].
-///
-/// `create_dir_all` is load-bearing: a `TMUX_TMPDIR` pointing nowhere makes tmux fall back
-/// silently to `/tmp/tmux-<uid>/default`, the operator's socket.
+/// The directory a session's tmux sockets live in, made 0700 if it is not there; the base is not
+/// always the session's own directory ([`own_server_dir`]). `create_dir_all` is load-bearing: a
+/// `TMUX_TMPDIR` pointing nowhere makes tmux fall back silently to the operator's socket.
 pub fn own_server(dir: &Path, session_tmp: Option<&Path>) -> Vec<(String, String)> {
     let base = own_server_dir(dir, session_tmp);
     vec![(SOCKET_DIR.to_string(), base.display().to_string())]
 }
 
-/// The base [`own_server`] named, made 0700.
-///
-/// The session's own directory is the first choice. A daemon whose per-session path is deep cannot
-/// use it — this box's `/Users/dead/.cache/letibot/gc/…/tmp/spill/tmux` is 104 bytes before the
-/// socket's own name — so a short hashed name under `/tmp` stands in. That is the same directory
-/// every time for a given session (the hash is of its path), so a restart reuses its server's
-/// socket, and it is nobody else's: the name is the session's, and `/tmp` is not the socket
-/// DIRECTORY, so `/tmp/tmux-<uid>/default` is still out of reach.
+/// The base [`own_server`] named, made 0700. A session's own directory is the first choice; a path
+/// too deep for a socket ([`fits`]) falls back to a hashed name under `/tmp`, the same each time
+/// so a restart reuses its server, and never `/tmp/tmux-<uid>/default`, the operator's own socket.
 pub fn own_server_dir(dir: &Path, session_tmp: Option<&Path>) -> PathBuf {
     let own = dir.join("tmux");
     let fell_back = !fits(&own);

@@ -1,13 +1,6 @@
-//! Owners, holdings and the read-only plan (`docs/lifecycle.md`, package G1).
-//!
-//! Ownership is proved by a stamp on the resource itself - a cgroup directory, a run file under
-//! firecode's `runs/`, an `owner.json` in the owner root - and the store's rows are the index and
-//! the journal over those stamps, never the proof. So every fact here is read from the filesystem
-//! and the kernel: a discovery pass re-derives what an owner holds with no daemon, no session and
-//! no `ps`. That last part is why a held resource's size and liveness come from its cgroup: a seat
-//! in a sandbox cannot see host pids at all.
-//!
-//! Nothing here reaps. `plan` judges, and G2, G3 and G4 are the hands that act on the verdict.
+//! Owners, holdings and the read-only plan (`docs/lifecycle.md`). Ownership is proved by a stamp on
+//! the resource itself: the store's rows only index those stamps, they are not the proof, so a
+//! discovery pass needs no daemon, no session and no `ps`. Nothing here reaps.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -239,10 +232,9 @@ impl Places {
     }
 }
 
-/// The pairs a build inside an owner root needs, so its target and its temp files land there and
-/// not on the root disk (`docs/lifecycle.md` d.4). Only when the key is set: a box that never asked
-/// for a `gc.root` keeps cargo's own default, because moving a build nobody was warned about is a
-/// slower surprise than the disk filling.
+/// The pairs a build inside an owner root needs, so its target and temp files land there, not on
+/// the root disk (`docs/lifecycle.md` d.4). Only when the key is set: a box that never asked for a
+/// `gc.root` keeps cargo's own default, because a move nobody was warned of is a surprise.
 pub fn owner_env(places: &Places, owner: &str) -> Vec<(String, String)> {
     let Some((target, tmp)) = owner_build_dirs(places, owner) else {
         return Vec::new();
@@ -285,11 +277,9 @@ pub fn own_view(places: &Places, owner: &str, spill: &Path, tmp: &Path) -> OwnVi
     }
 }
 
-/// A session's two temporary directories, both under its owner root ON DISK: `spill`, where tools
+/// A session's two temporary directories, both under its owner root on disk: `spill`, where tools
 /// leave artifacts too big for the transcript, and `tmp`, the `/tmp` a confined command is given.
-///
-/// Never the runtime directory: `$XDG_RUNTIME_DIR` is RAM, and one job's temp dirs can fill the
-/// tmpfs and break every other session's gate. The runtime dir keeps sockets and records.
+/// Never the runtime directory: `$XDG_RUNTIME_DIR` is RAM, and one job's temp dirs can fill it.
 pub fn session_dirs(places: &Places, owner: &str) -> std::io::Result<(PathBuf, PathBuf)> {
     use std::os::unix::fs::DirBuilderExt;
     let spill = places.owner_root(owner).join(SPILL_REL);
@@ -306,11 +296,9 @@ pub fn session_dirs(places: &Places, owner: &str) -> std::io::Result<(PathBuf, P
     Ok((made(&spill), made(&session)))
 }
 
-/// The canonical spelling of a directory that was just made.
-///
-/// [`box_id`] reads `/etc/hostname`, which on a renamed box may be an old name kept as a link, so
-/// the scratch, the `TMPDIR` and the gate's root would be three spellings of one directory. Where
-/// the link cannot be resolved the path made stands.
+/// The canonical spelling of a directory that was just made: [`box_id`] reads `/etc/hostname`,
+/// which on a renamed box may be an old name kept as a link, and this is what keeps the scratch,
+/// the `TMPDIR` and the gate root one spelling. Where the link does not resolve, the path stands.
 fn made(d: &Path) -> PathBuf {
     std::fs::canonicalize(d).unwrap_or_else(|_| d.to_path_buf())
 }
@@ -465,9 +453,8 @@ pub const PACKAGE_HARD_TTL_MS: i64 = 24 * 60 * 60 * 1000;
 pub const GATE_HARD_TTL_MS: i64 = 6 * 60 * 60 * 1000;
 
 /// The owner row an open writes: a new one, or the row this id already has with the operator's
-/// hold, the landing and the creation kept and its state `live` again - which is what a resume of
-/// a closed owner is (`docs/lifecycle.md` d.3). The TTLs come from the kind, so a session that
-/// becomes a package cannot keep a session's never.
+/// hold, the landing and the creation kept and its state `live` again. The TTLs come from the kind,
+/// so a session that becomes a package cannot keep a session's never.
 pub fn owner_for_open(
     store: &Store,
     id: &str,
@@ -496,9 +483,8 @@ pub fn owner_for_open(
         row.landed_sha = was.landed_sha;
         row.parent_id = was.parent_id;
         // The close is a fact, and a resume does not rewrite it: a row that lost `closed_ms` on
-        // its way back to `live` would make `letibot gc --log` answer nothing about why it was
-        // shut, and the plan would count a first close that never happened. The latest close
-        // stays too: the next close re-stamps it, and the grace runs from that one.
+        // its way back to `live` would make `letibot gc --log` say nothing of why it was shut, and
+        // the plan would count a first close that never happened.
         row.closed_ms = was.closed_ms;
         row.closed_why = was.closed_why;
         row.last_closed_ms = was.last_closed_ms;
@@ -614,8 +600,7 @@ fn discover_with(owner: &OwnerRow, places: &Places, mode: SizeMode) -> Vec<Found
 
 /// The engine's own answer, through the label the proxy put on: `docs/lifecycle.md` d.4's docker
 /// stamp. A container or a network is `compute` and goes at close; a volume is `work` and waits for
-/// the work grace. An engine that did not answer contributes nothing - not being able to tell is a
-/// reason to keep, never to reap (d.4 rule 8).
+/// the work grace. An engine that did not answer adds nothing: a reason to keep, not to reap.
 fn from_docker(owner: &OwnerRow, places: &Places) -> Vec<Found> {
     let Some(engine) = &places.docker_engine else {
         return Vec::new();
@@ -647,14 +632,9 @@ pub(crate) fn discover_all_cached(store: &Store, owner: &OwnerRow, places: &Plac
     discover_all_with(store, owner, places, SizeMode::Cached)
 }
 
-/// [`discover`], plus what a row already in the store still names.
-///
-/// The scope walk starts from the DAEMON's `/proc` entry, so a dead daemon takes the evidence
-/// with it while its delegated cgroup may still hold the owner's processes; the row still names
-/// them. A WORK holding may sit outside the owner root (an adopted worktree), found by its row and
-/// checked against the disk and the repository before it is believed.
-///
-/// A `stuck` holding is carried, so the plan keeps saying it and nothing re-tries it in the dark.
+/// [`discover`], plus what a row already in the store still names: a dead daemon takes the scope
+/// walk's `/proc` evidence with it, so the row still names the processes; a work holding may sit
+/// outside the owner root (an adopted worktree), and a `stuck` one is carried, never retried.
 pub fn discover_all(store: &Store, owner: &OwnerRow, places: &Places) -> Vec<Found> {
     discover_all_with(store, owner, places, SizeMode::Live)
 }
@@ -1155,11 +1135,9 @@ fn from_firecode(owner: &OwnerRow, places: &Places, mode: SizeMode) -> Vec<Found
             }
         }
     }
-    // A firecode state layer: the guest's own filesystem for this owner's project. It is a cache
-    // (the tree it holds is rebuilt from the source), and firecode's own `gc --state` is what
-    // removes one: a `rm -rf` under firecode's state root is the reap-by-pattern this design
-    // refuses. Only a layer named for the owner is claimed - the project a VM is booted on is
-    // named by the session id, so that is the layer this owner provably has.
+    // A firecode state layer: the guest's own filesystem for this owner's project, a cache the tree
+    // rebuilds from source. Firecode's own `gc --state` removes one: an `rm -rf` under its state
+    // root is the reap-by-pattern this design refuses, so only a layer named for the owner counts.
     if let Some(state) = &places.settings.firecode_state {
         let layer = state.join(&owner.id);
         if layer.is_dir() {
@@ -1321,7 +1299,7 @@ fn owner_of_cache_name(name: &str) -> Option<String> {
 
 /// How big a path is, and whether the walk finished. A directory too big to walk inside the budget
 /// answers the size it reached and `false`, which every caller says rather than passing off as a
-/// measurement - on a box with two 38G targets, an honest partial number beats a hung plan.
+/// measurement: an honest partial number beats a hung plan.
 pub fn size_of(path: &Path) -> (Option<u64>, bool) {
     sizes::walk_bounded(path, std::time::Duration::from_millis(250), 200_000)
 }

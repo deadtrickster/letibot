@@ -1,15 +1,6 @@
-//! The reaper: one pass that ends compute and then frees disk (`docs/lifecycle.md`, G2 and G4).
-//!
-//! G1 judged; this acts. The compute half (this file) closes an owner and ends its cgroups, VMs
-//! and daemons; the disk half ([`disks`]) then removes the caches of an owner whose compute is
-//! gone, retires its run directories, keeps shared targets under quota and asks remote hosts for
-//! their own pass. Work is never removed without an archive, so `leticode_send` still reopens a
-//! closed owner where it stopped.
-//!
-//! Every decision reads the store and the kernel, never a daemon and never `ps`: this pass is what
-//! runs when the daemon that owned the session was SIGKILLed, so nothing may be asked of it. A
-//! job's liveness comes from its cgroup (`cgroup.events` populated, `cgroup.procs`, `memory.events`
-//! oom_kill) or, where no cgroup could be made, from the `process` row's `(pid, identity)`.
+//! The reaper: one pass that ends compute and then frees disk (`docs/lifecycle.md`, G2 and G4). It
+//! acts where the plan judged, and every decision reads the store and the kernel, never a daemon:
+//! this is what runs when the daemon that owned a session was SIGKILLed.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -137,14 +128,9 @@ impl Activity {
     }
 }
 
-/// Is this owner due to be closed, and in whose words? `None` is *leave it*, which is the answer
-/// for everything this pass cannot prove.
-///
-/// The order is the design's (d.3): a parent that closed takes its children with it, a hard TTL is
-/// the backstop that fires whatever the owner is doing, a daemon that is gone means nothing is
-/// running it, and only then does idleness get a say - and idleness never fires with a turn in
-/// flight or a job running. An interactive `session` owner is never closed by any of them: the
-/// operator's own conversation is theirs to end.
+/// Is this owner due to be closed, and in whose words? `None` is leave it, which is the answer for
+/// everything this pass cannot prove. The order is the design's (d.3); an interactive `session`
+/// owner is never closed by any rule: the operator's own conversation is theirs to end.
 pub fn close_due(o: &OwnerRow, a: &Activity, now_ms: i64) -> Option<String> {
     if o.state != OwnerState::Live || o.held(now_ms) {
         return None;
@@ -442,9 +428,8 @@ pub fn open_job_elsewhere(store: &Store, o: &OwnerRow) -> bool {
 }
 
 /// Is a turn in flight or a job running? The cgroup answers it, because the seat's own `ps` cannot
-/// see host pids and the daemon may not be there to be asked. A store row that says `running` for
-/// a process whose cgroup is empty is a row the supervisor has not caught up with, not work.
-/// The lease renewer asks the same question, so a close never fires on work a renew kept.
+/// see host pids and the daemon may not be there to be asked. A store row that says `running` for a
+/// process whose cgroup is empty is a row the supervisor has not caught up with, not work.
 pub fn busy(store: &Store, o: &OwnerRow) -> bool {
     let mut populated = false;
     for row in store.holdings_of(&o.id).unwrap_or_default() {
@@ -467,11 +452,7 @@ pub fn busy(store: &Store, o: &OwnerRow) -> bool {
 
 /// What the runtime records say about the daemon serving this owner: `None` when no record names
 /// one, `Some(true)` while a process is at the recorded pid, `Some(false)` once it is not. The
-/// owner row's own daemon (pid and start time) decides when it has one: a repo's records name
-/// every daemon of that repo, and two owners of one repo are not one daemon.
-///
-/// The lease renewer asks it too: an owner whose daemon is up is a session working on its host,
-/// whether or not a job of it is open there right now.
+/// owner row's own pair decides when it has one: a repo's records name every daemon of that repo.
 pub fn daemon_state(o: &OwnerRow, places: &Places) -> Option<bool> {
     if let (Some(pid), Some(start)) = (o.daemon_pid, o.daemon_start) {
         return Some(crate::exec::procs::alive(pid, start));
@@ -488,10 +469,9 @@ pub fn daemon_state(o: &OwnerRow, places: &Places) -> Option<bool> {
 
 // ---------------------------------------------------------------- the acting half
 
-/// One pass over every owner, or the one named: compute first, then disk. Closing an owner and
-/// freeing its caches happen in the same pass, and the shared targets and remote hosts follow.
-/// Idempotent end to end - a kill of an empty cgroup, a `down` of a VM that is down and a remove of
-/// a missing path are all answers, not failures (d.10).
+/// One pass over every owner, or the one named: compute first, then disk, and the shared targets
+/// and remote hosts follow. Idempotent end to end: a kill of an empty cgroup and a remove of a
+/// missing path are answers, not failures (d.10).
 pub fn pass(
     store: &Store,
     places: &Places,
@@ -695,9 +675,8 @@ fn compute(
 }
 
 /// The heads-up before an idle close. It is journaled and said on the owner's status line, and it
-/// is **not a conversation row**: a row carries the tokens the model is charged for, and this pass
-/// runs where nobody is holding the session's ledger. The conversation stays exactly the model's
-/// (AGENTS.md's first rule); what the operator and the model can both read back is the journal.
+/// is not a conversation row: a row carries the tokens the model is charged for, and this pass runs
+/// where nobody holds the session's ledger. The journal is what both sides can read back.
 fn note_idle_close(
     store: &Store,
     owner: &OwnerRow,
@@ -1197,8 +1176,7 @@ pub(super) fn owns_open_job(store: &Store, owner: &OwnerRow) -> bool {
 
 /// The daemon a stop is aimed at: the pid, and the record that names it when one does. The owner
 /// row's own pair decides, because a repo's records name every daemon of that repo - the record is
-/// then read only for its socket, which is what a keep-jobs stop needs. A row written before the
-/// pair existed is resolved from the records alone, as it was.
+/// then read only for its socket. A row written before the pair existed resolves from the records.
 struct DaemonTarget {
     pid: u32,
     socket: Option<String>,

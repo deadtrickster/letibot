@@ -7,9 +7,7 @@
 //! git … --upload-pack='…'
 //! ```
 //!
-//! So the grantable unit is an intent: a [`Grant`] carries the `(program, ActionClass)` pairs it
-//! was granted for and is checked per call against the normalisation, which is why it never has
-//! to enumerate the escape hatches.
+//! So the grantable unit is an intent: a [`Grant`] names the pairs it was granted for.
 
 use std::collections::BTreeSet;
 
@@ -35,19 +33,9 @@ pub struct Coverage {
     pub script: Option<ScriptPin>,
 }
 
-/// A session grant over a script run, pinned to the script's BYTES rather than to its path.
-///
-/// Why a pin and not the path: the session writes through the gate too, so between the grant and
-/// the next call it can rewrite the script. A grant keyed on the path alone is then a grant over
-/// any code the agent can write to that path, which is `ExecuteCode` by another route and exactly
-/// what [`Grant::covers`]' runner refusal exists to stop. The same reasoning is on the card for a
-/// host with no boundary: "a grant cannot stand in for the file that will exist by the next run".
-/// The digest is what makes that sentence false - the next run is the same program or it is not
-/// covered, and a rewritten script asks again.
-///
-/// The arguments are deliberately NOT part of the pin. A class grant is not keyed on arguments
-/// anywhere else in this module - the operands of a call are not its key - and what was pinned is
-/// the part of the call that is code.
+/// A session grant over a script run, pinned to the script's bytes rather than to its path: the
+/// session writes through the gate too, so a grant keyed on the path alone would cover any code
+/// the agent writes there. The arguments are deliberately not part of the pin.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ScriptPin {
     /// The interpreter's name as the grant names it (`bash`, `python3`).
@@ -66,26 +54,17 @@ fn programs(key: &str) -> impl Iterator<Item = &str> {
         .filter(|p| !p.is_empty())
 }
 
-/// The programs that only read or rewrite a stream, so a grant for the program that DID the work
-/// covers them: `git log | head` is `git`'s permission. Never enough on their own, and the class
-/// still has to match, so a helper turned vehicle (`less` with a shell escape) falls out.
-///
-/// `pwd` and the shell's no-ops are a script wrapper's residue, excused as `cd` and `export` are in
-/// [`crate::permission::sets_shell_state`]. `echo` and `printf` carry a status line through a pipe
-/// (`… | tail -4; echo "exit=$?"`): their operands are never places and `$?` reads as `0`, so the
-/// text is literal. A `> path` write is carried by the CLASS, which is why
-/// [`crate::project_code::pinned_script`] tests the shape and not just the name.
+/// The programs that only read or rewrite a stream, so a grant for the program that did the work
+/// covers them: `git log | head` is `git`'s permission. Never enough on their own: the class still
+/// has to match, so a helper turned vehicle (`less` with a shell escape) falls out.
 pub const READ_ONLY_HELPER: [&str; 15] = [
     "head", "tail", "grep", "wc", "sort", "cat", "cut", "uniq", "tr", "less", "pwd", "true",
     "false", "echo", "printf",
 ];
 
-/// Whether a stage that is NOT the one doing the work is a bystander: it rewrites a stream
+/// Whether a stage that is not the one doing the work is a bystander: it rewrites a stream
 /// ([`READ_ONLY_HELPER`]), prints the machine's own state ([`crate::intent::BOX_FACTS`]), or only
-/// moves the shell ([`crate::permission::sets_shell_state`]). [`Grant::covers`] and
-/// [`crate::project_code::pinned_script`] both ask this, so it has one answer.
-///
-/// `date` and `hostname` are NOT here: `date -s` and `hostname NAME` change the machine.
+/// moves the shell. `date -s` and `hostname NAME` change the machine, so neither is here.
 pub fn only_reads_or_moves(name: &str) -> bool {
     READ_ONLY_HELPER.contains(&name)
         || crate::intent::is_box_fact(name)
@@ -305,21 +284,13 @@ impl Grant {
         if intents.contains(&Intent::Unknown) {
             return Err(NotCovered::Unknown);
         }
-        // Every program the call runs must be one the grant names: a grant taken while `cat`,
-        // `ip` and `nmcli` were on the card covered those three, and a bare `cat` is not a hole
-        // in it. Bystanders are the exception (see [`only_reads_or_moves`]): what `head` does
-        // to a stream is not the command's effect, so `git log | head` and `git status && git diff`
-        // are one permission - the operator allowed `git` four times for want of this. A call that
-        // names no program matches nothing, as it always did.
+        // Every program the call runs must be one the grant names, so a bare `cat` beside a
+        // granted `git` is not covered. Bystanders are the exception (see [`only_reads_or_moves`]):
+        // `git log | head` is one permission, since `head` does not change what the call does.
         let runs: Vec<&str> = programs(program).collect();
         // A program whose effect is the arguments it is handed is not a program a class describes:
-        // `firecode --help` and `firecode run make` share a name and a class, and only the second
-        // runs anything.
-        //
-        // The one exception is a script run whose bytes the grant pinned. That is still a runner -
-        // `bash other.sh` is a different call - but the grant is not over the interpreter's name,
-        // it is over THESE bytes at THIS path, which is the one thing about a runner a class can
-        // hold still. A rewritten script therefore asks again, and says why.
+        // `firecode --help` and `firecode run make` share a name and a class. The exception is a
+        // script run pinned to its bytes, where the grant is over those bytes at that path.
         if runs.iter().any(|p| crate::intent::runs_its_arguments(p)) {
             match self.script_verdict(script) {
                 ScriptVerdict::Pinned => {}
@@ -357,9 +328,8 @@ impl Grant {
     }
 
     /// Whether a runner-shaped call is one this grant pinned. Asked apart from `covers` so the
-    /// refusal can name WHICH of the two it is: "nothing here covers a runner" and "the script you
-    /// allowed has moved" are different sentences to the person, and the second one says the answer
-    /// would have been yes once.
+    /// refusal can say which of the two it is: nothing here covers a runner, or the script you
+    /// allowed has moved since it was pinned.
     fn script_verdict(&self, script: Option<&ScriptPin>) -> ScriptVerdict {
         let Some(call) = script else {
             // No script on this call, so nothing was pinned and nothing can be.

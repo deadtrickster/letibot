@@ -193,8 +193,8 @@ mod tests {
     use crate::exec::ExecError;
     use crate::exec::confine::Boundary;
 
-    /// A boundary that answers a prefix and nothing else, so the launch is readable on a box where
-    /// no bwrap can make a namespace - which is most seats.
+    /// A boundary that answers a prefix and nothing else, so the launch is readable where no bwrap
+    /// can make a namespace - which is most seats.
     struct Prefix;
 
     impl Confinement for Prefix {

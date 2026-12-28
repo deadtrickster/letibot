@@ -9,11 +9,6 @@
 //! TOKEN = { file = "~/.config/x/token" }     # read at open, outside the box: a secret
 //! ```
 //!
-//! A perimeter is one session's answer to *what do my commands see*: the level's own view
-//! ([`super::seat`]), what it adds or hides, the env it is handed and how that env is computed,
-//! and which secrets it may carry. The built-in tables are [`TOP_LEVEL`] and [`SUBAGENT`], and a
-//! session whose config writes neither is the view it always was - byte for byte.
-//!
 //! A child composes: it starts from its parent's perimeter, at the tight level, and may only
 //! narrow it. A widening is not a mode's call, so it is asked of the operator as a card.
 
@@ -382,9 +377,7 @@ impl Perimeter {
 
     /// The `[perimeter.<name>.env]` pairs, as a placement hands them to another machine: the
     /// literals, which may be spelled, and the values a file or a command gave, which are secrets
-    /// and may not. Only `env`: a named `secrets` grant is the seat's own injection and is not a
-    /// placement's business. Every entry is checked by the table's own rule again, and one that
-    /// cannot be read comes back as a line rather than a silent absence.
+    /// and may not. Only `env`, never a named `secrets` grant, which is the seat's own injection.
     pub fn env_pairs(&self, home: &Path) -> EnvPairs {
         let label = self.label();
         let mut pairs = EnvPairs::default();

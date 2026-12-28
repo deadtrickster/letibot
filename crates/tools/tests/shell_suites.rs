@@ -1,7 +1,6 @@
 //! The shell half of the tree is judged by shell, so it is run from here: `tests/launcher.sh` and
-//! `tests/rrun.sh` judge `scripts/letibot` and `scripts/rrun`, and likewise `install.sh`,
-//! `install-gate-build.sh` and the plugin manifests. Inside `cargo test` they run in the step every
-//! gate already has.
+//! `tests/rrun.sh` judge `scripts/letibot` and `scripts/rrun`, and likewise `install.sh` and the
+//! plugin manifests.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};

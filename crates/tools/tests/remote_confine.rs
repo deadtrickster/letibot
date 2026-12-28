@@ -713,9 +713,9 @@ fn a_secret_reaches_a_confined_job_without_being_on_the_helpers_argv() {
     );
 }
 
-/// A file tool on a confined session sees what a command sees and nothing else. This is the half a path
-/// refusal on this box cannot reach on a placed session, where a path on the far machine resolves to
-/// nothing here and passes.
+/// A file tool on a confined session sees what a command sees and nothing else. A path refusal
+/// judged against the local disk could not reach a placed session, where a path on the far machine
+/// resolves to nothing here and passes.
 #[test]
 fn the_boundary_bounds_the_file_tools_and_not_only_the_commands() {
     use letibot_tools::backend::BackendError;
@@ -1518,11 +1518,9 @@ fn a_host_that_cannot_confine_says_stable_paths_is_not_in_force() {
     );
 }
 
-/// A host that mounts every session's tree at fixed names needs the cache's SERVER inside the same
-/// view as the compile: the server is what writes the objects and the dep-info files, so a server
-/// outside the view would write `/run/letibot/target/...` on a machine where nothing is mounted
-/// there and fail the build. So the client is the sccache program itself, on a port of the
-/// session's own, and the close stops that server.
+/// A host that mounts every session's tree at fixed names needs the cache's server inside the same
+/// view as the compile: the server writes the objects and the dep-info files, so one outside the
+/// view fails the build. The client is the sccache program itself, on the session's own port.
 #[test]
 fn a_rebinding_host_runs_the_cache_server_inside_the_sessions_own_view() {
     let mut rig = Rig::new("sccache", FAKE_READBACK, true);

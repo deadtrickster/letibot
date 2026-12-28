@@ -1,10 +1,6 @@
 //! A session opened on a plain worktree owns it exactly as a package owns its worktree, and an
-//! ordinary build or test line inside it is its own work.
-//!
-//! [`crate::ownership::Owned`] is built in one place, from the session's workspace, with no
-//! package arm; the first test guards that. `Unknown` is a whole-call verdict, so one unnamed word
-//! (`cmake`, `ctest`) makes a line unplaceable. The fix is to name the program, never to widen the
-//! screen.
+//! ordinary build or test line inside it is its own work. [`crate::ownership::Owned`] is built in
+//! one place with no package arm; `Unknown` is whole-call, so one unnamed word unplaceable.
 
 use super::*;
 

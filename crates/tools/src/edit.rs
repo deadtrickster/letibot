@@ -51,11 +51,9 @@ impl FileText {
     }
 }
 
-/// Every exact occurrence of `needle`, as byte offsets into `hay`. Non-overlapping and left to right,
-/// which is what a replacement needs: two overlapping occurrences cannot both be replaced, and counting
-/// them as two would make the ambiguity report a lie. Every offset answered is a char boundary of
-/// `hay` (a `find` answers one, and a boundary plus a matched needle's length is one), which is what
-/// the callers slicing with them rely on.
+/// Every exact occurrence of `needle`, as byte offsets into `hay`, left to right and
+/// non-overlapping: two overlapping occurrences cannot both be replaced, and counting them as two
+/// would make the ambiguity report a lie. Every offset is a char boundary of `hay` for its callers.
 pub fn occurrences(hay: &str, needle: &str) -> Vec<usize> {
     if needle.is_empty() {
         return Vec::new();
@@ -315,9 +313,8 @@ fn span_of_lines(hay: &str, starts: &[usize], a: usize, b: usize) -> (usize, usi
 
 // The hand-off to the head.
 
-/// Both sides of one file change, which is what a head needs to draw a diff.
-///
-/// It rides the tool result, not a [`crate::events::ToolEvent`], which fans out to every head without a payload.
+/// Both sides of one file change, which is what a head needs to draw a diff: it rides the tool
+/// result, not a [`crate::events::ToolEvent`], which fans out to every head without a payload.
 ///
 /// ```text
 /// let before: Vec<&str> = edit.before.lines().collect();

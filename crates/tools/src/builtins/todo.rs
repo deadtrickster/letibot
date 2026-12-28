@@ -1,7 +1,6 @@
-//! `todo_write`: the session's plan, as a board with one half per author - the model, the
-//! operator, a parent session, the merge queue - where a row is addressed by its own words and
-//! nothing removes one. The harness persists the board and watches its version. `todo_read` is
-//! the same board, drawn whole and changed by nothing, so a session can look at it.
+//! `todo_write`: the session's plan, a board with one half per author - the model, the operator,
+//! a parent session, the merge queue - where a row is addressed by its own words and nothing
+//! removes one. The harness persists it and watches its version; `todo_read` only draws it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -31,10 +30,9 @@ pub use nag::{
 pub mod boards;
 pub use boards::{Board, board_of, check_wait, folder_words, handle_words, wait_ended};
 
-/// Every wait a row can name, in one list: the `kind` of a `needs` entry, a top-level `wait_on`
-/// key, and the key of the `wait_on` an entry carries are one set of waits, and this is it.
-/// `answered` is not here because only the operator's answer writes one, and `ask` is not because
-/// only `wait_on` may make one - it posts a question in a room.
+/// Every wait a row can name: the `kind` of a `needs` entry, a top-level `wait_on` key and the
+/// key of the `wait_on` an entry carries are one set. `ask` is absent because only `wait_on` may
+/// make one - it posts a question in a room.
 pub(crate) const NEED_KINDS: [&str; 9] = [
     "row", "child", "job", "monitor", "operator", "external", "pid", "todo", "queue",
 ];
@@ -77,9 +75,8 @@ pub struct TodoBoard {
     /// out. Same reasoning as [`Self::waits_prose`].
     left_out_said: AtomicBool,
     /// How many `todo_write` calls are mid-flight on this board. A call is not one write: an `ask`'s
-    /// edge lands AFTER the room has taken the question, so a reader landing between the two writes
-    /// sees a row moved and its wait not yet there - the moment the plan check was naming the row
-    /// from. The check stands down while this is non-zero.
+    /// edge lands after the room has taken the question, so a reader between the two sees a row
+    /// moved and its wait not yet there. The check stands down while this is non-zero.
     in_flight: AtomicUsize,
 }
 
@@ -137,9 +134,8 @@ impl TodoBoard {
     }
 
     /// Whether a `todo_write` call is mid-flight on this board - its rows are written and a wait it
-    /// attaches has not landed yet. The plan check reads this at the moment it would fire: a row read
-    /// inside that window is a row asked about a moment before the wait it is in progress for
-    /// registers.
+    /// attaches has not landed yet. The plan check reads it at the moment it would fire, so a row
+    /// read inside that window is not asked about before the wait it is in progress for registers.
     pub fn write_in_flight(&self) -> bool {
         self.in_flight.load(Ordering::SeqCst) > 0
     }
@@ -182,13 +178,9 @@ impl TodoBoard {
         Ok((moved.mine, moved.theirs))
     }
 
-    /// ONE WRITE, whatever one `todo_write` call asks for: rows, states and waits resolved whole
-    /// before any of it lands, applied under one pair of locks with one version bump. A reader sees
-    /// the call's whole effect or none of it, and one bump is one announcement.
-    ///
-    /// The bump and the store's `put_todos` are NOT one transaction: `Harness::flush_todos` writes
-    /// the whole board at the next round boundary, so the store holds a whole board, never half a
-    /// call. A call that carries asks has two writes by design - see [`TodoWriteTool::post_asks`].
+    /// One write, whatever one `todo_write` call asks for: rows, states and waits resolved whole
+    /// before any of it lands, under one pair of locks with one version bump, so a reader sees the
+    /// call's whole effect. The store's `put_todos` is a separate flush, always a whole board.
     pub fn write(&self, ch: &Changes<'_>) -> Result<Moved, String> {
         let mut model = self.todos.lock().unwrap_or_else(|e| e.into_inner());
         let mut operator = self.operator.lock().unwrap_or_else(|e| e.into_inner());
@@ -277,10 +269,8 @@ impl TodoBoard {
     }
 
     /// Put one more edge on a row of the model's, by its exact words: what `queue enqueue` does when
-    /// it is given a `todo`, so the row it names waits on the queue row the call answered with. The
-    /// row has to be there - an edge on words nobody wrote waits for nothing. Answers whether the
-    /// row MOVED: an edge it already carries is no-op, so a second enqueue of the same branch is
-    /// not a second wait, a second flush or a second note.
+    /// it is given a `todo`. The row must be there; true means it moved, false that it already
+    /// carried the edge, so a second enqueue is not a second wait, flush or note.
     pub fn attach(&self, content: &str, need: TodoNeed) -> Result<bool, String> {
         let want = content.trim();
         let mut half = self.todos.lock().unwrap_or_else(|e| e.into_inner());
@@ -325,9 +315,8 @@ impl TodoBoard {
     }
 
     /// The `wait_on` half of a call, applied to the halves [`TodoBoard::write`] has already written
-    /// its states and its list onto. Resolves every quote before touching a row, so a plan with one
-    /// bad name moves nothing; an edge the row already carries is not a change, which is the
-    /// compare-and-set that keeps a second attach from being a second announcement.
+    /// its states and its list onto. A bad name moves nothing; an edge the row already carries is
+    /// not a change, so a second attach is not a second announcement.
     fn apply_waits(
         &self,
         model: &mut [TodoItem],
@@ -437,9 +426,8 @@ impl TodoBoard {
     }
 
     /// Which row of the two halves a wait's quote names, and on which half: exactly one row is the
-    /// answer, none is refused with the rows the board does hold, and two are refused with both
-    /// counts. One rule, because [`TodoBoard::wait_lands`] has to answer before a question is asked
-    /// in a room and [`TodoBoard::write`] has to answer before an edge is written.
+    /// answer, none is refused with the rows the board does hold, and two with both counts. One
+    /// rule, so [`TodoBoard::wait_lands`] and [`TodoBoard::write`] refuse in the same words.
     fn resolve_wait_row(
         &self,
         model: &[TodoItem],
@@ -506,9 +494,8 @@ impl TodoBoard {
     }
 
     /// Whether a wait would land on exactly one row of the board as it stands, in the words the
-    /// write itself would refuse with. Asked BEFORE a question goes to a room, so that a call naming
-    /// a row that is not there - or two that answer to it - is refused while nothing has been posted
-    /// and nothing of the call has to be taken back.
+    /// write itself would refuse with. Asked before a question goes to a room, so a call naming a
+    /// row that is not there is refused while nothing has been posted.
     pub fn wait_lands(&self, content: &str) -> Result<(), String> {
         // The same lock order `write` takes, or the two would deadlock against each other.
         let model = self.todos.lock().unwrap_or_else(|e| e.into_inner());
@@ -895,11 +882,8 @@ impl TodoBoard {
     }
 
     /// Take every job, child, pid and monitor need `ended` says is over off the open rows, and in
-    /// the SAME write move each row a resolved edge closes to the state `close` gives it.
-    ///
-    /// The removal IS the compare-and-set: a need that is gone is not resolved again, so one ending
-    /// is one note and one wake. The close rides the same write so a crash cannot leave the edge
-    /// off and the row open; one version bump at the end is what the harness announces.
+    /// the same write close each row it frees. The removal is the compare-and-set: one ending is
+    /// one note and one wake, and the close rides the write so no crash leaves the row open.
     pub fn resolve_waits(
         &self,
         mut ended: impl FnMut(&TodoNeed) -> Option<String>,
@@ -907,10 +891,9 @@ impl TodoBoard {
     ) -> Vec<ResolvedWait> {
         let mut asked: BTreeMap<String, Option<String>> = BTreeMap::new();
         let mut out: Vec<ResolvedWait> = Vec::new();
-        // ALL FOUR halves are held for the whole pass, in `write`'s order, and the close below
-        // happens inside the same hold: an edge taken off and a row closed are one state, so a
-        // reader can never catch the row freed and still `in_progress` with nothing waiting on it.
-        // The closures are the callers' and they decide, they do not touch this board.
+        // All four halves are held for the whole pass, in `write`'s order, and the close below
+        // happens inside the same hold: an edge off and a row closed are one state, so no reader
+        // catches the row freed and still `in_progress`. The closures do not touch this board.
         let mut halves = [
             self.queue.lock().unwrap_or_else(|e| e.into_inner()),
             self.todos.lock().unwrap_or_else(|e| e.into_inner()),
@@ -1545,11 +1528,9 @@ pub struct RunningChild {
     /// frames this build could not read. `None` is a child read clearly; `Some` is never *ended*.
     /// A daemon from an OLDER build is not here: everything it sends is read ([`Self::older_daemon`]).
     pub unknown: Option<&'static str>,
-    /// The daemon's protocol number and this reader's, when the daemon is from an OLDER build - the
-    /// skew a deploy leaves until the session restarts. A note on a whole reading and never a gap
-    /// in one: the verdict is the evidence's ([`child_doing`]) and this is said beside it
-    /// ([`older_daemon_said`]). `None` for a daemon of this build or newer, and for every child
-    /// this daemon runs itself.
+    /// The daemon's protocol number and this reader's, when the daemon is from an older build - the
+    /// skew a deploy leaves until the session restarts. A note on a whole reading, never a gap in
+    /// one; `None` for this build or newer, and for every child this daemon runs itself.
     pub older_daemon: Option<(u32, u32)>,
 }
 
@@ -1635,10 +1616,9 @@ impl RunningJobs {
         self.live.contains(handle)
     }
 
-    /// The same snapshot, saying that it cannot vouch for what it does not list: the reader is a
-    /// seat whose head skipped frames it could not read, or reads a daemon from a newer build that
-    /// may send some, so a handle missing from it may still be running. Unknown is running, and
-    /// never ended. An older daemon's list is a list.
+    /// The same snapshot, saying that it cannot vouch for what it does not list: a seat whose head
+    /// skipped frames it could not read, or a daemon from a newer build that may send some. Unknown
+    /// is running, and never ended; an older daemon's list is a list.
     pub fn uncertain(mut self) -> Self {
         self.uncertain = true;
         self
@@ -1852,11 +1832,8 @@ pub fn waits_on_another_board(row: &TodoItem) -> bool {
 pub const EXTERNAL_QUIET: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// The re-ask schedule of an `external` wait, from when it was attached to `now_ms`: which window
-/// the wait is in (1-based), when that window ENDS, and the last instant it has already CROSSED.
-///
-/// The first window is [`EXTERNAL_QUIET`] and each after is **twice** the one before (2 h, 6 h,
-/// 14 h, 30 h). A pure function of the two times, so no "already asked" state is kept and a board
-/// outliving its process does not ask again from the top. The ends saturate rather than wrap.
+/// the wait is in (1-based), when that window ends, and the last instant it has already crossed.
+/// Each window is twice the one before, so no asked-state is kept and the ends saturate.
 fn external_window_end(since_ms: u64, now_ms: u64) -> (u32, u64, u64) {
     let q = EXTERNAL_QUIET.as_millis() as u64;
     let elapsed = now_ms.saturating_sub(since_ms);
@@ -2004,11 +1981,9 @@ pub fn when_a_waited_process_is_read_again(
         .then_some(PID_POLL)
 }
 
-/// When the next `external` re-ask among these rows falls due, or `None` when no open row waits on
-/// one. The clock half of [`waits_on_something_external`].
-///
-/// It answers with the NEXT window's end ([`external_window_end`]): a lapsed wait is asked about
-/// once and then left alone for twice as long again.
+/// When the next `external` re-ask among these rows falls due, or `None` when no open row waits
+/// on one; the clock half of [`waits_on_something_external`]. It answers with the next window's
+/// end, so a lapsed wait is asked about once and then left alone for twice as long again.
 pub fn when_an_external_wait_is_reasked(rows: &[TodoItem], jobs: &RunningJobs) -> Option<Duration> {
     let now = jobs.now_ms();
     rows.iter()
@@ -2266,10 +2241,9 @@ pub fn unfinished_plan_naming(
         if let Some(question) = parked_on_the_operator(board, children, jobs) {
             return Some((parked_said(&question), Vec::new()));
         }
-        // The degenerate case, said out loud: an unfinished plan whose ready set is empty is a
-        // plan to unblock, and silence would read as nothing to do. Except when everything left
-        // waits on something that cannot be moved here - then nothing is the model's to move, and
-        // the check either says nothing or re-asks the one wait that has no ending to report.
+        // An unfinished plan whose ready set is empty is still a plan to unblock, and silence
+        // would read as nothing to do - except when everything left waits on something not
+        // movable here, where the check says nothing or re-asks the wait with no ending to report.
         if all_on_the_operator(&blocked, board, children, jobs) {
             let waiting = external_reasks_due(&blocked);
             let nowhere = dangling_reasks_due(&blocked);
@@ -2573,11 +2547,9 @@ fn said_running(handle: &str, about: &str, jobs: &RunningJobs) -> String {
     }
 }
 
-/// The question a plan is PARKED on: every open row waits on the operator - directly, or through
-/// a row that waits on a row that does - so there is nothing to start and nothing to unblock.
-/// `None` unless that is the whole story: a row that can start, or a chain ending at a job, a
-/// child, a peer or another board, is the plan's own and keeps today's check. Read over the BOARD
-/// and not the narrowed set, because a row the check is silent about is still one of the plan's.
+/// The question a plan is parked on: every open row waits on the operator, directly or through a
+/// row that waits on a row that does, so nothing can start and nothing can be unblocked. Read
+/// over the board, not the narrowed set: a row the check is silent about is still the plan's.
 pub fn parked_on_the_operator(
     board: &[TodoItem],
     children: &ChildSessions,
@@ -2650,11 +2622,9 @@ fn parked_said(question: &str) -> String {
 pub const PARKED_SAID: &str = "[todo check] parked:";
 pub const WAITING_SAID: &str = "[todo check] waiting:";
 
-/// Whether this check says something but names NO act the model can take: the PARKED line and the
-/// WAITING re-ask. Both are said for the record and open no turn - a session woken to read either
-/// one spends its whole prompt on a sentence that tells it to wait, and the answer or the ending
-/// that wakes it arrives on its own. [`nothing_can_start`] is NOT one of them: it names an act on
-/// the board. Nor is a check that names a row.
+/// Whether this check says something but names no act the model can take: the parked line and
+/// the waiting re-ask, both said for the record. A session woken for either spends its prompt on
+/// a sentence that tells it to wait, while the answer arrives on its own.
 pub fn check_names_no_act(text: &str) -> bool {
     let body = text.trim_start();
     body.starts_with(PARKED_SAID) || body.starts_with(WAITING_SAID)
@@ -2704,9 +2674,8 @@ fn all_on_the_operator(
                 // plan blocked only on it is not a plan to fix.
                 NeedFate::RoomWorking => true,
                 // And something outside the machine, inside its quiet window or past it: a wait
-                // nobody here can see end is a wait all the same, so a board that waits on nothing
-                // else is not a plan to fix. Past the window it is re-asked, once per doubling
-                // window, by [`external_reasks_due`] - not by the "plan to fix" sentence.
+                // nobody here can see end is a wait all the same. Past the window it is re-asked
+                // by `external_reasks_due`, not by the "plan to fix" sentence.
                 NeedFate::External | NeedFate::ExternalLapsed(_) => true,
                 // A wait that NAMES NOTHING on the board - a job handle or an outside process
                 // written as a prose `needs` entry. The check can neither see it end nor resolve
@@ -2730,10 +2699,8 @@ fn all_on_the_operator(
 }
 
 /// The rows of an all-waiting plan whose `external` wait has crossed a re-ask window: each with the
-/// wait's own words and the threshold it crossed. This is the whole reason such a board is spoken
-/// about at all - every other root of [`all_on_the_operator`] ends by itself and reports itself, and
-/// an `external` wait is the one thing that cannot, so it is asked about once per window and then
-/// left for twice as long again.
+/// wait's own words and the threshold it crossed. Every other root of [`all_on_the_operator`] ends
+/// by itself and reports itself; this one is asked about once per window.
 fn external_reasks_due<'a>(
     blocked: &[(&'a TodoItem, Vec<(String, NeedFate)>)],
 ) -> Vec<(&'a TodoItem, String, Duration)> {
@@ -2770,12 +2737,9 @@ fn dangling_reasks_due<'a>(
         .collect()
 }
 
-/// The check's line for an all-waiting plan with something to re-ask: what is waited on, how long it
-/// has stood, and the acts that end the question. It says no "plan to fix" and names no row to do,
-/// because there is none. Its lines are NOT `  - ` bullets on purpose: the head's plan card reads a
-/// bullet as a row to act on, and this notice is one line of prose exactly like [`parked_said`], which
-/// is drawn whole. Its words carry the crossed threshold and nothing that grows, so the clock
-/// paces it by what it already said instead of reading it as news every pass.
+/// The check's line for an all-waiting plan with something to re-ask: what is waited on, how long
+/// it has stood, and the acts that end the question. Its lines are not `  - ` bullets on purpose -
+/// the head's plan card reads a bullet as a row to act on, and this is prose like `parked_said`.
 fn reask_said(
     waiting: &[(&TodoItem, String, Duration)],
     nowhere: &[(&TodoItem, String)],
@@ -3078,10 +3042,9 @@ fn blocked_line(row: &TodoItem, unmet: &[(String, NeedFate)]) -> String {
             NeedFate::JobRunning => format!(
                 "the job `{name}`, still running — its completion reaches you as soon as it ends"
             ),
-            // The one sentence that says what the reader does NOT know: a missing handle on a
-            // snapshot that skipped frames is not an ended job, and a row read as ready here
-            // would be a row asked to start on a lie. A newer daemon's skipped frames or this
-            // build's own - never an older daemon's, whose list is a list.
+            // The one sentence that says what the reader does not know: a missing handle on a
+            // snapshot that skipped frames is not an ended job. A newer daemon's skipped frames
+            // or this build's own - never an older daemon's, whose list is a list.
             NeedFate::JobUnseen => format!(
                 "the job `{name}`, which this board cannot see — the head it reads skipped frames \
                  it could not read, so an absence is not an ending: the wait stands until it can be \
@@ -3234,9 +3197,8 @@ pub fn child_evidence(child: &RunningChild) -> String {
 }
 
 /// What the check says about a child it is waiting on: the evidence and the steering, in one
-/// clause. Liveness alone says the child has not died and nothing about whether it is stuck, so
-/// the steering follows [`ChildDoing`]. A child on an older daemon gets [`older_daemon_said`]
-/// beside whichever it is: the skew is a fact about the install and never the verdict.
+/// clause, the steering following [`ChildDoing`] because liveness alone says nothing about being
+/// stuck. A child on an older daemon gets [`older_daemon_said`] beside whichever it is.
 fn child_said(child: &RunningChild) -> String {
     let said = match child_doing(child) {
         ChildDoing::Working => format!("it is working ({})", child_evidence(child)),
@@ -3269,10 +3231,8 @@ fn child_said(child: &RunningChild) -> String {
 }
 
 /// The note on a child whose daemon is from an older build - the skew a deploy leaves behind until
-/// the session restarts - in the words both doors say it: the board's row, and `leticode_status`'s
-/// `protocol_skew`. Everything an older daemon sends this build reads, so the note names both
-/// builds and the act that ends the skew, and is said BESIDE what the child is doing, never instead
-/// of it: a child that is really quiet is worth a look on any build.
+/// the session restarts - in the words both doors say it. It is said beside what the child is
+/// doing, never instead of it: a child that is really quiet is worth a look on any build.
 pub fn older_daemon_said(daemon: u32, here: u32) -> String {
     format!(
         "the daemon is on protocol {daemon} and this bridge on {here}: an older build, expected \
@@ -3464,9 +3424,8 @@ impl AskLink for NoAsks {
 }
 
 /// The other boards a row may wait on - an external seat's or another session's of this project -
-/// as the runtime behind this tool reads them. The store holds both; the words a project is known by
-/// are the caller's, because a daemon names a project by the folder it serves and a bridge by the
-/// folder in its own handle.
+/// as the runtime behind this tool reads them. The words a project is known by are the caller's:
+/// a daemon names a project by the folder it serves, a bridge by the folder in its own handle.
 pub trait Boards: Send + Sync {
     /// The board `seat` names. `Err` is the refusal, written to be shown as it stands: a board of
     /// another project, or a store that could not be read.
@@ -3850,11 +3809,9 @@ impl TodoWriteTool {
                 }
             }
         }
-        // `wait_on` climbs on the board in the SAME write as `todos` and `update`, which is the whole
-        // point: a call that marks a row in progress and attaches the wait it is in progress FOR is
-        // one transaction, so no reader sees the status without the edge and a crash cannot keep one
-        // and lose the other. `target` is the one field it does not ride with - a wait is an edge on
-        // THIS board's rows, and `target` writes a child's.
+        // `wait_on` rides the same write as `todos` and `update`: a call that marks a row in
+        // progress and attaches the wait it is in progress for is one transaction, so no reader
+        // sees the status without the edge. `target` is the one field it does not ride with.
         if args.get("wait_on").is_some() && args.get("target").is_some() {
             return Invocation::failed(
                 "`wait_on` and `target` do not mix".to_string(),
@@ -3883,12 +3840,9 @@ impl TodoWriteTool {
             },
             None => Vec::new(),
         };
-        // A MISSING `todos` IS NOT A MISSING ARGUMENT ANY MORE. `update` and `operator` name a
-        // row on their own, which is the whole point of `update`; what is refused is a call that
-        // names no row by ANY of the three - see the block below the target path.
-        //
-        // A partial write (`[tools] todo_write_partial`, on) answers with the rows that are good
-        // and the entries that were not; the bad ones are collected here and said at the end.
+        // `update` and `operator` name a row on their own, so an absent `todos` is not an absent
+        // argument; only a call naming no row by any of the three is refused. A partial write
+        // answers with the rows that are good, and the entries that were not are said at the end.
         let (parsed, dropped) = match args.get("todos").and_then(|v| v.as_array()) {
             Some(list) => match parse_rows(list, self.partial) {
                 Ok(p) => p,
@@ -3994,11 +3948,9 @@ impl TodoWriteTool {
                 ),
             };
         }
-        // The resource bounds are here and not in `upsert_model` because this call is all or
-        // nothing: a list refused after both halves moved would leave them drifted. `before` is read
-        // above the moves - and above the resolves, because a `job` need's ending is compared with
-        // the edges the row already carries - and a `job` name or a child's slug is resolved to the
-        // id readers key on.
+        // The resource bounds are checked here and not in `upsert_model`, because this call is
+        // all or nothing: a list refused after both halves moved would leave them drifted. `before`
+        // is read above the resolves, since a `job` need's ending is compared with the row's edges.
         let before = self.board.model_snapshot();
         // And the WHOLE board as it stands above, so an `operator` move can be told apart from a
         // row that already said its state (`before` is the model's half only).
@@ -4052,9 +4004,8 @@ impl TodoWriteTool {
             Err(inv) => return inv,
         };
         // The waits are resolved - handles, children, other boards, room asks - before anything is
-        // written, so a call that carries both halves is refused whole when either half cannot be.
-        // The list is the top-level one PLUS every `wait_on` written inside its own entry, so both
-        // spellings ride the same checks and the same one write.
+        // written, so a call that carries both halves is refused whole when either cannot be. The
+        // list is the top-level one plus every `wait_on` inside an entry: both ride the same write.
         let top: Vec<Value> = match args.get("wait_on") {
             None => Vec::new(),
             Some(v) => match v.as_array() {
@@ -4101,11 +4052,9 @@ impl TodoWriteTool {
                  rather than leaving it out.",
             );
         }
-        // ONE WRITE for everything this session can settle on its own (see `TodoBoard::write`).
-        // The ASK's edge cannot ride it - its id is the room's - so it is the second write below.
-        //
-        // The board is HELD for the rest of this call, so a plan check cannot read the gap between
-        // a row's move and its ask's edge. The guard is spent when this call returns, every way.
+        // One write settles everything this session can settle on its own; the ask's edge cannot
+        // ride it, its id being the room's, so that is the second write below. The board is held
+        // for the rest of the call, so a plan check cannot read the gap between a row and its edge.
         let _held = self.board.hold_write();
         let mut moved = match self.board.write(&Changes {
             list: Some(&rows),
@@ -4124,10 +4073,9 @@ impl TodoWriteTool {
                 );
             }
         };
-        // AND THEN THE ROOM, if this call asked anything: the asks are the one part that leaves
-        // this session, and they go after the write so a row that lands is not left waiting on a
-        // question nobody asked, and a refused ask leaves nothing standing in the room. See
-        // `post_asks` on the order both ways round.
+        // And then the room, if this call asked anything: the asks are the one part that leaves
+        // this session, so they go after the write, and a refused ask leaves nothing standing in
+        // the room. See `post_asks` on the order both ways round.
         let mut attached = attached;
         let wrote = moved.any();
         let posted = match attached.as_mut() {
@@ -4181,11 +4129,9 @@ impl TodoWriteTool {
         } else {
             Vec::new()
         };
-        // The rows THIS call changed - the ones `todos` made new or moved to a state or a
-        // wait the board did not have, the ones `update`/`operator` moved, and the ones this call
-        // put a wait on. The ask's row is one of them, and its edge is not on `plan` - the id is
-        // the room's - so it is named here. The rest of the board is counted, not listed: reading
-        // it back made a long plan cost a thousand bytes per update.
+        // The rows this call changed: the ones `todos` made new or moved to a state or a wait the
+        // board did not have, the ones `update`/`operator` moved, and the ones it put a wait on.
+        // The ask's row is named here too, its edge never being on `plan`. The rest is counted.
         let board = self.board.snapshot();
         let moved_vs = |content: &str, status: &TodoStatus, prev: &[TodoItem]| -> bool {
             prev.iter()
@@ -4250,11 +4196,9 @@ impl TodoWriteTool {
                 );
             }
         }
-        // The left-out warning rides a `todos` call that omitted rows still OPEN, and it is
-        // said ONCE per session - finished rows are the history, not work the caller "meant to
-        // keep", and a warning every call is noise the model learns to skip. The right is taken
-        // only when there is an open row to name, so a call that omits only finished rows leaves
-        // it unspent for a later one.
+        // The left-out warning rides a `todos` call that omitted rows still open, and is said once
+        // per session: finished rows are history, not work the caller meant to keep. The right is
+        // taken only when there is an open row to name, so a later call still has it.
         if list_sent {
             let open: Vec<&String> = omitted
                 .iter()
@@ -4317,11 +4261,9 @@ enum Steered {
 }
 
 impl TodoWriteTool {
-    /// An `external` wait as it is written, before anything is asked: one that names a seat on the
-    /// roster becomes an ask of it, one that names the operator becomes an operator question, and
-    /// the rest stay external with their quiet window starting now. The sentence says which, for the
-    /// result - and an ask is NOT made here, because the room is the call's one side effect and it
-    /// goes after the board write (see [`TodoWriteTool::post_asks`]).
+    /// An `external` wait as it is written, before anything is asked: a seat on the roster becomes
+    /// an ask of it, the operator becomes an operator question, the rest stay external with their
+    /// quiet window starting now. An ask is made in `post_asks`, after the board write.
     fn steer_external(&self, what: &str, roster: &[(String, String)]) -> Steered {
         let external = || {
             Wait::On(TodoNeed::External {
@@ -4397,14 +4339,9 @@ impl TodoWriteTool {
             .to_string()
     }
 
-    /// The `wait_on` argument, parsed and checked against the world but NOT applied: the edges, the
-    /// asks the room has not been given yet, and the two lists of things to say about them (the
-    /// `external`s that were steered, and what the room said about the `ask`s it took). Parsing apart
-    /// from writing is what lets one call carry a row's status and its wait in one transaction - the
-    /// edges are resolved here, and land [`TodoBoard::write`]'s one write with the status - and is
-    /// also why an `ask` is only COLLECTED here: the room is a side effect, and it is posted by
-    /// [`TodoWriteTool::post_asks`] once the board holds the call (see that fn for the order and
-    /// why).
+    /// The `wait_on` argument, parsed and checked against the world but not applied: the edges and
+    /// the asks the room has not been given yet. Parsing apart from writing lets a call carry a
+    /// row's status and its wait in one transaction, and an ask is posted later, by `post_asks`.
     #[allow(clippy::result_large_err)] // Invocation is the failed row the caller shows; boxing it reshapes the tool API
     fn parse_waits(&self, v: &Value, jobs: Option<&dyn JobTable>) -> Result<Waits, Invocation> {
         let refused = |what: String, why: String| {
@@ -4424,9 +4361,8 @@ impl TodoWriteTool {
     }
 
     /// The entries [`TodoWriteTool::parse_waits`] read, from either spelling of the argument: the
-    /// top-level list, and every `wait_on` written inside its own `todos` entry (normalized to the
-    /// same shape, carrying that row's `content`). `said` names, per entry, the row it came from -
-    /// which is what lets a refusal name that row instead of a number with nothing to it.
+    /// top-level list, and every `wait_on` written inside a `todos` entry, normalized to the same
+    /// shape. `said` names, per entry, the row it came from, so a refusal can name that row.
     #[allow(clippy::result_large_err)] // Invocation is the failed row the caller shows; boxing it reshapes the tool API
     fn parse_waits_list(
         &self,
@@ -4625,12 +4561,9 @@ impl TodoWriteTool {
                     }
                     Wait::On(need)
                 }
-                // Another row of THIS board, named by its exact content - the key a `needs` row
-                // is matched on, restated as a wait. Checked here, against the board as this call
-                // found it: a name that matches no row is refused in the call that writes the
-                // wait, and a row that would wait its own way back is refused before anything is
-                // written. A row this same call creates is a `needs`, not this: `wait_on` attaches
-                // to a row already on the board.
+                // Another row of this board, named by its exact content. A name matching no row,
+                // and a row that would wait its own way back, are refused before anything is
+                // written; a row this same call creates is a `needs`, not this.
                 "row" => {
                     let target = obj
                         .get("row")
@@ -4754,10 +4687,9 @@ impl TodoWriteTool {
                                 .into(),
                         );
                     }
-                    // COLLECTED, not asked: the question is posted by `post_asks` once the board
+                    // Collected, not asked: the question is posted by `post_asks` once the board
                     // holds this call, so a row that cannot be written leaves nothing standing in
-                    // the room and a row that is written is not left waiting on a question nobody
-                    // asked. Nothing about the ask's shape is decided by the room here.
+                    // the room. Nothing about the ask's shape is decided by the room here.
                     pending.push(PendingAsk {
                         content: content.to_string(),
                         of: of.to_string(),
@@ -4910,11 +4842,9 @@ impl TodoWriteTool {
     }
 }
 
-/// Whether `to` waits its own way back to `from` along row edges - the `needs` rows the board
-/// already holds, and the row waits earlier entries of the same `wait_on` have already planned -
-/// so a new "`from` waits on `to`" edge would close a cycle. Depth-first, and row edges only:
-/// a cycle through a job, a child or an operator's answer has a way out of itself (they end,
-/// and the row is freed), a cycle of ROWS has none - no row of it can ever start.
+/// Whether `to` waits its own way back to `from` along row edges - the `needs` the board holds
+/// and the waits earlier entries of the same `wait_on` planned - so a new edge would close a
+/// cycle. Row edges only: a cycle through a job, child or answer has a way out, rows have none.
 fn row_edges_wait_back(
     board: &[TodoItem],
     planned: &[(String, Wait)],
@@ -4953,15 +4883,9 @@ fn row_edges_wait_back(
 }
 
 impl TodoWriteTool {
-    /// The asks a call carries, posted AFTER the board write - the order this fn exists to state.
-    ///
-    /// Write first, then ask: an ask posted before a write the board then refuses would stay in
-    /// the room with no row to settle or withdraw it. A room that refuses leaves the row written
-    /// and the ask not made, and the failure names both halves (`wrote` says whether the board
-    /// moved). A crash between the two leaves the questions posted and no row waiting; the reply
-    /// names `wait_on` so the model can re-send. Closing that window needs a mark (the
-    /// `pending_intent` pattern). The flush is version-gated and whole-board, so readers see one
-    /// board.
+    /// The asks a call carries, posted after the board write: an ask posted before a write the
+    /// board then refuses would stay in the room with no row to settle it. `wrote` says whether
+    /// the board moved; a room that refuses leaves the row written and the ask not made.
     #[allow(clippy::result_large_err)] // Invocation is the failed row the caller shows; boxing it reshapes the tool API
     fn post_asks(
         &self,
@@ -5010,9 +4934,8 @@ impl TodoWriteTool {
                         }),
                     ));
                 }
-                // An `external` that named a seat degrades to the words it was given - the wait
-                // the model wrote before this change, and one that keeps the row quiet for its
-                // window - while a plain `ask` is this call's refusal.
+                // An `external` that named a seat degrades to the words it was given, one that
+                // keeps the row quiet for its window, while a plain `ask` is this call's refusal.
                 Err(why) => match &ask.or_external {
                     Some(what) => {
                         room_said.push(format!(
@@ -5029,10 +4952,9 @@ impl TodoWriteTool {
                         ));
                     }
                     None => {
-                        // The questions already taken STAY questions, so their edges are written
-                        // before the refusal: the sentence that names them is then true, and the
-                        // room holds no question this board does not. A write that fails here is
-                        // said as well, and then the edges are not claimed.
+                        // The questions already taken stay questions, so their edges are written
+                        // before the refusal: the sentence naming them is then true, and the room
+                        // holds no question this board does not. A failed write is said as well.
                         let mut unlanded: Option<String> = None;
                         let kept = match self.board.write(&Changes {
                             waits: &edges,
@@ -5070,11 +4992,9 @@ impl TodoWriteTool {
         }
     }
 
-    /// The failure a call whose ask did not land is told: ONE sentence naming which half happened,
-    /// because "it failed" about a call that wrote its rows is the wrong half of the news. `made` is
-    /// the edges this call had already built when it failed - empty unless a question of a
-    /// MULTI-ask call was taken before a later one was refused, which is a fact the model must be
-    /// told rather than left to discover from a row that waits on a room nobody can see.
+    /// The failure a call whose ask did not land is told: one sentence naming which half happened,
+    /// because "it failed" about a call that wrote its rows is the wrong half of the news. `made`
+    /// is the edges already built - non-empty only when a later ask of the same call was refused.
     fn ask_failed(
         &self,
         ask: &PendingAsk,
@@ -5223,11 +5143,9 @@ impl TodoWriteTool {
     }
 }
 
-/// What a `wait_on` that landed is told: how many rows moved, and — on the FIRST wait this session
-/// attached — the paragraphs a model needs to know what its waits now do. The paragraphs are the
-/// tool's manual, not news about this call: they ride one reply and never repeat, while the
-/// steered and room sentences are this call's own and always ride. One source of the words,
-/// because a call that carries `todos` and `wait_on` together says them in the same reply.
+/// What a `wait_on` that landed is told: how many rows moved, and - on the first wait this
+/// session attached - the paragraphs a model needs to know what its waits now do. The paragraphs
+/// ride one reply and never repeat; the steered and room sentences are this call's own.
 fn waits_said(
     board: &TodoBoard,
     plan: &[(String, Wait)],
@@ -5313,11 +5231,9 @@ fn waits_said(
     out
 }
 
-/// The board's resource bounds, in one place: the check every write of a new row passes. It bounds
-/// what a call writes and never what a row already is, so an older row can still be restated and
-/// moved; the whole list is checked before any of it is written. The row cap counts OPEN rows -
-/// pending and in_progress - because completed rows never leave the board, so a cap over every
-/// row would wedge a busy session out with no move that clears it.
+/// The board's resource bounds: the check every write of a new row passes. It bounds what a call
+/// writes and never what a row already is, so an older row can still be restated. The row cap
+/// counts open rows, because completed rows never leave the board and would wedge it shut.
 fn check_rows(
     existing: &[TodoItem],
     rows: &[(String, TodoStatus, Vec<TodoNeed>)],
@@ -5365,8 +5281,7 @@ fn rows_why() -> String {
 
 /// One spelling of the score two texts get under the weighting [`RunningJobs::likeliest_wait`]
 /// uses: the first document against each of the rest, a cosine over terms weighed by a smoothed
-/// idf, `tf · (1 + ln((n+1)/df))` across the `n` documents handed in. The near-duplicate gate
-/// ([`NEAR_DUP_FLOOR`]) scores with the same one, over two rows.
+/// idf, `tf · (1 + ln((n+1)/df))` across the `n` documents handed in.
 fn smoothed_cosines(docs: &[Vec<String>]) -> Vec<f64> {
     let mut df: BTreeMap<&str, f64> = BTreeMap::new();
     for d in docs {
@@ -5399,11 +5314,9 @@ fn smoothed_cosines(docs: &[Vec<String>]) -> Vec<f64> {
     docs[1..].iter().map(|d| cos(&q, &vec(d))).collect()
 }
 
-/// How alike a new row and an OPEN row have to be before the add is refused: the score is
-/// the cosine [`smoothed_cosines`] gives the two rows over their own terms. Set conservatively -
-/// a refused row costs one turn, where a second row waiting on the same work stays open for as
-/// long as the first. A near-identical rewording (the same task's own words, half or more of them
-/// shared, one or two swapped) lands above it; distinct tasks in the same domain land below.
+/// How alike a new row and an open row have to be before the add is refused: the score is the
+/// cosine [`smoothed_cosines`] gives the two rows over their own terms. Set conservatively - a
+/// refused row costs one turn, a duplicate stays open for as long as the first.
 const NEAR_DUP_FLOOR: f64 = 0.70;
 
 /// The near-duplicate gate on rows being ADDED, the board's counterpart of `builtins::notes`: a
@@ -5490,9 +5403,8 @@ fn near_duplicate(old: &str, new: &str) -> bool {
 }
 
 /// Whether `short` is a prefix of `long`, at a word boundary and at least two words long: "fix"
-/// is not a prefix of "fixes the config", but "run the gate" is a prefix of "run the gate, then
-/// file the row". The two-word floor keeps a stray one-word lead-in from refusing a different
-/// task; a one-word near-copy is what the cosine is for.
+/// is not a prefix of "fixes the config", but "run the gate" is. The two-word floor keeps a
+/// stray one-word lead-in from refusing a different task.
 fn word_prefix(short: &str, long: &str) -> bool {
     long.len() > short.len()
         && long.starts_with(short)
@@ -5568,11 +5480,8 @@ fn as_bad(inv: Invocation) -> Bad {
 }
 
 /// Parse and validate a `todos` list - the shared gate both boards' writes pass. Each row comes
-/// back as `(content, status, needs)`, because a plan's order is part of the plan.
-///
-/// `partial` is `[tools] todo_write_partial`: on, a bad ENTRY is dropped and named in the second
-/// half of the answer, and the good ones are written. Off, the first bad one is the caller's
-/// refusal, whole, exactly as it always was.
+/// back as `(content, status, needs)`, because a plan's order is part of the plan. With
+/// `partial` on, a bad entry is dropped and named and the good ones written; off, all or nothing.
 fn parse_rows(list: &[Value], partial: bool) -> Result<(ParsedRows, Vec<Bad>), Bad> {
     let mut rows = Vec::with_capacity(list.len());
     let mut inner = Vec::new();
@@ -5717,10 +5626,8 @@ fn parse_entry(t: &Value, i: usize) -> Result<Entry, Bad> {
 }
 
 /// A `wait_on` written inside a `todos` entry, as the entries [`TodoWriteTool::parse_waits`] read:
-/// one object or one list of them, each carrying its own row's `content` whether it said so or
-/// not. A `content` that says a DIFFERENT row is refused, naming the row: the two spellings of the
-/// same fact have to agree, and the entry is the row the wait lands on. `at` is the entry's place
-/// in the list, one-based, so a refusal names the entry twice over - by position and by row.
+/// one object or a list of them, each carrying its own row's `content`. A `content` naming a
+/// different row is refused, since the entry is the row the wait lands on.
 fn normalize_inner_wait(at: usize, row: &str, given: &Value) -> Result<Vec<InnerWait>, Bad> {
     let refused = |what: String| {
         Err(Bad::of(
@@ -5890,13 +5797,9 @@ fn ended_note(asked: &str, word: &str, handle: &str, content: &str) -> String {
     )
 }
 
-/// A `job` need's name, turned into the handle every reader asks about. A name the table holds
-/// becomes that job's handle, a name that fits two jobs is refused, and a name it does not hold is
-/// kept only when it is handle-shaped - it may be one this session ran before a restart.
-///
-/// An ENDED job: an edge the row already carries is kept (a restated plan must not be refused for
-/// an ending the sweep has not cleared), while a NEW edge is refused in `wait_on`'s words. One
-/// ending is never armed twice.
+/// A `job` need's name, turned into the handle every reader asks about: a name the table holds
+/// becomes its handle, one that fits two jobs is refused, one it does not hold is kept only when
+/// handle-shaped. An ended job refuses a new edge but keeps the one the row already carries.
 #[allow(clippy::result_large_err)] // Invocation is the failed row the caller shows; boxing it reshapes the tool API
 fn resolve_job_needs(
     rows: &mut [(String, TodoStatus, Vec<TodoNeed>)],
@@ -6629,9 +6532,8 @@ fn row_line(t: &TodoItem, n: usize) -> String {
                     TodoNeed::Operator { question, .. } => {
                         format!("the OPERATOR — asked \"{}\"", question.trim())
                     }
-                    // The peer, by its handle and its words - *"`serenedb` - asked \"which
-                    // port?\" (ask #4211 in host)"* - so the model reads who holds it and
-                    // which ask the room will settle.
+                    // The peer, by its handle and its words, so the model reads who holds it
+                    // and which ask the room will settle.
                     TodoNeed::Ask {
                         ask,
                         of,

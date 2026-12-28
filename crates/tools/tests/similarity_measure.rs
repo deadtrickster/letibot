@@ -1,17 +1,11 @@
-//! A measurement of what the second tier scores on the cases the take-up logs hold, and
-//! what one round costs against the whole notes and skills corpus. Not a pass/fail test.
+//! A measurement of what the second tier scores on the cases the take-up logs hold, and what one
+//! round costs against the whole notes and skills corpus. Not a pass/fail test; every input is a
+//! path or model this tree does not hold, named by the `LETIBOT_R114_*` variables.
 //!
 //! ```text
 //! LETIBOT_R114_DATA=<cache dir> LETIBOT_R114_MODEL=<model dir> \
 //!   cargo test --release -p letibot-tools --test similarity_measure -- --ignored --nocapture
 //! ```
-//!
-//! The four benches and what each is handed, all of it paths to files this tree does not hold:
-//! `LETIBOT_R114_CASES` a case file to score, `LETIBOT_R114_PAIRS` control pairs whose answer is
-//! known, `LETIBOT_R114_MISSES` plus `LETIBOT_R114_CORPUS` the missed offers and a notes
-//! directory, and `LETIBOT_R114_SUBJECTS` twenty round texts for the cost. A case is one line
-//! `{"id","label","corpus","target","subject"}`: `corpus` is a notes directory or `skills`,
-//! `target` its path or name, and `label` only groups the report.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -254,8 +248,8 @@ fn cosines_between_two_texts() {
     }
 }
 
-/// What one round costs on this box: opening the model, filling the corpus, and the round's own
-/// embed and cosines, with the cache cold and warm. Medians, because one mean measures the box.
+/// What one round costs here: opening the model, filling the corpus, and the round's own embed and
+/// cosines, with the cache cold and warm. Medians, because one mean measures the box.
 #[test]
 #[ignore = "bench: needs LETIBOT_R114_CORPUS, LETIBOT_R114_SUBJECTS, LETIBOT_R114_DATA"]
 fn a_round_costs_this_much() {

@@ -536,11 +536,8 @@ fn the_question_is_one_prefix_and_the_request_id_comes_last() {
 }
 
 /// The brief is sections and their facts, and nothing else: the question, the request, layer A's
-/// reading, what the call does and where it lands, the operator's own record, the agent's claim
-/// outside the trail's numbering, and the trail. Every rule that makes an answer safe is a CHECK
-/// (`verdict::check`), so a section repeating one in prose cost bytes in every prompt and taught
-/// the model nothing it could not be refused for. A section with nothing in it is absent rather
-/// than a line saying "none".
+/// reading, the call, the operator's record, the agent's claim outside the trail's numbering, and
+/// the trail. A safety rule belongs in a check (`verdict::check`), not in prose; empty is absent.
 #[test]
 fn the_brief_is_sections_and_facts_rather_than_caveats() {
     let req = request("/bin/ls /etc", trail_saying("have a look around", 0));
@@ -1251,9 +1248,8 @@ fn an_override_does_not_overwrite_the_verdict_it_disagrees_with() {
 }
 
 /// In the bytes the oracle reads: prior answers carry their counts and their ages under a label
-/// that says whose answers they are. An EMPTY record is absent rather than a line saying
-/// "none recorded": nothing in the admit path reads this section, so a line that exists only to
-/// say it is empty is the noise this brief lost.
+/// that says whose answers they are. An empty record is absent rather than a line saying none:
+/// nothing in the admit path reads this section, so a line only saying it is empty is noise.
 #[test]
 fn the_brief_shows_prior_answers_with_counts_and_ages() {
     let mut req = request("ls /w", trail_saying("list the files", 1));

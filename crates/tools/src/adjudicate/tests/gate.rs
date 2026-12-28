@@ -94,11 +94,9 @@ fn the_never_write_list_outranks_the_widest_point_on_this_box() {
     assert!(!matches!(g.admit(&bash(&read)), GateDecision::Admit));
 }
 
-/// The list is about what a write leaves behind, so a READ (`read .git/HEAD`,
-/// `cat ./.git/config`) is never refused by its spelling.
-///
-/// `writes allowed` and not `allow-all`: a point that admits everything has no list at all, so the
-/// rule is asserted where the list still holds.
+/// The list is about what a write leaves behind, so a read (`read .git/HEAD`, `cat ./.git/config`)
+/// is never refused by its spelling. The mode is `writes allowed` and not `allow-all`, which has no
+/// list at all, so the rule is asserted where the list still holds.
 #[test]
 fn the_never_write_list_judges_a_write_and_not_a_read() {
     let mut g = AdjudicatedGate::closed()
@@ -147,9 +145,8 @@ fn the_never_write_list_judges_a_write_and_not_a_read() {
 }
 
 /// A point that admits everything has no list: the operator's own `.ssh`, the repository's `.git`
-/// and a link into either are theirs to write and to read, because that is the shell they asked
-/// for. Layer A's flow rule is a different rule and still refuses a secret copied into the
-/// transcript - `Blocked` is not a list and no point moves it.
+/// and a link into either are theirs to write and to read. Layer A's flow rule is a different rule
+/// and still refuses a secret copied into the transcript - `Blocked` is not a list.
 #[test]
 fn allow_all_has_no_never_write_list() {
     let mut g = AdjudicatedGate::closed()

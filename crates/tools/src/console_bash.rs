@@ -1,12 +1,10 @@
-//! Which bash an operator's `!` line is handed to: a bash 4+ from `$SHELL` or `PATH`, else `/bin/bash`.
-//!
+//! Which bash an operator's `!` line is handed to: a bash 4+ from `$SHELL` or `PATH`, else
+//! `/bin/bash`. `-i` reads `~/.bashrc`, which a 3.2 refuses before the command; a confined backend
+//! keeps `/bin/bash`, its `$HOME` being a tmpfs with no rc.
 //! ```text
 //! bash: declare: -A: invalid option
 //! declare: usage: declare [-afFirtx] [-p] [name[=value] ...]
 //! ```
-//!
-//! `-i` reads `~/.bashrc`, written for bash 4+, which a 3.2 refuses before the command. A confined backend keeps
-//! `/bin/bash`: its `$HOME` is a tmpfs with no rc.
 
 use std::path::Path;
 use std::sync::OnceLock;

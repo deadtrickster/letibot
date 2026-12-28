@@ -213,12 +213,9 @@ fn rule_for(s: &SessionStub, f: &Facts, now_ms: i64) -> Option<(Settled, i64)> {
             _ => {}
         }
     }
-    // A worktree that is gone: nothing on this box can open it again, and no owner row is needed -
-    // an old package predates the origin column and its row, so the tree it was opened in is the
-    // only fact left. Every worktree shape counts (`is_worktree_path`), a Claude Code one included.
-    // A gone folder that is NOT a worktree is never one of these: it may be a conversation somebody
-    // moved off this disk, and hiding that is not a rule's to do. The disappearance has no
-    // timestamp, so the session's own start stands for it.
+    // A worktree that is gone: nothing on this box can open it again, and no owner row is needed,
+    // since an old package predates the origin column. A gone folder that is not a worktree
+    // (`is_worktree_path`) may be a conversation moved off the disk, and is never this rule's.
     if !Path::new(&s.workspace_root).exists()
         && super::worktree::is_worktree_path(&s.workspace_root)
     {
@@ -291,9 +288,8 @@ fn live_daemon_folders(here: &Here) -> HashSet<PathBuf> {
 }
 
 /// A child of the review queue's session. A `claude -p` reviewer (the daemon's
-/// `mergequeue::review::claude`) is a PROCESS and has no session row at all, so there is nothing
-/// here to archive: the rules are about the session list, and a run that never enters it cannot be
-/// in it.
+/// `mergequeue::review::claude`) is a process with no session row, so there is nothing here to
+/// archive: a run that never enters the session list cannot be in it.
 fn is_reviewer(s: &SessionStub) -> bool {
     s.parent_id
         .as_deref()
@@ -375,9 +371,8 @@ fn reviewer_rule(s: &SessionStub, f: &Facts, now_ms: i64) -> Option<(Settled, i6
 }
 
 /// The operator's own conversations are never archived by a rule: a top-level session nothing
-/// automatic opened. A row that RECORDED `operator` is theirs whatever its folder is; a row that
-/// recorded nothing is theirs unless it sits in a package's worktree - a package's session from
-/// before the origin column has no other mark, and is not a conversation anybody continues.
+/// automatic opened. A row that recorded `operator` is theirs whatever its folder is; a row that
+/// recorded nothing is theirs unless it sits in a package's worktree, which nobody continues.
 fn operators_own(s: &SessionStub, owner: Option<&OwnerRow>) -> bool {
     let automatic_owner = owner.is_some_and(|o| o.kind != OwnerKind::Session);
     let theirs = match s.origin.as_deref().filter(|o| !o.is_empty()) {

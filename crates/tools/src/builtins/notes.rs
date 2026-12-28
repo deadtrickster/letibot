@@ -464,16 +464,15 @@ fn caveat(modified: Option<u64>) -> String {
 const WHEN_READ: &str = "The harness reads notes into the prompt at session open and at every \
                          base rebuild (a compaction counts).";
 
-/// The marker line an author's abstract rides on, at the top of a note:
+/// The marker line an author's abstract rides on:
 ///
 /// ```text
 /// <!-- abstract: one line saying what this note is about -->
 ///
 /// the note's own text follows
 /// ```
-///
-/// An HTML comment, since the file is injected verbatim under budget and a rendered marker would add a
-/// line the author did not write.
+/// An HTML comment, since the file is injected verbatim under budget and a rendered marker would
+/// add a line the author did not write.
 pub const ABSTRACT_MARKER: &str = "<!-- abstract:";
 
 /// How long an abstract may be in the index, in characters: one line of a block that
@@ -577,10 +576,9 @@ fn with_abstract(abstract_line: Option<&str>, body: &str) -> String {
     }
 }
 
-/// The note a write would leave, from the note as it is: the ONE rule for the bytes, shared by the
-/// write and by the permission card's preview - a card that worked the text out a second way would
-/// draw a file the write then does not produce. `None` when the action would be refused without
-/// writing anything: an `add` over a note that exists, or an `append`/`replace` of one that does not.
+/// The note a write would leave, from the note as it is: the one rule for the bytes, shared by the
+/// write and the permission card's preview, which would otherwise draw a file the write does not
+/// produce. `None` when the action would be refused without writing anything.
 fn note_text(
     action: &str,
     existing: Option<&str>,
@@ -672,11 +670,9 @@ fn cap(s: &str) -> String {
 }
 
 impl Tool for NotesTool {
-    /// The note a write would leave, for the permission card. A note is not in the session's tree -
-    /// it lands in the project's notes checkout, which the backend cannot be asked about - so this
-    /// tool answers for itself, through the same [`NoteFs`] and the same [`note_text`] rule its own
-    /// write uses. A call that would be refused (an `add` over an existing note, an append to a
-    /// missing one) previews nothing: there is no file it would leave.
+    /// The note a write would leave, for the permission card. A note is not in the session's tree,
+    /// so the backend cannot be asked about it: this tool answers for itself, through the same
+    /// [`NoteFs`] and [`note_text`] rule its own write uses. A refused call previews nothing.
     fn preview(
         &self,
         backend: &dyn crate::backend::ExecBackend,
@@ -814,10 +810,9 @@ impl NotesTool {
             .map(|(path, score)| (path.to_path_buf(), score)))
     }
 
-    /// Which note a `distinct_from` names, when this scope reads one by that name: by file stem,
-    /// or by a path ending in it — the two shapes a reader has for a note. Resolving it is not a
-    /// precondition of writing: the claim's value is the author's reason, and a name that misses
-    /// is said so in the answer rather than dropped or refused.
+    /// Which note a `distinct_from` names, when this scope reads one by that name: by file stem, or
+    /// by a path ending in it. Resolving it is not a precondition of writing: a name that misses is
+    /// said so in the answer rather than dropped or refused.
     fn named_note(&self, fs: &NoteFs<'_>, which: &str) -> Option<PathBuf> {
         let want = which.trim().trim_end_matches(".md").to_ascii_lowercase();
         if want.is_empty() {
@@ -1298,10 +1293,9 @@ impl NotesTool {
                 );
             }
             ("append", Some(old)) => {
-                // The marker is lifted out, the note grown, and the abstract - the new one or the
-                // one that was there - put back on top, so an `append` that asked for none keeps
-                // the line the index leads with. The bytes themselves are [`note_text`]'s, since
-                // the permission card previews the same note and must not compute it again.
+                // The abstract - the new one or the one that was there - goes back on top, so an
+                // `append` that asked for none keeps the line the index leads with. The bytes are
+                // [`note_text`]'s: the permission card previews the same note.
                 let (before, after) = note_text(action, Some(old), text, asked.as_deref())
                     .expect("an append to a note that exists");
                 let said = format!(
@@ -1357,11 +1351,9 @@ impl NotesTool {
                 .file_stem()
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or_default();
-            // The way out. The score reads a note's SHAPE (stem, abstract, headings) and never its
-            // body, so per-run logs under one template collide; scoring bodies would also lift the
-            // true copies the gate exists for. So the author may overrule with a claim - the note
-            // it is near and one line on how this one differs - which goes into the notes commit.
-            // The same call without the claim is refused again.
+            // The score reads a note's shape (stem, abstract, headings) and never its body, so
+            // per-run logs under one template collide. The author may overrule with a claim: the
+            // note it is near and one line on how it differs.
             let which = args
                 .get("distinct_from")
                 .and_then(Value::as_str)

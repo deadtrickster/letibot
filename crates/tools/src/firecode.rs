@@ -516,11 +516,9 @@ pub struct FirecodeSpec {
     /// the session works in, so edits, worktrees beside a repository and commits land on the host
     /// as they are made. A VM already running with it mounted is joined, not booted again.
     pub mount_rw: bool,
-    /// The owner this VM belongs to: the session id. It is passed to `firecode up` as the
-    /// [`cli::Stamp`] item 1 asks for (`--owner letibot:<session>:<pid>`, `--owner-project`,
-    /// `--purpose`, `--reuse`) and also written into firecode's own run directory as `owner`,
-    /// which is the stamp a discovery pass reads with no store and no daemon
-    /// (`docs/lifecycle.md` d.4).
+    /// The owner this VM belongs to: the session id, passed to `firecode up` as the stamp and
+    /// written into firecode's own run directory as `owner`, which a discovery pass reads with no
+    /// store and no daemon (`docs/lifecycle.md` d.4).
     pub owner: Option<String>,
     /// What this run is for, and whether its VM goes back to the pool: the rest of the stamp.
     pub purpose: cli::Purpose,
@@ -553,10 +551,8 @@ pub struct FirecodeSpec {
 
 impl FirecodeSpec {
     /// [`FirecodeSpec::new`], with what this box's `[firecode]` and `[gc]` tables say: where the
-    /// state layers and the run directories go, and the ephemerality this tree wants.
-    ///
-    /// Every package VM is ephemeral (`FIRECODE_EPHEMERAL=1`): a stopped VM's 32 GiB layer plus
-    /// its copy fills a root disk fast. A session resumable on purpose sets the field back.
+    /// state layers and the run directories go, and the ephemerality this tree wants. Every
+    /// package VM is ephemeral (`FIRECODE_EPHEMERAL=1`); a resumable session sets the field back.
     pub fn for_box(source: impl Into<PathBuf>, name: impl Into<String>) -> Self {
         let settings = crate::lifecycle::Settings::load_or_default();
         let mut spec = FirecodeSpec::new(source, name);
@@ -644,10 +640,9 @@ fn layer_env() -> Vec<(String, String)> {
     )]
 }
 
-/// Item 4's first half: `firecode pool take --project <source> --purpose <p>` before anything is
-/// copied or booted. A VM that comes back is RESUMED and joined, never copied: its tree is the
-/// pool's. `None` is the ordinary answer (nothing pooled, or a firecode without the verb) and the
-/// caller boots fresh.
+/// `firecode pool take` before anything is copied or booted: a VM that comes back is joined, never
+/// copied, since its tree is the pool's. `None` is the ordinary answer (nothing pooled, or a
+/// firecode without the verb) and the caller boots fresh.
 fn take_pooled(spec: &FirecodeSpec, bin: &Path) -> Result<Option<FirecodeBackend>, BackendError> {
     let taken = match cli::take(bin, &spec.source, spec.purpose) {
         Ok(t) => t,
@@ -674,13 +669,9 @@ fn take_pooled(spec: &FirecodeSpec, bin: &Path) -> Result<Option<FirecodeBackend
     Ok(Some(b))
 }
 
-/// And the pairs that decide where a VM's disks live and whether it leaves any (`docs/lifecycle.md`
-/// d.5's firecode rows): `FIRECODE_EPHEMERAL=1` unless the owner is resumable on purpose, and the
-/// box's `[firecode] state`/`runs` when it named them.
-///
-/// Environment rather than flags, deliberately: an older firecode ignores a variable it does not
-/// know, where an unknown flag is a boot that fails. [`FirecodeSpec::ephemeral`]'s capability is
-/// then a note, not a precondition.
+/// The pairs that decide where a VM's disks live and whether it leaves any: environment rather
+/// than flags, because an older firecode ignores a variable it does not know where an unknown flag
+/// is a boot that fails. See [`FirecodeSpec::ephemeral`] and `docs/lifecycle.md` d.5.
 fn firecode_env(spec: &FirecodeSpec) -> Vec<(String, String)> {
     let mut out = layer_env();
     if spec.ephemeral {
@@ -780,10 +771,9 @@ impl FirecodeBackend {
                 &spec.stop,
             )?;
             own_git(&project, &spec.source)?;
-            // The project's `.env` files: rsync brought the source's, and `[dotenv] carry_to_vm`
-            // decides whether they stay. Off by default - these files hold credentials and a guest
-            // is another machine - so they are REMOVED from the copy; on, and they are 0600 and
-            // git-ignored in it. A mounted folder is the operator's own tree and takes neither.
+            // `[dotenv] carry_to_vm`: off by default, so rsync's copy of the source's `.env` files
+            // is removed from it - those files hold credentials and a guest is another machine.
+            // A mounted folder is the operator's own tree and is never touched.
             for why in crate::dotenv::carry::settle_vm_copy(&project, spec.dotenv_carry_vm) {
                 eprintln!("letibot: {why}");
             }
@@ -1371,13 +1361,9 @@ impl FirecodeBackend {
         }
     }
 
-    /// Bring the VM down and let NOTHING come back: the guest produced no work.
-    ///
-    /// A child stopped before its first turn ran made nothing to collect, and [`Self::down`] would
-    /// still copy the guest's whole tree out (`debugfs -R rdump /` on a 5 GiB tree) and wait for
-    /// firecode's record of it - minutes spent delivering nothing, after the session the work was
-    /// for is over. `firecode down --discard --no-wait` is firecode's own door for it: the
-    /// VM stops, no copy is taken, and the client returns at once.
+    /// Bring the VM down and let nothing come back: the guest produced no work. [`Self::down`]
+    /// would copy the guest's whole tree out and wait for firecode's record of it, where
+    /// `firecode down --discard --no-wait` stops the VM with no copy and returns at once.
     pub fn abandon(&self) -> Option<String> {
         if !self.owns {
             return Some(if self.mounted {
@@ -1655,14 +1641,9 @@ impl Drop for FirecodeBackend {
     }
 }
 
-/// The shell step that gives a staged file the mode of the file it replaces, before the rename:
-/// a write is a new inode, and without this an edited script came back without its `x` bit.
-/// A target that does not exist yet keeps the staged file's own mode.
-///
-/// The mode is READ and then applied, because `chmod --reference` is GNU's flag and a Mac's `chmod`
-/// has none. The two `stat` spellings are tried in turn, GNU's `-c %a` first and a Mac's `-f %Lp`
-/// second: a Mac's `stat` has no `-c` and fails, while GNU's `-f` means "the filesystem" and does
-/// NOT fail - so the order is what makes the fallback work.
+/// The shell step that gives a staged file the mode of the file it replaces, because a write is a
+/// new inode and an edited script would lose its `x` bit. GNU's `stat -c %a` is tried first: a
+/// Mac's `stat` has no `-c`, while GNU's `-f` means "the filesystem" and would not fail.
 fn keep_mode(staged: &str, target: &str) -> String {
     format!(
         "{{ [ ! -e {t} ] || chmod \"$(stat -c %a {t} 2>/dev/null || stat -f %Lp {t})\" {s}; }} && ",
@@ -1927,9 +1908,8 @@ impl ExecBackend for FirecodeBackend {
                 self.source.display()
             ),
             None => match self.copy_out() {
-                // Not "nothing appeared within 10 s", which
-                // was false for both: a failed copy-out is the one case where the copy below is
-                // the ONLY place the work is, and a pending one is work still arriving.
+                // A failed copy-out is the one case where the copy below is the only place the
+                // work is; a pending one is work still arriving.
                 Some(r) if r.starts_with("failed") => format!(
                     "the subagent's VM stopped, but firecode's copy-out {r}. The copy the VM was \
                      booted on is kept at {}, and it is now the only place the work is — read it \
@@ -2081,11 +2061,9 @@ impl ExecBackend for FirecodeBackend {
         })
     }
 
-    /// The machine the tools run on, spelled the way [`SshBackend`](crate::remote::SshBackend)
-    /// spells a VM placement: a firecode session is a placement too, and the process
-    /// tools route through the label rather than read this box's table for a session that works
-    /// in a guest. The VM's own name is firecode's: the pooled VM's by name when there is one,
-    /// the run's id otherwise - what `firecode ls` lists it under.
+    /// The machine the tools run on, spelled as [`SshBackend`](crate::remote::SshBackend) spells a
+    /// VM placement: a firecode session is a placement too, so the tools route through the label
+    /// rather than read this box's table. The name is the pooled VM's, else the run's id.
     fn host_label(&self) -> Option<String> {
         let name = self
             .pool
@@ -2181,10 +2159,8 @@ impl ExecBackend for FirecodeBackend {
 /// work is in it; bounded, because a teardown that never returns holds the daemon's worker.
 const COPY_OUT_CAP: std::time::Duration = std::time::Duration::from_secs(600);
 /// The floor of the wall clock on the tree copy a VM is booted on, and the rate each GiB above it
-/// adds. Not a budget for the work - a big tree takes as long as it takes - but the point past which
-/// rsync is a lost stream rather than a copy, and it follows the tree because a fixed clock kills a
-/// slow disk's copy for being slow: a 1 GiB repository gets 30 minutes and the 8 GiB ceiling gets 65.
-/// See [`copy_bound`].
+/// adds: not a budget, but the point past which rsync is a lost stream rather than a copy, and it
+/// follows the tree so a slow disk's copy is not killed for being slow. See [`copy_bound`].
 const COPY_FLOOR: std::time::Duration = std::time::Duration::from_secs(1500);
 const COPY_PER_GIB: std::time::Duration = std::time::Duration::from_secs(300);
 /// The wait for a firecode that keeps no copy-out record: the sibling, or the run's record.
@@ -2509,10 +2485,8 @@ fn human(bytes: u64) -> String {
 }
 
 /// Copy `from` under `to`, after measuring it and refusing by size: the failure this guards is not
-/// an error rsync reports, because a copy that succeeds after ten minutes and 112 GB is a success.
-///
-/// `stop` ends it where it is: rsync is polled, not waited on, so a `job_kill` that lands on this
-/// spawn does not have to sit out five gigabytes before anything happens.
+/// an error rsync reports, since a copy that succeeds at any size is still a success. `stop` ends
+/// it where it is: rsync is polled, not waited on, so a stop does not sit out the rest of the copy.
 fn copy_tree(
     from: &Path,
     to: &Path,
@@ -2588,18 +2562,9 @@ fn copy_tree(
     Ok(())
 }
 
-/// Give the copy a git identity of its own before anything can run git in it.
-///
-/// A worktree's `.git` is a FILE naming the source repository's `worktrees/<name>` entry, so a copy
-/// that keeps it is not an independent checkout: any git command in the copy reads and writes the
-/// REAL worktree's index, HEAD and refs while comparing against the copy's files. The fix is a
-/// bare clone that alternates on the source's objects (read-only) and keeps its own refs, moved
-/// into the copy's `.git`; then HEAD is the branch the worktree was on and the index is rebuilt
-/// from it, so `git status` in the copy says what the source's did and a commit made there is the
-/// copy's alone.
-///
-/// A copy of the main checkout has a `.git` DIRECTORY and is already its own repository, so this
-/// does nothing there - which is also what makes it safe to call on every copy.
+/// Give the copy a git identity of its own before anything can run git in it: a worktree's `.git`
+/// is a file naming the source's `worktrees/<name>`, so a copy that kept it would read and write
+/// the real worktree's index, HEAD and refs. A `.git` directory is already its own repository.
 fn own_git(copy: &Path, source: &Path) -> Result<(), BackendError> {
     let dot = copy.join(".git");
     if !dot.is_file() {

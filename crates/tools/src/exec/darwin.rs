@@ -111,10 +111,9 @@ pub fn task(pid: u32) -> Option<(u64, u64)> {
     Some((ns, ti.pti_resident_size))
 }
 
-/// `rusage_info_v0`, field for field from `<sys/resource.h>`. Declared here because `libc` keeps
-/// that buffer opaque (`rusage_info_t` is `c_void`), and because a cap is judged against
-/// `ri_phys_footprint`: a struct whose layout is a guess reads a stranger's number and kills the
-/// wrong job. The two assertions below are what say the layout still matches upstream.
+/// `rusage_info_v0`, field for field from `<sys/resource.h>`, declared because `libc` keeps that
+/// buffer opaque: a struct whose layout is a guess reads a stranger's number and kills the wrong
+/// job. The two assertions below are what say the layout still matches upstream.
 #[repr(C)]
 #[derive(Default)]
 struct RusageInfoV0 {
@@ -144,13 +143,9 @@ unsafe extern "C" {
     ) -> libc::c_int;
 }
 
-/// What this process holds in memory, in bytes - `ri_phys_footprint`, the number macOS accounts a
-/// job by and its memory pressure works from (`top`'s MEM).
-///
-/// NOT `pti_resident_size`: compressed and swapped pages leave the resident set, so a runaway that
-/// has filled the compressor reads small there and keeps growing.
-///
-/// `None` when it cannot be read - the process is gone, or it is not ours to ask about.
+/// What this process holds in memory, in bytes: `ri_phys_footprint`, not `pti_resident_size`, which
+/// a runaway that has filled the compressor reads small in and keeps growing out of. `None` when it
+/// cannot be read - the process is gone, or it is not ours to ask about.
 pub fn phys_footprint(pid: u32) -> Option<u64> {
     let mut buf = RusageInfoV0::default();
     // SAFETY: `proc_pid_rusage` writes the buffer of the flavor it is given, and `RUSAGE_INFO_V0`

@@ -1,7 +1,6 @@
-//! A permission card whose every construct only READS offers the DIRECTORY rather than the
-//! command: `grant read of <dir>` binds it into the session's view read-only, so the next `ls`,
-//! `cat` or `read` under it is not a question. A card with a write or an exec in it offers no such
-//! rung, and neither does one whose reads meet only at the home.
+//! A permission card whose every construct only READS offers the directory, not the command:
+//! `grant read of <dir>` binds it into the session's view read-only, so the next `ls`, `cat` or
+//! `read` under it is not a question. A card with a write or an exec offers no such rung.
 
 use super::*;
 
@@ -378,9 +377,9 @@ fn the_rung_is_not_offered_where_a_grant_already_holds_the_directory() {
     assert_eq!(person.asks(), 0);
 }
 
-/// THE REPORT'S DEFECT at ask time: the reads name the session's OWN workspace, which it holds
-/// read-write. The rung is not offered - taking it bound the workspace read-only and every later
-/// command got `EROFS` - and the card says in words that the session already reaches it.
+/// The reads name the session's own workspace, which it holds read-write: the rung is not offered,
+/// because taking it would bind the workspace read-only and every later command would get `EROFS`,
+/// and the card says in words that the session already reaches it.
 #[test]
 fn a_card_on_reads_inside_the_workspace_refuses_the_rung_and_says_the_session_reaches_it() {
     let w = World::new("own-work");
@@ -427,10 +426,9 @@ fn a_read_grant_of_a_directory_above_the_workspace_is_still_offered() {
     );
 }
 
-/// A WIDE seat is the operator's own machine, and it is MASKED: `~/.config/letibot` is an empty
-/// tmpfs there too, and `config_dir::readable` leaves through it every granted path inside it. So the
-/// question in a wide view is not *is it writable* (everything is) but *does it land strictly inside
-/// that mask* - and a path the machine already hands over is refused, in words that say so.
+/// A wide seat is the operator's own machine, and it is masked: `~/.config/letibot` is an empty
+/// tmpfs there too, and `config_dir::readable` leaves through it every granted path inside it. So
+/// the question in a wide view is whether the path lands strictly inside that mask.
 #[test]
 fn a_wide_view_refuses_only_what_no_mask_could_be_made_to_show() {
     let w = World::new("wide");
@@ -497,12 +495,9 @@ fn a_wide_view_refuses_only_what_no_mask_could_be_made_to_show() {
     );
 }
 
-/// An answer from a head that saw an older card still names `grant_read` on the workspace. The
-/// rung is not in this card's ladder, so the answer names nothing offered, the gate stays shut,
-/// and no grant is kept.
-///
-/// The command names the workspace by its REAL path while the session's workspace is a symlink, so
-/// layer A judges at exec and raises a card. Head and `leticode_answer` replies take this door.
+/// An answer from a head that saw an older card still names `grant_read` on the workspace. That
+/// rung is not in this card's ladder, so the answer names nothing offered and no grant is kept. The
+/// command names the workspace's real path where the session's is a symlink.
 #[test]
 fn an_answer_naming_a_rung_the_card_did_not_offer_keeps_no_grant() {
     let w = World::new("stale");

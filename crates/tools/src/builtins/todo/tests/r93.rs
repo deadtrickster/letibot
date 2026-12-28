@@ -149,9 +149,8 @@ fn the_argument_list_does_not_call_wait_on_job_or_subagent_only() {
     );
 }
 
-/// The description is a line per field, not a manual. Tool description and field
-/// descriptions together ran to about 1,100 words, read on every call. The bounds are the guard:
-/// what a field does, once, and the examples only where a shape cannot be said in words.
+/// The description is a line per field, not a manual, read on every call. The bounds are the
+/// guard: what a field does, once, and the examples only where a shape cannot be said in words.
 #[test]
 fn the_description_is_one_short_paragraph_per_field() {
     let s = TodoWriteTool::new(Arc::new(TodoBoard::new(Vec::new()))).schema();

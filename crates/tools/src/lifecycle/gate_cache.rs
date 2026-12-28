@@ -1,14 +1,6 @@
-//! Gate placements' build caches: what a merge gate left on this box, how big it is, how long
-//! since anything wrote to it, and which of them may be given back.
-//!
-//! A gate builds in a `target/` beside the tree it judges - under the landing root here
-//! (`<data dir>/landing/<repo>-<hex>/target`) or under a declared host's placement root
-//! (`<host root>/gate/<repo>-<hex>/target`), and a `[queue] gate_cache_root` moves it to a build
-//! disk instead. Nothing records those directories in a store, so this reads them off the disk:
-//! the size and the newest write are what decide whether a cache is stale, and a process with its
-//! cwd inside the placement (or a live pid in its `run/`) is what keeps one.
-//!
-//! Read-only. [`gc`] is the hand that removes, and it removes a stale `target/` and nothing else.
+//! Gate placements' build caches: what a merge gate left on this box, how big it is, and which may
+//! be given back. Nothing records them in a store, so they are read off the disk; a process whose
+//! cwd is inside one keeps it. Read-only: [`gc`] removes a stale `target/` and nothing else.
 
 use std::path::{Path, PathBuf};
 
@@ -180,8 +172,8 @@ pub fn gc(roots: &Roots, here: &Here, now_ms: i64, days: u64, say: &mut dyn FnMu
             out.kept.push(p);
             continue;
         }
-        // The cheap question first: a cache something wrote to this week is not measured at all,
-        // and the walk that would measure a 200 GB target is the expensive half of this pass.
+        // The cheap question first: a cache something wrote to recently is not measured at all, and
+        // the walk that would measure a large target is the expensive half of this pass.
         if touched_since(&p.target, now_ms - days as i64 * DAY_MS) {
             continue;
         }

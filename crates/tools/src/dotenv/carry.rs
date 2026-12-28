@@ -1,10 +1,6 @@
-//! Carrying a project's `.env` files to a copy of its tree: a package worktree, another machine, a
-//! guest. They are untracked, so neither `git worktree add` nor a bundle nor a fetch brings them,
-//! and a session placed on a copy would otherwise start without its project's variables.
-//!
-//! Three rules, and each one is a test: the mode is 0600, the bytes are never said in a sentence
-//! (a name is all a line may carry), and a carried file git does not already ignore is added to
-//! `.git/info/exclude` so it can never be committed.
+//! Carrying a project's `.env` files to a copy of its tree: a worktree, another machine, a guest.
+//! They are untracked, so no clone, bundle or fetch brings them, and a session placed on a copy
+//! would otherwise start without its project's variables.
 
 use std::path::{Path, PathBuf};
 
@@ -265,10 +261,9 @@ mod tests {
         (repo, wt)
     }
 
-    /// The set `names_in` accepts, and the shapes it must not: `.envrc` is run as code, and a name
-    /// that is not a word after `.env.` (a second dot, a slash) is not a file this build names.
-    /// `.env.example` IS in the set - it is `.env.<name>`, and a template that is tracked never
-    /// travels anyway, because only files git ignores or does not track are carried.
+    /// The set `names_in` accepts, and what it must refuse: `.envrc` runs as code, and a name not a
+    /// word after `.env.` (a second dot, a slash) names no file. `.env.example` stays in the set:
+    /// a tracked template never travels anyway.
     #[test]
     fn the_names_that_are_carried() {
         for yes in [

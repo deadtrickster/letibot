@@ -1,9 +1,6 @@
-//! A session's own tmux server: a bare `tmux` in a tool call reaches a server the session
-//! started, and never the operator's.
-//!
-//! A bare `tmux` resolves `/tmp/tmux-<uid>/default`, the operator's socket, and `tmux kill-server`
-//! there takes every window and head with it. Every session's commands carry `TMUX_TMPDIR` into a
-//! directory of their own and no `TMUX`.
+//! A session's own tmux server: a bare `tmux` in a tool call reaches a server the session started,
+//! and never the operator's. A bare `tmux` resolves `/tmp/tmux-<uid>/default`, so every session's
+//! commands carry `TMUX_TMPDIR` into a directory of their own and no `TMUX`.
 
 use letibot_tools::exec::{ProcessHost, tmux};
 use letibot_tools::testing::{Harness, runner_harness};
@@ -11,8 +8,8 @@ use letibot_transcript::ToolOutcome;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// A tmux this box has, or the skip said out loud through `apparatus` - a green run on a box
-/// without tmux would be a test that measured nothing.
+/// A tmux this machine has, or the skip said out loud through `apparatus` - a green run without
+/// tmux would be a test that measured nothing.
 fn a_tmux() -> bool {
     let there = Command::new("/bin/sh")
         .args(["-c", "command -v tmux"])
