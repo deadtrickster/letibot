@@ -720,9 +720,10 @@ impl Message {
     }
 
     /// Why this message reached a reader, from the room's `names_you`, so a model can stay quiet
-    /// without reasoning about it. A `blocker` is never a cheap turn. An `fyi` and an `announce`
-    /// ask nothing of their reader, so they reach it as a note (`Passing`) unless they NAME it: a
-    /// line said for the whole room starts no turn in anyone it did not name.
+    /// without reasoning about it. A kind that asks nothing of the room it was said in - `fyi`,
+    /// `announce`, `decision`, and a `blocker` too - reaches a seat it does not NAME as a note
+    /// (`Passing`): the block is the operator's and the poster's lead's, and the room says so to
+    /// THEM by name rather than asking every idle package for an opinion on it.
     pub fn reach(&self, names_you: bool) -> Reach {
         if self.kind == Seat::Operator {
             return Reach::Operator;
@@ -731,8 +732,7 @@ impl Message {
             return Reach::Dm;
         }
         match self.say_kind() {
-            crate::SayKind::Blocker => Reach::Addressed,
-            crate::SayKind::Fyi | crate::SayKind::Announce if !names_you => Reach::Passing,
+            kind if !names_you && kind.note_to_the_room() => Reach::Passing,
             _ if names_you => Reach::Addressed,
             _ => Reach::Passing,
         }
@@ -829,9 +829,11 @@ impl Message {
     /// reply to your own message. The operator reaches wherever they speak; a room line reaches
     /// that room's own sessions; talk between two others reaches nobody else. An `fyi` reaches its
     /// room as a note (`Passing`) and whoever it names as an address. A `blocker` reaches its
-    /// target and the room, which is blocked on it. An `announce` reaches EVERY seat the room may
-    /// show it to, whoever that session's own room is: it addresses the room and not a reader, so
-    /// a session of another project is owed the note - that is the whole of the kind.
+    /// target and the room, which is blocked on it - as a note to a seat the line does not name,
+    /// which is the difference between reading about a block and being asked to clear it. An
+    /// `announce` reaches EVERY seat the room may show it to, whoever that session's own room is:
+    /// it addresses the room and not a reader, so a session of another project is owed the note -
+    /// that is the whole of the kind.
     pub fn reaches(&self, who: &str, named: bool, sits_in: impl Fn(&str) -> bool) -> bool {
         if self.author == who {
             return false;
@@ -857,17 +859,14 @@ impl Message {
     }
 
     /// Does this message START A TURN in `who`? A line reaches a seat as a note unless something
-    /// directs it: an `fyi` and an `announce` ask nothing of their readers, so they wake only the
-    /// seat they NAME (a mention, a dm's addressee, a watch's match), and a `blocker` wakes the
-    /// room it was said in and its target. This is the list a `say` reports as `woke`: a seat that
-    /// only holds the line for its next turn was not woken.
+    /// directs it: the kinds that ask nothing of the room they are said in - `fyi`, `announce`,
+    /// `decision`, `blocker` - wake the seat they NAME and the seat the room rang for them, which
+    /// for a `blocker` is the operator's connection and the seat that drives the poster. This is
+    /// the list a `say` reports as `woke`: a seat that only holds the line for its next turn was
+    /// not woken, and a room of idle packages held for a block that is nobody's to clear is a room
+    /// of turns that say "not mine".
     pub fn wakes(&self, who: &str, named: bool, sits_in: impl Fn(&str) -> bool) -> bool {
-        self.reaches(who, named, sits_in)
-            && (named
-                || !matches!(
-                    self.say_kind(),
-                    crate::SayKind::Fyi | crate::SayKind::Announce
-                ))
+        self.reaches(who, named, sits_in) && (named || !self.say_kind().note_to_the_room())
     }
 
     /// Does `attention` let this message through to `who`? Their own never pass.

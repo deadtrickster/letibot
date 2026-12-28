@@ -381,19 +381,16 @@ impl SessionRoom {
                 let wakes = m.kind != letibot_room::Seat::System || names;
                 // A peer's passing line rings only a seat whose work it touches (an owned scope, an
                 // edited file, its branch), or a seat with nothing to judge by; the rest take it as a
-                // note. An `fyi` and an `announce` ask nothing of their reader: they ring exactly whom
-                // they NAME and ride everyone else's next turn as a `[meanwhile]` note. A `blocker`
-                // always rings.
+                // note. The kinds that ask nothing of the room they are said in ring exactly the
+                // reader they NAME and ride everyone else's next turn as a `[meanwhile]` note - a
+                // `blocker` included, because the room has already rung the person and the poster's
+                // lead for it, and an idle package is neither.
                 if plain && wakes && m.reaches(&me, names, &sits_in) {
                     let reach = wake::reach(m, names);
-                    // An `fyi` and an `announce` ask nothing of their reader: they ring exactly whom
-                    // they NAME and ride everyone else's next turn as a `[meanwhile]` note. A plain
-                    // post that passes by rings only the seat whose work it touches; any other line
-                    // is a note too, and a note never opens a turn of its own.
-                    let note = matches!(
-                        m.say_kind(),
-                        letibot_room::SayKind::Fyi | letibot_room::SayKind::Announce
-                    );
+                    // A plain post that passes by rings only the seat whose work it touches; a kind
+                    // that asks nothing of its reader rings none of them, and a note never opens a
+                    // turn of its own.
+                    let note = m.say_kind().note_to_the_room();
                     let ring = match note {
                         true => reach != letibot_room::chat::Reach::Passing,
                         false => {

@@ -152,10 +152,12 @@ pub enum SayKind {
     Fyi,
     /// A question for one named principal, held as a room ask - see [`Request::Ask`].
     Ask,
-    /// Something that stops the poster until it is answered: it rings its target and flags the
-    /// operator, because a blocked session is the person's to unblock.
+    /// Something that stops the poster until it is answered. It rings the operator - a blocked
+    /// session is the person's to unblock - and the seat that drives the poster, and any reader it
+    /// NAMES; the rest of the room it was said in takes it as a note.
     Blocker,
-    /// A conclusion the room keeps: the digest ranks it above the talk it settles.
+    /// A conclusion the room keeps: the digest ranks it above the talk it settles. It says what was
+    /// settled rather than asking for anything, so it is a note to a room it does not name.
     Decision,
     /// A word this build does not know: an ordinary line, because a frame from a newer client (or
     /// a careless one) should say something rather than fail to parse.
@@ -215,6 +217,20 @@ impl SayKind {
         matches!(
             self,
             SayKind::Fyi | SayKind::Ask | SayKind::Announce | SayKind::Blocker | SayKind::Decision
+        )
+    }
+
+    /// Does this kind start a turn only in the seat it NAMES? An `fyi` and an `announce` ask
+    /// nothing of their reader; a `decision` says what was settled instead of asking; a `blocker`
+    /// asks the operator and the seat that drives its poster, and the room rings THOSE by name -
+    /// the person's connection is flagged, the poster's drivers are woken - and not the room. To
+    /// every other seat of the room all four are a note: a turn spent on a line that asks nothing
+    /// of you is a turn that says "not mine", which is what #9239 and #9265 cost ten and fifteen
+    /// idle sessions of.
+    pub fn note_to_the_room(self) -> bool {
+        matches!(
+            self,
+            SayKind::Fyi | SayKind::Announce | SayKind::Blocker | SayKind::Decision
         )
     }
 }
