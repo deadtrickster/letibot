@@ -40,17 +40,14 @@ pub trait Module: Send + Sync {
     /// Answer one hook with the JSON text of the input.
     fn call(&self, hook: &str, input: &str) -> Result<Option<String>, String>;
 
-    /// The fuel the last `call` burned - the gate's cost per hook. THIS call's, as its engine reports
-    /// it: the stack reads it on the thread that made the call, straight after it, before a later
-    /// call on the shared module can answer for another. An engine that keeps a reading from an
-    /// earlier call across one that never ran its guest reports that call as having burned it.
+    /// The fuel the last `call` burned - the gate's cost per hook, and this call's own: the stack
+    /// reads it straight after the call on the same thread. An engine that keeps an earlier call's
+    /// reading across one that never ran its guest reports that call as having burned it.
     fn fuel(&self) -> u64;
 
     /// The fuel one `call` may burn, when the engine has a budget at all. A call that fails having
-    /// burned this much ran out of it, and that is the only witness there is: the engine's own error
-    /// is a trap whose text names no fuel, so a host that reads the words says *it trapped* about a
-    /// layer that was merely given too much to chew. `None` is an engine with no budget (a table in
-    /// a test, an interpreter), where nothing can run out.
+    /// burned this much ran out of it, and that is the only witness, since the engine's trap text
+    /// names no fuel. `None` is an engine with no budget (a table in a test, an interpreter).
     fn budget(&self) -> Option<u64> {
         None
     }

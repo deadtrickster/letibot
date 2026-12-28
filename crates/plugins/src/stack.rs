@@ -144,11 +144,9 @@ pub struct Resolved {
     /// Set for a guard hook (`on_tool_call`) when a layer failed or the resolution gave up:
     /// the layer's id and why. The caller refuses the call; a failed guard never reads as a pass.
     pub refused: Option<(String, String)>,
-    /// The layer whose module burned the whole budget one call is allowed, and what it spent, when the
-    /// resolution ended that way. A spent budget is not a distinguishable trap: the engine reports
-    /// it as one with no word about fuel anywhere in it, so the only honest witness is
-    /// [`Module::fuel`] having reached [`Module::budget`] - and a caller that wants to say *ran out
-    /// of fuel* has to be told which layer did it, and how much it burned.
+    /// The layer whose module burned the whole budget one call is allowed, and what it spent, when
+    /// the resolution ended that way. A spent budget is no distinguishable trap - the engine's text
+    /// names no fuel - so the only witness is [`Module::fuel`] reaching [`Module::budget`].
     pub spent: Option<(String, Spent)>,
 }
 
@@ -746,9 +744,6 @@ impl Stack {
             .unwrap_or_default()
     }
 
-    /// Resolve one hook through the stack, from the top: pass or unchanged falls through, mask stops
-    /// everything below, `below` round trips, anything else answers. A failed layer is recorded and
-    /// skipped, except a guard hook ([`FAIL_CLOSED`]), where a failure sets `refused`.
     /// The layers that would have answered `hook` and may not, because it is one only a pinned
     /// layer decides. The host says the pin line once per layer: a silent fall-through to the fixed
     /// ladder is how a project's own limit policy comes to be ignored without anybody knowing.
@@ -768,6 +763,9 @@ impl Stack {
             .collect()
     }
 
+    /// Resolve one hook through the stack, from the top: pass or unchanged falls through, mask
+    /// stops everything below, `below` round trips, anything else answers. A failed layer is
+    /// recorded and skipped, except a guard hook ([`FAIL_CLOSED`]), where a failure sets `refused`.
     pub fn call(&self, hook: &str, input: &Value) -> Resolved {
         let mut walk = Walk {
             hook,

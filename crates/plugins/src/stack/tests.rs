@@ -1557,9 +1557,7 @@ fn a_call_that_burns_its_whole_budget_is_recorded_as_spent() {
     );
 }
 
-/// A module may report more than its budget - an engine counts what it burned past the line. What is
-/// recorded is what it BURNED, beside the budget: the resolution used to carry the budget alone, and
-/// the head printed that number as though it were the spend.
+/// What is recorded is what the module burned beside the budget, not the budget alone.
 #[test]
 fn a_call_that_burns_past_its_budget_is_recorded_with_what_it_burned() {
     let r = a_builtin_burning(60_000_000, Some(50_000_000));
@@ -1570,11 +1568,9 @@ fn a_call_that_burns_past_its_budget_is_recorded_with_what_it_burned() {
     );
 }
 
-/// The verdict is about THIS call. `Module::fuel` is what the call just made burned - an engine that
-/// keeps an earlier call's reading across one that never ran its guest reports that earlier burn for
-/// it, and rano does not (`self.fuel.store(0)` opens every call). So a module that spent its whole
-/// budget on one call and fails the next before running anything reads zero for the second, and the
-/// second is a failure in its own words, never a second spent budget.
+/// The verdict is about this call: `Module::fuel` is what the call just made burned, and rano
+/// zeroes its store per call, so a module that spent its budget on one call and fails the next
+/// before running anything reads zero for the second and keeps that failure's own words.
 #[test]
 fn a_quick_error_after_a_spent_call_is_not_spent_and_keeps_its_words() {
     let s = a_stack_with(PerCall {

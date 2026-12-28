@@ -687,11 +687,8 @@ fn capabilities_of(dir: &Path) -> Option<Vec<String>> {
 /// by the daemon are the same key.
 fn key_of(path: &Path) -> String {
     // Absolute first, because the book's keys are compared by prefix. Then the shared rule, which
-    // canonicalises the deepest ancestor that EXISTS and joins the rest on: the book used to
-    // canonicalise the path itself, so a write that CREATES a file - a layer's `src/lib.rs`, which
-    // is not there until the write lands - was keyed by the literal spelling while the layer's own
-    // directory was keyed by the resolved one. On a Mac those are two spellings of one place
-    // (`/var/folders/...` and `/private/var/folders/...`), and `writes_for` missed the record.
+    // canonicalises the deepest ancestor that exists and joins the rest on: keying the literal path
+    // would file a write that creates a file apart from its own directory's record.
     let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {
