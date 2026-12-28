@@ -208,6 +208,28 @@ fn talk(h: &mut Harness, from: usize, n: usize) {
     }
 }
 
+/// The chunk writer and the fold it feeds leave the session at the point the person put it at.
+#[test]
+fn rolling_chunks_and_their_fold_keep_the_mode() {
+    use letibot_tools::mode::Mode;
+    for (asked, stands) in [
+        (Mode::ALLOW_ALL, Mode::ALLOW_ALL_HERE),
+        (Mode::READ_ONLY, Mode::READ_ONLY),
+    ] {
+        let dir = Scratch::new("rc-l1-mode");
+        let (mut h, _asked) = session(&dir, "s-rc-mode", false);
+        h.move_mode(asked, asked == Mode::ALLOW_ALL)
+            .expect("the point moves");
+        h.rolling_force(true);
+        talk(&mut h, 0, 24);
+        assert!(h.rolling_catch_up().written >= 2);
+        assert_eq!(h.config().mode, stands, "after the chunks");
+        h.compact().expect("the wall folds");
+        assert_eq!(h.config().mode, stands, "after the fold");
+        assert_eq!(h.live_point(), stands, "and what a child is handed");
+    }
+}
+
 /// The red-first case: with chunk records stored, the wall's fold is composed from them and runs
 /// no summary turn; the base opens on the frozen segments and the facts item, then the tail.
 #[test]
