@@ -68,45 +68,22 @@ fn a_session_opens_at_its_own_point_over_its_projects() {
     assert_eq!(h.config().mode.name, Mode::READ_ONLY.name);
 }
 
-/// A restart brings back the LATER of the two rows. A project moved after the session was put
-/// somewhere is the operator's newest word for that project, so the session comes back at it - and
-/// says why. Observed live: db-fuzz had been put at `allow-all`, the project's row was later set to
-/// `automode`, and the restart brought the session back at `allow-all`.
+/// A session put somewhere by name stays there, whichever of its row and its project's was written
+/// last: `/mode` in another session of the folder says where LATER sessions open.
 #[test]
-fn a_project_row_written_after_the_sessions_own_wins_at_reopen() {
+fn a_project_row_written_after_the_sessions_own_does_not_move_it() {
     let dir = TempDir::new("later-project-row");
     let ws = dir.0.join("ws");
     let cfg = config(&dir, "s-later");
-    let db = cfg.store.clone().unwrap();
-    let mut modes = ModeStore::load(&db);
+    let mut modes = ModeStore::load(cfg.store.as_ref().unwrap());
     modes.set(&ws, Mode::WRITES_ALLOWED).unwrap();
     modes.set_session("s-later", Mode::READ_ONLY, None).unwrap();
-    // The operator moves the PROJECT afterwards - from another session of it, or from `/mode` on
-    // a root. Only the project's row is touched here, which is the case that came back wrong.
-    // A clock guard, not a wait for work: the two rows must be stamped apart, so the later write is
-    // the later `set_at`.
+    // The two rows must be stamped apart, so the project's really is the later one.
     std::thread::sleep(std::time::Duration::from_millis(5));
     modes.set(&ws, Mode::ALWAYS_ASK).unwrap();
 
     let parts = Parts::load(&cfg).expect("parts");
     let h = Harness::open(&parts, cfg, Hub::new("s-later")).expect("opens");
-    assert_eq!(
-        h.config().mode.name,
-        Mode::ALWAYS_ASK.name,
-        "the session's older row overruled the project's newer one"
-    );
-
-    // And the other way round: the session's own row, written after the project's, still wins.
-    let cfg = config(&dir, "s-earlier");
-    let mut modes = ModeStore::load(&db);
-    modes.set(&ws, Mode::ALWAYS_ASK).unwrap();
-    // The same clock guard the other way round: the session's row has to be the LATER one.
-    std::thread::sleep(std::time::Duration::from_millis(5));
-    modes
-        .set_session("s-earlier", Mode::READ_ONLY, None)
-        .unwrap();
-    let parts = Parts::load(&cfg).expect("parts");
-    let h = Harness::open(&parts, cfg, Hub::new("s-earlier")).expect("opens");
     assert_eq!(h.config().mode.name, Mode::READ_ONLY.name);
 }
 
@@ -156,12 +133,11 @@ fn a_package_narrowed_after_its_start_is_reopened_narrowed() {
     assert_eq!(second.config().mode.name, Mode::WRITES_ALLOWED.name);
 }
 
-/// A person's `--mode allow-all` is that run's: with no seat behind the start, the next one is at
-/// the point its own line names.
+/// A person's `--mode allow-all` is the session's until they narrow it, as a seat's is.
 #[test]
-fn a_persons_allow_all_flag_is_not_kept_for_the_next_run() {
+fn a_persons_allow_all_flag_is_kept_for_the_next_run() {
     let dir = TempDir::new("person-allow-all");
     drop(opened_at(&dir, Mode::ALLOW_ALL, None));
     let second = opened_at(&dir, Mode::WRITES_ALLOWED, None);
-    assert_eq!(second.config().mode.name, Mode::WRITES_ALLOWED.name);
+    assert_eq!(second.config().mode.name, Mode::ALLOW_ALL_HERE.name);
 }
