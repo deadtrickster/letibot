@@ -90,6 +90,9 @@ Rules the set pins:
   session - live, `remote_control: true`, `model_id` its short id until it is titled. A start the
   chain refuses - an unknown mode, a host whose daemon holds the folder elsewhere, `allow-all`
   with no person's head to confirm on - is `502` `start_failed` with the chain's own sentence.
+  `{"package","folder","brief","host"?,"model"?,"mode"?}` starts it in a worktree of its own, and the
+  row then also carries `package`, `worktree`, `branch`, `base_sha` and `base_from`. A folder in no
+  repository is `400` `not_a_repository`.
 - `GET /v1/projects` and `GET /v1/projects/{name}` are owner-only. Sessions rows carry an
   additive `project`, `/v1/seats` rows `project` and `/v1/rooms/who` rows `project_name` (their
   `project` already holds the room key): the registry name, an auto-project label, or `null`. A

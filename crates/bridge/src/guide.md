@@ -107,7 +107,7 @@ how to stop it: a package must never end up running locally when its caller aske
 `package` makes a new worktree of that repository under this box's owner root, on the branch
 `pk/<short id>/<name>`, with the owner recorded first. It is cut from the repository's queue
 target (`origin/<target>` after a fetch) unless `base` says `head` or names a ref; the start
-answer says `base_sha` and `base_from`.
+answer says `branch`, `base_sha` and `base_from`.
 
 **Joining one.** `leticode_attach` holds a session that is already running without a brief, and
 refuses an id the store does not have for that folder. `watch_only` (the default) makes it a
