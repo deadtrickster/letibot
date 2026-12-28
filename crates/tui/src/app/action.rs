@@ -143,10 +143,12 @@ pub enum Action {
         answer: letibot_sessionlog::question::QuestionAnswer,
     },
     Resync,
-    /// This head's word about whether a person can SEE it: terminal focus, from `?1004`. The daemon
-    /// decides with it which of the box's server queues this session's model requests join, so the
-    /// frame is worth sending and answers nothing. A head that never sends it - an older build, a
-    /// terminal with no focus reporting - is read as looked at while it is attached.
+    /// This head's word about whether a person can SEE it: the terminal's focus (`?1004`) and,
+    /// where the terminal speaks it, its own surface report (mode 2033) — see
+    /// [`crate::app::App::head_visible`] for how the two combine. The daemon decides with it which
+    /// of the box's server queues this session's model requests join, so the frame is worth sending
+    /// and answers nothing. A head that never sends it - an older build, a terminal with no focus
+    /// reporting - is read as looked at while it is attached.
     HeadVisibility {
         visible: bool,
     },

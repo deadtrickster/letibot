@@ -26,6 +26,17 @@ use std::ops::ControlFlow;
 pub(crate) const ATTACH_ANYWAY_CHORD: &str = "ctrl-^";
 
 impl App {
+    /// Whether a person can see this head, which is what the daemon weighs when it picks the
+    /// queue this session's next model request joins. Two reports say it and neither is enough
+    /// alone: `?1004` says which window has the keyboard, mode 2033 says whether the surface is
+    /// on screen at all (Ghostty's is occlusion — a window behind another one says so while it
+    /// holds the keyboard). The rule is the conjunction: either one's negative hides the head,
+    /// and a terminal that has said neither is read as looked at, which is the rule that was
+    /// here before 2033 existed and stays the one wezterm, tmux and a pipe get.
+    pub(crate) fn head_visible(&self) -> bool {
+        self.terminal_visible != Some(false) && self.focused != Some(false)
+    }
+
     /// A key. Returns an action for the driver to send, if any. Only the folds, the redraw and the two page keys
     /// are the head's: the rest is the composer's, because interaction policy in a match arm is how two heads
     /// drift apart.
@@ -59,12 +70,22 @@ impl App {
         // dismiss a notice, end a recall or reach a pane the way a keystroke does.
         match k {
             Key::FocusIn | Key::FocusOut => {
-                let visible = matches!(k, Key::FocusIn);
-                self.focused = Some(visible);
+                self.focused = matches!(k, Key::FocusIn);
                 // Which of the box's server queues this session's next model request joins is
                 // decided by whether a person is looking at it, so the word belongs to the daemon
-                // and not only to the head's own notifications.
-                return Some(Action::HeadVisibility { visible });
+                // and not only to the head's own notifications. It is the combined answer, not
+                // this report's own value: a focus-in cannot un-hide a covered surface.
+                return Some(Action::HeadVisibility {
+                    visible: self.head_visible(),
+                });
+            }
+            Key::Visibility { visible } => {
+                self.terminal_visible = Some(visible);
+                // The same word, and it moves in one direction only: `not_visible` hides the head
+                // at once, and `potentially_visible` cannot raise one a focus-out has hidden.
+                return Some(Action::HeadVisibility {
+                    visible: self.head_visible(),
+                });
             }
             Key::Background { light } => {
                 if self.light_background != Some(light) {
@@ -963,6 +984,12 @@ pub enum Key {
     FocusIn,
     /// The terminal window lost focus.
     FocusOut,
+    /// The terminal's report about its own surface (mode 2033, see `rano::term::visibility`):
+    /// on screen, or covered. Not focus — a minimised or fully covered window reports hidden
+    /// while it still holds the keyboard, and that is the case this is asked for.
+    Visibility {
+        visible: bool,
+    },
     /// The terminal's answer about its background colour (OSC 11).
     Background {
         light: bool,
@@ -1214,6 +1241,7 @@ impl Key {
             | Key::Hover { .. }
             | Key::FocusIn
             | Key::FocusOut
+            | Key::Visibility { .. }
             | Key::Background { .. } => {
                 return None;
             }

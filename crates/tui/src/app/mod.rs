@@ -554,6 +554,12 @@ pub struct App {
     /// Whether the terminal window has focus, from `?1004` reports. `None` until the first
     /// report, and read as focused: a notification goes only to somebody known to be away.
     pub(crate) focused: Option<bool>,
+    /// What the terminal says about its own surface, from mode 2033 (Ghostty, kitty): whether it
+    /// is on screen at all. Not focus — a minimised or fully covered window says `Some(false)`
+    /// while still holding the keyboard. `None` until it answers, which is the focus rule alone:
+    /// wezterm, tmux and a pipe never speak, and keep the rule that was here before the mode.
+    /// See [`App::head_visible`].
+    pub(crate) terminal_visible: Option<bool>,
     /// The terminal's answer to OSC 11: is its background light. `None` until it answers.
     pub(crate) light_background: Option<bool>,
     /// What needed the person last tick - see [`App::take_notification`]. `None` until the
@@ -1824,6 +1830,7 @@ impl App {
             key_secrets: Vec::new(),
             features: rano::term::Features::default(),
             focused: None,
+            terminal_visible: None,
             light_background: None,
             attention: None,
             clipboard_out: None,
