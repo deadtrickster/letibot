@@ -53,6 +53,25 @@ pub(crate) fn app() -> App {
     a
 }
 
+/// Every link opener on a frame, as its `(parameters, URL)`, in the order the frame carries them.
+/// The shape is `ESC ]8 ; params ; URL ST`: `app::ranolinks` puts an `id=` in the parameters and
+/// rewrites a file URL to `rano://`. A closer - whose URL is empty - is not an opener.
+fn openers(frame: &str) -> Vec<(String, String)> {
+    frame
+        .split("\u{1b}]8;")
+        .skip(1)
+        .filter_map(|rest| rest.split_once("\u{1b}\\").map(|(p, _)| p))
+        .filter_map(|p| p.split_once(';'))
+        .filter(|(_, uri)| !uri.is_empty())
+        .map(|(params, uri)| (params.to_string(), uri.to_string()))
+        .collect()
+}
+
+/// Every URL on the frame, in order.
+fn urls(frame: &str) -> Vec<String> {
+    openers(frame).into_iter().map(|(_, url)| url).collect()
+}
+
 /// The newest notice, read whole - every notice is one line now, so a test that reads
 /// a notice's words opens it the way the operator does (`alt-n`), reads the popup and closes it.
 fn newest_notice(a: &mut App) -> String {
