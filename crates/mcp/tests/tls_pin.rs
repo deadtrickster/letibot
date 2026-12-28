@@ -1,7 +1,6 @@
-//! One server's own trust root. An in-process HTTPS server holds a certificate signed by a test
-//! CA: the system roots refuse it, `ca_file` names that CA and it serves, another CA leaves it
-//! refused, and a host that never answers the handshake is failed on the connect deadline rather
-//! than at the call's minute.
+//! One server's own trust root: an in-process HTTPS server holds a certificate signed by a test CA
+//! that the system roots refuse; `ca_file` names that CA and it serves, another CA leaves it
+//! refused, and a host that never answers the handshake fails on the connect deadline.
 
 use std::collections::BTreeMap;
 use std::io::Read;

@@ -210,7 +210,7 @@ fn a_restart_that_fails_waits_out_its_backoff_before_the_next() {
     assert!(cat.failures().is_empty(), "{:?}", cat.failures());
     assert!(cat.call("fake", "crash", &serde_json::json!({})).is_err());
 
-    // The marker is still there, so the restart fails and arms the 500 ms rung.
+    // The marker is still there, so the restart fails and arms the first rung.
     let e = cat
         .call("fake", "echo", &serde_json::json!({}))
         .unwrap_err();
@@ -228,8 +228,8 @@ fn a_restart_that_fails_waits_out_its_backoff_before_the_next() {
     );
     assert!(!marker.exists(), "no start was tried");
 
-    // The restart's backoff is 500 ms and doubles, so ask until it has passed rather than sleep
-    // through it: a call inside the window spawns nothing and answers with the time left.
+    // The restart's backoff doubles, so poll until it has passed rather than sleep through it: a
+    // call inside the window spawns nothing and answers with the time left.
     let r = {
         let deadline = std::time::Instant::now() + PATIENCE;
         loop {
@@ -394,8 +394,8 @@ fn a_timed_out_mcp_call_is_cancelled_not_retried_blind() {
         Err(letibot_tools::builtins::external::mcp::McpError::MayHaveRun { why }) => why,
         other => panic!("not a may-have-run: {other:?}"),
     };
-    // The server answers at 900 ms and reads the note after, so the id arrives a moment behind the
-    // timeout; the pairing is that the id in the log is the one the error names.
+    // The server answers after the timeout and reads the note after, so the id arrives a moment
+    // behind it; the pairing is that the id in the log is the one the error names.
     let mut logged = String::new();
     wait_until("the cancellation to reach the server", || {
         logged = std::fs::read_to_string(&log).unwrap_or_default();

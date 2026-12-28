@@ -1,7 +1,6 @@
 //! The streamable HTTP transport against a minimal in-process server: JSON and SSE answers, the
 //! session id carried from `initialize` onto every later request, a session the server ends, a
-//! tool list that changes, an https URL that is spoken to in TLS, and the GET stream a server sends
-//! its own notices and requests on.
+//! tool list that changes, an https URL spoken to in TLS, and the GET stream.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -23,8 +22,7 @@ fn reply(content_type: &str, extra: &str, body: &str) -> String {
 
 /// What the fake server remembers across connections: the sessions it minted, the ones still
 /// live, whether a `grow` call added the second tool, how many sockets carried a POST, how often
-/// it was asked for a GET stream, the streams it is holding, and the JSON-RPC answers the client
-/// POSTed back to it.
+/// it was asked for a GET stream, the streams it is holding, and the JSON-RPC answers POSTed back.
 #[derive(Default)]
 struct State {
     minted: usize,
@@ -298,9 +296,8 @@ fn an_http_server_is_listed_and_called_with_its_session_id() {
 }
 
 /// An HTTP/1.1 answer that does not say `Connection: close` leaves the socket usable, so the whole
-/// handshake - `initialize`, its notification, `tools/list` - rides the one connection. This is the
-/// test that was flaky: a server answering one message per socket and then closing made the
-/// client's next message a write to a peer that had gone, which the kernel answers with RST.
+/// handshake - `initialize`, its notification, `tools/list` - rides the one connection. A server
+/// answering one message per socket makes the client's next message a write to a peer that is gone.
 #[test]
 fn the_handshake_rides_the_connection_the_first_message_opened() {
     let (cat, state) = web();

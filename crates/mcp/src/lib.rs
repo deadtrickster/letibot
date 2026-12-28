@@ -25,7 +25,7 @@ use wire::{TOOLS_CHANGED, UNREACHABLE, Wire, WireError};
 /// The protocol revision this client speaks first; a server answering an older one is accepted.
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
 
-/// A call's default deadline, dsh's 60 s.
+/// A call's default deadline, as dsh sets it.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How one server is reached.
@@ -121,7 +121,7 @@ pub struct Failure {
     pub why: String,
 }
 
-/// The reconnect ladder: the first retry is at once, then 500 ms doubling to 30 s.
+/// The reconnect ladder: the first retry is at once, then doubling to the cap.
 fn backoff(failed: u32) -> Duration {
     let ms = 500u64.saturating_mul(1 << failed.saturating_sub(1).min(16));
     Duration::from_millis(ms.min(30_000))
