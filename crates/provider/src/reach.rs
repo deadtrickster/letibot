@@ -105,6 +105,36 @@ pub fn answers_now(url: &str) -> bool {
     }
 }
 
+/// Whether a door that took a request is gone: nothing accepts a connection at its address, or it
+/// (or the router in front of it) says it cannot serve. A slow answer is a busy server, not a gone
+/// one, so nothing here cuts a long prefill short.
+pub fn gone(url: &str) -> bool {
+    let Some(at) = authority(url) else {
+        return false;
+    };
+    let accepts = at.to_socket_addrs().is_ok_and(|mut addrs| {
+        addrs.any(|a| TcpStream::connect_timeout(&a, PROBE_CONNECT).is_ok())
+    });
+    if !accepts {
+        return true;
+    }
+    if !url.starts_with("http://") {
+        return false;
+    }
+    let Ok(mut ep) = letibot_http::Endpoint::parse(&at) else {
+        return false;
+    };
+    ep.connect_timeout = PROBE_CONNECT;
+    ep.read_timeout = PROBE_READ;
+    matches!(
+        letibot_http::get(&ep, "/health"),
+        Err(letibot_http::HttpError::Status {
+            code: 502 | 503,
+            ..
+        })
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,6 +213,10 @@ mod tests {
 
         let (url, h) = answering(&[("/health", 503)]);
         assert!(!answers_now(&url), "503 is a server still loading");
+        let (url, _h) = answering(&[("/health", 502), ("/health", 502)]);
+        assert!(gone(&url), "a router with no backend left");
+        let (url, _h) = answering(&[("/health", 404), ("/health", 404)]);
+        assert!(!gone(&url), "a door without the route is still a door");
         h.join().unwrap();
 
         let closed = {
@@ -190,5 +224,6 @@ mod tests {
             format!("http://{}/v1", t.local_addr().unwrap())
         };
         assert!(!answers_now(&closed), "nothing listens there");
+        assert!(gone(&closed));
     }
 }

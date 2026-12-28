@@ -33,6 +33,7 @@ pub mod seats;
 pub mod usage;
 pub mod usage_poll;
 pub mod usage_warn;
+pub(crate) mod vitals;
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

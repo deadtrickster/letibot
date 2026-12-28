@@ -30,8 +30,10 @@ pub(crate) const BEAT: std::time::Duration = std::time::Duration::from_millis(25
 
 /// Run a blocking exchange on a thread of its own and wait for it in beats, saying
 /// [`Delta::Idle`] at each: a `Stop` leaves the thread to finish on its own and answers `Aborted`.
+/// A door whose `vitals` say it is gone is given up the same way, as a lost connection.
 pub(crate) fn off_thread<T: Send + 'static>(
     on_delta: &mut dyn FnMut(&Delta) -> StreamFlow,
+    mut vitals: Option<crate::vitals::Vitals>,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, BackendError> {
     let (tx, rx) = std::sync::mpsc::channel();
@@ -44,6 +46,15 @@ pub(crate) fn off_thread<T: Send + 'static>(
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                 if on_delta(&Delta::Idle) == StreamFlow::Stop {
                     return Err(BackendError::Aborted);
+                }
+                if vitals
+                    .as_mut()
+                    .is_some_and(|v| v.gone(std::time::Instant::now()))
+                {
+                    return Err(BackendError::unreachable(
+                        "the server went away before it answered: its health check fails",
+                        Some(crate::queue_position::LOST_KIND),
+                    ));
                 }
             }
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
