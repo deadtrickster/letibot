@@ -1609,7 +1609,11 @@ impl RoomLink {
                 Err(_) => String::new(),
             },
         };
-        let mine = label();
+        // A reader names no seat, so it names no label either: the label is the seat's to say.
+        let mine = match self.seat().is_empty() {
+            true => None,
+            false => label(),
+        };
         let hello = json!({
             "type": "hello",
             "protocol": PROTOCOL,
