@@ -8,8 +8,8 @@ use letibot_http::{Endpoint, HttpError, Request, SseFrame};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-/// The node's long-poll ceiling is 25 s; flowy's own CLI asks for 20 and this
-/// asks for the same, so a dead node is noticed within one window.
+/// The same window flowy's own CLI polls with, inside the node's long-poll ceiling, so a dead node
+/// is noticed within one window.
 pub const POLL_WINDOW: Duration = Duration::from_secs(20);
 
 /// One event, as the node delivers it. The fields the connector reads; the rest

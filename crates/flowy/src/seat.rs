@@ -1,11 +1,5 @@
 //! The seat: a persistent identity, held by the daemon, that sessions attach to.
 //!
-//! One name, one token, one inbox reader, one local waiter claim, one presence on
-//! the roster. It is minted once by the operator and outlives every session, which
-//! is the whole reason it is not a session's.
-//!
-//! The loop, and the contract each line keeps:
-//!
 //! ```text
 //! loop:
 //!   token file changed?          → STOP, say so   (polling as somebody the seat no longer is)
@@ -17,23 +11,8 @@
 //!   renew the monitors this loop is the reason for
 //! ```
 //!
-//! Unreachable is a state, not a retry: the first failed poll makes the seat
-//! `Stalled`, every attached session is told once, `say` is refused while it lasts,
-//! and the loop keeps knocking on flowy's own backoff, because most outages here
-//! are a deploy. Coming back is announced with how long the gap was.
-//!
-//! No reader is a refusal, not a declaration, because a name that silently became a
-//! new reader is a typo that produces a permanently empty inbox - and the same
-//! sentence appears when the token has been switched. Declaring is an explicit act,
-//! [`Seat::declare_reader`].
-//!
-//! A re-mint stops the loop, because a waiter that resolves its credential once and
-//! polls for hours keeps succeeding under the old identity after the seat file
-//! changes. The file is re-read every poll; a change is a stop with a reason.
-//!
-//! One waiter per name is the local claim ([`crate::waiter`]) plus the pid, start
-//! time and host on every poll, so `GET /api/presence` can name the process behind
-//! this listener rather than a command line.
+//! Unreachable is a state, not a retry, and no reader is a refusal, not a declaration: a name that
+//! silently became a new reader is a typo that leaves a permanently empty inbox.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};

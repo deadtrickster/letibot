@@ -432,17 +432,16 @@ pub fn parse_addr_with(addr: &str, allow_lan: bool) -> Result<Endpoint, CredErro
         ));
     }
     let mut ep = Endpoint::new(host, port);
-    // The node's long poll blocks for at most 25 s and heartbeats a stream every
-    // 5 s; a gap longer than a minute is a dead node, not a slow one.
+    // The node's long poll blocks and heartbeats a stream, so a gap longer than this read timeout
+    // is a dead node, not a slow one.
     ep.read_timeout = std::time::Duration::from_secs(60);
     ep.connect_timeout = std::time::Duration::from_secs(5);
     Ok(ep)
 }
 
-/// Is this the machine the token is minted on? `localhost` and the loopback range by name: a
-/// hostname is not resolved here, because a name that answers 127.0.0.1 today may not tomorrow.
-/// Whether this is the machine the token was minted on - the only node a token may go to
-/// without the operator saying otherwise.
+/// Whether this is the machine the token was minted on - the only node a token may go to without
+/// the operator saying otherwise. `localhost` and the loopback range by name: a hostname is not
+/// resolved here, because a name that answers 127.0.0.1 today may not tomorrow.
 pub fn is_loopback(host: &str) -> bool {
     let bare = host.trim_start_matches('[').trim_end_matches(']');
     if bare.eq_ignore_ascii_case("localhost") {
