@@ -61,7 +61,7 @@ pub enum ModelsWhen {
     /// The call in flight and its tool calls finish; the next call goes to the new model
     /// (`next-round`).
     NextRound,
-    /// The call in flight is cancelled and asked again on the new model, once (`now`).
+    /// The call in flight is cancelled and asked again on the new model, for good (`now`).
     Now,
     /// The session's next fold: the model it is on writes the summary, and the switch stands right
     /// after the fold lands (`on-compaction`).

@@ -116,6 +116,8 @@ pub(crate) struct SwitchAsk {
     /// the box default is one this session may not be able to run, so every read here - the
     /// shortcut's line, the card's costs - takes this rather than the machine's.
     pub(crate) providers_file: Option<std::path::PathBuf>,
+    /// Where a line the poll took up is kept until its boundary, for a daemon that dies before it.
+    store: Option<crate::config::StoreAt>,
     /// Where a waiting switch is SAID. The door that takes a `next-round` or `now` line up is often
     /// the steering poll, which has no way back to the harness, so the row is written here - and a
     /// parent reading its child's row sees the wait rather than the model the wait will replace.
@@ -144,6 +146,7 @@ impl SwitchAsk {
         bell: Arc<Bell>,
         session_id: String,
         providers_file: Option<std::path::PathBuf>,
+        store: Option<crate::config::StoreAt>,
         registry: Arc<letibot_sessionlog::registry::Registry>,
     ) -> Self {
         SwitchAsk {
@@ -155,6 +158,7 @@ impl SwitchAsk {
             bell,
             session_id,
             providers_file,
+            store,
             registry,
             wrote: Mutex::new(None),
             pended: Mutex::new(None),
@@ -398,6 +402,32 @@ impl SwitchAsk {
         self.sync_pending_row(true);
         if when == SwitchWhen::Now {
             self.abort.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Keep a taken-up line's switch in the store. The poll answers the asker here and the boundary
+    /// that makes the switch may be minutes away, so a restart between the two must still find it.
+    pub(crate) fn keep_line(
+        &self,
+        hub: &Hub,
+        choice: &Option<ProviderConfig>,
+        target: &str,
+        when: SwitchWhen,
+    ) {
+        let Some(at) = &self.store else { return };
+        let payload = super::models::SwitchPayload::of(choice, target, when);
+        let kept = at
+            .open_existing()
+            .map_err(|e| e.to_string())
+            .and_then(|s| super::models::put_switch(&s, &self.session_id, &payload));
+        if let Err(why) = kept {
+            hub.warn(
+                "model_switch_not_kept",
+                format!(
+                    "the switch to {target} could not be written to the store ({why}), so a \
+                     restart before it is made forgets it"
+                ),
+            );
         }
     }
 
@@ -1017,6 +1047,8 @@ impl Harness {
             .call_off_the_pending_switch(&format!("the switch card's cancel was chosen by {by}"))
             .is_none()
         {
+            // A line the card answered over was kept by the poll: called off with it.
+            self.switch_not_carried_out(None, "called off: the switch card's cancel was chosen");
             self.hub.warn(
                 "model_switch_pending",
                 format!(
@@ -1043,6 +1075,7 @@ impl Harness {
         let asked = match read {
             Ok(asked) => asked,
             Err(why) => {
+                self.switch_not_carried_out(None, &format!("not applied: {why}"));
                 self.hub.warn("model_switch_not_applied", why);
                 return Ok(false);
             }
@@ -1346,6 +1379,7 @@ mod tests {
             Bell::new(),
             "s".into(),
             None,
+            None,
             letibot_sessionlog::registry::Registry::new(),
         );
         *ask.lock() = Some(Asked::Cancelled {
@@ -1535,6 +1569,7 @@ mod tests {
                 ))),
                 Bell::new(),
                 "s".into(),
+                None,
                 None,
                 letibot_sessionlog::registry::Registry::new(),
             ));

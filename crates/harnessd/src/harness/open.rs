@@ -4891,6 +4891,7 @@ impl Harness {
             session_registry.bell().clone(),
             cfg.session_id.clone(),
             cfg.providers_file.clone(),
+            cfg.store_at(),
             session_registry.clone(),
         ));
         // The rows published at open are `providers.toml`'s as it stands: the stamp the follow

@@ -279,6 +279,21 @@ impl HubSteering {
                         .nth(1)
                         .unwrap_or_default()
                         .to_string();
+                    // Resolved before anything is cancelled or promised: a line the boundary would
+                    // refuse is refused here, to the asker, and the call in flight goes on.
+                    match super::switch_ask::resolve_line(&line, ask.providers_file.as_deref()) {
+                        Err(why) => {
+                            self.hub.warn(
+                                "slash_refused",
+                                format!("/{}\n{why}", crate::slash::echo(&line)),
+                            );
+                            continue;
+                        }
+                        Ok((_, _, true)) => {}
+                        Ok((choice, resolved, false)) => {
+                            ask.keep_line(&self.hub, &choice, &resolved, moment);
+                        }
+                    }
                     ask.stash_line(line, moment);
                     // Said now, in the pending line's own words: the turn reads the line at its
                     // next boundary, and a shortcut that answered nothing for a minute reads as a

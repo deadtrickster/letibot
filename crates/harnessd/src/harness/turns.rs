@@ -5277,6 +5277,17 @@ impl Harness {
             // applied: the ladder goes on against the model the turn started on, and said now - or a
             // shortcut that answered nothing for a minute reads as a click nobody heard.
             if let Some(moment) = SwitchWhen::of_line(when) {
+                // Refused before it is said to be coming, as the steering poll does.
+                if let Err(why) = crate::harness::switch_ask::resolve_line(
+                    &line,
+                    self.cfg.providers_file.as_deref(),
+                ) {
+                    self.hub.warn(
+                        "slash_refused",
+                        format!("/{}\n{why}", crate::slash::echo(&line)),
+                    );
+                    continue;
+                }
                 self.switch_ask.stash_line(line.clone(), moment);
                 // A fold's moment is recorded the way the turn's end is: read here, so it is pended
                 // and said ONCE. The `else` says the pending line's words itself and leaves the round

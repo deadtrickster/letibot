@@ -8,8 +8,10 @@
 //! door is skipped as a `[fallback]` candidate, and a round already on one waits, said, until a
 //! seat frees or the bound is spent.
 //!
-//! `Harness::open` is deliberately NOT guarded: that path is also the resume path, and refusing a
-//! resume would strand a stored session that nothing can move. A spawn onto a full box reaches the
+//! A move the asker was already told is coming (`FullDoor::Wait`) is made, and its round waits.
+//!
+//! `Harness::open` and `restore_provider_choice` are deliberately NOT guarded: refusing a resume
+//! would strand a stored session on a model nobody chose for it. A spawn onto a full box reaches the
 //! round wait instead, where the person driving the session can see why it has not started.
 
 use std::time::{Duration, Instant};

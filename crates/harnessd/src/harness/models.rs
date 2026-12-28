@@ -45,8 +45,8 @@ pub(crate) enum SwitchWhen {
     /// At the next round boundary: the call in flight and its tool calls finish, and the next call
     /// goes to the new model - the fallback's move, with an operator's ask behind it.
     NextRound,
-    /// The call in flight is cancelled and the round asked again on the new model, once; what the
-    /// turn already produced stays.
+    /// The call in flight is cancelled and the round asked again on the new model, where the session
+    /// stays; what the turn already produced stays too.
     Now,
     /// At the session's next fold: the model the session is ON writes the summary turn, and the
     /// switch stands right after the fold lands, so the new model's first request is the round that
@@ -116,6 +116,16 @@ impl SwitchWhen {
     }
 }
 
+/// What a move does when the server behind the new door says every seat is working.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FullDoor {
+    /// Not made, with the numbers: the asker is still there to choose another.
+    Refuse,
+    /// Made, and the next round waits there (`Harness::wait_for_a_seat`): the switch was already
+    /// accepted, or it is the model the session is on by its own row.
+    Wait,
+}
+
 /// A switch waiting for its moment in the turn in flight: recorded, said, and applied where that
 /// moment comes - see [`SwitchWhen`]. A switch taken inside a failing round re-issues that round on
 /// the new model carrying the rest of the old one's turn, which the new model refuses.
@@ -177,7 +187,7 @@ pub(crate) struct SavedProvider {
 }
 
 impl SwitchPayload {
-    fn of(
+    pub(crate) fn of(
         choice: &Option<crate::config::ProviderConfig>,
         target: &str,
         when: SwitchWhen,
@@ -202,6 +212,30 @@ impl SwitchPayload {
             thinking: p.thinking,
         })
     }
+}
+
+/// Write `payload` as the session's one open `model_switch` intent, replacing the row before it.
+pub(crate) fn put_switch(
+    store: &letibot_tokencore::Store,
+    session_id: &str,
+    payload: &SwitchPayload,
+) -> Result<letibot_tokencore::store::Put, String> {
+    let json = serde_json::to_string(payload).map_err(|e| e.to_string())?;
+    let now = letibot_sessionlog::registry::now_ms();
+    store
+        .put_intent(
+            &NewIntent {
+                session_id,
+                kind: IntentKind::ModelSwitch,
+                coalesce: "model",
+                payload: &json,
+                from_who: "models",
+                issued_ms: now,
+            },
+            Join::Replace,
+            now,
+        )
+        .map_err(|e| e.to_string())
 }
 
 /// The target a `model_switch` row names, or `?` for a payload this build cannot read.
@@ -318,7 +352,7 @@ impl Harness {
                 // The UNGATED door: this is a waypoint on the road to a fleet model, not a switch the operator asked
                 // for, and the gated door would see a prompt in flight, record `local` as pending and then move the
                 // endpoint under it. A fleet switch cannot arrive inside a turn anyway.
-                self.set_provider_now(None)?;
+                self.set_provider_now(None, FullDoor::Refuse)?;
                 self.move_local_endpoint(&want, m)
             }
             LocalSwitch::OtherWeights {
@@ -760,6 +794,15 @@ impl Harness {
         &mut self,
         choice: Option<crate::config::ProviderConfig>,
     ) -> Result<String, HarnessError> {
+        self.set_provider_at(choice, FullDoor::Refuse)
+    }
+
+    /// [`Self::set_provider`], with what a full door does to it.
+    fn set_provider_at(
+        &mut self,
+        choice: Option<crate::config::ProviderConfig>,
+        full: FullDoor,
+    ) -> Result<String, HarnessError> {
         if self.prompt_in_flight.load(Ordering::SeqCst) {
             let target = model_name_of(&choice);
             if target != self.model_name() {
@@ -778,7 +821,7 @@ impl Harness {
         // replaced is named.
         let before = self.model_name();
         let waiting = self.pending_switch.take();
-        let mut line = self.set_provider_now(choice)?;
+        let mut line = self.set_provider_now(choice, full)?;
         // A switch made with nothing in flight has no moment of the card's to name: it was taken
         // between turns, and that is what is said rather than one of the four invented.
         self.session_registry.note_model_taken(
@@ -902,6 +945,12 @@ impl Harness {
         // target and when it stands (`restore_pending_switch`).
         let payload = SwitchPayload::of(&choice, &target, when);
         let put = self.keep_the_switch(&payload);
+        // The one in memory first: the store's open row may be this same line, kept by the poll.
+        let mut replaced = put
+            .as_ref()
+            .and_then(|p| p.replaced.last())
+            .map(|gone| target_of(&gone.payload))
+            .filter(|gone| *gone != target);
         let promoted = match self.pending_switch.take() {
             Some(gone) if gone.model == target && gone.when != when => {
                 format!(
@@ -910,14 +959,15 @@ impl Harness {
                     when.word()
                 )
             }
+            Some(gone) if gone.model != target => {
+                replaced = Some(gone.model);
+                String::new()
+            }
             _ => String::new(),
         };
         let mut said = format!("{promoted}{}", pending_said(&now, &target, when));
-        if let Some(gone) = put.as_ref().and_then(|p| p.replaced.last()) {
-            said.push_str(&format!(
-                " It replaces the pending switch to {}.",
-                target_of(&gone.payload)
-            ));
+        if let Some(gone) = replaced {
+            said.push_str(&format!(" It replaces the pending switch to {gone}."));
         }
         self.pending_switch = Some(PendingSwitch {
             id: put.map(|p| p.id),
@@ -937,20 +987,7 @@ impl Harness {
     /// or when the write was refused, which is said - the switch still waits in memory.
     fn keep_the_switch(&self, payload: &SwitchPayload) -> Option<letibot_tokencore::store::Put> {
         let store = self.store.as_ref()?;
-        let json = serde_json::to_string(payload).ok()?;
-        let now = letibot_sessionlog::registry::now_ms();
-        match store.put_intent(
-            &NewIntent {
-                session_id: &self.cfg.session_id,
-                kind: IntentKind::ModelSwitch,
-                coalesce: "model",
-                payload: &json,
-                from_who: "models",
-                issued_ms: now,
-            },
-            Join::Replace,
-            now,
-        ) {
+        match put_switch(store, &self.cfg.session_id, payload) {
             Ok(put) => Some(put),
             Err(why) => {
                 self.hub.warn(
@@ -966,18 +1003,30 @@ impl Harness {
         }
     }
 
-    /// The switch was made: its intent is delivered. A switch with no row (no store) has nothing to mark.
+    /// The switch was made: its intent is delivered, or the group's open row when only that is known.
+    /// A row left open would be applied again by the next daemon, over any later switch.
     fn switch_carried_out(&self, id: Option<i64>) {
-        let (Some(store), Some(id)) = (self.store.as_ref(), id) else {
+        let Some(store) = self.store.as_ref() else {
             return;
         };
-        let _ = store.deliver_intents(&[id], letibot_sessionlog::registry::now_ms());
+        let ids: Vec<i64> = match id {
+            Some(id) => vec![id],
+            None => store
+                .open_intents(&self.cfg.session_id, IntentKind::ModelSwitch)
+                .unwrap_or_default()
+                .iter()
+                .map(|i| i.id)
+                .collect(),
+        };
+        if !ids.is_empty() {
+            let _ = store.deliver_intents(&ids, letibot_sessionlog::registry::now_ms());
+        }
     }
 
     /// The switch will not be made - called off, replaced, refused at the apply, or unreadable: the
     /// intent (its own row, or the group's open row when only that is known) is closed with `note`,
     /// so no later turn applies it.
-    fn switch_not_carried_out(&self, id: Option<i64>, note: &str) {
+    pub(crate) fn switch_not_carried_out(&self, id: Option<i64>, note: &str) {
         let Some(store) = self.store.as_ref() else {
             return;
         };
@@ -1072,6 +1121,7 @@ impl Harness {
     fn set_provider_now(
         &mut self,
         choice: Option<crate::config::ProviderConfig>,
+        full: FullDoor,
     ) -> Result<String, HarnessError> {
         // A switch clears the measured ratio in both directions: a measurement made on one model is not evidence about
         // another, and carrying it across presents a stale measurement as a current one. The old pair is kept as an
@@ -1092,7 +1142,10 @@ impl Harness {
                 // box — the ones nobody can see from here, which is why the key asks the machine
                 // instead of counting this daemon's own. The numbers are the answer: "full" without
                 // them cannot be told apart from a door that was never reachable.
-                if let Some((busy, capacity)) = self.no_seat_for(&pc) {
+                let taken = self.no_seat_for(&pc);
+                if let Some((busy, capacity)) = taken
+                    && full == FullDoor::Refuse
+                {
                     let target = model_name_of(&Some(pc.clone()));
                     self.hub.warn(
                         "model_seat_full",
@@ -1132,6 +1185,12 @@ impl Harness {
                     p.name(),
                     p.model()
                 );
+                if let Some((busy, capacity)) = taken {
+                    line.push_str(&format!(
+                        ". Every seat there is working ({busy}/{capacity} busy), so the next round \
+                         waits for one"
+                    ));
+                }
                 // What the move costs, when it costs a whole prefill. The claim is about THIS
                 // daemon's own record - a prefix cache belongs to a door, and a door this session has
                 // never been sent to holds no copy of these bytes - so it is read here, before the
@@ -1265,7 +1324,8 @@ impl Harness {
         let back = TurnModelBack {
             provider: self.cfg.provider.clone(),
         };
-        self.set_provider_now(target).map_err(|e| e.to_string())?;
+        self.set_provider_now(target, FullDoor::Refuse)
+            .map_err(|e| e.to_string())?;
         Ok(Some(back))
     }
 
@@ -1274,7 +1334,7 @@ impl Harness {
         if model_name_of(&back.provider) == self.model_name() {
             return Ok(());
         }
-        self.set_provider_now(back.provider)
+        self.set_provider_now(back.provider, FullDoor::Wait)
             .map(|_| ())
             .map_err(|e| e.to_string())
     }
@@ -2138,7 +2198,12 @@ impl Harness {
         let moment = pending.when;
         let before = self.model_name();
         let mut warms = false;
-        match self.set_provider_now(pending.choice) {
+        // A `[fallback]` move has other names to try; a chosen switch has been promised.
+        let full = match pending.forced {
+            true => FullDoor::Refuse,
+            false => FullDoor::Wait,
+        };
+        match self.set_provider_now(pending.choice, full) {
             Ok(line) => {
                 // Say on the record WHICH moment this landed at, for a reader of this session that
                 // is not this session: a parent's `task_model` answer can only say *queued*, and the
@@ -2283,7 +2348,14 @@ impl Harness {
     /// A row with NO recorded switch still says which model the session was on (`model_id`), and that
     /// is the only place a child's door was ever written down - so it is read here rather than left
     /// to the daemon's default.
+    ///
+    /// A choice that cannot be restored is said on the hub too: the session answers on another model.
     pub fn restore_provider_choice(&mut self) -> Option<String> {
+        let hub = self.hub.clone();
+        let failed = move |said: String| {
+            hub.warn("model_switch_not_applied", said.clone());
+            Some(said)
+        };
         let recorded = self
             .store
             .as_ref()
@@ -2307,7 +2379,7 @@ impl Harness {
             self.cfg.provider.as_ref()?;
             return match self.set_provider(None) {
                 Ok(_) => Some("restored to the local server".into()),
-                Err(e) => Some(format!("could not restore the local server: {e}")),
+                Err(e) => failed(format!("could not restore the local server: {e}")),
             };
         }
         let (name, model) = match stored.split_once('/') {
@@ -2333,9 +2405,11 @@ impl Harness {
             self.cfg.providers_file.as_deref(),
         ) {
             Ok((crate::slash::ModelChoice::Metered(choice), _)) => {
-                match self.set_provider(Some(choice)) {
+                // The session's own model and not a move: refused here, it would run on the daemon's
+                // default for good.
+                match self.set_provider_at(Some(choice), FullDoor::Wait) {
                     Ok(_) => Some(format!("restored to {stored}")),
-                    Err(e) => Some(format!("could not restore {stored}: {e}")),
+                    Err(e) => failed(format!("could not restore {stored}: {e}")),
                 }
             }
             // A fleet model is restored through its own door, which re-checks the vocabulary: the daemon being resumed
@@ -2343,12 +2417,12 @@ impl Harness {
             // corruption `set_local_model` exists to refuse.
             Ok((crate::slash::ModelChoice::Local(m), _)) => match self.set_local_model(&m) {
                 Ok(_) => Some(format!("restored to {stored}")),
-                Err(e) => Some(format!("could not restore {stored}: {e}")),
+                Err(e) => failed(format!("could not restore {stored}: {e}")),
             },
             // `ModelChoice::Local` is `models_choice("local")`, and `local` is handled by name above,
             // so a row that reached here as local would mean the store spelled it some other way:
             // the honest answer is the daemon default rather than a panic on a fact nobody wrote.
-            Ok((crate::slash::ModelChoice::OwnServer, _)) | Err(_) => Some(format!(
+            Ok((crate::slash::ModelChoice::OwnServer, _)) | Err(_) => failed(format!(
                 "could not restore {stored}: this build does not know that provider, so the \
                  daemon's own default answers"
             )),
@@ -2822,8 +2896,8 @@ pub(crate) fn pending_said(now: &str, target: &str, when: SwitchWhen) -> String 
             "turns go to {target} at the next round; the call in flight and its tool calls finish on {now}"
         ),
         SwitchWhen::Now => format!(
-            "the call in flight on {now} is cancelled and asked again on {target} once; what this \
-             turn already produced stays"
+            "the call in flight on {now} is cancelled and asked again on {target}, and every turn after \
+             it goes there; what this turn already produced stays"
         ),
         SwitchWhen::OnCompaction => format!(
             "turns go to {target} when this session next compacts; {now} writes the summary and \
