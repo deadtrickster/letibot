@@ -327,10 +327,8 @@ fn a_mode_that_needs_nobody_applies_and_allow_all_waits_for_a_person() {
         "a session opens at the point it was started with"
     );
     // And ONLY that session. The project's standing point is what every later session in
-    // this checkout opens on, and a seat steering one conversation must not move it. The project
-    // already has a row here - the session's own START wrote it - so the claim is exact: the seat's
-    // call leaves that row alone, mode and moment both. A move that recorded the project would
-    // rewrite it, and `set_at` is the moment of the write.
+    // this checkout opens on, and a seat steering one conversation must not move it: neither the
+    // start nor the seat's call writes a row, and `set_at` would show a write.
     let before = ModeStore::load(&world.dir.path().join("sessions.db"));
     let moved = bridge
         .set_mode(&plain, "read-only")

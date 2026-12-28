@@ -589,9 +589,11 @@ impl ImmediateHead {
         *self.point_cell.lock().unwrap_or_else(|e| e.into_inner()) = mode;
         let when =
             (consented && mode.name == Mode::ALLOW_ALL.name).then(letibot_flowy::seat::rfc3339_now);
+        // As `Harness::move_mode_for`: a program's frame moves this session and not the project.
+        let program = super::a_programs_head(hub, &cmd.head_id);
         if let Err(e) = crate::modes::record_at(
             &self.mode_store,
-            Some(self.workspace.as_path()),
+            (!program).then_some(self.workspace.as_path()),
             &self.session_id,
             mode,
             when.as_deref(),
@@ -628,11 +630,15 @@ impl ImmediateHead {
                  command gets: {what}"
             ));
         }
-        said.push_str(&format!(
-            ". {} is at `{}` from every later session too",
-            self.workspace.display(),
-            mode.name
-        ));
+        if program {
+            said.push_str(Harness::SESSION_ONLY_NOTE);
+        } else {
+            said.push_str(&format!(
+                ". {} is at `{}` from every later session too",
+                self.workspace.display(),
+                mode.name
+            ));
+        }
         hub.warn("mode_set", format!("{said}. {}", mode.summary));
         true
     }
