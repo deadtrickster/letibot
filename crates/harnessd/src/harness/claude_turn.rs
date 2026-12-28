@@ -157,6 +157,17 @@ const STOP_CARD: &str = "cc-stop";
 pub(crate) const GO_ON: &str =
     "You stopped at the turn cap, not at the end of the work. Continue from where you stopped.";
 
+/// What a turn the API dropped is resumed with: Claude Code holds the conversation.
+const GO_ON_AFTER_A_DROP: &str =
+    "The API dropped the connection before you finished. Continue from where you stopped.";
+
+/// The waits before a dropped turn is asked again, the last one for ever. Each ask is a row, so
+/// they grow long.
+const DROP_WAITS: [u64; 5] = [30, 60, 5 * 60, 15 * 60, 30 * 60];
+
+/// What a park on Claude Code's API names as its door.
+const CLAUDE_API: &str = "Claude Code's API";
+
 /// One card this engine raised, and every screen it is on.
 struct Shown {
     /// The hub it was raised on: this session's, or its tree's root for a permission.
@@ -449,13 +460,13 @@ impl Harness {
         }
         sent.extend(context);
         let line = user_message_with(&sent, &words, &pictures);
-        let out = self.claude_drive(Some(line))?;
-        // Paid for once the bytes went. A turn that failed before writing owes it still, and the
-        // next turn carries it.
-        if carry.is_some() {
+        let out = self.claude_drive(Some(line));
+        // Paid for once the bytes went, which a turn the API dropped has done too. A turn that
+        // failed before writing owes it still, and the next turn carries it.
+        if carry.is_some() && matches!(out, Ok(_) | Err(HarnessError::LimitParked { .. })) {
             self.claude_carry_paid();
         }
-        out.ok_or_else(|| HarnessError::Setup("Claude Code opened no turn".into()))
+        out?.ok_or_else(|| HarnessError::Setup("Claude Code opened no turn".into()))
     }
 
     /// The pictures this turn cannot send, as one row beside the words: the operator sees it and it
@@ -767,6 +778,10 @@ impl Harness {
     ) -> Result<Option<Reply>, HarnessError> {
         proc.set_in_turn(true);
         let woken = line.is_none();
+        // A turn parked on the API is taken up by whatever is asked next.
+        if !woken && self.limit_park().is_some_and(|p| p.door.is_some()) {
+            self.lift_the_park();
+        }
         // The session's point may have moved since the process started (`/mode`).
         let mode = self.cfg.claude_permission_mode();
         proc.set_mode(&mode)
@@ -956,6 +971,13 @@ impl Harness {
         self.claude_limit(&finish);
         self.claude_turn_cap(&finish);
         let metrics = self.claude_finish_metrics(&turn_id, &finish, stopped, began);
+        if !stopped && dropped_by_the_api(&finish) {
+            self.last_turn_id = turn_id;
+            return Err(HarnessError::LimitParked {
+                said: self.park_a_dropped_turn(&finish),
+            });
+        }
+        self.claude_drops = 0;
         events.emit(TurnEvent::TurnFinished {
             turn_id,
             finish_reason: metrics.finish_reason,
@@ -1272,6 +1294,30 @@ impl Harness {
         self.submit_items_then(vec![row], |_| {})
     }
 
+    /// Park a turn the API dropped, to be asked again after a growing wait.
+    fn park_a_dropped_turn(&mut self, f: &Finish) -> String {
+        let step = DROP_WAITS[self.claude_drops.min(DROP_WAITS.len() - 1)];
+        self.claude_drops += 1;
+        let wait = Duration::from_secs(step)
+            .min(self.cfg.self_door_restart_budget / 2)
+            .max(Duration::from_secs(1));
+        let said = format!(
+            "Claude Code lost its API before the turn ended ({}), so the turn is parked and goes \
+             on by itself in {}. A prompt sent now asks at once, esc ends the turn",
+            super::limit::said_one_line(&f.text, 200),
+            crate::restart::span(wait)
+        );
+        self.park_on_a_door(CLAUDE_API, &said, wait);
+        said
+    }
+
+    /// The parked turn's instant came: there is no health to probe, so it is asked again.
+    pub(crate) fn resume_a_dropped_turn(&mut self) -> Option<String> {
+        self.lift_the_park()?;
+        self.limit_probing.noted = false;
+        Some(GO_ON_AFTER_A_DROP.into())
+    }
+
     /// This session's own cap, from its row; a row with none leaves the file's.
     pub(crate) fn restore_claude_turn_cap(&mut self) {
         let own = self
@@ -1325,6 +1371,28 @@ impl Harness {
             format!("Claude Code hit its usage limit ({first}); {when}"),
         );
     }
+}
+
+/// Whether a turn ended because the API went away under it: a server error, an overload, or no
+/// connection at all. Claude Code has already retried by the time it says so.
+fn dropped_by_the_api(f: &Finish) -> bool {
+    if !f.is_error || f.limit.is_some() {
+        return false;
+    }
+    if let Some(status) = f.api_error_status {
+        return status >= 500;
+    }
+    let said = f.text.to_ascii_lowercase();
+    said.starts_with("api error")
+        && [
+            "connection error",
+            "unable to connect",
+            "timed out",
+            "econnreset",
+            "econnrefused",
+        ]
+        .iter()
+        .any(|w| said.contains(w))
 }
 
 /// `Some(reset)` when a turn ended on Claude Code's usage limit, with the reset when the CLI said

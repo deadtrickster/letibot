@@ -2430,7 +2430,18 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
                 }
                 Step::Prompt(p) => p,
             };
-            match sessions.submit_operator(&session_id, p) {
+            // A step whose server is down past the restart window is parked, not failed: nothing
+            // else would take it up in a run that is about to exit.
+            let out = match sessions.submit_operator(&session_id, p) {
+                Err(e @ crate::harness::HarnessError::LimitParked { .. }) => {
+                    eprintln!("  ! {e}");
+                    sessions
+                        .wait_out_a_down_server(&session_id, one_shot_deadline)
+                        .ok_or(e)
+                }
+                out => out,
+            };
+            match out {
                 Ok(reply) => {
                     println!("{}", reply.text);
                     summary.reply(&reply);

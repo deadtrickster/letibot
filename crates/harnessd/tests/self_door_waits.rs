@@ -2,9 +2,9 @@
 //! so a refused connection is retried briefly (three tries over five seconds) and answers
 //! when the door comes back inside that bound. A cloud door keeps the fail-fast.
 //!
-//! The self door's brief bound became a restart ladder - 2 s doubling, capped at 30 s per
-//! wait, up to an hour in total - and the waiting is said once as a notice, not per attempt. After
-//! each wait the door is probed cheaply and the round is sent again only once it answers.
+//! An outage is probed quickly at first and then every few seconds, up to half an hour in total,
+//! and the waiting is said once as a notice, not per attempt. The round is sent again only once the
+//! door answers its probe.
 
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
@@ -223,7 +223,7 @@ fn a_self_door_that_refuses_for_twenty_seconds_then_answers() {
         "the restart notice must be said once, not once per attempt: {said:?}"
     );
     assert!(
-        restarts[0].contains("waiting for it to come back") && restarts[0].contains("1h00m"),
+        restarts[0].contains("waiting for it to come back") && restarts[0].contains("30m"),
         "the notice names the wait and the bound it will wait: {said:?}"
     );
     assert!(
@@ -232,11 +232,10 @@ fn a_self_door_that_refuses_for_twenty_seconds_then_answers() {
     );
 }
 
-/// Refused past the whole budget, the turn fails with the ending that names the window and
-/// offers `/retry`. The budget is shortened here so the test does not wait an hour; the waits are
-/// still the real 2 s doubling and the door is probed between sends.
+/// Refused past the whole budget, the turn is parked with an ending that names the window and says
+/// it goes on by itself. The budget is shortened here; the probes between are the real ones.
 #[test]
-fn a_self_door_refused_past_the_budget_fails_with_todays_sentence_and_the_waited_time() {
+fn a_self_door_refused_past_the_budget_parks_and_says_the_waited_time() {
     let scratch = letibot_sessionlog::testing::scratch("letibot-self-door-over-budget");
     let dir = scratch.join("letibot");
     std::fs::create_dir_all(&dir).expect("config dir");
@@ -265,12 +264,11 @@ fn a_self_door_refused_past_the_budget_fails_with_todays_sentence_and_the_waited
     let took = started.elapsed();
     let said = warnings(&hub);
     let err = out.err().map(|e| e.to_string()).unwrap_or_default();
-    // 2 s + 4 s of waits with the door probed between them, then the ending.
     assert!(
         err.contains("connection refused - the model server is not running")
-            && err.contains("waited 6s (1 send), then gave up")
-            && err.contains("`/retry` asks again when it is back"),
-        "the ending names the cause, the window and the way back: {err}"
+            && err.contains("waited 6s (1 send), so the turn is parked")
+            && err.contains("goes on by itself when it is back"),
+        "the ending names the cause, the window and what happens next: {err}"
     );
     assert!(
         took >= Duration::from_secs(6),
@@ -293,74 +291,6 @@ fn a_self_door_refused_past_the_budget_fails_with_todays_sentence_and_the_waited
     assert!(
         !said.iter().any(|s| s.starts_with("endpoint_refused:")),
         "the red refusal notice stood over the door's own wait: {said:?}"
-    );
-}
-
-/// The window ran out and the turn ended. When the door answers later, the watch files one
-/// `provider_back` offer and runs nothing; `/retry` is the one tap that resumes the turn it stopped.
-#[test]
-fn a_door_that_comes_back_after_the_turn_ended_offers_retry_and_replays_nothing() {
-    let scratch = letibot_sessionlog::testing::scratch("letibot-self-door-comeback");
-    let dir = scratch.join("letibot");
-    std::fs::create_dir_all(&dir).expect("config dir");
-    let port = dead_port();
-    std::fs::write(
-        dir.join("providers.toml"),
-        format!(
-            "# Written by self_door_waits.rs. Nothing here is the operator's file.\n\
-             [provider.selfy]\nprotocol = \"chat-completions\"\nkey = \"sk-test\"\n\
-             model = \"m\"\nwindow = 32768\nhosting = \"self\"\n\
-             url = \"http://127.0.0.1:{port}/v1/chat/completions\"\n"
-        ),
-    )
-    .expect("providers.toml");
-
-    let mut cfg = config(&scratch, "comeback", "selfy");
-    cfg.self_door_restart_budget = Duration::from_secs(2);
-    let parts = Parts::load(&cfg).expect("parts load");
-    let hub = Hub::new(cfg.session_id.clone());
-    let mut h = Harness::open(&parts, cfg, hub.clone()).expect("session opens");
-    let out = run_turn(&mut h, &mut Bare, Door::Prompt, |h| {
-        h.submit_operator(PROMPT).map(Some)
-    })
-    .expect("a turn runs");
-    assert!(out.is_err(), "the door was down: {out:?}");
-    let before = hub.retained().len();
-    std::thread::spawn(move || serve_on(port));
-    // The first probe is due at half the window (1 s of 2 s), inside it.
-    std::thread::sleep(Duration::from_millis(1_300));
-    assert!(
-        h.watch_provider_back(),
-        "the door answered its probe, so the offer is filed"
-    );
-    let said = warnings(&hub);
-    assert_eq!(
-        said.iter()
-            .filter(|s| s.starts_with("provider_back:"))
-            .count(),
-        1,
-        "one offer, said once: {said:?}"
-    );
-    assert!(
-        !hub.retained().iter().skip(before).any(|e| matches!(
-            &e.event,
-            SessionEvent::TurnStarted { .. } | SessionEvent::TurnFailed { .. }
-        )),
-        "the watch ran a turn or failed one instead of offering: {:?}",
-        hub.retained()
-            .iter()
-            .skip(before)
-            .map(|e| e.event.clone())
-            .collect::<Vec<_>>()
-    );
-    let out = run_turn(&mut h, &mut Bare, Door::Prompt, |h| {
-        h.retry_failed_turn().map(Some)
-    })
-    .expect("the retry runs");
-    let reply = out.unwrap_or_else(|e| panic!("`/retry` asked the failed request again: {e}"));
-    assert!(
-        reply.text.contains(ANSWER),
-        "the retry was answered by the door that came back: {reply:?}"
     );
 }
 

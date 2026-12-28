@@ -2178,8 +2178,13 @@ impl Harness {
                 &mut self.engine,
                 &mut self.session,
                 &mut sink,
-                &answerer,
                 &mut ladder,
+                &super::comeback::SummaryDoor::new(
+                    &answerer,
+                    &self.hub,
+                    self.provider.as_deref(),
+                    &self.cfg,
+                ),
                 ask.as_ref(),
                 self.cfg.scale(),
             );
@@ -2920,8 +2925,13 @@ impl Harness {
                     &mut self.engine,
                     &mut self.session,
                     &mut sink,
-                    &answerer,
                     &mut ladder,
+                    &super::comeback::SummaryDoor::new(
+                        &answerer,
+                        &self.hub,
+                        self.provider.as_deref(),
+                        &self.cfg,
+                    ),
                     Some(&ask),
                     self.cfg.scale(),
                 );

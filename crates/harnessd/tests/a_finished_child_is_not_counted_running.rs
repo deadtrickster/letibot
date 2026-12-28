@@ -495,7 +495,7 @@ fn a_child_parked_on_a_provider_limit_is_not_reported_as_failed() {
         "the word the spawn's park says: {row:?}"
     );
     assert!(
-        row.prompt.contains("parked on a provider limit"),
+        row.prompt.contains("parked on its provider"),
         "and in the spawn's words: {row:?}"
     );
     assert!(

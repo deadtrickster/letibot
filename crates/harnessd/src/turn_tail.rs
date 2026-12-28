@@ -268,10 +268,13 @@ fn settle(
             // The head still needs a terminal frame or its spinner stays up, and `TurnInterrupted`
             // is the only event that ends a turn without a verdict; the park's warning has the news.
             HarnessError::LimitParked { said } => {
-                let park = h.limit_park().map(|p| letibot_sessionlog::TurnPark {
-                    model: p.model.clone(),
-                    until_ms: p.reset_ms,
-                    retry_at_ms: (p.until_ms < p.reset_ms).then_some(p.until_ms),
+                // A server that is out is no limit and names no instant: the reason says it.
+                let park = h.limit_park().filter(|p| p.door.is_none()).map(|p| {
+                    letibot_sessionlog::TurnPark {
+                        model: p.model.clone(),
+                        until_ms: p.reset_ms,
+                        retry_at_ms: (p.until_ms < p.reset_ms).then_some(p.until_ms),
+                    }
                 });
                 h.hub().publish(SessionEvent::TurnInterrupted {
                     turn_id: h.last_turn_id().to_string(),

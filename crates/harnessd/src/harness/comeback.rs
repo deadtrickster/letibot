@@ -1,11 +1,12 @@
-//! After a self-hosted door's restart window runs out: the turn ends with one notice, and the
-//! session keeps a cheap watch for the door to answer again. A recovery files one notice that
-//! offers `/retry` - one tap on a head - and never replays the old turn by itself.
+//! A server of ours that is out: what counts as out, and what a turn becomes when the restart
+//! window runs out. It is parked, not failed - the park of [`super::limit`] with a door on it - and
+//! the session's own idle clock probes the door and takes the turn up once it answers.
 
-use std::time::{Duration, Instant};
+use super::limit::LimitPark;
+use std::time::Duration;
 
-/// How often the after-turn watch probes a door that has not come back yet.
-pub const PROBE_EVERY: Duration = Duration::from_secs(30);
+/// How often a parked session probes a door that has not come back yet.
+pub const PROBE_EVERY: Duration = Duration::from_secs(10);
 
 /// The provider-trouble notices still standing, by the door they are about: which sessions hold
 /// one. Shared by every harness on the daemon, so a request or a probe that answers in one session
@@ -70,42 +71,26 @@ fn standing_trouble(
     None
 }
 
-/// One self-hosted door the session is waiting for, or watching after a turn ended on it.
+/// One self-hosted door a running turn is waiting for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Down {
     /// The authority the door was reached at, for the sentences.
     pub(crate) host: String,
     /// The provider's name, as `providers.toml` spells it.
     pub(crate) provider: String,
-    /// The model the failed turn was on, `provider/model`.
-    pub(crate) model: String,
-    /// When the after-turn watch stops probing, Unix ms; zero while the turn is still waiting
-    /// and once the offer has been filed.
-    pub(crate) until_ms: u64,
-    /// When the next probe is due, Unix ms.
-    pub(crate) next_ms: u64,
-    /// The recovery offer (`provider_back`) is filed and still stands: the next round that
-    /// answers lifts it, and nothing is watched while it stands.
-    pub(crate) offer: bool,
 }
 
 impl super::Harness {
-    /// Record the door as down when the turn's wait begins. The after-turn watch is armed only
-    /// when the window runs out, so a recovery inside the turn stays the turn's own business.
+    /// Record the door as down when the turn's wait begins.
     pub(crate) fn note_door_down(&mut self, host: &str) {
         let provider = self
             .cfg
             .provider
             .as_ref()
-            .map(|p| p.name.clone())
-            .unwrap_or_default();
+            .map_or_else(|| self.model_name(), |p| p.name.clone());
         self.provider_down = Some(Down {
             host: host.to_string(),
             provider,
-            model: self.model_name(),
-            until_ms: 0,
-            next_ms: 0,
-            offer: false,
         });
     }
 
@@ -189,102 +174,201 @@ impl super::Harness {
         }
     }
 
-    /// The window ran out and the turn ended on the door: file the one ending notice and arm the
-    /// after-turn watch for one more window.
-    pub(crate) fn arm_comeback(&mut self, ending: &str) {
-        let Some(d) = self.provider_down.as_mut() else {
-            return;
-        };
-        if d.until_ms != 0 || d.offer {
-            return;
-        }
-        let now = letibot_sessionlog::event::now_ms();
-        let budget = self.cfg.self_door_restart_budget.as_millis() as u64;
-        d.until_ms = now.saturating_add(budget);
-        // Half the window at most, so a short window still gets a probe before it is spent.
-        let every = PROBE_EVERY
-            .min(Duration::from_millis(budget / 2))
-            .max(Duration::from_secs(1));
-        d.next_ms = now.saturating_add(every.as_millis() as u64);
-        d.offer = false;
-        self.hub.warn("self_door_down", ending.to_string());
+    /// Whether this session's own server answers a cheap health probe now.
+    pub(crate) fn the_door_answers(&self) -> bool {
+        door_answers(self.provider.as_deref(), &self.cfg)
+    }
+
+    /// Whether a failure that names no restart is one all the same: nothing usable came back, and
+    /// the server does not answer its health either.
+    pub(crate) fn the_door_is_out(&self, e: &letibot_turn::HttpError) -> bool {
+        nothing_usable(e) && !self.the_door_answers()
+    }
+
+    /// The restart window ran out: park the turn on the door and say it once. The session probes it
+    /// from its idle clock and takes the turn up again by itself ([`Self::take_a_due_park`]).
+    pub(crate) fn park_on_the_door(&mut self, host: &str, said: &str) {
+        self.provider_down = None;
+        self.park_on_a_door(host, said, self.door_probe_gap());
         self.note_provider_trouble();
     }
 
-    /// When the after-turn watch next probes, for the idle clock. `None` while the turn is still
-    /// waiting (no watch yet) or when nothing is down.
-    pub(crate) fn comeback_due_at(&self) -> Option<Instant> {
-        let d = self.provider_down.as_ref()?;
-        if d.until_ms == 0 {
-            return None;
-        }
-        let now = letibot_sessionlog::event::now_ms();
-        let wait = d.next_ms.max(d.until_ms).saturating_sub(now);
-        Some(Instant::now() + Duration::from_millis(wait))
+    /// Park the turn on `host`, looked at again after `wait`.
+    pub(crate) fn park_on_a_door(&mut self, host: &str, said: &str, wait: Duration) {
+        let at = self.limit_now_ms().saturating_add(wait.as_millis() as u64);
+        self.limit_park = Some(LimitPark {
+            until_ms: at,
+            reset_ms: at,
+            model: self.model_name(),
+            said: said.to_string(),
+            stated: false,
+            door: Some(host.to_string()),
+        });
+        self.save_limit_state();
+        self.write_limit_row(Some(door_row(host)));
+        self.hub.warn("self_door_down", said.to_string());
     }
 
-    /// Is the watch due now? The cheap question the idle pass asks before probing.
-    pub(crate) fn comeback_due(&self) -> bool {
-        let Some(d) = self.provider_down.as_ref() else {
-            return false;
-        };
-        if d.until_ms == 0 || d.offer {
-            return false;
-        }
-        let now = letibot_sessionlog::event::now_ms();
-        now >= d.next_ms || now >= d.until_ms
+    /// Half the window at most, so a short window is probed inside its own length.
+    fn door_probe_gap(&self) -> Duration {
+        PROBE_EVERY
+            .min(self.cfg.self_door_restart_budget / 2)
+            .max(Duration::from_secs(1))
     }
 
-    /// One look at the after-turn watch from a caller that holds the harness directly: the idle
-    /// pass's own question, answered `true` when the door answered and the offer was filed.
-    #[doc(hidden)]
-    pub fn watch_provider_back(&mut self) -> bool {
-        self.comeback_due() && self.watch_comeback()
-    }
-
-    /// One idle-pass look at the watch. `true` when the door answered and the offer was filed.
-    /// The watch never runs a turn: it only files the notice that offers `/retry`.
-    pub(crate) fn watch_comeback(&mut self) -> bool {
-        let Some(d) = self.provider_down.as_ref() else {
-            return false;
-        };
-        if d.until_ms == 0 {
-            return false;
-        }
-        let now = letibot_sessionlog::event::now_ms();
-        if now < d.next_ms && now < d.until_ms {
-            return false;
-        }
-        if now >= d.until_ms {
-            // The watch is spent. The failed turn is still resumable by hand; nothing keeps
-            // probing a door nobody is waiting for.
-            self.provider_down = None;
-            return false;
-        }
-        if !self.provider.as_deref().is_some_and(|p| p.answers_now()) {
-            if let Some(d) = self.provider_down.as_mut() {
-                d.next_ms = now.saturating_add(PROBE_EVERY.as_millis() as u64);
+    /// Probe the door this session is parked on. `true` lifts the park: the turn may go out.
+    pub(crate) fn the_parked_door_is_back(&mut self) -> bool {
+        if !self.the_door_answers() {
+            let gap = self.door_probe_gap().as_millis() as u64;
+            let at = self.limit_now_ms().saturating_add(gap);
+            // In memory only: a store write every probe of a long outage buys nothing.
+            if let Some(p) = self.limit_park.as_mut() {
+                p.until_ms = at;
+                p.reset_ms = at;
             }
             return false;
         }
-        let Some(d) = self.provider_down.as_mut() else {
-            return false;
-        };
-        let said = format!(
-            "the model server for {} at {} answers again",
-            d.provider, d.host
-        );
-        // The offer stands until a round answers (the lift) or a new wait replaces it.
-        d.until_ms = 0;
-        d.next_ms = 0;
-        d.offer = true;
-        self.hub.warn("provider_back", said);
-        // The offer stands here until a round answers; every other session on the door is lifted
-        // now, since the probe that just answered is proof for it too.
-        self.note_provider_trouble();
+        if let Some(park) = self.lift_the_park() {
+            self.hub.warn(
+                "self_door_back",
+                format!(
+                    "the model server for {} at {} answers again; the turn it stopped goes on.",
+                    park.model,
+                    park.door.as_deref().unwrap_or_default()
+                ),
+            );
+        }
         self.lift_provider_trouble(false);
         true
     }
+
+    /// A round asked for while the turn is parked on a door that is still out: the park's own words,
+    /// and nothing is sent. The prompt is a row already, so the resumed turn answers it.
+    pub(crate) fn still_parked_on_the_door(&mut self) -> Option<String> {
+        let said = self
+            .limit_park
+            .as_ref()
+            .filter(|p| p.door.is_some())?
+            .said
+            .clone();
+        (!self.the_parked_door_is_back()).then_some(said)
+    }
+}
+
+/// Whether this session's model server is one of ours: a provider marked self-hosted, or the local
+/// endpoint, which is what a session with no backend seated talks to.
+pub(crate) fn is_our_door(
+    provider: Option<&dyn letibot_backend::MessagesBackend>,
+    cfg: &crate::config::Config,
+) -> bool {
+    match &cfg.provider {
+        Some(p) => p.self_hosted(cfg.providers_file.as_deref()),
+        None => provider.is_none(),
+    }
+}
+
+fn door_answers(
+    provider: Option<&dyn letibot_backend::MessagesBackend>,
+    cfg: &crate::config::Config,
+) -> bool {
+    match provider {
+        Some(p) => p.answers_now(),
+        None => {
+            letibot_provider::reach::answers_now(&format!("http://{}/", cfg.endpoint.authority()))
+        }
+    }
+}
+
+/// Whether a failure brought no answer at all, whatever its reason.
+fn nothing_usable(e: &letibot_turn::HttpError) -> bool {
+    match e {
+        letibot_turn::HttpError::Io(_) | letibot_turn::HttpError::Malformed(_) => true,
+        letibot_turn::HttpError::Status { code, .. } => *code >= 500,
+    }
+}
+
+/// The door a summary turn runs against. Its round is not the turn loop's, so it waits its server
+/// out here, by the same probe and the same budget.
+pub(crate) struct SummaryDoor<'a> {
+    pub(crate) answerer: &'a letibot_turn::compaction::Answerer<'a>,
+    pub(crate) hub: &'a std::sync::Arc<letibot_sessionlog::hub::Hub>,
+    pub(crate) provider: Option<&'a dyn letibot_backend::MessagesBackend>,
+    pub(crate) cfg: &'a crate::config::Config,
+    waited: std::cell::Cell<Duration>,
+    /// Bounded like a round's: a summary the server dies on every time is not sent for ever.
+    resends: std::cell::Cell<u32>,
+}
+
+impl<'a> SummaryDoor<'a> {
+    pub(crate) fn new(
+        answerer: &'a letibot_turn::compaction::Answerer<'a>,
+        hub: &'a std::sync::Arc<letibot_sessionlog::hub::Hub>,
+        provider: Option<&'a dyn letibot_backend::MessagesBackend>,
+        cfg: &'a crate::config::Config,
+    ) -> SummaryDoor<'a> {
+        SummaryDoor {
+            answerer,
+            hub,
+            provider,
+            cfg,
+            waited: Default::default(),
+            resends: Default::default(),
+        }
+    }
+
+    /// Wait for a server of ours that is out. `true` when it answers again and the summary may be
+    /// asked once more; `false` for any other failure, a spent budget, a stop or a closed session.
+    pub(crate) fn came_back(&self, e: &letibot_turn::HttpError) -> bool {
+        if !is_our_door(self.provider, self.cfg)
+            || self.cfg.http_retries == 0
+            || self.resends.get() >= super::turns::MID_REQUEST_RESENDS
+            || !nothing_usable(e)
+            || door_answers(self.provider, self.cfg)
+        {
+            return false;
+        }
+        let budget = self.cfg.self_door_restart_budget;
+        let host = self
+            .provider
+            .map_or_else(|| self.cfg.endpoint.authority(), |p| p.authority());
+        self.hub.warn(
+            "self_door_waiting",
+            format!(
+                "the model server at {host} went away under the summary; waiting for it to come \
+                 back, for up to {}. esc esc stops the wait.",
+                crate::restart::span(budget)
+            ),
+        );
+        let mut probe = 0;
+        while self.waited.get() < budget {
+            let gap = letibot_http::retry::self_door_probe(probe).min(budget - self.waited.get());
+            probe += 1;
+            let until = std::time::Instant::now() + gap;
+            while std::time::Instant::now() < until {
+                if self.hub.is_closed() || self.hub.has_queued_interrupt() {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            self.waited.set(self.waited.get() + gap);
+            if door_answers(self.provider, self.cfg) {
+                self.hub.warn(
+                    "self_door_back",
+                    format!(
+                        "the model server at {host} answers again; the summary is asked again."
+                    ),
+                );
+                self.resends.set(self.resends.get() + 1);
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// The status row while parked on a server that is out.
+pub(crate) fn door_row(host: &str) -> String {
+    format!("waiting for the model server at {host} - esc ends the turn, /models switches")
 }
 
 #[cfg(test)]
