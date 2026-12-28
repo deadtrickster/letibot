@@ -1,7 +1,8 @@
 //! A real daemon in this process over a SCRIPTED fake provider, for the head-api tests. The
 //! provider answers each round from a queue, so a test can script a tool call, a question, a
 //! held stream or an answer after a card. The socket sits at the standard keyed rundir path so
-//! the head-api server finds it the way it finds every daemon's.
+//! the head-api server finds it the way it finds every daemon's; [`short_rundir`] keeps that path
+//! bindable under any temp dir.
 #![allow(dead_code)]
 
 use std::collections::VecDeque;
@@ -286,6 +287,17 @@ fn answer(mut stream: TcpStream, script: Script) -> std::io::Result<()> {
     }
 }
 
+/// `<root>/run/letibot`, reached through a short link when a socket in it would not fit
+/// `sun_path`. The room asked for is the longest name a daemon binds there: `<key>-peer.sock`.
+fn short_rundir(root: &Path) -> PathBuf {
+    let head = format!("letibot/{}.sock", letibot_bridge::daemon::key(root));
+    let longest = letibot_sessionlog::server::peer_socket_path(Path::new(&head));
+    letibot_sessionlog::testing::socket_path(&root.join("run"), &longest.to_string_lossy())
+        .parent()
+        .expect("the socket is in a directory")
+        .to_path_buf()
+}
+
 /// The daemon, the fake provider, the store and the paths they share.
 pub struct World {
     pub dir: TempDir,
@@ -360,6 +372,7 @@ impl World {
         let root = dir.path().to_path_buf();
         std::fs::create_dir_all(root.join("config/letibot")).expect("config dir");
         std::fs::create_dir_all(root.join("run/letibot")).expect("rundir");
+        let rundir = short_rundir(&root);
         // Every door's key variable is named `*_API_KEY` (preset `key_env` and `alt_envs` alike).
         // A scripted world knows no door but the one it writes: a key from the runner's shell would
         // add that door to the daemon's picker, and the golden of that list along with it.
@@ -371,7 +384,7 @@ impl World {
         unsafe {
             std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
             std::env::set_var("XDG_DATA_HOME", root.join("data"));
-            std::env::set_var("XDG_RUNTIME_DIR", root.join("run"));
+            std::env::set_var("XDG_RUNTIME_DIR", rundir.parent().expect("its base"));
             std::env::set_var("LETIBOT_STORE", root.join("sessions.db"));
             for k in keys {
                 std::env::remove_var(&k);
@@ -401,7 +414,6 @@ impl World {
         unsafe {
             std::env::set_var("LETIBOT_HOSTS", &hosts);
         }
-        let rundir = root.join("run/letibot");
         let socket = rundir.join(format!("{}.sock", letibot_bridge::daemon::key(&worktree)));
         // SAFETY: as above. The hash is taken from the folder as given, and `daemon::resolve`
         // canonicalises the path first, so a bridge that resolves this folder would look for
@@ -590,5 +602,11 @@ impl Drop for World {
         }
         // A daemon in this process never exits, so its sessions, store and threads go only here.
         self.registry.release();
+        // `short_rundir`'s link, when it made one; a real `run` goes with the world's directory.
+        if let Some(run) = self.rundir.parent()
+            && run.is_symlink()
+        {
+            let _ = std::fs::remove_file(run);
+        }
     }
 }
