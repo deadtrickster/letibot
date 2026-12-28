@@ -335,11 +335,24 @@ fn a_cloud_door_that_refuses_still_fails_fast() {
     );
 }
 
-/// The server restarts while the request waits in its queue: the body ends before a seat. The
-/// place went with the connection, so the round is sent again and the turn is answered.
-#[test]
-fn a_self_door_that_cuts_a_queued_request_is_asked_again_and_the_turn_answers() {
-    let scratch = letibot_sessionlog::testing::scratch("letibot-self-door-queue-cut");
+/// What a cut door says of the place before it closes, as one chunk with no last chunk after it.
+fn cut_at(mut s: TcpStream, place: &str) {
+    let line = format!(": queued {place}\n");
+    let _ = write!(
+        s,
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+         X-Llama-Queue-Position: 19\r\nX-Llama-Queue-Depth: 19\r\n\
+         Transfer-Encoding: chunked\r\n\r\n{:x}\r\n{line}\r\n",
+        line.len()
+    );
+    let _ = s.flush();
+    std::thread::sleep(Duration::from_millis(300));
+}
+
+/// Run one turn at a self door that cuts the first `cuts.len()` sends in its queue, each at its
+/// place, and answers the next. The sends counted, and what was said.
+fn cut_in_the_queue(tag: &str, cuts: &'static [&'static str]) -> (u64, Vec<String>) {
+    let scratch = letibot_sessionlog::testing::scratch(&format!("letibot-self-door-{tag}"));
     let dir = scratch.join("letibot");
     std::fs::create_dir_all(&dir).expect("config dir");
     let listener = TcpListener::bind("127.0.0.1:0").expect("an ephemeral port");
@@ -372,21 +385,17 @@ fn a_self_door_that_cuts_a_queued_request_is_asked_again_and_the_turn_answers() 
                 let _ = answer_probe(s);
                 continue;
             }
-            if seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0 {
-                answer(s);
-                continue;
+            let n = seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            match cuts.get(n as usize) {
+                Some(place) => cut_at(s, place),
+                None => answer(s),
             }
-            let _ = s.write_all(
-                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
-                  X-Llama-Queue-Position: 19\r\nX-Llama-Queue-Depth: 19\r\n\
-                  Transfer-Encoding: chunked\r\n\r\nf\r\n: queued 18/19\n\r\n",
-            );
-            let _ = s.flush();
-            std::thread::sleep(Duration::from_millis(300));
         }
     });
 
-    let cfg = config(&scratch, "queuecut", "selfy");
+    let mut cfg = config(&scratch, tag, "selfy");
+    // Only the door's own wait may carry the turn, not a long wait after a spent ladder.
+    cfg.endpoint_waits = Vec::new();
     let parts = Parts::load(&cfg).expect("parts load");
     let hub = Hub::new(cfg.session_id.clone());
     let mut h = Harness::open(&parts, cfg, hub.clone()).expect("session opens");
@@ -396,9 +405,28 @@ fn a_self_door_that_cuts_a_queued_request_is_asked_again_and_the_turn_answers() 
     .expect("a turn runs");
     let said = warnings(&hub);
     assert!(out.is_ok(), "{out:?}; warnings: {said:?}");
-    assert_eq!(sends.load(std::sync::atomic::Ordering::SeqCst), 2);
-    assert!(
-        !said.iter().any(|s| s.starts_with("door_queue_stalled:")),
-        "a cut connection is not a stalled queue: {said:?}"
+    (sends.load(std::sync::atomic::Ordering::SeqCst), said)
+}
+
+/// The server restarts while the request waits in its queue: the body ends before a seat, so the
+/// round is sent again and the turn is answered.
+#[test]
+fn a_self_door_that_cuts_a_queued_request_is_asked_again_and_the_turn_answers() {
+    assert_eq!(cut_in_the_queue("queuecut", &["18/19"]).0, 2);
+}
+
+/// A router reloaded over and over under one queued request, once while it held the seat at #0.
+/// No seat was given, so this prompt broke nothing and no count of cuts ends the turn.
+#[test]
+fn a_self_door_that_cuts_the_queue_again_and_again_never_fails_the_turn() {
+    let (sends, said) = cut_in_the_queue(
+        "queuecuts",
+        &["18/19", "0/6", "5/6", "4/6", "3/6", "2/6", "1/6"],
     );
+    assert_eq!(sends, 8, "{said:?}");
+    let waits = said
+        .iter()
+        .filter(|s| s.starts_with("self_door_waiting:"))
+        .count();
+    assert_eq!(waits, 1, "the wait is said once: {said:?}");
 }

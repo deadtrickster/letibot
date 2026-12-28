@@ -389,6 +389,32 @@ fn an_unknown_section_in_the_user_file_keeps_every_known_setting() {
     );
 }
 
+/// `queue_stall_seconds` is a key older files carry. It loads at every table and level, whatever its
+/// value, changes nothing, and is said once per file.
+#[test]
+fn a_queue_stall_key_loads_and_is_said_to_do_nothing() {
+    let dir = project_dir("queue_stall_ignored");
+    let path = write_file(
+        &dir,
+        "[provider]\nqueue_stall_seconds = 0\n\
+         [provider.darwin]\nfirst_byte_seconds = 1800\nqueue_stall_seconds = 1800\n",
+    );
+    for level in [Level::User, Level::Project] {
+        let cfg = LeticodeConfig::load_as(&path, level).expect("an old file still loads");
+        let d = cfg.deadlines("darwin", Some("darwin"));
+        assert_eq!(d.first_byte.as_secs(), 1800, "the key beside it still applies");
+        let [said] = cfg.skipped_sections.as_slice() else {
+            panic!("one sentence for the file: {:?}", cfg.skipped_sections);
+        };
+        assert!(
+            said.contains("queue_stall_seconds")
+                && said.contains("ignored")
+                && said.contains(&path.display().to_string()),
+            "{said}"
+        );
+    }
+}
+
 /// The other half of the rule: a PROJECT file still refuses an unknown `[section]`. It comes
 /// from a repository, so what a checkout may write does not soften because a newer build
 /// added a table.
