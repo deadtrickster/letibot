@@ -24,9 +24,8 @@ pub fn cap_session_rows<T>(rows: Vec<T>, key: impl Fn(&T) -> (bool, u64)) -> Vec
 }
 
 /// [`cap_session_rows`] for a host that has already spent part of the feed's budget on rows of its
-/// own: keep at most `most` of `rows`, by the same rule, in the same order. A host that cuts a feed
-/// in two groups - the sessions a person is in, and the ones put away - spends one allowance and
-/// must be able to say how much of it is left.
+/// own: keep at most `most` of `rows`, by the same rule, in the same order. A host cutting one
+/// allowance across groups must be able to say how much of it is left.
 pub fn cap_rows<T>(rows: Vec<T>, most: usize, key: impl Fn(&T) -> (bool, u64)) -> Vec<T> {
     if rows.len() <= most {
         return rows;
@@ -626,9 +625,8 @@ pub struct ChatMessage {
 pub const PINNED: &str = "📌";
 
 /// The facts a line's marks add beside its `#seq`: the pin glyph when it is pinned, then each
-/// reaction word with how many reacted (`+1×3`), in the room's word order. The rule lives beside
-/// the feed because two readers draw it - this head's own adapter and the built-in chat layer -
-/// and two answers to one question is the drift the feed exists to end.
+/// reaction word with how many reacted (`+1×3`), in the room's word order. It lives here because
+/// two readers draw it, and two answers to one question is the drift the feed exists to end.
 pub fn mark_facts(
     pinned: bool,
     reactions: &std::collections::BTreeMap<String, u32>,

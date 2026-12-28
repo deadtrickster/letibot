@@ -580,8 +580,8 @@ fn room_message(text: &str) -> Option<Lines> {
     let (seq, room, after) = room_head(text)?;
     // The room's own fold of older lines carries no sender: `#41 [project] digest`.
     let who = sender_of(after);
-    // The body as it arrived, flattened. NOT cut at its first clause: a body the room carried whole
-    // IS the message, and a body it could not carry is the pointer naming how to read the rest
+    // The body as it arrived, flattened. Not cut at its first clause: a body the room carried whole
+    // is the message, and a body it could not carry is the pointer naming how to read the rest
     // (`room read #N`). A clause cut would hide both.
     let g = flat(&quoted_text(text));
     let lead = match who.is_empty() {
@@ -612,12 +612,9 @@ fn sender_of(after: &str) -> &str {
         .unwrap_or_default()
 }
 
-/// A room line for a head that draws the body ITSELF when the card's one line cannot hold it: the
-/// phrase naming who said it and where (`chat dead · #41 in project`, or `chat project digest`), and
-/// the body as the lines it was written in. `None` for anything that is not a room line.
-///
-/// A room files a post it cannot carry whole, so a body that reached this row is one a reader can
-/// read here; the card's one line is what a narrow terminal cuts.
+/// A room line as a head draws it: the phrase naming who said it and where (`chat dead · #41 in
+/// project`), and the body as the lines it was written in. `None` for anything that is not a room
+/// line. The card's one line is what a narrow terminal cuts.
 pub fn room_chat(text: &str) -> Option<(String, Vec<&str>)> {
     let (seq, room, after) = room_head(text)?;
     let who = sender_of(after);

@@ -48,14 +48,12 @@ pub const UNANSWERED: &str =
 pub const ARCHIVED_BUCKET: &str = "archived";
 pub const ARCHIVED_KEY: &str = "groups/archived";
 
-/// The last line of a capped list: how many sessions the feed could not hold. A number a reader
-/// can act on is not the same fact as a list that silently stops. The count is the WHOLE feed's - the
-/// session a person is in and the ones put away are cut separately against ONE allowance - so the
-/// sentence does not also name how many rows the list carries: that arithmetic is the host's, and a
-/// number repeated here is a second copy of it.
+/// The last line of a capped list: how many sessions the feed could not hold. The count is the
+/// whole feed's, because the groups are cut against one allowance, so it does not also name how
+/// many rows the list carries - that arithmetic is the host's, and a copy here would drift.
 pub fn more(count: usize) -> String {
-    // The door, named: the 12-24 sweep read `4619 more sessions not shown` as a dead end. A
-    // session the list cannot hold is still one `/switch` away, by number, id or part of its name.
+    // Named, so the tail is not a dead end: a session the list cannot hold is still one `/switch`
+    // away, by number, id or part of its name.
     format!(
         "{count} more session{} not shown · /switch NAME reaches one",
         if count == 1 { "" } else { "s" }
@@ -63,10 +61,8 @@ pub fn more(count: usize) -> String {
 }
 
 /// The list's title with where the cursor stands in it - `sessions in this daemon · row 3 of 14`.
-/// A list longer than the screen has to say how long it is and where on it a reader is, or a page
-/// key is a key with no answer on the screen. `row` is the word: the list holds groups as well as
-/// sessions, and sessions of other projects and of the store's past, so `(3/14)` read as *the third
-/// of this daemon's fourteen sessions* and was wrong on both counts (the sweep's US-115).
+/// `row` is the word: the list holds groups as well as sessions, and sessions of other projects, so
+/// a bare `(3/14)` reads as a count of this daemon's sessions and is wrong on both counts.
 pub fn counter(at: usize, of: usize) -> String {
     counter_in(TITLE, at, of)
 }
