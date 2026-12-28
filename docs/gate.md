@@ -389,3 +389,10 @@ opened from watcher, link and client threads a test never joins, where a panic i
 an answer that never comes; an abort cannot be missed by being on the wrong thread. Fix it by giving
 the test the data directory it means - `letibot_testenv::isolate_data()` for a bridge's seat, a
 tempdir in `XDG_DATA_HOME`, or `--store`.
+
+## A test does not list the box's Claude Code
+
+A `claude` on `PATH` adds the `claude/*` rows to every model list. `LETIBOT_NO_CLAUDE_CODE=1` turns
+the engine off whatever `PATH` holds; the scripted world of the head-api tests sets it, and
+`letibot_testenv::command` keeps it for a daemon a test starts. A test about the engine puts a fake
+`claude` on `PATH` and removes the switch.

@@ -2904,6 +2904,7 @@ mod tests {
         let path = std::env::var_os("PATH").unwrap_or_default();
         let dirs = std::iter::once(bin.clone()).chain(std::env::split_paths(&path));
         env.set("PATH", std::env::join_paths(dirs).expect("a PATH"));
+        env.remove(letibot_paths::NO_CLAUDE_CODE);
         let l = models_listing("local — x").join("\n");
         let _ = std::fs::remove_dir_all(&bin);
         for name in [

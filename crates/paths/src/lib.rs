@@ -125,6 +125,20 @@ pub fn start_record_at(session: &str) -> Option<PathBuf> {
 /// and the head are installed as release bins - so an agent's `cargo test` needs no ceremony.
 pub const REFUSE_DEFAULT_STORE: &str = "LETIBOT_REFUSE_DEFAULT_STORE";
 
+/// Says this process has no Claude Code, whatever is on `PATH`: a list a test asserts on must not
+/// carry the rows of the box it runs on. Unset, empty and `0` leave the answer to `PATH`.
+pub const NO_CLAUDE_CODE: &str = "LETIBOT_NO_CLAUDE_CODE";
+
+/// Does [`NO_CLAUDE_CODE`] turn Claude Code off here?
+pub fn claude_code_is_off() -> bool {
+    claude_code_is_off_given(std::env::var_os(NO_CLAUDE_CODE).as_deref())
+}
+
+/// [`claude_code_is_off`] with the reading handed in, so its test sets no variable.
+fn claude_code_is_off_given(flag: Option<&std::ffi::OsStr>) -> bool {
+    flag.is_some_and(|v| !v.is_empty() && v != "0")
+}
+
 /// May this process not fall back to the default data directory? Unset, a debug build says yes and
 /// a release build no; `0` says no to both, so a debug run that means the operator's store says so
 /// in one word, and `1` guards a release test run.
@@ -411,6 +425,16 @@ mod tests {
             refuses_default_store_given(Some("")),
             cfg!(debug_assertions)
         );
+    }
+
+    #[test]
+    fn only_a_set_switch_turns_claude_code_off() {
+        let off = |v: Option<&str>| claude_code_is_off_given(v.map(std::ffi::OsStr::new));
+        assert!(off(Some("1")));
+        assert!(off(Some("true")));
+        assert!(!off(Some("0")));
+        assert!(!off(Some("")));
+        assert!(!off(None));
     }
 
     /// The store's own directory, a file of it and a project file under it are all refused; a

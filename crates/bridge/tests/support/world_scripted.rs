@@ -377,6 +377,8 @@ impl World {
                 std::env::remove_var(&k);
             }
             std::env::remove_var("LETIBOT_MODE");
+            // A `claude` on the runner's PATH would add its rows to every model list.
+            std::env::set_var(letibot_paths::NO_CLAUDE_CODE, "1");
         }
         let worktree = root.join("worktree");
         std::fs::create_dir_all(&worktree).expect("worktree");
