@@ -13967,3 +13967,94 @@ fn save_as_project_appends_a_row_and_keeps_the_file() {
         "a refusal writes nothing"
     );
 }
+
+/// A package over two projects: one row for the task, a change in each, and each project lists it.
+#[test]
+fn a_package_is_read_whole_and_under_each_of_its_projects() {
+    use letibot_tokencore::store::{ChangeState, OwnerKind, OwnerRow, PackageChange, PackageRow};
+    let _env = lock_env();
+    let world = World::start("packages", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("packages");
+    registry(
+        &world,
+        "[project.letibot]\nfolders = { lab2x1 = \"/w/letibot\" }\n\
+         [project.rano]\nfolders = { lab2x1 = \"/w/rano\" }\n\
+         [project.letichat]\nfolders = { lab2x1 = \"/w/letichat\" }\n",
+    );
+    let change = |project: &str, state| PackageChange {
+        project: project.into(),
+        repo: format!("/w/{project}"),
+        branch: "pk/12345678/fix".into(),
+        base_sha: "a".repeat(40),
+        state,
+        created_ms: 10,
+        updated_ms: 20,
+    };
+    let store = Store::open(&world.store_path).expect("the store");
+    store
+        .put_owner(&OwnerRow::live("s-pkg-1", OwnerKind::Package, None, 10))
+        .unwrap();
+    store
+        .put_package(&PackageRow {
+            id: "s-pkg-1".into(),
+            name: "fix".into(),
+            created_ms: 10,
+            updated_ms: 20,
+            changes: vec![
+                change("letibot", ChangeState::Pushed),
+                change("rano", ChangeState::Landed),
+            ],
+        })
+        .expect("stored");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let get = |path: &str| {
+        let (status, text) = call(addr, "GET", path, Some(TOKEN_A), None);
+        (
+            status,
+            serde_json::from_str::<Value>(&text).unwrap_or(Value::Null),
+        )
+    };
+    let json_change = |project: &str, state: &str| {
+        json!({
+            "project": project,
+            "repo": format!("/w/{project}"),
+            "branch": "pk/12345678/fix",
+            "base_sha": "a".repeat(40),
+            "state": state,
+            "created_ms": 10,
+            "updated_ms": 20,
+        })
+    };
+    let want = json!({
+        "id": "s-pkg-1",
+        "name": "fix",
+        "state": "pushed",
+        "owner_state": "live",
+        "created_ms": 10,
+        "updated_ms": 20,
+        "changes": [json_change("letibot", "pushed"), json_change("rano", "landed")],
+    });
+    let (status, v) = get("/v1/packages");
+    assert_eq!((status, &v), (200, &json!({ "packages": [want] })));
+    let (status, v) = get("/v1/packages/s-pkg-1");
+    assert_eq!((status, &v), (200, &want));
+    let (status, v) = get("/v1/packages/s-nope");
+    assert_eq!(
+        (status, v["error"]["code"].as_str()),
+        (404, Some("no_package")),
+        "{v}"
+    );
+    for (project, packages) in [
+        ("letibot", json!([want])),
+        ("rano", json!([want])),
+        ("letichat", json!([])),
+    ] {
+        let (status, v) = get(&format!("/v1/projects/{project}"));
+        assert_eq!(status, 200, "{v}");
+        assert_eq!(v["packages"], packages, "{project}: {v}");
+    }
+    let (status, _) = call(addr, "GET", "/v1/packages", Some(TOKEN_B), None);
+    assert_eq!(status, 403, "owner-only");
+    let (status, _) = call(addr, "POST", "/v1/packages", Some(TOKEN_A), Some("{}"));
+    assert_eq!(status, 405);
+}

@@ -23,6 +23,7 @@ const SOURCES: &[(&str, &str)] = &[
     ("modes.rs", include_str!("modes.rs")),
     ("names.rs", include_str!("names.rs")),
     ("owners.rs", include_str!("owners.rs")),
+    ("packages.rs", include_str!("packages.rs")),
     ("procs.rs", include_str!("procs.rs")),
     ("prompts.rs", include_str!("prompts.rs")),
     ("queues.rs", include_str!("queues.rs")),

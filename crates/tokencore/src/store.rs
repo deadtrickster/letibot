@@ -65,6 +65,7 @@ pub use marks::{StaleSelection, StoredSelection};
 mod changed;
 mod chunks;
 mod owners;
+mod packages;
 mod procs;
 mod prompts;
 mod recall;
@@ -82,6 +83,7 @@ pub use owners::{
     HoldingClass, HoldingRow, HoldingState, OWNERS_SQL, OwnerKind, OwnerRow, OwnerState, ReapAct,
     ReapEvent,
 };
+pub use packages::{ChangeState, PACKAGES_SQL, PackageChange, PackageRow};
 pub use procs::{Check, PROCS_SQL, ProcState, ProcessRecord};
 pub use prompts::{PROMPTS_SQL, QueuedPrompt};
 pub use recall::{RECALL_SQL, RecallUnit};

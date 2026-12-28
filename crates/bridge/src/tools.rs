@@ -4723,4 +4723,60 @@ mod tests {
             assert!(!CHAT_HEAD_VERBS.contains(&verb), "{verb} is out: {why}");
         }
     }
+
+    /// A package's record is written with its worktree: one change, in the project the registry
+    /// says its repository is, on the branch and the base that were cut.
+    #[test]
+    fn a_package_start_records_its_change() {
+        use letibot_tokencore::store::ChangeState;
+        let mut env = letibot_testenv::EnvGuard::lock();
+        let dir = letibot_testenv::TempDir::new("letibot-package-record");
+        let root = dir.path().canonicalize().expect("the scratch");
+        let repo = root.join("checkout");
+        std::fs::create_dir_all(&repo).unwrap();
+        env.set("LETIBOT_GC_ROOT", root.join("gc"))
+            .set("XDG_CONFIG_HOME", root.join("config"));
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .current_dir(&repo)
+                .args(args)
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@t")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@t")
+                .output()
+                .expect("git runs");
+            assert!(out.status.success(), "{args:?}: {out:?}");
+        };
+        git(&["init", "-q"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "first"]);
+        std::fs::create_dir_all(root.join("config/letibot")).unwrap();
+        std::fs::write(
+            root.join("config/letibot/projects.toml"),
+            format!(
+                "[project.demo]\nfolders = {{ {:?} = {:?} }}\n",
+                crate::head_api::seats::seat_host(),
+                repo.display().to_string()
+            ),
+        )
+        .unwrap();
+        let store_at = root.join("sessions.db");
+        let b = Bridge::new().with_names(store_at.clone(), &repo);
+        let made = b
+            .package_worktree(&repo.display().to_string(), "fix it", Some("head"))
+            .expect("the package's worktree");
+        let store = crate::store::open(&store_at, "package", None).unwrap();
+        let p = store.package(&made.id).unwrap().expect("the record");
+        assert_eq!(p.name, "fix-it");
+        assert_eq!(p.changes.len(), 1);
+        let c = &p.changes[0];
+        assert_eq!(c.project, "demo");
+        assert_eq!(c.repo, repo.display().to_string());
+        let head =
+            std::fs::read_to_string(repo.join(".git/worktrees").join(&made.name).join("HEAD"))
+                .expect("the worktree's HEAD");
+        assert_eq!(head.trim(), format!("ref: refs/heads/{}", c.branch));
+        assert_eq!(c.base_sha, made.base_sha);
+        assert_eq!(c.state, ChangeState::Briefed);
+    }
 }
