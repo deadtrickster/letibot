@@ -22,16 +22,6 @@ fn replied(text: &str) -> App {
     a
 }
 
-/// Every URL on the frame, in order.
-fn urls(screen: &str) -> Vec<String> {
-    screen
-        .split("\u{1b}]8;;")
-        .skip(1)
-        .filter_map(|rest| rest.split_once("\u{1b}\\").map(|(u, _)| u.to_string()))
-        .filter(|u| !u.is_empty())
-        .collect()
-}
-
 fn refs() -> crate::app::ghlinks::GitRefs {
     crate::app::ghlinks::GitRefs {
         slug: "stroppy-io/stroppy".into(),

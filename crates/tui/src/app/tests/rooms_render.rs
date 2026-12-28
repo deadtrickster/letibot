@@ -603,8 +603,17 @@ fn a_link_is_an_osc8_link_when_links_are_on() {
     );
     let all = a.screen(100, 24).join("\n");
     assert!(
-        all.contains("\u{1b}]8;;https://example.com/x"),
+        urls(&all).iter().any(|u| u == "https://example.com/x"),
         "the URL is a link: {all:?}"
+    );
+    // And the path in the same message is a `rano://` link, not a `file://` one: the reader of a
+    // room's history is not the machine the file is on.
+    assert!(
+        urls(&all)
+            .iter()
+            .any(|u| u.starts_with("rano://") && u.ends_with("/crates/tui/src/ui/chat/mod.rs:12")),
+        "the path is a rano link: {:?}",
+        urls(&all)
     );
     a.set_features(rano::term::Features::default());
     let plain = a.screen(100, 24).join("\n");

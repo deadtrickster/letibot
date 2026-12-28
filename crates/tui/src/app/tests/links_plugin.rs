@@ -165,16 +165,6 @@ fn a_frame_over(project: &Path, mode: Mode, text: &str) -> (App, Arc<Mutex<Vec<V
     (a, asked)
 }
 
-/// Every URL on the frame, in order.
-fn urls(screen: &str) -> Vec<String> {
-    screen
-        .split("\u{1b}]8;;")
-        .skip(1)
-        .filter_map(|rest| rest.split_once("\u{1b}\\").map(|(u, _)| u.to_string()))
-        .filter(|u| !u.is_empty())
-        .collect()
-}
-
 /// The words a call was asked about.
 fn words_of(input: &Value) -> Vec<String> {
     input["words"]

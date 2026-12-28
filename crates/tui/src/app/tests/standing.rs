@@ -439,9 +439,10 @@ fn a_note_edited_while_the_pane_is_open_makes_the_pane_ask_again() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// The path on a note's row is a link the terminal opens (OSC 8). The row names the path the
-/// prompt's section carries and `rano::term::links::file_url` turns it into the URL; a terminal
-/// that does not speak links gets the row it always got, byte for byte, which is asserted too.
+/// The path on a note's row is a link the terminal opens (OSC 8): the row names the path the
+/// prompt's section carries, and the frame carries it as a `rano://` URL (`app::ranolinks`) so a
+/// click on the reader's machine opens the file in rano on the box that holds it. A terminal that
+/// does not speak links gets the row it always got, byte for byte, which is asserted too.
 #[test]
 fn a_notes_path_on_the_row_is_a_link_the_terminal_can_open() {
     let d = corpus("link");
@@ -461,16 +462,14 @@ fn a_notes_path_on_the_row_is_a_link_the_terminal_can_open() {
     )]));
     let screen = a.screen(140, 24).join("\n");
     assert!(screen.contains("clickable.md"), "{screen}");
-    // The URL the row carries, read off the row: everything between the opener and its `ST`.
-    let opener = screen
-        .find("\u{1b}]8;;")
-        .map(|at| &screen[at + "\u{1b}]8;;".len()..])
-        .and_then(|rest| rest.split_once("\u{1b}\\"))
-        .map(|(url, _)| url.to_string());
-    let url = opener.expect("the row's path is not a link");
+    // The URL the row carries, read off the row: the opener's parameters are not its URL.
+    let url = urls(&screen)
+        .into_iter()
+        .find(|u| u.contains("clickable.md"))
+        .expect("the row's path is not a link");
     assert!(
-        url.starts_with("file://") && url.ends_with(&p.display().to_string()),
-        "the link is not the file's URL: {url:?}"
+        url.starts_with("rano://") && url.ends_with(&p.display().to_string()),
+        "the link is not the file's rano URL: {url:?}"
     );
 
     // The same frame on a terminal that does not speak OSC 8 carries no sequence at all.
