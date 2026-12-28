@@ -1,9 +1,6 @@
 //! The production door for plugin modules: one `Loader`, and one compiled module per distinct
-//! module in the process, keyed by the SHA-256 of its bytes. This crate is the wasm engine behind
-//! `letibot_plugins`' `Loader` seam, so that crate stays free of one.
-//!
-//! It is also where a host registers rano's PDF renderers ([`pdf`]), for the same reason: rano is
-//! here, both the daemon and the head need it, and `letibot_transcript` cannot name it.
+//! module in the process, keyed by the SHA-256 of its bytes - the wasm engine behind
+//! `letibot_plugins`' `Loader` seam, and where a host registers rano's PDF renderers ([`pdf`]).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -236,15 +233,9 @@ impl Module for RanoModule {
 }
 
 impl RanoModule {
-    /// What the call just made burned, as rano reports it: fuel CONSUMED, and this call's own.
-    ///
-    /// `Plugin::last_fuel` is *HOOK_FUEL minus what the store had left, so an out-of-fuel hook reads
-    /// as the whole budget* (rano `src/plugin.rs`) - wasmtime's `get_fuel` being what the store has
-    /// left - and `call_bytes` stores zero before anything else: *A call that never ran a guest must
-    /// not report the previous call's fuel as its own.* So a call refused before its guest ran reads
-    /// zero however much the one before it burned, and the stack's *spent* verdict (the fuel at the
-    /// budget) is always this call's own doing - a layer that runs out in five milliseconds really
-    /// did, which is what the operator's queue pane did on 2026-11-30.
+    /// What the call just made burned, as rano reports it: fuel consumed, and this call's own.
+    /// `call_bytes` zeroes the store before a guest runs, so a call that never ran one reads zero,
+    /// and the stack's spent verdict is always this call's own doing.
     fn burnt(&self) -> u64 {
         self.plugin.last_fuel()
     }
