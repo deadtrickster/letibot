@@ -2304,6 +2304,14 @@ fn stored_here(d: &daemon::Daemon, session: &str) -> bool {
     root == d.workspace || daemon::workspace_of(root).is_ok_and(|w| w == d.workspace)
 }
 
+/// Where the session's row says its tools last ran. `None` is no record, or one this build cannot
+/// read: the daemon asks the same row at its start, and refuses there with the reason.
+fn recorded_placement(d: &daemon::Daemon, session: &str) -> Option<Placement> {
+    let store = crate::store::open_read(&d.store, "session", Some(&d.workspace)).ok()?;
+    let recorded = store.session_placement(session).ok()??;
+    Placement::parse(&recorded).ok()
+}
+
 /// Move a head whose connection the daemon closed from the held map to `gone`, so the next call on its session
 /// reopens it. Only `me`: a newer head may hold the id. A session `stop` closed is not retired.
 /// Answers the head's outbox when it was retired.
@@ -2341,7 +2349,7 @@ fn retire(
 
 /// The daemon of `worktree` and the session id it names, starting that daemon on `session` when
 /// it is down and the store has the session for this folder. `placement` is the one a session
-/// this bridge held last ran under; `None` is the folder's own. One daemon per folder is
+/// this bridge held last ran under; `None` is the one its row records. One daemon per folder is
 /// harnessd's own folder claim, so a start that races another one is refused there and not here.
 pub(crate) fn daemon_for_session(
     worktree: &str,
@@ -2363,13 +2371,11 @@ pub(crate) fn daemon_for_session(
                 d.socket.display()
             ));
         }
-        d = daemon::ensure_with(
-            Path::new(worktree),
-            None,
-            DEFAULT_MODE,
-            placement.unwrap_or(&Placement::Host),
-            Some(&session),
-        )?;
+        let at = placement
+            .cloned()
+            .or_else(|| recorded_placement(&d, &session))
+            .unwrap_or(Placement::Host);
+        d = daemon::ensure_with(Path::new(worktree), None, DEFAULT_MODE, &at, Some(&session))?;
     }
     Ok((d, session))
 }
