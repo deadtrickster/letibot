@@ -4457,17 +4457,11 @@ impl Harness {
             // while it loads - waits out its own bound instead of three quick tries. Read here
             // because the outage row's bound depends on it.
             let spoke_now = spoke.load(Ordering::SeqCst);
-            // Cut in the door's queue, before a seat: the door restarted, whatever the prompt is.
-            let cut_in_line = matches!(
-                &e,
-                letibot_turn::HttpError::Io(io)
-                    if letibot_provider::queue_position::is_cut_in_line(io.kind())
-            );
             // A router's `502` for a request its backend held for a while is that backend going down
             // under it. A quick one is a backend that was not there, which no prompt caused.
             let backend_died = matches!(&e, letibot_turn::HttpError::Status { code: 502, .. })
                 && sent_at.elapsed() >= BACKEND_HELD_IT;
-            let closed_mid = !cut_in_line && (backend_died || closed_mid_request(&e, spoke_now));
+            let closed_mid = backend_died || closed_mid_request(&e, spoke_now);
             if self_door && closed_mid {
                 mid_request_closes += 1;
             }
@@ -4581,10 +4575,8 @@ impl Harness {
                         _ => std::time::Duration::ZERO,
                     };
                     // A door that came back and failed again backs off; the first failure of an
-                    // outage is probed at once. A cut in line cost the door no work, so it keeps
-                    // the quick steps.
+                    // outage is probed at once.
                     let again = match unreachable_attempts {
-                        n if cut_in_line => letibot_http::retry::self_door_probe(n - 1),
                         1 => letibot_http::retry::self_door_probe(0),
                         n => letibot_http::retry::self_door_backoff(n - 1),
                     };
@@ -9461,13 +9453,9 @@ mod restarting_door_tests {
             &io(std::io::ErrorKind::ConnectionReset),
             true
         ));
-        // A connection lost in the door's queue, or with the seat held, before any output.
-        for kind in [
-            letibot_provider::queue_position::CUT_KIND,
-            letibot_provider::queue_position::LOST_KIND,
-        ] {
-            assert!(restarting_door(&io(kind), false) && closed_mid_request(&io(kind), false));
-        }
+        // A place in the door's queue lost with its connection, before any output.
+        let lost = io(letibot_provider::queue_position::LOST_KIND);
+        assert!(restarting_door(&lost, false) && closed_mid_request(&lost, false));
         let in_band = |body: &str| letibot_turn::HttpError::Status {
             code: 200,
             body: body.into(),

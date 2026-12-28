@@ -20,25 +20,13 @@ pub const TOKENS: &str = "tokens";
 pub const TIMINGS: &str = "timings";
 pub const QUEUED_MS: &str = "queued_ms";
 
-/// How long a queued request may hear nothing at all before its connection is read as dead. The
-/// contract restates the place every five seconds, so a still line is never this quiet.
-pub const QUIET: Duration = Duration::from_secs(120);
-
-/// The io kind of a connection lost before the answer was whole: sent again by the ladder.
+/// The io kind of a connection lost before the answer was whole, in the queue or later. The retry
+/// ladder sends it again.
 pub const LOST_KIND: std::io::ErrorKind = std::io::ErrorKind::ConnectionAborted;
 
-/// The io kind of a connection lost while the request was still in line. No seat was given, so the
-/// prompt cannot be what broke the door, and no count of these is a reason to stop sending it.
-pub const CUT_KIND: std::io::ErrorKind = std::io::ErrorKind::NotConnected;
-
-/// Whether a failure is a lost connection, in line or later, read off the kind alone.
+/// Whether a failure is a lost connection, read off the kind alone.
 pub fn is_lost(kind: std::io::ErrorKind) -> bool {
-    kind == LOST_KIND || is_cut_in_line(kind)
-}
-
-/// Whether a failure is a connection lost in line, read off the kind alone.
-pub fn is_cut_in_line(kind: std::io::ErrorKind) -> bool {
-    kind == CUT_KIND
+    kind == LOST_KIND
 }
 
 /// One thing the door said about where the request stands.
@@ -145,13 +133,12 @@ enum Phase {
     Seated,
 }
 
-/// One request's wait, from the response head on. A line has no bound, moving or still: only a
-/// connection that says nothing at all for [`QUIET`] is given up.
+/// One request's wait, from the response head on. It has no bound, whether the line moves or stands
+/// still: a door that is gone is told by its health, not by its queue.
 #[derive(Debug)]
 pub struct Wait {
     started: Instant,
     phase: Phase,
-    heard_at: Instant,
     since: Instant,
     max_position: u64,
     queued: Duration,
@@ -166,7 +153,6 @@ impl Wait {
         Wait {
             started: now,
             phase: Phase::Silent,
-            heard_at: now,
             since: now,
             max_position: 0,
             queued: Duration::ZERO,
@@ -220,11 +206,6 @@ impl Wait {
         self.since = now;
     }
 
-    /// The door sent a line, whatever it said.
-    pub fn heard(&mut self, now: Instant) {
-        self.heard_at = now;
-    }
-
     pub fn note_server_queued_ms(&mut self, ms: u64) {
         self.server_queued_ms = Some(ms);
     }
@@ -246,20 +227,6 @@ impl Wait {
     /// When the answer's own clock starts: the seat, else the response head.
     pub fn answer_from(&self) -> Instant {
         self.seated_at.unwrap_or(self.started)
-    }
-
-    /// Waiting for a seat on a connection that has said nothing for [`QUIET`].
-    pub fn quiet(&self, now: Instant) -> bool {
-        self.waiting() && now.saturating_duration_since(self.heard_at) >= QUIET
-    }
-
-    /// The kind a connection lost now fails with. `#0` is a request that has its seat and is being
-    /// restored, so it is not in line.
-    pub fn lost_kind(&self) -> std::io::ErrorKind {
-        match self.phase {
-            Phase::Queued { position, .. } if position > 0 => CUT_KIND,
-            _ => LOST_KIND,
-        }
     }
 
     /// Where the request stands, as a failure says it.
@@ -381,7 +348,7 @@ mod tests {
     }
 
     #[test]
-    fn a_line_has_no_bound_and_only_a_silent_connection_is_given_up() {
+    fn a_wait_is_told_once_per_change_and_reported_whole() {
         let t0 = Instant::now();
         let at = |s| t0 + Duration::from_secs(s);
         let mut w = Wait::new(t0);
@@ -391,17 +358,10 @@ mod tests {
         };
         assert!(w.observe(&q(5, 5), t0));
         assert!(w.observe(&q(4, 5), at(8)));
-        // The place restated for an hour is a wait, told once.
-        for s in (8..3_600).step_by(5) {
-            assert!(!w.observe(&q(4, 5), at(s)));
-            w.heard(at(s));
-            assert!(!w.quiet(at(s + 5)));
-        }
-        let last = 3_598;
-        w.heard(at(last));
-        assert!(!w.quiet(at(last + 119)));
-        assert!(w.quiet(at(last + 120)));
-        // A seated request is the stream's own silence bound's to judge.
+        assert!(!w.observe(&q(4, 5), at(3_000)), "a place restated");
+        assert!(w.waiting());
+        // The line grows behind us.
+        assert!(w.observe(&q(4, 9), at(3_500)));
         let r = |d| Seen::Restoring {
             tier: "disk".into(),
             done: d,
@@ -411,28 +371,11 @@ mod tests {
         assert!(w.observe(&r(20), at(3_610)));
         assert!(w.observe(&Seen::Seated, at(3_620)));
         assert!(!w.waiting());
-        assert!(!w.quiet(at(9_000)));
         let r = w.report("h:1", "answered", at(3_630));
         assert_eq!(r.max_position, 5);
         assert_eq!(r.queued_ms, 3_600_000);
         assert_eq!(r.restore_ms, 20_000);
         assert_eq!(r.seat_ms, Some(3_620_000));
         assert_eq!(r.tier.as_deref(), Some("disk"));
-    }
-
-    #[test]
-    fn a_connection_lost_in_line_is_told_from_one_lost_with_the_seat_held() {
-        let t0 = Instant::now();
-        let mut w = Wait::new(t0);
-        let q = |position| Seen::Queued {
-            position,
-            depth: Some(6),
-        };
-        w.observe(&q(3), t0);
-        assert_eq!(w.lost_kind(), CUT_KIND);
-        w.observe(&q(0), t0);
-        assert_eq!(w.lost_kind(), LOST_KIND);
-        assert!(is_lost(CUT_KIND) && is_lost(LOST_KIND));
-        assert!(!is_cut_in_line(LOST_KIND));
     }
 }
