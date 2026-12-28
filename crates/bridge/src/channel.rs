@@ -80,7 +80,7 @@ pub fn live() -> bool {
 }
 
 /// Is the flag on this command line, naming this plugin's channel (and not another server's)?
-fn names_this_plugin(command: &str) -> bool {
+pub fn names_this_plugin(command: &str) -> bool {
     if !command.contains(FLAG) {
         return false;
     }

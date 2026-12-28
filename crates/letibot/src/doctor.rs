@@ -1748,7 +1748,12 @@ pub fn bridges(proc_root: &Path, sample: Duration) -> Vec<Check> {
         });
     }
 
-    let bare: Vec<String> = claudes
+    // A channel delivers the room itself, and that session's monitor sleeps instead of waiting.
+    let (channelled, unwoken): (Vec<&Proc>, Vec<&Proc>) = claudes
+        .iter()
+        .copied()
+        .partition(|c| letibot_bridge::channel::names_this_plugin(&c.argv.join(" ")));
+    let bare: Vec<String> = unwoken
         .iter()
         .filter(|c| !waiters.iter().any(|w| w.cwd.is_some() && w.cwd == c.cwd))
         .map(|c| cwd_text(Some(c)))
@@ -1765,7 +1770,11 @@ pub fn bridges(proc_root: &Path, sample: Duration) -> Vec<Check> {
         row(
             Status::Ok,
             "room waiter per Claude folder",
-            format!("{} waiter(s)", waiters.len()),
+            format!(
+                "{} waiter(s), {} session(s) on the channel",
+                waiters.len(),
+                channelled.len()
+            ),
         )
     } else {
         row(
