@@ -363,11 +363,26 @@ mod said {
     use super::*;
 
     pub fn round_opens(turn: &str) -> SessionEvent {
+        round_of(turn, now_ms())
+    }
+
+    /// A round of a turn that began at `began_ms`, which every round of it carries.
+    pub fn round_of(turn: &str, began_ms: u64) -> SessionEvent {
         SessionEvent::TurnStarted {
             turn_id: turn.into(),
             model: "mia/mia-1".into(),
             ledger_head: "ab".into(),
-            began_ms: Some(now_ms()),
+            began_ms: Some(began_ms),
+        }
+    }
+
+    pub fn row_lands(item_id: &str) -> SessionEvent {
+        SessionEvent::TranscriptAppended {
+            item_id: item_id.into(),
+            kind: "tool_result".into(),
+            ledger_head: String::new(),
+            item: None,
+            body_bytes: 0,
         }
     }
 
@@ -647,8 +662,8 @@ fn a_stream_that_ends_while_its_prompt_is_queued_takes_its_claim_with_it() {
 }
 
 /// With no head on the session, the row is read off the status read's own snapshot: what the
-/// daemon's view holds of the turn - the running call, the frame - and the turn's start for the
-/// clock, since a snapshot has no other. Each read takes the newer snapshot.
+/// daemon's view holds of the turn - the running call, the frame - with a clock only where the
+/// view stamped the phase itself. Each read takes the newer snapshot.
 #[test]
 fn a_turn_no_head_saw_is_read_off_the_snapshot() {
     let _env = lock_env();
@@ -668,8 +683,8 @@ fn a_turn_no_head_saw_is_read_off_the_snapshot() {
         p["phase"] == "prefill" && p["prefill"]["processed"] == 7_168
     });
     assert!(
-        p["since_ms"].as_u64().unwrap_or_default() > 0,
-        "the turn's own start stands in for the phase's: {p}"
+        p.get("since_ms").is_none(),
+        "a snapshot does not say when the prefill began: {p}"
     );
 
     hub.publish(said::call_starts("c-1", "bash"));
@@ -684,6 +699,115 @@ fn a_turn_no_head_saw_is_read_off_the_snapshot() {
     wait_progress(addr, &model, "the turn over off the snapshot", |p| {
         p.is_null()
     });
+}
+
+/// How long before the test the long turn of the clock tests began.
+const TURN_AGE_MS: u64 = 375 * 60_000;
+
+/// A turn hours old, read off the snapshot: the row never carries the turn's start. A call and a
+/// seat wait have stamps of their own; a prefill and a streaming channel have none, so no clock.
+#[test]
+fn a_snapshots_row_never_carries_the_turns_start() {
+    let _env = lock_env();
+    let world = World::start("progclock", vec![Script::Text("unused".into())]);
+    expose(&world);
+    let addr = serve(&world, Arc::new(server(&world)));
+    let model = model_id(&world);
+    let hub = hub(&world);
+    let test_began = now_ms();
+    let turn_began = test_began - TURN_AGE_MS;
+    let own_clock = |p: &Value| {
+        let since = p["since_ms"].as_u64();
+        assert!(since.is_some_and(|at| at >= test_began), "{p}");
+    };
+    let no_clock = |p: &Value| assert!(p.get("since_ms").is_none(), "{p}");
+
+    hub.publish(said::round_of("t-progress", turn_began));
+    no_clock(&wait_progress(addr, &model, "the round opening", |p| {
+        p["phase"] == "prefill"
+    }));
+
+    hub.publish(said::seat_wait());
+    own_clock(&wait_progress(addr, &model, "the seat wait", |p| {
+        p["phase"] == "seat"
+    }));
+
+    // A frame proves the send, so the seat wait before it is over.
+    hub.publish(said::prefill_frame(0));
+    no_clock(&wait_progress(addr, &model, "the prefill", |p| {
+        p["phase"] == "prefill" && p["prefill"]["processed"] == 0
+    }));
+
+    hub.publish(said::delta(DeltaTarget::Reasoning, "the plan is"));
+    no_clock(&wait_progress(addr, &model, "reasoning", |p| {
+        p["phase"] == "thinking"
+    }));
+    hub.publish(said::delta(DeltaTarget::Text, "done"));
+    no_clock(&wait_progress(addr, &model, "the answer", |p| {
+        p["phase"] == "writing"
+    }));
+
+    hub.publish(said::call_starts("c-1", "bash"));
+    own_clock(&wait_progress(addr, &model, "the call", |p| {
+        p["phase"] == "tool"
+    }));
+    hub.publish(said::call_ends("c-1"));
+
+    // The next round of the same turn: the first round's seat wait is not this round's.
+    std::thread::sleep(Duration::from_millis(5));
+    hub.publish(said::row_lands("row-1"));
+    hub.publish(said::round_of("t-progress-2", turn_began));
+    let p = wait_progress(addr, &model, "the next round opening", |p| {
+        p["phase"] != "tool" && p["phase"] != "writing"
+    });
+    assert_eq!(p["phase"], "prefill", "{p}");
+    no_clock(&p);
+
+    hub.publish(said::round_ends("t-progress-2", true));
+    hub.publish(said::turn_ends("t-progress-2"));
+    wait_progress(addr, &model, "the turn over", |p| p.is_null());
+}
+
+/// The same turn, folded live: every phase is clocked from the event that began it, and a prefill
+/// that waited in the door's queue does not count the queue.
+#[test]
+fn the_live_row_is_clocked_from_its_own_phase() {
+    let _env = lock_env();
+    let world = World::start("progliveclock", vec![Script::Text("unused".into())]);
+    expose(&world);
+    let stub = NotifyStub::start();
+    let addr = start_server_notifying(&world, &stub);
+    let model = model_id(&world);
+    wait_until("the watch head attaches", || watch_attached(&world));
+    let hub = hub(&world);
+    let test_began = now_ms();
+    let since = |p: &Value| p["since_ms"].as_u64().unwrap_or_default();
+
+    hub.publish(said::round_of("t-progress", test_began - TURN_AGE_MS));
+    let p = wait_progress(addr, &model, "the round opening", |p| {
+        p["phase"] == "prefill"
+    });
+    assert!(since(&p) >= test_began, "{p}");
+
+    hub.publish(said::sent());
+    std::thread::sleep(Duration::from_millis(5));
+    let queue_began = now_ms();
+    hub.publish(said::door_queue(3));
+    let p = wait_progress(addr, &model, "the door's queue", |p| p["phase"] == "seat");
+    assert!(since(&p) >= queue_began, "the wait began at the queue: {p}");
+
+    std::thread::sleep(Duration::from_millis(5));
+    let prefill_began = now_ms();
+    hub.publish(said::prefill_frame(14_336));
+    let p = wait_progress(addr, &model, "the prefill", |p| p["phase"] == "prefill");
+    assert!(
+        since(&p) >= prefill_began,
+        "the queue is not the prefill: {p}"
+    );
+
+    hub.publish(said::round_ends("t-progress", true));
+    hub.publish(said::turn_ends("t-progress"));
+    wait_progress(addr, &model, "the turn over", |p| p.is_null());
 }
 
 /// A held stream is `writing` from its first delta, folded by the watch head while it holds, and
