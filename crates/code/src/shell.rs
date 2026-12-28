@@ -1,9 +1,6 @@
-//! Layer 2 of `docs/boundary-and-adjudication.md`: normalise a shell command through the grammar,
-//! and name what it cannot resolve. A construct the grammar cannot resolve is an [`Unresolved`],
-//! never safe: [`Normalised::is_resolved`] is the one predicate a gate reads. Program meaning is
-//! policy and lives in `letibot_tools::intent`; this crate knows only source text.
-//!
-//! # Reading the output
+//! Layer 2 of `docs/boundary-and-adjudication.md`: normalise a shell command through the grammar
+//! and name what it cannot resolve. An [`Unresolved`] is never safe; program meaning is
+//! `letibot_tools::intent`'s, this crate knows only source text.
 //!
 //! ```
 //! use letibot_code::shell;
@@ -2546,9 +2543,8 @@ pub fn shape(n: &Normalised) -> String {
 
 #[cfg(test)]
 mod redirect_ownership {
-    //! Which stage a hoisted redirection belongs to, and that the commands the grammar nests after a
-    //! here-document operator are not lost: 5,675 here-documents read as `cd`'s stdin, and
-    //! `cat <<'EOF' | bash` normalised to a `cat`.
+    //! Which stage a hoisted redirection belongs to, and that the commands the grammar nests
+    //! after a here-document operator are not lost.
     use super::*;
 
     fn heredoc_of(s: &Stage) -> Option<&str> {
