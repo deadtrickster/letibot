@@ -1,0 +1,710 @@
+//! A model server that restarts under a round: whatever the round was doing when the server went,
+//! and whoever opened the turn, the round is asked again on the same door and the turn answers.
+//! No turn fails, nobody types `/retry`, and what streamed before the cut is kept nowhere.
+
+use super::*;
+use crate::turn_tail::{Bare, Door as TurnDoor, run_turn};
+use std::io::Write as _;
+use std::net::{TcpListener, TcpStream};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+const ASK: &str = "MARKER-ASK say hello";
+const ANSWER: &str = "THE-SERVER-CAME-BACK";
+/// What the server had said when it went. It belongs to no row.
+const HALF: &str = "HALF-AN-ANSWER";
+
+/// Where in a round the server goes away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cut {
+    /// It is not there when the round is sent.
+    Refused,
+    /// It took the request and closed before a response head.
+    BeforeHead,
+    /// It held the request in its queue.
+    Queued,
+    /// It sent a response head and no token.
+    Opened,
+    /// It was generating.
+    MidStream,
+    /// It was in the middle of one SSE line.
+    MidLine,
+    /// It answered that it is shutting down (halo, 09:51).
+    ShuttingDown,
+    /// The same, inside a stream that had opened.
+    ShuttingDownInBand,
+    /// The router in front stays up and answers `502` until its backend is back (lu1, 07:37).
+    BadGateway,
+}
+
+const CUTS: [Cut; 9] = [
+    Cut::Refused,
+    Cut::BeforeHead,
+    Cut::Queued,
+    Cut::Opened,
+    Cut::MidStream,
+    Cut::MidLine,
+    Cut::ShuttingDown,
+    Cut::ShuttingDownInBand,
+    Cut::BadGateway,
+];
+
+/// One loopback model server that goes away at `cut` and is back on its port after `down`.
+struct Server {
+    port: u16,
+    /// Rounds carrying [`ASK`] that reached it.
+    asked: Arc<AtomicUsize>,
+    /// Starts the clock of a server that is away from the first.
+    begin: std::sync::mpsc::Sender<()>,
+}
+
+impl Server {
+    /// The turn starts now: a session that was slow to open must not eat the outage.
+    fn begin(&self) {
+        let _ = self.begin.send(());
+    }
+}
+
+/// Longer than the ladder of [`config`], so only the door's own rule outlasts it.
+const DOWN: Duration = Duration::from_secs(2);
+
+fn reply(s: &mut TcpStream, status: &str, kind: &str, body: &str) {
+    let _ = write!(
+        s,
+        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = s.flush();
+}
+
+fn answers(s: &mut TcpStream) {
+    let body = format!(
+        "data: {{\"choices\":[{{\"delta\":{{\"content\":\"{ANSWER}\"}}}}]}}\n\n\
+         data: {{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"stop\"}}]}}\n\n\
+         data: {{\"choices\":[],\"usage\":{{\"prompt_tokens\":50,\"completion_tokens\":4}}}}\n\n\
+         data: [DONE]\n\n"
+    );
+    reply(s, "200 OK", "text/event-stream", &body);
+}
+
+/// The request line and the body, or `None` for a connection that said nothing (a port check).
+fn read_request(s: &mut TcpStream) -> Option<(String, String)> {
+    use std::io::Read as _;
+    let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut got: Vec<u8> = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        if let Some(at) = got.windows(4).position(|w| w == b"\r\n\r\n") {
+            let head = String::from_utf8_lossy(&got[..at]).into_owned();
+            let want: usize = head
+                .lines()
+                .filter_map(|l| l.split_once(':'))
+                .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+                .and_then(|(_, v)| v.trim().parse().ok())
+                .unwrap_or(0);
+            if got.len() >= at + 4 + want {
+                let line = head.lines().next().unwrap_or_default().to_string();
+                return Some((line, String::from_utf8_lossy(&got[at + 4..]).into_owned()));
+            }
+        }
+        match s.read(&mut buf) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Ok(0) | Err(_) => return None,
+            Ok(n) => got.extend_from_slice(&buf[..n]),
+        }
+    }
+}
+
+fn bad_gateway(s: &mut TcpStream) {
+    reply(
+        s,
+        "502 Bad Gateway",
+        "text/plain",
+        "http://192.168.1.82:18091: error sending request",
+    );
+}
+
+const STREAM: &str =
+    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
+
+/// Go away the way `cut` says, on a connection that has sent its whole request.
+fn cut_it(s: &mut TcpStream, cut: Cut) {
+    let half = format!("data: {{\"choices\":[{{\"delta\":{{\"content\":\"{HALF}\"}}}}]}}\n\n");
+    let going = "{\"error\":{\"code\":503,\"message\":\"server is shutting down\",\
+                 \"type\":\"unavailable_error\"}}";
+    let said = match cut {
+        Cut::Refused | Cut::BeforeHead => String::new(),
+        Cut::Queued => "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+                        X-Llama-Queue-Position: 19\r\nX-Llama-Queue-Depth: 19\r\n\
+                        Connection: close\r\n\r\n: queued 14/19\n\n"
+            .to_string(),
+        Cut::Opened => STREAM.to_string(),
+        Cut::MidStream => format!("{STREAM}{half}{half}"),
+        Cut::MidLine => format!("{STREAM}{half}data: {{\"choices\":[{{\"del"),
+        Cut::ShuttingDownInBand => format!("{STREAM}{half}data: {going}\n\n"),
+        Cut::ShuttingDown => {
+            return reply(s, "503 Service Unavailable", "application/json", going);
+        }
+        Cut::BadGateway => {
+            return bad_gateway(s);
+        }
+    };
+    let _ = s.write_all(said.as_bytes());
+    let _ = s.flush();
+    // Let what was said be read as said: the cut comes after it.
+    std::thread::sleep(Duration::from_millis(100));
+}
+
+/// A server that goes away `times` times, `down` each.
+fn server(cut: Cut, times: usize, down: Duration) -> Server {
+    let mut listener = Some(TcpListener::bind("127.0.0.1:0").expect("an ephemeral port"));
+    let port = listener.as_ref().unwrap().local_addr().unwrap().port();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let seen = asked.clone();
+    let mut left = times;
+    let (begin, begun) = std::sync::mpsc::channel();
+    let mut away_until: Option<Instant> = None;
+    let mut away_from_the_first = cut == Cut::Refused;
+    if cut == Cut::Refused {
+        left = 0;
+        listener = None;
+    }
+    std::thread::spawn(move || {
+        loop {
+            let up = match listener.take() {
+                Some(l) => l,
+                None => {
+                    if std::mem::take(&mut away_from_the_first) {
+                        let _ = begun.recv();
+                    }
+                    std::thread::sleep(down);
+                    TcpListener::bind(("127.0.0.1", port)).expect("the port rebinds")
+                }
+            };
+            for s in up.incoming() {
+                let Ok(mut s) = s else { continue };
+                let Some((line, body)) = read_request(&mut s) else {
+                    continue;
+                };
+                if away_until.is_some_and(|t| Instant::now() < t) {
+                    bad_gateway(&mut s);
+                    continue;
+                }
+                if line.starts_with("GET /health") || line.starts_with("GET /props") {
+                    reply(&mut s, "200 OK", "application/json", "{}");
+                } else if line.starts_with("GET ") {
+                    reply(&mut s, "404 Not Found", "application/json", "{}");
+                } else if !body.contains("MARKER-ASK") {
+                    answers(&mut s);
+                } else {
+                    seen.fetch_add(1, Ordering::SeqCst);
+                    if left == 0 {
+                        answers(&mut s);
+                        continue;
+                    }
+                    left -= 1;
+                    cut_it(&mut s, cut);
+                    if cut == Cut::BadGateway {
+                        let back = Instant::now() + down;
+                        away_until = Some(back);
+                        continue;
+                    }
+                    break;
+                }
+            }
+        }
+    });
+    Server { port, asked, begin }
+}
+
+fn own_box(tag: &str, port: u16) -> OwnBox {
+    OwnBox::new(
+        tag,
+        &format!(
+            "[provider.halo]\nprotocol = \"chat-completions\"\nkey = \"sk-test\"\nmodel = \"m\"\n\
+             window = 131072\nhosting = \"self\"\n\
+             url = \"http://127.0.0.1:{port}/v1/chat/completions\"\n"
+        ),
+    )
+}
+
+fn config(own: &OwnBox, id: &str) -> Config {
+    let mut cfg = Config::for_this_box(own.workspace());
+    cfg.dialect = crate::Dialect::Qwen;
+    cfg.store = Some(own.workspace().join("sessions.db"));
+    cfg.session_id = id.into();
+    cfg.web_search = None;
+    cfg.auto_compact = false;
+    cfg.notes_home = Some(own.notes().to_path_buf());
+    cfg.providers_file = Some(own.providers().to_path_buf());
+    // One retry and no long waits: only the door's own rule can carry a round past a restart.
+    cfg.http_retries = 1;
+    cfg.endpoint_waits = Vec::new();
+    cfg.fallback = Vec::new();
+    cfg.provider = Some(crate::config::ProviderConfig {
+        name: "halo".into(),
+        model: Some("m".into()),
+        api_key: Some("sk-test".into()),
+        thinking: false,
+    });
+    at_always_ask(&mut cfg);
+    cfg
+}
+
+fn open(cfg: Config) -> Harness {
+    let parts = Parts::load(&cfg).expect("the byte vocabulary needs no file");
+    let hub = Hub::new(&cfg.session_id);
+    Harness::open(&parts, cfg, hub).expect("the session opens")
+}
+
+fn count(h: &Harness, code: &str) -> usize {
+    h.hub
+        .retained()
+        .iter()
+        .filter(|e| matches!(&e.event, SessionEvent::Warning { code: c, .. } if c == code))
+        .count()
+}
+
+fn failed(hub: &Hub) -> Vec<String> {
+    hub.retained()
+        .iter()
+        .filter_map(|e| match &e.event {
+            SessionEvent::TurnFailed { error, .. } => Some(error.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether any row the conversation keeps carries `text`.
+fn kept(h: &Harness, text: &str) -> bool {
+    h.items().iter().any(|i| format!("{i:?}").contains(text))
+}
+
+/// One kind of turn over every cut: what is wrong, one line per cell.
+fn over_every_cut(kind: &str, turn: impl Fn(&mut Harness) -> Option<Result<Reply, HarnessError>>) {
+    let wrong: Vec<String> = CUTS
+        .into_iter()
+        .flat_map(|cut| one_cell(kind, cut, &turn))
+        .collect();
+    assert!(wrong.is_empty(), "\n{}\n", wrong.join("\n"));
+}
+
+fn one_cell(
+    kind: &str,
+    cut: Cut,
+    turn: &impl Fn(&mut Harness) -> Option<Result<Reply, HarnessError>>,
+) -> Vec<String> {
+    let mut wrong = Vec::new();
+    let srv = server(cut, 1, DOWN);
+    let own = own_box(&format!("restart-{kind}-{cut:?}"), srv.port);
+    let mut h = open(config(&own, &format!("s-{kind}-{cut:?}")));
+    srv.begin();
+    let began = Instant::now();
+    let out = turn(&mut h);
+    let took = began.elapsed();
+    let mut say = |what: String| wrong.push(format!("{kind} x {cut:?}: {what}"));
+    match &out {
+        Some(Ok(r)) if r.text.contains(ANSWER) => {}
+        other => say(format!("no answer: {other:?}")),
+    }
+    if let Some(e) = failed(&h.hub).first() {
+        say(format!("a failed turn: {e}"));
+    }
+    let sends = srv.asked.load(Ordering::SeqCst);
+    let want = if cut == Cut::Refused { 1 } else { 2 };
+    if sends != want {
+        say(format!("{sends} sends, not {want}"));
+    }
+    if kept(&h, HALF) {
+        say("the half answer is a row".into());
+    }
+    let waits = count(&h, "self_door_waiting");
+    if waits != 1 {
+        say(format!("the wait was said {waits} times"));
+    }
+    if took > DOWN + Duration::from_secs(7) {
+        say(format!(
+            "stalled {took:?} on a server that was gone {DOWN:?}"
+        ));
+    }
+    wrong
+}
+
+#[test]
+fn a_top_level_turn_outlives_a_restart_at_every_cut() {
+    over_every_cut("top", |h| {
+        run_turn(h, &mut Bare, TurnDoor::Prompt, |h| {
+            h.submit_operator(ASK).map(Some)
+        })
+    });
+}
+
+/// A package's turns are messages from the seat that started it.
+#[test]
+fn a_package_childs_turn_outlives_a_restart_at_every_cut() {
+    over_every_cut("package", |h| {
+        run_turn(h, &mut Bare, TurnDoor::Message, |h| {
+            h.parents_message_turn("cc-seat", ASK, Vec::new(), None)
+                .map(Some)
+        })
+    });
+}
+
+#[test]
+fn a_room_woken_turn_outlives_a_restart_at_every_cut() {
+    over_every_cut("room", |h| {
+        let id = h.cfg.session_id.clone();
+        crate::room::wake::push_chat(
+            &id,
+            7,
+            letibot_room::chat::Reach::Dm,
+            format!("#7 [dm] from peer@box to you: {ASK}"),
+        );
+        run_turn(h, &mut Bare, TurnDoor::Wake, |h| h.wake())
+    });
+}
+
+/// A schedule's run is a prompt no person is attached to, through the daemon's own `Sessions`.
+#[test]
+fn a_scheduled_prompt_outlives_a_restart_at_every_cut() {
+    over_every_cut("scheduled", |h| {
+        run_turn(h, &mut Bare, TurnDoor::Prompt, |h| {
+            h.submit_with_context_from(ASK, &[], None, &Voice::Agent, Vec::new())
+                .map(Some)
+        })
+    });
+}
+
+/// An in-process subagent (`task`), on a thread of its own: its parent reads an answer.
+#[test]
+fn a_subagent_outlives_a_restart_at_every_cut() {
+    let mut wrong = Vec::new();
+    for cut in CUTS {
+        let srv = server(cut, 1, DOWN);
+        let own = own_box(&format!("restart-task-{cut:?}"), srv.port);
+        srv.begin();
+        let (status, _) = a_child(&own, &format!("s-parent-{cut:?}"), |_| {});
+        if !matches!(&status, TaskStatus::Done { answer, .. } if answer.contains(ANSWER)) {
+            wrong.push(format!("task x {cut:?}: {status:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}\n", wrong.join("\n"));
+}
+
+use letibot_tools::builtins::task::{Placement, TaskRunner as _, TaskSpec, TaskStatus};
+
+/// One child run to its settlement, and its own hub's failed turns.
+fn a_child(
+    own: &OwnBox,
+    parent: &str,
+    shape: impl FnOnce(&mut Config),
+) -> (TaskStatus, Vec<String>) {
+    let mut base = config(own, parent);
+    shape(&mut base);
+    let parts = Parts::load(&base).expect("the byte vocabulary needs no file");
+    let registry = letibot_sessionlog::registry::Registry::new();
+    registry
+        .create_under(parent, "the parent", Default::default(), None)
+        .expect("the parent's hub");
+    let runner = crate::harness::children::HarnessTaskRunner::for_enqueue(
+        &parts,
+        base,
+        registry.clone(),
+        Vec::new(),
+    );
+    *runner.local_window.lock().unwrap() = Some(Some(32_768));
+    let spec = TaskSpec {
+        placement: Placement::Host,
+        placement_asked: true,
+        model: Some("halo/m".into()),
+        ..TaskSpec::default()
+    };
+    let handle = runner.start(ASK, &spec).expect("the child starts");
+    let slot = runner
+        .slots
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(h, _)| h == &handle)
+        .map(|(_, s)| s.clone())
+        .expect("a slot for the child");
+    let deadline = Instant::now() + Duration::from_secs(40);
+    let mut failures = Vec::new();
+    loop {
+        if let Some(hub) = registry.get(&handle) {
+            failures = failed(&hub);
+        }
+        if let Some(status) = slot.settled_status() {
+            return (status, failures);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the child did not settle: {:?}",
+            slot.status()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Serve the session's own clock the way the daemon's idle pass does, until `done`.
+fn idle_until(h: &mut Harness, done: impl Fn(&Harness) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !done(h) {
+        assert!(Instant::now() < deadline, "the session never resumed");
+        if h.limit_due() {
+            h.resume_due_limits_with(|h, notice| {
+                run_turn(h, &mut Bare, TurnDoor::Limit, |h| {
+                    h.resume_after_limit(notice).map(Some)
+                })
+            });
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Down past the bound: the turn ends with one message, is not a failure, and is taken up by the
+/// session itself once the server is back.
+#[test]
+fn a_server_down_past_the_bound_parks_the_turn_and_the_session_resumes_it() {
+    let srv = server(Cut::Refused, 0, Duration::from_secs(5));
+    let own = own_box("restart-bound", srv.port);
+    let mut cfg = config(&own, "s-bound");
+    cfg.self_door_restart_budget = Duration::from_secs(2);
+    let mut h = open(cfg);
+    srv.begin();
+    let out = run_turn(&mut h, &mut Bare, TurnDoor::Prompt, |h| {
+        h.submit_operator(ASK).map(Some)
+    })
+    .expect("a turn runs");
+    let said = match out {
+        Err(HarnessError::LimitParked { said }) => said,
+        other => panic!("the turn is parked, not ended: {other:?}"),
+    };
+    assert!(
+        said.contains(&format!("127.0.0.1:{}", srv.port)) && said.contains("by itself"),
+        "{said}"
+    );
+    assert!(!said.contains("/retry"), "nobody has to type it: {said}");
+    assert_eq!(count(&h, "self_door_down"), 1);
+    assert_eq!(count(&h, "turn_failed"), 0);
+    let rows = h.items().len();
+    idle_until(&mut h, |h| kept(h, ANSWER));
+    assert_eq!(failed(&h.hub), Vec::<String>::new());
+    assert_eq!(h.items().len(), rows + 1, "only the answer was added");
+    assert!(h.limit_park().is_none() && !h.has_failed_turn());
+    assert_eq!(count(&h, "self_door_back"), 1);
+}
+
+/// The same past the bound for a child: its parent sees it running, then answered.
+#[test]
+fn a_subagent_whose_server_is_down_past_the_bound_still_answers() {
+    let srv = server(Cut::MidStream, 1, Duration::from_secs(5));
+    let own = own_box("restart-bound-task", srv.port);
+    let (status, failures) = a_child(&own, "s-bound-parent", |c| {
+        c.self_door_restart_budget = Duration::from_secs(2);
+    });
+    assert!(
+        matches!(&status, TaskStatus::Done { answer, .. } if answer.contains(ANSWER)),
+        "{status:?}"
+    );
+    assert_eq!(failures, Vec::<String>::new());
+}
+
+/// A daemon that stops while a turn is parked on a server: the next one still owes it.
+#[test]
+fn a_park_on_a_server_outlives_the_daemon() {
+    let srv = server(Cut::Refused, 0, Duration::from_secs(5));
+    let own = own_box("restart-daemon", srv.port);
+    let mut cfg = config(&own, "s-daemon");
+    cfg.self_door_restart_budget = Duration::from_secs(1);
+    let mut h = open(cfg.clone());
+    srv.begin();
+    let _ = run_turn(&mut h, &mut Bare, TurnDoor::Prompt, |h| {
+        h.submit_operator(ASK).map(Some)
+    });
+    assert!(h.limit_park().is_some());
+    drop(h);
+    let mut h = open(cfg);
+    h.restore_limit_state();
+    assert!(h.limit_park().is_some(), "the next daemon owes the turn");
+    idle_until(&mut h, |h| kept(h, ANSWER));
+}
+
+/// A prompt typed while the turn is parked waits with it: one model call answers both.
+#[test]
+fn a_prompt_to_a_parked_session_waits_and_is_answered_when_the_server_is_back() {
+    let srv = server(Cut::Refused, 0, Duration::from_secs(6));
+    let own = own_box("restart-prompt", srv.port);
+    let mut cfg = config(&own, "s-prompt");
+    cfg.self_door_restart_budget = Duration::from_secs(1);
+    let mut h = open(cfg);
+    srv.begin();
+    let _ = run_turn(&mut h, &mut Bare, TurnDoor::Prompt, |h| {
+        h.submit_operator(ASK).map(Some)
+    });
+    let second = run_turn(&mut h, &mut Bare, TurnDoor::Prompt, |h| {
+        h.ask_a_park_now();
+        h.submit_operator("MARKER-ASK and another").map(Some)
+    })
+    .expect("a turn runs");
+    assert!(
+        matches!(second, Err(HarnessError::LimitParked { .. })),
+        "{second:?}"
+    );
+    idle_until(&mut h, |h| kept(h, ANSWER));
+    assert_eq!(srv.asked.load(Ordering::SeqCst), 1);
+    assert_eq!(failed(&h.hub), Vec::<String>::new());
+}
+
+/// Two restarts under one round (lu3 at 09:51, lu1 at 09:53).
+#[test]
+fn a_round_cut_twice_is_asked_a_third_time() {
+    let srv = server(Cut::MidStream, 2, Duration::from_millis(700));
+    let own = own_box("restart-twice", srv.port);
+    let mut h = open(config(&own, "s-twice"));
+    let out = run_turn(&mut h, &mut Bare, TurnDoor::Prompt, |h| {
+        h.submit_operator(ASK).map(Some)
+    })
+    .expect("a turn runs");
+    assert!(matches!(&out, Ok(r) if r.text.contains(ANSWER)), "{out:?}");
+    assert_eq!(srv.asked.load(Ordering::SeqCst), 3);
+    assert_eq!(count(&h, "self_door_waiting"), 1, "one outage, one row");
+}
+
+/// A server that closes on this prompt however often it is asked is not crashed for ever.
+#[test]
+fn a_prompt_the_server_dies_on_every_time_is_not_sent_for_ever() {
+    let srv = server(Cut::MidStream, usize::MAX, Duration::from_millis(50));
+    let own = own_box("restart-poison", srv.port);
+    let mut h = open(config(&own, "s-poison"));
+    let out = run_turn(&mut h, &mut Bare, TurnDoor::Prompt, |h| {
+        h.submit_operator(ASK).map(Some)
+    })
+    .expect("a turn runs");
+    assert!(matches!(out, Err(HarnessError::Endpoint { .. })), "{out:?}");
+    assert!(h.limit_park().is_none(), "nothing sends it again by itself");
+    let sends = srv.asked.load(Ordering::SeqCst);
+    assert!(
+        sends <= super::super::turns::MID_REQUEST_RESENDS as usize + 2,
+        "{sends}"
+    );
+}
+
+/// Claude Code's own server: a turn that ended on the API being away goes on by itself.
+#[test]
+fn a_claude_turn_the_api_dropped_goes_on_by_itself() {
+    for (n, ending) in [
+        r#""api_error_type":"overloaded_error","api_error_status":529,"result":"API Error: 529 Overloaded""#,
+        r#""api_error_type":"api_error","api_error_status":502,"result":"API Error: 502 Bad Gateway""#,
+        r#""result":"API Error: Connection error.""#,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (own, bin) = super::claude_children::a_box_with_claude(&format!("claude-restart-{n}"));
+        std::fs::write(
+            bin.join("play"),
+            format!(
+                "{{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"@SID@\",\"model\":\"claude-fake\"}}\n\
+                 {{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,{ending},\"session_id\":\"@SID@\"}}\n"
+            ),
+        )
+        .expect("the stream to play");
+        let mut cfg = Config::for_this_box(own.workspace());
+        cfg.mode = letibot_tools::mode::Mode::ALLOW_ALL_HERE;
+        cfg.session_id = format!("s-claude-restart-{n}");
+        cfg.store = Some(own.workspace().join("sessions.db"));
+        cfg.notes_home = Some(own.notes().to_path_buf());
+        cfg.providers_file = Some(own.providers().to_path_buf());
+        cfg.web_search = None;
+        cfg.engine = crate::claude_engine::Engine::Claude;
+        cfg.self_door_restart_budget = Duration::from_secs(2);
+        let mut h = open(cfg);
+        let out = run_turn(&mut h, &mut Bare, TurnDoor::Prompt, |h| {
+            h.submit_operator("FAKE-PLAY").map(Some)
+        })
+        .expect("a turn runs");
+        assert!(
+            matches!(out, Err(HarnessError::LimitParked { .. })),
+            "{ending}: {out:?}"
+        );
+        assert_eq!(failed(&h.hub), Vec::<String>::new());
+        idle_until(&mut h, |h| kept(h, "FAKE-CLAUDE-ANSWER"));
+        assert!(h.limit_park().is_none());
+    }
+}
+
+/// darwin after its restart: the server that comes back holds no state for the delta chain and
+/// says `resend_full` inside a 200 stream. The full body goes once, at once, and the turn answers.
+#[test]
+fn a_restart_that_lost_the_delta_state_is_sent_the_full_body_once() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("an ephemeral port");
+    let port = listener.local_addr().unwrap().port();
+    let log: Arc<std::sync::Mutex<Vec<&'static str>>> = Default::default();
+    let seen = log.clone();
+    std::thread::spawn(move || {
+        // A router: its port stays open while the backend behind it restarts.
+        let mut restarted = false;
+        for s in listener.incoming() {
+            let Ok(mut s) = s else { continue };
+            let Some((line, body)) = read_request(&mut s) else {
+                continue;
+            };
+            if line.starts_with("GET ") {
+                let on = "{\"delta_turns\":{\"enabled\":true}}";
+                reply(&mut s, "200 OK", "application/json", on);
+                continue;
+            }
+            let delta = body.contains("previous_response_id");
+            seen.lock().unwrap().push(match (delta, restarted) {
+                (true, false) => "delta, cut",
+                (true, true) => "delta, missed",
+                (false, _) => "full",
+            });
+            let said = if delta && !std::mem::replace(&mut restarted, true) {
+                format!("data: {{\"choices\":[{{\"delta\":{{\"content\":\"{HALF}\"}}}}]}}\n\n")
+            } else if delta {
+                "data: {\"error\":{\"code\":\"resend_full\",\"type\":\"delta_miss\",\
+                     \"reason\":\"unknown_id\",\"message\":\"no state for chatcmpl-1 on this \
+                     server\"}}\n\n"
+                    .to_string()
+            } else {
+                format!(
+                    "data: {{\"id\":\"chatcmpl-1\",\"choices\":[{{\"delta\":{{\"content\":\
+                         \"{ANSWER}\"}},\"finish_reason\":\"stop\"}}],\
+                         \"delta_state\":{{\"response_id\":\"chatcmpl-1\",\"tier\":\"slot\"}}}}\n\n\
+                         data: [DONE]\n\n"
+                )
+            };
+            let _ = write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+                     X-Llama-Queue-Position: 6\r\nX-Llama-Queue-Depth: 6\r\n\
+                     Connection: close\r\n\r\n: queued 6/6\n\n: seated\n\n{said}"
+            );
+            let _ = s.flush();
+        }
+    });
+    let own = OwnBox::new(
+        "restart-delta",
+        &format!(
+            "[provider.halo]\nprotocol = \"chat-completions\"\nkey = \"sk-test\"\nmodel = \"m\"\n\
+             window = 131072\nhosting = \"self\"\ndelta_turns = true\n\
+             url = \"http://127.0.0.1:{port}/v1/chat/completions\"\n"
+        ),
+    );
+    let mut h = open(config(&own, "s-delta"));
+    for ask in [ASK, "and once more"] {
+        let out = run_turn(&mut h, &mut Bare, TurnDoor::Prompt, |h| {
+            h.submit_operator(ask).map(Some)
+        })
+        .expect("a turn runs");
+        assert!(matches!(&out, Ok(r) if r.text.contains(ANSWER)), "{out:?}");
+    }
+    assert_eq!(
+        *log.lock().unwrap(),
+        ["full", "delta, cut", "delta, missed", "full"]
+    );
+    assert_eq!(failed(&h.hub), Vec::<String>::new());
+}
