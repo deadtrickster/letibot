@@ -1,8 +1,7 @@
 //! A door that opened its stream and then stopped sending: the round must end, and as a timeout.
 //!
-//! `timeout_recv_body` is the body's whole budget, not a per-read one, and ureq flattens the
-//! `Error::Timeout` it does fire into `io::Error::other` — so a gap mid-stream came back as
-//! `ErrorKind::Other`, which is no trouble at all to a ladder that reads a timeout off the kind.
+//! The kind matters as much as the end: `ErrorKind::Other` is no trouble at all to a ladder that
+//! reads a timeout off the kind.
 
 use std::io::Write;
 use std::net::TcpListener;

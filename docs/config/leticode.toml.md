@@ -46,7 +46,7 @@ Usage limits and model API deadlines. A plugin layer answering `limit_decide` de
 | `slow_notice_seconds` | int >= 1 | 15 | both, project wins | silence before the "model slow" notice |
 | `first_byte_seconds` | int >= 1 | 60 | both, project wins | silence before the first byte that fails the round |
 | `stream_silence_seconds` | int >= 1 | 60 | both, project wins | silence on an OPEN stream that ends it. Not the first byte's number: a door we host is given longer for its first byte by the prompt's size, and a stalled answer is still judged in a minute |
-| `answer_seconds` | int >= 1 | 600 | both, project wins | budget for the whole answer |
+| `answer_seconds` | int >= 1 | 600 | both, project wins | how long an open answer may go without progress: text, a call, or a prefill that advances. Not a total, so a long answer is never cut; a stream that only sends keepalives is |
 | `prefill_poll_seconds` | int >= 1 | 1 | both, project wins | how often a provider on this box is asked for prefill progress, when its stream does not carry it (its /slots or its /metrics.json) |
 | `queue_stall_seconds` | int | none | both, project wins | ignored: a door's own queue is waited out however long it stands still, and a connection cut in it is sent again; accepted so older files load, and a user file that sets it is told so at start |
 | `max_images` | int >= 1 | none | both, project wins | the most pictures one request may carry; the newest are sent and the rest are named in place |

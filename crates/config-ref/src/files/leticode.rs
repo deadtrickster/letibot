@@ -57,7 +57,7 @@ pub const LETICODE: File = File {
                 k("slow_notice_seconds", "int >= 1", "15", PW, "silence before the \"model slow\" notice", "15"),
                 k("first_byte_seconds", "int >= 1", "60", PW, "silence before the first byte that fails the round", "60"),
                 k("stream_silence_seconds", "int >= 1", "60", PW, "silence on an OPEN stream that ends it. Not the first byte's number: a door we host is given longer for its first byte by the prompt's size, and a stalled answer is still judged in a minute", "60"),
-                k("answer_seconds", "int >= 1", "600", PW, "budget for the whole answer", "600"),
+                k("answer_seconds", "int >= 1", "600", PW, "how long an open answer may go without progress: text, a call, or a prefill that advances. Not a total, so a long answer is never cut; a stream that only sends keepalives is", "600"),
                 k("prefill_poll_seconds", "int >= 1", "1", PW, "how often a provider on this box is asked for prefill progress, when its stream does not carry it (its /slots or its /metrics.json)", "2"),
                 k("queue_stall_seconds", "int", "none", PW, "ignored: a door's own queue is waited out however long it stands still, and a connection cut in it is sent again; accepted so older files load, and a user file that sets it is told so at start", "300"),
                 k("max_images", "int >= 1", "none", PW, "the most pictures one request may carry; the newest are sent and the rest are named in place", "40"),

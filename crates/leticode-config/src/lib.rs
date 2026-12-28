@@ -654,7 +654,7 @@ pub struct DeadlineKeys {
     /// Silence on an OPEN stream that ends it. Its own key: a door we host needs minutes for a cold
     /// prefill and a minute for a stalled answer.
     pub stream_silence_seconds: Option<u64>,
-    /// The whole answer's budget.
+    /// How long an open answer may go without progress. Not a total.
     pub answer_seconds: Option<u64>,
     /// How often a server on this box is asked for its prefill progress.
     pub prefill_poll_seconds: Option<u64>,
@@ -824,7 +824,7 @@ pub const DEFAULT_ANSWER_SECS: u64 = 600;
 /// slow_notice_seconds = 15                       # silence before the "model slow" notice
 /// first_byte_seconds = 60                        # silence before the round fails
 /// stream_silence_seconds = 60                    # silence on an open stream that ends it
-/// answer_seconds = 600                           # the whole answer's budget
+/// answer_seconds = 600                           # an open answer with no progress ends
 /// prefill_poll_seconds = 1                       # a local server's prefill progress is read this often
 /// max_images = 40                                # the most pictures one request may carry
 /// max_image_bytes = "8M"                         # the most picture bytes one request may carry

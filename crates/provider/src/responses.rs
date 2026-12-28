@@ -12,6 +12,7 @@ use letibot_backend::{
 use letibot_transcript::{ToolCall, TranscriptItem, UserPart};
 use serde_json::{Value, json};
 
+use crate::beat::{Progress, error_text, silence_bound, silent_body};
 use crate::keys::Credentials;
 use crate::messages::{Eyes, Withheld, document_said, not_sent_said, picture_fate};
 use crate::openai::DEFAULT_STREAM_SILENCE;
@@ -22,7 +23,7 @@ use crate::presets::Preset;
 /// budget.
 pub const DEFAULT_FIRST_BYTE: Duration = Duration::from_secs(60);
 
-/// The budget for the whole stream once bytes are arriving: a long answer is progress.
+/// How long an open stream may go without progress. Not a total: a long answer is progress.
 pub const DEFAULT_ANSWER_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// The most reasoning records one conversation keeps. An older thought replays as nothing rather
@@ -88,7 +89,7 @@ impl ResponsesProvider {
             url,
             creds,
             catalogue: crate::catalogue::Shelf::Current,
-            agent: Self::agent(DEFAULT_FIRST_BYTE, DEFAULT_ANSWER_TIMEOUT),
+            agent: Self::agent(DEFAULT_FIRST_BYTE),
             first_byte: DEFAULT_FIRST_BYTE,
             answer: DEFAULT_ANSWER_TIMEOUT,
             stream_silence: DEFAULT_STREAM_SILENCE,
@@ -110,29 +111,29 @@ impl ResponsesProvider {
 
     /// The HTTP agent, with the two numbers that decide when a door that has said nothing
     /// is a failure rather than a hang.
-    fn agent(first_byte: Duration, answer: Duration) -> ureq::Agent {
+    fn agent(first_byte: Duration) -> ureq::Agent {
         let config = ureq::Agent::config_builder()
             // A 4xx/5xx is an answer to read, not an error to unwrap.
             .http_status_as_error(false)
             .timeout_connect(Some(Duration::from_secs(20)))
             .timeout_recv_response(Some(first_byte))
+            // No total on the body: a long answer is progress, and [`Progress`] bounds the rest.
             .timeout_global(None)
-            .timeout_recv_body(Some(answer))
             .build();
         crate::agent::build(config)
     }
 
-    /// How long this provider may take to answer at all, over [`DEFAULT_ANSWER_TIMEOUT`].
+    /// How long an answer may go without progress, over [`DEFAULT_ANSWER_TIMEOUT`].
     pub fn with_response_timeout(mut self, answer: Duration) -> Self {
         self.answer = answer;
-        self.agent = Self::agent(self.first_byte.min(answer), answer);
+        self.agent = Self::agent(self.first_byte.min(answer));
         self
     }
 
     /// How long this provider may stay silent before its first byte.
     pub fn with_first_byte(mut self, first_byte: Duration) -> Self {
         self.first_byte = first_byte;
-        self.agent = Self::agent(first_byte.min(self.answer), self.answer);
+        self.agent = Self::agent(first_byte.min(self.answer));
         self
     }
 
@@ -1210,7 +1211,7 @@ impl MessagesBackend for ResponsesProvider {
     fn widen_first_byte(&mut self, at_most: Duration) -> Option<Duration> {
         let now = self.first_byte.min(self.answer);
         self.first_byte = now.saturating_mul(2).min(self.answer).min(at_most).max(now);
-        self.agent = Self::agent(self.first_byte, self.answer);
+        self.agent = Self::agent(self.first_byte);
         Some(self.first_byte)
     }
 
@@ -1397,10 +1398,10 @@ impl ResponsesProvider {
         // Every header the answer carried, read before the body consumes the response.
         let headers = crate::refusals::headers_of(resp.headers());
         if !(200..300).contains(&status) {
-            let text = resp
-                .into_body()
-                .read_to_string()
-                .unwrap_or_else(|e| format!("(unreadable body: {e})"));
+            let text = error_text(
+                resp.into_body(),
+                silence_bound(self.stream_silence, self.answer),
+            );
             let parsed: Option<Value> = serde_json::from_str(&text).ok();
             let error = parsed.as_ref().and_then(|v| v.get("error"));
             let message = error
@@ -1441,18 +1442,20 @@ impl ResponsesProvider {
             });
         }
         // An open stream has its own silence bound, which is not the wait for the first byte's.
-        let reader = BufReader::new(crate::beat::silent_body(
+        let reader = BufReader::new(silent_body(
             resp.into_body().into_reader(),
-            self.stream_silence.min(self.answer),
+            silence_bound(self.stream_silence, self.answer),
         ));
         let mut acc = Accumulator::default();
         let mut aborted = false;
+        let mut progress = Progress::new(self.answer);
         for line in reader.lines() {
             let line = line.map_err(|e| {
                 BackendError::unreachable(format!("mid-stream: {e}"), Some(e.kind()))
             })?;
             // SSE: `event: <name>` then `data: <json>`, and the type is in the JSON as well.
             let Some(data) = line.strip_prefix("data:") else {
+                progress.check()?;
                 continue;
             };
             let data = data.trim();
@@ -1471,10 +1474,11 @@ impl ResponsesProvider {
                 break;
             }
             // A terminal event is the end of the answer; the socket closes without a `[DONE]`
-            // on this protocol, so waiting for one would hang until the body budget.
+            // on this protocol, so waiting for one would hang until the silence bound.
             if acc.ended {
                 break;
             }
+            progress.saw(&event)?;
         }
         if aborted {
             return Err(BackendError::Aborted);

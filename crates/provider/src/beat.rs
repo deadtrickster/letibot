@@ -16,17 +16,104 @@
 //!   queues behind it - a wasted prefill, never a lock;
 //! - the thread and its socket live until the agent's own deadlines end them, and they are the
 //!   ones the round was going to spend anyway: `timeout_recv_response` (the first byte, grown by
-//!   the prompt's size on a door we host) for the POST half, `timeout_recv_body` - a total, not per
-//!   read - for the body. Both are set from the session's config where the agent is built, so an
-//!   abandoned exchange ends there, not at Esc.
+//!   the prompt's size on a door we host) for the POST half, the silence bound for the body.
 //!
-//! [`silent_body`] bounds the SILENCE INSIDE a body: a total is not a bound on silence, so a door
-//! that opened its stream and then stopped sending would otherwise hold the round for that total.
+//! A body has two bounds and no total, since a long answer is progress: [`silent_body`] is how long
+//! it may go without a byte, and [`Progress`] how long its bytes may carry nothing.
+
+use std::time::{Duration, Instant};
 
 use letibot_backend::{BackendError, Delta, StreamFlow};
+use serde_json::Value;
 
 /// How long a silent wait goes before the caller is asked whether to stop.
 pub(crate) const BEAT: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// The answer budget: how long an open stream may go without progress. Bytes that only keep the
+/// socket open - an SSE comment, a ping, a prefill counter that stands still - are not progress.
+pub(crate) struct Progress {
+    budget: Duration,
+    at: Instant,
+    /// The last prefill counter seen.
+    processed: Option<u64>,
+}
+
+impl Progress {
+    pub(crate) fn new(budget: Duration) -> Progress {
+        Progress {
+            budget,
+            at: Instant::now(),
+            processed: None,
+        }
+    }
+
+    /// The request moved on.
+    pub(crate) fn moved(&mut self) {
+        self.at = Instant::now();
+    }
+
+    /// Take one event, once it is handled, so a slow caller is not counted as the door's silence.
+    pub(crate) fn saw(&mut self, event: &Value) -> Result<(), BackendError> {
+        if self.is_progress(event) {
+            self.moved();
+        }
+        self.check()
+    }
+
+    /// Whether `event` is progress: anything but a keepalive or a prefill counter said again. An
+    /// event with no words in it counts, since a server sends those while it holds a call back.
+    fn is_progress(&mut self, event: &Value) -> bool {
+        if matches!(
+            event.get("type").and_then(Value::as_str),
+            Some("ping" | "keepalive")
+        ) {
+            return false;
+        }
+        let processed = event
+            .get("prompt_progress")
+            .and_then(|p| p.get("processed"))
+            .and_then(Value::as_u64);
+        processed.is_none() || std::mem::replace(&mut self.processed, processed) != processed
+    }
+
+    /// The failure of a stream that made no progress for the budget.
+    pub(crate) fn check(&self) -> Result<(), BackendError> {
+        if self.at.elapsed() < self.budget {
+            return Ok(());
+        }
+        Err(BackendError::unreachable(
+            format!(
+                "mid-stream: the answer made no progress for its budget of {}s",
+                self.budget.as_secs()
+            ),
+            Some(std::io::ErrorKind::TimedOut),
+        ))
+    }
+}
+
+/// The silence bound of an open stream: never past the answer budget, and that budget when there is
+/// none of its own.
+pub(crate) fn silence_bound(silence: Duration, answer: Duration) -> Duration {
+    if silence.is_zero() {
+        answer
+    } else {
+        silence.min(answer)
+    }
+}
+
+/// A non-2xx answer's body. Bounded by its silence, since no request carries a body total, and by
+/// ureq's own 10 MB.
+pub(crate) fn error_text(body: ureq::Body, silence: Duration) -> String {
+    use std::io::Read as _;
+    let mut bytes = Vec::new();
+    match silent_body(body.into_reader(), silence)
+        .take(10 * 1024 * 1024)
+        .read_to_end(&mut bytes)
+    {
+        Ok(_) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(e) => format!("(unreadable body: {e})"),
+    }
+}
 
 /// Run a blocking exchange on a thread of its own and wait for it in beats, saying
 /// [`Delta::Idle`] at each: a `Stop` leaves the thread to finish on its own and answers `Aborted`.
@@ -89,8 +176,7 @@ pub(crate) fn lines_off_thread(
 /// The body, with a bound on its SILENCE: `idle` with no byte at all fails the read as
 /// `io::ErrorKind::TimedOut`. ureq's `timeout_recv_body` is the body's total and not a per-read
 /// one, and it flattens its own `Error::Timeout` into `io::Error::other`, so a gap in a stream
-/// needs a bound of its own and a kind a caller can read; the door's first-byte deadline is the
-/// number that already means "how long this door may stay silent".
+/// needs a bound of its own and a kind a caller can read.
 ///
 /// The blocking read cannot be interrupted and ureq hands out no way to shut the socket, so it
 /// runs on a thread and giving up drops it: the body goes with the receiver, and the connection
@@ -151,7 +237,7 @@ struct SilentBody {
 impl std::io::Read for SilentBody {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         if self.held.is_empty() {
-            // No silence deadline given (`stream_silence_seconds = 0`): the stream's own budget alone.
+            // No bound given: the reader keeps one of its own.
             let next = if self.idle.is_zero() {
                 self.rx.recv().ok()
             } else {

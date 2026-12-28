@@ -1321,7 +1321,7 @@ fn an_interrupt_during_a_silent_post_is_heard_at_the_beat_not_at_the_deadline() 
 
 /// A door that streamed its first events and then goes quiet is the other half: the body read blocks
 /// in `lines()`, and without a beat on THAT read an interrupt given mid-answer waits for the next
-/// byte - or for `timeout_recv_body`, minutes out.
+/// byte - or for the silence bound, a minute out.
 #[test]
 fn an_interrupt_during_a_silent_mid_answer_is_heard_at_the_beat_too() {
     let all = text_answer("claude-opus-5-5", "the rest of it never arrives");
