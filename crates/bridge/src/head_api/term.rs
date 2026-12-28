@@ -1365,9 +1365,14 @@ mod tests {
                 "the offset {at} is not a mark in the stream the client received"
             );
         }
-        // And no mark is announced before the bytes that carry it have been sent.
+        // And no mark is announced before the bytes that carry it have been sent. The opcode is
+        // part of the read, not just the tag byte: a close frame's payload is a status code, and
+        // 1000 starts with the same byte a control body is tagged with.
         let mut sent = 0usize;
-        for (_, p) in &frames {
+        for (op, p) in &frames {
+            if *op != OP_BINARY {
+                continue;
+            }
             match p.first() {
                 Some(&STREAM_OUT) => sent += p.len() - 1,
                 Some(&STREAM_CONTROL) => {
