@@ -128,6 +128,8 @@ pub struct Activity {
     pub starting: bool,
     /// A person drives it from a chat (`/remote-control` on): it is theirs to end, like a session.
     pub remote_control: bool,
+    /// The daemon running this pass serves it and sees a turn, an owed turn or a held wait.
+    pub working: bool,
 }
 
 impl Activity {
@@ -135,16 +137,25 @@ impl Activity {
     pub fn lease(&self, o: &OwnerRow) -> i64 {
         o.lease_ms
     }
+
+    /// Another live daemon serves this owner and still renews its lease, so its turns are that
+    /// daemon's to see. A wedged daemon renews nothing, and the lease then goes stale.
+    fn judged_elsewhere(&self, o: &OwnerRow, now_ms: i64) -> bool {
+        self.served_by.is_some()
+            && o.idle_ttl_ms
+                .is_some_and(|ttl| now_ms - self.lease(o) < ttl)
+    }
 }
 
 /// Is this owner due to be closed, and in whose words? `None` is *leave it*, which is the answer
 /// for everything this pass cannot prove.
 ///
-/// The order is the design's (d.3): a parent that closed takes its children with it, a hard TTL is
-/// the backstop that fires whatever the owner is doing, a daemon that is gone means nothing is
-/// running it, and only then does idleness get a say - and idleness never fires with a turn in
-/// flight or a job running. An interactive `session` owner is never closed by any of them: the
-/// operator's own conversation is theirs to end.
+/// The order is the design's (d.3): a parent that closed takes its children with it, a hard TTL
+/// fires on an owner that is not working, a daemon that is gone means nothing is running it, and
+/// only then does idleness get a say - and idleness never fires with a turn in flight or a job
+/// running. A job alone does not hold off the hard TTL: one that never ends would hold it for
+/// ever. An interactive `session` owner is never closed by any of them: the operator's own
+/// conversation is theirs to end.
 pub fn close_due(o: &OwnerRow, a: &Activity, now_ms: i64) -> Option<String> {
     if o.state != OwnerState::Live || o.held(now_ms) {
         return None;
@@ -161,18 +172,21 @@ pub fn close_due(o: &OwnerRow, a: &Activity, now_ms: i64) -> Option<String> {
             state.word()
         ));
     }
+    // Before the hard TTL: the owner this daemon is about to open can be owed a turn.
+    if a.starting {
+        return None;
+    }
     if o.kind != OwnerKind::Session
         && let Some(ttl) = o.hard_ttl_ms
         && now_ms - o.live_since() >= ttl
+        && !a.working
+        && !a.judged_elsewhere(o, now_ms)
     {
         return Some(format!(
-            "hard TTL: a {} is closed {} after it was created or reopened, whatever it is doing",
+            "hard TTL: a {} is closed {} after it was created or reopened, once no turn runs",
             o.kind.noun(),
             human_millis(ttl as u64)
         ));
-    }
-    if a.starting {
-        return None;
     }
     if o.kind != OwnerKind::Session
         && let Some(false) = a.daemon
@@ -389,6 +403,7 @@ pub fn activity(store: &Store, o: &OwnerRow, places: &Places) -> Activity {
         served_by: served_elsewhere(o, places),
         starting: false,
         remote_control: store.remote_control(&o.id).unwrap_or(false),
+        working: false,
     }
 }
 
@@ -499,11 +514,12 @@ pub fn pass(
     only: Option<&str>,
     now: i64,
 ) -> StoreResult<Pass> {
-    pass_halves(store, places, ops, only, now, true)
+    pass_halves(store, places, ops, only, now, true, &|_| false)
 }
 
 /// [`pass`] with the disk half optional. Every daemon closes idle owners each minute, but the
-/// disk half (work, caches, shared targets, remote hosts) is one daemon's per box.
+/// disk half (work, caches, shared targets, remote hosts) is one daemon's per box. `working`
+/// answers for a session the caller serves: asked as each owner is judged, since a pass is long.
 pub fn pass_halves(
     store: &Store,
     places: &Places,
@@ -511,6 +527,7 @@ pub fn pass_halves(
     only: Option<&str>,
     now: i64,
     disk: bool,
+    working: &dyn Fn(&str) -> bool,
 ) -> StoreResult<Pass> {
     let owners: Vec<OwnerRow> = match only {
         Some(id) => store.owner(id)?.into_iter().collect(),
@@ -522,7 +539,7 @@ pub fn pass_halves(
         ..Pass::default()
     };
     for owner in &owners {
-        compute(store, places, ops, owner, now, &mut out);
+        compute(store, places, ops, owner, now, working, &mut out);
         // The row as the compute half left it: an owner it closed just now loses its caches here.
         let owner = store
             .owner(&owner.id)
@@ -625,6 +642,7 @@ fn compute(
     ops: &Ops,
     owner: &OwnerRow,
     at_ms: i64,
+    working: &dyn Fn(&str) -> bool,
     out: &mut Pass,
 ) {
     // The row as it is now, not as the pass's list read it: a pass can run for minutes, and a
@@ -640,6 +658,7 @@ fn compute(
             a.starting = ops
                 .daemon_up_ms
                 .is_some_and(|up| at_ms - up < START_GRACE_MS);
+            a.working = working(&owner.id);
             if !a.busy
                 && (notice_at(owner, &a, at_ms).is_some() || close_due(owner, &a, at_ms).is_some())
             {
@@ -1270,6 +1289,19 @@ fn end_daemon(
     if !procs::alive(pid, info.start) {
         return Ended::Gone(format!("no process is at {pid}: its daemon is gone"));
     }
+    // One reaper per daemon, locked on its record: a second SIGTERM makes a daemon exit at once and
+    // drop the turn it is settling. Held until this stop returns.
+    let _stop = match target.record.as_ref().map(std::fs::File::open) {
+        Some(Ok(record)) => match record.try_lock() {
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Ended::Kept(format!(
+                    "another reaper is stopping the daemon at pid {pid}, so it is not signalled again"
+                ));
+            }
+            _ => Some(record),
+        },
+        _ => None,
+    };
     // The stop keeps the host jobs, as `letibot --restart` does, and the next daemon adopts them.
     // Not when the closing owner has a job of its own: only a hard close gets here then, and it
     // ends that job. Without a record there is no socket, so there is nowhere to leave the marker.

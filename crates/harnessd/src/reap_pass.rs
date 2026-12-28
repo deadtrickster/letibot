@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use letibot_sessionlog::hub::Hub;
 use letibot_sessionlog::registry::Registry;
 use letibot_tokencore::store::{ReapAct, Store};
 use letibot_tools::lifecycle::{self, Places};
@@ -70,7 +71,8 @@ fn sweep(
     if let Some(registry) = registry {
         renew_held(store, registry, now);
     }
-    let made = match lifecycle::pass_halves(store, &places, ops, None, now, disk) {
+    let working = |id: &str| registry.and_then(|r| r.get(id)).is_some_and(|h| works(&h));
+    let made = match lifecycle::pass_halves(store, &places, ops, None, now, disk, &working) {
         Ok(made) => made,
         Err(e) => return vec![format!("the pass stopped on the store: {e}")],
     };
@@ -253,6 +255,22 @@ pub fn live_hold(registry: &Registry, id: &str) -> Option<Option<String>> {
     })
 }
 
+/// Is this session working, as far as the hard TTL cares: a turn in flight or owed, a subagent
+/// running, or - while a head holds it - a job, a card or a limit it waits on. Without a head a
+/// wait that never ends would keep it for ever, and a monitor never ends by itself.
+fn works(hub: &Hub) -> bool {
+    use letibot_sessionlog::activity::Waiting;
+    if hub.turn_in_flight() || hub.work_pending() {
+        return true;
+    }
+    let held = hub.attached_heads() > 0;
+    hub.activity().waiting_on().iter().any(|w| match w {
+        Waiting::Turn | Waiting::Calls | Waiting::Delivery | Waiting::Child(_) => true,
+        Waiting::Job(_) | Waiting::Ask(_) | Waiting::Limit(_) => held,
+        Waiting::Monitor(_) => false,
+    })
+}
+
 /// How far up the parent chain one renewal travels. The chain is a real parent tree, so this
 /// bounds nothing real: it is the guard against a cycle a corrupted store could hold, the same
 /// shape as the walk in `harness::open`'s `unconfined_by_inheritance`.
@@ -263,8 +281,8 @@ const MAX_ANCESTORS: usize = 32;
 /// a parent whose only activity is a child's turn must not age out and take the child with it.
 ///
 /// The witnesses are a head (a landed package's head does not count, so it still idles out), a
-/// turn in flight, or a job through [`lifecycle::busy`] - the closer's own witness, so the lease
-/// renews on exactly what a close would refuse to fire on - and each renews its ancestors too.
+/// session that [`works`], or a job through [`lifecycle::busy`] - the closer's own witnesses, so
+/// the lease renews on what a close would refuse to fire on - and each renews its ancestors too.
 ///
 /// Two readings, because a daemon sees its own hubs and the store sees the rest: a child another
 /// daemon serves is in no hub here, and this pass may not ask a daemon anything. A child that has
@@ -281,7 +299,7 @@ fn renew_held(store: &Store, registry: &Registry, now: i64) {
             continue;
         }
         let head = hub.attached_heads() > 0 && owner.landed_sha.is_none();
-        if head || hub.turn_in_flight() || lifecycle::busy(store, &owner) {
+        if head || works(&hub) || lifecycle::busy(store, &owner) {
             let parent = registry.parent_of(&id).or(owner.parent_id);
             renew_up(store, &id, parent, now);
         }
