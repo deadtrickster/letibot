@@ -24,8 +24,8 @@ fn replied(text: &str) -> App {
     a
 }
 
-/// The `Hit` of the link whose URL is `url`, on the frame just drawn. A `file://` URL carries
-/// this machine's name, so a test may name only its tail.
+/// The `Hit` of the link whose URL is `url`, on the frame just drawn. A file link's `rano://` URL
+/// carries the host's name, so a test may name only its tail.
 fn link_hit(a: &App, url: &str) -> Hit {
     a.hits
         .iter()
@@ -146,9 +146,11 @@ fn a_rows_copied_text_carries_no_escape_bytes() {
     );
 }
 
-/// A wrapped link is one well-formed pair per row - rano reopens at a break what it closed
-/// at the end of the last row, so no row ends with an opener whose closer is on the next row,
-/// and each row's pair covers exactly the cells that row shows.
+/// A wrapped link is one well-formed pair per row - rano reopens at a break what it closed at the
+/// end of the last row, so no row ends with an opener whose closer is on the next row, and each
+/// row's pair covers exactly the cells that row shows - and every row's opener carries the SAME
+/// `id=`, which is what makes the rows one link to the terminal rather than three links that happen
+/// to point at the same place.
 #[test]
 fn a_wrapped_link_is_one_well_formed_pair_per_row() {
     const URL: &str = "https://example.com/g";
@@ -158,23 +160,37 @@ fn a_wrapped_link_is_one_well_formed_pair_per_row() {
     let frame = a.screen(30, 20);
     let rows: Vec<&String> = frame.iter().filter(|l| l.contains("\u{1b}]8;")).collect();
     assert!(rows.len() >= 3, "the label wraps: {frame:#?}");
+    let mut ids: Vec<String> = Vec::new();
     for row in &rows {
         // One opener and one closer, in that order, and nothing left open.
         assert_eq!(
-            row.matches("\u{1b}]8;;").count(),
+            row.matches("\u{1b}]8;").count(),
             2,
             "one pair per row: {row:?}"
         );
+        let mut opened = openers(row);
+        assert_eq!(opened.len(), 1, "{row:?}");
+        let (params, url) = opened.pop().unwrap();
+        assert_eq!(url, URL, "{row:?}");
+        assert!(
+            params.starts_with("id="),
+            "the opener carries its id: {row:?}"
+        );
+        ids.push(params);
         let spans = crate::app::osc8_spans(row);
         assert_eq!(spans.len(), 1, "{row:?}");
-        let (from, to, url) = &spans[0];
-        assert_eq!(url, URL, "{row:?}");
+        let (from, to, span) = &spans[0];
+        assert_eq!(span, URL, "{row:?}");
         assert_eq!(
             to - from,
             crate::ui::render::visible_width(row),
             "the pair covers the whole visible row: {row:?}"
         );
     }
+    assert!(
+        ids.windows(2).all(|w| w[0] == w[1]),
+        "one link, one id: {ids:?}"
+    );
     // And each row is a target, all of them the same URL.
     let hits: Vec<&Hit> = a.hits.iter().filter(|h| h.target == Target::Link).collect();
     assert_eq!(hits.len(), rows.len(), "{:?}", a.link_targets);
@@ -212,8 +228,10 @@ fn a_url_in_the_composer_is_text_and_not_a_link() {
     assert!(!a.hits.iter().any(|h| h.target == Target::Link));
 }
 
-/// `path:line` in a reply is a link, and it opens the file at the line - through the editor
-/// pane this head already opens files with, which is the door an edit row and a note use.
+/// `path:line` in a reply is a link, and it opens the file at the line - through the editor pane
+/// this head already opens files with, which is the door an edit row and a note use. The URL the
+/// frame carries is the `rano://` one (`app::ranolinks`), and a click inside this head reads it
+/// back to the file rather than asking a handler for it.
 #[test]
 fn a_path_and_line_in_a_reply_opens_the_file_there() {
     let ws = workspace("pathline");
@@ -236,7 +254,8 @@ fn a_path_and_line_in_a_reply_opens_the_file_there() {
     let hit = link_hit(&a, "/src/main.rs:12");
     assert_eq!(cells_under(&frame, &hit), "src/main.rs:12");
     let url = a.link_targets[hit.stops[0].1].clone();
-    let (path, line) = crate::app::links::file_target(&url).expect("a file URL");
+    assert!(url.starts_with("rano://"), "the frame's URL: {url:?}");
+    let (path, line) = a.rano_links.local_file(&url).expect("a rano URL");
     assert!(path.ends_with("/src/main.rs"), "{path}");
     assert_eq!(line, 12);
     assert_eq!(click(&mut a, &hit), None, "a file is not handed to `open`");

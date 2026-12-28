@@ -1112,6 +1112,9 @@ pub struct App {
     /// this, so a click answers with the URL the frame drew and not with a second read of the row.
     /// Rebuilt with the frame by `App::draw_links`.
     pub(crate) link_targets: Vec<String>,
+    /// What a file link on the screen is: the host its `rano://` URL carries, which the frame pass
+    /// puts on every file link and a click reads back. See `app::ranolinks`.
+    pub(crate) rano_links: ranolinks::RanoLinks,
     /// The first row of the frame's chrome, as the last frame put it: the status row, a card in
     /// the slot, the composer and the hint bar. A link is a target only above this row, since a
     /// URL the person is typing is text and a click in it belongs to the caret.
@@ -2009,6 +2012,7 @@ impl App {
             surfaces: Vec::new(),
             hits: Vec::new(),
             link_targets: Vec::new(),
+            rano_links: ranolinks::RanoLinks::default(),
             body_rows: 0,
             hint_rows: Vec::new(),
             injected: Vec::new(),
@@ -2396,6 +2400,9 @@ pub(crate) mod query;
 mod queue_pane;
 pub(crate) mod queue_rows;
 mod quick_ask;
+/// What a file link opens at: the `rano://` URL the frame carries and the `id=` a wrapped link
+/// keeps. See the module's docs and `docs/rano-links.md`.
+pub(crate) mod ranolinks;
 mod reach;
 pub(crate) mod reseat;
 pub(crate) mod rooms;

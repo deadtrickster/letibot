@@ -149,14 +149,19 @@ fn render(ps: &[pointer::Piece<'_>]) -> String {
 pub(crate) fn file_target(url: &str) -> Option<(String, usize)> {
     let rest = url.strip_prefix("file://")?;
     // `file://host/path` - the host has no `/` in it, so the first one starts the path.
-    let path = &rest[rest.find('/')?..];
+    Some(path_and_line(&rest[rest.find('/')?..]))
+}
+
+/// The path and the `:N` a URL's path part names, percent-decoded. Shared by [`file_target`] and
+/// `RanoLinks::local_file`, because the two URL forms name a file and a line the same way.
+pub(crate) fn path_and_line(path: &str) -> (String, usize) {
     let (path, line) = match path.rsplit_once(':') {
         Some((p, n)) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => {
             (p, n.parse().unwrap_or(1))
         }
         _ => (path, 1),
     };
-    Some((percent_decode(path), line))
+    (percent_decode(path), line)
 }
 
 /// rano's `uri_path` read back: the bytes that were `%XX` are those bytes again.
@@ -181,11 +186,14 @@ fn percent_decode(p: &str) -> String {
 }
 
 impl App {
-    /// A link, opened: a `file://` link in the editor pane this head already opens files with, at
-    /// the line the URL names, and anything else handed to the platform's opener as
-    /// [`Action::OpenUrl`]. The file arm is the door an edit row already comes through.
+    /// A link, opened: a file link in the editor pane this head already opens files with, at the
+    /// line the URL names, and anything else handed to the platform's opener as
+    /// [`Action::OpenUrl`]. The file arm answers both spellings - the `file://` URL as drawn and
+    /// the `rano://` URL the frame carries after `RanoLinks` has rewritten it - because a click
+    /// inside this head has the file here and never needs the URL's handler. The file arm is also
+    /// the door an edit row already comes through.
     pub(crate) fn open_link(&mut self, url: &str) -> Option<Action> {
-        if let Some((path, line)) = file_target(url) {
+        if let Some((path, line)) = file_target(url).or_else(|| self.rano_links.local_file(url)) {
             self.open_in_editor(&FileRef {
                 path,
                 line,

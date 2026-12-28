@@ -77,7 +77,8 @@ impl App {
 
     /// The links on a finished frame, drawn and recorded (OSC 8): URLs, then `path:line`, then the words
     /// rano recognises. Unknown words go to the `link_` layers in ONE call per frame, cached by word, and
-    /// the frame is read back after, since a link is a target only where drawn.
+    /// the frame is read back after, since a link is a target only where drawn. The last pass is
+    /// `RanoLinks`: the file links become `rano://` and every opener carries its `id=`.
     fn draw_links(&mut self, out: &mut [String]) {
         if !self.features.links {
             self.link_targets.clear();
@@ -138,6 +139,15 @@ impl App {
                 if let Some(linked) = rano::term::links::link_words(&row, &mut url_of) {
                     out[i] = linked;
                 }
+            }
+        }
+        // Then the frame's links get the URL the READER's machine can answer: a `file://` path
+        // becomes `rano://HOST/PATH[:LINE]`, and every opener carries the `id=` that makes the rows
+        // one link was wrapped over a single link. Last of the passes that write a URL, and before
+        // the hit map, so a click answers with the URL the glass carries. `app::ranolinks`.
+        for l in out.iter_mut() {
+            if let Some(linked) = self.rano_links.rewrite_row(l) {
+                *l = linked;
             }
         }
         for (y, row) in out.iter().enumerate().take(self.body_rows) {
