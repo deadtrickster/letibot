@@ -1089,6 +1089,9 @@ fn live(
             // A person is reading: pace streamed text, unless told not to.
             app.stream_smoothing = std::env::var("LETIBOT_TUI_SMOOTH").map_or(true, |v| v != "0");
             let mut term = Some(term);
+            // Declared after the terminal so it goes first on the way out, while there is still a tty
+            // to say `end=` to. See `PaneContext`.
+            let mut pane_ctx = PaneContext::default();
             while !app.should_quit() {
                 // A failed handover puts the screen back before the next pass, so a pass that runs
                 // has one. See the restart block at the bottom of the loop.
@@ -1105,6 +1108,9 @@ fn live(
                 // The window title, after the tick: `draw` holds the terminal while `tick` holds
                 // the app, so it is read here - once a tick, written only when it changed.
                 outside_the_frame(t, &mut app);
+                // The `!term` shell's context (OSC 3008), after the draw: it is a fact about what the
+                // person is looking at, and this is the one point a tick knows it.
+                pane_ctx.sync(t, app.session_id(), app.pane_context());
                 // A CLOSED CHILD view aims the link at the parent: the seated child's session is gone,
                 // so a reconnect that named it would ask for a conversation that no longer exists. Said
                 // every tick and cheap - the aim holds the parent's id until a seating clears the view.
@@ -1135,7 +1141,10 @@ fn live(
                 // binary to become.
                 if let Some(session) = app.take_restart_handover() {
                     // Raw mode and the alternate screen belong to the terminal, and the process that
-                    // set them is the one about to be replaced: it hands the terminal back first.
+                    // set them is the one about to be replaced: it hands the terminal back first. The
+                    // pane's context too — an `exec` runs no destructors, and a tint left open would
+                    // outlive this head into the one it becomes.
+                    pane_ctx.close();
                     drop(focus.take());
                     drop(term.take());
                     let plan = RestartExec::of(&args.socket, &session, &app.wiring.workspace);
@@ -1643,6 +1652,70 @@ impl Drop for FocusReporting {
         let mut out = std::io::stdout();
         let _ = out.write_all(b"\x1b[?1004l");
         let _ = out.flush();
+    }
+}
+
+/// The OSC 3008 context (UAPI.15) of the `!term` shell this head is drawing, so a terminal that
+/// follows contexts — Ghostty, kitty, wezterm — tints the tab while a remote shell, a container or
+/// a VM has the screen. One per head, synced once a tick: it opens when a pane the person is
+/// actually looking at arrives, closes when that pane ends or the operator leaves it with
+/// `ctrl-\`, and closes on the way out too, because Ghostty keeps the context stack across a reset
+/// and a tint with no `end=` outlives the head that opened it.
+#[derive(Default)]
+struct PaneContext {
+    /// The pane whose context is open: the daemon's number and the session it is in, which is the
+    /// whole id. Rebuilt rather than stored, so the same bytes close what opened.
+    open: Option<(u32, String)>,
+}
+
+/// The context id: this head's session and the daemon's pane number, both of which the terminal
+/// can show a person, and short enough for the 64 characters UAPI.15 gives an id.
+fn pane_context_id(session: &str, pane: u32) -> String {
+    format!("letibot-{session}-p{pane}")
+}
+
+impl PaneContext {
+    /// Open, close or leave alone, as the pane says. Cheap when nothing changed, which is every
+    /// tick but the one where the pane arrived or went.
+    fn sync(&mut self, term: &Terminal, session: &str, pane: Option<(&'static str, u32)>) {
+        let same = self
+            .open
+            .as_ref()
+            .is_some_and(|(p, s)| Some(*p) == pane.map(|(_, p)| p) && s == session);
+        if same {
+            return;
+        }
+        if let Some((p, s)) = self.open.take() {
+            term.write_raw(&crate::app::pane_context_end(&pane_context_id(&s, p)));
+        }
+        if let Some((kind, p)) = pane {
+            term.write_raw(&crate::app::pane_context_start(
+                &pane_context_id(session, p),
+                kind,
+            ));
+            self.open = Some((p, session.to_string()));
+        }
+    }
+
+    /// The end, when one is open, for a path that never reaches `Drop`: the `/restart` handover
+    /// `exec`s over this process, and an `exec` runs no destructors.
+    fn close(&mut self) {
+        let Some((p, s)) = self.open.take() else {
+            return;
+        };
+        use std::io::Write;
+        let mut out = std::io::stdout();
+        let _ = out.write_all(&crate::app::pane_context_end(&pane_context_id(&s, p)));
+        let _ = out.flush();
+    }
+}
+
+impl Drop for PaneContext {
+    fn drop(&mut self) {
+        // The same write `close` does. Direct to stdout, as with `FocusReporting`: this runs while
+        // the terminal is on its way out, and the byte has to reach the tty whichever way the rest
+        // of the teardown goes.
+        self.close();
     }
 }
 
