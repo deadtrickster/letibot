@@ -977,6 +977,7 @@ impl Bridge {
         let record = PackageRow {
             id: id.clone(),
             name: dir.clone(),
+            milestone: None,
             created_ms: now,
             updated_ms: now,
             changes: vec![PackageChange {

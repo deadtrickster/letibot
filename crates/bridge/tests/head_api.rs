@@ -13998,6 +13998,7 @@ fn a_package_is_read_whole_and_under_each_of_its_projects() {
         .put_package(&PackageRow {
             id: "s-pkg-1".into(),
             name: "fix".into(),
+            milestone: Some("visibility-2033".into()),
             created_ms: 10,
             updated_ms: 20,
             changes: vec![
@@ -14028,6 +14029,7 @@ fn a_package_is_read_whole_and_under_each_of_its_projects() {
     let want = json!({
         "id": "s-pkg-1",
         "name": "fix",
+        "milestone": "visibility-2033",
         "state": "pushed",
         "owner_state": "live",
         "created_ms": 10,

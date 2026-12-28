@@ -100,6 +100,8 @@ pub struct PackageChange {
 pub struct PackageRow {
     pub id: String,
     pub name: String,
+    /// The milestone it is part of, when it is part of one: an id, with no store of its own yet.
+    pub milestone: Option<String>,
     pub created_ms: i64,
     pub updated_ms: i64,
     pub changes: Vec<PackageChange>,
@@ -126,6 +128,7 @@ fn package_line(r: &rusqlite::Row<'_>) -> rusqlite::Result<PackageRow> {
     Ok(PackageRow {
         id: r.get(0)?,
         name: r.get(1)?,
+        milestone: None,
         created_ms: r.get(2)?,
         updated_ms: r.get(3)?,
         changes: vec![PackageChange {
@@ -272,6 +275,7 @@ mod tests {
         PackageRow {
             id: id.into(),
             name: "fix".into(),
+            milestone: None,
             created_ms: at,
             updated_ms: at,
             changes,
@@ -318,6 +322,17 @@ mod tests {
         let projects: Vec<&str> = read[0].changes.iter().map(|c| c.project.as_str()).collect();
         assert_eq!(projects, ["letibot", "rano"]);
         assert!(s.put_package(&package("s-c", 40, Vec::new())).is_err());
+    }
+
+    #[test]
+    fn a_package_carries_its_milestone_or_none() {
+        let s = Store::open_in_memory().unwrap();
+        let mut p = package("s-1", 1, vec![change("letibot", 1)]);
+        s.put_package(&p).unwrap();
+        assert_eq!(s.package("s-1").unwrap().unwrap().milestone, None);
+        p.milestone = Some("visibility-2033".into());
+        s.put_package(&p).unwrap();
+        assert_eq!(s.package("s-1").unwrap(), Some(p));
     }
 
     #[test]
