@@ -255,6 +255,14 @@ Where the head sends a ```mermaid fence to be drawn as a picture (`POST /render`
 | `mermaid_url` | http:// URL | none | user only | the render service's POST /render address; plain HTTP, e.g. http://127.0.0.1:3088/render |
 | `mermaid_token_file` | path | none | user only | file holding the bearer token the service answers to (mode 0600) |
 
+## `[links]`
+
+What a file link on the screen is: `rano://HOST/PATH[:LINE]` (see `docs/rano-links.md`), so a click opens the file in rano where it lives - a handler on the reader's machine runs `ssh HOST rano PATH:LINE`. An `https://` URL in the text - an artifact at `https://chat.h.khaprov.com/artifacts/a/<id>`, for one - is a link whatever this table says.
+
+| key | type | default | level | meaning |
+|---|---|---|---|---|
+| `host` | name | the first label of `uname -n` | user only | the host a `rano://` link carries, which is the name the reader's `ssh` accepts - a `hosts` alias or an FQDN when the short name is not one |
+
 ## `[boundary]`
 
 What a command's view holds beyond the built-in list.

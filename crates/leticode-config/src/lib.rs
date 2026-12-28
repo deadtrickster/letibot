@@ -478,6 +478,9 @@ pub struct LeticodeConfig {
     /// The `[render]` table - where the head sends a ```mermaid fence to be drawn as a picture.
     /// See [`RenderKeys`].
     pub render: RenderKeys,
+    /// The `[links]` table - the host a file link's `rano://` URL carries. Absent is the box's own
+    /// name. See [`LinkKeys`].
+    pub links: LinkKeys,
     /// The `[boundary]` table: what a command's view holds beyond the built-in list. Empty is
     /// today's behaviour. See [`letibot_tools::exec::boundary`].
     pub boundary: BoundaryConfig,
@@ -2835,6 +2838,65 @@ fn render_keys(value: &toml::Value) -> Result<RenderKeys, String> {
     })
 }
 
+/// `[links]` in a `leticode.toml` - the host a file link carries.
+///
+/// ```toml
+/// [links]
+/// host = "lab2x1"
+/// ```
+///
+/// The head draws every file link as `rano://HOST/PATH[:LINE]` (the grammar and the reader's
+/// handler are `docs/rano-links.md`), so a click opens the file in rano on the machine that holds
+/// it rather than in a browser on the machine the head is drawn on. HOST is the name the reader's
+/// `ssh` accepts; absent it is the first label of `uname -n`.
+///
+/// The user's file alone sets it: the handler on the reader's machine is a command runner - it
+/// runs `ssh HOST rano PATH` - so a project file a session can write must not be the thing that
+/// chooses which host a click connects to.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LinkKeys {
+    pub host: Option<String>,
+}
+
+impl LinkKeys {
+    /// The two levels as one: the user's alone, for the reason the type's docs give.
+    pub fn overridden_by(&self, _other: &LinkKeys) -> LinkKeys {
+        self.clone()
+    }
+}
+
+/// The `[links]` table as the file wrote it; unknown keys refused by name.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LinkTable {
+    #[serde(default)]
+    host: Option<String>,
+}
+
+fn link_keys(value: &toml::Value) -> Result<LinkKeys, String> {
+    let t: LinkTable = value.clone().try_into().map_err(|e| {
+        format!(
+            "[links]: {e} — the only key is `host` (the name the reader's `ssh` accepts, as in \
+             `ssh lab2x1 rano PATH`)"
+        )
+    })?;
+    let host = t.host.as_deref().and_then(non_empty);
+    if let Some(h) = &host {
+        let name = h.rsplit('@').next().unwrap_or(h);
+        if name.is_empty()
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_'))
+        {
+            return Err(format!(
+                "[links] host = \"{h}\" is not a host name — write the word `ssh` takes, like \
+                 `lab2x1`, `lab2x1.h.khaprov.com` or `dead@10.0.0.5`"
+            ));
+        }
+    }
+    Ok(LinkKeys { host })
+}
+
 /// The first line of `text` holding `needle`, 1-based; the table's own line when it is absent.
 fn line_of(text: &str, needle: &str) -> usize {
     text.lines()
@@ -4618,6 +4680,10 @@ impl LeticodeConfig {
                 Some(v) => render_keys(v).map_err(|why| format!("{}: {why}", path.display()))?,
                 None => RenderKeys::default(),
             },
+            links: match &file.links {
+                Some(v) => link_keys(v).map_err(|why| format!("{}: {why}", path.display()))?,
+                None => LinkKeys::default(),
+            },
             boundary: match &file.boundary {
                 Some(v) => boundary_keys(v, path, text, level == Level::User)?,
                 None => BoundaryConfig::default(),
@@ -4868,6 +4934,7 @@ impl LeticodeConfig {
             skills: self.skills.overridden_by(&other.skills),
             github: self.github.overridden_by(&other.github),
             render: self.render.overridden_by(&other.render),
+            links: self.links.overridden_by(&other.links),
             boundary: self.boundary.overridden_by(&other.boundary),
             // The project wins per NAME, and only what it wrote: a project that says nothing
             // about `reviewer` keeps the user file's `reviewer`.
@@ -5588,6 +5655,11 @@ struct LeticodeConfigFile {
     /// user's alone, because a project file must not point the renderer at a URL.
     #[serde(default)]
     render: Option<toml::Value>,
+    /// The `[links]` table - see [`LinkKeys`]. Read at both levels; the merge keeps the user's
+    /// alone, because a reader's link handler runs a command and a project must not choose the
+    /// host it commands.
+    #[serde(default)]
+    links: Option<toml::Value>,
     /// The `[boundary]` table, see [`boundary_keys`].
     #[serde(default)]
     boundary: Option<toml::Value>,
@@ -5707,6 +5779,7 @@ const TOP_LEVEL_FIELDS: &[&str] = &[
     "skills",
     "github",
     "render",
+    "links",
     "boundary",
     "perimeter",
     "exec",

@@ -76,6 +76,7 @@ fn serde_tables_are_listed() {
     assert_eq!(fields::<BrowserTable>(), table_keys("browser"));
     assert_eq!(fields::<GithubTable>(), table_keys("github"));
     assert_eq!(fields::<RenderTable>(), table_keys("render"));
+    assert_eq!(fields::<LinkTable>(), table_keys("links"));
     assert_eq!(fields::<MemoryTable>(), table_keys("memory"));
     let mut skills = table_keys("skills");
     skills.insert("when");

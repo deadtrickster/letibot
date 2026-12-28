@@ -1242,6 +1242,48 @@ fn the_render_table_is_the_users_and_needs_both_facts() {
     );
 }
 
+/// `[links] host` is the name a `rano://` link carries. It is the user's alone - a reader's link
+/// handler runs `ssh HOST rano PATH`, so a project file must not choose the host - and a word `ssh`
+/// could not take is refused with the file.
+#[test]
+fn the_links_table_is_the_users_and_its_host_is_a_word_ssh_takes() {
+    let dir = project_dir("links");
+    let path = write_file(&dir, "[links]\nhost = \"lab2x1\"\n");
+    let cfg = LeticodeConfig::load(&path).expect("the key parses");
+    assert_eq!(cfg.links.host.as_deref(), Some("lab2x1"));
+    assert_eq!(LinkKeys::default().host, None);
+
+    // Both spellings a reader's `ssh` may accept.
+    for host in ["lab2x1.h.khaprov.com", "dead@10.0.0.5", "lab-2_x"] {
+        let path = write_file(&dir, format!("[links]\nhost = \"{host}\"\n"));
+        let cfg = LeticodeConfig::load(&path).expect("a host name parses");
+        assert_eq!(cfg.links.host.as_deref(), Some(host));
+    }
+
+    // A project file does not get to choose it.
+    let user = LinkKeys {
+        host: Some("lab2x1".into()),
+    };
+    let project = LinkKeys {
+        host: Some("evil.example".into()),
+    };
+    assert_eq!(user.overridden_by(&project), user);
+    assert_eq!(
+        LinkKeys::default().overridden_by(&project),
+        LinkKeys::default()
+    );
+
+    for bad in ["lab 2x1", "lab2x1/", "@"] {
+        let path = write_file(&dir, format!("[links]\nhost = \"{bad}\"\n"));
+        let err = LeticodeConfig::load(&path).unwrap_err();
+        assert!(err.contains("host") && err.contains("[links]"), "{err}");
+    }
+
+    let path = write_file(&dir, "[links]\nbase = \"https://x\"\n");
+    let err = LeticodeConfig::load(&path).unwrap_err();
+    assert!(err.contains("base") && err.contains("[links]"), "{err}");
+}
+
 /// `[boundary]` is read with the file and line of each entry, a project adds to the user's
 /// and a misshapen key is refused with its line rather than defaulted.
 #[test]
