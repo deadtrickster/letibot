@@ -4926,9 +4926,9 @@ impl Server {
     }
 
     /// The one discovery read: live seats only by default, one row each printed as `name@box` with
-    /// what it is doing; `all` adds the stopped sessions, the gatekeepers and the room bridges. The
-    /// caller's own seat is always there, so a reader can mark its own row `you`.
-    fn who_rows(&self, all: bool, caller: &str, caller_seat: Seat) -> Vec<chat::Presence> {
+    /// what it is doing, a Claude Code bridge included; `all` adds the stopped sessions and the
+    /// gatekeepers. The caller's own seat is always there, so a reader can mark its own row `you`.
+    fn who_rows(&self, all: bool, caller: &str) -> Vec<chat::Presence> {
         let mine = self.seat_of(caller).unwrap_or_default();
         let mut rows = self.roster_of(chat::HOST_ROOM);
         if all {
@@ -4946,23 +4946,12 @@ impl Server {
                 .unwrap_or_else(|| row.id.clone());
             let is_gatekeeper =
                 queue_seat_project(&row.id).is_some() || queue_seat_project(&local).is_some();
-            // A linked box's rows are all `External` kind, session and bridge alike: the local half
-            // of the id tells a Claude Code bridge (`cc-…`) from a session (`s-…`).
-            let is_bridge = row.kind == Seat::External
-                && (local.starts_with("cc-")
-                    || row.id.starts_with("cc@")
-                    || row.id.starts_with("cc-")
-                    || row.id == "claude-code"
-                    || row.id == "cc");
             let is_self = row.id == caller || (!mine.is_empty() && row.seat_id == mine);
             if !is_self {
                 if !all && !matches!(row.kind, Seat::Session | Seat::External) {
                     continue;
                 }
                 if is_gatekeeper && !all {
-                    continue;
-                }
-                if is_bridge && !all && caller_seat != Seat::Operator {
                     continue;
                 }
                 if !row.connected && !all {
@@ -5937,7 +5926,7 @@ impl Server {
                 room: chat::SEATS.to_string(),
             },
             Request::Who { all } => Response::Who {
-                rows: self.who_rows(*all, name, seat),
+                rows: self.who_rows(*all, name),
                 you: name.to_string(),
             },
             Request::Mesh => match self.peer() {
