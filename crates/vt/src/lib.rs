@@ -1,16 +1,11 @@
-//! A terminal screen, modelled: the bytes a full-screen program writes, applied to a grid a head
-//! can read.
-//!
-//! Deliberately self-contained: `Screen::feed` takes bytes and `Screen::rows` gives cells back, with
-//! no file descriptor, thread, clock or session, so every test is a `feed` and an assertion.
+//! A terminal screen, modelled: a full-screen program's bytes, applied to a grid a head reads.
 //!
 //! ```text
 //!     read bytes from the program ──▶ Screen::feed ──▶ rows()/line() ──▶ a frame
 //! ```
 //!
-//! A cell carries the terminal's vocabulary only; [`attr`] reads `SGR` into a pen and
-//! `letibot_ui::ansi` picks the role, which is why `letibot-ui` depends on this crate. Mouse
-//! reporting is recorded, never performed; what else is dropped is listed in [`screen`]'s header.
+//! Deliberately self-contained: `Screen::feed` takes bytes and `Screen::rows` gives cells back,
+//! with no file descriptor, thread, clock or session - every test is a `feed` and an assertion.
 
 pub mod attr;
 pub mod parser;
