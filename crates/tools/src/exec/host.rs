@@ -143,6 +143,11 @@ pub struct JobView {
     /// was not given one and for one whose trailer has not arrived; the harness observes the
     /// `Ok` pairs and treats an `Err` as a report it cannot believe.
     pub env_report: Option<Result<String, String>>,
+    /// What this job's own output said about the lines it ran: the OSC 133 prompt marks paired
+    /// into commands, each with the exit code its `D` carried and how long its output was open.
+    /// Empty for a program that marks nothing — an absence, never a zero — and always empty for a
+    /// job of another machine's, whose bytes never passed this box's capture.
+    pub marks: Vec<super::marks::Command>,
     /// What its cgroup holds at this instant: the processes in it and what they are, what it has
     /// burned, and how recently the kernel killed one of them at its cap. `None` for a job that is
     /// not running (its cgroup is gone), for a job of jobs (its work is on other machines) and for
@@ -2197,6 +2202,8 @@ impl HostProcesses {
             // Its bytes were produced on other machines and never passed this host's
             // capture, so there is no trailer to have taken.
             env_report: None,
+            // For the same reason: nothing here ever saw its output to read marks out of.
+            marks: Vec::new(),
             // The work is in other machines' cgroups: a count read here would be this host's
             // processes, and there are none of them.
             holding: None,
@@ -2262,6 +2269,7 @@ impl HostProcesses {
             since_last_output: cap.since_last(),
             output_file: cap.output_file(),
             env_report: cap.env_report(),
+            marks: cap.command_marks(),
             holding,
             io: job.io_used(),
             io_marks: job.io_marks(),

@@ -361,6 +361,10 @@ pub struct Capture {
     /// The trailer this job's output gives up, when its command was appended one. `None` for
     /// every job that was not armed.
     trailer: Option<TrailerTaker>,
+    /// The OSC 133 prompt marks this job's output wrote, paired into the commands they close.
+    /// Nothing here is installed to make them: this reads what a marked shell chose to write and
+    /// stays empty for every job whose program marks nothing.
+    mark_track: super::marks::Tracker,
 }
 
 /// Takes one job's OSC trailer out of its output as the bytes arrive, and keeps the report it
@@ -581,6 +585,7 @@ impl Capture {
             spill: None,
             masker: None,
             trailer: None,
+            mark_track: Default::default(),
         }
     }
 
@@ -594,6 +599,13 @@ impl Capture {
     /// for one this build refuses to believe, `None` while there is neither.
     pub fn env_report(&self) -> Option<Result<String, String>> {
         self.trailer.as_ref().and_then(|t| t.report.clone())
+    }
+
+    /// What this job's own marks said about the lines it ran, oldest first: the exit code its
+    /// `D` carried and how long that command's output was open. Empty is an absence, not a
+    /// success — a program that marks nothing has no row here rather than a row of zeros.
+    pub fn command_marks(&self) -> Vec<super::marks::Command> {
+        self.mark_track.commands().to_vec()
     }
 
     /// Take these values out of everything this job writes, from the next byte on.
@@ -632,7 +644,11 @@ impl Capture {
         // Counted on arrival and without the trailer: that is machinery this harness appended,
         // not output the command produced, and the denominator must agree with the window.
         self.produced += arrived.len() as u64;
-        self.last_at = Some(SystemTime::now());
+        let now = SystemTime::now();
+        self.last_at = Some(now);
+        // Read alongside, not instead: the marks stay in the bytes, because they belong to
+        // whatever renders this output, and their meaning here is only the answers they carry.
+        self.mark_track.push(&arrived, now);
         match &mut self.masker {
             None => self.keep(&arrived),
             Some(masker) => {
@@ -645,6 +661,8 @@ impl Capture {
     /// The stream is over: what the masker held back goes out, and the window and the file have
     /// the whole of it. Called where the drains have joined, which is the last byte there is.
     pub fn flush_tail(&mut self) {
+        // A mark held back against a terminator that never came is not a mark.
+        self.mark_track.finish();
         // The trailer's hold first, and through the masker: those bytes were only ever held
         // back against a marker that never completed, and the masker must see every byte once.
         let held = self
@@ -1668,6 +1686,39 @@ mod tests {
             cap.env_report(),
             Some(Ok("p=/w;q=/q;".to_string())),
             "the pairs the trailer carried"
+        );
+    }
+
+    /// A job whose shell marks its prompts gives up, per line it ran, the answer the shell gave
+    /// and how long that line's output was open. The marks stay in the bytes — a viewer
+    /// downstream still needs them — and a job that marks nothing has no records at all rather
+    /// than a list of zeros.
+    #[test]
+    fn a_capture_reads_the_answers_out_of_its_own_marks() {
+        let quiet = Capture::new(1024);
+        assert!(
+            quiet.command_marks().is_empty(),
+            "an unmarked job has no answers, not a zero exit"
+        );
+
+        let mut cap = Capture::new(1024);
+        cap.push(b"\x1b]133;C\x07one\n");
+        cap.push(b"\x1b]133;D;0\x07\x1b]133;C\x07");
+        cap.push(b"\x1b]133;D;7\x07");
+        cap.flush_tail();
+        let cmds = cap.command_marks();
+        assert_eq!(cmds.len(), 2, "two lines closed");
+        assert_eq!(cmds[0].exit, Some(0), "the first line's answer");
+        assert_eq!(cmds[1].exit, Some(7), "the second line's answer");
+        // The duration is the gap between the mark that opened a line's output and the one that
+        // closed it, which only a reader of a live stream can measure: these two landed in
+        // different reads, so there is a gap to measure.
+        assert!(cmds[0].ran.is_some(), "its output was open between reads");
+        // And nothing was taken out of the stream on the way: the marks belong to whatever
+        // renders this output, and the row is a reader of them, not their owner.
+        assert!(
+            cap.contains("\x1b]133;D;7"),
+            "a mark was stripped from the job's own output"
         );
     }
 
