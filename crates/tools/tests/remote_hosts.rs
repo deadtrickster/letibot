@@ -2179,7 +2179,8 @@ fn an_unreachable_host_is_reported_and_does_not_hold_the_others() {
         "unreachable",
         "case \"$*\" in *u1.invalid*) echo 'ssh: connect to host u1.invalid port 22: Connection refused' >&2; exit 255 ;; esac\n\
          exec bash -lc \"$last\"",
-    );
+    )
+    .with_mise();
     let paths = Paths::in_home(dir.join("home"));
     std::fs::create_dir_all(paths.keys()).expect("the keys directory");
     for name in ["u1", "u2"] {
@@ -2219,6 +2220,10 @@ fn an_unreachable_host_is_reported_and_does_not_hold_the_others() {
         said.contains("`u2`") && said.contains("cores:"),
         "the host that answers is still reported in full: {said}"
     );
+    assert!(
+        said.contains(&format!("mise {FAKE_MISE}")),
+        "the box's own mise was asked: {said}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -2234,7 +2239,7 @@ fn a_host_with_no_key_is_refused_before_anything_connects() {
             .map(|d| d.as_nanos())
             .unwrap_or(0)
     ));
-    let fake = Fake::new("nokey", "exec bash -lc \"$last\"");
+    let fake = Fake::new("nokey", "exec bash -lc \"$last\"").with_mise();
     let paths = Paths::in_home(dir.join("home"));
     std::fs::create_dir_all(paths.keys()).expect("the keys directory");
     // Only h2 has a key.
