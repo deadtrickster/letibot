@@ -1865,22 +1865,6 @@ impl Harness {
                 });
             return Ok(());
         }
-        // Already standing there on a person's word: there is nothing left to consent to.
-        if mode.name == letibot_tools::mode::Mode::ALLOW_ALL.name
-            && self.cfg.mode.name == letibot_tools::mode::Mode::ALLOW_ALL_HERE.name
-        {
-            self.hub
-                .push_frame(letibot_sessionlog::protocol::ServerFrame::ModeSettled {
-                    session_id: session,
-                    req_id,
-                    client_request_id: client_request_id.to_string(),
-                    name: self.cfg.mode.name.to_string(),
-                    applied: true,
-                    answer: "nobody".into(),
-                    said: format!("this session is already at `{}`", self.cfg.mode.name),
-                });
-            return Ok(());
-        }
         // The seat that STARTED this session may put back an `allow-all` the operator
         // confirmed on it before - the record of that answer is the evidence, and a seat that lost
         // the point to a restart or a reopen was asking a person the same question every run.
@@ -1929,6 +1913,22 @@ impl Harness {
                     applied: applied.0,
                     answer: "restored".into(),
                     said: applied.1,
+                });
+            return Ok(());
+        }
+        // Already standing there on a person's word: there is nothing left to consent to.
+        if mode.name == letibot_tools::mode::Mode::ALLOW_ALL.name
+            && self.cfg.mode.name == letibot_tools::mode::Mode::ALLOW_ALL_HERE.name
+        {
+            self.hub
+                .push_frame(letibot_sessionlog::protocol::ServerFrame::ModeSettled {
+                    session_id: session,
+                    req_id,
+                    client_request_id: client_request_id.to_string(),
+                    name: self.cfg.mode.name.to_string(),
+                    applied: true,
+                    answer: "nobody".into(),
+                    said: format!("this session is already at `{}`", self.cfg.mode.name),
                 });
             return Ok(());
         }
