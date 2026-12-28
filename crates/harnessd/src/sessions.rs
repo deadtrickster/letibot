@@ -6194,14 +6194,14 @@ impl<'a> Sessions<'a> {
                 };
                 // The point is a field of a harness, so this opens the session for it as a
                 // prompt does: the start queues this frame ahead of the brief and nothing
-                // resends a refusal. `move_mode` judges `consented` as before.
+                // resends a refusal. `move_mode_for` judges `consented` as before.
                 let harness = match self.harness(session_id) {
                     Ok(h) => h,
                     Err(e) => {
                         return Outcome::Failed(format!("session {session_id} is not open: {e}"));
                     }
                 };
-                match harness.move_mode(mode, *consented) {
+                match harness.move_mode_for(&cmd.head_id, mode, *consented) {
                     Ok(said) => {
                         if let Some(hub) = &hub {
                             hub.warn(

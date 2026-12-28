@@ -193,6 +193,13 @@ pub(crate) fn consent_stands(bounded: bool) -> &'static str {
     }
 }
 
+/// Whether a program's head sent a frame, as the daemon knows the connection. A head that has gone
+/// is not one: the line it left behind is read as typed.
+pub(crate) fn a_programs_head(hub: &Hub, head: &str) -> bool {
+    hub.kind_of(head)
+        .is_some_and(|kind| !crate::waiting::a_persons_head(&kind))
+}
+
 /// The last failed turn's request, kept so `/retry` can re-ask it exactly as it stood
 /// without adding a user row, notice row or steering text to the transcript.
 ///
@@ -1318,6 +1325,22 @@ impl Harness {
     ) -> Result<String, String> {
         let root = self.parent_point.is_none();
         self.move_and_record(mode, consented, root)
+    }
+
+    /// A `Mode` frame, by whose head sent it: a person's `/mode` records the project too, a
+    /// program's (a bridge's start, head-api's route) moves this session alone. A head that has
+    /// gone since it typed the line reads as a person's.
+    pub(crate) fn move_mode_for(
+        &mut self,
+        head: &str,
+        mode: letibot_tools::mode::Mode,
+        consented: bool,
+    ) -> Result<String, String> {
+        if a_programs_head(&self.hub, head) {
+            self.move_session_point(mode, consented)
+        } else {
+            self.move_mode(mode, consented)
+        }
     }
 
     /// THIS session's point, moved and recorded against this session alone - no project row.

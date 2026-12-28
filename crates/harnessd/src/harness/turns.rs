@@ -5206,7 +5206,7 @@ impl Harness {
                     continue;
                 }
             };
-            match self.move_mode(mode, *consented) {
+            match self.move_mode_for(&cmd.head_id, mode, *consented) {
                 Ok(said) => {
                     let applied = self.cfg.mode;
                     self.hub
