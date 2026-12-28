@@ -791,15 +791,9 @@ impl Harness {
             let mut store = parts.mode_store.write().unwrap();
             store.refresh();
             let store = &*store;
-            // The session's own point - the one it was put at, which a restart or a reseat must
-            // bring back. The operator: *"and again peerdb allow-all lost after restart/reseat"*.
-            // Unless the PROJECT's row was written after it: that is their later word for the
-            // project, and a session that came back wider than its own project is the same bug
-            // with the two rows the other way round. Both rows carry `set_at` for this comparison.
-            let mut superseded = None;
-            // The recorded row beats a `--mode` on the command line: the argv is a NEW session's
-            // default, and this session's own row is a person's decision about it. A row that is
-            // there and unreadable is not an absence, so it is said rather than fallen through.
+            // The session's own point, until somebody moves it by name. The project's row says where
+            // later sessions open and the argv is a new session's default, so neither overrules it.
+            // A row that is there and unreadable is not an absence, so it is said.
             let (recorded, unreadable) = store.session_row(&cfg.session_id);
             if let Some(why) = unreadable {
                 notes.push(format!(
@@ -808,22 +802,14 @@ impl Harness {
                 ));
             }
             let own = match recorded {
-                Some((m, when, at)) if cfg.parent_session_id.is_none() => {
-                    match store.project_set_at(&cfg.workspace) {
-                        Some(project_at) if project_at > at => {
-                            superseded = Some(m.name);
-                            None
-                        }
-                        _ => Some((m, when)),
-                    }
-                }
                 // A CHILD's row that says `inherited` is the record of the point its parent handed
                 // it, not a choice: read as nothing here, so a reopen recomputes it from the
                 // ceiling rather than turning a seat's clamp into the child's own word.
                 Some(_)
-                    if store
-                        .point_from(&cfg.session_id)
-                        .is_some_and(|w| crate::modes::was_inherited(&w)) =>
+                    if cfg.parent_session_id.is_some()
+                        && store
+                            .point_from(&cfg.session_id)
+                            .is_some_and(|w| crate::modes::was_inherited(&w)) =>
                 {
                     None
                 }
@@ -888,15 +874,6 @@ impl Harness {
                 let before = cfg.mode.name;
                 cfg.mode = store.for_project(&cfg.workspace);
                 mode_source = "project store".into();
-                if let Some(old) = &superseded {
-                    notes.push(format!(
-                        "mode is `{}` for {} (from the project store): that row was written after \
-                         this session's own (`{old}`), so the newer one wins. A restart brings back \
-                         the project's point, not the one this session last held.",
-                        cfg.mode.name,
-                        cfg.workspace.display()
-                    ));
-                }
                 // And the recorded consent, when the row names the point that needs one: the
                 // operator's answer is in the store so a restart stops throwing it away, and it is
                 // DISCLOSED here, because a point that came back silently is the failure.
@@ -3777,11 +3754,12 @@ impl Harness {
         // handed. Filled with the ASKED point, the cell narrowed every `--mode allow-all` child.
         *point_cell.lock().unwrap_or_else(|e| e.into_inner()) = cfg.mode;
 
-        // A package's `allow-all` is its start's, and the daemon that reopens it is given another
-        // `--mode`, so the point is kept as the session's own. Never over a row that is there,
-        // readable or not, and not for a person's flag, which is that run's alone.
+        // `--mode allow-all` is this session's until somebody narrows it, and the daemon that
+        // reopens it is given another `--mode`, so the point is kept as the session's own. Never
+        // over a row that is there, readable or not, and not for a review seat, which nobody
+        // started: its flag is the daemon's.
         if cfg.parent_session_id.is_none()
-            && cfg.parent_seat.is_some()
+            && !is_review_seat(&cfg)
             && cfg.mode.name == letibot_tools::mode::Mode::ALLOW_ALL_HERE.name
             && mode_source.starts_with(FLAG_SOURCE)
         {

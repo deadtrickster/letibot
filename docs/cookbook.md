@@ -233,9 +233,11 @@ letibot --where [--json]     the socket this folder's daemon listens on - what
 letibot --stop [--all]       this folder's daemon, by pid - never every harnessd on the box
 ```
 
-The mode is a property of the project and of the session, not of the flag: a session's own
-`/mode` comes back after a restart or a reseat, a project's row (both in `sessions.db`) wins
-over `--mode` for a new session, and the banner says which (`mode is X for DIR (from the
+The mode is a property of the project and of the session, not of the flag. A session's own point
+comes back however the session continues, until somebody moves that session by name: a `/mode`
+typed in it, a seat's `leticode_mode`, or the `--mode allow-all` it was started with. The project's
+row (both in `sessions.db`) is where a NEW session opens and wins over `--mode` there. It never
+moves a session with a point of its own. The banner says which (`mode is X for DIR (from the
 project store), not the daemon default Y`). `allow-all` on a bare host is refused by its
 confinement prerequisite.
 
