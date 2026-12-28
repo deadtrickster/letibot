@@ -594,9 +594,6 @@ pub struct Harness {
     /// counted none of those sends. Round state: `take_the_round` clears it on the way in, so a
     /// sentence decided for one round cannot be attached to a later one.
     first_byte_ending: Option<String>,
-    /// The ending for a round whose door held it in a queue that stopped moving. Set in place of
-    /// a re-send, which would join the back of the same line. Round state, cleared the same way.
-    queue_stall_ending: Option<String>,
     /// The ending for a round whose door was not there at all - refused, no route, or a name
     /// that does not resolve. Kept apart from `first_byte_ending` because the two say opposite
     /// things about the same silence (a bound that ran out, and an address with nothing behind it),

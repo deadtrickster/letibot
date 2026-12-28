@@ -40,9 +40,8 @@
 //! on the first timeout is written `1`.
 //!
 //! `[provider]` also holds the model API deadlines: `slow_notice_seconds` (15, the red "model
-//! slow" notice), `first_byte_seconds` (60), `stream_silence_seconds` (60), `answer_seconds`
-//! (600) and `queue_stall_seconds` (300, a door's own reported queue standing still), as
-//! defaults for every provider, and the same keys in `[provider.glm]` (a preset) or
+//! slow" notice), `first_byte_seconds` (60), `stream_silence_seconds` (60) and `answer_seconds`
+//! (600), as defaults for every provider, and the same keys in `[provider.glm]` (a preset) or
 //! `[provider."glm-coding/glm-5.3"]` (one model) for a slow one. A door we host is not held to the
 //! first two the way a metered one is: its first byte waits for its prefill, so that bound grows
 //! with the prompt (see `head_deadline` in `letibot_provider::openai`), while a stalled answer is
@@ -463,7 +462,8 @@ pub struct LeticodeConfig {
     /// The top-level `[section]`s the reader skipped rather than refused: a user file written by
     /// a newer build carries one this build does not know, and refusing the whole file would throw
     /// away every setting this one does know. One sentence per skipped section, naming the file
-    /// and the section; empty for a file with nothing to skip.
+    /// and the section; empty for a file with nothing to skip. A key that is read by nothing any
+    /// more ([`IGNORED_QUEUE_STALL`]) is said here too.
     pub skipped_sections: Vec<String>,
     /// The `[memory]` table - a tool call's default cap and ceiling for sessions in this
     /// project , over the box-wide `providers.toml` numbers. See
@@ -658,8 +658,6 @@ pub struct DeadlineKeys {
     pub answer_seconds: Option<u64>,
     /// How often a server on this box is asked for its prefill progress.
     pub prefill_poll_seconds: Option<u64>,
-    /// How long a door's own queue may stand still before the wait is reported as stalled.
-    pub queue_stall_seconds: Option<u64>,
 }
 
 impl DeadlineKeys {
@@ -671,7 +669,6 @@ impl DeadlineKeys {
             stream_silence_seconds: other.stream_silence_seconds.or(self.stream_silence_seconds),
             answer_seconds: other.answer_seconds.or(self.answer_seconds),
             prefill_poll_seconds: other.prefill_poll_seconds.or(self.prefill_poll_seconds),
-            queue_stall_seconds: other.queue_stall_seconds.or(self.queue_stall_seconds),
         }
     }
 }
@@ -705,7 +702,6 @@ pub struct Deadlines {
     pub stream_silence: std::time::Duration,
     pub answer: std::time::Duration,
     pub prefill_poll: std::time::Duration,
-    pub queue_stall: std::time::Duration,
 }
 
 /// Which table a resolved deadline key came from.
@@ -813,8 +809,6 @@ pub const DEFAULT_SLOW_NOTICE_SECS: u64 = 15;
 pub const DEFAULT_PREFILL_POLL_SECS: u64 = 1;
 pub const DEFAULT_FIRST_BYTE_SECS: u64 = 60;
 pub const DEFAULT_STREAM_SILENCE_SECS: u64 = 60;
-/// A door's own queue standing still this long ends the wait as a stall, without a re-send.
-pub const DEFAULT_QUEUE_STALL_SECS: u64 = 300;
 pub const DEFAULT_ANSWER_SECS: u64 = 600;
 
 /// `[provider]` in a `leticode.toml`.
@@ -832,7 +826,6 @@ pub const DEFAULT_ANSWER_SECS: u64 = 600;
 /// stream_silence_seconds = 60                    # silence on an open stream that ends it
 /// answer_seconds = 600                           # the whole answer's budget
 /// prefill_poll_seconds = 1                       # a local server's prefill progress is read this often
-/// queue_stall_seconds = 300                      # a door's own queue standing still this long is a stall
 /// max_images = 40                                # the most pictures one request may carry
 /// max_image_bytes = "8M"                         # the most picture bytes one request may carry
 ///
@@ -1000,7 +993,6 @@ fn table_keys(
         "stream_silence_seconds",
         "answer_seconds",
         "prefill_poll_seconds",
-        "queue_stall_seconds",
         "max_images",
         "max_image_bytes",
     ] {
@@ -1020,7 +1012,6 @@ fn table_keys(
                     "first_byte_seconds" => out.deadlines.first_byte_seconds = Some(n),
                     "stream_silence_seconds" => out.deadlines.stream_silence_seconds = Some(n),
                     "prefill_poll_seconds" => out.deadlines.prefill_poll_seconds = Some(n),
-                    "queue_stall_seconds" => out.deadlines.queue_stall_seconds = Some(n),
                     _ => out.deadlines.answer_seconds = Some(n),
                 }
             }
@@ -1100,6 +1091,23 @@ fn bytes_at(v: &toml::Value, from: &Origin, table: &str, key: &str) -> Result<u6
     }
 }
 
+/// A key older files carry. A door's queue is waited out however long it stands still, so the number
+/// has nothing to bound: it is accepted at any value, read by nothing, and said ([`queue_stall_said`]).
+const IGNORED_QUEUE_STALL: &str = "queue_stall_seconds";
+
+/// The sentence for a file whose `[provider]` tables still set [`IGNORED_QUEUE_STALL`].
+fn queue_stall_said(provider: &toml::Value, path: &Path) -> Option<String> {
+    let table = provider.as_table()?;
+    let set = |t: &toml::Table| t.contains_key(IGNORED_QUEUE_STALL);
+    (set(table) || table.values().filter_map(|v| v.as_table()).any(set)).then(|| {
+        format!(
+            "{}: [provider] `{IGNORED_QUEUE_STALL}` is ignored - a door's queue is waited out \
+             however long it stands still; the key can be deleted",
+            path.display()
+        )
+    })
+}
+
 fn provider_keys(
     value: &toml::Value,
     path: &Path,
@@ -1109,9 +1117,8 @@ fn provider_keys(
     let keys = "the keys are `on_limit` (\"wait\" or \"switch\"), `wait_if_within` (\"45m\"), \
                 `limit_probe` ([\"2m\", \"5m\"]), `offline_budget` (\"1h\"), `restart_budget` (\"30m\"), `fallback`, \
                 `slow_notice_seconds`, `first_byte_seconds`, `stream_silence_seconds`, \
-                `answer_seconds`, `prefill_poll_seconds`, `queue_stall_seconds`, `max_images`, \
-                `max_image_bytes`, `[provider.usage_warn]`, and `[provider.NAME]` tables (a preset \
-                or `provider/model`) holding the last eight and a preset's `usage_warn`";
+                `answer_seconds`, `prefill_poll_seconds`, `max_images`, `max_image_bytes`, `[provider.usage_warn]`, and `[provider.NAME]` tables (a preset \
+                or `provider/model`) holding the last seven and a preset's `usage_warn`";
     let table = table_at(value, path, text, "provider", keys)?;
     let mut out = ProviderKeys::default();
     for (key, v) in table {
@@ -1191,7 +1198,7 @@ fn provider_keys(
             | "stream_silence_seconds"
             | "answer_seconds"
             | "prefill_poll_seconds"
-            | "queue_stall_seconds"
+            | IGNORED_QUEUE_STALL
             | "max_images"
             | "max_image_bytes" => {}
             "usage_warn" => {
@@ -1210,7 +1217,7 @@ fn provider_keys(
                             | "stream_silence_seconds"
                             | "answer_seconds"
                             | "prefill_poll_seconds"
-                            | "queue_stall_seconds"
+                            | IGNORED_QUEUE_STALL
                             | "max_images"
                             | "max_image_bytes"
                             | "usage_warn"
@@ -1219,8 +1226,7 @@ fn provider_keys(
                             "{}:{}: [provider.{name}] `{k}` is not a key here; a preset or model \
                              table holds `slow_notice_seconds`, `first_byte_seconds`, \
                              `stream_silence_seconds`, `answer_seconds`, `prefill_poll_seconds`, \
-                             `queue_stall_seconds`, `max_images`, `max_image_bytes` and a preset's \
-                             `usage_warn`",
+                             `max_images`, `max_image_bytes` and a preset's `usage_warn`",
                             path.display(),
                             line_after(text, name, k)
                         ));
@@ -4562,7 +4568,12 @@ impl LeticodeConfig {
     /// rather than with a second parser: a file the daemon would refuse is refused there, in the
     /// words it would have used, and `path` is only ever a name in those words.
     pub fn parse_text(text: &str, path: &Path, level: Level) -> Result<LeticodeConfig, String> {
-        let (file, skipped_sections) = read_file(text, path, level)?;
+        let (file, mut skipped_sections) = read_file(text, path, level)?;
+        skipped_sections.extend(
+            file.provider
+                .as_ref()
+                .and_then(|p| queue_stall_said(p, path)),
+        );
 
         let mut roles = BTreeMap::new();
         for (role, value) in &file.roles {
@@ -5272,7 +5283,6 @@ impl LeticodeConfig {
             .min(answer),
             answer,
             prefill_poll: secs(pick(|k| k.prefill_poll_seconds, DEFAULT_PREFILL_POLL_SECS)),
-            queue_stall: secs(pick(|k| k.queue_stall_seconds, DEFAULT_QUEUE_STALL_SECS)),
         }
     }
 

@@ -144,7 +144,10 @@ fn claude_max_turns_is_read_at_both_levels_and_the_project_wins() {
     assert_eq!(user.overridden_by(&quiet).claude.max_turns, Some(60));
     let zero = write_file(&p, "[claude]\nmax_turns = 0\n");
     let e = LeticodeConfig::load_as(&zero, Level::User).expect_err("zero is not a cap");
-    assert!(e.contains("max_turns") && e.contains("at least one turn"), "{e}");
+    assert!(
+        e.contains("max_turns") && e.contains("at least one turn"),
+        "{e}"
+    );
     let other = write_file(&p, "[claude]\nmax_truns = 40\n");
     let e = LeticodeConfig::load_as(&other, Level::Project).expect_err("no such key");
     assert!(e.contains("[claude]") && e.contains("max_truns"), "{e}");
@@ -402,7 +405,11 @@ fn a_queue_stall_key_loads_and_is_said_to_do_nothing() {
     for level in [Level::User, Level::Project] {
         let cfg = LeticodeConfig::load_as(&path, level).expect("an old file still loads");
         let d = cfg.deadlines("darwin", Some("darwin"));
-        assert_eq!(d.first_byte.as_secs(), 1800, "the key beside it still applies");
+        assert_eq!(
+            d.first_byte.as_secs(),
+            1800,
+            "the key beside it still applies"
+        );
         let [said] = cfg.skipped_sections.as_slice() else {
             panic!("one sentence for the file: {:?}", cfg.skipped_sections);
         };

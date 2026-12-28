@@ -4004,7 +4004,6 @@ impl Harness {
                     said: self
                         .connect_ending
                         .take()
-                        .or_else(|| self.queue_stall_ending.take())
                         .or_else(|| self.first_byte_ending.take())
                         .unwrap_or_else(|| ladder.ending(&e)),
                     cause: e,
@@ -4103,7 +4102,6 @@ impl Harness {
         // The ending a spent bound decides, said by `judge_the_round` in place of the ladder's,
         // which counted none of these attempts. Cleared here so it cannot outlive this round.
         self.first_byte_ending = None;
-        self.queue_stall_ending = None;
         // And the same for a door that was not there at all.
         self.connect_ending = None;
         let outcome = loop {
@@ -4459,17 +4457,17 @@ impl Harness {
             // while it loads - waits out its own bound instead of three quick tries. Read here
             // because the outage row's bound depends on it.
             let spoke_now = spoke.load(Ordering::SeqCst);
-            // The door's own queue stopped moving: said, and never sent again.
-            let queue_stalled = matches!(
+            // Cut in the door's queue, before a seat: the door restarted, whatever the prompt is.
+            let cut_in_line = matches!(
                 &e,
                 letibot_turn::HttpError::Io(io)
-                    if letibot_provider::queue_position::is_stall(io.kind())
+                    if letibot_provider::queue_position::is_cut_in_line(io.kind())
             );
             // A router's `502` for a request its backend held for a while is that backend going down
             // under it. A quick one is a backend that was not there, which no prompt caused.
             let backend_died = matches!(&e, letibot_turn::HttpError::Status { code: 502, .. })
                 && sent_at.elapsed() >= BACKEND_HELD_IT;
-            let closed_mid = !queue_stalled && (backend_died || closed_mid_request(&e, spoke_now));
+            let closed_mid = !cut_in_line && (backend_died || closed_mid_request(&e, spoke_now));
             if self_door && closed_mid {
                 mid_request_closes += 1;
             }
@@ -4479,7 +4477,6 @@ impl Harness {
                 && letibot_http::retry::Policy::is_out_of_slots(&e);
             let restart_wait = self_door
                 && self.cfg.http_retries > 0
-                && !queue_stalled
                 && !seat_wait
                 && (!closed_mid || mid_request_closes <= MID_REQUEST_RESENDS)
                 && (restarting_door(&e, spoke_now) || self.the_door_is_out(&e));
@@ -4536,16 +4533,7 @@ impl Harness {
                 FIRST_BYTE_ATTEMPTS
             };
             let d = self.cfg.deadlines_for(self.cfg.provider.as_ref());
-            let wait = if queue_stalled {
-                let said = format!(
-                    "{} at {attempt_host}: {}. Nothing was recorded by the round that failed.",
-                    self.model_name(),
-                    limit::said_one_line(&e.to_string(), 300),
-                );
-                self.hub.warn("door_queue_stalled", said.clone());
-                self.queue_stall_ending = Some(said);
-                None
-            } else if restart_wait {
+            let wait = if restart_wait {
                 // The operator's own door is restarting: probed quickly at first, then every few
                 // seconds, until `self_door_restart_budget` is spent. The notice is said once.
                 unreachable_attempts += 1;
@@ -4593,8 +4581,10 @@ impl Harness {
                         _ => std::time::Duration::ZERO,
                     };
                     // A door that came back and failed again backs off; the first failure of an
-                    // outage is probed at once.
+                    // outage is probed at once. A cut in line cost the door no work, so it keeps
+                    // the quick steps.
                     let again = match unreachable_attempts {
+                        n if cut_in_line => letibot_http::retry::self_door_probe(n - 1),
                         1 => letibot_http::retry::self_door_probe(0),
                         n => letibot_http::retry::self_door_backoff(n - 1),
                     };
@@ -4899,7 +4889,6 @@ impl Harness {
                         // class takes `UNREACHABLE_ATTEMPTS` short tries and then fails or moves.
                         if next.is_none()
                             && self.first_byte_ending.is_none()
-                            && self.queue_stall_ending.is_none()
                             && !nothing_listens
                             && letibot_http::retry::Policy::standard()
                                 .class(&e)
@@ -8746,7 +8735,6 @@ mod endpoint_retry {
                 stream_silence: std::time::Duration::from_secs(60),
                 answer: std::time::Duration::from_secs(600),
                 prefill_poll: std::time::Duration::from_secs(1),
-                queue_stall: std::time::Duration::from_secs(300),
             },
             None,
             None,
@@ -9473,9 +9461,13 @@ mod restarting_door_tests {
             &io(std::io::ErrorKind::ConnectionReset),
             true
         ));
-        // A place in the door's queue lost with its connection, before any output.
-        let lost = io(letibot_provider::queue_position::LOST_KIND);
-        assert!(restarting_door(&lost, false) && closed_mid_request(&lost, false));
+        // A connection lost in the door's queue, or with the seat held, before any output.
+        for kind in [
+            letibot_provider::queue_position::CUT_KIND,
+            letibot_provider::queue_position::LOST_KIND,
+        ] {
+            assert!(restarting_door(&io(kind), false) && closed_mid_request(&io(kind), false));
+        }
         let in_band = |body: &str| letibot_turn::HttpError::Status {
             code: 200,
             body: body.into(),

@@ -151,7 +151,6 @@ fn provider(url: &str, said: &Said) -> OpenAiProvider {
     .with_first_byte(Duration::from_millis(400))
     .with_stream_silence(Duration::from_millis(800))
     .with_response_timeout(Duration::from_millis(1_000))
-    .with_queue_stall(Duration::from_millis(700))
 }
 
 fn round(p: &OpenAiProvider) -> (Result<String, BackendError>, Duration) {
@@ -203,7 +202,7 @@ const ADMITTED: &str = "X-Llama-Queue-Position: 6\r\nX-Llama-Queue-Depth: 6\r\n"
 
 #[test]
 fn a_long_queue_that_keeps_moving_is_waited_out_and_sent_once() {
-    // Three seconds in line: past the first byte, the stall bound and the answer's own budget.
+    // Three seconds in line: past the first byte, the stream's silence and the answer's own budget.
     let d = door(
         ADMITTED,
         vec![
@@ -338,7 +337,7 @@ fn a_door_that_says_nothing_of_its_queue_is_read_as_before() {
     let err = done.expect_err("the answer budget still holds without queue signals");
     match &err {
         BackendError::Unreachable { kind, message } => {
-            assert!(!kind.is_some_and(qp::is_stall), "{err:?}");
+            assert!(!kind.is_some_and(qp::is_lost), "{err:?}");
             assert!(message.contains("mid-stream"), "{message}");
         }
         other => panic!("{other:?}"),
@@ -384,15 +383,10 @@ fn an_error_event_after_the_early_head_is_the_refusal_the_status_would_have_been
 }
 
 /// Nineteen requests in one line, each on its own connection, as the fleet's sessions are.
-fn nineteen(d: &Door, stall: Duration) -> Vec<Result<String, BackendError>> {
+fn nineteen(d: &Door) -> Vec<Result<String, BackendError>> {
     std::thread::scope(|s| {
         let asks: Vec<_> = (0..19)
-            .map(|_| {
-                s.spawn(|| {
-                    let p = provider(&d.url, &Said::default()).with_queue_stall(stall);
-                    round(&p).0
-                })
-            })
+            .map(|_| s.spawn(|| round(&provider(&d.url, &Said::default())).0))
             .collect();
         asks.into_iter().map(|a| a.join().unwrap()).collect()
     })
@@ -425,12 +419,12 @@ fn a_door_that_goes_quiet_for_ten_seconds_at_nineteen_deep_fails_nobody() {
     let mut script = vec![Step::Line(": queued 18/19"), Step::Sleep(10_000)];
     script.extend(RESUMED);
     let d = door(DEEP, script, ANSWER);
-    all_answered(&d, nineteen(&d, Duration::from_secs(60)));
+    all_answered(&d, nineteen(&d));
 }
 
 #[test]
-fn a_line_that_stands_still_past_the_base_bound_at_nineteen_deep_fails_nobody() {
-    // The door goes on restating the place, so only the stall bound is in question.
+fn a_line_that_stands_still_at_nineteen_deep_fails_nobody() {
+    // The door goes on restating the place, so only the still line is in question.
     let mut script = vec![Step::Frozen {
         line: ": queued 18/19",
         times: 40,
@@ -438,19 +432,14 @@ fn a_line_that_stands_still_past_the_base_bound_at_nineteen_deep_fails_nobody() 
     }];
     script.extend(RESUMED);
     let d = door(DEEP, script, ANSWER);
-    all_answered(&d, nineteen(&d, Duration::from_secs(5)));
+    all_answered(&d, nineteen(&d));
 }
 
-/// The kind of a lost connection, and its message.
+/// The message of a connection lost in line, which the ladder sends again without counting it.
 fn lost(done: Result<String, BackendError>) -> String {
     match done.expect_err("the connection is gone") {
         BackendError::Unreachable { kind, message } => {
-            assert_eq!(
-                kind,
-                Some(std::io::ErrorKind::ConnectionAborted),
-                "{message}"
-            );
-            assert!(!message.contains("nothing moved"), "{message}");
+            assert!(kind.is_some_and(qp::is_cut_in_line), "{kind:?}: {message}");
             message
         }
         other => panic!("{other:?}"),
@@ -458,7 +447,7 @@ fn lost(done: Result<String, BackendError>) -> String {
 }
 
 #[test]
-fn a_connection_cut_in_the_queue_is_a_lost_place_and_not_a_stall() {
+fn a_connection_cut_in_the_queue_is_a_lost_connection() {
     // A chunked body without its last chunk, as a proxy leaves when its backend restarts.
     let cut = door(
         "X-Llama-Queue-Position: 6\r\nX-Llama-Queue-Depth: 6\r\nTransfer-Encoding: chunked\r\n",
@@ -475,15 +464,14 @@ fn a_connection_cut_in_the_queue_is_a_lost_place_and_not_a_stall() {
 }
 
 #[test]
-fn a_quiet_door_whose_health_fails_is_given_up_long_before_the_stall_bound() {
+fn a_quiet_door_whose_health_fails_is_given_up_soon() {
     let d = door(
         ADMITTED,
         vec![Step::Line(": queued 5/6"), Step::Sleep(30_000)],
         ANSWER,
     );
     d.healthy.store(false, Ordering::SeqCst);
-    let p = provider(&d.url, &Said::default()).with_queue_stall(Duration::from_secs(300));
-    let (done, took) = round(&p);
+    let (done, took) = round(&provider(&d.url, &Said::default()));
     lost(done);
     assert!(took < Duration::from_secs(10), "{took:?}");
 }
