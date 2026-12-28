@@ -807,8 +807,12 @@ fn hello(
     reader
 }
 
-/// The seat is drawn by its label and a dm written to the printed handle reaches it.
-fn answers_to_its_label(server: &Server) {
+/// The seat is drawn by its label and a dm written to the printed handle reaches the bridge.
+fn answers_to_its_label(
+    server: &Server,
+    bridge: &mut std::io::BufReader<std::os::unix::net::UnixStream>,
+) {
+    use std::io::BufRead;
     let want = "blue@lab2x1 [lab2x1/cc-2e4a9c1b]".to_string();
     assert!(
         roster(server, HOST_ROOM).contains(&want),
@@ -823,8 +827,18 @@ fn answers_to_its_label(server: &Server) {
         thread: None,
         attachments: Vec::new(),
     }) {
-        Response::Said { message, .. } => assert_eq!(message.to.as_deref(), Some("cc@dead")),
+        Response::Said { message, .. } => assert_eq!(message.to.as_deref(), Some("blue@lab2x1")),
         other => panic!("a dm to the printed handle: {other:?}"),
+    }
+    let patience = Some(std::time::Duration::from_secs(20));
+    bridge.get_ref().set_read_timeout(patience).unwrap();
+    let mut frame = String::new();
+    while !frame.contains("are you there") {
+        frame.clear();
+        let n = bridge
+            .read_line(&mut frame)
+            .expect("the dm is pushed to the bridge");
+        assert!(n > 0, "the room closed the bridge before the dm");
     }
 }
 
@@ -840,8 +854,8 @@ fn a_reconnected_bridge_keeps_its_label_beside_an_older_reader() {
     wait_until("the first bridge to be gone", || {
         roster(&server, HOST_ROOM).contains(&"dead@lab2x1 [lab2x1/cc-2e4a9c1b]".to_string())
     });
-    let _bridge = hello(&server, "cc@dead", "lab2x1/cc-2e4a9c1b", "blue");
-    answers_to_its_label(&server);
+    let mut bridge = hello(&server, "cc@dead", "lab2x1/cc-2e4a9c1b", "blue");
+    answers_to_its_label(&server, &mut bridge);
     server.stop();
 }
 
@@ -852,7 +866,7 @@ fn a_reader_that_connected_first_does_not_hold_the_label_against_its_own_seat() 
     let dir = Scratch::new();
     let server = coordinator(&dir);
     let _reader = hello(&server, "cc@dead", "", "blue");
-    let _bridge = hello(&server, "cc@dead", "lab2x1/cc-2e4a9c1b", "blue");
-    answers_to_its_label(&server);
+    let mut bridge = hello(&server, "cc@dead", "lab2x1/cc-2e4a9c1b", "blue");
+    answers_to_its_label(&server, &mut bridge);
     server.stop();
 }
