@@ -182,6 +182,70 @@ fn a_checkout_that_cannot_be_made_is_said_to_the_head_that_queued_the_brief() {
     );
 }
 
+/// The bridge's attach and `letibot --continue` start a stopped folder's daemon on the session id
+/// alone, so where its tools run is the session's own fact.
+#[test]
+fn a_session_placed_on_a_host_is_reopened_on_that_host() {
+    let fake = Fake::serve();
+    let mut rig = Rig::new(&fake.url);
+    std::fs::write(rig.dir.join("release"), b"go").expect("nothing is held here");
+    rig.start();
+    assert_eq!(rig.placement(), "host:fake", "the start named the host");
+    rig.a_turn(&fake, "zz-marker-brief: say where you are");
+    rig.stop();
+
+    let before = rig.ssh_calls().len();
+    rig.start_with(&[]);
+    assert_eq!(
+        rig.placement(),
+        "host:fake",
+        "a reopen that names no placement keeps the session's: {}",
+        rig.log()
+    );
+    rig.a_turn(&fake, "zz-marker-again");
+    assert!(
+        rig.ssh_calls().len() > before,
+        "and its tools were placed on the host again: {}",
+        rig.log()
+    );
+    rig.stop();
+
+    // A placement the line names wins, and is what the next reopen keeps.
+    rig.start_with(&["--where", "host"]);
+    assert_eq!(rig.placement(), "host", "{}", rig.log());
+    rig.a_turn(&fake, "zz-marker-here");
+    rig.stop();
+    rig.start_with(&[]);
+    assert_eq!(rig.placement(), "host", "{}", rig.log());
+}
+
+/// A recorded host this box no longer declares refuses the reopen: running the tools here instead
+/// would work in another tree.
+#[test]
+fn a_session_whose_host_is_no_longer_declared_is_not_reopened_here() {
+    let fake = Fake::serve();
+    let mut rig = Rig::new(&fake.url);
+    std::fs::write(rig.dir.join("release"), b"go").expect("nothing is held here");
+    rig.start();
+    rig.a_turn(&fake, "zz-marker-brief: say where you are");
+    rig.stop();
+
+    std::fs::write(rig.home.join(".config/letibot/hosts.toml"), "").expect("no hosts");
+    rig.start_with(&[]);
+    let mut child = rig.child.take().expect("the daemon");
+    let ended = support::wait::wait_until(PATIENCE, || matches!(child.try_wait(), Ok(Some(_))));
+    if !ended {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    assert!(ended, "it came up without its host: {}", rig.log());
+    let log = rig.log();
+    assert!(
+        log.contains("fake") && log.contains("--where host"),
+        "the refusal names the host and the way to run here: {log}"
+    );
+}
+
 // ---------------------------------------------------------------------------------------------
 // The fixture
 // ---------------------------------------------------------------------------------------------
@@ -379,6 +443,11 @@ impl Rig {
     /// The daemon exactly as the bridge starts a package's: `--host`, the session id it was told,
     /// a leticode seat with a shell and no queue.
     fn start(&mut self) -> &mut Self {
+        self.start_with(&["--host", "fake"])
+    }
+
+    /// The same daemon with `placed` as everything the line says about where its tools run.
+    fn start_with(&mut self, placed: &[&str]) -> &mut Self {
         let out = std::fs::File::create(&self.daemon_log).expect("the daemon's log");
         let err = out.try_clone().expect("a second handle on the log");
         let mut cmd = letibot_testenv::daemon(env!("CARGO_BIN_EXE_harnessd"));
@@ -396,8 +465,7 @@ impl Rig {
             .arg("--no-queue")
             .arg("--provider")
             .arg("deepseek")
-            .arg("--host")
-            .arg("fake")
+            .args(placed)
             .current_dir(&self.dir)
             .env("HOME", &self.home)
             .env("XDG_CONFIG_HOME", self.home.join(".config"))
@@ -418,6 +486,36 @@ impl Rig {
             .stderr(Stdio::from(err));
         self.child = Some(cmd.spawn().expect("harnessd starts"));
         self
+    }
+
+    /// Stop the daemon as `letibot --stop` does, and wait until it is gone.
+    fn stop(&mut self) {
+        let mut child = self.child.take().expect("a daemon to stop");
+        // SAFETY: the pid is this test's own unreaped child.
+        unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
+        wait_until("the daemon to stop", || {
+            std::os::unix::net::UnixStream::connect(&self.socket).is_err()
+        });
+        child.wait().expect("the daemon is reaped");
+    }
+
+    /// Where the daemon now on the socket says its tools run.
+    fn placement(&self) -> String {
+        wait_until("the daemon to record its placement", || {
+            letibot_sessionlog::placement::read(&self.socket).is_some()
+        });
+        letibot_sessionlog::placement::read(&self.socket).expect("read a moment ago")
+    }
+
+    /// One turn, so the session is open and stored.
+    fn a_turn(&self, fake: &Fake, text: &str) {
+        let before = fake.rounds();
+        let (mut head, _, reader) =
+            HeadClient::attach(&self.socket, SESSION, 0, "mcp", "cc@fixture", caps())
+                .expect("attach");
+        let _frames = drain(reader);
+        head.prompt(0, text).expect("the prompt is queued");
+        wait_until("the model to be asked", || fake.rounds() > before);
     }
 
     /// Where the checkout lands on the fake host.
