@@ -718,11 +718,9 @@ fn placed(
         },
         Spot::Here => String::new(),
     };
-    // The one fact that moved a headless seat out of the VM it would otherwise have taken is
-    // worth a clause: a reader who asked for a VM wants to know which box ran out of what. The
-    // box with no tap at all is told apart from the one that is merely full - waiting frees a
-    // held tap and never one that was never made. A seat with a head was never going to a VM, so
-    // it is owed no such clause.
+    // Which box ran out of what, and only for a headless seat: a seat with a head was never
+    // going in a VM. No tap at all is told from a full box, because waiting frees a held tap and
+    // never one that was never made.
     let tap_words = match req.seat {
         crate::ladder::Seat::Interactive => "",
         crate::ladder::Seat::Headless => match (ready, free) {

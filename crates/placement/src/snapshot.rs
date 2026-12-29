@@ -104,10 +104,9 @@ pub struct HostState {
     /// what a boot needs and what firecode's own refusal counts. `Some(false)` is the box with no
     /// tap at all - never made, or gone after a reboot - where nothing frees a slot by waiting.
     pub vm_ready: Option<bool>,
-    /// Taps free for a new guest there now: the taps nothing holds with carrier. `None` when the
-    /// box was never read. `Some(0)` is the fact that a box with room for a guest at all still
-    /// has none for THIS one - a live VM holds its tap, and one that died keeps its carrier - and
-    /// a start that boots anyway waits minutes to die in `firecode up`.
+    /// Taps free for a new guest there now. `None` when the box was never read; `Some(0)` is a box
+    /// that hosts guests but has none for THIS one - a live VM holds its tap, a dead one keeps its
+    /// carrier - so a start that boots anyway waits minutes to die in `firecode up`.
     pub vm_free: Option<usize>,
 }
 
