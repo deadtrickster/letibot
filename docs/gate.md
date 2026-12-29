@@ -355,6 +355,11 @@ build cache.
 - `Infra` is not a verdict. A machine that did not answer or a tree that would not arrive sends the
   target back to `gating` with the reason, retried after a minute. The one `Infra` that stays
   `blocked` is a step killed at the gate's memory cap, because that step ran.
+- On a declared host, the tools the steps name - `cargo`, and `cargo-nextest` for `cargo nextest`,
+  `cargo-clippy` for `cargo clippy`, `rustfmt` for `cargo fmt` - are asked of the box before the
+  first step, in the environment the steps run in. A box without one is `blocked` with `gate box
+  <host> lacks <tool>`: never red, and not gated again at that tip until `/queue regate`. The gate
+  installs nothing.
 - `blocked` is a tip nobody can judge: no `## Merge gate` section, or a landing tree that cannot be
   made. It stops both queues and needs fixing by hand.
 

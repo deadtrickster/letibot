@@ -178,6 +178,10 @@ pub const GATE_KILLED: &str = "the gate's step was killed before it could judge 
 /// one sentence is a fact about the MACHINE, and a gate that reds for that is a gate whose
 pub const APPARATUS_ABSENT: &str = "the gate could not run here";
 
+/// What the evidence leads with when the gate box has not got a tool a step runs - `gate box
+/// `<host>` lacks …`. The queue writes it `blocked`: a fact about the machine, never a red tip.
+pub const GATE_BOX_LACKS: &str = "gate box ";
+
 /// A count and its noun, spelled: `1 process`, `3 processes`. The number is in hand when the row
 /// is written, and a row is read by a person and by a model, so `process(es)` is a placeholder
 /// standing where a word belongs.
@@ -886,6 +890,36 @@ pub(crate) fn apparatus_absent_words(step: &str, what: &str, machine: Option<&st
          UNJUDGED, not red, and the queue is not halted by it. Either provision the machine — \
          `letibot_tokencore::apparatus` names each thing and what supplies it — or run the gate \
          on a machine that has it. A skip is not a pass, so no gate takes the demand off"
+    )
+}
+
+/// What a gate box without a tool a step runs is said to be - the box, the tool and the step that
+/// runs it. Never *red*: no step was started, so no code was read. The gate installs nothing.
+pub(crate) fn tool_absent_words(host: &str, lacking: &[String], steps: &[String]) -> String {
+    // One clause per tool, naming the first step that runs it: a box is fixed a tool at a time.
+    let what: Vec<String> = lacking
+        .iter()
+        .map(|t| {
+            steps
+                .iter()
+                .find(|s| {
+                    super::gate_host::tools_of(std::slice::from_ref(s))
+                        .iter()
+                        .any(|n| n == t)
+                })
+                .map(|s| format!("`{t}` (run by `{s}`)"))
+                .unwrap_or_else(|| format!("`{t}`"))
+        })
+        .collect();
+    let lacks = match what.as_slice() {
+        [one] => format!("lacks {one}"),
+        many => format!("lacks {}", many.join(" and ")),
+    };
+    format!(
+        "{GATE_BOX_LACKS}`{host}` {lacks}, so no step was started and nothing was judged. This is a \
+         fact about the MACHINE and not about the code: the tip is UNJUDGED, not red, and the queue \
+         is not halted by it. Install the tool on that machine and `/queue regate`, or run the gate \
+         on a machine that has it (`[queue] gate_host`); the gate installs nothing"
     )
 }
 

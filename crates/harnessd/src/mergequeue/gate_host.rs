@@ -161,6 +161,73 @@ pub fn apparatus_probe() -> String {
     s
 }
 
+/// The tools a gate's steps name, once each, in the order first named: `cargo`, and the binary a
+/// subcommand hands its work to on the `PATH` - `cargo nextest` runs `cargo-nextest`, `cargo
+/// clippy` runs `cargo-clippy`, `cargo fmt` runs `rustfmt`. A word is read without the shell's
+/// punctuation and by its last path segment, so `'cargo` and `~/.cargo/bin/cargo` both name it.
+pub fn tools_of(steps: &[String]) -> Vec<String> {
+    fn bare(word: &str) -> &str {
+        let word = word.trim_matches(|c: char| {
+            !c.is_ascii_alphanumeric() && !matches!(c, '-' | '_' | '.' | '+' | '/')
+        });
+        word.rsplit_once('/').map_or(word, |(_, last)| last)
+    }
+    // What one word runs, given the subcommand word after it.
+    fn named(word: &str, sub: Option<&str>) -> Vec<&'static str> {
+        match (word, sub) {
+            ("cargo", Some("nextest")) => vec!["cargo", "cargo-nextest"],
+            ("cargo", Some("clippy")) => vec!["cargo", "cargo-clippy"],
+            ("cargo", Some("fmt")) => vec!["cargo", "rustfmt"],
+            ("cargo", _) => vec!["cargo"],
+            ("cargo-nextest", _) => vec!["cargo-nextest"],
+            ("cargo-clippy", _) => vec!["cargo-clippy"],
+            ("rustfmt", _) => vec!["rustfmt"],
+            _ => vec![],
+        }
+    }
+    let mut tools: Vec<String> = Vec::new();
+    for step in steps {
+        let words: Vec<&str> = step.split_whitespace().map(bare).collect();
+        for (i, word) in words.iter().enumerate() {
+            // `cargo +nightly fmt` names `rustfmt` too: a toolchain selector is not the subcommand.
+            let sub = words[i + 1..].iter().copied().find(|w| !w.starts_with('+'));
+            for tool in named(word, sub) {
+                if !tools.iter().any(|t| t == tool) {
+                    tools.push(tool.to_string());
+                }
+            }
+        }
+    }
+    tools
+}
+
+/// The tools question as one shell script, asked where the steps run - the same login shell and
+/// `mise exec` wrapper as their launcher ([`Ssh::remote_command`]), in the tree - so it reads a
+/// step's `PATH`. A `--scope` inherits that environment, so the probe makes none of its own.
+pub fn tool_probe(tree: &str, tools: &[String]) -> String {
+    // A marker a fixture can recognise, as [`apparatus_probe`] has one.
+    let list: Vec<String> = tools.iter().map(|t| sq(t)).collect();
+    format!(
+        "# letibot-tool-probe\n\
+         cd {} || exit 97\n\
+         for t in {}; do\n\
+           if command -v \"$t\" >/dev/null 2>&1; then echo \"tool=$t=yes\"; else echo \"tool=$t=no\"; fi\n\
+         done",
+        sq(tree),
+        list.join(" ")
+    )
+}
+
+/// [`tool_probe`]'s answer, read: the tools it said are not there. A tool the answer did not name is
+/// not known to be missing.
+pub fn tools_missing(said: &str, tools: &[String]) -> Vec<String> {
+    tools
+        .iter()
+        .filter(|t| said.lines().any(|l| l.trim() == format!("tool={t}=no")))
+        .cloned()
+        .collect()
+}
+
 /// [`apparatus_probe`]'s answer, read - named fields, because a login shell is entitled to say
 /// something of its own before them.
 pub fn apparatus_from(said: &str) -> Apparatus {
@@ -299,6 +366,14 @@ pub fn run_on_host_for(
                 })
                 .collect(),
         };
+    }
+    // Asked once the tree is there, so the probe reads the `PATH` a step would.
+    let lacking = match remote.lacking(steps) {
+        Ok(lacking) => lacking,
+        Err(why) => return infra(steps, why),
+    };
+    if !lacking.is_empty() {
+        return super::gate::not_run(steps, super::gate::tool_absent_words(name, &lacking, steps));
     }
     // The demand the step makes of the MACHINE is asked of the machine, once, before it runs
     // where it can be met the gate meets it (a delegated scope of its own)
@@ -1082,6 +1157,25 @@ impl Remote {
     }
 
     // -- one step ---------------------------------------------------------------------------
+
+    /// The tools the steps name that this machine has not got - one call, and none when the steps
+    /// name no tool. A probe that cannot answer is a gate that cannot know, so it is said rather
+    /// than guessed past: the next call would have been the step's own launch.
+    fn lacking(&self, steps: &[String]) -> Result<Vec<String>, String> {
+        let tools = tools_of(steps);
+        if tools.is_empty() {
+            return Ok(Vec::new());
+        }
+        let said = self.call(
+            &format!(
+                "asking {} whether it has the tools the gate runs",
+                self.name
+            ),
+            &tool_probe(&self.tree, &tools),
+            SETUP_BOUND,
+        )?;
+        Ok(tools_missing(&said, &tools))
+    }
 
     /// What this machine can do about the apparatus a step demands - one call, and only when a
     /// step carries the prefix, so a project whose gate demands nothing pays nothing. A probe

@@ -2880,6 +2880,11 @@ impl RepoQueue {
                 }
             }
             GateVerdict::TimedOut(w) => (HealthState::TimedOut, w, run.steps),
+            // The gate box has not got a tool a step runs: the tip is `blocked` on that box - never
+            // red, and not gated again at this tip until the box has it (`/queue regate`).
+            GateVerdict::Infra(w) if w.starts_with(gate::GATE_BOX_LACKS) => {
+                (HealthState::Blocked, w, run.steps)
+            }
             // A gate that could not run is not a verdict about the code, and it is not a halt: the tip
             // goes back to `gating` and is gated again after the window, because a machine that was
             // slow or briefly gone must not stop the queue landing anything.

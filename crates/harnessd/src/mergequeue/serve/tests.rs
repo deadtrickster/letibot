@@ -4936,6 +4936,62 @@ fn a_machine_without_the_apparatus_is_not_asked_again_at_the_same_tip() {
     );
 }
 
+/// A gate box without a tool a step runs: every run the same answer, until the box has it.
+struct NoToolGate;
+
+impl GateRunner for NoToolGate {
+    fn run(&self, _wt: &Path, steps: &[String], _ctl: &GateControl) -> GateRun {
+        crate::mergequeue::gate::not_run(
+            steps,
+            crate::mergequeue::gate::tool_absent_words(
+                "lab1x3",
+                &["cargo-nextest".to_string()],
+                steps,
+            ),
+        )
+    }
+}
+
+/// The target is `blocked` on that box and never red: the step's `no such command` was read as a
+/// verdict once, put a reviewer into the code, halted both queues and sat for 28 hours.
+#[test]
+fn a_gate_box_without_a_tool_blocks_the_target_on_the_box_and_never_reds_it() {
+    let w = World::new("gatelacks");
+    let q = w.auto_worker(Arc::new(NoToolGate), "a");
+    run(&q, 2);
+    let h = w.store().target_health(&w.key(), "main").unwrap().unwrap();
+    assert_eq!(h.state, HealthState::Blocked, "{h:?}");
+    assert!(
+        h.evidence
+            .starts_with("gate box `lab1x3` lacks `cargo-nextest`, so no step was started"),
+        "{}",
+        h.evidence
+    );
+    assert!(h.evidence.contains("UNJUDGED, not red"), "{}", h.evidence);
+    assert!(
+        !halts_reviews(&h),
+        "a box is not the code: the review queue goes on"
+    );
+    assert!(w.door.warnings("target_red").is_empty(), "never RED");
+    assert!(
+        w.store()
+            .review_rows(Some(&w.key()))
+            .unwrap()
+            .iter()
+            .all(|r| r.kind != ReviewKind::Target),
+        "nobody is sent into the code for a box without a tool"
+    );
+    // Said once on the hubs, naming the tool and the way back.
+    let said = w.door.warnings("target_unjudged");
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].contains("gate box `lab1x3` lacks `cargo-nextest`")
+            && said[0].contains("/queue regate main"),
+        "{}",
+        said[0]
+    );
+}
+
 /// A target nobody can name stops everything for it, so it is raised: the row said `blocked` on the
 /// pane and nothing said it anywhere a person reads a warning, so the branches waiting for it sat
 /// there.

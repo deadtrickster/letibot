@@ -322,6 +322,114 @@ fn the_probe_makes_a_directory_and_tries_a_delegated_scope_before_it_says_no() {
     );
 }
 
+/// The tools a step names: `cargo` always, and the binary each subcommand hands its work to - once
+/// each, in the order first named, however the word is spelled.
+#[test]
+fn the_tools_a_step_names_are_cargo_and_what_its_subcommands_run() {
+    let gate = [
+        "sh scripts/check-fmt.sh main",
+        "# ^ also runs tests/launcher.sh, from crates/tools/tests/shell_suites.rs",
+        "LETIBOT_REQUIRE_APPARATUS=1 cargo nextest run --workspace --no-fail-fast",
+        "cargo test --workspace --doc --features local",
+        "cargo +nightly fmt --check",
+        "cargo clippy --workspace --all-targets -- -D warnings",
+        "sh -c 'cd x && ~/.cargo/bin/cargo build --release'",
+        "cargo-nextest --version && rustfmt --check src/main.rs",
+        "cargo nextest run",
+    ]
+    .map(String::from);
+    assert_eq!(
+        tools_of(&gate),
+        ["cargo", "cargo-nextest", "rustfmt", "cargo-clippy"],
+        "the second `cargo` names nothing new, and a selector is not the subcommand"
+    );
+    assert!(tools_of(&["echo hi".to_string()]).is_empty());
+    // An option and an assignment are not the tool.
+    assert!(
+        tools_of(&["prog --cargo FOO=cargo".to_string()]).is_empty(),
+        "{:?}",
+        tools_of(&["prog --cargo FOO=cargo".to_string()])
+    );
+}
+
+/// The probe asks in the tree, through the shell a step has, and answers one line per tool: a box
+/// whose `PATH` has `cargo` and not `cargo-nextest` is lab1x3, and it is read as exactly that.
+#[test]
+fn the_tool_probe_runs_in_the_tree_and_says_which_tools_are_there() {
+    let dir = std::env::temp_dir().join(format!("letibot-gate-host-tools-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let bin = dir.join("bin");
+    let tree = dir.join("tree");
+    std::fs::create_dir_all(&bin).expect("bin");
+    std::fs::create_dir_all(&tree).expect("a tree");
+    letibot_tools::testing::write_stub(&bin.join("cargo"), "#!/bin/sh\nexit 0\n");
+    let tools = ["cargo", "cargo-nextest"].map(String::from);
+    let script = tool_probe(tree.to_str().expect("utf-8"), &tools);
+    assert!(script.starts_with("# letibot-tool-probe\n"), "{script}");
+    // `/bin/bash` by path: the child's `PATH` is the stub's alone, and that is what a bare name is
+    // resolved against.
+    let asked = std::process::Command::new("/bin/bash")
+        .args(["-c", &script])
+        .env("PATH", &bin)
+        .output()
+        .expect("/bin/bash");
+    assert!(asked.status.success(), "{script}");
+    let said = String::from_utf8_lossy(&asked.stdout);
+    assert_eq!(
+        said, "tool=cargo=yes\ntool=cargo-nextest=no\n",
+        "the box's own cargo-nextest is not on this PATH"
+    );
+    assert_eq!(tools_missing(&said, &tools), ["cargo-nextest"]);
+    // A tool the answer did not name is not known to be missing, and a login shell's chatter is
+    // skipped rather than parsed.
+    assert!(tools_missing("tool=cargo=yes", &tools).is_empty());
+    assert!(tools_missing("motd\n  tool=cargo=yes\n  tool=cargo-nextest=yes\n", &tools).is_empty());
+    // The tree is where it asks: one that is not there is not a probe that answered.
+    let nowhere = tool_probe(dir.join("no-such-tree").to_str().expect("utf-8"), &tools);
+    let asked = std::process::Command::new("/bin/bash")
+        .args(["-c", &nowhere])
+        .env("PATH", &bin)
+        .output()
+        .expect("/bin/bash");
+    assert_eq!(asked.status.code(), Some(97));
+    assert!(asked.stdout.is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What a box without a tool is said to be: the box, the tool, the step that runs it, and never a
+/// verdict about the code - one tool reads as one clause, several as a list.
+#[test]
+fn a_box_without_a_tool_is_named_with_the_tool_and_the_step_that_runs_it() {
+    let gate = [
+        "sh scripts/check-fmt.sh main",
+        "LETIBOT_REQUIRE_APPARATUS=1 cargo nextest run --workspace",
+    ]
+    .map(String::from);
+    let one =
+        crate::mergequeue::gate::tool_absent_words("lab1x3", &["cargo-nextest".into()], &gate);
+    assert!(
+        one.starts_with(
+            "gate box `lab1x3` lacks `cargo-nextest` (run by `LETIBOT_REQUIRE_APPARATUS=1 cargo \
+             nextest run --workspace`), so no step was started and nothing was judged."
+        ),
+        "{one}"
+    );
+    assert!(one.contains("UNJUDGED, not red"), "{one}");
+    assert!(one.contains("the gate installs nothing"), "{one}");
+    let two = crate::mergequeue::gate::tool_absent_words(
+        "lab1x3",
+        &["rustfmt".into(), "cargo-nextest".into()],
+        &gate,
+    );
+    assert!(
+        two.starts_with(
+            "gate box `lab1x3` lacks `rustfmt` and `cargo-nextest` (run by `LETIBOT_REQUIRE_APPARATUS=1 \
+             cargo nextest run --workspace`),"
+        ),
+        "{two}"
+    );
+}
+
 /// A start is detached and a kill is a group kill with the local gate's numbers - and the launcher is
 /// nice'd on the way in, so the step and everything it forks run below the box's own work.
 #[test]

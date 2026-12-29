@@ -94,6 +94,7 @@ const FAKE_SSH: &str = "#!/bin/bash\n\
 /// The same fake ssh with one more job: it answers the apparatus probe from `$FAKE_APPARATUS`
 /// instead of running it. A real probe would ask about the box the test happens to run on - a Mac
 /// answers *no cgroup, no bwrap* - so the assertion would be about the machine, not the fixture.
+/// The tools probe is answered the same way, from `$FAKE_TOOLS`.
 const FAKE_SSH_ANSWERS: &str = "#!/bin/bash\n\
      export HOME=\"$FAKE_HOME\"\n\
      export PATH=\"$FAKE_PATH\"\n\
@@ -107,6 +108,7 @@ const FAKE_SSH_ANSWERS: &str = "#!/bin/bash\n\
      shift\n\
      if [ $# -gt 1 ]; then exec \"$@\"; fi\n\
      case \"$1\" in *letibot-apparatus-probe*) printf '%s\\n' \"$FAKE_APPARATUS\"; exit 0;; esac\n\
+     case \"$1\" in *letibot-tool-probe*) printf '%s\\n' \"${FAKE_TOOLS:-}\"; exit 0;; esac\n\
      exec bash -lc \"$1\"\n";
 
 impl Rig {
@@ -179,6 +181,13 @@ impl Rig {
         // SAFETY (Rust 2024's `unsafe` on `set_var`): one rig at a time (`ENV`), set before the
         // gate starts, and read only by the fake ssh this test started.
         unsafe { std::env::set_var("FAKE_APPARATUS", said) };
+    }
+
+    /// What the "host" answers when it is asked whether it has the tools the steps run - one
+    /// `tool=<name>=yes|no` line per tool, read by [`FAKE_SSH_ANSWERS`].
+    fn has_tools(&self, said: &str) {
+        // SAFETY: as `answers` above - one rig, before the gate starts.
+        unsafe { std::env::set_var("FAKE_TOOLS", said) };
     }
 
     /// A program the "host" will find on its `PATH` - the fake ssh exports `$FAKE_PATH` as the
@@ -776,6 +785,85 @@ fn a_step_that_refused_to_skip_is_unjudged_and_not_red() {
             .contains("LETIBOT_REQUIRE_APPARATUS is set"),
         "{run:#?}"
     );
+}
+
+// -------------------------------------------------------------------------------------------
+// The tools a step runs are the box's to have: `cargo nextest` is `cargo-nextest` on the `PATH`,
+// and a box without it ran two steps and then made the tip red on `no such command`.
+
+/// The red of it, pinned: a box without `cargo-nextest` is asked before the first step, the run
+/// is UNJUDGED and names the box and the tool, and no step is started - not the two that would
+/// have run before the one that needs it.
+#[test]
+fn a_gate_box_without_a_tool_the_steps_run_judges_nothing_and_names_it() {
+    let _only = only_rig();
+    let rig = Rig::new("nonextest", FAKE_SSH_ANSWERS);
+    rig.has_tools("tool=cargo=yes\ntool=cargo-nextest=no\n");
+    let run = rig.gate(
+        &[
+            "sh scripts/check-fmt.sh main",
+            "LETIBOT_REQUIRE_APPARATUS=1 cargo nextest run --workspace --no-fail-fast",
+            "cargo test --workspace --doc",
+        ],
+        120,
+    );
+    let GateVerdict::Infra(why) = &run.verdict else {
+        panic!("a box without a tool is not a verdict about the code: {run:#?}");
+    };
+    assert!(
+        why.starts_with(
+            "gate box `fake` lacks `cargo-nextest` (run by `LETIBOT_REQUIRE_APPARATUS=1 cargo \
+             nextest run --workspace --no-fail-fast`), so no step was started and nothing was judged."
+        ),
+        "{why}"
+    );
+    assert!(why.contains("UNJUDGED, not red"), "{why}");
+    assert!(why.contains("the gate installs nothing"), "{why}");
+    assert!(
+        run.steps
+            .iter()
+            .all(|s| s.outcome == MergeGateOutcome::NotRun),
+        "{run:#?}"
+    );
+    // No launcher was written: the step that needs the tool was never started, and neither were
+    // the two before it.
+    let run_dir = rig
+        .dir
+        .join("home/letibot-remote/gate")
+        .join(letibot_harnessd::mergequeue::gate_host::dir_name(&rig.repo))
+        .join("run");
+    let written: Vec<String> = std::fs::read_dir(&run_dir)
+        .map(|d| {
+            d.filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| n.starts_with("step-"))
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(written.is_empty(), "{written:?}");
+}
+
+/// The same box with the tool runs every step as written - and the question is asked of the
+/// box's own `PATH`, where the step's launcher reads it.
+#[test]
+fn a_gate_box_with_the_tools_runs_the_steps_as_written() {
+    let _only = only_rig();
+    let rig = Rig::new("hastools", FAKE_SSH);
+    // A stand-in for `cargo`, first on the fake host's `PATH`: the probe finds it there and the
+    // step runs it. With no arguments it does nothing, which is what `write_stub`'s probe requires.
+    rig.host_program(
+        "cargo",
+        "#!/bin/sh\n[ $# -gt 0 ] || exit 0\necho \"stub cargo $*\"\n",
+    );
+    let run = rig.gate(&["cargo build --release", "echo after"], 120);
+    assert_eq!(run.verdict, GateVerdict::Passed, "{run:#?}");
+    assert!(
+        run.steps[0]
+            .output
+            .starts_with("stub cargo build --release"),
+        "{run:#?}"
+    );
+    assert_eq!(run.steps[1].outcome, MergeGateOutcome::Passed, "{run:#?}");
 }
 
 /// A `firecode` for the "host" that records its calls, answers `doctor` from `$FAKE_DOCTOR`, and
