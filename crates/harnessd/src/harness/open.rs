@@ -3566,6 +3566,11 @@ impl Harness {
         // seat with `web_fetch` and no writes still has a code path to a question, and asking only
         // about writes would call that session unattended when it is not.
         let gated = has_write_tools || has_exec_tools || has_network_tools;
+        // A person's root carries the gate even when nothing it seats reaches it: the mode lives
+        // there, its children follow that mode, and an engine's own tools are judged at it.
+        let carries_gate = gated
+            || (cfg.parent_session_id.is_none()
+                && !matches!(cfg.seat, Seat::Runner | Seat::Gatekeeper | Seat::NotesKeeper));
 
         // The refusal that has to come before the banner: a seat that can reach the gate with
         // nobody behind it would start, print, and refuse every call with `not_run` one turn later.
@@ -3856,9 +3861,9 @@ impl Harness {
         // `open_with`'s docs for why this is not a parameter.
         let (gate, trail_installed, denials_surfaced): (Box<dyn Gate>, bool, bool) = match (
             adjudicator,
-            gated,
+            carries_gate,
         ) {
-            // Nothing can reach it, and `NoBoundary` is what every session that exists today has.
+            // Nothing can reach it, so there is no gate to hold.
             // A caller who attached an adjudicator to a read-only seat meant it, so that falls
             // through below and gets a real gate that nothing ever calls.
             (None, false) if cfg.adjudicator != AdjudicatorChoice::Head => {
@@ -4770,7 +4775,7 @@ impl Harness {
                 .filter(|i| matches!(i, TranscriptItem::User { .. }))
                 .count();
             if let Some(r) = resume.as_mut()
-                && gated
+                && carries_gate
             {
                 r.notes.push(format!(
                     "the authorisation trail was seeded from {user_rows} restored user \

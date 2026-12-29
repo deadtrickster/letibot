@@ -129,10 +129,11 @@ fn the_default_session_is_read_only_and_seats_exactly_what_it_did() {
     assert!(!w.has_exec_tools, "seated: {:?}", w.seated);
     assert!(!w.has_network_tools, "seated: {:?}", w.seated);
     assert!(!w.backend_writable);
-    // Nothing seated reaches a gate, so there is no adjudicator and the wiring says so.
+    // A root carries the gate whatever it seats - its children follow the mode kept there - so the
+    // session has the head adjudicator, which says that nobody is attached to it.
     assert!(
-        w.adjudicator.starts_with("none"),
-        "a seat with nothing to gate must not claim an adjudicator: {}",
+        w.adjudicator.contains("none attached"),
+        "no head is attached and the adjudicator must say so: {}",
         w.adjudicator
     );
 
