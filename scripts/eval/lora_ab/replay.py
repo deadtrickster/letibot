@@ -5,7 +5,7 @@ Reads letibot's session stores read-only. A point is a tool call that was refuse
 as a control; its prefix is the request the model got next, rebuilt as crates/provider/src/messages.rs
 does it. A point is usable when its prefix fits the window and, for an edit, the simulator refuses the
 same call for the same reason over the file as the transcript shows it. With --server the prefix is counted by
-that server's own tokenizer; without, by four bytes a token, which can be a fifth and more too low. DIR holds private session text.
+that server's own tokenizer; without, by four bytes a token, which was up to 39% too low, so only prefixes near the window are counted. DIR holds private session text.
 """
 import argparse
 import collections
@@ -388,8 +388,8 @@ def main():
         for part in pool.map(scan, stores, [known] * len(stores), [int(a.window * (1.3 if a.server else 1))] * len(stores)):
             found += map(grade, part)
     if a.server:
-        fit = [p for p in found if not p["why_not"]]
-        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        fit = [p for p in found if not p["why_not"] and p["tokens"] * 1.4 > a.window]
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
             for p, n in zip(fit, pool.map(lambda p: tokens(a.server, p), fit)):
                 if isinstance(n, str):
                     p["why_not"] = n

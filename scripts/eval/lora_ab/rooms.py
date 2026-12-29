@@ -352,3 +352,54 @@ def with_shape(tool_list, shape):
         elif shape:
             out += tools(shape, t)
     return out
+
+
+# -- real room calls ------------------------------------------------------------------------------
+def respell(messages, shape):
+    """A real conversation in which every earlier room call has this shape; one with no known verb stays as it was."""
+    out = []
+    for m in messages:
+        if any(c["function"]["name"] == "room" for c in m.get("tool_calls") or []):
+            m = copy.deepcopy(m)
+            for c in m["tool_calls"]:
+                verb, args = parse("room", json.loads(c["function"]["arguments"])) if c["function"]["name"] == "room" else (None, {})
+                if verb in READS:
+                    tool, args = spell(shape, verb, args)
+                    c["function"].update(name=tool, arguments=json.dumps(args, ensure_ascii=False))
+        out.append(m)
+    return out
+
+
+def seat(v):
+    return str(v).lstrip("@").split("@")[0].split("/")[-1] if filled(v) else None
+
+
+def judge_real(point, calls):
+    """(outcome, detail) of one first turn against the call the session made there. Its text is not compared."""
+    room = [p for p in (parse(t, a) for t, a in calls) if p]
+    if not room:
+        return ("another tool first", calls[0][0]) if calls else ("no call", None)
+    verb, args = room[0]
+    if verb not in READS:
+        return ("unknown verb", str(verb)) if verb else ("no verb", None)
+    for a, b in (("text", "body"),) if verb == "say" else (("body", "text"),) if verb == "post" else ():
+        if not filled(args.get(a)) and filled(args.get(b)):
+            args[a] = args.pop(b)
+    if lacks := [k for k in fields(verb)[0] if not filled(args.get(k))]:
+        return "missing param", lacks[0]
+    if extra := [k for k, v in args.items() if filled(v) and k not in sum(fields(verb), [])]:
+        return "ignored param", ", ".join(extra)
+    was = point["args"]
+    if verb != point["verb"]:
+        return "another verb", verb
+    for k in ("to", "thread", "ask", "scope"):
+        norm = seat if k == "to" else lambda v: v if filled(v) else None
+        if k in sum(fields(verb), []) and norm(args.get(k)) != norm(was.get(k)):
+            return "another target", k
+    # A room left out is the project's own, or the dm of `to`, so only two named rooms can differ.
+    if filled(args.get("room")) and filled(was.get("room")) and args["room"] != was["room"]:
+        return "another target", "room"
+    return "correct", None
+
+
+VALID = ("correct", "another verb", "another target")

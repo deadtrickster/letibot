@@ -19,6 +19,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from classify import OUTCOMES  # noqa: E402
 from retrieval import WANTS_LOOKUP  # noqa: E402
+from rooms import VALID  # noqa: E402
 
 GOOD = ("recovered", "correct")
 
@@ -148,6 +149,30 @@ def render_rooms(rows, errors, costs, probes):
     return "\n".join(out) + "\n"
 
 
+def render_room_real(rows, errors):
+    """The shapes at the room calls real sessions made."""
+    arms = list(dict.fromkeys(r["arm"] for r in rows))
+    out = ["# Room tool: schema shapes at real room calls", "", f"{len(rows)} samples at {len({r['id'] for r in rows})} room calls of real sessions; {len(errors)} lost to errors and in no rate below. "
+           "A call is sound when its verb exists, has what it needs and carries nothing the verb ignores. It is the session's own when verb and target match too; the text is not compared. "
+           "The rest of the prefix still speaks of `room`, which favours today's shape.", ""]
+    called = [r for r in rows if r["outcome"] not in ("another tool first", "no call", "hit the token cap")]
+    sound = lambda r: r["outcome"] in VALID
+    body = []
+    for a in arms:
+        model, _, shape = a.partition("/")
+        d = paired(called, f"{model}/one", a, hit=sound) if shape != "one" else None
+        body.append([model, SHAPE_NAMES[shape], rate([r for r in called if r["arm"] == a], sound), points(d), rate([r for r in rows if r["arm"] == a], lambda r: r["outcome"] == "correct"),
+                     sum(r["arm"] == a for r in rows) - sum(r["arm"] == a for r in called)])
+    out += table(["model", "shape", "sound, of its room calls", "against today, points", "the session's own call, of all", "no room call"], body)
+    of = lambda a, **kw: [r for r in rows if r["arm"] == a and all(r[k] == v for k, v in kw.items())]
+    for key, title in (("group", "The session's own call, per verb"), ("outcome", "Outcomes")):
+        names = [k for k, _ in collections.Counter(r[key] for r in rows).most_common()]
+        cell = (lambda x: f"{sum(r['outcome'] == 'correct' for r in x)}/{len(x)}") if key == "group" else len
+        out += [f"## {title}", "", *table([key, *arms], [[k, *(cell(of(a, **{key: k})) for a in arms)] for k in names])]
+    out += [f"Lost: {r['arm']} {r['id']} #{r['sample']}: {r['error']}" for r in errors]
+    return "\n".join(out) + "\n"
+
+
 def render_retrieval(rows, errors):
     """Lookup, answer and needless-lookup rates per arm; an arm is model[+nudge]/head."""
     arms = list(dict.fromkeys(r["arm"] for r in rows))
@@ -250,11 +275,11 @@ def main():
     rows, errors, costs, probes = load(a.results)
     if not rows:
         raise SystemExit("no finished sample")
-    parts = {"ab": ([], []), "room_schema": ([], []), "retrieval": ([], []), "replay": ([], [])}
+    parts = {"ab": ([], []), "replay": ([], []), "room_real": ([], []), "room_schema": ([], []), "retrieval": ([], [])}
     for i, x in enumerate((rows, errors)):
         for r in x:
             parts[r["kind"] if r["kind"] in parts else "ab"][i].append(r)
-    show = {"ab": render, "room_schema": lambda *x: render_rooms(*x, costs, probes), "retrieval": render_retrieval, "replay": render_replay}
+    show = {"ab": render, "room_schema": lambda *x: render_rooms(*x, costs, probes), "retrieval": render_retrieval, "replay": render_replay, "room_real": render_room_real}
     text = "\n".join(show[k](*x) for k, x in parts.items() if x[0])
     if a.out:
         with open(a.out, "w") as f:
@@ -264,7 +289,7 @@ def main():
     if a.failures:
         with open(a.failures, "w") as f:
             f.write("# Every failed sample\n\n")
-            f.writelines(transcript(r) for r in rows if not good(r) and r["kind"] != "replay")  # replayed prefixes are private
+            f.writelines(transcript(r) for r in rows if not good(r) and r["kind"] not in ("replay", "room_real"))  # replayed prefixes are private
 
 
 if __name__ == "__main__":
