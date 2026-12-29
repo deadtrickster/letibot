@@ -266,9 +266,12 @@ mod tests {
                 link_id(rano)
             )
         );
+        // The span is half-open over the row's own cells: 14 cells of prose, then the fourteen
+        // cells of `src/main.rs:12`, so it ends at 28 - the same reading as the `to - from ==
+        // visible_width` assertion a frame test makes.
         assert_eq!(
             crate::app::osc8_spans(&l.rewrite_row(&row).unwrap()),
-            vec![(14, 27, rano.to_string())]
+            vec![(14, 28, rano.to_string())]
         );
     }
 
