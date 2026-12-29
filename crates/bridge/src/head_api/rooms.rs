@@ -211,21 +211,22 @@ impl Rooms {
         }
     }
 
-    /// `room`'s messages after `since` — `last` of them, newest, when it is given — and how far
-    /// the room has come. A read: it moves no cursor and marks nothing seen.
+    /// `room`'s messages after `since` and under `before` — `last` of them, newest, when it is
+    /// given — and how far the room has come. A read: it moves no cursor and marks nothing seen.
     pub fn read(
         &self,
         room: &str,
         since: u64,
         last: Option<u32>,
         thread: Option<u64>,
+        before: Option<u64>,
     ) -> Result<Value, RoomError> {
         let request = Request::Read {
             room: room.to_string(),
             since,
             last,
             thread,
-            before: None,
+            before,
         };
         match self.ask(&request)? {
             Response::History(history) => {

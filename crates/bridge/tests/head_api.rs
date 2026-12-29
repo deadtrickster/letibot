@@ -9748,6 +9748,84 @@ fn a_618_byte_dm_reaches_the_live_streams_whole() {
     assert_eq!(v["messages"][0]["text"], json!(whole), "{body}");
 }
 
+/// A dm conversation pages back: `before` reads the newest `last` lines under a seq, so a chat
+/// can show a dm longer than one window instead of asking for a wider one than the room hands out.
+#[test]
+fn a_dm_pages_back_with_before() {
+    let _env = lock_env();
+    let world = World::start("dmbefore", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("dmbefore");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    const SEAT: &str = "lab2x1/cc-5b1d0e2a-7c4f-4e19-8a3b-0123456789cd";
+    let peer = seated(
+        &room.socket(),
+        "cc",
+        letibot_room::Seat::External,
+        SEAT,
+        "pager",
+    );
+    let mut seqs = Vec::new();
+    for n in 0..6 {
+        let sent = peer
+            .request(&letibot_room::Request::Dm {
+                id: format!("dm-before-{n}"),
+                to: "operator".into(),
+                text: format!("line {n}"),
+                thread: None,
+                attachments: Vec::new(),
+            })
+            .expect("a dm to the operator");
+        let letibot_room::Response::Said { message, .. } = sent else {
+            panic!("{sent:?}")
+        };
+        seqs.push(message.seq);
+    }
+    let read = |path: &str| {
+        let (status, body) = call(addr, "GET", path, Some(TOKEN_A), None);
+        assert_eq!(status, 200, "{path}: {body}");
+        let v: Value = serde_json::from_str(&body).unwrap();
+        let got: Vec<u64> = v["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["seq"].as_u64().unwrap())
+            .collect();
+        (got, v["last_seq"].clone())
+    };
+
+    let (window, last_seq) = read("/v1/rooms/dm/messages?last=3");
+    assert_eq!(window, seqs[3..], "the newest window");
+    assert_eq!(last_seq, json!(seqs[5]));
+    let (page, last_seq) = read(&format!("/v1/rooms/dm/messages?last=3&before={}", seqs[3]));
+    assert_eq!(page, seqs[..3], "one page under the window");
+    assert_eq!(
+        last_seq,
+        json!(seqs[5]),
+        "last_seq is still the room's newest"
+    );
+    let (top, _) = read(&format!("/v1/rooms/dm/messages?last=3&before={}", seqs[0]));
+    assert!(top.is_empty(), "nothing under the first line: {top:?}");
+    let (thread, _) = read(&format!(
+        "/v1/seats/{SEAT}/messages?last=2&before={}",
+        seqs[2]
+    ));
+    assert_eq!(
+        thread,
+        seqs[..2],
+        "the seat's own thread pages the same way"
+    );
+
+    let (status, body) = call(
+        addr,
+        "GET",
+        "/v1/rooms/dm/messages?before=soon",
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 400, "{body}");
+    assert!(body.contains("invalid_query"), "{body}");
+}
+
 /// The seats routes are the owner's alone, a dark coordinator is `503 room_unreachable`, a
 /// seat nobody knows is `404 no_seat`, and a seat on another box has no board in this store.
 #[test]

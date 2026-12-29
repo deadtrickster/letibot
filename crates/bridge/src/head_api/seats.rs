@@ -1592,8 +1592,8 @@ fn in_thread(message: &Value, names: &[String]) -> bool {
     (is_operator(author) && is_seat(to)) || (is_seat(author) && is_operator(to))
 }
 
-/// `GET /v1/seats/{id}/messages?since=` (owner-only): the operator's DM thread with one seat.
-/// A read in the room's own rule: it moves no cursor and marks nothing seen.
+/// `GET /v1/seats/{id}/messages?since=&last=&before=` (owner-only): the operator's DM thread with
+/// one seat. A read in the room's own rule: it moves no cursor and marks nothing seen.
 pub fn messages_read_route(
     stream: &mut TcpStream,
     server: &Server,
@@ -1608,6 +1608,10 @@ pub fn messages_read_route(
         Ok(last) => last,
         Err(why) => return api_error(stream, 400, "invalid_query", &why),
     };
+    let before = match query_number(path_and_query, "before") {
+        Ok(before) => before,
+        Err(why) => return api_error(stream, 400, "invalid_query", &why),
+    };
     let row = match find_seat(server, id) {
         Ok(Some(row)) => row,
         Ok(None) => return api_error(stream, 404, "no_seat", &no_seat_said(id)),
@@ -1615,7 +1619,7 @@ pub fn messages_read_route(
     };
     let host = seat_host();
     let names = seat_names(&row, &host);
-    let history = match server.rooms.read("dm", since, last, None) {
+    let history = match server.rooms.read("dm", since, last, None, before) {
         Ok(history) => history,
         Err(why) => return room_error(stream, &why),
     };
