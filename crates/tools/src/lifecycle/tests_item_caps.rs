@@ -161,7 +161,10 @@ fn the_words_name_which_half_has_not_happened() {
     let words = stalled.words();
     assert!(words.contains("silent for 4h00m"), "{words}");
     assert!(words.contains("no turn for 4h00m"), "{words}");
-    assert!(words.contains("nothing pushed since it opened"), "{words}");
+    assert!(
+        words.contains("no push this side can read"),
+        "{words}: an absent push is said as no record, never as never pushed"
+    );
 
     let finished = stall_of(Some(now - 4 * HOUR), Some(now - 3 * HOUR), now).expect("due");
     let words = finished.words();

@@ -17,10 +17,12 @@ use letibot_tools::builtins::todo::{
     the_plan_as_checked, unfinished_plan, wait_ended,
 };
 use letibot_tools::exec::procs;
+use letibot_tools::lifecycle::Stall;
 use letibot_tools::runtime::Invocation;
 use serde_json::{Value, json};
 
 use crate::head::{Head, State, Turn};
+use crate::package_age::Ledger;
 use crate::push::Outbox;
 use crate::seat_jobs::SeatJobs;
 
@@ -64,6 +66,10 @@ pub struct Seat {
     store: PathBuf,
     /// The bridge's packages, shared and not copied: a head held later is a package here at once.
     heads: Arc<Mutex<HashMap<String, Arc<Head>>>>,
+    /// The age of each package THIS BRIDGE opened: the items it has taken and when the package last
+    /// turned or pushed. Shared with [`crate::tools::Bridge`], which is where an item is handed out;
+    /// this is where the clock is read and the stall is said.
+    package_age: Arc<Ledger>,
     /// The folder this seat's project is, for the one wait that names ANOTHER board: a bridge names
     /// a project by the folder in its own handle, and the store's project file is keyed by the path.
     folder: Option<PathBuf>,
@@ -125,6 +131,7 @@ impl Seat {
             working: Mutex::new(HashMap::new()),
             store,
             heads,
+            package_age: Arc::new(Ledger::new()),
             folder: None,
             jobs,
             tasks: Arc::new(Mutex::new(SeatTasks::default())),
@@ -159,6 +166,14 @@ impl Seat {
     /// The session this bridge speaks for, whose Claude Code tasks a `job` wait may name.
     pub fn speaking_for(mut self, session: Option<String>) -> Seat {
         self.session = session;
+        self
+    }
+
+    /// The bridge's own package ledger, so the seat that watches the turns is the one that owns the
+    /// clock: `leticode_start` writes into it, this seat reads it, and a cap refusal is said by the
+    /// door that holds it.
+    pub fn with_packages(mut self, packages: Arc<Ledger>) -> Seat {
+        self.package_age = packages;
         self
     }
 
@@ -451,6 +466,38 @@ impl Seat {
         let _ = self.persisted(json!({}));
     }
 
+    /// A package of this seat's that has taken no turn and made no push for
+    /// [`letibot_tools::lifecycle::PACKAGE_SILENCE_ALERT_MS`]: ONE row on the seat's own board,
+    /// waiting on the operator, and one note saying it is there.
+    ///
+    /// A row and not a room post because a package's seat has no room of its own to post to: the
+    /// operator's card is the only door from here to a person. And one per episode by construction -
+    /// [`Ledger::take_stalls`] has already written down the `due_ms` it handed over, so the same
+    /// silence read again is not said again, while a turn or a push arms the next one as a new row.
+    pub fn package_stalled(&self, session: &str, stall: &Stall) {
+        let words = format!("`{session}` has gone silent: {}", stall.words());
+        self.board.upsert_model(&[(
+            words.clone(),
+            TodoStatus::Pending,
+            vec![TodoNeed::Operator {
+                question: format!(
+                    "`{session}`: {}. Is its work still wanted, or is it done and to be closed?",
+                    stall.words()
+                ),
+                options: vec![
+                    "Still wanted: send it another item".to_string(),
+                    "Done: close it".to_string(),
+                    "Leave it as it is".to_string(),
+                ],
+            }],
+        )]);
+        let _ = self.persisted(json!({ "row": words }));
+        self.say(&format!(
+            "{session} has gone silent - {} - and a row on your board asks what it is waiting for",
+            stall.words()
+        ));
+    }
+
     /// One note on this seat's channel, or to a waiting `todo-wait`.
     pub fn say(&self, text: &str) {
         let n = self.notes.fetch_add(1, Ordering::SeqCst);
@@ -730,6 +777,14 @@ impl Seat {
             .values()
             .map(|head| head.snapshot())
             .collect();
+        // Before anything is read from them: a package's silence clock is its TURN, and this is the
+        // one place that sees every held head once a pass. A session this bridge did not open has no
+        // entry in the ledger, and nothing is stamped for it.
+        for state in &states {
+            if matches!(state.turn, Turn::Running) {
+                self.package_age.turned(&state.session);
+            }
+        }
         let now = Instant::now();
         let (children, mut jobs, from_heads) = {
             let mut working = self.working.lock().unwrap_or_else(|e| e.into_inner());
@@ -871,6 +926,14 @@ fn run(seat: &Arc<Seat>, outbox: &Arc<Outbox>) {
                 let n = seat.notes.fetch_add(1, Ordering::SeqCst);
                 outbox.record(format!("wait:{n}"), nag(seat.handle(), &text));
                 seat.dirty.store(true, Ordering::SeqCst);
+            }
+            // A package of this seat's that has neither turned nor pushed for its alert's threshold.
+            // The head's LEASE cannot be the clock for this: an attached head renews it on every
+            // reaper pass (`renew_held`), so a parked package never looks idle there. The turn the
+            // seat has watched, and the branch's own ref, are the two facts that can run out.
+            // One alert per episode, which `take_stalls` is what enforces.
+            for (session, stall) in seat.package_age.take_stalls() {
+                seat.package_stalled(&session, &stall);
             }
         }
         let rows = seat.board.snapshot();

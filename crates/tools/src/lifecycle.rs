@@ -536,8 +536,8 @@ pub fn item_refusal(
 pub struct Stall {
     /// The last turn it took, as this box's clock had it. `None` = none this record has.
     pub last_turn_ms: Option<i64>,
-    /// The last push its work made. `None` = never, which is the case the operator most needs to
-    /// hear about: a package that thought and said nothing.
+    /// The last push its work made. `None` means NO RECORD of one, which is not the same fact as
+    /// *nothing was pushed*: a door that cannot read the branch's ref says it cannot tell.
     pub last_push_ms: Option<i64>,
     /// The reading's own instant, so the words and the numbers come from one moment.
     pub now_ms: i64,
@@ -559,20 +559,25 @@ impl Stall {
     }
 
     /// The alert's one line. It says WHICH of the two has not happened, for as long as each has
-    /// gone without, because "silent" alone cannot tell a stalled package from a finished one.
+    /// gone without, because "silent" alone cannot tell a stalled package from a finished one. A
+    /// stamp that is absent is said as *no record of it*, never as *it did not happen*.
     pub fn words(&self) -> String {
-        let gone = |ms: Option<i64>, said: &str| match ms {
+        let gone = |ms: Option<i64>, said: &str, unrecorded: &str| match ms {
             Some(at) => format!(
                 "{said} for {}",
                 human_millis(self.now_ms.saturating_sub(at) as u64)
             ),
-            None => format!("{said} since it opened"),
+            None => unrecorded.to_string(),
         };
         format!(
             "silent for {}: {}, {}",
             human_millis(self.silent_ms() as u64),
-            gone(self.last_turn_ms, "no turn"),
-            gone(self.last_push_ms, "nothing pushed"),
+            gone(self.last_turn_ms, "no turn", "no turn in its record"),
+            gone(
+                self.last_push_ms,
+                "nothing pushed",
+                "no push this side can read"
+            ),
         )
     }
 }
