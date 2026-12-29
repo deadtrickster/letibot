@@ -65,6 +65,12 @@ pub trait Fleet: Send + Sync {
     fn taken(&self, url: &str) -> Option<usize>;
     fn hosts(&self) -> (Hosts, PathBuf);
     fn probe(&self, host: &Host) -> Probed;
+    /// The VM facts of a machine, read WITHOUT a probe. Only this box can do that (its own
+    /// `/sys/class/net`); every other machine answers `ProbeFacts::default()`, which is *not
+    /// read* - and an unread fact refuses nothing.
+    fn vm_facts(&self, _host: &Host) -> ProbeFacts {
+        ProbeFacts::default()
+    }
     fn daemons(&self) -> Vec<LiveDaemon>;
     fn counts(&self) -> Option<Counts>;
     /// Of `sessions`, the ones still open somewhere on this box.
@@ -147,8 +153,38 @@ pub fn origin(url: &str) -> String {
     }
 }
 
-/// `(cores, load)` from a host, or why not.
-pub type Probed = Result<(u64, String), String>;
+/// What a probe answered: the numbers that decide where a build runs, and the firecode taps that
+/// decide whether there is a VM there for this start.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ProbeFacts {
+    pub cores: u64,
+    pub load: String,
+    /// The firecode taps the box made. `None` when the probe said nothing about taps, which is
+    /// not the same fact as `Some(0)`.
+    pub vm_taps: Option<u64>,
+    /// Taps no new guest can have. From a probe this is the taps with carrier; read here it is
+    /// `letibot_tools::firecode::taps::Capacity::busy`, which also counts a live VM whose jail
+    /// names no tap. Either way it is what firecode counts when it says a slot is taken.
+    pub vm_busy: Option<u64>,
+}
+
+impl ProbeFacts {
+    /// The taps a new guest could have. `Some(0)` is the fact that moves a headless start from a
+    /// VM onto the box itself.
+    pub fn vm_free(&self) -> Option<usize> {
+        self.vm_taps
+            .map(|t| (t as usize).saturating_sub(self.vm_busy.unwrap_or(0) as usize))
+    }
+
+    /// Whether the box has any VM slot at all. No tap - never made, or gone after a reboot - is
+    /// a firecode that cannot take a guest, and nothing frees one by waiting.
+    pub fn vm_ready(&self) -> Option<bool> {
+        self.vm_taps.map(|t| t > 0)
+    }
+}
+
+/// What one probe of a host answered, or why it did not.
+pub type Probed = Result<ProbeFacts, String>;
 
 /// Probes kept for [`PROBE_FRESH`], so a beat does not ssh every host.
 #[derive(Default)]
@@ -238,13 +274,34 @@ pub fn snapshot(
         let gate_held = counts.gates_on.iter().any(|g| {
             g.eq_ignore_ascii_case(&h.name) || (g == "local" && h.name.eq_ignore_ascii_case(&local))
         });
-        let (cores, spare, probe) = if probe_hosts {
+        let (cores, spare, probe, vm) = if probe_hosts {
             match cache.get(fleet, h, now) {
-                Ok((cores, load)) => (Some(cores), h.spare_cores(cores, &load), Probe::Ok),
-                Err(why) => (None, None, Probe::Failed(first_line(&why))),
+                Ok(p) => {
+                    // A host that answered the probe but said nothing about taps still gets the
+                    // read this box can do without ssh - which, for this box, is the truth.
+                    let vm = if p.vm_taps.is_some() {
+                        p.clone()
+                    } else {
+                        fleet.vm_facts(h)
+                    };
+                    (
+                        Some(p.cores),
+                        h.spare_cores(p.cores, &p.load),
+                        Probe::Ok,
+                        vm,
+                    )
+                }
+                Err(why) => (
+                    None,
+                    None,
+                    Probe::Failed(first_line(&why)),
+                    fleet.vm_facts(h),
+                ),
             }
         } else {
-            (None, None, Probe::NotAsked)
+            // No host need: this box runs the tools and pays no ssh, and its own taps are free
+            // to read. Every other machine stays unread, which refuses nothing.
+            (None, None, Probe::NotAsked, fleet.vm_facts(h))
         };
         states.push(HostState {
             name: h.name.clone(),
@@ -262,7 +319,8 @@ pub fn snapshot(
                 .get(&h.name.to_ascii_lowercase())
                 .copied()
                 .unwrap_or(0),
-            vm_ready: None,
+            vm_ready: vm.vm_ready(),
+            vm_free: vm.vm_free(),
         });
     }
     Snapshot {
@@ -371,7 +429,32 @@ impl Fleet for LiveFleet {
             letibot_tools::remote::Paths::from_env(),
             PROBE_WITHIN,
         )?;
-        Ok((facts.cores, facts.load))
+        Ok(ProbeFacts {
+            cores: facts.cores,
+            load: facts.load,
+            vm_taps: facts.vm_taps,
+            // The probe script can only see `/sys`, so a remote box's busy count is its carrier.
+            vm_busy: facts.vm_carrier,
+        })
+    }
+
+    /// This box reads its own taps off `/sys/class/net` and the runs beside firecode's CLI, so it
+    /// answers without ssh. A machine it has not probed answers nothing: the ladder reads that as
+    /// *unknown*, and an unknown never moves a start or refuses one.
+    fn vm_facts(&self, host: &Host) -> ProbeFacts {
+        let me = short_hostname();
+        if me.is_empty() || !host.name.eq_ignore_ascii_case(&me) {
+            return ProbeFacts::default();
+        }
+        let Some(c) = letibot_tools::firecode::taps::here() else {
+            return ProbeFacts::default();
+        };
+        ProbeFacts {
+            cores: 0,
+            load: String::new(),
+            vm_taps: Some(c.taps.len() as u64),
+            vm_busy: Some(c.busy() as u64),
+        }
     }
 
     fn daemons(&self) -> Vec<LiveDaemon> {

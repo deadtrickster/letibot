@@ -23,6 +23,11 @@ fn fixture(name: &str) -> PathBuf {
 pub(crate) struct FakeFleet {
     pub taken: BTreeMap<String, usize>,
     pub probes: BTreeMap<String, Result<(u64, String), String>>,
+    /// The firecode taps a probed box answers: `(taps, busy)`. A host absent here answers no tap
+    /// line at all, which the readers keep as *unknown* rather than full.
+    pub taps: BTreeMap<String, (u64, u64)>,
+    /// What this box reads of its own taps with no ssh: `(taps, busy)`.
+    pub own_taps: Option<(u64, u64)>,
     pub asked: Mutex<Vec<String>>,
     pub daemons: Vec<LiveDaemon>,
     pub counts: Option<Counts>,
@@ -41,6 +46,15 @@ impl FakeFleet {
             probes.insert(h.to_string(), Ok((cores, load.to_string())));
         }
         probes.insert("xmg".into(), Err("ssh: connect timed out".into()));
+        // lab1x1 has every tap held, lab1x2 has room, and lubuntu3 answers nothing about taps: the
+        // three answers a start has to tell apart.
+        let taps = [
+            ("lab1x1".to_string(), (8, 8)),
+            ("lab1x2".to_string(), (8, 2)),
+            ("lab2x1".to_string(), (8, 3)),
+        ]
+        .into_iter()
+        .collect();
         // Every self-hosted server answers, idle.
         let taken = [
             "http://192.168.1.79:8084",
@@ -54,6 +68,8 @@ impl FakeFleet {
         FakeFleet {
             taken,
             probes,
+            taps,
+            own_taps: Some((8, 3)),
             asked: Mutex::new(Vec::new()),
             daemons: Vec::new(),
             counts: Some(Counts::default()),
@@ -85,12 +101,40 @@ impl Fleet for FakeFleet {
         (Hosts::load_from(&f), f)
     }
 
-    fn probe(&self, host: &Host) -> Result<(u64, String), String> {
+    fn probe(&self, host: &Host) -> Probed {
         self.asked.lock().unwrap().push(host.name.clone());
-        self.probes
+        let (cores, load) = self
+            .probes
             .get(&host.name)
             .cloned()
-            .unwrap_or_else(|| Err("no such fake".into()))
+            .unwrap_or_else(|| Err("no such fake".into()))?;
+        let (vm_taps, vm_busy) = match self.taps.get(&host.name) {
+            Some((t, b)) => (Some(*t), Some(*b)),
+            None => (None, None),
+        };
+        Ok(ProbeFacts {
+            cores,
+            load,
+            vm_taps,
+            vm_busy,
+        })
+    }
+
+    /// Only the local box is read without ssh - which is what lets a start with no host need know
+    /// this box's taps at all, and what leaves every other machine unknown.
+    fn vm_facts(&self, host: &Host) -> ProbeFacts {
+        if host.name != self.local() {
+            return ProbeFacts::default();
+        }
+        match self.own_taps {
+            Some((t, b)) => ProbeFacts {
+                cores: 0,
+                load: String::new(),
+                vm_taps: Some(t),
+                vm_busy: Some(b),
+            },
+            None => ProbeFacts::default(),
+        }
     }
 
     fn daemons(&self) -> Vec<LiveDaemon> {
