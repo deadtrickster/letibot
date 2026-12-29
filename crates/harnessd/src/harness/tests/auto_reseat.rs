@@ -1,5 +1,5 @@
 //! A session no person answers moves onto the current prompt before its turn; the operator's own
-//! session keeps the card. A change to the standing notes does neither: it is a tail row, and the
+//! session keeps the card. A change to the standing notes does neither: the turn names it, and the
 //! section folds in at the next base rebuild. Byte vocabulary, temp stores, a provider that answers
 //! without a server.
 
@@ -375,7 +375,7 @@ fn a_changed_skill_pin_is_not_sent_until_the_rebuild() {
     assert_eq!(h.prefix_id, id, "and no new prefix row was written");
     assert!(
         notes_rows(&h).is_empty(),
-        "and nothing was announced: the pin was never in the head: {:#?}",
+        "and no file is said to have changed: {:#?}",
         h.items()
     );
     h.submit_operator("again").expect("the next turn runs");
@@ -416,37 +416,19 @@ fn an_unchanged_reopen_has_no_card() {
     assert_eq!(h.session_registry.stale_prefix(id), None);
 }
 
-/// Every row the harness wrote as a mid-conversation SYSTEM UPDATE, which is what a notes change
-/// is delivered as - `SystemOrigin::Bootstrap` is message 0 and not this. A compaction writes one
-/// of these too (its summary note), so the notes rows are counted apart.
-fn updates(h: &Harness) -> Vec<String> {
-    h.items()
-        .iter()
-        .filter_map(|i| match i {
-            TranscriptItem::System {
-                text,
-                origin: SystemOrigin::Update,
-            } => Some(text.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
-/// The rows that say the standing notes moved.
+/// The rows that say a standing file moved.
 fn notes_rows(h: &Harness) -> Vec<String> {
-    updates(h)
+    user_texts(h)
         .into_iter()
-        .filter(|t| t.starts_with("Standing notes updated"))
+        .filter(|t| t.contains("instruction file changed: AGENTS.md"))
         .collect()
 }
 
-/// A note written mid-conversation is NOT a re-seat and NOT a row: message 0 is the bytes the
-/// session was seated with, and the notes index is re-read where a base rebuild happens (a
-/// compaction, a re-seat). The defect this pins: the notes section was re-read before every turn,
-/// so a note the model had never been given was announced as a prompt change - and a session that
-/// wrote its own notes reseated at its next turn, a full re-prefill (measured: 219 102 tokens, 85 s).
+/// A standing file changed mid-conversation is NOT a re-seat: message 0 and the late tier are the
+/// bytes the session was seated with, re-read where a base rebuild happens (a compaction, a
+/// re-seat). The change is named in the next turn, once.
 #[test]
-fn a_changed_note_is_not_sent_and_is_not_announced() {
+fn a_changed_note_never_moves_the_prompt_and_is_named_once() {
     let dir = Scratch::new("note-row");
     std::fs::write(dir.0.join("AGENTS.md"), "note-one: the first generation\n").unwrap();
     let (mut h, sent) = open_recording(&dir, QUEUE);
@@ -483,17 +465,13 @@ fn a_changed_note_is_not_sent_and_is_not_announced() {
     assert_eq!(sent[0].0, sent[1].0, "the second round re-used the prefix");
     assert!(sent[1].1 > sent[0].1, "and carried the new row under it");
 
-    // Nothing says the prompt moved, because it did not: the note is on disk and in the `notes`
-    // tool's own answer, and the prompt folds it in where the prompt is rebuilt.
-    assert!(
-        notes_rows(&h).is_empty(),
-        "a note the model was never given is not a prompt change: {:#?}",
-        notes_rows(&h)
-    );
+    // The change reaches the model as a line of the latest turn; its text is not sent.
+    assert_eq!(notes_rows(&h).len(), 1, "{:#?}", h.items());
+    assert!(!notes_rows(&h)[0].contains("note-two"));
 
     // Once, not once a turn.
     h.submit_operator("again").expect("the next turn runs");
-    assert!(notes_rows(&h).is_empty(), "{:#?}", h.items());
+    assert_eq!(notes_rows(&h).len(), 1, "{:#?}", h.items());
 }
 
 /// The fold: the next base rebuild - a compaction, `/reseat`, a prune, a model switch - carries the
@@ -519,9 +497,10 @@ fn the_next_base_rebuild_folds_the_note_in() {
     );
     assert_eq!(h.prefix.system, crate::config::head_system());
     assert!(reseat_rows(&h).is_empty(), "and no re-seat row was written");
-    // A second turn has nothing further to say, and no row was ever written: the prompt carries it.
+    // The turn after has nothing further to say: the prompt carries it now.
+    let said = notes_rows(&h).len();
     h.submit_operator("after").expect("the turn runs");
-    assert!(notes_rows(&h).is_empty(), "no row, folded once");
+    assert_eq!(notes_rows(&h).len(), said, "folded once, not said again");
 }
 
 /// The change that must still re-seat, named: message 0's INSTRUCTIONS, outside the notes section.

@@ -215,10 +215,10 @@ fn notes_updates(h: &Harness) -> Vec<String> {
 }
 
 /// Notes live in the late tier on every path, never in the head. A note written while the
-/// daemon was down refreshes the late tier at the next open; the head stays the build's one fixed
-/// text, and the change is not a stale prefix because neither the head nor the tools moved.
+/// daemon was down moves neither at the next open: the late tier rides in the first user turn, so
+/// a resume speaks the stored bytes, and nothing is a stale prefix.
 #[test]
-fn a_resumed_session_keeps_the_fixed_head_and_refreshes_notes_late() {
+fn a_resumed_session_keeps_the_fixed_head_and_the_late_tier_it_was_sent() {
     let dir = Scratch::new("pin-notes");
     std::fs::write(dir.0.join("AGENTS.md"), "note-one: the first generation\n").unwrap();
 
@@ -256,8 +256,8 @@ fn a_resumed_session_keeps_the_fixed_head_and_refreshes_notes_late() {
         h.config().system
     );
     assert!(
-        h.late_system().contains("note-two"),
-        "the note written while down is in the late tier: {}",
+        h.late_system().contains("note-one") && !h.late_system().contains("note-two"),
+        "the late tier is the one the conversation was sent: {}",
         h.late_system()
     );
     assert_eq!(
@@ -270,16 +270,9 @@ fn a_resumed_session_keeps_the_fixed_head_and_refreshes_notes_late() {
     let now = sent.rounds();
     assert_eq!(now.len(), 2, "{now:?}");
     assert_eq!(now[0].1, now[1].1, "the tool text is unchanged");
-    let (head0, late0) = letibot_transcript::split_late_system(&now[0].0);
-    let (head1, late1) = letibot_transcript::split_late_system(&now[1].0);
-    assert_eq!(head0, head1, "the head bytes are the same on both rounds");
-    assert!(
-        late0.unwrap_or("").contains("note-one") && !late0.unwrap_or("").contains("note-two"),
-        "the first round's late tier carried note-one"
-    );
-    assert!(
-        late1.unwrap_or("").contains("note-two"),
-        "the resumed round's late tier carries note-two"
+    assert_eq!(
+        now[0].0, now[1].0,
+        "the head and the late tier are the same bytes on both rounds"
     );
     assert_eq!(
         notes_updates(&h),
@@ -293,7 +286,7 @@ fn a_resumed_session_keeps_the_fixed_head_and_refreshes_notes_late() {
         h.reseat_target().expect("probing").is_none(),
         "a note is not a reason to re-seat"
     );
-    assert!(h.late_system().contains("note-two"));
+    assert!(!h.late_system().contains("note-two"));
 }
 
 /// A deploy that changes the fixed head tool list - here an earlier build seated a tool this one

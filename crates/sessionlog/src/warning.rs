@@ -292,6 +292,12 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Class::Failure,
         Action::Do("check the transcript"),
     ),
+    // The context a conversation was first sent is not in the store: a restart composes it anew.
+    (
+        "late_unpinned",
+        Class::Failure,
+        Action::Do("check the session store"),
+    ),
     // A background job's row did not land, so a `when: job` todo row may not be released
     // after a restart; and the merge queue could not be read for a pane - an empty pane
     // that means *unread*.
