@@ -6,11 +6,13 @@
 
 An edit is played for up to 4 turns over the file the transcript shows, and stops where a reply would need
 what the transcript does not show. Any other kind is judged on its first turn. The samples of one point
-are taken in a row, so they share the prefill of its long prefix, and the arms take a point side by side.
+are taken in a row, so they share the prefill of its long prefix. Arms never run at the same time: the
+server cannot batch two adapter scales, and a switch clears its cache.
 """
 import argparse
 import collections
 import concurrent.futures
+import itertools
 import json
 import os
 import sys
@@ -117,7 +119,7 @@ def main():
         with open(a.out) as f:
             done = {(r["arm"], r["id"], r["sample"]) for r in map(json.loads, f) if "outcome" in r}
     many = lambda c: a.stuck_samples if c["real"] == "stuck" and a.stuck_samples else a.samples
-    todo = [(arm, c, [n for n in range(many(c)) if (arm["name"], c["id"], n) not in done]) for c in cases for arm in arms]
+    todo = [(arm, c, [n for n in range(many(c)) if (arm["name"], c["id"], n) not in done]) for stuck in (True, False) for arm in arms for c in cases if (c["real"] == "stuck") == stuck]
     total, lock, count = sum(len(ns) for _, _, ns in todo), threading.Lock(), collections.Counter()
 
     def job(arm, c, ns):
@@ -136,8 +138,9 @@ def main():
                 print(f"[{count['done']}/{total}] {arm['name']} {c['kind']} from {c['family']}, session {c['real']}, {c['id']} #{n}: {line}", file=sys.stderr, flush=True)
 
     with open(a.out, "a") as out, concurrent.futures.ThreadPoolExecutor(a.concurrency) as pool:
-        for j in [pool.submit(job, *x) for x in todo if x[2]]:
-            j.result()
+        for _, block in itertools.groupby((x for x in todo if x[2]), key=lambda x: (x[1]["real"] == "stuck", x[0]["name"])):
+            for j in [pool.submit(job, *x) for x in block]:
+                j.result()
     sys.exit(1 if count["bad"] else 0)
 
 
