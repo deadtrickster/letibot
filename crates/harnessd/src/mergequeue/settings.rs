@@ -78,8 +78,15 @@
 //! `gate_carry` exists because the landing tree is a worktree with nothing gitignored. Entries stay
 //! inside the repository: absolute, `..`, `.git` and the root are refused here, a symlink out, a
 //! missing or a tracked path at gate time. Copied, never symlinked, so a gate cannot write back.
+//!
+//! The ACCEPTED key set is the reference's, not this file's: `[queue]` takes every key
+//! `letibot --config-reference leticode.toml` lists for it, whether or not this reader reads it,
+//! and a key that is not listed there is refused by name. A reader carrying its own list of one
+//! shared table is what stopped a queue on `serve` (2026-12-29).
 
 use std::path::{Path, PathBuf};
+
+use letibot_config_ref::{files::LETICODE, probe};
 
 use crate::leticode_config::LeticodeConfig;
 
@@ -293,8 +300,10 @@ impl Default for QueueSettings {
     }
 }
 
+/// What this reader reads out of `[queue]`. NOT the accepted set, which is the reference's
+/// ([`keys_are_documented`]): a key documented and not read here is accepted and left alone, so
+/// the table cannot be refused by the reader that happens not to have learned the key yet.
 #[derive(Debug, Default, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
 struct QueueTable {
     #[serde(default)]
     target: Option<String>,
@@ -358,22 +367,11 @@ struct QueueTable {
     /// `[queue.claude]`: present is *this project's reviewers are Claude Code runs*.
     #[serde(default)]
     claude: Option<ClaudeTable>,
-    /// The census's two numbers, read by `leticode-config`'s `[queue]` parser (`Config::leticode`).
-    /// Accepted here only so a project writing them does not make this reader refuse the table.
-    #[serde(default)]
-    #[allow(dead_code)]
-    stuck_after_seconds: Option<i64>,
-    #[serde(default)]
-    #[allow(dead_code)]
-    stuck_repeat_seconds: Option<i64>,
-    /// Read by `leticode-config` too; accepted here for the same reason.
-    #[serde(default)]
-    #[allow(dead_code)]
-    mute: Vec<String>,
 }
 
+/// `[queue.claude]`, as far as this reader reads it. The accepted set is the reference's, as it
+/// is for the table above.
 #[derive(Debug, Default, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
 struct ClaudeTable {
     #[serde(default)]
     binary: Option<String>,
@@ -391,6 +389,77 @@ struct ClaudeTable {
 struct FileWithQueue {
     #[serde(default)]
     queue: Option<toml::Value>,
+}
+
+/// Whether the reference lists `key` under table `path`: as one of that table's own keys, or as
+/// the root of a table listed under it (`claude`, for `[queue]`).
+fn reference_lists(path: &str, key: &str) -> bool {
+    let prefix = format!("{path}.");
+    LETICODE.tables.iter().any(|t| {
+        if t.path == path {
+            t.keys.iter().any(|k| probe::matches(k.key, key))
+        } else {
+            t.path
+                .strip_prefix(&prefix)
+                .is_some_and(|rest| probe::matches(rest.split('.').next().unwrap_or(rest), key))
+        }
+    })
+}
+
+/// Every key the reference lists under `path`, sub-table roots included, sorted: the sentence a
+/// refusal carries.
+fn listed_keys(path: &str) -> Vec<&'static str> {
+    let prefix = format!("{path}.");
+    let mut out: Vec<&'static str> = Vec::new();
+    for t in LETICODE.tables {
+        if t.path == path {
+            out.extend(t.keys.iter().map(|k| k.key));
+        } else if let Some(rest) = t.path.strip_prefix(&prefix) {
+            out.push(rest.split('.').next().unwrap_or(rest));
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// The refusal of a key the reference does not list, naming it and naming every key that is.
+/// `is not a key` is the phrase [`probe::refuses_name`] looks for.
+fn not_a_key(path: &str, key: &str) -> String {
+    let listed = listed_keys(path);
+    let listed = listed
+        .iter()
+        .map(|k| format!("`{k}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "[{path}] `{key}` is not a key; the keys are {listed} — `letibot --config-reference \
+         leticode.toml` says what each means"
+    )
+}
+
+/// The accepted key set of `[queue]` and of every table under it, read from the reference rather
+/// than from a list kept beside this reader. One table had two readers each with its own list, and
+/// the day one of them learned a key the other had not (`serve`, 2026-12-29) a correct, documented
+/// `leticode.toml` refused and no reviewer of that project could start. A key the reference lists
+/// and this reader does not read is accepted and left for the reader that owns it, exactly as the
+/// census's three always were; a key the reference does not list is still refused by name, so a
+/// typo costs the operator a sentence rather than a silently ignored setting.
+fn keys_are_documented(path: &str, table: &toml::Value) -> Result<(), String> {
+    // Not a table is a value, and `try_into` says what it found in the file's own words.
+    let Some(items) = table.as_table() else {
+        return Ok(());
+    };
+    for (key, value) in items {
+        if !reference_lists(path, key) {
+            return Err(not_a_key(path, key));
+        }
+        let sub = format!("{path}.{key}");
+        if LETICODE.table(&sub).is_some() {
+            keys_are_documented(&sub, value)?;
+        }
+    }
+    Ok(())
 }
 
 /// A queue grant's life when `[queue] grant_ttl_hours` is not set.
@@ -411,7 +480,8 @@ pub const GATE_MIN_FREE: u64 = 30 << 30;
 pub const GATE_REGATES: u32 = 2;
 
 /// The settings from the nearest `leticode.toml` at or above `repo`. No file or no `[queue]` is
-/// the defaults. A `[queue]` that does not parse or names an unknown key is an `Err`, never a default.
+/// the defaults. A `[queue]` that does not parse, or names a key the reference does not list, is
+/// an `Err`, never a default.
 pub fn for_repository(repo: &Path) -> Result<QueueSettings, String> {
     let Some(path) = LeticodeConfig::discover(repo) else {
         return Ok(QueueSettings {
@@ -451,6 +521,7 @@ pub fn parse(path: &Path) -> Result<QueueSettings, String> {
             ..Default::default()
         });
     };
+    keys_are_documented("queue", &table).map_err(|e| format!("{}: {e}", path.display()))?;
     let q: QueueTable = table
         .try_into()
         .map_err(|e| format!("{}: [queue]: {e}", path.display()))?;
@@ -1303,8 +1374,6 @@ mod tests {
 mod reference_tests {
     use std::collections::BTreeSet;
 
-    use letibot_config_ref::{files::LETICODE, probe};
-
     use super::*;
 
     fn fields<'de, T: serde::Deserialize<'de>>() -> BTreeSet<&'static str> {
@@ -1315,14 +1384,93 @@ mod reference_tests {
             .collect()
     }
 
+    /// Every key this reader reads is one the reference lists: it keeps no key of its own. The
+    /// accepted set is the reference's ([`keys_are_documented`]), so this is the direction that
+    /// still bites — a field added here and not to the reference is refused at parse time. The
+    /// comparison is against the same list the reader consults, sub-table roots (`claude`)
+    /// included, not against one table's keys alone.
     #[test]
-    fn queue_tables_are_listed() {
-        let mut queue = probe::keys_of(LETICODE.table("queue").unwrap());
-        queue.insert("claude");
-        assert_eq!(fields::<QueueTable>(), queue);
-        assert_eq!(
-            fields::<ClaudeTable>(),
-            probe::keys_of(LETICODE.table("queue.claude").unwrap())
-        );
+    fn every_key_this_reader_has_is_listed() {
+        for (path, read) in [
+            ("queue", fields::<QueueTable>()),
+            ("queue.claude", fields::<ClaudeTable>()),
+        ] {
+            let listed: BTreeSet<&'static str> = listed_keys(path).into_iter().collect();
+            let private: Vec<&str> = read.difference(&listed).copied().collect();
+            assert!(
+                private.is_empty(),
+                "[{path}] read here and not in the reference: {private:?}"
+            );
+        }
+    }
+
+    /// A `[queue]` carrying every key the reference documents (and every key of
+    /// `[queue.claude]`), read by EVERY reader of that table: the queue's own and the model's.
+    /// This is the failure of 2026-12-29 — a documented, valid `serve` one reader had never heard
+    /// of, which refused the whole table and stopped the project's reviewer from starting. The
+    /// document is built from the reference rather than typed out, so it says what the reference
+    /// says today and what it says the day a key is added.
+    #[test]
+    fn the_documented_queue_table_loads_in_every_reader() {
+        let mut doc = String::new();
+        for path in ["queue", "queue.claude"] {
+            let t = LETICODE
+                .table(path)
+                .unwrap_or_else(|| panic!("[{path}] not listed"));
+            doc.push_str(&format!("[{}]\n", t.path));
+            doc.push_str(t.needs);
+            for k in t.keys {
+                doc.push_str(&format!("{} = {}\n", probe::concrete(k.key), k.example));
+            }
+            doc.push('\n');
+        }
+        let dir =
+            std::env::temp_dir().join(format!("letibot-queue-documented-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("leticode.toml");
+        std::fs::write(&path, &doc).unwrap();
+        // The queue's reader: the table is accepted, and what this reader owns of it is read.
+        let s = parse(&path).unwrap_or_else(|why| {
+            panic!("the queue's reader refused the documented table: {why}\n{doc}")
+        });
+        assert_eq!(s.target.as_deref(), Some("main"));
+        assert_eq!(s.serve, vec![PathBuf::from("letibot/letibot")]);
+        assert!(s.serve_subrepos);
+        assert_eq!(s.owner.as_deref(), Some("letibot"));
+        assert_eq!(s.gate_train, 4);
+        assert!(s.merge_via_session && s.reviewers_run_suites && s.auto_gate);
+        assert!(s.claude.is_some(), "`[queue.claude]` is read here");
+        // The model's reader: the same file, and its three census keys READ rather than merely
+        // tolerated - a session of this project keeping its models is the other half of the fix.
+        let cfg = LeticodeConfig::load(&path).unwrap_or_else(|why| {
+            panic!("the model's reader refused the documented table: {why}\n{doc}")
+        });
+        assert_eq!(cfg.queue.stuck_after_seconds, Some(900));
+        assert_eq!(cfg.queue.stuck_repeat_seconds, Some(7200));
+        assert_eq!(cfg.queue.mute, vec!["letibot".to_string()]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A key the reference does not list is still refused, by name, in the sub-table as in the
+    /// table: the tolerance is for documented keys, not for typos.
+    #[test]
+    fn an_undocumented_key_is_refused_in_either_table() {
+        for (doc, key) in [
+            ("[queue]\nserve2 = [\"x\"]\n", "serve2"),
+            ("[queue.claude]\nbinaryy = \"/x\"\n", "binaryy"),
+        ] {
+            let dir = std::env::temp_dir().join(format!(
+                "letibot-queue-undocumented-{}-{}",
+                std::process::id(),
+                key
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("leticode.toml");
+            std::fs::write(&path, doc).unwrap();
+            let why = parse(&path).unwrap_err();
+            assert!(why.contains(key), "{doc}: {why}");
+            assert!(probe::refuses_name(&why), "{doc}: {why}");
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 }
