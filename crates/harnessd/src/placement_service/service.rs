@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 
 use letibot_placement::wire::{Answer, Call};
 use letibot_placement::{
-    Candidate, DecidedBy, Event, HoldState, Needs, Offer, Placed, Queue, Request, Snapshot, Sticky,
-    pick,
+    Candidate, DecidedBy, Event, HoldState, Needs, Offer, Placed, Queue, Request, Rule,
+    SeatDefault, Snapshot, Sticky, pick,
 };
 use letibot_room::lease::{Acquired, CoordinatorLease};
 use serde_json::{Value, json};
@@ -88,6 +88,11 @@ fn now_ms() -> u64 {
 /// How often the queue is woken while starts wait: the daemon's seat beat.
 pub const PROBE_BEAT: Duration = Duration::from_secs(3);
 
+/// Where a start's `[seat] default` comes from. Production is [`seat_default_of`]: the operator's
+/// files, the same reader a spawn applies. A test answers it, so a placement is decided on the
+/// seat the test means and not on the config of whatever box the suite runs on.
+type SeatDefaultFor = fn(&str) -> SeatDefault;
+
 pub struct Inner {
     pub(crate) fleet: Box<dyn Fleet>,
     cache: ProbeCache,
@@ -101,6 +106,7 @@ pub struct Inner {
     tell: Box<dyn Tell>,
     notes: Mutex<Vec<String>>,
     holds_file: Option<PathBuf>,
+    seat_default: SeatDefaultFor,
 }
 
 /// A bound hold as kept across a restart of the service.
@@ -126,7 +132,16 @@ impl Inner {
             tell: Box::new(LogTell),
             notes: Mutex::new(Vec::new()),
             holds_file: None,
+            seat_default: seat_default_of,
         }
+    }
+
+    /// Answer `[seat] default` with `f` instead of reading the operator's files - the way
+    /// [`crate::seat_default::Ready`] is injected for the same reason: the decision is the thing
+    /// under test, and a config file is minutes of box to reason about.
+    pub fn with_seat_default(mut self, f: SeatDefaultFor) -> Inner {
+        self.seat_default = f;
+        self
     }
 
     pub fn with_journal(mut self, j: Box<dyn Journal>) -> Inner {
@@ -338,7 +353,7 @@ impl Inner {
                     requester,
                     seat,
                     sticky,
-                    seat_default: seat_default_of(&worktree),
+                    seat_default: (self.seat_default)(&worktree),
                     ..Request::default()
                 };
                 self.start(req)
@@ -646,10 +661,10 @@ impl Inner {
 /// only for a seat whose file wants a guest. The same reader the bridge and a spawn use, so the
 /// service and the start it answers cannot disagree about what the file says. An unreadable file
 /// is not said twice from here - the start itself says it once, and the key's default stands.
-fn seat_default_of(worktree: &str) -> letibot_placement::SeatDefault {
+fn seat_default_of(worktree: &str) -> SeatDefault {
     match crate::seat_default::default_for(Path::new(worktree), true).0 {
-        crate::seat_default::SeatDefault::Vm => letibot_placement::SeatDefault::Vm,
-        crate::seat_default::SeatDefault::Host => letibot_placement::SeatDefault::Host,
+        crate::seat_default::SeatDefault::Vm => SeatDefault::Vm,
+        crate::seat_default::SeatDefault::Host => SeatDefault::Host,
     }
 }
 
