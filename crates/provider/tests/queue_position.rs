@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use letibot_backend::{BackendError, MessagesBackend, StreamFlow, TurnRequest};
+use letibot_backend::{BackendError, Delta, MessagesBackend, StreamFlow, TurnRequest};
 use letibot_provider::openai::{Heard, OpenAiProvider};
 use letibot_provider::queue_position as qp;
 use letibot_provider::{Credentials, presets};
@@ -153,7 +153,11 @@ fn provider(url: &str, said: &Said) -> OpenAiProvider {
     .with_response_timeout(Duration::from_millis(1_000))
 }
 
-fn round(p: &OpenAiProvider) -> (Result<String, BackendError>, Duration) {
+/// One round, with the caller's own answer at every beat the door gives it.
+fn round_answered(
+    p: &OpenAiProvider,
+    on_delta: &mut dyn FnMut(&Delta) -> StreamFlow,
+) -> (Result<String, BackendError>, Duration) {
     let items = [TranscriptItem::User {
         speaker: Default::default(),
         parts: vec![UserPart::Text {
@@ -170,10 +174,12 @@ fn round(p: &OpenAiProvider) -> (Result<String, BackendError>, Duration) {
         json: false,
     };
     let started = Instant::now();
-    let done = p
-        .complete(&req, &mut |_| StreamFlow::Continue)
-        .map(|c| c.text);
+    let done = p.complete(&req, on_delta).map(|c| c.text);
     (done, started.elapsed())
+}
+
+fn round(p: &OpenAiProvider) -> (Result<String, BackendError>, Duration) {
+    round_answered(p, &mut |_| StreamFlow::Continue)
 }
 
 fn lines(said: &Said) -> Vec<String> {
@@ -265,6 +271,63 @@ fn a_position_that_stands_still_is_waited_out_and_sent_once() {
     assert!(took >= Duration::from_secs(4), "{took:?}");
     assert_eq!(d.requests.load(Ordering::SeqCst), 1);
     assert_eq!(report(&said).outcome, "answered");
+}
+
+/// A door that is in its queue says so constantly, and the caller is still asked whether to stop.
+/// A `now` model switch IS that ask: not asked, the round sits in the line the switch was meant to
+/// take it out of until that line drains.
+#[test]
+fn a_stop_is_heard_while_the_door_restates_its_place() {
+    // One place restated every 100 ms for six seconds: the door speaks the whole time and answers
+    // nothing, so the only silence in this round is the answer's.
+    let d = door(
+        ADMITTED,
+        vec![
+            Step::Frozen {
+                line: ": queued 3/9",
+                times: 60,
+                every: 100,
+            },
+            Step::Line(": seated"),
+        ],
+        ANSWER,
+    );
+    let said = Said::default();
+    // From the moment the door says the request stands in its line the caller's answer is STOP. The
+    // POST half has its own beats, covered elsewhere; what is in question is the wait for a seat.
+    let in_line: Arc<AtomicBool> = Default::default();
+    let told = in_line.clone();
+    let sink = said.clone();
+    let p = provider(&d.url, &said).with_notes(Arc::new(move |h, _| {
+        if matches!(h, Heard::Queue(_)) {
+            told.store(true, Ordering::SeqCst);
+        }
+        sink.lock().unwrap().push(h);
+    }));
+    let asked = Arc::new(AtomicU64::new(0));
+    let counted = asked.clone();
+    let (done, took) = round_answered(&p, &mut |_| {
+        if !in_line.load(Ordering::SeqCst) {
+            return StreamFlow::Continue;
+        }
+        counted.fetch_add(1, Ordering::SeqCst);
+        StreamFlow::Stop
+    });
+    let err = done.expect_err("the caller said stop while the door was still in its line");
+    assert!(matches!(err, BackendError::Aborted), "{err:?}");
+    assert!(
+        took < Duration::from_secs(2),
+        "the stop is heard in the queue, not when the door seats the request: {took:?}"
+    );
+    assert!(
+        asked.load(Ordering::SeqCst) >= 1,
+        "the caller is asked while the door restates its place"
+    );
+    assert_eq!(
+        d.requests.load(Ordering::SeqCst),
+        1,
+        "the round was not sent again"
+    );
 }
 
 #[test]
