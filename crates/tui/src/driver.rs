@@ -388,17 +388,23 @@ impl Link {
     /// has not been through [`Link::tick`], since a refused attach must never claim the screen. The session
     /// comes with it, since the daemon may have seated the connection somewhere else.
     pub fn seated_by(&mut self, hello: &ServerFrame) {
-        self.note_session(hello);
-        self.client.seated_by(hello);
+        self.note_seating(hello);
     }
 
-    /// Where this head is, from the `Hello` that said so: the one writer of [`Link::session`] after the first
-    /// attach. A `Hello` is an attach, a switch, a re-attach or a resync, and all four leave the head in the
-    /// session it names.
-    fn note_session(&mut self, frame: &ServerFrame) {
+    /// Everything a `Hello` states about THIS connection, from the frame that says so: which session the
+    /// head is in (the mark a reconnect sends), which head id the daemon seated it with (what every later
+    /// `Ack` is under) and which protocol the daemon at the other end speaks (the gate on every frame that
+    /// names a version). Called with every frame; only a `Hello` says anything.
+    ///
+    /// All three belong to the CONNECTION and none of them survives [`Link::reconnect`], which is why the
+    /// drain takes them and not only the id: a head that went on believing its daemon spoke protocol 0
+    /// sent nothing the gate holds for the life of the process - the visibility report and the shared
+    /// selection among them - whatever its terminal did afterwards.
+    fn note_seating(&mut self, frame: &ServerFrame) {
         if let ServerFrame::Hello { session_id, .. } = frame {
             self.session = session_id.clone();
         }
+        self.client.seated_by(frame);
     }
 
     /// The session this connection is for.
@@ -525,9 +531,9 @@ impl Link {
                         // "last rendered seq" variable here, on purpose.
                         last_seq = env.seq;
                     }
-                    // And where this head is, from the frame that says so: this is the mark a reconnect sends.
-                    // See [`Link::reconnect`] for what it cost to leave it out.
-                    self.note_session(&frame);
+                    // And where this head is, and what the daemon at the other end speaks: both from the
+                    // frame that says so. See [`Link::note_seating`] for what leaving the version out cost.
+                    self.note_seating(&frame);
                     match app.apply(frame) {
                         Disposition::Rendered => rendered += 1,
                         Disposition::Filtered => filtered += 1,
@@ -556,13 +562,14 @@ impl Link {
         // A `Hello` in the drain above may have seated this connection as a different
         // head - that is what a session switch is - and a client still acking under the
         // old id would ack into a session it has left, which the hub ignores in silence.
-        if let Some(id) = app.take_seated() {
-            self.client.seated(&id);
-            // And the head's word about whether a person can see it, said again. A `Hello` is a new
-            // attach as far as the hub is concerned - a switch, a reconnect, a daemon that came back
-            // without the fact - and the daemon decides with it which server queue this session's
-            // requests join. The two reports the head holds are the terminal's own memory: `None`
-            // until either has reported is the same reading the daemon holds for a silent head.
+        // The id and the daemon's version came with the frame (`note_seating`); what the seating
+        // still owes is the head's word about whether a person can see it, said again. A `Hello`
+        // is a new attach as far as the hub is concerned - a switch, a reconnect, a daemon that came
+        // back without the fact - and the daemon decides with it which server queue this session's
+        // requests join. The two reports the head holds are the terminal's own memory, so what is
+        // re-said is the CURRENT state and not a fresh `None`: `None` until either has reported is
+        // the reading the daemon holds for a silent head.
+        if app.take_seated().is_some() {
             let _ = self.client.head_visible(app.head_visible());
         }
 

@@ -16,7 +16,7 @@ use letibot_sessionlog::testing::{PATIENCE, wait_within};
 use letibot_sessionlog::wire::{FrameReader, FrameWriter};
 use letibot_transcript::{TranscriptItem, UserPart};
 
-use letibot_tui::app::{App, Key, RECONNECT_BACKOFF_MS};
+use letibot_tui::app::{App, Key, RECONNECT_BACKOFF_MS, key_of};
 use letibot_tui::driver::Link;
 use letibot_tui::ui::render::RenderConfig;
 
@@ -488,6 +488,193 @@ fn a_reconnecting_head_lands_on_the_session_it_is_in_not_the_daemons_current_one
     let _ = pumping.join();
     link.detach();
     server.shutdown();
+    let _ = std::fs::remove_file(&path);
+}
+
+/// A daemon that leaves and comes back, and READS the retry: the fact under test is what reached
+/// it, so every frame of the second connection is handed to the test. The first connection goes
+/// the moment the person walks away, which is what makes the focus-out below a word said on a LIVE
+/// link — a head whose link is down sends nothing at all, and correctly so.
+fn daemon_that_leaves_when_the_person_does(
+    path: PathBuf,
+) -> std::sync::mpsc::Receiver<ClientFrame> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let listener = UnixListener::bind(&path).expect("the socket binds");
+    std::thread::spawn(move || {
+        // ---- connection one: seated, and gone with the first word that says nobody is looking.
+        let (stream, _) = listener.accept().expect("the first attach");
+        {
+            let mut r = FrameReader::new(stream.try_clone().unwrap());
+            let _ = read_attach(&mut r);
+            let mut w = FrameWriter::new(stream);
+            w.write(&hello_resumed(0, "h1")).unwrap();
+            while let Ok(f) = r.read::<ClientFrame>() {
+                let walked_away = matches!(f, ClientFrame::HeadVisibility { visible: false });
+                let _ = tx.send(f);
+                if walked_away {
+                    break;
+                }
+            }
+        }
+
+        // ---- connection two: the retry, answered as a resume, and then read for good.
+        let (stream, _) = listener.accept().expect("the retry");
+        let mut r = FrameReader::new(stream.try_clone().unwrap());
+        let at = read_attach(&mut r);
+        let mut w = FrameWriter::new(stream);
+        w.write(&hello_resumed(at.since_seq, "h2")).unwrap();
+        while let Ok(f) = r.read::<ClientFrame>() {
+            if matches!(f, ClientFrame::GetSelection) {
+                // A daemon that keeps the session's selection answers the read, so the head's
+                // next move is a write and not a question it stopped believing in.
+                w.write(&ServerFrame::Selection {
+                    session_id: SESSION.into(),
+                    rev: 0,
+                    selection: None,
+                    by: String::new(),
+                    client_request_id: None,
+                    stale: false,
+                })
+                .unwrap();
+            }
+            let _ = tx.send(f);
+        }
+    });
+    rx
+}
+
+/// One pass carrying the bytes one read of the outer terminal produced AND the keys rano decodes
+/// from them — the head's own reading of the same read, which is what `head.rs` hands `Link::tick`.
+fn step_with_read(link: &mut Link, a: &mut App, raw: &[u8]) {
+    let keys: Vec<Key> = rano::term::decode(raw)
+        .into_iter()
+        .filter_map(key_of)
+        .collect();
+    let mut sink = |_lines: &[String], _cursor| {};
+    link.tick(a, (100, 30), &keys, raw, &mut sink);
+}
+
+/// Tick and collect until the daemon has read what the test is looking for. The head's write is
+/// synchronous inside a tick and both threads are in this process, so ten seconds is a hang and
+/// not a wait; what the daemon did read comes back, so a failure names the frames instead of the
+/// absence. The pump is the loop's own: a wait that does not tick waits for ever.
+fn frames_read(
+    link: &mut Link,
+    a: &mut App,
+    frames: &std::sync::mpsc::Receiver<ClientFrame>,
+    what: &str,
+    mut ready: impl FnMut(&[ClientFrame]) -> bool,
+) -> Vec<ClientFrame> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut got: Vec<ClientFrame> = Vec::new();
+    loop {
+        step(link, a);
+        while let Ok(f) = frames.try_recv() {
+            got.push(f);
+        }
+        if ready(&got) {
+            return got;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "waited for {what}; the daemon read {got:?}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// The head's word about a person looking at it, if this frame is one.
+fn said_visible(f: &ClientFrame) -> Option<bool> {
+    match f {
+        ClientFrame::HeadVisibility { visible } => Some(*visible),
+        _ => None,
+    }
+}
+
+/// A reconnect is a NEW connection, possibly to a different daemon, and the head learns its
+/// protocol from the new `Hello`. Every frame a version is asked for is gated on that number,
+/// `HeadVisibility` — which of the daemon's queues this session's next request joins — and the
+/// session's shared selection among them. `start_attach` leaves the number at 0 and the drain used
+/// to take the head id alone, so a head that had reconnected once said nothing of either for the
+/// rest of its life, whatever its terminal did.
+#[test]
+fn a_reconnected_head_says_its_word_and_asks_for_the_selection_again() {
+    let path = socket_path("seated-again");
+    let frames = daemon_that_leaves_when_the_person_does(path.clone());
+
+    let mut a = app();
+    let mut link = Link::open(&path, SESSION, 0, "tui", "reconnect-visibility").expect("attach");
+
+    // The first seating owes both: nobody has walked away, so the head is looked at, and a daemon
+    // that speaks the selection is asked for it.
+    let first = frames_read(
+        &mut link,
+        &mut a,
+        &frames,
+        "the attach's own word and its selection read",
+        |fs| {
+            fs.iter().any(|f| said_visible(f) == Some(true))
+                && fs.iter().any(|f| matches!(f, ClientFrame::GetSelection))
+        },
+    );
+    assert_eq!(
+        first.iter().find_map(said_visible),
+        Some(true),
+        "a head nobody has walked away from reads as looked at: {first:?}"
+    );
+
+    // The person's window loses the keyboard, on a link that is still up. From here it is the
+    // head's own memory, and the daemon leaves as it reads the word.
+    step_with_read(&mut link, &mut a, b"\x1b[O");
+    frames_read(
+        &mut link,
+        &mut a,
+        &frames,
+        "the focus-out, said to a live daemon",
+        |fs| fs.iter().any(|f| said_visible(f) == Some(false)),
+    );
+
+    // The daemon is gone and the head has to NOTICE it, from its reader thread ending - a head
+    // at rest writes nothing, so a closed socket is the case nothing else detects. Waiting for
+    // the retry first is the trap: `!a.detached()` is true before the head has seen anything, so
+    // the assert below passes without a reconnect and the new connection is never opened.
+    let deadline = Instant::now() + PATIENCE;
+    while Instant::now() < deadline && !a.detached() {
+        step(&mut link, &mut a);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(a.detached(), "the head never noticed its daemon leave");
+
+    // And another one arrives.
+    let deadline = Instant::now() + PATIENCE;
+    while Instant::now() < deadline && a.detached() {
+        pump_once(&mut link, &mut a, &path);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!a.detached(), "the head never got its daemon back");
+
+    // And the new seating says BOTH again. The word is the CURRENT state — `false`, what the
+    // terminal last reported — and not a fresh `true` from a head that forgot what it knew: the
+    // daemon decides a person's queue with it.
+    let again = frames_read(
+        &mut link,
+        &mut a,
+        &frames,
+        "the re-seated head's word and its selection read",
+        |fs| {
+            fs.iter().any(|f| said_visible(f) == Some(false))
+                && fs.iter().any(|f| matches!(f, ClientFrame::GetSelection))
+        },
+    );
+    assert!(
+        again.iter().any(|f| said_visible(f) == Some(false)),
+        "a reconnect that seats the head re-says whether a person can see it: {again:?}"
+    );
+    assert!(
+        again.iter().any(|f| matches!(f, ClientFrame::GetSelection)),
+        "and asks this daemon for the session's selection again: {again:?}"
+    );
+
     let _ = std::fs::remove_file(&path);
 }
 
