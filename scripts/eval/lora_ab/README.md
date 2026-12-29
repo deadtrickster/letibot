@@ -58,6 +58,15 @@ it follows `request_of` in `crates/harnessd/src/room/link.rs` and has to move wi
 same as a server that enforces it. The adapter is one more model:
 `--model 'qwen4-lora=qwen4:{"lora":[{"id":0,"scale":1.0}]}'`.
 
+At real room calls:
+
+    python3 -I room_points.py --out DIR --server http://HOST:PORT
+    python3 -I drive_rooms.py --points DIR/room-points.jsonl --out ROOMREAL.jsonl --model qwen4 --samples 2
+
+A point is a `room` call the harness accepted, cut before it. The tool and the earlier calls are
+respelled per shape; the prose of the prefix still says `room`. Verb and target are held against the
+session's own call, the text is not. Verbs with few real calls stay with the synthetic tasks.
+
 ## Retrieval
 
 Does the model look a fact up or answer from memory, and does one more system line change that?

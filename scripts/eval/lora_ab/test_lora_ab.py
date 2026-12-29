@@ -238,6 +238,28 @@ class Retrieval(unittest.TestCase):
         self.assertEqual(self.judged("ask-restart", [("bash", {"command": "ls"})], "Which service, and on which box?")[0], "correct")
 
 
+class RealRoom(unittest.TestCase):
+    P = {"verb": "say", "args": {"to": "maple@devbox", "text": "done"}}
+
+    def test_a_call_is_held_against_the_real_one(self):
+        said = lambda tool, **args: rooms.judge_real(self.P, [(tool, args)])[0]
+        self.assertEqual(said("room", verb="say", to="maple", text="other words"), "correct")
+        self.assertEqual(said("room_say", to="maple@devbox", text="x"), "correct")
+        self.assertEqual(said("room_chat", verb="say", to="birch", text="x"), "another target")
+        self.assertEqual(said("room", verb="say", to="maple"), "missing param")
+        self.assertEqual(said("room", verb="read", last=5, text="x"), "ignored param")
+        self.assertEqual(said("room", verb="read", last=5), "another verb")
+        self.assertEqual(said("bash", command="ls"), "another tool first")
+
+    def test_earlier_calls_take_the_shape(self):
+        call = {"id": "a", "type": "function", "function": {"name": "room", "arguments": json.dumps({"verb": "read", "last": 3})}}
+        m = [{"role": "assistant", "content": None, "tool_calls": [call]}]
+        got = {s: rooms.respell(m, s)[0]["tool_calls"][0]["function"] for s in rooms.SHAPES}
+        self.assertEqual({s: g["name"] for s, g in got.items()}, {"one": "room", "oneof": "room", "split": "room_chat", "verbs": "room_read"})
+        self.assertEqual(json.loads(got["verbs"]["arguments"]), {"last": 3})
+        self.assertEqual(m[0]["tool_calls"][0], call)
+
+
 class Replay(unittest.TestCase):
     TOOLS = [{"function": {"name": n}} for n in ("read", "edit", "write", "bash", "grep", "job_output", "job_wait")]
     BAD = {"path": "src/a.rs", "old_string": "let x = 1;", "new_string": "let x = 2;"}

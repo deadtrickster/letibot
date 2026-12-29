@@ -73,7 +73,7 @@ def sample(door, p, arm, n, cap):
     started, seed = time.monotonic(), zlib.crc32(f"{p['id']}/{n}".encode())
     verdict, detail, done, stop, new, usages = play(p, lambda messages, i: turn(door, p, arm, messages, seed + i, cap))
     return {"kind": "replay", "arm": arm["name"], "id": p["id"], "sample": n, "fault": p["kind"], "from": p["family"], "real": p["real"], "real_detail": p["real_detail"],
-            "outcome": replay.outcome(verdict, done), "first": verdict, "reason": detail, "stop": stop, "turns": len(usages), "prompt_tokens": usages[0]["prompt_tokens"],
+            "outcome": replay.outcome(verdict, done), "first": verdict, "reason": detail, "stop": stop, "turns": len(usages), "prompt_tokens": usages[0]["prompt_tokens"], "cached_tokens": (usages[0].get("prompt_tokens_details") or {}).get("cached_tokens"),
             "completion_tokens": sum(u["completion_tokens"] for u in usages), "seconds": round(time.monotonic() - started, 1), "transcript": new}
 
 
@@ -98,19 +98,19 @@ def main():
     with open(a.points) as f:
         cases = [c for c in map(json.loads, f) if a.kind in c["kind"]]
     seen = collections.Counter()
-    for c in cases:
+    for c in sorted(cases, key=lambda c: c["tokens"]):
         cell = (c["kind"], c["family"], c["real"])
         seen[cell] += 1
         c["nth"] = seen[cell]
-    # In rounds over the cells, so a run stopped early still covers all of them.
-    cases = sorted(cases, key=lambda c: (c["nth"], c["kind"], c["family"], c["real"]))[:a.limit]
+    # The rare stuck points first, then rounds over the cells, short prefixes first: a run stopped early still covers all of them.
+    cases = sorted(cases, key=lambda c: (c["real"] != "stuck", c["nth"], c["kind"], c["family"], c["real"]))[:a.limit]
     arms = []
     for spec in a.arm or ["base"]:
         name, _, body = spec.partition("=")
         arms.append({"name": name, "body": json.loads(body) if body else {}})
     door = drive.Door(a.provider, a.timeout, a.url, a.model)
     if any(x["body"] for x in arms):
-        small = min(cases, key=lambda c: len(json.dumps(c["messages"])))
+        small = min(cases, key=lambda c: c["tokens"])
         drive.check_switch(door, {"model": door.model, "tools": small["tools"], "priority": "background"}, small, arms)
     done = set()
     if os.path.exists(a.out):
@@ -124,7 +124,7 @@ def main():
         for n in ns:
             try:
                 r = sample(door, c, arm, n, a.max_tokens)
-                line = f"{r['outcome']}, {r['reason'] or '-'}, {r['stop']} ({r['turns']} turns, {r['prompt_tokens']} tokens, {r['seconds']} s)"
+                line = f"{r['outcome']}, {r['reason'] or '-'}, {r['stop']} ({r['turns']} turns, {r['prompt_tokens']} tokens, {r['cached_tokens']} cached, {r['seconds']} s)"
             except Exception as e:  # a lost sample is a row of its own and is taken again on a re-run
                 r = {"kind": "replay", "arm": arm["name"], "id": c["id"], "sample": n, "error": f"{type(e).__name__}: {e}"}
                 line = r["error"]

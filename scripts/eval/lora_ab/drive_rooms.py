@@ -3,9 +3,10 @@
 
     drive_rooms.py --cases DIR --out room.jsonl --model qwen4 [--model 'qwen4-lora=qwen4:{"lora":[{"id":0,"scale":1.0}]}']
                    [--shape one] [--samples 3] [--only SUBSTR] [--concurrency 2] [--cost-only]
+    drive_rooms.py --points DIR/room-points.jsonl --out room.jsonl --model qwen4
 
 DIR is gen.py's --out: its head and system messages are used as they stand, with the room tool replaced
-in place. A model is a provider of providers.toml, or NAME=PROVIDER[:JSON merged into each request].
+in place. With --points the prefixes are real ones, from room_points.py. A model is a provider of providers.toml, or NAME=PROVIDER[:JSON merged into each request].
 """
 import argparse
 import concurrent.futures
@@ -21,6 +22,9 @@ import rooms  # noqa: E402
 
 
 def body_of(head, model, shape, task, system, cap, seed):
+    if "args" in task:
+        h = {"model": model["door"].model, "tools": rooms.with_shape(task["tools"], shape), "priority": "background", "max_tokens": cap}
+        return drive.request(h, {"id": f"{task['id']}-{shape}"}, model, rooms.respell(task["messages"], shape), seed, cap)
     case = {"id": f"room-{shape}"}
     arm = {"name": model["name"], "body": model["body"]}
     h = {**head, "model": model["door"].model, "tools": rooms.with_shape(head["tools"], shape)}
@@ -54,17 +58,20 @@ def sample(head, model, shape, task, system, n, cap):
             calls.append((c["function"]["name"], json.loads(c["function"]["arguments"])))
         except ValueError:
             calls.append((c["function"]["name"], None))
-    outcome, detail = rooms.judge(task, calls)
+    real = "args" in task
+    outcome, detail = (rooms.judge_real if real else rooms.judge)(task, calls)
     if choice.get("finish_reason") == "length":
         outcome, detail = "hit the token cap", None
-    return {"kind": "room_schema", "arm": f"{model['name']}/{shape}", "model": model["name"], "shape": shape, "id": task["id"],
-            "group": task["group"], "sample": n, "outcome": outcome, "reason": detail, "completion_tokens": r["usage"]["completion_tokens"],
+    return {"kind": "room_real" if real else "room_schema", "arm": f"{model['name']}/{shape}", "model": model["name"], "shape": shape, "id": task["id"],
+            "group": task["verb"] if real else task["group"], "prompt_tokens": r["usage"]["prompt_tokens"], "sample": n, "outcome": outcome, "reason": detail, "completion_tokens": r["usage"]["completion_tokens"],
             "seconds": round(time.monotonic() - started, 1), "transcript": [msg]}
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--cases", required=True)
+    where = p.add_mutually_exclusive_group(required=True)
+    where.add_argument("--cases")
+    where.add_argument("--points")
     p.add_argument("--out", required=True)
     p.add_argument("--model", action="append", required=True)
     p.add_argument("--shape", action="append", choices=rooms.SHAPES)
@@ -77,16 +84,21 @@ def main():
     a = p.parse_args()
     if not 1 <= a.concurrency <= drive.MAX_CONCURRENCY:
         p.error(f"--concurrency is 1 to {drive.MAX_CONCURRENCY}: the servers also carry production")
-    with open(os.path.join(a.cases, "head.json")) as f:
-        head = json.load(f)
-    with open(os.path.join(a.cases, "cases.jsonl")) as f:
-        system = [m for m in json.loads(f.readline())["messages"] if m["role"] == "system"]
+    head = system = None
+    if a.points:
+        with open(a.points) as f:
+            tasks = [t for t in map(json.loads, f) if a.only in t["id"]]
+    else:
+        with open(os.path.join(a.cases, "head.json")) as f:
+            head = json.load(f)
+        with open(os.path.join(a.cases, "cases.jsonl")) as f:
+            system = [m for m in json.loads(f.readline())["messages"] if m["role"] == "system"]
+        tasks = [t for t in rooms.tasks() if a.only in t["id"]]
     models = []
     for spec in a.model:
         name, _, rest = spec.partition("=")
         provider, _, body = (rest or name).partition(":")
         models.append({"name": name, "body": json.loads(body) if body else {}, "door": drive.Door(provider, a.timeout)})
-    tasks = [t for t in rooms.tasks() if a.only in t["id"]]
     done, costed = set(), set()
     if os.path.exists(a.out):
         with open(a.out) as f:
@@ -102,10 +114,11 @@ def main():
             out.flush()
         for m in models:
             if m["body"]:
-                h = {**head, "model": m["door"].model}
-                case = {"id": "room-switch", "messages": rooms.messages(tasks[0], "one", system)}
+                least = min(tasks, key=lambda t: t["tokens"]) if a.points else tasks[0]
+                h = {**head, "model": m["door"].model} if head else {"model": m["door"].model, "tools": least["tools"], "priority": "background"}
+                case = {"id": "room-switch", "messages": least["messages"] if a.points else rooms.messages(least, "one", system)}
                 drive.check_switch(m["door"], h, case, [m])
-            if m["name"] not in costed:
+            if head and m["name"] not in costed:
                 for row in cost(head, m, system):
                     put(row)
                     print(f"{row['model']} {row['cost']}: {row['tools']} tool(s), {row['bytes']} bytes, {row['tokens']} tokens", file=sys.stderr)
@@ -113,6 +126,9 @@ def main():
                 continue
             # One shape at a time inside a round: the tools stand early in the prompt, so a change of shape costs a full prefill.
             todo = [(s, t, n) for n in range(a.samples) for s in (a.shape or rooms.SHAPES) for t in tasks if (f"{m['name']}/{s}", t["id"], n) not in done]
+            if a.points:
+                # Long prefixes of their own: the samples of one stand together and share its prefill.
+                todo = [x for t in sorted(tasks, key=lambda t: t["tokens"]) for x in todo if x[1] is t]
             with concurrent.futures.ThreadPoolExecutor(a.concurrency) as pool:
                 jobs = {pool.submit(sample, head, m, s, t, system, n, a.max_tokens): (s, t["id"], n) for s, t, n in todo}
                 for i, j in enumerate(concurrent.futures.as_completed(jobs), 1):
@@ -122,7 +138,7 @@ def main():
                         line = f"{r['outcome']} {r['reason'] or ''} ({r['seconds']} s)"
                     except Exception as e:  # a lost sample is a row of its own and is taken again on a re-run
                         bad += 1
-                        r = {"kind": "room_schema", "arm": f"{m['name']}/{s}", "id": tid, "sample": n, "error": f"{type(e).__name__}: {e}"}
+                        r = {"kind": "room_real" if a.points else "room_schema", "arm": f"{m['name']}/{s}", "id": tid, "sample": n, "error": f"{type(e).__name__}: {e}"}
                         line = r["error"]
                     put(r)
                     print(f"[{i}/{len(jobs)}] {m['name']}/{s} {tid} #{n}: {line}", file=sys.stderr)
