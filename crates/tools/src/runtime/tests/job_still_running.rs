@@ -274,10 +274,10 @@ fn a_running_job_with_no_output_spells_the_call_that_waits() {
     );
 }
 
-/// A `wait_seconds` that is not a whole number is refused as a bad argument, not answered as an
+/// A `wait_seconds` that is no number at all is refused as a bad argument, not answered as an
 /// empty window: *asked to wait, got nothing* is the exact sentence this verb exists to remove.
 #[test]
-fn a_wait_that_does_not_parse_says_so_and_waits_nothing() {
+fn a_wait_that_is_no_number_says_so_and_waits_nothing() {
     let mut reg = Registry::new();
     reg.register(Box::new(JobOutput)).unwrap();
     let rt = ToolRuntime::new(reg, Box::new(On(Table::running(""))));
@@ -287,13 +287,13 @@ fn a_wait_that_does_not_parse_says_so_and_waits_nothing() {
         &ToolCall {
             id: "call_1".into(),
             name: "job_output".into(),
-            arguments: r#"{"job":"j7988","wait_seconds":"30"}"#.into(),
+            arguments: r#"{"job":"j7988","wait_seconds":"soon"}"#.into(),
         },
         &mut sink,
     );
     assert!(
         matches!(r.outcome, ToolOutcome::Failed { .. }),
-        "a string where seconds belong is a bad argument: {r:?}"
+        "a word where seconds belong is a bad argument: {r:?}"
     );
     assert!(
         r.payload.contains("wait_seconds=30"),
@@ -303,6 +303,34 @@ fn a_wait_that_does_not_parse_says_so_and_waits_nothing() {
     assert!(
         r.payload.contains("Nothing was waited for"),
         "and says plainly that nothing happened: {}",
+        r.payload
+    );
+}
+
+/// A `wait_seconds` written as a string is repaired by the argument layer and HONOURED, not
+/// refused: the repair is the harness's job, and a refusal here would contradict it.
+#[test]
+fn a_wait_written_as_a_string_is_repaired_and_waited() {
+    let mut reg = Registry::new();
+    reg.register(Box::new(JobOutput)).unwrap();
+    let rt = ToolRuntime::new(reg, Box::new(On(Table::running(""))));
+    let mut sink = RecordingToolSink::default();
+    let r = rt.invoke(
+        "t1",
+        &ToolCall {
+            id: "call_1".into(),
+            name: "job_output".into(),
+            arguments: r#"{"job":"j7988","wait_seconds":"2"}"#.into(),
+        },
+        &mut sink,
+    );
+    assert!(
+        !matches!(r.outcome, ToolOutcome::Failed { .. }),
+        "`\"2\"` reads as 2 and is waited, not refused: {r:?}"
+    );
+    assert!(
+        r.payload.contains("This call waited"),
+        "the answer says it waited, so the repair is visible: {}",
         r.payload
     );
 }
