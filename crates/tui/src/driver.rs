@@ -572,8 +572,17 @@ impl Link {
         let mut actions = app.take_actions();
         // The pane owns the keyboard while it is open, and this is where that is decided: `raw` is what the
         // program gets and the `Key`s are this head's reading, so the two paths are exclusive rather than
-        // layered. `App::pane_keys` finds the way out in the bytes before anything is forwarded.
+        // layered - with one exception, the terminal's reports about its OWN window, which are the head's
+        // whichever way the keystrokes went. `App::pane_keys` finds the way out in the bytes before
+        // anything is forwarded.
         if app.pane_open() {
+            // `?1004` focus and the mode 2033 surface report say where the person is, and the daemon
+            // decides with that which of its queues this session's next request joins. A head parked
+            // on a pane is exactly the head a person walks away from, and dropping the reading of
+            // this read left it saying nothing at all. Whether the same bytes go DOWN to the
+            // program is a separate decision, made by that program's own `?1004` in
+            // `TermPane::route`.
+            actions.extend(app.terminal_reports(keys));
             actions.extend(app.pane_keys(raw));
         } else {
             for k in keys {
