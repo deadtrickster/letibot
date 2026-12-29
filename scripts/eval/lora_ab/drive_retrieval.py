@@ -24,6 +24,7 @@ TURNS = 8
 
 
 def sample(arm, item, n, cap):
+    arm["door"].resent()
     judge, new, tokens, how, text, started = retrieval.Judge(item), [], 0, "turns", "", time.monotonic()
     messages = [*arm["system"], {"role": "user", "content": item["text"]}]
     for turn in range(TURNS):
@@ -53,7 +54,7 @@ def sample(arm, item, n, cap):
             break
     return {"kind": "retrieval", "arm": arm["name"], "id": item["id"], "group": item["group"], "sample": n, "outcome": judge.verdict(text, how), "reason": None,
             **judge.facts(), "turns": sum(m["role"] == "assistant" for m in new), "completion_tokens": tokens,
-            "seconds": round(time.monotonic() - started, 1), "transcript": [{"role": "user", "content": item["text"]}, *new]}
+            "resent": arm["door"].resent(), "seconds": round(time.monotonic() - started, 1), "transcript": [{"role": "user", "content": item["text"]}, *new]}
 
 
 def main():

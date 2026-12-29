@@ -48,6 +48,7 @@ def cost(head, model, system):
 
 
 def sample(head, model, shape, task, system, n, cap):
+    model["door"].resent()
     started = time.monotonic()
     r = model["door"].chat(body_of(head, model, shape, task, system, cap, zlib.crc32(f"{task['id']}/{n}".encode())))
     choice = r["choices"][0]
@@ -66,7 +67,7 @@ def sample(head, model, shape, task, system, n, cap):
         outcome, detail = "hit the token cap", None
     return {"kind": "room_real" if real else "room_schema", "arm": f"{model['name']}/{shape}", "model": model["name"], "shape": shape, "id": task["id"],
             "group": task["verb"] if real else task["group"], "prompt_tokens": r["usage"]["prompt_tokens"], "sample": n, "outcome": outcome, "reason": detail, "completion_tokens": r["usage"]["completion_tokens"],
-            "seconds": round(time.monotonic() - started, 1), "transcript": [msg]}
+            "resent": model["door"].resent(), "seconds": round(time.monotonic() - started, 1), "transcript": [msg]}
 
 
 def main():

@@ -284,7 +284,12 @@ def main():
         for r in x:
             parts[r["kind"] if r["kind"] in parts else "ab"][i].append(r)
     show = {"ab": render, "room_schema": lambda *x: render_rooms(*x, costs, probes), "retrieval": render_retrieval, "replay": render_replay, "room_real": render_room_real}
-    text = "\n".join(show[k](*x) for k, x in parts.items() if x[0])
+    again = collections.Counter()
+    for r in rows:
+        again.update(r.get("resent") or {})
+    text = (f"{sum(again.values())} request(s) of {sum(bool(r.get('resent')) for r in rows)} sample(s) were sent again because the server was restarting, loading or gone "
+            f"({', '.join(f'{k}: {n}' for k, n in again.most_common())}). They are not failures and those samples count once.\n\n") if again else ""
+    text += "\n".join(show[k](*x) for k, x in parts.items() if x[0])
     if a.out:
         with open(a.out, "w") as f:
             f.write(text)

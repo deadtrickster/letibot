@@ -33,6 +33,8 @@ Read the numbers with this in mind:
 - `from the refusal` is a recovery without a re-read. letibot allows it when the refusal showed the text
   or the edited line itself was still current; a `changed_since` edit always needs the read.
 - A model-written command runs in bubblewrap on a copy of the files, with no network.
+- A 502, 503 or 429, a reset or a refused connection is sent again after 1, 2, 4 .. 30 s, for up to five minutes. The
+  report counts resends apart; they are no failures. A timeout or a 500 is a lost sample.
 - `drive.py` refuses a `lora` arm the server does not list, or one whose body does not move the
   first token's probabilities, since a server may ignore the field.
 

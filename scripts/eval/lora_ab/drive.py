@@ -9,6 +9,7 @@ from providers.toml here; the key goes into the request header and nowhere else.
 sent, as in production, so the server's own sampling applies. Finished samples are kept on a re-run.
 """
 import argparse
+import collections
 import concurrent.futures
 import itertools
 import json
@@ -16,6 +17,7 @@ import math
 import os
 import random
 import sys
+import threading
 import time
 import tomllib
 import urllib.error
@@ -30,9 +32,14 @@ MAX_CONCURRENCY = 2
 
 
 class Door:
+    """One endpoint. A box that restarts or loads answers 502 or 503 (429: full), or drops the connection, and no router hides that:
+    such a request is sent again after 1, 2, 4 .. 30 s for up to `patience` seconds. No answer had begun by then,
+    since these requests do not stream. A timeout may have run, so it is not sent again."""
+    patience = 300
+
     def __init__(self, name, timeout, url=None, model=None):
         """A door from providers.toml, or with `url` a test server that needs no key and is given none."""
-        self.timeout, self._key = timeout, None
+        self.timeout, self._key, self.local = timeout, None, threading.local()
         if url:
             self.url, self.model, self.root = url, model, url.split("/v1/")[0]
             return
@@ -47,18 +54,37 @@ class Door:
         if self._key:
             h["Authorization"] = f"Bearer {self._key}"
         req = urllib.request.Request(url, None if body is None else json.dumps(body).encode(), h)
-        for attempt in range(4):
+        waited, wait = 0, 1
+        while True:
             try:
-                with urllib.request.urlopen(req, timeout=self.timeout) as r:
-                    return json.load(r)
+                r = urllib.request.urlopen(req, timeout=self.timeout)
+                break
             except urllib.error.HTTPError as e:
-                text = e.read().decode("utf-8", "replace")[:300]
-                if e.code not in (429, 500, 502, 503) or attempt == 3:
-                    raise RuntimeError(f"HTTP {e.code}: {text}") from None
+                why, lost = str(e.code), f"HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:300]}"
+                again = e.code in (429, 502, 503)
             except (urllib.error.URLError, ConnectionError) as e:
-                if attempt == 3:
-                    raise RuntimeError(f"no answer: {type(e).__name__}") from None
-            time.sleep(5 * 2 ** attempt)
+                cause = getattr(e, "reason", e)
+                why, lost = type(cause).__name__, f"no answer: {type(cause).__name__}"
+                again = isinstance(cause, ConnectionError)
+            if not again or waited + wait > self.patience:
+                raise RuntimeError(lost + (f" after {len(self.tally())} resends" if again else "")) from None
+            print(f"resend in {wait} s: {why}", file=sys.stderr, flush=True)
+            self.tally().append(why)
+            time.sleep(wait)
+            waited, wait = waited + wait, min(2 * wait, 30)
+        with r:
+            return json.load(r)
+
+    def tally(self):
+        if not hasattr(self.local, "resent"):
+            self.local.resent = []
+        return self.local.resent
+
+    def resent(self):
+        """What this thread sent again since the last call, by cause. A resend is no failure of the sample."""
+        out = dict(collections.Counter(self.tally()))
+        self.tally().clear()
+        return out
 
     def chat(self, body):
         return self.ask(self.url, body)
@@ -74,6 +100,7 @@ def request(head, case, arm, messages, seed, cap):
 
 
 def sample(door, head, case, arm, n, a):
+    door.resent()
     seed = zlib.crc32(f"{case['id']}/{n}".encode())
     out = {"arm": arm["name"], "id": case["id"], "sample": n, "kind": case["kind"], "form": case["form"],
            "vary": case["vary"], "wording": case["wording"], "pad": case["pad"]}
@@ -111,7 +138,7 @@ def sample(door, head, case, arm, n, a):
     judge.finish(how, str(new[-1].get("content") or ""))
     out.update(outcome=judge.outcome, reason=judge.reason, route=judge.route, repeats=judge.repeats, first=judge.first,
                turns=sum(m["role"] == "assistant" for m in new), completion_tokens=tokens,
-               seconds=round(time.monotonic() - started, 1), transcript=new)
+               seconds=round(time.monotonic() - started, 1), resent=door.resent(), transcript=new)
     return out
 
 
