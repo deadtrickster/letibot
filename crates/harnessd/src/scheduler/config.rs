@@ -304,6 +304,19 @@ quiet = "00:00-07:00"
         }
     }
 
+    /// A schedule runs in a box's first repository when the row lists several, never in `~`.
+    #[test]
+    fn a_box_with_repos_runs_in_its_first() {
+        let l = parse(
+            "[project.p]\nfolders = { a = \"/a\" }\n\
+             repos = { a = [\"/a2\"], b = [\"/b1\", \"/b2\"] }\n\
+             [project.p.schedule.s]\nwhen = \"every 1h\"\nrun = { command = [\"x\"] }\n",
+        );
+        assert!(l.errors.is_empty(), "{:?}", l.errors);
+        let folder = |b: &str| l.schedules[0].folders.get(b).map(String::as_str);
+        assert_eq!((folder("a"), folder("b")), (Some("/a"), Some("/b1")));
+    }
+
     /// The two examples in `docs/scheduler.md` are rows this reader takes.
     #[test]
     fn the_documented_examples_parse() {
