@@ -2874,19 +2874,21 @@ fn seat_placement_with(
     // The last fact of this box: every tap held means no VM for this start either. Not a
     // refusal - the same fallback as a machine with no firecode, and the one line names which
     // fact made it so. An ASK is still not moved: `vm: true` keeps its refusal in `place_start`.
-    if asked.is_none() && up.is_none() && placement == Placement::Firecode {
-        if let Some(shortage) = no_tap {
-            return (
-                Placement::Host,
-                Some((
-                    seat_default::FELL_BACK.to_string(),
-                    format!(
-                        "{shortage}. The session's tools run on this box instead; a VM is worth \
-                         asking for again once a tap frees"
-                    ),
-                )),
-            );
-        }
+    if asked.is_none()
+        && up.is_none()
+        && placement == Placement::Firecode
+        && let Some(shortage) = no_tap
+    {
+        return (
+            Placement::Host,
+            Some((
+                seat_default::FELL_BACK.to_string(),
+                format!(
+                    "{shortage}. The session's tools run on this box instead; a VM is worth \
+                     asking for again once a tap frees"
+                ),
+            )),
+        );
     }
     (placement, said)
 }
