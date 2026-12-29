@@ -44,9 +44,7 @@ fn fake_run(runs: &Path, run: &str, tap: &str) {
     std::fs::write(d.join("jail"), jail.display().to_string()).unwrap();
     std::fs::write(
         jail.join("vm-config.json"),
-        format!(
-            r#"{{"network-interfaces":[{{"iface_id":"eth0","host_dev_name":"{tap}"}}]}}"#
-        ),
+        format!(r#"{{"network-interfaces":[{{"iface_id":"eth0","host_dev_name":"{tap}"}}]}}"#),
     )
     .unwrap();
 }
@@ -160,7 +158,10 @@ fn an_unreadable_runs_dir_is_no_facts_rather_than_a_refusal() {
     let root = tmp("partial");
     let net = root.join("net");
     fake_net(&net, &["fccode1"]);
-    assert_eq!(capacity(&net, &root.join("no-runs"), &root.join("proc")), None);
+    assert_eq!(
+        capacity(&net, &root.join("no-runs"), &root.join("proc")),
+        None
+    );
     assert_eq!(
         capacity(&root.join("no-net"), &root.join("runs"), &root.join("proc")),
         None

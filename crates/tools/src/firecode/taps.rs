@@ -91,7 +91,11 @@ impl Capacity {
     /// "2 of 8 firecode taps are busy", with the clause that says there is no room. `busy` counts
     /// live VMs and taps with carrier, whichever is more: a dead VM's tap is not free.
     pub fn busy_line(&self) -> String {
-        let head = format!("{} of {} firecode taps are busy", self.busy(), self.taps.len());
+        let head = format!(
+            "{} of {} firecode taps are busy",
+            self.busy(),
+            self.taps.len()
+        );
         if self.free() == 0 {
             format!("{head}; none is free")
         } else {
