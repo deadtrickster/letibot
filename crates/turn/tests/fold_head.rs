@@ -356,8 +356,11 @@ fn a_folds_summary_request_carries_the_same_head_as_the_live_turn() {
     }
 }
 
-/// Darwin's failed fold: the whole record drafted in `reasoning_content` and `content` empty.
-const DRAFTED: &str = "Let me write the record.\n\n## Objective\n- carry the work across\n";
+/// Darwin's failed fold, as a replay of it recorded: `finish_reason: stop`, the whole record in
+/// `reasoning_content` from its first heading on, and `content` empty.
+const DRAFTED: &str = "## Objective\n- One fix, one package: a package seat and the seat that \
+                       started it must reach each other by every printed form\n\n\
+                       ## Important Details\n- Brief: `gap-followups.md`\n";
 
 /// Forty files read, so a record that names one of them is sent back for its gaps.
 fn forty_files() -> Vec<TranscriptItem> {
@@ -460,7 +463,7 @@ fn a_fuller_second_record_still_replaces_the_first() {
     assert_eq!(door.bodies().len(), 2);
 }
 
-/// A thought is never taken for the record: nothing marks where a draft ends and a plan begins.
+/// A thought is never taken for the record: nothing in it says whether it is a draft or a plan.
 #[test]
 fn a_summary_that_only_ever_thinks_has_no_text() {
     let door = RecordingDoor::answering(&[(DRAFTED, ""), (DRAFTED, "")]);
