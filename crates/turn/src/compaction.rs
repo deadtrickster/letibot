@@ -1072,9 +1072,13 @@ fn compact_turn(
     let mut spent: Option<(u64, usize)> = None;
     // Where the turn's own rows begin: the instruction is this fold's and stays, everything after it
     // is an attempt's and is taken back when the attempt is cut.
-    let from = session.items.len();
+    let mut from = session.items.len();
+    // A whole record that was sent back for its gaps, and where its rows end. The second ask can
+    // only improve on it: an answer that is not a record leaves this one standing.
+    let mut held: Option<(TurnOk, Harvest, Option<Fidelity>, usize)> = None;
     let was_salvage = engine.salvage;
     engine.salvage = SalvageBudget::new(1);
+    let template = ask.and_then(|a| a.template).cloned().unwrap_or_default();
     let asked_chars = ask.map_or(WRITE_ROOM * CHARS_PER_TOKEN, |a| a.budget.chars());
     // A door whose thinking switch is rendered by its template would send the summary a prompt
     // whose head differs from the conversation's, and its prefix cache would reuse none of it: the
@@ -1121,14 +1125,17 @@ fn compact_turn(
                 }
                 match run {
                     Ok(ok) => {
-                        let record = harvest(&ok.items);
+                        let mut record = harvest(&ok.items);
+                        record.or_from_thought(&ok.items, &template);
                         // Tool calls are the caller's refusal, with its own witness: only a reply
                         // that was thinking alone is asked again.
                         if record.summary.trim().is_empty()
                             && record.tool_calls == 0
                             && !empty_asked
+                            && held.is_none()
                         {
                             empty_asked = true;
+                            eprintln!("letibot: {}", no_text_said(&ok));
                             undo_failed_fold(session, from);
                             append_salvage_notice(
                                 session,
@@ -1140,7 +1147,7 @@ fn compact_turn(
                         }
                         // A record that proposed calls is not a record either: asked once more, with
                         // the attempt's rows taken back so the retry carries none of them.
-                        if record.tool_calls > 0 && !calls_asked {
+                        if record.tool_calls > 0 && !calls_asked && held.is_none() {
                             calls_asked = true;
                             undo_failed_fold(session, from);
                             append_salvage_notice(session, engine, sink, TOOL_CALLS_NOT_A_RECORD)?;
@@ -1159,7 +1166,11 @@ fn compact_turn(
                             && let Some(gap) = f.ask_again()
                         {
                             reasked = true;
+                            if record.is_a_record() {
+                                held = Some((ok, record, fidelity, session.items.len()));
+                            }
                             append_salvage_notice(session, engine, sink, &gap)?;
+                            from = session.items.len();
                             continue;
                         }
                         break Ok((ok, record, fidelity));
@@ -1181,7 +1192,24 @@ fn compact_turn(
         },
     );
     engine.salvage = was_salvage;
-    let (ok, record, fidelity) = turned?;
+    let (ok, record, fidelity) = match (turned, held) {
+        (Err(TurnFailure::Cancelled), _) => return Err(TurnFailure::Cancelled),
+        (Ok(second), Some(_)) if second.1.is_a_record() => second,
+        (second, Some((ok, record, fidelity, end))) => {
+            let why = match second {
+                Ok((ok, record, _)) if record.tool_calls == 0 => no_text_said(&ok),
+                Ok((_, record, _)) => format!("it proposed {} tool call(s)", record.tool_calls),
+                Err(e) => e.to_string(),
+            };
+            eprintln!(
+                "letibot: the second ask for a fuller record gave none ({why}); the first record \
+                 is kept"
+            );
+            undo_failed_fold(session, end);
+            (ok, record, fidelity)
+        }
+        (turned, None) => turned?,
+    };
 
     let Harvest {
         summary,
@@ -1229,6 +1257,195 @@ pub struct Harvest {
     /// The prompt this pass was sent, as the ledger counts it and as the door did: what a rolling
     /// fold plans its next pass by. `None` when the door reported no count.
     pub door_count: Option<(u64, u64)>,
+}
+
+impl Harvest {
+    /// Whether this answer can stand in for the conversation: it has text and asked for no work.
+    fn is_a_record(&self) -> bool {
+        self.tool_calls == 0 && !self.summary.trim().is_empty()
+    }
+
+    /// An answer with no text whose thought holds the record: the record is taken from there. A
+    /// thinking model can write the whole of it before it closes the thought, and then stop.
+    fn or_from_thought(&mut self, items: &[TranscriptItem], template: &Template) {
+        if self.tool_calls > 0 || !self.summary.trim().is_empty() {
+            return;
+        }
+        let thought = thought_of(items);
+        if let Some(record) = record_in_thought(&thought, template) {
+            eprintln!(
+                "letibot: a summary turn answered in its thought: {} of its {} character(s) are \
+                 the record",
+                record.chars().count(),
+                thought.chars().count()
+            );
+            self.summary = record;
+        }
+    }
+}
+
+fn thought_of(items: &[TranscriptItem]) -> String {
+    let thoughts: Vec<&str> = items
+        .iter()
+        .filter_map(|i| match i {
+            TranscriptItem::Reasoning { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    thoughts.join("\n\n")
+}
+
+/// The last complete record in a thought: every heading `template` keeps, in order, from the first
+/// to the end of the last one's list. A draft a later one replaced, a bare outline, the
+/// instruction quoted back and the deliberation around the record are not it.
+pub fn record_in_thought(thought: &str, template: &Template) -> Option<String> {
+    let sections = template.keeps();
+    let lines: Vec<&str> = thought.lines().collect();
+    let first = heading_name(sections.first()?.heading)?;
+    let is = |line: &str, want: &str| {
+        heading_name(line).is_some_and(|name| name.eq_ignore_ascii_case(want))
+    };
+    let starts: Vec<usize> = (0..lines.len()).filter(|i| is(lines[*i], &first)).collect();
+    starts.iter().enumerate().rev().find_map(|(n, start)| {
+        let end = starts.get(n + 1).copied().unwrap_or(lines.len());
+        complete_record(&lines[*start..end], &sections, &template.pinned)
+    })
+}
+
+/// `lines` as one record, cut where its last section ends, or `None` when a section is missing.
+fn complete_record(
+    lines: &[&str],
+    sections: &[Section],
+    pinned: &[(String, String)],
+) -> Option<String> {
+    let heading_at = |from: usize, want: &str| {
+        (from..lines.len())
+            .find(|i| heading_name(lines[*i]).is_some_and(|name| name.eq_ignore_ascii_case(want)))
+    };
+    let mut at = 0;
+    let mut written = 0;
+    for section in sections {
+        at = heading_at(at, &heading_name(section.heading)?)? + 1;
+        let body = lines[at..]
+            .iter()
+            .take_while(|l| heading_name(l).is_none())
+            .map(|l| l.trim())
+            .find(|l| !l.is_empty());
+        if body.is_some_and(|l| section.ask.is_none_or(|ask| !ask.starts_with(l))) {
+            written += 1;
+        }
+    }
+    // An empty section is allowed; a record of nothing but headings is an outline.
+    if written * 2 <= sections.len() {
+        return None;
+    }
+    // What the session pinned follows the sections verbatim, so nothing in it marks an end.
+    for (name, _) in pinned {
+        at = heading_at(at, &format!("pinned: {name}"))? + 1;
+    }
+    let mut end = lines.len();
+    if pinned.is_empty() {
+        for i in at + 1..lines.len() {
+            let line = lines[i];
+            let prose = !line.starts_with([' ', '\t']) && !is_list_line(line);
+            let after_a_gap = lines[i - 1].trim().is_empty();
+            if heading_name(line).is_some() || (!line.trim().is_empty() && after_a_gap && prose) {
+                end = i;
+                break;
+            }
+        }
+    }
+    Some(lines[..end].join("\n").trim_end().to_string())
+}
+
+fn is_list_line(line: &str) -> bool {
+    line.starts_with(['-', '*', '+', '`', '|'])
+        || line
+            .split_once(['.', ')'])
+            .is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+}
+
+#[cfg(test)]
+mod a_record_written_in_the_thought {
+    use super::*;
+
+    /// The shape darwin sent: no lead-in, every heading, nothing after the last list.
+    const RECORD: &str = "## Objective\n- One fix, one package: a package seat and the seat that \
+        started it must reach each other\n\n## Important Details\n- Brief: `gap-followups.md`\n\n\
+        ## Work State\n\n### Completed\n- the resolver\n\n### Active\n- the check on xmg\n\n\
+        ### Blocked\n- (none)\n\n## Next Move\n1. read the verdict\n2. push\n\n\
+        ## Relevant Files\n- `docs/room.md`: the two sections\n  and their tests\n\n\
+        - `roster.rs`: the starter";
+
+    fn taken(thought: &str) -> Option<String> {
+        record_in_thought(thought, &Template::default())
+    }
+
+    #[test]
+    fn a_thought_that_is_the_record_is_taken_whole() {
+        assert_eq!(taken(&format!("{RECORD}\n")).as_deref(), Some(RECORD));
+    }
+
+    #[test]
+    fn the_deliberation_around_it_stays_out() {
+        for after in [
+            "\n\nThat covers it. Now write it out.",
+            "\n## Check\n- all there",
+        ] {
+            let thought = format!("I need the sections. Let me draft.\n\n{RECORD}{after}");
+            assert_eq!(taken(&thought).as_deref(), Some(RECORD), "{after}");
+        }
+    }
+
+    #[test]
+    fn the_last_complete_draft_wins() {
+        let first = RECORD.replace("the resolver", "an early draft");
+        assert_eq!(
+            taken(&format!("{first}\n\nAgain:\n\n{RECORD}")).as_deref(),
+            Some(RECORD)
+        );
+        let begun = format!("{RECORD}\n\nAgain:\n\n## Objective\n- One fix");
+        assert_eq!(taken(&begun).as_deref(), Some(RECORD));
+    }
+
+    #[test]
+    fn a_part_an_outline_and_the_instruction_are_not_records() {
+        let cut = RECORD.split("## Next Move").next().unwrap();
+        assert_eq!(taken(cut), None);
+        assert_eq!(taken(&SUMMARY_SECTIONS.join("\n")), None);
+        let budget = summary_budget(262_144, 6_880, 16_384, 200_000);
+        assert_eq!(taken(&summary_instruction(&budget)), None);
+        assert_eq!(taken("I should call `read` first."), None);
+    }
+
+    #[test]
+    fn a_templates_own_headings_and_pins_are_what_is_asked_for() {
+        let template = Template {
+            sections: vec!["## Objective".into(), "## Next Move".into()],
+            pinned: vec![("rules".into(), "Be terse.".into())],
+            ..Template::default()
+        };
+        let whole = "## Objective\n- a\n## Next Move\n1. b\n## pinned: rules\nBe terse.\n\n\
+                     And exact.";
+        assert_eq!(record_in_thought(whole, &template).as_deref(), Some(whole));
+        assert_eq!(
+            record_in_thought("## Objective\n- a\n## Next Move\n1. b", &template),
+            None
+        );
+    }
+}
+
+/// How an answer without a record is told in the daemon's log: its rows are taken back, so this
+/// line is all that is left to say what the model wrote instead.
+fn no_text_said(ok: &TurnOk) -> String {
+    let thought = thought_of(&ok.items);
+    let chars = thought.chars().count();
+    let end: String = thought.chars().skip(chars.saturating_sub(200)).collect();
+    format!(
+        "a summary turn answered with no text: {} token(s), {chars} character(s) of thinking, \
+         ending {end:?}",
+        ok.metrics.predicted_tokens
+    )
 }
 
 pub fn harvest(items: &[TranscriptItem]) -> Harvest {
@@ -3370,13 +3587,15 @@ fn summarise_one(
     let reduced_gone = reduced.gone();
     let mut units = clipped.units;
     units.extend(reduced.units);
+    let mut record = harvest(&ok.items);
+    record.or_from_thought(&ok.items, &Template::default());
     let door_count = (ok.metrics.prompt_tokens > 0).then_some((*asked, ok.metrics.prompt_tokens));
     Ok(Harvest {
         evicted: units.len(),
         gone: gone + reduced_gone,
         units,
         door_count,
-        ..harvest(&ok.items)
+        ..record
     })
 }
 
