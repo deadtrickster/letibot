@@ -1,5 +1,6 @@
 //! Schedule rows from `projects.toml`: `[project.NAME.schedule.SNAME]`, beside the project's
 //! folders. head-api ignores keys it does not know, so these rows cost the projects reader nothing.
+//! [`first_folders`] is the one rule for a box's first repository; head-api reads it from here.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -29,10 +30,26 @@ struct RawScheduler {
 struct RawProject {
     #[serde(default)]
     folders: BTreeMap<String, String>,
+    #[serde(default)]
+    repos: BTreeMap<String, Vec<String>>,
     model: Option<String>,
     mode: Option<String>,
     #[serde(default)]
     schedule: BTreeMap<String, toml::Value>,
+}
+
+/// Each box's first repository: its `folders` entry, else the first of its `repos`.
+pub fn first_folders(
+    folders: &BTreeMap<String, String>,
+    repos: &BTreeMap<String, Vec<String>>,
+) -> BTreeMap<String, String> {
+    let mut out = folders.clone();
+    for (b, listed) in repos {
+        if let Some(first) = listed.first() {
+            out.entry(b.clone()).or_insert_with(|| first.clone());
+        }
+    }
+    out
 }
 
 /// Unknown keys refuse the row: a misspelt guard that is silently ignored would run when the
@@ -113,7 +130,7 @@ pub struct Schedule {
     pub missed: Missed,
     pub deadline: Duration,
     pub owner: String,
-    /// The project's folders by box, as written (`~` unexpanded: it is that box's home).
+    /// The project's first folder on each box, as written (`~` unexpanded: it is that box's home).
     pub folders: BTreeMap<String, String>,
 }
 
@@ -237,7 +254,7 @@ fn row(id: &str, project: &str, value: toml::Value, p: &RawProject) -> Result<Sc
             .owner
             .filter(|o| !o.trim().is_empty())
             .unwrap_or_else(|| "operator".into()),
-        folders: p.folders.clone(),
+        folders: first_folders(&p.folders, &p.repos),
     })
 }
 

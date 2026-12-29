@@ -6232,7 +6232,8 @@ impl StartWant {
             h => h.to_string(),
         };
         let Some(f) = def.folders.iter().find(|f| f.box_ == wanted) else {
-            let boxes: Vec<&str> = def.folders.iter().map(|f| f.box_.as_str()).collect();
+            let mut boxes: Vec<&str> = def.folders.iter().map(|f| f.box_.as_str()).collect();
+            boxes.dedup();
             return Err((
                 "no_folder_on_host",
                 format!(
