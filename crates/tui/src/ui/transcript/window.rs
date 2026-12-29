@@ -421,6 +421,8 @@ impl App {
         // Whether the daemon is restoring this session, asked here for `lifted`'s reason: a prompt
         // queued now waits on the restore, and the echo below says so. See [`App::restore_in_flight`].
         let restoring = self.restore_in_flight().is_some();
+        // Whether a line typed now is asked at once, so its echo is not `queued`.
+        let joins = self.line_joins_this_round() && !restoring;
         // The pacer's held thinking: the folded block's look-ahead.
         let think_ahead = self.pace.held(crate::stream_pace::Channel::Reasoning);
         let think_behind = self.pace.behind(self.now_ms);
@@ -540,7 +542,14 @@ impl App {
                 // And what it is queued behind, when the daemon has said: a `/reseat` can hold the worker for
                 // minutes, and a bare `queued` under it reads like a daemon that stopped listening. While a fill is
                 // named, the line says so.
+                let sent = joins
+                    && !booting
+                    && filling_now.is_none()
+                    && !unconfirmed.iter().any(|u| u == key)
+                    && !self.after_turn.iter().any(|q| q == key)
+                    && !self.skill_echoes.iter().any(|(_, w)| w == key);
                 let mark = match claimed_by {
+                    _ if sent => crate::app::SENT.to_string(),
                     Some(_) => mark.to_string(),
                     // A prompt queued while the daemon restores this session waits on the restore,
                     // and the mark says so ahead of the boot's: it is the more particular wait, and

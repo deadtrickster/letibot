@@ -216,8 +216,7 @@ its list of conversations.
 `model` is one of the `/v1/models` ids. `messages` is LibreChat's history, and it is ignored
 except for the **last `user` message**: the session keeps its own context on its daemon, so the
 completion sends only that line as a `Prompt` frame, on the lane the body names (see **Delivery
-lanes** below; with no `delivery` field it waits behind a running turn, exactly as another head's
-line is). `stream: true` answers OpenAI SSE; absent or `false` answers one `chat.completion` JSON.
+lanes** below; with no `delivery` field it waits behind a running turn that has begun to answer). `stream: true` answers OpenAI SSE; absent or `false` answers one `chat.completion` JSON.
 
 Each chunk has one of:
 
@@ -391,7 +390,8 @@ bound that kept running while its daemon was down.
 #### Delivery lanes
 
 A body may name the lane its prompt travels on: `"delivery": "steer"` or `"delivery": "queue"`.
-An absent field - and `null` - is `queue`, what every completion before this field used. The two
+An absent field - and `null` - is `queue`, except while the running round has produced nothing yet:
+there it is `steer`, so the line is asked at once instead of waiting behind an answer. The two
 lanes mean different things, so a word outside them is refused by name: `400` with code
 `unknown_delivery`, nothing sent. `delivery` belongs to a prompt: on a follow completion, which
 sends none, it is `400` `delivery_needs_prompt`.
@@ -399,7 +399,8 @@ sends none, it is `400` `delivery_needs_prompt`.
 - `queue` (the default) waits behind the running turn and runs as a turn of its own, exactly as
   any head's line has always waited. The completion streams that own turn from its start.
 - `steer` joins the turn already running: its text reaches that turn at its next step boundary -
-  between a tool result and the next model call - and no new turn opens. The steer's completion
+  between a tool result and the next model call - and no new turn opens. Before the round's first
+  output the request in flight is cut and asked again with both lines. The steer's completion
   streams along until that turn ends.
 - With no turn running the two lanes are the same act: the prompt opens its own turn, and the
   stream says nothing about the lane. There was nothing to join.

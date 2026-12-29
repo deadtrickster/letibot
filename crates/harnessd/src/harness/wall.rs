@@ -16,6 +16,8 @@ pub(crate) struct PrefillStop {
     cancel: letibot_http::Cancel,
     done: std::sync::Arc<std::sync::atomic::AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
+    /// Raised when what cancelled the read is the operator's line and not a stop.
+    line: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// What the engine's cancel flag held before this round, put back on the way out.
     previous: Option<letibot_http::Cancel>,
 }
@@ -1273,22 +1275,37 @@ impl Harness {
     /// the engine's cancel flag, raised when this session's hub holds the operator's stop.
     /// Armed only while nothing has been said - once a delta arrives the frame loop has the door,
     /// and cancelling there would cut the read before a steering message could be taken.
+    ///
+    /// The operator's line cuts the same read, up to the first delta (`streamed`): a progress
+    /// reading sets `spoke` and is not output.
     pub(crate) fn watch_the_prefill_for_a_stop(
         &mut self,
         spoke: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        streamed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        lines_cut: bool,
     ) -> PrefillStop {
         let cancel = letibot_http::Cancel::new();
+        let line = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let thread = {
-            let (cancel, done) = (cancel.clone(), done.clone());
+            let (cancel, done, line) = (cancel.clone(), done.clone(), line.clone());
             let hub = self.hub.clone();
             std::thread::Builder::new()
                 .name("prefill-cancel".into())
                 .spawn(move || {
                     while !done.load(std::sync::atomic::Ordering::Relaxed)
-                        && !spoke.load(std::sync::atomic::Ordering::Relaxed)
+                        && !streamed.load(std::sync::atomic::Ordering::Relaxed)
                     {
-                        if hub.has_queued_interrupt() {
+                        let quiet = !spoke.load(std::sync::atomic::Ordering::Relaxed);
+                        if quiet && hub.has_queued_interrupt() {
+                            cancel.cancel();
+                            break;
+                        }
+                        if lines_cut
+                            && !hub.has_queued_interrupt()
+                            && hub.has_queued_operator_line()
+                        {
+                            line.store(true, std::sync::atomic::Ordering::SeqCst);
                             cancel.cancel();
                             break;
                         }
@@ -1298,23 +1315,28 @@ impl Harness {
                 .ok()
         };
         let previous = self.engine.cancel.replace(cancel.clone());
+        self.engine.cut_for_a_line = Some(line.clone());
         PrefillStop {
             cancel,
             done,
             thread,
+            line,
             previous,
         }
     }
 
     /// Stop the watcher and put the engine's flag back. A read the stop abandoned IS the answer to
     /// the interrupt, so the interrupt is spent: left queued it would stop the next round as well.
+    /// A read the operator's line cut leaves any stop queued: that one is the next poll's to hear.
     pub(crate) fn end_the_prefill_watch(&mut self, watch: PrefillStop) {
         self.engine.cancel = watch.previous;
+        self.engine.cut_for_a_line = None;
         watch.done.store(true, std::sync::atomic::Ordering::Relaxed);
         if let Some(t) = watch.thread {
             let _ = t.join();
         }
         if watch.cancel.is_cancelled()
+            && !watch.line.load(std::sync::atomic::Ordering::SeqCst)
             && let Some((_reason, by)) = self.hub.take_queued_interrupt()
         {
             self.stop_children(crate::stop_cause::into_stop_by(by));

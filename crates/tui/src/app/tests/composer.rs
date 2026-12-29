@@ -2279,3 +2279,61 @@ fn up_walks_the_rows_before_what_a_compaction_folded_away() {
         "oldest first, as the editor walks it from the end"
     );
 }
+
+/// A line typed while the model is still reading the prompt is asked at once, so it is drawn `sent`.
+/// The first output closes that window: a line nothing has taken by then is `queued` again.
+#[test]
+fn a_line_typed_in_the_prefill_is_drawn_sent_and_never_queued() {
+    for width in [80, 200] {
+        let mut a = app();
+        a.apply(hello(
+            "s",
+            vec![brief("s", "one", false)],
+            Hub::new("s").snapshot(),
+        ));
+        echoes(&mut a, letibot_sessionlog::FEATURE_PREFILL_STEER);
+        a.apply(ServerFrame::Event(env(1, testing::turn_started("t1"))));
+        a.apply(ServerFrame::Event(env(2, testing::progress("t1"))));
+        typed(&mut a, "and name the largest");
+        assert!(matches!(a.key(Key::Enter), Some(Action::Prompt(_))));
+        let s = a.screen(width, 24).join("\n");
+        assert!(s.contains("sent · and name the largest"), "{width}: {s}");
+        assert!(!s.contains("queued"), "{width}: {s}");
+
+        a.apply(ServerFrame::Event(env(3, testing::reasoning("t1", "so"))));
+        let s = a.screen(width, 24).join("\n");
+        assert!(s.contains("queued · and name the largest"), "{width}: {s}");
+    }
+}
+
+/// A daemon that did not say it cuts a prefill holds the line for the boundary, and the queue lane is
+/// a wait the person asked for: neither is drawn `sent`.
+#[test]
+fn an_older_daemons_line_and_a_tab_line_stay_queued_in_the_prefill() {
+    let start = |features: &[&str]| {
+        let mut a = app();
+        a.apply(hello(
+            "s",
+            vec![brief("s", "one", false)],
+            Hub::new("s").snapshot(),
+        ));
+        a.apply(ServerFrame::Features {
+            accepted: features.iter().map(|f| f.to_string()).collect(),
+        });
+        a.apply(ServerFrame::Event(env(1, testing::turn_started("t1"))));
+        typed(&mut a, "and name the largest");
+        a
+    };
+    let mut old = start(&[]);
+    old.key(Key::Enter);
+    let s = old.screen(100, 24).join("\n");
+    assert!(s.contains("queued · and name the largest"), "{s}");
+
+    let mut tab = start(&[
+        letibot_sessionlog::FEATURE_PREFILL_STEER,
+        letibot_sessionlog::FEATURE_QUEUE_PROMPT,
+    ]);
+    tab.key(Key::Tab);
+    let s = tab.screen(100, 24).join("\n");
+    assert!(s.contains("queued for after this turn"), "{s}");
+}

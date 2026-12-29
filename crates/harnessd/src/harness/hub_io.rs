@@ -670,4 +670,10 @@ impl SteeringSource for HubSteering {
     fn at_a_step_boundary(&mut self) {
         self.at_boundary = true;
     }
+
+    /// A cheap turn leaves the operator's line for the full turn after it, so the line cuts the
+    /// cheap round rather than waiting behind its answer.
+    fn a_line_waits(&mut self) -> bool {
+        self.cheap && self.hub.has_queued_operator_line()
+    }
 }

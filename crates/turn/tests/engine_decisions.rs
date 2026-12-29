@@ -3309,3 +3309,105 @@ fn a_stop_raised_during_a_prefill_ends_the_turn_interrupted_and_not_failed() {
         sink.kinds()
     );
 }
+
+// --------------------------------------------------------------------------
+// A person's line that arrives before the round has produced anything
+// --------------------------------------------------------------------------
+
+/// Both backends: the round ends as `prefill_steered` with nothing committed, no interrupt said, and
+/// the line back in the source for the re-ask. A notice in the same place waits, as it always did.
+#[test]
+fn a_persons_line_cuts_a_round_that_has_said_nothing() {
+    let _lock = serial();
+    let Some(_) = letibot_llama::apparatus::present_gguf() else {
+        return;
+    };
+    let reading = |processed| Frame::Progress {
+        total: 1000,
+        processed,
+    };
+    for local in [false, true] {
+        let canned = Canned::serve((0..6).map(|n| reading(n * 100)).collect(), 1);
+        let mut engine = engine(canned.endpoint.clone());
+        let mut session = session(&engine, &format!("prefill-line-{local}"));
+        let mut sink = RecordingSink::new();
+        session
+            .append_items(&engine, &[user("hello")], &mut sink)
+            .unwrap();
+        let (rows, tokens) = (session.items.len(), session.ledger.len());
+        let mut steering = After {
+            left: 3,
+            msgs: vec![SteeringMessage::operator("and this")],
+        };
+        let out = if local {
+            engine.run_turn_steered(&mut session, &mut sink, &mut steering)
+        } else {
+            engine.run_turn_messages(
+                &mut session,
+                &mut sink,
+                &mut steering,
+                &SaysNothing,
+                "be terse",
+                &[],
+                None,
+            )
+        };
+        match out.expect_err("a cut round is not an answer") {
+            TurnFailure::Guard { trip, .. } => {
+                assert_eq!(trip.code, letibot_turn::PREFILL_STEERED, "local={local}")
+            }
+            other => panic!("local={local}: {other:?}"),
+        }
+        assert_eq!(session.items.len(), rows, "local={local}: a row was kept");
+        assert_eq!(session.ledger.len(), tokens, "local={local}");
+        assert!(
+            !sink.kinds().contains(&"TurnInterrupted"),
+            "local={local}: the turn goes on: {:?}",
+            sink.kinds()
+        );
+        assert_eq!(steering.msgs.len(), 1, "local={local}: the line was lost");
+        assert_eq!(steering.msgs[0].text, "and this");
+    }
+}
+
+/// Once a token is out the line waits for the step boundary, and the answer is kept whole.
+#[test]
+fn a_persons_line_after_the_first_token_waits_for_the_boundary() {
+    let _lock = serial();
+    let Some(_) = letibot_llama::apparatus::present_gguf() else {
+        return;
+    };
+    let answer = ids_of("Blue is the answer.");
+    let mut frames = vec![Frame::Token {
+        id: THINK_CLOSE,
+        text: "",
+    }];
+    frames.extend(spoken_frames(&answer));
+    frames.push(Frame::Token {
+        id: IM_END,
+        text: "",
+    });
+    frames.push(Frame::Final {
+        stop_type: "eos",
+        n_decoded: 1 + answer.len() as u64 + 1,
+        n_prompt: 10,
+        cache_n: 0,
+    });
+    let canned = Canned::serve(frames, 1);
+    let mut engine = engine(canned.endpoint.clone());
+    let mut session = session(&engine, "line-after-output");
+    let mut sink = RecordingSink::new();
+    session
+        .append_items(&engine, &[user("hello")], &mut sink)
+        .unwrap();
+    // One poll before the request and one frame of output, then the line.
+    let mut steering = After {
+        left: 2,
+        msgs: vec![SteeringMessage::operator("and this")],
+    };
+    let ok = engine
+        .run_turn_steered(&mut session, &mut sink, &mut steering)
+        .expect("the answer is whole");
+    assert!(!ok.truncated);
+    assert_eq!(ok.steering_applied.len(), 1, "applied at the boundary");
+}
