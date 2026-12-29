@@ -2,17 +2,27 @@
 //! re-exec builds, and a daemon that opens the session beside its own first one. The paths inside
 //! one process are `mode_sticks.rs`'s.
 
+use std::io::Read;
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use letibot_harnessd::reexec;
 use letibot_sessionlog::client::{HeadClient, Inbound, pump};
 use letibot_sessionlog::protocol::{Caps, ServerFrame};
 
+mod support;
+
+use support::stub::{answer_probe, is_probe, read_request, write_props};
+use support::wait::{PATIENCE, wait_until};
+
 const SESSION: &str = "s-sticks-process";
-const PATIENCE: Duration = Duration::from_secs(60);
+const SEAT: &str = "box/cc-starter";
+/// Far under a seat's own 120 s, and far over what an answer nobody has to give takes.
+const ASK_PATIENCE: Duration = Duration::from_secs(20);
 const ALLOW_ALL: &str = "allow-all";
 
 struct Daemon(Child);
@@ -43,15 +53,21 @@ struct Home {
 }
 
 impl Home {
+    /// A box whose door is never asked, because no turn runs.
     fn new() -> Home {
+        Home::with_door(1)
+    }
+
+    fn with_door(port: u16) -> Home {
         let dir = letibot_sessionlog::testing::scratch("sticks-p");
         for sub in ["ws", ".config/letibot", "run"] {
             std::fs::create_dir_all(dir.join(sub)).expect("the fixture's dirs");
         }
-        // No turn runs here, so the door is never asked.
         std::fs::write(
             dir.join(".config/letibot/providers.toml"),
-            "[deepseek]\nkey = \"sk-test\"\nurl = \"http://127.0.0.1:1/v1/chat/completions\"\n",
+            format!(
+                "[deepseek]\nkey = \"sk-test\"\nurl = \"http://127.0.0.1:{port}/v1/chat/completions\"\n"
+            ),
         )
         .expect("providers.toml");
         Home {
@@ -166,7 +182,7 @@ fn mode_of(socket: &Path) -> (String, usize) {
 /// Both start kinds over one path: `next` ends the first daemon and answers the next one's flags.
 fn row(path: &str, next: impl Fn(&Home, Daemon, Vec<String>, Option<&str>) -> Vec<String>) {
     let mut lost = Vec::new();
-    for seat in [None, Some("box/cc-starter")] {
+    for seat in [None, Some(SEAT)] {
         let who = if seat.is_some() {
             "Package"
         } else {
@@ -233,5 +249,163 @@ fn over_a_reopen_beside_another_session() {
         let mut args = home.args("writes-allowed", None);
         args.extend(["--session", "s-first", "--also-session", SESSION].map(String::from));
         args
+    });
+}
+
+/// A model that takes every request and never answers, so a turn on it stays in flight. The count
+/// is the requests it has taken.
+fn a_silent_door() -> (u16, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("an ephemeral port");
+    let port = listener.local_addr().expect("its address").port();
+    let taken = Arc::new(AtomicUsize::new(0));
+    let count = taken.clone();
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(mut conn) = conn else { continue };
+            let count = count.clone();
+            std::thread::spawn(move || {
+                let (line, body) = read_request(conn.try_clone().expect("clone the socket"));
+                if is_probe(&line, &body) {
+                    let _ = answer_probe(conn);
+                } else if line.starts_with("GET ") {
+                    let _ = write_props(conn);
+                } else {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    // Held until the daemon hangs up.
+                    let _ = conn.read(&mut [0u8; 1]);
+                }
+            });
+        }
+    });
+    (port, taken)
+}
+
+fn attach(socket: &Path, kind: &str, who: &str) -> (HeadClient, mpsc::Receiver<Inbound>) {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let caps = Caps {
+            can_decide: true,
+            ..Caps::default()
+        };
+        match HeadClient::attach(socket, SESSION, 0, kind, who, caps) {
+            Ok((head, _hello, reader)) => {
+                let (tx, rx) = mpsc::channel();
+                std::thread::spawn(move || pump(reader, tx));
+                return (head, rx);
+            }
+            Err(e) => assert!(Instant::now() < deadline, "no head attaches: {e}"),
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// `leticode_mode allow-all` from the starting seat, a person's head watching: how the ask was
+/// settled, if it was, and the cards the person saw.
+fn a_seats_ask(socket: &Path) -> (Option<(bool, String)>, usize) {
+    let (_person, seen) = attach(socket, "tui", "dead");
+    let (mut seat, answers) = attach(socket, "remote", "letibot-mcp");
+    let ask = seat.mode_confirm(0, ALLOW_ALL, SEAT).expect("the ask");
+    let deadline = Instant::now() + ASK_PATIENCE;
+    let mut settled = None;
+    while settled.is_none() && Instant::now() < deadline {
+        if let Ok(Inbound::Frame(ServerFrame::ModeSettled {
+            client_request_id,
+            applied,
+            name,
+            ..
+        })) = answers.recv_timeout(Duration::from_millis(200))
+            && client_request_id == ask
+        {
+            settled = Some((applied, name));
+        }
+    }
+    let cards = seen
+        .try_iter()
+        .filter(|i| matches!(i, Inbound::Frame(ServerFrame::ModeConfirm { .. })))
+        .count();
+    (settled, cards)
+}
+
+/// A daemon that ends inside a turn re-runs that turn when it is reopened, so the seat that
+/// attaches and asks for the mode finds a turn in flight. `next` is [`row`]'s.
+fn mid_turn_row(
+    path: &str,
+    next: impl Fn(&Home, Daemon, Vec<String>, Option<&str>) -> Vec<String>,
+) {
+    let mut lost = Vec::new();
+    for seat in [None, Some(SEAT)] {
+        let who = if seat.is_some() {
+            "Package"
+        } else {
+            "PersonFlag"
+        };
+        let (port, taken) = a_silent_door();
+        let home = Home::with_door(port);
+        let mut first = home.args(ALLOW_ALL, seat);
+        first.extend(["--session".into(), SESSION.into()]);
+        let daemon = home.up(&first);
+        let (mut head, _frames) = attach(&home.socket(), "tui", "dead");
+        head.prompt(0, "say hello").expect("a prompt");
+        assert!(
+            wait_until(PATIENCE, || taken.load(Ordering::SeqCst) > 0),
+            "{who}: the turn never reached the door"
+        );
+        let args = next(&home, daemon, first, seat);
+        let before = taken.load(Ordering::SeqCst);
+        let _daemon = home.up(&args);
+        // Whatever the restart owes, this session has a turn in flight.
+        let (mut head, _frames) = attach(&home.socket(), "tui", "dead");
+        head.prompt(0, "go on").expect("a prompt");
+        assert!(
+            wait_until(PATIENCE, || taken.load(Ordering::SeqCst) > before),
+            "{who}: no turn runs after the reopen"
+        );
+        let (settled, cards) = a_seats_ask(&home.socket());
+        let (now, _) = mode_of(&home.socket());
+        let green = settled
+            .as_ref()
+            .is_some_and(|(applied, name)| *applied && name.starts_with(ALLOW_ALL))
+            && now.starts_with(ALLOW_ALL)
+            && cards == 0;
+        eprintln!(
+            "MATRIX | {path} | {who} | allow-all | {}",
+            if green { "green" } else { "RED" }
+        );
+        if !green {
+            lost.push(format!(
+                "{who}: at `{now}`, the seat's ask settled as {settled:?}, {cards} card(s)"
+            ));
+        }
+    }
+    assert!(lost.is_empty(), "{path}:\n  {}", lost.join("\n  "));
+}
+
+#[test]
+fn over_a_stop_mid_turn_and_a_seats_attach() {
+    mid_turn_row(
+        "SIGTERM mid-turn, seat attaches",
+        |home, daemon, _, seat| {
+            daemon.term();
+            reopened(home, seat)
+        },
+    );
+}
+
+#[test]
+fn over_a_kill_9_mid_turn_and_a_seats_attach() {
+    mid_turn_row(
+        "kill -9 mid-turn, seat attaches",
+        |home, daemon, _, seat| {
+            daemon.kill9();
+            reopened(home, seat)
+        },
+    );
+}
+
+#[test]
+fn over_an_update_mid_turn_and_a_seats_attach() {
+    mid_turn_row("update mid-turn, seat attaches", |_, daemon, first, _| {
+        daemon.term();
+        reexec::argv(&first, SESSION, &[], "v0+aa").expect("a daemon's command line")
     });
 }
