@@ -327,20 +327,17 @@ impl ConfigDesk for SessionConfig {
                 path.display()
             ));
         }
-        let mode = std::fs::metadata(&path)
-            .ok()
-            .map(|m| m.permissions().mode() & 0o777)
-            // A config file can hold a key, so a new one is private from its first byte rather
-            // than from the first operator who notices.
-            .unwrap_or(0o600);
+        // A config file can hold a key, so the temp is created at the mode the file has - 0600
+        // for a new one - rather than at the umask and chmodded a moment later.
+        let mode = letibot_paths::mode_of(&path).unwrap_or(letibot_paths::PRIVATE_FILE);
         let tmp = path.with_file_name(format!(".{}.tmp", f.name));
-        std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode))
+        letibot_paths::write_with_mode(&tmp, text.as_bytes(), mode)
             .map_err(|e| format!("{}: {e}", tmp.display()))?;
         std::fs::rename(&tmp, &path).map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
             format!("{}: {e}", path.display())
         })?;
+        let mode = letibot_paths::mode_of(&path).unwrap_or(mode);
         Ok(Written {
             path: path.display().to_string(),
             bytes: text.len(),

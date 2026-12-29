@@ -231,7 +231,9 @@ pub fn install_seed(path: &std::path::Path) -> Result<bool, String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    std::fs::write(path, SEED).map_err(|e| format!("{}: {e}", path.display()))?;
+    // The gate's own rules: created private rather than at the umask.
+    letibot_paths::write_private(path, SEED.as_bytes())
+        .map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(true)
 }
 
@@ -1014,8 +1016,12 @@ pub fn append_to_file(path: &std::path::Path, rule: &Rule) -> Result<(), String>
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     let text = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
+    // The rules file is the one the gate trusts: the temp is created at the mode the file has,
+    // 0600 for a new one, never chmodded into it a moment later.
+    let mode = letibot_paths::mode_of(path).unwrap_or(letibot_paths::PRIVATE_FILE);
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, text + "\n").map_err(|e| format!("{}: {e}", tmp.display()))?;
+    letibot_paths::write_with_mode(&tmp, (text + "\n").as_bytes(), mode)
+        .map_err(|e| format!("{}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
 }
 

@@ -422,12 +422,7 @@ impl Trust {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&path)
-            .ok()
+        letibot_paths::create_private(&path).ok()
     }
 
     /// Write the book, under a lock, merging with whatever is on disk at that instant. The merge by
@@ -455,8 +450,13 @@ impl Trust {
         }
         // Written beside and renamed on: a reader in the other process must never see half a
         // book, and a half book is an unpinned layer.
+        // The book says which layers the box runs: created at the mode the book has, 0600 for a
+        // new one, never at the umask and chmodded a moment later.
+        let mode = letibot_paths::mode_of(file).unwrap_or(letibot_paths::PRIVATE_FILE);
         let tmp = file.with_extension(format!("tmp-{}", std::process::id()));
-        if std::fs::write(&tmp, text.as_bytes()).is_ok() && std::fs::rename(&tmp, file).is_ok() {
+        if letibot_paths::write_with_mode(&tmp, text.as_bytes(), mode).is_ok()
+            && std::fs::rename(&tmp, file).is_ok()
+        {
             *self.stamp.lock().unwrap_or_else(|e| e.into_inner()) = Some(stamp_of(file));
         } else {
             let _ = std::fs::remove_file(&tmp);

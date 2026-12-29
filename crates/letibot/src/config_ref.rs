@@ -119,22 +119,24 @@ pub fn write_header(path: &Path, f: &cref::File) -> Result<bool, String> {
     if new == old {
         return Ok(false);
     }
-    // The file holds API keys: the backup and the rewrite keep its mode, never the umask's.
-    let perms = std::fs::metadata(path)
-        .map_err(|e| format!("{}: {e}", path.display()))?
-        .permissions();
-    std::fs::write(bak(path), &old).map_err(|e| format!("{}: {e}", bak(path)))?;
-    std::fs::set_permissions(bak(path), perms.clone())
-        .map_err(|e| format!("{}: {e}", bak(path)))?;
+    // The file holds API keys: the backup is a copy of it and is created 0600, and the rewrite is
+    // created at the mode the file has, never chmodded into it a moment later.
+    let mode = letibot_paths::mode_of(path).unwrap_or(letibot_paths::PRIVATE_FILE);
+    let bak = bak(path);
+    letibot_paths::write_private(Path::new(&bak), old.as_bytes())
+        .map_err(|e| format!("{bak}: {e}"))?;
     let tmp = path.with_file_name(format!(
         ".{}.tmp",
         path.file_name()
             .map(|n| n.to_string_lossy())
             .unwrap_or_default()
     ));
-    std::fs::write(&tmp, &new).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::set_permissions(&tmp, perms).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))?;
+    letibot_paths::write_with_mode(&tmp, new.as_bytes(), mode)
+        .map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("{}: {e}", path.display())
+    })?;
     Ok(true)
 }
 
