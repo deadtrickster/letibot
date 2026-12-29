@@ -1827,7 +1827,10 @@ fn the_claude_code_models_are_listed_on_a_box_that_runs_the_engine() {
         assert_eq!(row["owned_by"], "letibot", "{body}");
         assert_eq!(row["engine"], "claude-code", "{body}");
         assert_eq!(row["created"], 0, "{body}");
-        assert!(row.get("session_id").is_none(), "an engine is no session: {row}");
+        assert!(
+            row.get("session_id").is_none(),
+            "an engine is no session: {row}"
+        );
     }
     // The sessions are the rest of the list, and they come first: `created` is 0 for an engine.
     assert_eq!(data.len(), engine.len() + 1, "{body}");

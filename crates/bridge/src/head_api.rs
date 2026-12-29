@@ -2323,6 +2323,10 @@ pub struct Server {
     pub projects_file: Option<PathBuf>,
     /// The other boxes this head-api merges and proxies; `None` serves this box alone.
     hub: Option<hub::Hub>,
+    /// Whether this box runs Claude Code, and so whether `GET /v1/models` carries its rows. The
+    /// engine reads `PATH` here in production; a test that counts rows pins its own answer, since
+    /// a listing must not depend on what the machine running it happens to have installed.
+    claude_available: fn() -> bool,
 }
 
 impl Server {
@@ -2369,6 +2373,7 @@ impl Server {
             names: earlier_names::Names::in_memory(),
             projects_file: None,
             hub: None,
+            claude_available: letibot_harnessd::claude_engine::available,
         }
     }
 
@@ -2387,6 +2392,13 @@ impl Server {
     /// The same server as the fleet's hub over `hub`'s boxes.
     pub fn with_hub(mut self, hub: Option<hub::Hub>) -> Server {
         self.hub = hub;
+        self
+    }
+
+    /// The same server answering Claude Code availability from `probe` rather than reading `PATH`
+    /// for itself. Production keeps the engine's probe; a test pins the answer it lists on.
+    pub fn with_claude_available(mut self, probe: fn() -> bool) -> Server {
+        self.claude_available = probe;
         self
     }
 
@@ -4748,7 +4760,11 @@ fn box_models_json(server: &Server) -> Result<Value, String> {
         })
         .collect();
     // Additive rows: the Claude Code models a chat may START a session on, after the sessions.
-    data.extend(claude_rows(&letibot_harnessd::claude_engine::entries()));
+    // Whether the box runs the engine is the server's answer, not this call's environment: the
+    // engine's `PATH` read in production, a pinned word in a test.
+    if (server.claude_available)() {
+        data.extend(claude_rows(&letibot_harnessd::claude_engine::listed()));
+    }
     Ok(json!({ "object": "list", "data": data }))
 }
 
