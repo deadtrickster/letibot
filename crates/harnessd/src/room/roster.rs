@@ -387,16 +387,27 @@ fn arranged(_rows: &[Row<'_>], mine: &[&Row<'_>]) -> Vec<Member> {
             live: r.live,
         })
         .collect();
-    // Only a top-level session is addressed by name. A duplicate slug (two titles that differ only
-    // in punctuation, from before names were unique) leaves the later one to its id. `m.parent` and
-    // not `r.parent`: a parent this tree does not hold is no parent, and the row is at the top.
-    let mut seen = std::collections::HashSet::new();
-    for (m, r) in out.iter_mut().zip(mine) {
-        if m.group != Group::Top || m.parent.is_some() {
-            continue;
-        }
-        let slug = letibot_tokencore::store::slug_of(r.title);
-        if letibot_room::is_member_handle(&slug) && seen.insert(slug.clone()) {
+    // Only a top-level session is addressed by name. A slug two rows share names neither of them:
+    // the handle is the title's, and a title two seats carry is no seat's name - handing it to
+    // whichever row the store listed first made the label move between them and a dm to it land on
+    // the wrong one. A seat left without a handle is drawn and addressed by its own id.
+    let candidates: Vec<Option<String>> = out
+        .iter()
+        .zip(mine)
+        .map(|(m, r)| {
+            if m.group != Group::Top || m.parent.is_some() {
+                return None;
+            }
+            let slug = letibot_tokencore::store::slug_of(r.title);
+            letibot_room::is_member_handle(&slug).then_some(slug)
+        })
+        .collect();
+    let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for slug in candidates.iter().flatten() {
+        *counts.entry(slug.clone()).or_default() += 1;
+    }
+    for (m, slug) in out.iter_mut().zip(candidates) {
+        if let Some(slug) = slug.filter(|s| counts.get(s).copied() == Some(1)) {
             m.handle = slug;
         }
     }
