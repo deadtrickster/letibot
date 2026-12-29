@@ -307,8 +307,8 @@ fn peer_closed_then_recovery_is_a_successful_turn_after_a_wait() {
     let said = warnings(&hub);
     let text = out.unwrap_or_else(|e| panic!("PeerClosed ended the turn: {e}; {said:?}"));
     assert!(text.contains("recovered"), "{text}");
-    // A server that answers its health probe is sent the round again at once, not after a
-    // fixed backoff: the wait is the probe, not a sleep.
+    // A server that answers its health probe is sent the round again after the ladder's first
+    // step and the probe, not after the doubling backoff a door that keeps refusing takes.
     assert!(
         started.elapsed() < Duration::from_secs(30),
         "the resend waited too long"
