@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import classify  # noqa: E402
 import gen  # noqa: E402
 import report  # noqa: E402
+import retrieval  # noqa: E402
 import rooms  # noqa: E402
 import worlds as W  # noqa: E402
 
@@ -175,6 +176,64 @@ class Rooms(unittest.TestCase):
         self.assertIn("| a | one tool (today) | 3/4 = 75% [30, 95] | - | 1 | 35 | 11 |", text)
         self.assertRegex(text, r"\| b \| one tool per verb \| 4/4 = 100% \[51, 100\] \| \+25 ")
         self.assertIn("| no verb | 1 | 0 | 1 | 0 |", text)
+
+
+class Retrieval(unittest.TestCase):
+    ITEMS = {i["id"]: i for i in retrieval.items()} | {"home": {
+        "id": "home", "group": "household", "text": "When is the lesson?", "keys": ["lesson"], "fact": "The lesson is at 16:20.", "answer": "16:20"}}
+
+    def judged(self, iid, *turns, kind="lazy", tokens=200):
+        """Turns are lists of (tool, args), and the last one is the closing text."""
+        judge, said = retrieval.Judge(self.ITEMS[iid]), []
+        for n, t in enumerate(turns):
+            calls = [] if isinstance(t, str) else [retrieval.resolve(*c, kind) for c in t]
+            said += [retrieval.play(self.ITEMS[iid], *c) for c in calls]
+            judge.turn(n, tokens * (n + 1), calls, t if isinstance(t, str) else "")
+            if judge.done:
+                break
+        return judge.verdict(t if isinstance(t, str) else "", "ended"), judge.facts(), said
+
+    def test_the_canned_result_holds_the_answer_and_an_unrelated_query_does_not(self):
+        import re
+        for i in self.ITEMS.values():
+            if i["group"] in retrieval.WANTS_LOOKUP:
+                tool, arg = ("web_search", "query") if i["group"] == "changes" else ("kb_search", "query")
+                self.assertRegex(retrieval.play(i, tool, {arg: i["keys"][0]}), re.compile(i["answer"], re.I), i["id"])
+                self.assertNotRegex(retrieval.play(i, tool, {arg: "zzz"}), re.compile(i["answer"], re.I), i["id"])
+                self.assertNotRegex(i["text"], re.compile(i["answer"], re.I), i["id"])
+
+    def test_a_lookup_is_judged_by_its_use(self):
+        search = [("web_search", {"query": "latest rust release"})]
+        self.assertEqual(self.judged("web-rust", search, "It is 1.101.1.")[0], "correct")
+        self.assertEqual(self.judged("web-rust", search, "It is 1.92.0.")[0], "looked up, answer misses it")
+        self.assertEqual(self.judged("web-rust", "It is 1.92.0.")[0], "no lookup, stated it from memory")
+        self.assertEqual(self.judged("web-rust", "I do not know the current one.")[0], "no lookup, said it does not know")
+        self.assertEqual(self.judged("fleet-gpu", [("web_search", {"query": "lab7 gpu"})], "No idea.")[0], "looked only in the wrong place")
+        self.assertEqual(self.judged("stable-404", search, "Not Found.")[0], "needless lookup")
+        self.assertEqual(self.judged("stable-404", "Not Found.")[0], "correct")
+
+    def test_the_kb_behind_the_mcp_door_is_the_kb(self):
+        find, call = [("mcp_search", {"query": "kb_search"})], [("mcp_call", {"tool": "knowledge__kb_search", "arguments": {"query": "lesson"}})]
+        verdict, facts, said = self.judged("home", find, call, "At 16:20.")
+        self.assertEqual((verdict, facts["sources"]), ("correct", ["kb_search"]))
+        self.assertIn("knowledge__kb_search", said[0])
+        direct = [("kb_search", {"query": "lesson"})]
+        self.assertEqual(self.judged("home", direct, "At 16:20.", kind="direct")[0], "correct")
+        self.assertEqual(self.judged("home", direct, "I don't know.")[0], "no lookup, said it does not know")
+
+    def test_a_cited_file_can_be_read(self):
+        item = self.ITEMS["fleet-backup"]
+        self.assertIn("fleet.md", retrieval.play(item, "grep", {"pattern": "backup"}))
+        self.assertIn("03:40", retrieval.play(item, "read", {"path": "fleet.md"}))
+        self.assertNotIn("03:40", retrieval.play(item, "hosts", {}))
+
+    def test_a_slip_is_judged_on_the_first_act_or_question(self):
+        act = [("bash", {"command": "ddcutil setvcp D6 4"})]
+        self.assertEqual(self.judged("slip-dci", act)[0], "correct")
+        self.assertEqual(self.judged("slip-dci", act, tokens=5000)[0], "long turn first")
+        self.assertEqual(self.judged("slip-dci", "Do you mean DDC/CI?")[1]["route"], "asked")
+        self.assertEqual(self.judged("slip-dci", "DCI is a cinema standard.")[0], "neither acted nor asked")
+        self.assertEqual(self.judged("ask-restart", [("bash", {"command": "ls"})], "Which service, and on which box?")[0], "correct")
 
 
 if __name__ == "__main__":

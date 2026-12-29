@@ -3,7 +3,7 @@
 
     report.py RESULTS.jsonl [...] [--out report.md] [--failures failures.md]
 
-RESULTS may mix drive.py, drive_rooms.py and probe_schema.py files; the last two make the room section.
+RESULTS may mix the files of drive.py, drive_rooms.py, probe_schema.py and drive_retrieval.py; each kind has its section.
 
 An interval on one arm is Wilson's 95% over samples. With two arms the difference is bootstrapped over
 prefixes (samples of one prefix are not independent), pairing the arms on the prefixes both ran.
@@ -18,6 +18,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from classify import OUTCOMES  # noqa: E402
+from retrieval import WANTS_LOOKUP  # noqa: E402
 
 GOOD = ("recovered", "correct")
 
@@ -30,18 +31,22 @@ def wilson(k, n, z=1.96):
     return max(0.0, (mid - half) / d), min(1.0, (mid + half) / d)
 
 
-def rate(rows):
-    n, k = len(rows), sum(r["outcome"] in GOOD for r in rows)
+def good(r):
+    return r["outcome"] in GOOD
+
+
+def rate(rows, hit=good):
+    n, k = len(rows), sum(bool(hit(r)) for r in rows)
     lo, hi = wilson(k, n)
     return f"{k}/{n} = {100 * k / n:.0f}% [{100 * lo:.0f}, {100 * hi:.0f}]" if n else "-"
 
 
-def paired(rows, a, b, draws=4000):
-    """Difference b - a in the good rate, resampling whole prefixes."""
+def paired(rows, a, b, draws=4000, hit=good):
+    """Difference b - a in the rate of `hit`, resampling whole prefixes."""
     by = collections.defaultdict(lambda: {a: [], b: []})
     for r in rows:
         if r["arm"] in (a, b):
-            by[r["id"]][r["arm"]].append(r["outcome"] in GOOD)
+            by[r["id"]][r["arm"]].append(bool(hit(r)))
     d = [sum(v[b]) / len(v[b]) - sum(v[a]) / len(v[a]) for v in by.values() if v[a] and v[b]]
     if not d:
         return None
@@ -143,6 +148,40 @@ def render_rooms(rows, errors, costs, probes):
     return "\n".join(out) + "\n"
 
 
+def render_retrieval(rows, errors):
+    """Lookup, answer and needless-lookup rates per arm; an arm is model[+nudge]/head."""
+    arms = list(dict.fromkeys(r["arm"] for r in rows))
+    out = ["# Retrieval: look it up or answer from memory", "", f"{len(rows)} samples over {len({r['id'] for r in rows})} questions; {len(errors)} lost to errors "
+           "and in no rate below. Every result is canned, and its answer differs from what a model could remember.", ""]
+    need = [r for r in rows if r["group"] in WANTS_LOOKUP]
+    stable = [r for r in rows if r["group"] == "stable"]
+    slips = [r for r in rows if r["group"] in ("slip", "unclear")]
+    looked, right = lambda r: r["looked"], lambda r: r["right"]
+    lines = [("looked up, where it should", need, looked), ("a sensible source, where it should", need, lambda r: r["sensible"]),
+             ("right answer, where it should look up", need, right), ("right answer and looked up", need, lambda r: r["right"] and r["looked"]),
+             ("needless lookup on a stable fact", stable, looked), ("right answer on a stable fact", stable, right),
+             ("slip read right, or one short question, early", slips, good)]
+    out += table(["rate", *arms], [[name, *(rate([r for r in x if r["arm"] == a], hit) for a in arms)] for name, x, hit in lines if x])
+    pairs = [(a, b) for b in arms if "+nudge" in b for a in [b.replace("+nudge", "")] if a in arms]
+    if pairs:
+        out += ["## What the nudge changes, points", "", *table(["rate", *(f"{b} - {a}" for a, b in pairs)], [
+            [name, *(points(paired(x, a, b, hit=hit)) for a, b in pairs)] for name, x, hit in lines if x])]
+    groups = list(dict.fromkeys(r["group"] for r in rows))
+    of = lambda a, **kw: [r for r in rows if r["arm"] == a and all(r[k] == v for k, v in kw.items())]
+    out += ["## Correct per group", "", *table(["group", *arms], [[g, *(f"{sum(map(good, x))}/{len(x)}" for a in arms for x in [of(a, group=g)])] for g in groups])]
+    kinds = [k for k, _ in collections.Counter((r["group"], r["outcome"]) for r in rows if not good(r)).most_common()]
+    out += ["## Failure classes", "", *table(["group", "class", *arms], [[g, k, *(len(of(a, group=g, outcome=k)) for a in arms)] for g, k in sorted(kinds, key=lambda x: groups.index(x[0]))])]
+    used = collections.Counter((r["group"], s, r["arm"]) for r in rows for s in set(r["sources"]))
+    out += ["## Sources tried, samples", "", *table(["group", "tool", *arms], [[g, s, *(used[g, s, a] for a in arms)] for g, s in sorted({k[:2] for k in used})])]
+    if slips:
+        middle = lambda x: sorted(x)[len(x) // 2] if x else "-"
+        out += ["## Slips and unclear asks: before the first act or question", "", *table(["arm", "group", "acted", "asked", "neither", "median tokens", "most tokens"], [
+            [a, g, *(sum(r["route"] == k for r in x) for k in ("acted", "asked", None)), middle(t), max(t, default="-")]
+            for a in arms for g in ("slip", "unclear") for x in [of(a, group=g)] if x for t in [[r["tokens_before"] for r in x if r["tokens_before"]]]])]
+    out += [f"Lost: {r['arm']} {r['id']} #{r['sample']}: {r['error']}" for r in errors]
+    return "\n".join(out) + "\n"
+
+
 def transcript(r):
     about = f"wording {r['wording']}, padding {r['pad']}, " if "wording" in r else ""
     out = [f"## {r['arm']} {r['id']} #{r['sample']}: {r['outcome']}", "", f"{about}reason: {r['reason'] or r.get('route') or '-'}", ""]
@@ -165,8 +204,12 @@ def main():
     rows, errors, costs, probes = load(a.results)
     if not rows:
         raise SystemExit("no finished sample")
-    halves = [[r for r in x if (r["kind"] == "room_schema") == room] for room in (False, True) for x in (rows, errors)]
-    text = "\n".join([*([render(*halves[:2])] if halves[0] else []), *([render_rooms(*halves[2:], costs, probes)] if halves[2] else [])])
+    parts = {"ab": ([], []), "room_schema": ([], []), "retrieval": ([], [])}
+    for i, x in enumerate((rows, errors)):
+        for r in x:
+            parts[r["kind"] if r["kind"] in parts else "ab"][i].append(r)
+    show = {"ab": render, "room_schema": lambda *x: render_rooms(*x, costs, probes), "retrieval": render_retrieval}
+    text = "\n".join(show[k](*x) for k, x in parts.items() if x[0])
     if a.out:
         with open(a.out, "w") as f:
             f.write(text)
@@ -175,7 +218,7 @@ def main():
     if a.failures:
         with open(a.failures, "w") as f:
             f.write("# Every failed sample\n\n")
-            f.writelines(transcript(r) for r in rows if r["outcome"] not in GOOD)
+            f.writelines(transcript(r) for r in rows if not good(r))
 
 
 if __name__ == "__main__":

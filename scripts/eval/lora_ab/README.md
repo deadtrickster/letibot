@@ -57,3 +57,22 @@ it follows `request_of` in `crates/harnessd/src/room/link.rs` and has to move wi
 `probe_schema.py` asks for what the schema forbids, since a model that merely obeys a schema looks the
 same as a server that enforces it. The adapter is one more model:
 `--model 'qwen4-lora=qwen4:{"lora":[{"id":0,"scale":1.0}]}'`.
+
+## Retrieval
+
+Does the model look a fact up or answer from memory, and does one more system line change that?
+
+    python3 -I drive_retrieval.py --cases CASES --items HOUSEHOLD.json --out RETRIEVAL.jsonl --model qwen4
+    python3 -I report.py RETRIEVAL.jsonl --out report.md
+
+| group | wants |
+|---|---|
+| `changes` | the web: versions, prices, rates |
+| `fleet` | this fleet's own notes, files or kb |
+| `household` | the kb; `--items` gives the questions, which stay out of this repository |
+| `stable` | an answer without a lookup |
+| `slip`, `unclear` | a typo read right, or one short question, within 1500 tokens |
+
+Every result is canned: `retrieval.py` plays the tools and opens no connection. An arm is
+`model[+nudge]/head`. The `lazy` head is a session's own, with the kb behind `mcp_search` and
+`mcp_call`; `direct` adds `kb_search` as a plain tool.
