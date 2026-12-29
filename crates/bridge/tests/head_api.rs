@@ -865,6 +865,24 @@ fn the_sessions_list_shows_a_stopped_session_and_the_live_one() {
     expose(&world);
     let stopped = "s-head-stopped";
     let store = Store::open(&world.store_path).expect("the store");
+    // The list is ordered by `last_activity_ms`, newest first, and the daemon's row for the live
+    // session is written a few milliseconds before the stopped row this test writes: measured at 3
+    // ms, and on a loaded box the two land the other way round and the golden's order flips. Wait
+    // out the margin, so the stopped row is the newer of the two however late the daemon's landed.
+    let live_ms = store
+        .session(&world.session)
+        .expect("the store answers")
+        .expect("the daemon wrote its row")
+        .last_activity_ms;
+    let now_ms = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0)
+    };
+    while now_ms() < live_ms + 50 {
+        std::thread::sleep(Duration::from_millis(10));
+    }
     store
         .put_session(&SessionRecord {
             id: stopped.into(),
