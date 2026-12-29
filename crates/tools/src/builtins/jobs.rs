@@ -22,6 +22,15 @@ const DEFAULT_OUTPUT_BYTES: usize = 60_000;
 /// turn end and look again.
 const MAX_WAIT_MS: u64 = 900_000;
 const DEFAULT_WAIT_MS: u64 = 60_000;
+/// The longest `job_output` will hold its own call open for bytes that have not arrived. Long
+/// enough for a server's first line or a compiler's first warning; short enough that a model
+/// which waited the whole of it still has the turn left to act in. A wait for a job's ENDING is
+/// `job_wait`'s business and goes to [`MAX_WAIT_MS`]; this one waits for its first words.
+const MAX_OUTPUT_WAIT_SECS: u64 = 60;
+/// The wait `job_output` suggests to a reader that asked for none. Shorter than the cap: the
+/// first suggestion should be the smallest wait that usually answers the question. Named by the
+/// gate's own-job-poll refusal as well, so the verb and the refusal spell one call.
+pub(crate) const SUGGESTED_OUTPUT_WAIT_SECS: u64 = 30;
 
 /// What a wait says when the host answered none of its status queries about the job. The progress
 /// check reads it (`ProgressDetector::observe`): such a result says nothing about the work, so the
@@ -988,15 +997,19 @@ impl Tool for JobOutput {
             "job_output",
             "Read what a job has written. Give `job`; optionally `offset` (an \
              absolute byte position, so it stays meaningful while the job keeps \
-             writing) and `limit`. The result always states which bytes it is, out \
-             of how many the job has produced, and names the next offset when there \
-             is more. This is where the rest of a capped `bash` result is.",
+             writing) and `limit`. When this window has nothing in it and the job is \
+             still running, `wait_seconds` holds THIS call open until a byte arrives or \
+             the job ends — that is how a job's output is waited for, and it returns the \
+             moment the first bytes come, not at the cap. The result always states which \
+             bytes it is, out of how many the job has produced, and names the next offset \
+             when there is more. This is where the rest of a capped `bash` result is.",
             serde_json::json!({
                 "type": "object",
                 "properties": {
                     "job": {"type": "string", "description": "The job to read: its id (`j65`) or the name the agent stated when it backgrounded the work (`release-build`)."},
                     "offset": {"type": "integer", "description": "Absolute byte offset to start at. Defaults to the beginning of what is still retained."},
-                    "limit": {"type": "integer", "description": "How many bytes to return."}
+                    "limit": {"type": "integer", "description": "How many bytes to return."},
+                    "wait_seconds": {"type": "integer", "description": format!("Wait up to this many seconds (capped at {MAX_OUTPUT_WAIT_SECS}) for the window to fill. Honoured only when the window is empty and the job is running: it comes back as soon as a byte arrives at `offset`, when the job ends, or at the cap — and the answer says which of the three. Omit it for an instant read.")}
                 },
                 "required": ["job"]
             }),
@@ -1031,10 +1044,101 @@ impl Tool for JobOutput {
             .and_then(|v| v.as_u64())
             .map(|n| n as usize)
             .unwrap_or(DEFAULT_OUTPUT_BYTES);
+        // The wait, and the shape a bad one is told in: a `wait_seconds` that does not parse
+        // must not come back as *asked to wait, got nothing*, which is the answer this whole
+        // argument exists to replace.
+        let asked_wait = match args.get("wait_seconds") {
+            None => 0,
+            Some(v) => match v.as_u64() {
+                Some(n) => n,
+                None => {
+                    return Invocation::failed(
+                        "`wait_seconds` is a whole number of seconds",
+                        format!(
+                            "{v} was given. Try `job_output` job=\"{id}\" \
+                             wait_seconds={SUGGESTED_OUTPUT_WAIT_SECS} — it comes back the \
+                             moment the job writes, and at the latest after \
+                             {MAX_OUTPUT_WAIT_SECS}s. Nothing was waited for.",
+                        ),
+                    );
+                }
+            },
+        };
+        let wait_secs = asked_wait.min(MAX_OUTPUT_WAIT_SECS);
+        // How the answer names the time it was given: a clamped request is not reported as the
+        // one the caller wrote.
+        let asked_phrase = if asked_wait > MAX_OUTPUT_WAIT_SECS {
+            format!("{MAX_OUTPUT_WAIT_SECS}s cap ({asked_wait}s were asked for)")
+        } else {
+            format!("{wait_secs}s")
+        };
 
-        let slice = match host.output(&jid, from, limit) {
+        // A redirected job's capture is empty by construction, so neither a read nor a wait can
+        // fill it: this is known before any waiting is considered, rather than after a wait
+        // that could only ever reach its cap.
+        let redirected = crate::builtins::output_redirect_path(&view.command);
+        let mut slice = match host.output(&jid, from, limit) {
             Ok(s) => s,
             Err(e) => return Invocation::failed(e.to_string(), String::new()),
+        };
+
+        // An empty window over a still-running job is where a reader reaches for a `sleep` —
+        // the single biggest source of stuck points this tool has. `wait_seconds` is the verb
+        // for that moment, so the wait happens HERE, before the emptiness is reported, and the
+        // answer is the same window read again.
+        let mut waited: Option<WaitedFor> = None;
+        if wait_secs > 0
+            && limit > 0
+            && slice.bytes.is_empty()
+            && redirected.is_none()
+            && view.state.is_running()
+        {
+            ctx.progress(format!(
+                "waiting {wait_secs}s for `{label}` to write: {} bytes so far",
+                view.produced
+            ));
+            let w = wait_for_first_bytes(ctx, host, &jid, from, Duration::from_secs(wait_secs));
+            if let WaitedFor::Gone { .. } = w {
+                return Invocation::failed(
+                    format!(
+                        "`{label}` was running a moment ago and this read could not observe it"
+                    ),
+                    "this is a harness defect rather than an answer about the job: `job_list` \
+                     shows what the table holds now."
+                        .to_string(),
+                );
+            }
+            // The operator cut this wait short, which is its own answer: not a cap that passed
+            // and not a job that wrote nothing forever. They have something to say, and that is
+            // the next thing to read.
+            if let WaitedFor::Interrupted { took } = w {
+                let state = host
+                    .job(&jid)
+                    .map(|v| v.state_phrase())
+                    .unwrap_or_else(|| "no longer in this session's table".to_string());
+                return Invocation::abstained(
+                    format!("the wait for `{label}`'s first bytes was interrupted"),
+                    format!(
+                        "the operator asked for the floor {} into this call's wait. `{label}` is \
+                         {state} and was NOT touched. They have something to say; read it before \
+                         waiting again — `job_output` job=\"{id}\" reads whatever it has by now.\n\n\
+                         command: {}\n",
+                        secs(took),
+                        clip(&view.command, 200),
+                    ),
+                );
+            }
+            slice = match host.output(&jid, from, limit) {
+                Ok(s) => s,
+                Err(e) => return Invocation::failed(e.to_string(), String::new()),
+            };
+            waited = Some(w);
+        }
+        // The view every sentence below speaks from: after a wait the one taken before it is
+        // stale by exactly the wait.
+        let view = match &waited {
+            Some(_) => host.job(&jid).unwrap_or(view),
+            None => view,
         };
         let denominator = slice.denominator(&jid, &label);
         // The model has read this job's output. An ENDED job's output is its ending, so the daemon
@@ -1045,11 +1149,14 @@ impl Tool for JobOutput {
         }
 
         // A job that has written nothing is not an empty answer about its output: whether
-        // it is still running decides what that means. Three cases, not two.
+        // it is still running decides what that means. Three cases, not two. (A window that is
+        // empty because the offset is past the end is the second case, not this one: the job HAS
+        // written, just not at the byte the caller asked about, and the answer keeps the byte
+        // counts that say so.)
         if slice.produced == 0 {
             // A redirected job captured nothing, which is not the same answer as writing
             // nothing: its output went to a file, so sending the model to poll would be wrong.
-            if let Some(path) = crate::builtins::output_redirect_path(&view.command) {
+            if let Some(path) = redirected {
                 return Invocation::abstained(
                     format!("`{label}`'s output goes to `{path}`, not to its window"),
                     format!(
@@ -1064,12 +1171,39 @@ impl Tool for JobOutput {
                     ),
                 );
             }
+            // What a wait adds to any of these: it spent the time, and which of its endings
+            // it got is the fact the reader acts on. Empty when no wait ran.
+            let wait_line = match &waited {
+                None => String::new(),
+                Some(w) => format!(
+                    "This call waited {} of the {} it was given, and {}.",
+                    secs(w.took()),
+                    asked_phrase,
+                    w.ended_on()
+                ),
+            };
             let why = if view.state.is_running() {
                 format!(
-                    "`{label}` is still running ({} elapsed) and has written nothing \
-                     yet. That is not evidence that it will not — but there is nothing \
-                     to do here. {} {}\n{}",
+                    "`{label}` is still running ({} elapsed) and has written nothing yet. \
+                     That is not evidence that it will not.\n{}\
+                     To wait for its first bytes here instead of reading again: {}. \
+                     {} {}\n{}",
                     secs(view.elapsed),
+                    if wait_line.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{wait_line}\n")
+                    },
+                    // The cap for a reader that already waited once and wants to do it again;
+                    // the shorter suggestion for one that has not tried the verb yet.
+                    wait_call(
+                        &jid.0,
+                        if waited.is_some() {
+                            MAX_OUTPUT_WAIT_SECS
+                        } else {
+                            SUGGESTED_OUTPUT_WAIT_SECS
+                        }
+                    ),
                     super::DELIVERED,
                     super::NO_POLL,
                     live_lines(&view)
@@ -1083,11 +1217,17 @@ impl Tool for JobOutput {
                 )
             } else {
                 format!(
-                    "`{label}` {} and wrote nothing at all.{}",
+                    "`{label}` {} and wrote nothing at all.{}{}",
                     view.state.word(),
                     match view.state.partial() {
                         Some(p) => format!(" {p}"),
                         None => String::new(),
+                    },
+                    // About this call, not about the job, so it goes after the ending.
+                    if wait_line.is_empty() {
+                        String::new()
+                    } else {
+                        format!("\n{wait_line}")
                     }
                 )
             };
@@ -1098,10 +1238,25 @@ impl Tool for JobOutput {
         }
 
         let mut inv = Invocation::ok(format!(
-            "{}\n[{} — {}]\n{}{}{}{}",
+            "{}\n[{} — {}]\n{}{}{}{}{}",
             slice.text(),
             view.state_phrase(),
             denominator,
+            // The wait this window is the answer to: the reader asked for up to its cap and got
+            // the bytes sooner. That early return is the fact that tells this verb apart from a
+            // poll, so it is said next to the bytes rather than left to be inferred. Worded about
+            // the WINDOW, because a window can be empty at an offset while the job has written
+            // plenty before it.
+            match &waited {
+                Some(w) => format!(
+                    "This window was empty when the call began; it waited {} of the {} it was \
+                     given, and {}.\n",
+                    secs(w.took()),
+                    asked_phrase,
+                    w.ended_on()
+                ),
+                None => String::new(),
+            },
             if view.state.is_running() {
                 // The age beside the fact: "still running" without one cannot be told from a job
                 // running for ten minutes. Same `secs` every job row already uses.
@@ -1168,6 +1323,105 @@ impl Tool for JobOutput {
             });
         }
         inv
+    }
+}
+
+/// The exact call that waits for a job's next bytes, with the handle spelled in it. Said
+/// wherever a job is found running with nothing to show: an answer that only says *nothing yet*
+/// is an answer a model replies to with a `sleep`, and a hint that names no call is a hint it
+/// cannot paste. The handle is the bare id — only half of a label resolves.
+fn wait_call(id: &str, secs: u64) -> String {
+    format!("`job_output` job=\"{id}\" wait_seconds={secs}")
+}
+
+/// What a `wait_seconds` call spent its time on. Every arm carries how long, because the
+/// difference between "it answered in 2s" and "it spent the whole cap" is the fact the reader
+/// acts on, and the two look identical in the window they return.
+enum WaitedFor {
+    /// A byte appeared at or after the offset the caller asked about.
+    Bytes { took: Duration },
+    /// The job left `running` with this window still empty.
+    Ended { took: Duration },
+    /// The cap passed with the window still empty.
+    Cap { took: Duration },
+    /// The operator asked for the floor.
+    Interrupted { took: Duration },
+    /// The table stopped holding a job that was running a moment ago.
+    Gone { took: Duration },
+}
+
+impl WaitedFor {
+    fn took(&self) -> Duration {
+        match self {
+            WaitedFor::Bytes { took }
+            | WaitedFor::Ended { took }
+            | WaitedFor::Cap { took }
+            | WaitedFor::Interrupted { took }
+            | WaitedFor::Gone { took } => *took,
+        }
+    }
+
+    /// What it ended on, in the few words the answer needs beside the time.
+    fn ended_on(&self) -> &'static str {
+        match self {
+            WaitedFor::Bytes { .. } => "the first bytes arrived",
+            WaitedFor::Ended { .. } => "the job ended during it",
+            WaitedFor::Cap { .. } => "nothing arrived",
+            WaitedFor::Interrupted { .. } => "the operator asked for the floor",
+            WaitedFor::Gone { .. } => "the handle left the table",
+        }
+    }
+}
+
+/// Hold a call open until the job writes at or after `from`, or stops running.
+///
+/// The cheap question is `job`, not `output`: a local `job` reads the capture this process
+/// holds, and a placed one is one small status query. `output` on a placed host tails the whole
+/// file every time, so the wait counts bytes and reads them once, after it stops.
+fn wait_for_first_bytes(
+    ctx: &mut InvokeCtx<'_>,
+    host: &dyn ProcessHost,
+    jid: &JobId,
+    from: u64,
+    timeout: Duration,
+) -> WaitedFor {
+    const SLICE: Duration = Duration::from_millis(200);
+    let started = std::time::Instant::now();
+    loop {
+        // Between every look, as `wait_greedily` does: the operator's Ctrl-B reaches this call
+        // too, and a job whose first line is not coming is exactly the wait they cut short.
+        if ctx.backend.promote_requested().is_some() || ctx.operator_waiting() {
+            return WaitedFor::Interrupted {
+                took: started.elapsed(),
+            };
+        }
+        let left = timeout.saturating_sub(started.elapsed());
+        if left.is_zero() {
+            return WaitedFor::Cap {
+                took: started.elapsed(),
+            };
+        }
+        match host.job(jid) {
+            Some(v) if v.produced > from => {
+                return WaitedFor::Bytes {
+                    took: started.elapsed(),
+                };
+            }
+            Some(v) if !v.state.is_running() => {
+                return WaitedFor::Ended {
+                    took: started.elapsed(),
+                };
+            }
+            // A table that no longer holds a job that was running a moment ago. `job_wait`
+            // calls that a harness defect and so does this: nothing here may be read as the
+            // job's ending, because nothing observed one.
+            None => {
+                return WaitedFor::Gone {
+                    took: started.elapsed(),
+                };
+            }
+            Some(_) => std::thread::sleep(SLICE.min(left)),
+        }
     }
 }
 

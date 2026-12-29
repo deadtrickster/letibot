@@ -253,6 +253,60 @@ fn a_running_job_with_no_output_says_the_same() {
     );
 }
 
+/// The 3,111 real "nothing yet" answers this tool has returned are only half a fact: the reader
+/// still has to decide what to do next, and 213 times it decided on a poll. The answer now spells
+/// the call that waits, handle and all — a hint with no call in it is a hint nobody acts on.
+#[test]
+fn a_running_job_with_no_output_spells_the_call_that_waits() {
+    let body = read_output(Table::running(""));
+    assert!(
+        body.contains("job_output` job=\"j7988\" wait_seconds=30"),
+        "the exact call, with the bare id that resolves: {body}"
+    );
+    assert!(
+        body.contains("To wait for its first bytes here instead of reading again"),
+        "and what the call is for: {body}"
+    );
+    // The handle is the id, never the label: only half of a label resolves.
+    assert!(
+        !body.contains("job=\"j7988 · "),
+        "a label must not be handed over as an argument: {body}"
+    );
+}
+
+/// A `wait_seconds` that is not a whole number is refused as a bad argument, not answered as an
+/// empty window: *asked to wait, got nothing* is the exact sentence this verb exists to remove.
+#[test]
+fn a_wait_that_does_not_parse_says_so_and_waits_nothing() {
+    let mut reg = Registry::new();
+    reg.register(Box::new(JobOutput)).unwrap();
+    let rt = ToolRuntime::new(reg, Box::new(On(Table::running(""))));
+    let mut sink = RecordingToolSink::default();
+    let r = rt.invoke(
+        "t1",
+        &ToolCall {
+            id: "call_1".into(),
+            name: "job_output".into(),
+            arguments: r#"{"job":"j7988","wait_seconds":"30"}"#.into(),
+        },
+        &mut sink,
+    );
+    assert!(
+        matches!(r.outcome, ToolOutcome::Failed { .. }),
+        "a string where seconds belong is a bad argument: {r:?}"
+    );
+    assert!(
+        r.payload.contains("wait_seconds=30"),
+        "and the refusal gives the shape that works: {}",
+        r.payload
+    );
+    assert!(
+        r.payload.contains("Nothing was waited for"),
+        "and says plainly that nothing happened: {}",
+        r.payload
+    );
+}
+
 /// An ENDED job's output read by the model IS its ending reaching the model, and the runtime is
 /// told so, so a restart does not list it as unreported. A running job's window is not its ending,
 /// so reading it reports nothing.
