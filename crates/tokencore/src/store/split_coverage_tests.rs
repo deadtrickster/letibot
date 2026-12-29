@@ -315,6 +315,8 @@ const EXERCISED: &[&str] = &[
     "set_reseat_at_compaction",
     "late_tool_notes",
     "set_late_tool_notes",
+    "late_pin",
+    "set_late_pin",
     "session_last_activity_many",
 ];
 
@@ -443,6 +445,9 @@ fn every_project_method_runs_on_a_split_set() {
     s.put_transcript("t1", "s1", &pid).unwrap();
     assert_eq!(s.transcript_prefix_id("t1").unwrap(), Some(pid.clone()));
     s.set_transcript_prefix("t1", &pid).unwrap();
+    assert!(s.late_pin("t1").unwrap().is_none());
+    s.set_late_pin("t1", "{}").unwrap();
+    assert_eq!(s.late_pin("t1").unwrap().as_deref(), Some("{}"));
     assert_eq!(
         s.current_transcript_id("s1").unwrap().as_deref(),
         Some("t1")

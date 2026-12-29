@@ -1406,7 +1406,9 @@ impl Harness {
     /// Re-read the notes and seat the late tier in place: no prefix row moves, so no re-prefill.
     /// Run when a fork opens the next base, after the request that made it is out.
     fn refresh_late_from_disk(&mut self) {
-        let late = self.late_with_live_notes();
+        let (late, told) = self.late_with_live_notes();
+        self.late_lines = told.lines.clone();
+        self.late_told = told;
         if late != self.late_system {
             self.set_late_system(late);
         }
@@ -1474,8 +1476,11 @@ impl Harness {
     }
 
     /// Tier 3 as this build would compose it now, with the notes listing re-read and the same
-    /// session facts `compose_for_seat` had.
-    fn late_with_live_notes_measured(&self, vocab: &letibot_tokencore::Vocab) -> String {
+    /// session facts `compose_for_seat` had, and what it was composed from.
+    fn late_with_live_notes_measured(
+        &self,
+        vocab: &letibot_tokencore::Vocab,
+    ) -> (String, late_pin::Told) {
         let declared = crate::standing_notes::preloaded(self.skills.as_ref(), &self.cfg.skills);
         let files = crate::standing_notes::Reader::new(&*self.runtime.backend, &self.cfg.workspace)
             .with_notes(self.cfg.project_notes())
@@ -1491,22 +1496,17 @@ impl Harness {
         // A session with no seat overlay seats the same late tier `open` did - its seat's
         // own working rules, the standing instruction index and the notes listing.
         let seat = self.cfg.seat_facts.clone().unwrap_or_default();
-        let Some(overlay) = self.cfg.seat_overlay.clone() else {
-            return self.cfg.late_for_no_overlay(
-                &seat,
-                notes.shared.as_deref(),
-                notes.late.as_deref(),
-            );
+        let compose = |shared: Option<&str>, late: Option<&str>| match &self.cfg.seat_overlay {
+            None => self.cfg.late_for_no_overlay(&seat, shared, late),
+            Some(overlay) => self.cfg.late_system_for(&seat, overlay, shared, late),
         };
-        self.cfg.late_system_for(
-            &seat,
-            &overlay,
-            notes.shared.as_deref(),
-            notes.late.as_deref(),
-        )
+        let text = compose(notes.shared.as_deref(), notes.late.as_deref());
+        let lines = late_pin::lines_of(&compose(notes.skills.as_deref(), None));
+        let files = notes.files;
+        (text, late_pin::Told { files, lines })
     }
 
-    fn late_with_live_notes(&self) -> String {
+    fn late_with_live_notes(&self) -> (String, late_pin::Told) {
         self.late_with_live_notes_measured(self.engine.vocab())
     }
 
@@ -3522,9 +3522,12 @@ impl Harness {
         self.prefix_id = id;
         self.base_system = self.prefix.system.clone();
         self.cfg.system = self.prefix.system.clone();
-        let late = self.late_with_live_notes();
+        let (late, told) = self.late_with_live_notes();
+        self.late_lines = told.lines.clone();
+        self.late_told = told;
         self.set_late_system(late);
         self.pin_late_tool_notes();
+        self.pin_late();
         self.clear_reseat_at_compaction();
     }
 
@@ -3570,6 +3573,7 @@ impl Harness {
         self.speak(prefix, id);
         // The exported prompt IS the whole system the model read: no live notes are added to it.
         self.set_late_system(String::new());
+        self.pin_late();
         Ok(())
     }
 
@@ -3921,6 +3925,7 @@ impl Harness {
         self.session = next;
         self.transcript_id = new_id.clone();
         self.persisted = 0;
+        self.pin_late();
         // A fold, a rolling swap or `/compact` replaced the prefix the server holds: the next turn
         // goes full, counted as expected.
         letibot_provider::delta_turns::forget_after_fold(&crate::harness::open::delta_chain_path(

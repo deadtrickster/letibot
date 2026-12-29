@@ -285,7 +285,7 @@ pub struct ShapelessAdmit {
 /// The schema version: what the FILE holds. [`floor`] says what a reader must know, and the
 /// two are separate on purpose: a migration that only adds leaves the floor alone, and one
 /// that rewrites what an older reader reads declares itself in [`READER_ARMS`].
-pub const SCHEMA_VERSION: i64 = 81;
+pub const SCHEMA_VERSION: i64 = 82;
 
 /// A session's plan-check pause as its row holds it: `until` is `0` for until resumed, else the
 /// unix ms it ends at. `at_ms` and `by` are `None` on a row written before v51.
@@ -498,6 +498,8 @@ CREATE TABLE IF NOT EXISTS transcript (
     forked_at_seq        INTEGER,                         -- items carried over
     stable_prefix_id     TEXT NOT NULL REFERENCES stable_prefix(id),
     created_at           INTEGER NOT NULL,
+    late_pin             TEXT,    -- v82; the late prompt this conversation was first sent, and
+                                  -- what it was told of since. NULL = written before the column.
     CHECK ((parent_transcript_id IS NULL) = (forked_at_seq IS NULL))
 );
 
@@ -3481,6 +3483,18 @@ impl Store {
                     .execute_batch("ALTER TABLE session ADD COLUMN placement TEXT")?;
             }
         }
+        if from < 82 {
+            // v82: the late prompt a conversation was first sent. Additive: NULL reads as no pin.
+            let table = self.probe(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'transcript'",
+            )?;
+            let have = self
+                .probe("SELECT 1 FROM pragma_table_info('transcript') WHERE name = 'late_pin'")?;
+            if table && !have {
+                self.conn()
+                    .execute_batch("ALTER TABLE transcript ADD COLUMN late_pin TEXT")?;
+            }
+        }
         Ok(())
     }
 
@@ -3969,6 +3983,32 @@ impl Store {
                 |r| r.get::<_, String>(0),
             )
             .optional()?)
+    }
+
+    /// The late prompt this conversation was first sent, as the harness serialised it. On the
+    /// transcript and not the session: a fork opens with a late prompt of its own, and a fork that
+    /// was never sealed leaves its parent's untouched.
+    pub fn late_pin(&self, transcript_id: &str) -> Result<Option<String>> {
+        Ok(self
+            .at("transcript")
+            .query_row(
+                "SELECT late_pin FROM transcript WHERE id = ?1",
+                params![transcript_id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
+    pub fn set_late_pin(&self, transcript_id: &str, pin: &str) -> Result<()> {
+        let n = self.exec(
+            "UPDATE transcript SET late_pin = ?2 WHERE id = ?1",
+            params![transcript_id, pin],
+        )?;
+        if n == 0 {
+            return Err(StoreError::NotFound(format!("transcript {transcript_id}")));
+        }
+        Ok(())
     }
 
     /// Re-seat a transcript that has no rows onto another prefix: the one prefix change that costs

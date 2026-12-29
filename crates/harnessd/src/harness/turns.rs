@@ -2349,6 +2349,16 @@ impl Harness {
                 }
             }
         }
+        // What moved under the first turn's context since it was sent: said here, before the words,
+        // because the text up there is in the server's cache and is never rewritten.
+        let late = self.late_news();
+        if let Some((said, _)) = &late {
+            self.trail.say(Speaker::Agent, said, Some(Instant::now()));
+            match items.iter_mut().find(|row| is_restart_notice(row)) {
+                Some(row) => append_as_a_paragraph(row, said),
+                None => items.insert(0, agent_said(said)),
+            }
+        }
         // What the operator sent while that was getting ready goes on top of these rows, in the
         // order they typed it and after the words that opened this turn. Taken here rather than inside
         // the carry, because the carry does not know that this turn's own prompt comes first.
@@ -2363,7 +2373,11 @@ impl Harness {
         let mut sink = CapturingSink::new(self.hub.clone());
         self.session.append_items(&self.engine, &items, &mut sink)?;
         self.reconcile(&mut sink, &items);
+        let told = late.map(|(_, told)| self.late_told = told).is_some();
         self.persist()?;
+        if told {
+            self.pin_late();
+        }
         opened(self);
         self.name_from_first_message();
         let out = self.run_rounds();

@@ -1,16 +1,17 @@
 //! Standing notes: markdown files read into the system prompt, in the order they must arrive whole
 //! (the operator's instructions, the box-wide notes, the project's). Read at open and at every base
 //! rebuild, never mid-session: injecting into history invalidates the prefix (`docs/compaction.md`).
-//! A change written mid-session is therefore not injected and not announced either: the prompt the
-//! session speaks is the bytes it was seated with, and the section folds in at the next rebuild. The
-//! `notes` tool's own answer is where a writer learns what its write did.
+//! A change written later is named in the latest turn (`harness/late_pin.rs`) and never rewrites the
+//! section the conversation was first sent, a reopen included; it folds in at the next rebuild.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use letibot_sessionlog::protocol::{NoteEntry, NoteForm};
 use letibot_tokencore::Vocab;
 use letibot_tools::backend::{DirEntry, ExecBackend};
 use letibot_tools::builtins::skill::SkillRegistry;
+use sha2::{Digest, Sha256};
 // The writer's conventions, used by the reader - a second implementation here would be a report
 // that can disagree with the index it describes.
 use letibot_tools::builtins::notes::{abstract_of, first_sentence};
@@ -242,6 +243,42 @@ pub fn instructions_whole(
 pub struct PromptSections {
     pub shared: Option<String>,
     pub late: Option<String>,
+    /// The skill index, rules and declared bodies alone: the part of `shared` that is no file.
+    pub skills: Option<String>,
+    /// Every file read, for telling a later change ([`prints`]).
+    pub files: BTreeMap<String, String>,
+}
+
+/// The key prefixes of [`prints`]. A key names no absolute path, so a conversation that moved to
+/// another box does not read as every note replaced.
+pub const BOX_NOTE: &str = "box:";
+pub const PROJECT_NOTE: &str = "project:";
+pub const INSTRUCTION: &str = "file:";
+
+/// The standing files on disk now, each with a digest of its text.
+pub fn live_prints(
+    reader: &Reader<'_>,
+    global: &Path,
+    box_dirs: &leticode_config::BoxDirs,
+) -> BTreeMap<String, String> {
+    prints(reader, global, &gather_parts(reader, global, box_dirs))
+}
+
+fn prints(reader: &Reader<'_>, global: &Path, parts: &Gathered) -> BTreeMap<String, String> {
+    let digest =
+        |text: &str| letibot_tokencore::ledger::hex(&Sha256::digest(text.as_bytes()).into());
+    let mut out = BTreeMap::new();
+    for (path, text) in &parts.instructions {
+        let name = path.strip_prefix(reader.root()).unwrap_or(path);
+        out.insert(format!("{INSTRUCTION}{}", name.display()), digest(text));
+    }
+    for (path, text) in &parts.notes {
+        let boxwide = !global.as_os_str().is_empty() && path.starts_with(global);
+        let kind = if boxwide { BOX_NOTE } else { PROJECT_NOTE };
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        out.insert(format!("{kind}{name}"), digest(text));
+    }
+    out
 }
 
 /// [`section_with_skills`] split into the prompt's two stability tiers. Instruction paths under
@@ -255,16 +292,21 @@ pub fn section_tiers(
     preloaded: Option<&str>,
 ) -> PromptSections {
     let parts = gather_parts(reader, global, box_dirs);
+    let prints = prints(reader, global, &parts);
     let (instructions, notes) = (parts.instructions, parts.notes);
     let all: Vec<FileText> = instructions.iter().chain(notes.iter()).cloned().collect();
     let forms = plan(&all, vocab, reader);
     let index = skills.and_then(|r| r.index(vocab));
     let rules = skills.and_then(crate::policy_skills::pinned_block);
-    let any_shared = !instructions.is_empty()
-        || index.is_some()
-        || rules.is_some()
-        || preloaded.is_some()
-        || !notes.is_empty();
+    let mut skills_body = String::new();
+    for part in [index.as_deref(), rules.as_deref(), preloaded]
+        .into_iter()
+        .flatten()
+    {
+        push(&mut skills_body, part);
+    }
+    let skills = (!skills_body.is_empty()).then_some(skills_body);
+    let any_shared = !instructions.is_empty() || skills.is_some() || !notes.is_empty();
     let shared = if !any_shared {
         None
     } else {
@@ -285,14 +327,8 @@ pub fn section_tiers(
                 Form::Counted => {}
             }
         }
-        if let Some(index) = index {
-            push(&mut body, &index);
-        }
-        if let Some(rules) = rules {
-            push(&mut body, &rules);
-        }
-        if let Some(preloaded) = preloaded {
-            push(&mut body, preloaded);
+        if let Some(skills) = &skills {
+            push(&mut body, skills);
         }
         Some(envelope(&body))
     };
@@ -312,7 +348,12 @@ pub fn section_tiers(
         push(&mut late_body, &counted_out(counted));
     }
     let late = (!late_body.is_empty()).then_some(late_body);
-    PromptSections { shared, late }
+    PromptSections {
+        shared,
+        late,
+        skills,
+        files: prints,
+    }
 }
 
 /// The envelope the old single section carried, kept byte for byte around the shared tier.

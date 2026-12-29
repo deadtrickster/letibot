@@ -2047,6 +2047,30 @@ fn a_v80_store_gains_the_placement_column() {
     assert!(s.set_session_placement("no-such", "host").is_err());
 }
 
+/// A conversation written before v82 has no pinned late prompt, and one it is given comes back.
+#[test]
+fn a_v81_store_gains_the_late_pin_column() {
+    let dir = letibot_testenv::TempDir::new("letibot-migrate-v81");
+    let path = dir.join("store.db");
+    let transcript;
+    {
+        let s = Store::open(&path).unwrap();
+        let _ = seeded(&s);
+        transcript = s.current_transcript_id("sess-1").unwrap().unwrap();
+        s.connection()
+            .execute_batch(
+                "ALTER TABLE transcript DROP COLUMN late_pin;
+                 UPDATE schema_version SET version = 81;",
+            )
+            .unwrap();
+    }
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.late_pin(&transcript).unwrap(), None);
+    s.set_late_pin(&transcript, "{}").unwrap();
+    assert_eq!(s.late_pin(&transcript).unwrap().as_deref(), Some("{}"));
+    assert!(s.set_late_pin("no-such", "{}").is_err());
+}
+
 /// A session written before v77 reads as nothing owed to Claude Code, and the switch's mark then
 /// round-trips: the fact exists precisely so that a restart between the switch and the turn that
 /// pays for it does not lose it, and does not pay for it twice.

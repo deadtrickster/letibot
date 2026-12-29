@@ -4615,7 +4615,8 @@ impl Harness {
         // speaks the bytes it was seated with - a deploy's new wording and the box's doors wait
         // for a re-seat - while the notes still refresh from disk.
         let mut tool_notes_to_pin: Option<String> = None;
-        match cfg.seat_overlay.clone() {
+        let skills_block = standing.skills.as_deref();
+        let late_lines = match cfg.seat_overlay.clone() {
             Some(mut overlay) => {
                 let bash_note = letibot_tools::builtins::bash::head_context(
                     &crate::leticode_config::foreground_policy(
@@ -4654,6 +4655,7 @@ impl Harness {
                     standing.shared.as_deref(),
                     standing.late.as_deref(),
                 );
+                cfg.late_system_for(&seat_facts, &sent, skills_block, None)
             }
             None => {
                 // No seat overlay still gets a fixed head (the build's head, or an explicit
@@ -4665,9 +4667,10 @@ impl Harness {
                     standing.shared.as_deref(),
                     standing.late.as_deref(),
                 );
+                cfg.late_for_no_overlay(&seat_facts, skills_block, None)
             }
-        }
-        let late_system = cfg.system_late.clone();
+        };
+        let late_lines = late_pin::lines_of(&late_lines);
         cfg.seat_facts = Some(seat_facts);
         let prefix = StablePrefix {
             system: cfg.system.clone(),
@@ -4700,11 +4703,29 @@ impl Harness {
             &mut notes,
         )?;
         // The prompt this session SPEAKS is `prefix`, and `cfg.system` is made to say the same thing:
-        // on a resume that is the STORED head bytes. the notes are re-read in the late tier
-        // (`late_with_live_notes`), so no note moves message 0; the composition itself is kept: it
-        // is what the next stale check compares against.
+        // on a resume that is the STORED head bytes. The composition itself is kept: it is what the
+        // next stale check compares against.
         let base_system = cfg.system.clone();
         cfg.system = prefix.system.clone();
+        // The late tier is the first user turn: a conversation with rows under it speaks the bytes
+        // it was sent, and `late_news` says what moved since.
+        let pinned = store
+            .as_ref()
+            .filter(|_| resume.is_some())
+            .and_then(|s| s.late_pin(&transcript_id).ok().flatten())
+            .and_then(|json| serde_json::from_str::<late_pin::LatePin>(&json).ok());
+        let was_pinned = pinned.is_some();
+        let (late_system, late_told) = match pinned {
+            Some(pin) => (pin.text, pin.told),
+            None => (
+                cfg.system_late.clone(),
+                late_pin::Told {
+                    files: standing.files,
+                    lines: late_lines.clone(),
+                },
+            ),
+        };
+        cfg.system_late = late_system.clone();
         if !late_system.trim().is_empty() {
             session
                 .set_late(
@@ -5004,6 +5025,8 @@ impl Harness {
             prefix,
             base_system,
             late_system,
+            late_told,
+            late_lines,
             prefix_id,
             persisted,
             row_times: Default::default(),
@@ -5186,6 +5209,9 @@ impl Harness {
         // The live door starts at the model this session opens on, before a switch moves it.
         h.note_the_model_door();
         h.install_head_sink();
+        if !was_pinned {
+            h.pin_late();
+        }
         h.announce_the_open(stale, stale_for_model);
         h.import_the_foreign_conversation();
         Ok(h)
