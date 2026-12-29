@@ -37,7 +37,10 @@ fn ask(path: &std::path::Path, c: &Call) -> Answer {
 #[test]
 fn a_start_is_placed_over_the_socket_and_its_hold_is_shown() {
     let path = temp_socket("placed");
-    let svc = Service::start(&path, Box::new(FakeFleet::new()), None).unwrap();
+    // The seat default is the TEST's answer. A box whose files say `vm` would take the warm tap
+    // lab1x2 has and answer `vm:lab1x2`, and that is a fact about the box, not about this call.
+    let inner = Inner::new(Box::new(FakeFleet::new())).with_seat_default(|_| SeatDefault::Host);
+    let svc = Service::start_with(&path, inner, None).unwrap();
     let a = ask(
         &path,
         &start_call("lab2x1/cc-a", json!({"builds": "rust", "jobs": 20})),
@@ -48,6 +51,11 @@ fn a_start_is_placed_over_the_socket_and_its_hold_is_shown() {
     assert_eq!(a.placement.as_deref(), Some("host:lab1x2"));
     assert_eq!(a.rule.as_deref(), Some("builds-rust"), "{a:?}");
     assert_eq!(a.cargo_jobs, Some(28));
+    assert!(
+        a.why.contains("[seat] default"),
+        "the file's word is said, not silently applied: {}",
+        a.why
+    );
     let hold = a.hold.clone().expect("a hold");
     let s = ask(&path, &Call::Status);
     let holds = &s.status.as_ref().unwrap()["holds"];
@@ -62,6 +70,28 @@ fn a_start_is_placed_over_the_socket_and_its_hold_is_shown() {
     );
     assert!(b.ok);
     assert_eq!(svc.inner.lock().sessions(), vec!["s-1".to_string()]);
+}
+
+/// The other half of the same call: a headless start whose `[seat] default` says `vm` takes the
+/// warm tap the fleet has. This is the gap closing - `vm_ready` used to be filled only to decline,
+/// so the service answered `host:` for every seat and the file's word never reached the ladder.
+#[test]
+fn a_vm_seat_takes_the_warm_tap_the_fleet_has() {
+    let path = temp_socket("vm-seat");
+    let inner = Inner::new(Box::new(FakeFleet::new())).with_seat_default(|_| SeatDefault::Vm);
+    let _svc = Service::start_with(&path, inner, None).unwrap();
+    let a = ask(
+        &path,
+        &start_call("lab2x1/cc-a", json!({"builds": "rust", "jobs": 20})),
+    );
+    assert!(a.ok, "{a:?}");
+    assert_eq!(a.host.as_deref(), Some("lab1x2"));
+    assert_eq!(a.placement.as_deref(), Some("vm:lab1x2"), "{a:?}");
+    assert!(
+        !a.why.contains("firecode tap") && !a.why.contains("[seat] default"),
+        "nothing ran out and nothing fell back: {:?}",
+        a.why
+    );
 }
 
 #[test]
