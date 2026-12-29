@@ -353,7 +353,7 @@ build cache.
 - `timed_out` is the run passing its thirty-minute deadline; the step in flight is killed with its
   process group.
 - `Infra` is not a verdict. A machine that did not answer or a tree that would not arrive sends the
-  target back to `gating` with the reason, retried after a minute. The one `Infra` that stays
+  target back to `gating` with the reason, retried after a minute. An `Infra` that stays
   `blocked` is a step killed at the gate's memory cap, because that step ran.
 - On a declared host, the tools the steps name - `cargo`, and `cargo-nextest` for `cargo nextest`,
   `cargo-clippy` for `cargo clippy`, `rustfmt` for `cargo fmt` - are asked of the box before the
