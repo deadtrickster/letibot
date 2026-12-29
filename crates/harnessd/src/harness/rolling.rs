@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use letibot_backend::{MessagesBackend, StreamFlow, TurnRequest};
+use letibot_backend::{Finish, MessagesBackend, StreamFlow, TurnRequest};
 use letibot_tokencore::store::FoldChunk;
 use letibot_transcript::{Speaker, TranscriptItem, UserPart};
 use letibot_turn::chunks::{self, Chunk};
@@ -287,6 +287,24 @@ pub(crate) fn request_tail(job: &Job) -> Vec<TranscriptItem> {
     tail
 }
 
+/// The record an answer holds: its text, or with no text the record its thought ends on. A thought
+/// the output cap cut may stop inside its record, so nothing is taken from one.
+fn answered(text: String, thought: &str, finish: &Finish) -> String {
+    if !text.trim().is_empty() || *finish == Finish::Length {
+        return text;
+    }
+    let Some(record) = chunks::record_in_thought(thought) else {
+        return text;
+    };
+    eprintln!(
+        "letibot: a chunk summary answered in its thought: {} of its {} character(s) are the \
+         record",
+        record.chars().count(),
+        thought.chars().count()
+    );
+    record
+}
+
 /// Run one piece to its end, or until `cancel` is set.
 pub(crate) fn run_job(job: &Job, door: &dyn MessagesBackend, cancel: &AtomicBool) -> Answer {
     let items = letibot_transcript::blob::hydrated(&job.items);
@@ -326,7 +344,7 @@ pub(crate) fn run_job(job: &Job, door: &dyn MessagesBackend, cancel: &AtomicBool
             ..Default::default()
         },
         Ok(c) => Answer {
-            text: c.text,
+            text: answered(c.text, &c.reasoning, &c.finish),
             prompt_tokens: c.cost.prompt_tokens,
             cached_tokens: c.cost.cached_tokens,
             generated_tokens: c.cost.generated_tokens,

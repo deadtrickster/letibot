@@ -586,6 +586,119 @@ fn a_gap_left_after_the_reask_is_patched_into_the_record() {
     );
 }
 
+/// One of darwin's real answers, shortened, under a chunk record's headings: the whole record in
+/// `reasoning_content`, no `</think>`, a stray wrapper's tail, and an empty `content`.
+const DARWIN_CHUNK: &str = "\
+## Decisions
+- (1) NOT changed: `crates/room/tests/chat.rs::a_handle_in_two_projects_is_ambiguous_and_addressed_by_id` pins \"a name two seats carry addresses neither\".
+- No `Hello.starter` (18 literals; roster is the verifiable source).
+
+## Established
+- `resolve_name` returns the ADDRESS (`cc@alpha` for a bridge, the session id for a session); `Message.to` prints the SHOWN handle (`alpha@lab2x1`).
+- `letibot-room: passed 508 failed 0 45 targets, NEW failures: 0`
+
+## Unresolved
+- Open doubt: room count went 506 -> 508 (+2) while `package_dm` adds 7 tests; confirm the 7 ran (run the target alone).
+
+## Failed
+
+## Files
+- `crates/room/src/tree.rs` - `Member` + new `starter` field.
+- `crates/harnessd/src/room/link.rs:535` `its_own_project_only` - why a package has no host room.
+</parameter>
+</function>
+</tool_call>";
+
+/// A door that answers in the thought alone, as darwin does.
+struct ThoughtDoor {
+    thought: String,
+    finish: letibot_backend::Finish,
+}
+
+impl letibot_backend::MessagesBackend for ThoughtDoor {
+    fn caps(&self) -> letibot_backend::BackendCaps {
+        letibot_backend::BackendCaps::METERED_API
+    }
+    fn name(&self) -> &str {
+        "darwin"
+    }
+    fn model(&self) -> &str {
+        "darwin"
+    }
+    fn authority(&self) -> String {
+        "a fake provider".into()
+    }
+    fn complete(
+        &self,
+        _req: &letibot_backend::TurnRequest<'_>,
+        _on_delta: &mut dyn FnMut(&letibot_backend::Delta) -> letibot_backend::StreamFlow,
+    ) -> Result<letibot_backend::Completion, letibot_backend::BackendError> {
+        Ok(letibot_backend::Completion {
+            reasoning: self.thought.clone(),
+            finish: self.finish.clone(),
+            ..completion("", 1_000)
+        })
+    }
+}
+
+fn chunk_answer(h: &Harness, thought: &str, finish: letibot_backend::Finish) -> String {
+    let job = h.rolling_next_job(true).expect("a chunk is due");
+    let door = ThoughtDoor {
+        thought: thought.into(),
+        finish,
+    };
+    crate::harness::rolling::run_job(&job, &door, &std::sync::atomic::AtomicBool::new(false)).text
+}
+
+#[test]
+fn a_chunk_record_written_in_the_thought_is_the_answer() {
+    use letibot_backend::Finish;
+    let dir = Scratch::new("rc-l1-thought");
+    let (mut h, _asked) = session(&dir, "s-rc-thought", false);
+    h.rolling_force(true);
+    talk(&mut h, 0, 24);
+    let record = DARWIN_CHUNK.split("\n</parameter>").next().unwrap();
+    assert_eq!(chunk_answer(&h, DARWIN_CHUNK, Finish::Stop), record);
+    assert_eq!(
+        chunk_answer(&h, "I should list the decisions first.", Finish::Stop),
+        "",
+        "a thought with no record is still no answer"
+    );
+    assert_eq!(
+        chunk_answer(&h, DARWIN_CHUNK, Finish::Length),
+        "",
+        "a thought the cap cut off may end inside its record"
+    );
+}
+
+/// The gate reads the record taken from a thought as it reads any other, and the piece is stored.
+#[test]
+fn a_chunk_record_taken_from_the_thought_is_stored() {
+    let dir = Scratch::new("rc-l1-thought-kept");
+    let (mut h, _asked) = session(&dir, "s-rc-thought-kept", false);
+    h.rolling_force(true);
+    talk(&mut h, 0, 24);
+    h.rolling_set_door(Arc::new(ThoughtDoor {
+        thought: "## Decisions\n- keep going\n## Established\n## Unresolved\n## Failed\n## Files\n\
+                  </parameter>\n</function>\n</tool_call>"
+            .into(),
+        finish: letibot_backend::Finish::Stop,
+    }));
+    let caught = h.rolling_catch_up();
+    assert!(caught.written >= 1, "{caught:?}");
+    assert_eq!(caught.refused, 0, "{caught:?}");
+    let rows = h
+        .store()
+        .expect("a store")
+        .fold_chunks(h.transcript_id())
+        .expect("the rows read");
+    assert!(
+        rows[0].summary_text.ends_with("## Files"),
+        "{}",
+        rows[0].summary_text
+    );
+}
+
 // The shadow lineage, against a loopback door that keeps the delta-turn contract.
 
 use letibot_provider::delta_turns::{Chain, DeltaTurns};

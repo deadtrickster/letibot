@@ -8,7 +8,7 @@
 
 use letibot_transcript::{SystemOrigin, ToolOutcome, TranscriptItem, UserPart};
 
-use crate::compaction::{RULES, whole_calls_from};
+use crate::compaction::{RULES, Section, whole_calls_from};
 use crate::fidelity::{Facts, Fidelity, identifiers};
 
 /// The most a chunk holds, in door tokens. Clamped to a sixteenth of the window by [`chunk_size`].
@@ -406,6 +406,16 @@ pub fn instruction(
          else."
     ));
     out
+}
+
+/// The chunk record a thinking model wrote in its thought and never answered with. One written
+/// section is enough: a part with no decision and no failure leaves those empty.
+pub fn record_in_thought(thought: &str) -> Option<String> {
+    let sections = CHUNK_SECTIONS.map(|(heading, ask)| Section {
+        heading,
+        ask: Some(ask),
+    });
+    crate::compaction::record_in_thought(thought, &sections, &[], 1)
 }
 
 /// The line the harness appends to a record that still misses names later turns used after its
