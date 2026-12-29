@@ -1702,7 +1702,7 @@ repos = { lab2x1 = ["~/Projects/letibot/letibot", "~/Projects/rano/rano"] }
         let want = json!({
             "name": "stroppy",
             "registered": true,
-            "folders": {"lab1x1": "~/Projects/stroppy", "lab1x2": "/home/u/Projects/stroppy/"},
+            "folders": {"lab1x2": "/home/u/Projects/stroppy/", "lab1x1": "~/Projects/stroppy"},
             "boxes": [
                 {"box": "lab1x2", "folder": "/home/u/Projects/stroppy/",
                  "path": "/home/u/Projects/stroppy", "key": key, "rank": 0},
