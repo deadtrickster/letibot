@@ -309,7 +309,10 @@ fn peer_closed_then_recovery_is_a_successful_turn_after_a_wait() {
     assert!(text.contains("recovered"), "{text}");
     // A server that answers its health probe is sent the round again at once, not after a
     // fixed backoff: the wait is the probe, not a sleep.
-    assert!(started.elapsed() < Duration::from_secs(30), "the resend waited too long");
+    assert!(
+        started.elapsed() < Duration::from_secs(30),
+        "the resend waited too long"
+    );
     assert_eq!(mia.rounds(), 2);
 }
 
@@ -350,18 +353,32 @@ fn a_stream_cut_short_by_a_self_door_is_sent_again_after_a_wait() {
     );
 }
 
-/// A server that closes this prompt every time is not crashed for an hour: the resends after a
-/// mid-request close are bounded, and then the ladder decides.
+/// A server that closes this prompt every time is not closed on for ever, and the turn is not
+/// failed either: what bounds the resends is the restart window, and a window spent on a door of
+/// ours parks the turn so the session takes it up again by itself.
 #[test]
-fn a_door_that_closes_every_send_is_bounded_and_not_retried_for_the_whole_budget() {
+fn a_door_that_closes_every_send_is_waited_out_and_then_parked_not_failed() {
     let scratch = letibot_sessionlog::testing::scratch("letibot-selfhosted-crash-loop");
     let mia = door(vec![Act::PeerClosed], None);
     providers(&scratch, &[("mia", mia.port, true)]);
-    let (out, hub, _h) = run(config(&scratch, "loop", "mia"));
+    let mut cfg = config(&scratch, "loop", "mia");
+    cfg.self_door_restart_budget = Duration::from_secs(5);
+    let (out, hub, h) = run(cfg);
     let said = warnings(&hub);
     let err = out.expect_err("a door that never answers ends the turn");
-    // The first send, MID_REQUEST_RESENDS resends after a wait, and the ladder's one retry.
-    assert_eq!(mia.rounds(), 6, "{err}; {said:?}");
+    assert!(
+        err.contains("is parked") && err.contains("goes on by itself"),
+        "the window's end is a park the session resumes, not a failure: {err}; {said:?}"
+    );
+    assert!(
+        h.limit_park().is_some(),
+        "nothing will send the round again by itself: {said:?}"
+    );
+    assert!(
+        mia.rounds() > 4,
+        "the resends stopped at a count of cuts, not at the window: {} sends; {said:?}",
+        mia.rounds()
+    );
     assert!(!err.contains("a refusal is not retried"), "{err}");
 }
 
