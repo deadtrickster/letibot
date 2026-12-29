@@ -2325,10 +2325,13 @@ impl Bridge {
         let d = daemon::resolve(workspace)
             .map_err(|why| format!("its folder's daemon cannot be found: {why}"))?;
         if !daemon::is_up(&d.socket) {
-            return Err(format!(
-                "no daemon is serving {} - it is stopped, and a `leticode_start` on that worktree \
-                 opens one",
-                d.workspace.display()
+            return Err(crate::known_issue::append(
+                "no_daemon",
+                format!(
+                    "no daemon is serving {} - it is stopped, and a `leticode_start` on that worktree \
+                     opens one",
+                    d.workspace.display()
+                ),
             ));
         }
         let h = Arc::new(Head::attach(&d, session)?);
@@ -2376,13 +2379,16 @@ impl Bridge {
         } else {
             format!(". {store_said}")
         };
-        Err(format!(
-            "no session `{session}` is held by this bridge; it holds {}{ended}{asked}",
-            if held.is_empty() {
-                "none — `leticode_start` opens one".to_string()
-            } else {
-                held.join(", ")
-            }
+        Err(crate::known_issue::append(
+            "no_session",
+            format!(
+                "no session `{session}` is held by this bridge; it holds {}{ended}{asked}",
+                if held.is_empty() {
+                    "none — `leticode_start` opens one".to_string()
+                } else {
+                    held.join(", ")
+                }
+            ),
         ))
     }
 
@@ -2897,13 +2903,16 @@ fn clear_worktree(
     };
     let who = format!("`{}{title}`", holder.session_id);
     if !takeover {
-        return Err(format!(
-            "{REJECT_WORKTREE_HELD}: {who} is live in {}. A package's worktree is that session's \
-             own, so a second live session here would write the same branch from two places. Stop \
-             it (`leticode_stop` on `{}`), or start again with `takeover: true` to stop it and \
-             take the worktree.",
-            worktree.display(),
-            holder.session_id,
+        return Err(crate::known_issue::append(
+            "worktree_held",
+            format!(
+                "{REJECT_WORKTREE_HELD}: {who} is live in {}. A package's worktree is that session's \
+                 own, so a second live session here would write the same branch from two places. Stop \
+                 it (`leticode_stop` on `{}`), or start again with `takeover: true` to stop it and \
+                 take the worktree.",
+                worktree.display(),
+                holder.session_id,
+            ),
         ));
     }
     let not_stopped = |why: String| {

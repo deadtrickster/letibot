@@ -118,6 +118,31 @@ url?}` when the operator's `known-issues.toml` (the letibot config dir) has an `
 `code` is the error's. The key is additive and absent otherwise; the file is re-read when its mtime
 moves (`head_api/known_issues.rs`).
 
+### The bridge's tool refusals
+
+IS. A `tools/call` that a tool refuses answers `isError: true` with a sentence and no code of its
+own, so the pointer there is prose: `known issue R716: title` on one more line at the END of the
+refusal, with the row's `url` in brackets when it has one (`bridge/src/known_issue.rs`). The line is
+put on by the site that forms the refusal, because the code is a fact only that site has; nothing is
+matched on resemblance to a sentence, and a code nobody listed is refused exactly as it was. These
+are the codes this bridge answers with:
+
+| code | the refusal | tools | cite |
+|---|---|---|---|
+| `no_session` | no session `X` is held by this bridge | every `leticode_*` verb about a session | `tools.rs` `Bridge::head` |
+| `no_daemon` | no daemon is serving that folder - it is stopped | `leticode_*` verbs that reopen one | `tools.rs` `Bridge::reattach` |
+| `worktree_held` | a package session is live in that worktree | `leticode_start` | `tools.rs` `REJECT_WORKTREE_HELD` |
+| `placed_elsewhere` | a daemon is up for the folder with another placement | `leticode_start` | `daemon.rs` `placed_elsewhere` |
+| `bridge_stale` | this bridge's build is not the installed one | every `leticode_*` that starts or attaches | `exe_stamp.rs` `refuse_if_replaced` |
+| `no_store` | there is no store at `X` yet | `todo_*` rows that wait on another board | `seat.rs` `SeatBoards::board_of` |
+| `protocol_skew` | the coordinator speaks a protocol the frame needs more than | `room_*` | `rooms.rs` `request`, `go_dark` |
+| *(the room's own tag)* | whatever the coordinator refuses - `subagent`, `name_in_use`, `nothing_to_claim`, … | `room_*` | `rooms.rs` `with_known_issue` |
+
+The room's tag is the room's own word for its `Refused`, the one head-api passes through in its JSON
+body (`head_api/rooms.rs` `refusal_code`), so one row covers a refusal whichever door the seat came
+through. harnessd's own tool refusals (the `Invocation` outcomes with a code) are the same line on
+the daemon's side and do not carry it yet.
+
 ## What is deliberately not an error
 
 IS. Four behaviours that a client might expect to be errors and must not treat as such:

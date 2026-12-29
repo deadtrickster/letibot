@@ -22,6 +22,7 @@ pub mod guide;
 pub mod head;
 pub mod head_api;
 pub mod holds;
+pub mod known_issue;
 pub mod mcp;
 pub mod names;
 pub mod package_age;

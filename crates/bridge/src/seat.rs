@@ -1175,10 +1175,13 @@ struct SeatBoards {
 impl Boards for SeatBoards {
     fn board_of(&self, seat: &str) -> Result<Board, String> {
         if !crate::store::exists(&self.path) {
-            return Err(format!(
-                "there is no store at {} yet - it is the daemon's file, so `leticode_start` is \
-                 what opens one",
-                self.path.display()
+            return Err(crate::known_issue::append(
+                "no_store",
+                format!(
+                    "there is no store at {} yet - it is the daemon's file, so `leticode_start` is \
+                     what opens one",
+                    self.path.display()
+                ),
             ));
         }
         // `todo` is kept per project, so the folder names the file a session's board is in; a seat

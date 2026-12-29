@@ -31,6 +31,17 @@ pub struct KnownIssue {
     pub url: Option<String>,
 }
 
+impl KnownIssue {
+    /// The row as ONE line of prose, for the reader that reads a sentence and not a JSON body: a
+    /// tool refusal. The url rides the same line, because a refusal is one block of text.
+    pub fn line(&self) -> String {
+        match self.url.as_deref().filter(|u| !u.is_empty()) {
+            Some(url) => format!("known issue {}: {} ({url})", self.row, self.title),
+            None => format!("known issue {}: {}", self.row, self.title),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct File {
     #[serde(default)]
@@ -112,6 +123,17 @@ pub fn annotate(error: &mut Value) {
     annotate_with(global(), error);
 }
 
+/// The line `book`'s file names for `code`, or `None` when no row carries that code exactly. The
+/// same mtime reload [`annotate`] reads by.
+pub fn line_with(book: &Book, code: &str) -> Option<String> {
+    book.lookup(code).map(|i| i.line())
+}
+
+/// [`line_with`] against this process's file.
+pub fn line(code: &str) -> Option<String> {
+    line_with(global(), code)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -153,6 +175,16 @@ mod tests {
         let mut e = json!({"message": "no code"});
         annotate_with(&book, &mut e);
         assert!(e.get("known_issue").is_none());
+        // The prose shape a seat reads: the same rows, the same exact match, one line.
+        assert_eq!(
+            line_with(&book, "no_daemon").as_deref(),
+            Some("known issue R716: old daemons (https://x/R716)")
+        );
+        assert_eq!(
+            line_with(&book, "bad_status").as_deref(),
+            Some("known issue R1: t")
+        );
+        assert_eq!(line_with(&book, "other"), None);
     }
 
     #[test]
