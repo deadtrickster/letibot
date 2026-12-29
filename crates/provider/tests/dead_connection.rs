@@ -1,10 +1,11 @@
 //! A connection that dies without closing: no FIN, no RST, so no reset ever arrives, and the door
 //! still answers its health - a router whose backend is gone looks exactly like this. On a door
 //! that puts bytes on the stream while it has no answer yet, a connection from which nothing at all
-//! arrives is a dead one, and it is told as lost: the ending a self door's turn is sent again on.
+//! arrives is a dead one, and it is told as lost: the ending a self door's turn is sent again on. A
+//! queued request takes the sharper fact - a door that RESTATES its place owes it a byte.
 //!
 //! The bound is not for every door. One that never speaks before its answer is only ever silent,
-//! so its silence proves nothing and a long prefill keeps its deadline - the third test.
+//! and one that queues quietly waits as long as its queue says: the third and sixth tests.
 
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
@@ -44,6 +45,12 @@ enum Act {
     /// The head, then a progress frame every 400 ms, then a whole answer: a door that talks while
     /// it works, which is what llama.cpp does on `return_progress`.
     Talks,
+    /// The head and TWO `: queued 1/4` comments 300 ms apart, then nothing at all: a door that
+    /// keeps its queued requests posted, losing the connection mid-wait.
+    QueuedThenSilent,
+    /// The head and ONE `: queued 1/4`, three seconds of quiet, then a whole answer: a door that
+    /// queues quietly, whose wait has no bound of ours.
+    QueuedOnceThenAnswer,
 }
 
 /// One door on loopback. `/health` is answered the whole time, which is what makes a silent round
@@ -82,6 +89,24 @@ fn door(script: &'static [Act]) -> String {
                         let _ = s.write_all(progress(processed).as_bytes());
                         let _ = s.flush();
                     }
+                    let _ = s.write_all(ANSWER.as_bytes());
+                    let _ = s.flush();
+                }
+                Act::QueuedThenSilent => {
+                    let _ = s.write_all(HEAD.as_bytes());
+                    let _ = s.flush();
+                    for _ in 0..2 {
+                        let _ = writeln!(s, ": queued 1/4");
+                        let _ = s.flush();
+                        std::thread::sleep(Duration::from_millis(300));
+                    }
+                    std::thread::sleep(HOLD);
+                }
+                Act::QueuedOnceThenAnswer => {
+                    let _ = s.write_all(HEAD.as_bytes());
+                    let _ = writeln!(s, ": queued 1/4");
+                    let _ = s.flush();
+                    std::thread::sleep(Duration::from_secs(3));
                     let _ = s.write_all(ANSWER.as_bytes());
                     let _ = s.flush();
                 }
@@ -189,4 +214,37 @@ fn a_connection_that_went_silent_after_its_progress_frame_is_cut() {
     let e = out.expect_err("the stream stopped after one frame");
     assert!(is_lost(&e), "{e}");
     assert!(took < Duration::from_secs(8), "cut only after {took:?}");
+}
+
+/// A queued request is silent by design, so what binds it is the RESTATEMENT: a door that has said
+/// its place twice keeps its queued streams posted, and one that then stops sending anything has
+/// lost the connection. Told as lost, with the queue in the sentence, so the turn goes out again.
+#[test]
+fn a_queued_connection_that_stopped_restating_its_place_is_cut() {
+    let (out, took) = round(
+        &door(&[Act::QueuedThenSilent]),
+        Duration::from_secs(30),
+        Duration::from_secs(2),
+    );
+    let e = out.expect_err("the queue went silent");
+    assert!(is_lost(&e), "{e}");
+    assert!(
+        format!("{e}").contains("queue"),
+        "a cut in the queue says so: {e}"
+    );
+    assert!(took < Duration::from_secs(8), "cut only after {took:?}");
+}
+
+/// The other half of the same fact: a door that states its place once and waits quietly keeps the
+/// queue wait, which has no bound of ours. Three quiet seconds on a one-second bound must not cut
+/// it, or every long line at a quiet door would be resent from the start.
+#[test]
+fn a_queued_door_that_never_restated_its_place_keeps_the_queue_wait() {
+    let (out, took) = round(
+        &door(&[Act::QueuedOnceThenAnswer]),
+        Duration::from_secs(30),
+        Duration::from_secs(1),
+    );
+    assert_eq!(out.expect("the quiet queue answers"), "whole");
+    assert!(took >= Duration::from_secs(3), "{took:?}");
 }
