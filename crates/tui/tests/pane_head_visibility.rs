@@ -204,8 +204,9 @@ fn quiet(frames: &Receiver<ClientFrame>) {
 /// The `Hello` is taken the way `head::run` takes it: off the reader, ahead of the loop, and said
 /// back with `seated_by`. That is not ceremony. `HeadClient::start_attach` leaves the peer version
 /// at 0, and a client that believes the daemon speaks 0 sends nothing the version gate holds - the
-/// visibility report among them. A fixture that let the driver's drain read the `Hello` would have
-/// a head that never says a word, whatever the head's own code does.
+/// visibility report among them - so the fixture answers it on the head's own first-attach path.
+/// The drain now takes the same seating from any `Hello` it reads, which is the reconnect's path,
+/// and `tests/reconnect.rs` is what holds that one.
 fn attach(link: &mut Link, a: &mut App, frames: &Receiver<ClientFrame>) {
     let hello = link
         .frames()
