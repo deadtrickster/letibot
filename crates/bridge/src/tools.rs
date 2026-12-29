@@ -2957,8 +2957,8 @@ fn seat_placement_with(
     }
     let mut placement = decided.placement;
     if asked.is_none()
-        && let Some(up) = up
-        && up != placement
+        && let Some(up) = &up
+        && *up != placement
     {
         said = Some((
             seat_default::FELL_BACK.to_string(),
@@ -2972,7 +2972,7 @@ fn seat_placement_with(
                 },
             ),
         ));
-        placement = up;
+        placement = up.clone();
     }
     // The last fact of this box: every tap held means no VM for this start either. Not a
     // refusal - the same fallback as a machine with no firecode, and the one line names which
