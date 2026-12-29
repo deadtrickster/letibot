@@ -748,13 +748,12 @@ fn the_first_box_to_list_a_session_keeps_its_secret_card() {
     );
 }
 
-/// A hub whose box was never reachable lists nothing for it and answers its own routes.
+/// A hub whose box was never reachable lists nothing for it and answers its own routes. The
+/// Claude Code answer is pinned off, so "nothing" is nothing on a box that runs the engine as
+/// much as on one that does not.
 #[test]
 fn a_box_that_never_answered_adds_nothing() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
-    // No `World` here to turn the runner's own `claude` off.
-    let mut vars = letibot_testenv::EnvGuard::lock();
-    vars.set(letibot_paths::NO_CLAUDE_CODE, "1");
     let dir = std::env::temp_dir().join(format!("hub-never-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -779,7 +778,8 @@ fn a_box_that_never_answered_adds_nothing() {
             dir.join("no-run"),
             HUB.into(),
         )
-        .with_hub(Some(hub)),
+        .with_hub(Some(hub))
+        .with_claude_available(|| false),
     );
     let (status, body) = call(addr, "GET", "/v1/models", TOKEN_A, None);
     assert_eq!(status, 200, "{body}");
