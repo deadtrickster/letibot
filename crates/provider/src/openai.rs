@@ -1727,6 +1727,13 @@ impl OpenAiProvider {
             };
             if let Some(seen) = crate::queue_position::comment(&line) {
                 queue.observe(seen);
+                // A door in its queue restates the place on a beat of its own, which can be faster
+                // than BEAT, so this is the only ask there is for the whole wait. Skipped, a `now`
+                // model switch lands when the door seats the request instead of leaving the line.
+                if on_delta(&Delta::Idle) == StreamFlow::Stop {
+                    aborted = true;
+                    break;
+                }
                 continue;
             }
             if !line.trim().is_empty() {
