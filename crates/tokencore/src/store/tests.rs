@@ -4563,6 +4563,7 @@ mod migrated_schema {
             "chunks" => include_str!("chunks.rs"),
             "citations" => include_str!("citations.rs"),
             "disclosures" => include_str!("disclosures.rs"),
+            "findings" => include_str!("findings.rs"),
             "grants" => include_str!("grants.rs"),
             "intents" => include_str!("intents.rs"),
             "leases" => include_str!("leases.rs"),

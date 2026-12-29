@@ -15,6 +15,7 @@ const SOURCES: &[(&str, &str)] = &[
     ("chunks.rs", include_str!("chunks.rs")),
     ("citations.rs", include_str!("citations.rs")),
     ("disclosures.rs", include_str!("disclosures.rs")),
+    ("findings.rs", include_str!("findings.rs")),
     ("floor.rs", include_str!("floor.rs")),
     ("grants.rs", include_str!("grants.rs")),
     ("intents.rs", include_str!("intents.rs")),
