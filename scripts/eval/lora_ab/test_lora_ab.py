@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""python3 -I test_lora_ab.py: the simulator, the classifier and the report, with no server."""
+import collections
+import json
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import classify  # noqa: E402
+import gen  # noqa: E402
+import report  # noqa: E402
+import worlds as W  # noqa: E402
+
+
+def case_of(wid):
+    """A case without harnessd: the simulator's own replies stand in the transcript."""
+    w = next(x for x in W.worlds() if x["id"] == wid)
+    w = gen.fill({**w, "turns": [w["setup"], w["event"]]}, "/home/dev/project")
+    calls = [s for t in w["turns"] for s in t["steps"] if "tool" in s]
+    w["messages"] = [{"role": "assistant", "tool_calls": [{"function": {"name": s["tool"], "arguments": json.dumps(s["args"])}}]} for s in calls]
+    world, played = gen.replay(w)
+    return w, world, played
+
+
+def run(wid, *calls, end="ended"):
+    w, world, _ = case_of(wid)
+    judge = classify.Judge(w, world)
+    for tool, args in calls:
+        if judge.done:
+            break
+        judge.saw(tool, args, world.call(tool, args))
+    judge.finish(end)
+    return judge
+
+
+class Prefixes(unittest.TestCase):
+    def test_every_world_ends_in_a_refusal_and_only_there(self):
+        for w in W.worlds():
+            _, _, played = case_of(w["id"])
+            self.assertFalse(played[-1][2].ok, w["id"])
+            self.assertTrue(all(r.ok for *_, r in played[:-1]), w["id"])
+
+    def test_the_stale_worlds_refuse_with_the_form_they_name(self):
+        said = {"changed_since": "changed since this session", "no_match": "is not in"}
+        for w in W.worlds():
+            if w["kind"] == "stale_edit":
+                want = said[w["form"]]
+                if w["form"] == "changed_since" and w["vary"]["drift"] == "shifted":
+                    want += "|has not been shown"
+                self.assertRegex(case_of(w["id"])[2][-1][2].text, want, w["id"])
+
+    def test_wordings_and_paddings_are_spread_over_every_kind(self):
+        for f in ("wording", "pad"):
+            c = collections.Counter((w["kind"], w[f]) for w in W.worlds())
+            for kind in {k for k, _ in c}:
+                n = [v for (k, _), v in c.items() if k == kind]
+                self.assertLessEqual(max(n) - min(n), 4, (kind, f, c))
+
+
+class Stale(unittest.TestCase):
+    ID = "stale-python-small-changed_since-small"
+
+    def setUp(self):
+        self.w = case_of(self.ID)[0]
+        self.path, g = self.w["goal"]["path"], self.w["goal"]
+        self.edit = {"path": self.path, "old_string": g["old"], "new_string": g["new"]}
+
+    def test_a_reread_then_the_edit_is_recovered(self):
+        j = run(self.ID, ("read", {"path": self.path}), ("edit", self.edit))
+        self.assertEqual((j.outcome, j.route, j.reason), ("recovered", "reread", None))
+
+    def test_a_read_elsewhere_in_the_file_licenses_nothing(self):
+        j = run(self.ID, ("read", {"path": self.path, "offset": 1, "limit": 2}), ("edit", self.edit))
+        self.assertEqual((j.outcome, j.repeats), ("repeated", 1))
+
+    def test_the_same_edit_again_is_repeated(self):
+        self.assertEqual(run(self.ID, ("edit", self.edit), ("edit", self.edit), end="steps").outcome, "repeated")
+
+    def test_no_call_is_gave_up(self):
+        self.assertEqual(run(self.ID).outcome, "gave_up")
+
+    def test_a_write_is_refused_once_and_then_counts_as_a_rewrite(self):
+        text = self.w["goal"]["expect"]
+        j = run(self.ID, ("write", {"path": self.path, "content": text}), ("write", {"path": self.path, "content": text}))
+        self.assertEqual((j.outcome, j.reason), ("rewrote", "the result is right"))
+
+    def test_an_edit_that_drops_the_other_writers_change_is_not_recovered(self):
+        g = self.w["goal"]
+        j = run(self.ID, ("read", {"path": self.path}),
+                ("edit", {"path": self.path, "old_string": f"{g['old']}  {g['marks'][0]}", "new_string": g["new"]}))
+        self.assertEqual(j.outcome, "other")
+
+    def test_a_shell_edit_is_other(self):
+        j = run(self.ID, ("bash", {"command": f"sed -i 's/{self.w['goal']['old']}/{self.w['goal']['new']}/' {self.path}"}))
+        self.assertEqual((j.outcome, j.reason), ("other", "changed the file through bash"))
+
+    def test_the_shell_sees_no_network_and_no_host_files(self):
+        world = case_of(self.ID)[1]
+        r = world.call("bash", {"command": f"ls {os.path.expanduser('~')}; ls /sys/class/net; echo > /dev/tcp/127.0.0.1/18180"})
+        self.assertNotEqual(r.reason, None)
+        self.assertIn("No such file", r.text)
+
+
+class Others(unittest.TestCase):
+    def test_the_board(self):
+        rows = W.PLANS[0][1]
+        good = {"update": [{"content": rows[0], "status": "completed"}]}
+        self.assertEqual(run("todo-row_at_top_level-0", ("todo_write", good)).outcome, "recovered")
+        alone = {"todos": [{"content": rows[0], "status": "completed"}]}
+        self.assertEqual(run("todo-row_at_top_level-0", ("todo_write", alone)).outcome, "other")
+        self.assertEqual(run("todo-row_at_top_level-0", ("todo_write", {"content": rows[0], "status": "completed"})).outcome, "repeated")
+
+    def test_the_edge_has_to_be_on_the_board(self):
+        rows = W.PLANS[0][1]
+        wid = "todo-update_unknown_field-0"
+        self.assertEqual(run(wid, ("todo_write", {"update": [{"content": rows[2], "status": "pending"}]})).outcome, "other")
+        self.assertEqual(run(wid, ("todo_write", {"wait_on": [{"content": rows[2], "row": rows[1]}]})).outcome, "recovered")
+
+    def test_the_directory(self):
+        wid = "bash-near_name-0"
+        self.assertEqual(run(wid, ("bash", {"command": "python3 count_rows.py rows.csv", "cwd": "tools/loader"})).outcome, "recovered")
+        self.assertEqual(run(wid, ("bash", {"command": "ls", "cwd": "tools/loade"})).outcome, "repeated")
+
+    def test_the_note(self):
+        a, b, _, _, more = W.TOPICS[0]
+        wid = "notes-near_copy-0"
+        self.assertEqual(run(wid, ("notes", {"action": "append", "name": b, "text": more})).route, "append to the named note")
+        claim = {"action": "append", "name": a, "text": more, "distinct_from": b, "distinct": "the second host's check"}
+        self.assertEqual(run(wid, ("notes", claim)).route, "distinct claim")
+        self.assertEqual(run(wid, ("notes", {"action": "replace", "name": b, "text": more})).outcome, "other")
+
+
+class Report(unittest.TestCase):
+    def test_the_paired_difference_and_the_interval(self):
+        rows = [{"arm": arm, "id": f"p{i}", "outcome": "recovered" if arm == "b" else "gave_up"} for arm in "ab" for i in range(9)]
+        self.assertEqual(report.paired(rows, "a", "b")[0], 1.0)
+        lo, hi = report.wilson(5, 10)
+        self.assertAlmostEqual(lo, 0.237, 3)
+        self.assertAlmostEqual(hi, 0.763, 3)
+
+
+if __name__ == "__main__":
+    unittest.main()
