@@ -584,7 +584,7 @@ Close triggers. Any one is enough, and none is an agent's action:
 | The queue landed the owner's branch | package, subagent | merge queue, where `commit_proof` answers |
 | Parent closed | subagent, review | cascade, children first |
 | Idle: no turn in flight, no job running, no input from a head, for `idle_ttl` | package 30 min, subagent 30 min (today's `STALL_MS`), gate 10 min after its run, session never | reaper |
-| Hard TTL since creation or last reopen (`live_since_ms`) | package 24 h, gate 6 h, session never | reaper, and `RuntimeMaxSec=` on a package daemon's scope as the backstop |
+| Hard TTL since creation or last reopen (`live_since_ms`) | package 24 h, gate 6 h, session never; a **standing** owner (a monitor package, `standing` on its row) is exempt | reaper, and `RuntimeMaxSec=` on a package daemon's scope as the backstop — neither applied to a standing owner |
 | Its daemon is gone: the owner row's own `daemon_pid`/`daemon_start` say no process is there, or (on a row with none) `stopped_ms` set, or beat stale and no `harnessd` at that pid | all but an interactive session with a live head elsewhere | box reaper, `vm_reap::daemon_of` reused |
 | Lease not renewed (remote host) | holdings on that host | not built: the home box's reaper, over ssh, while a daemon lives |
 
@@ -600,12 +600,18 @@ The close order, stated once so no invariant has to guess it: the operator's hol
 trigger outright; then a parent's close and the hard TTL fire before the busy check, by design —
 a child does not outlive its parent's compute, and the hard TTL is the backstop a missing caller
 bound needs — and the owner's own jobs end on such a close, because a hard close drains. The hard
-TTL waits for work: a turn in flight or owed, a running subagent, or a job, a card or a limit that
-a session with a head attached waits on. Only the daemon serving the owner sees those, so another
-daemon's pass leaves it alone while its lease is fresh. A job with no head holds nothing off. Only
-then does idleness get a say, and it never fires with a turn in flight or a job running. The
-lease (`lease_ms`) is the clock the idle TTL is measured from and is renewed by activity; the
-hold (`held_until_ms`) is the operator's opt-out and renews nothing.
+TTL waits for work: a turn in flight or owed, a running subagent, a job of its own wherever its
+record is kept, an armed watch of its own (`session_monitor`, live), or a card or a limit that a
+session with a head attached waits on. Only the daemon serving the owner sees the turns and cards,
+so another daemon's pass leaves it alone while its lease is fresh. A standing owner — a monitor
+package, started so because its work IS the watching — is not bound by it at all: the bound exists
+to catch a package nobody is holding, and a watch has no turn to renew a lease with. What a running
+job no longer buys for ever is bought by the word said first: the seat that started the package is
+told an hour before the instant (`PACKAGE_HARD_TTL_ALERT_LEAD_MS`), so a close is never the first
+anyone hears of it. Only then does idleness get a say, and it never fires with a turn in flight or
+a job running — and it closes a standing owner too, because the bound is about age and idleness is
+about nobody caring. The lease (`lease_ms`) is the clock the idle TTL is measured from and is
+renewed by activity; the hold (`held_until_ms`) is the operator's opt-out and renews nothing.
 
 Start grace: a daemon that came up less than 5 minutes ago judges no owner idle or orphaned. Its
 first pass runs before its session is opened, on the lease the previous daemon left. The hard TTL
@@ -625,7 +631,7 @@ in the project file of the daemon that ran them, `projects/<key>.db`. The key is
 folder the daemon was spawned from: `Config::for_the_daemon(cwd)` pins `store_key` before
 `--workspace` is read, and only `--project` overrides it. A worktree daemon spawned from another
 folder writes under that folder's key, not the worktree's, so a reaper looks for an owner's open
-job in every project file (`open_job_elsewhere`).
+job in every project file (`work_elsewhere`, which answers the job and the armed watches together).
 
 Settle triggers:
 
@@ -849,7 +855,8 @@ before it signals, so a plain stop is never turned into a restart by a leftover.
 - **Lifecycle.** A detached job is a holding of its session: the detach writes a `holding` row of
   kind `job` (the stamp and cgroup in `stamp`), the adoption marks it `gone`, and `letibot holds`
   lists it as `job <handle> detached`. A gone daemon does not close an owner that holds one. Its
-  hard TTL still applies, and a closing owner's reap ends it by `(pid, start)`.
+  hard TTL still applies (unless its owner is standing), and a closing owner's reap ends it by
+  `(pid, start)`.
 - **VM.** A VM's jobs cannot outlive the VM. A restart of a VM-placed session ends them, as a
   plain stop does, and says so in one sentence on the log and the status line.
 
@@ -910,8 +917,9 @@ Grace periods, in one place:
 - Each daemon scope keeps `Delegate=yes`, `OOMPolicy=continue`, `--collect`. A package daemon,
   which the bridge starts (`bridge/src/daemon.rs`), adds `-p RuntimeMaxSec=<hard TTL + 1 h>`
   when the user manager takes it. That bound is enforced by the user manager, so it holds with
-  every letibot process wedged. The launcher's own daemons are interactive and carry no bound
-  unless `LETIBOT_SCOPE_RUNTIME_MAX` is set.
+  every letibot process wedged — and it is skipped for a daemon whose owner row is `standing`,
+  since a property the reaper no longer applies would close the monitor anyway. The launcher's own
+  daemons are interactive and carry no bound unless `LETIBOT_SCOPE_RUNTIME_MAX` is set.
 - Inside the delegated tree: `memory.high` on `session.<sid>` (the owner's share), and on
   each `job.<n>` the `memory.max` that exists today plus `memory.oom.group=1`, so a job that
   hits its cap dies whole instead of leaving half a test run.
