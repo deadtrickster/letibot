@@ -1640,6 +1640,8 @@ pub struct AskedMode {
 /// states stay separate in the code ([`App::unconfirmed`]) but the reader needs one word.
 pub const QUEUED: &str = "queued";
 pub const UNCONFIRMED: &str = "queued";
+/// A line the round in flight is asked again with, since it has produced nothing yet.
+pub const SENT: &str = "sent";
 /// A prompt on the queue lane: it opens its own turn once the running one ends.
 pub const AFTER_TURN: &str = "queued for after this turn · alt-↑ edits";
 

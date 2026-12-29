@@ -56,5 +56,5 @@ pub use prefix::{PrefixCheck, PrefixWitness};
 pub use renderer::PromptRenderer;
 pub use resume::RestoreError;
 pub use session_facts::{FACTS_CAP_CHARS, FACTS_HEADER, SessionFacts};
-pub use steering::{ChannelSteering, NoSteering, SteeringMessage, SteeringSource};
+pub use steering::{ChannelSteering, NoSteering, PREFILL_STEERED, SteeringMessage, SteeringSource};
 pub use stream::{AbortCause, IdAccumulator, StreamError, StreamOutcome};

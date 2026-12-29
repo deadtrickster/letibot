@@ -1111,6 +1111,8 @@ struct Live {
     secrets: Vec<OpenSecretAsk>,
     /// A turn still in flight, including a round's tool calls (the hub's rule).
     turn_in_flight: bool,
+    /// That turn's round had produced nothing as of the attach.
+    before_first_output: bool,
     /// The turn running as of the attach, by the daemon's id for it: what an interrupt stops.
     running: Option<String>,
     /// The daemon's own protocol version, read off its `Hello`: the door the queue routes
@@ -1337,6 +1339,10 @@ fn attach_live_as(
         .as_ref()
         .map(|s| snapshot_turn(s))
         .unwrap_or((None, Boundary::Start));
+    let before_first_output = snapshot
+        .as_ref()
+        .and_then(|s| s.turn.as_ref())
+        .is_some_and(|t| t.before_first_output());
     let (open, secrets, turn_in_flight, running, activity) = match &snapshot {
         Some(s) => (
             s.open_decisions.clone(),
@@ -1359,6 +1365,7 @@ fn attach_live_as(
         open,
         secrets,
         turn_in_flight,
+        before_first_output,
         running,
         proto: protocol_version,
         head_id,
@@ -5872,15 +5879,15 @@ fn text_preview(text: &str) -> String {
 }
 
 /// The lane a chat message asked for: `"steer"` joins a running turn at its next step
-/// boundary, `"queue"` - the default, and what an absent field means - waits for that turn's
-/// end. Anything else is refused by name rather than guessed at: the two lanes mean different
+/// boundary, `"queue"` waits for that turn's end, and `None` named no lane - see
+/// [`lane_for`]. Anything else is refused by name rather than guessed at: the two lanes mean different
 /// things and a typo is not a coin toss.
-fn delivery_of(v: &Value) -> Result<PromptDelivery, String> {
+fn delivery_of(v: &Value) -> Result<Option<PromptDelivery>, String> {
     match v.get("delivery") {
-        None | Some(Value::Null) => Ok(PromptDelivery::Queue),
+        None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) => match s.as_str() {
-            "queue" => Ok(PromptDelivery::Queue),
-            "steer" => Ok(PromptDelivery::Steer),
+            "queue" => Ok(Some(PromptDelivery::Queue)),
+            "steer" => Ok(Some(PromptDelivery::Steer)),
             other => Err(format!(
                 "`delivery` is `{other}`: the lanes are `\"steer\"` and `\"queue\"`. Nothing was \
                  sent."
@@ -5892,6 +5899,16 @@ fn delivery_of(v: &Value) -> Result<PromptDelivery, String> {
                 .to_string(),
         ),
     }
+}
+
+/// The lane a prompt travels on. One that named none waits behind a running turn, except while the
+/// round has produced nothing: there it joins the request, as a line typed at a terminal does.
+fn lane_for(asked: Option<PromptDelivery>, before_first_output: bool) -> PromptDelivery {
+    asked.unwrap_or(if before_first_output {
+        PromptDelivery::Steer
+    } else {
+        PromptDelivery::Queue
+    })
 }
 
 /// The one-line fence a steered delivery is announced in: the chat draws where the prompt
@@ -8435,8 +8452,8 @@ fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, owner: bool,
     }
 
     // A chat message is ALWAYS a prompt; cards are answered only through `POST /v1/cards/answer`.
-    // `steer` joins a running turn at its next step boundary, `queue` (the default) waits behind
-    // it.
+    // `steer` joins a running turn at its next step boundary, `queue` waits behind it, and a body
+    // that names neither is `lane_for`'s.
     //
     // A daemon older than `CHAT_HEAD_SINCE` takes this head as a PEER and would sign the person's
     // words as `librechat:<account>`, which the model reads as another agent. Say so and send
@@ -8455,6 +8472,7 @@ fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, owner: bool,
         );
     }
 
+    let delivery = lane_for(delivery, live.before_first_output);
     let steered = delivery == PromptDelivery::Steer && live.turn_in_flight;
     let client_request_id =
         match live
@@ -13271,22 +13289,30 @@ mod tests {
         );
     }
 
-    /// The lane field names its lane or refuses by name: absent and null mean `queue`, the two
+    /// A body that named no lane joins a round that has produced nothing and waits behind one that
+    /// has; a lane named is the lane taken.
+    #[test]
+    fn an_unnamed_lane_joins_a_round_with_no_output_yet() {
+        use PromptDelivery::{Queue, Steer};
+        assert_eq!(lane_for(None, true), Steer);
+        assert_eq!(lane_for(None, false), Queue);
+        assert_eq!(lane_for(Some(Queue), true), Queue);
+        assert_eq!(lane_for(Some(Steer), false), Steer);
+    }
+
+    /// The lane field names its lane or refuses by name: absent and null name none, the two
     /// words mean themselves, and anything else is an error rather than a coin toss.
     #[test]
     fn the_delivery_field_names_its_lane_or_refuses_by_name() {
-        assert_eq!(delivery_of(&json!({})).unwrap(), PromptDelivery::Queue);
-        assert_eq!(
-            delivery_of(&json!({ "delivery": null })).unwrap(),
-            PromptDelivery::Queue
-        );
+        assert_eq!(delivery_of(&json!({})).unwrap(), None);
+        assert_eq!(delivery_of(&json!({ "delivery": null })).unwrap(), None);
         assert_eq!(
             delivery_of(&json!({ "delivery": "steer" })).unwrap(),
-            PromptDelivery::Steer
+            Some(PromptDelivery::Steer)
         );
         assert_eq!(
             delivery_of(&json!({ "delivery": "queue" })).unwrap(),
-            PromptDelivery::Queue
+            Some(PromptDelivery::Queue)
         );
         let why = delivery_of(&json!({ "delivery": "sideways" })).unwrap_err();
         assert!(why.contains("sideways"), "{why}");

@@ -3189,6 +3189,20 @@ impl Hub {
         })
     }
 
+    /// Whether a line of the operator's own waits to join the running turn, without taking it. A
+    /// peer's line and one queued for after the turn do not count.
+    pub fn has_queued_operator_line(&self) -> bool {
+        self.lock().commands.iter().any(|c| {
+            matches!(
+                c.kind,
+                CommandKind::Prompt {
+                    delivery: crate::protocol::PromptDelivery::Steer,
+                    ..
+                }
+            ) && c.peer().is_none()
+        })
+    }
+
     /// What is queued right now: the queue read's rows, prompts only, in the order they will
     /// run. A prompt the running turn or the worker has already taken is not in the queue and
     /// not here - the queue is what has not started.

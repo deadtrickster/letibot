@@ -222,6 +222,15 @@ impl CapturingSink {
         sink
     }
 
+    /// Publish the ending of a round that was cut with nothing said: the turn is over and there is
+    /// no failure to report, so it is not told as an aborted one.
+    fn finish_silent(&mut self) {
+        if let Some(SessionEvent::TurnFinished { finish_reason, .. }) = &mut self.finish {
+            *finish_reason = letibot_sessionlog::event::FinishReason::Eos;
+        }
+        self.finish(false);
+    }
+
     fn take_announced(&mut self) -> Vec<(String, TranscriptItem)> {
         std::mem::take(&mut self.announced)
     }
@@ -372,6 +381,8 @@ enum RoundEnd {
     Again,
     /// A cheap turn that ran out of room or reasoning with nothing kept ends here, unnudged.
     Silent(Box<letibot_turn::TurnMetrics>),
+    /// A cheap turn the operator's line cut before any output: that line opens the next turn.
+    Yielded,
 }
 
 /// The output cap of a turn woken only by passing-by room talk: room for one short reply.
@@ -3098,6 +3109,17 @@ impl Harness {
                         truncated,
                     });
                 }
+                Ok(RoundEnd::Yielded) => {
+                    sink.finish_silent();
+                    self.publish_jobs();
+                    return Ok(Reply {
+                        text: String::new(),
+                        metrics,
+                        rounds: round + 1,
+                        tool_calls,
+                        truncated,
+                    });
+                }
                 Err(e) => {
                     if let HarnessError::Endpoint { .. } = &e {
                         self.retry_request = Some(self.retry_snapshot(round_retry.as_ref()));
@@ -3897,6 +3919,11 @@ impl Harness {
                 | TurnFailure::UnfinishedReasoning { metrics, .. }
                 | TurnFailure::BatchTruncated { metrics, .. },
             ) if self.cheap_turn => return Ok(RoundEnd::Silent(metrics)),
+            Err(TurnFailure::Guard { trip, .. })
+                if self.cheap_turn && trip.code == letibot_turn::PREFILL_STEERED =>
+            {
+                return Ok(RoundEnd::Yielded);
+            }
             // Nothing was committed, so there is no tool-call row to answer and the notice is a user item. Bounded
             // by the engine's own salvage budget: the round after this one either succeeds or comes back as
             // `SalvageExhausted`.
@@ -4259,7 +4286,7 @@ impl Harness {
                 super::prefill_watch::Round {
                     turn: started,
                     spoke: spoke.clone(),
-                    streamed,
+                    streamed: streamed.clone(),
                     progress,
                     said: said.clone(),
                     // The prompt this round sends and what this door holds of it: the bar a door
@@ -4304,10 +4331,13 @@ impl Harness {
             let attempt_host = self.announce_first_byte(first_byte_misses + 1);
             // A local prefill is a read blocked on a server that has said nothing yet, and the
             // stream's per-frame door cannot reach a frame that has not come: until this round
-            // speaks, its read carries the cancel the operator's Esc raises.
+            // speaks, its read carries the cancel the operator's Esc, or their next line, raises.
             let prefill_stop = (self.provider.is_none()
                 && !spoke.load(std::sync::atomic::Ordering::SeqCst))
-            .then(|| self.watch_the_prefill_for_a_stop(spoke.clone()));
+            .then(|| {
+                let lines_cut = matches!(steering, RoundSteering::Hub(_));
+                self.watch_the_prefill_for_a_stop(spoke.clone(), streamed.clone(), lines_cut)
+            });
             let sent_at = std::time::Instant::now();
             let attempted = match &self.provider {
                 None => self
@@ -4400,6 +4430,17 @@ impl Harness {
                         self.read_the_asked_switch(ReadAs::Boundary)?;
                     }
                 }
+            }
+            // The operator typed before the round had produced anything: nothing was committed and
+            // the line is back in `steering`, so the round is asked again at once with it. A cheap
+            // turn ends instead, and the line opens a full turn of its own.
+            if let Err(TurnFailure::Guard { trip, .. }) = &attempted
+                && trip.code == letibot_turn::PREFILL_STEERED
+            {
+                if self.cheap_turn {
+                    break attempted;
+                }
+                continue;
             }
             let Err(TurnFailure::Http(e)) = attempted else {
                 // The new model answered, which is the whole of what a switch had
@@ -7136,6 +7177,12 @@ impl letibot_turn::SteeringSource for RoundSteering {
     fn at_a_step_boundary(&mut self) {
         if let RoundSteering::Hub(h) = self {
             h.at_a_step_boundary();
+        }
+    }
+    fn a_line_waits(&mut self) -> bool {
+        match self {
+            RoundSteering::Hub(h) => h.a_line_waits(),
+            RoundSteering::None => false,
         }
     }
 }

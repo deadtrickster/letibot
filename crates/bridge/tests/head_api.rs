@@ -2132,6 +2132,7 @@ fn a_chats_steer_into_a_running_turn_is_the_operators_words() {
         Some(&chat_lane_body(&model, "open a long turn", None)),
     );
     wait_running_turn(addr, &model);
+    wait_output(&world);
     let steer = request(
         addr,
         "POST",
@@ -7882,11 +7883,12 @@ fn allow_all_from_a_chat_is_refused_by_the_daemon() {
 // ---------------------------------------------------------------------------
 
 /// A turn held in its first round until `gate` opens, then one tool call and the turn's answer.
-/// The gate, not a slow command, keeps the turn running: this world's seat has no shell.
+/// The gate, not a slow command, keeps the turn running: this world's seat has no shell. The round
+/// speaks before it holds, so a line sent meanwhile takes its lane - see [`wait_output`].
 fn held_tool_turn(gate: &Gate) -> Vec<Script> {
     vec![
         Script::HoldAfterFirst {
-            first: String::new(),
+            first: "held-open".into(),
             rest: vec![
                 json!({"choices":[{"delta":{"tool_calls":[{
                     "index": 0,
@@ -7932,6 +7934,75 @@ fn wait_running_turn(addr: SocketAddr, model: &str) -> String {
         );
         std::thread::sleep(Duration::from_millis(25));
     }
+}
+
+/// Wait until the running round has produced output: before that a line joins the request instead of
+/// taking its lane.
+fn wait_output(world: &World) {
+    let hub = world.registry.get(&world.session).expect("the session");
+    letibot_sessionlog::testing::wait_until("the round's first output", || {
+        hub.snapshot().turn.is_some_and(|t| !t.text.is_empty())
+    });
+}
+
+/// A chat line that names no lane, sent before the round has produced anything, is asked at once:
+/// the request is cut and sent again with both lines, and nothing is ever queued.
+#[test]
+fn a_line_sent_in_the_prefill_is_asked_at_once_and_never_queued() {
+    let _env = lock_env();
+    let gate = Gate::new();
+    let world = World::start(
+        "prefillline",
+        vec![
+            Script::HoldAfterFirst {
+                first: String::new(),
+                rest: vec![json!({"choices":[{"delta":{"content":"the-cut-answer"}}]})],
+                gate: gate.clone(),
+            },
+            Script::Text("both-lines-answered".into()),
+        ],
+    );
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let post = |text: &str| {
+        request(
+            addr,
+            "POST",
+            PATH_CHAT,
+            Some(TOKEN_A),
+            Some(&chat_lane_body(&model, text, None)),
+        )
+    };
+    let first = post("FIRST-LINE");
+    wait_running_turn(addr, &model);
+    let second = post("SECOND-LINE");
+    let hub = world.registry.get(&world.session).expect("the session");
+    letibot_sessionlog::testing::wait_until("the second line's row", || {
+        let snap = hub.snapshot();
+        snap.items.iter().any(|i| {
+            i.item
+                .as_ref()
+                .is_some_and(|i| letibot_sessionlog::view::body_of(i).contains("SECOND-LINE"))
+        })
+    });
+    assert!(
+        queue_rows(addr, &model).is_empty(),
+        "the line is not queued"
+    );
+    // The fake serves one connection at a time: the re-ask waits behind the request that was cut.
+    gate.release();
+    for stream in [first, second] {
+        let (status, body) = read_all(stream);
+        assert_eq!(status, 200, "{body}");
+        let content = streamed_content(&sse_chunks(&body));
+        assert!(content.contains("both-lines-answered"), "{content}");
+        assert!(!content.contains("the-cut-answer"), "{content}");
+    }
+    let requests = world.fake.requests();
+    assert_eq!(requests.len(), 2, "cut once and asked again once");
+    assert!(!requests[0].contains("SECOND-LINE"));
+    assert!(requests[1].contains("FIRST-LINE") && requests[1].contains("SECOND-LINE"));
 }
 
 /// `GET /v1/sessions/{model}/queue` as the owner: the waiting rows.
@@ -7994,6 +8065,7 @@ fn a_steer_joins_the_running_turn_and_says_so_first() {
         Some(&chat_lane_body(&model, "open a long turn", None)),
     );
     let turn_id = wait_running_turn(addr, &model);
+    wait_output(&world);
     let steer = request(
         addr,
         "POST",
@@ -8079,6 +8151,7 @@ fn a_queued_prompt_waits_behind_the_turn_then_runs_as_its_own() {
         Some(&chat_lane_body(&model, "open a long turn", None)),
     );
     wait_running_turn(addr, &model);
+    wait_output(&world);
     let second = request(
         addr,
         "POST",
@@ -8167,6 +8240,7 @@ fn a_queued_row_taken_back_before_its_turn_never_reaches_the_model() {
         Some(&chat_lane_body(&model, "open a long turn", None)),
     );
     wait_running_turn(addr, &model);
+    wait_output(&world);
     let second = request(
         addr,
         "POST",
@@ -8245,6 +8319,7 @@ fn a_row_whose_turn_started_is_not_queued() {
         Some(&chat_lane_body(&model, "open a long turn", None)),
     );
     wait_running_turn(addr, &model);
+    wait_output(&world);
     let second = request(
         addr,
         "POST",

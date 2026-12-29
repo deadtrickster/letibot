@@ -559,6 +559,11 @@ pub const FEATURE_QUEUE_PROMPT: &str = "queue_prompt_v1";
 /// opens. A daemon that did not echo it has no such frame.
 pub const FEATURE_USAGE_POLL: &str = "usage_poll_v1";
 
+/// A `Caps.features` string: a steered prompt that arrives before the round's first output cuts the
+/// request and is asked with it. A daemon that did not echo it holds the line for the next step
+/// boundary, so the head must keep saying `queued`.
+pub const FEATURE_PREFILL_STEER: &str = "prefill_steer_v1";
+
 /// A `Caps.features` string a chat head declares when the person it relays holds an owner's
 /// token. A chat head's always-allow glob without it may narrow the rule derived from the call and
 /// never widen it. It is a claim the daemon reads, never one it echoes.
@@ -566,7 +571,11 @@ pub const FEATURE_OWNER_TOKEN: &str = "owner_token_v1";
 
 /// The features this build's daemon understands, and therefore the only ones it echoes. A feature
 /// is a name two builds agree on, which is why the list is here and not read from a head.
-pub const DAEMON_FEATURES: [&str; 2] = [FEATURE_QUEUE_PROMPT, FEATURE_USAGE_POLL];
+pub const DAEMON_FEATURES: [&str; 3] = [
+    FEATURE_QUEUE_PROMPT,
+    FEATURE_USAGE_POLL,
+    FEATURE_PREFILL_STEER,
+];
 
 /// The subset of a head's declared features this daemon accepted.
 pub fn accepted_features(asked: &[String]) -> Vec<String> {
@@ -611,6 +620,7 @@ impl Caps {
             features: vec![
                 FEATURE_QUEUE_PROMPT.to_string(),
                 FEATURE_USAGE_POLL.to_string(),
+                FEATURE_PREFILL_STEER.to_string(),
             ],
             ..Caps::default()
         }

@@ -351,6 +351,19 @@ pub struct TurnView {
     pub began_ms: Option<u64>,
 }
 
+impl TurnView {
+    /// Whether the round in flight has produced nothing yet - no text, no reasoning, no call - so a
+    /// line sent now joins this request instead of waiting behind its answer.
+    pub fn before_first_output(&self) -> bool {
+        matches!(self.state, TurnState::Running)
+            && self.tokens == 0
+            && self.text.is_empty()
+            && self.reasoning.is_empty()
+            && self.raw_calls.is_empty()
+            && self.calls.is_empty()
+    }
+}
+
 /// A head the daemon believes is attached.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HeadPresence {

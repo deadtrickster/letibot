@@ -7,6 +7,10 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 
 use letibot_transcript::{TranscriptItem, UserPart};
 
+/// The code of the [`crate::Trip`] a round ends with when a person's line cut it before any output:
+/// nothing was committed, the line is back in the source, and the caller asks the round again.
+pub const PREFILL_STEERED: &str = "prefill_steered";
+
 /// A message that arrived mid-turn.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SteeringMessage {
@@ -199,6 +203,12 @@ pub trait SteeringSource {
     /// answer costs a read of the whole session - the results a turn may deliver do - gives it
     /// here and on no other poll, so the cost is once per round instead of once per token.
     fn at_a_step_boundary(&mut self) {}
+
+    /// Whether a person's line waits that this source does not hand over in this round. Asked only
+    /// while the round has produced nothing, when such a line still cuts it.
+    fn a_line_waits(&mut self) -> bool {
+        false
+    }
 }
 
 /// Nothing ever arrives. The default for a turn with no head attached.
@@ -332,6 +342,12 @@ impl Pending {
             }
         }
         None
+    }
+
+    /// Whether a person's line is waiting on a round that has produced nothing yet: held here, or
+    /// in a source that keeps it for later. Such a line cuts the round; a notice never does.
+    pub fn cuts_a_prefill(&self, source: &mut dyn SteeringSource) -> bool {
+        self.queued.iter().any(|m| m.from_operator) || source.a_line_waits()
     }
 
     /// Put an urgent message back, for the next [`Self::absorb`] to return. The greedy poll

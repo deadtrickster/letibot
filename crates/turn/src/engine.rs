@@ -26,7 +26,7 @@ use crate::length::{self, EmptyReason, LengthVerdict, SalvageBudget, TurnShape};
 use crate::metrics::{TurnMetrics, cost_from};
 use crate::prefix::{self, PrefixCheck, PrefixWitness};
 use crate::renderer::PromptRenderer;
-use crate::steering::{NoSteering, Pending, SteeringSource};
+use crate::steering::{NoSteering, PREFILL_STEERED, Pending, SteeringSource};
 use crate::stream::{AbortCause, IdAccumulator, StreamError, StreamOutcome};
 
 #[derive(Debug)]
@@ -341,6 +341,9 @@ pub struct TurnEngine {
     pub reuse_turn_id: Option<String>,
     /// Set by a compaction's caller so a stop or `/restart` abandons the summary promptly.
     pub cancel: Option<http::Cancel>,
+    /// Raised beside `cancel` when what cancelled a blocked prefill is a person's line and not a
+    /// stop: the round then ends as [`PREFILL_STEERED`] rather than as an interrupt.
+    pub cut_for_a_line: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl TurnEngine {
@@ -378,6 +381,23 @@ impl TurnEngine {
     /// Whether this turn's caller asked it to stop.
     pub fn cancel_requested(&self) -> bool {
         self.cancel.as_ref().is_some_and(http::Cancel::is_cancelled)
+    }
+
+    /// How a cancelled read ends: a line's cut is a trip the caller asks again after, and anything
+    /// else is the stop it always was.
+    fn cancelled_as(&self) -> (AbortCause, Option<Trip>) {
+        let line = self
+            .cut_for_a_line
+            .as_ref()
+            .is_some_and(|f| f.load(std::sync::atomic::Ordering::SeqCst));
+        if line {
+            (
+                AbortCause::Guard(PREFILL_STEERED.into()),
+                Some(prefill_steered()),
+            )
+        } else {
+            (AbortCause::Steering("cancelled".into()), None)
+        }
     }
 
     /// Take the next round's turn id, or the one a `/retry` kept for the turn it continues.
@@ -463,6 +483,7 @@ impl TurnEngine {
             session: String::new(),
             reuse_turn_id: None,
             cancel: None,
+            cut_for_a_line: None,
         })
     }
 
@@ -895,17 +916,20 @@ impl TurnEngine {
         let wall_ms = started.elapsed().as_millis() as u64;
 
         if let Some(trip) = guard_trip {
-            sink.emit(TurnEvent::Warning {
-                code: trip.code,
-                detail: trip.detail.clone(),
-            });
-            sink.emit(TurnEvent::TurnInterrupted {
-                turn_id: turn_id.clone(),
-                reason: trip.code.to_string(),
-                // Nothing was committed: the generation-prompt tail was never part
-                // of the region, so the transcript is exactly where it was.
-                partial_kept: false,
-            });
+            // A line that cut the prefill interrupts nothing: the caller asks again in this turn.
+            if trip.code != PREFILL_STEERED {
+                sink.emit(TurnEvent::Warning {
+                    code: trip.code,
+                    detail: trip.detail.clone(),
+                });
+                sink.emit(TurnEvent::TurnInterrupted {
+                    turn_id: turn_id.clone(),
+                    reason: trip.code.to_string(),
+                    // Nothing was committed: the generation-prompt tail was never part
+                    // of the region, so the transcript is exactly where it was.
+                    partial_kept: false,
+                });
+            }
             sink.emit(TurnEvent::TurnFinished {
                 turn_id: turn_id.clone(),
                 finish_reason: FinishReason::Aborted,
@@ -1549,6 +1573,10 @@ impl TurnEngine {
         let mut reasoning_guard = TextRepeat::new("reasoning");
         let mut call_guard = TextRepeat::for_calls();
         let mut guard_trip: Option<Trip> = None;
+        // Whether the round has produced anything, and whether a person's line cut it before it had.
+        // An empty delta is a server opening its stream, not output.
+        let mut produced = false;
+        let mut steered = false;
         let cancel = self.cancel.clone();
         let mut on_delta = |d: &Delta| -> StreamFlow {
             if cancel.as_ref().is_some_and(http::Cancel::is_cancelled) {
@@ -1560,6 +1588,10 @@ impl TurnEngine {
             if matches!(d, Delta::Idle) {
                 if let Some(u) = pending.absorb(steering) {
                     urgent = Some(u.text);
+                    return StreamFlow::Stop;
+                }
+                if !produced && pending.cuts_a_prefill(steering) {
+                    steered = true;
                     return StreamFlow::Stop;
                 }
                 return StreamFlow::Continue;
@@ -1586,11 +1618,20 @@ impl TurnEngine {
                     urgent = Some(u.text);
                     return StreamFlow::Stop;
                 }
+                if !produced && pending.cuts_a_prefill(steering) {
+                    steered = true;
+                    return StreamFlow::Stop;
+                }
                 return StreamFlow::Continue;
             }
             if first_byte_ms.is_none() {
                 first_byte_ms = Some(started.elapsed().as_millis() as u64);
             }
+            produced |= match d {
+                Delta::Text(t) | Delta::Reasoning(t) => !t.is_empty(),
+                Delta::ToolCall { .. } => true,
+                _ => false,
+            };
             let tripped = match d {
                 Delta::Text(t) => {
                     sink.emit(TurnEvent::Delta {
@@ -1657,6 +1698,23 @@ impl TurnEngine {
             StreamFlow::Continue
         };
         let failed = backend.complete(&req, &mut on_delta);
+        // Not an interrupt: the turn goes on, so the attempt ends as a retried one does and the
+        // line goes back to the source for the next attempt's first poll.
+        if steered {
+            pending.give_back(steering);
+            self.end_a_failed_attempt(
+                sink,
+                &turn_id,
+                &model,
+                session,
+                started.elapsed().as_millis() as u64,
+                backend,
+            );
+            return Err(TurnFailure::Guard {
+                turn_id,
+                trip: prefill_steered(),
+            });
+        }
         // Whatever the stream returned after the stop, the round ends the way a local guard
         // trip ends it: a named warning, an interrupt, nothing committed.
         if let Some(trip) = guard_trip {
@@ -2195,7 +2253,9 @@ impl TurnEngine {
         let body = match body {
             Ok(body) => body,
             Err(_) if cancel.as_ref().is_some_and(http::Cancel::is_cancelled) => {
-                abort = Some(AbortCause::Steering("cancelled".into()));
+                let (cause, cut) = self.cancelled_as();
+                abort = Some(cause);
+                trip = cut;
                 report_capture(&capture, sink);
                 let chunk = Self::aborted_final_chunk(&acc);
                 let mut outcome = acc.finish(chunk, abort)?;
@@ -2207,7 +2267,9 @@ impl TurnEngine {
 
         let streamed = body.for_each_event(|payload| {
             if cancel.as_ref().is_some_and(http::Cancel::is_cancelled) {
-                abort = Some(AbortCause::Steering("cancelled".into()));
+                let (cause, cut) = self.cancelled_as();
+                abort = Some(cause);
+                trip = cut;
                 return Ok(Flow::Stop);
             }
             // Unconditional, and before anything classifies it: by the time a frame
@@ -2345,6 +2407,16 @@ impl TurnEngine {
                 abort = Some(AbortCause::Steering(urgent.text));
                 return Ok(Flow::Stop);
             }
+            // Nothing generated yet, so a person's line goes into this prompt and not behind its
+            // answer.
+            if acc.n_decoded() == 0
+                && !matches!(chunk, Chunk::Final(_))
+                && pending.cuts_a_prefill(steering)
+            {
+                trip = Some(prefill_steered());
+                abort = Some(AbortCause::Guard(PREFILL_STEERED.into()));
+                return Ok(Flow::Stop);
+            }
 
             if let Chunk::Final(f) = chunk {
                 final_chunk = Some(*f);
@@ -2359,7 +2431,9 @@ impl TurnEngine {
         // exactly as when a frame aborts the loop, and the ladder must not take the round again.
         let streamed = match streamed {
             Err(_) if cancel.as_ref().is_some_and(http::Cancel::is_cancelled) => {
-                abort = Some(AbortCause::Steering("cancelled".into()));
+                let (cause, cut) = self.cancelled_as();
+                abort = Some(cause);
+                trip = cut;
                 Ok(())
             }
             other => other,
@@ -2420,6 +2494,14 @@ impl TurnEngine {
             wall_ms,
             first_byte_ms: outcome.first_byte_ms,
         }
+    }
+}
+
+/// The trip of a round a person's line cut before it produced anything.
+fn prefill_steered() -> Trip {
+    Trip {
+        code: PREFILL_STEERED,
+        detail: "a line arrived before any output: the round is asked again with it".into(),
     }
 }
 

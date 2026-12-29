@@ -31,7 +31,7 @@ pub(crate) fn help_lines_with(
     let rows = [
         (
             "enter",
-            "send what you typed; while a turn runs it is queued as a follow-up",
+            "send what you typed; once a running turn has begun to answer, it is queued as a follow-up",
         ),
         (
             "alt+enter",

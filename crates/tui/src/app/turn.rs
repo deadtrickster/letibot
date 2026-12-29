@@ -126,6 +126,17 @@ pub(crate) struct TurnPane {
 }
 
 impl TurnPane {
+    /// Whether this round has produced nothing yet: no text, no reasoning, no call.
+    pub(crate) fn before_first_output(&self) -> bool {
+        matches!(self.state, Some(TurnState::Running))
+            && self.generated_tokens == 0
+            && self.text.raw().is_empty()
+            && self.reasoning.raw().is_empty()
+            && self.reasoning_base == 0
+            && self.raw_call.is_empty()
+            && self.calls.is_empty()
+    }
+
     /// Does a row this round appended already hold the prose this pane is drawing? The live door closes
     /// the pane's copy when a body lands, but a SNAPSHOT is a replacement: it carries the turn's text
     /// beside rows that already hold their bodies, so a re-attach or a resync is handed it twice.
@@ -325,6 +336,13 @@ impl App {
         t.calls
             .iter()
             .any(|c| !matches!(c.state, CallState::Finished { .. }))
+    }
+
+    /// Whether a steered line joins the request in flight instead of waiting for a step boundary: the
+    /// round has produced nothing, and the daemon said it cuts such a round.
+    pub(crate) fn line_joins_this_round(&self) -> bool {
+        self.accepts(letibot_sessionlog::FEATURE_PREFILL_STEER)
+            && self.turn.as_ref().is_some_and(|t| t.before_first_output())
     }
 
     /// The round's first byte has arrived: a streamed delta on any channel, or a generation
