@@ -1397,8 +1397,16 @@ fn name_intents(program: &str, argv: &[Word]) -> Vec<Intent> {
             // a global option first, and reading argv[0] there saw `-C` and classified
             // the whole call as `Unknown`.
             let (sub, rest) = git_subcommand(argv);
-            let subarg = |i: usize| rest.get(i).copied().unwrap_or("");
+            // The verb of a subcommand that carries it as a WORD (`worktree add`, `reflog expire`):
+            // `git_subcommand` answers one word, so the verb is the second one.
+            let verb = rest.iter().copied().find(|w| !w.starts_with('-'));
             let v = match sub {
+                // `git reflog` shows; `expire` and `delete` throw away. The `reflog-expire` row
+                // that sat in the write arm below could never match, so the destroying verb was a
+                // read - admitted at `always-ask`, where a write never is.
+                "reflog" if matches!(verb, Some("expire") | Some("delete")) => {
+                    vec![ReadFile, WriteFile]
+                }
                 // The read-only porcelain and plumbing: each reads the repository and
                 // changes nothing.
                 "status" | "log" | "diff" | "show" | "blame" | "describe" | "rev-parse"
@@ -1406,6 +1414,10 @@ fn name_intents(program: &str, argv: &[Word]) -> Vec<Intent> {
                 | "rev-list" | "merge-tree" | "ls-tree" | "cat-file" | "diff-tree" | "name-rev"
                 | "count-objects" | "for-each-ref" | "show-ref" | "var" | "cherry"
                 | "version" | "help" | "check-ignore" | "ls-remote" | "fsck" => vec![Inspect],
+                // `git remote` with no verb, or `get-url`, prints what is in `.git/config`, which
+                // the shipped list already preapproves. Reading them as `Network` is what sent a
+                // chained status report to the guard model; `show` is not here, it reads the wire.
+                "remote" if matches!(verb, None | Some("get-url")) => vec![Inspect],
                 // A new repository, on the operator's disk: a write, not a mystery.
                 "init" => vec![WriteFile],
                 // The write half of the plumbing: `update-ref -d` deletes a ref, the rest overwrite,
@@ -1414,37 +1426,11 @@ fn name_intents(program: &str, argv: &[Word]) -> Vec<Intent> {
                 "update-ref" | "update-index" | "symbolic-ref" | "write-tree"
                 | "commit-tree" | "hash-object" | "mktree" | "mktag" | "replace"
                 | "prune" | "prune-packed" | "gc" | "repack" | "pack-refs"
-                | "reflog-expire" | "fast-import" => vec![ReadFile, WriteFile],
-                // Subcommands that both read and write, by their own verb: `worktree add` creates a
-                // directory and a branch, and `stash` with no verb PUSHES. Listing the read verbs
-                // and defaulting to write is the fail-closed direction.
+                | "fast-import" => vec![ReadFile, WriteFile],
+                // Subcommands that read or write by their own verb. Each asks its own question in
+                // [`git_lists`] and defaults to write.
                 "worktree" | "stash" | "config" | "branch" | "notes" | "bisect" => {
-                    // A LISTING verb changes nothing: `branch -a`, `tag -l`, `stash list`,
-                    // `worktree list`. The flags are the verb here, and a bare name beside one is
-                    // the pattern it lists.
-                    let listing = rest.iter().any(|w| {
-                        matches!(
-                            *w,
-                            "-a" | "--all"
-                                | "-r"
-                                | "--remotes"
-                                | "-l"
-                                | "--list"
-                                | "-v"
-                                | "-vv"
-                                | "--verbose"
-                                | "--show-current"
-                                | "--merged"
-                                | "--no-merged"
-                                | "--contains"
-                                | "--points-at"
-                        )
-                    });
-                    if listing
-                        || matches!(subarg(0), "list" | "get" | "get-all" | "show" | "log" | "view")
-                        || (sub == "branch" && rest.is_empty())
-                        || (sub == "config" && rest.len() <= 1)
-                    {
+                    if git_lists(sub, verb, &rest) {
                         vec![Inspect]
                     } else {
                         vec![ReadFile, WriteFile]
@@ -1671,6 +1657,31 @@ fn git_subcommand(argv: &[Word]) -> (&str, Vec<&str>) {
         .filter_map(|w| w.text())
         .collect();
     (sub, rest)
+}
+
+/// The `git config` flags that READ, which the shipped list preapproves. Naming a value writes.
+const GIT_CONFIG_READS: &[&str] = &["--get", "--get-all", "--get-regexp", "--list", "-l"];
+
+/// Whether a git subcommand that can do both is only LISTING, asked of its OWN verb:
+/// `worktree`, `stash`, `notes`, `bisect` and `config` carry it as a WORD, so a listing flag beside
+/// one says nothing (`git worktree add -v <dir>` creates). Both default to write.
+fn git_lists(sub: &str, verb: Option<&str>, rest: &[&str]) -> bool {
+    match sub {
+        // `git worktree` with no verb prints the list, as `git worktree list` does.
+        "worktree" => matches!(verb, None | Some("list")),
+        // The bare `git stash` PUSHES: only the two readers read.
+        "stash" => matches!(verb, Some("list" | "show")),
+        "notes" | "bisect" => matches!(
+            verb,
+            Some("list" | "show" | "log" | "view" | "visual" | "get-ref" | "default-ref")
+        ),
+        // `git config NAME` reads one key; the flag spellings are the same read.
+        "config" => rest.len() <= 1 || rest.iter().any(|w| GIT_CONFIG_READS.contains(w)),
+        // `branch`'s verb IS a flag, and the seed's own reader answers it: `-a` lists, `-v
+        // newbranch` creates, and `--list -D x` deletes whatever `--list` sits beside.
+        "branch" => !crate::permission::git_branch_writes(rest),
+        _ => false,
+    }
 }
 
 /// Whether a stage inside `span` is `git rev-parse` asking the tree where it is -
