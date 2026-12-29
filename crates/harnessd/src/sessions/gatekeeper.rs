@@ -310,6 +310,8 @@ pub fn row(r: &ReviewRow, child: Option<&str>) -> TodoItem {
                 }]
             })
             .unwrap_or_default(),
+        priority: None,
+        raised_by: None,
     }
 }
 

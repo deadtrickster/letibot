@@ -13,6 +13,8 @@ fn the_todos_pane_footer_names_the_keys_the_pane_answers() {
         status: TodoStatus::Pending,
         when: None,
         needs: Vec::new(),
+        priority: None,
+        raised_by: None,
     };
     let mut a = app();
     a.apply(hello(
@@ -327,6 +329,8 @@ fn the_todos_pane_shows_both_sources_and_says_which_is_which() {
                     needs: Vec::new(),
                     content: "seat the tool".into(),
                     status: letibot_sessionlog::event::TodoStatus::Completed,
+                    priority: None,
+                    raised_by: None,
                 },
                 letibot_sessionlog::event::TodoEntry {
                     by: letibot_sessionlog::event::TodoBy::Model,
@@ -334,6 +338,8 @@ fn the_todos_pane_shows_both_sources_and_says_which_is_which() {
                     needs: Vec::new(),
                     content: "render the pane".into(),
                     status: letibot_sessionlog::event::TodoStatus::InProgress,
+                    priority: None,
+                    raised_by: None,
                 },
             ],
         },
@@ -486,6 +492,8 @@ fn the_operator_can_add_and_dispose_of_their_own_todo_rows() {
                 by: TodoBy::Model,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             }],
         },
     )));
@@ -518,6 +526,8 @@ fn the_operator_can_add_and_dispose_of_their_own_todo_rows() {
                     by: TodoBy::Model,
                     when: None,
                     needs: Vec::new(),
+                    priority: None,
+                    raised_by: None,
                 },
                 TodoEntry {
                     content: "ship the parity row".into(),
@@ -525,6 +535,8 @@ fn the_operator_can_add_and_dispose_of_their_own_todo_rows() {
                     by: TodoBy::Operator,
                     when: None,
                     needs: Vec::new(),
+                    priority: None,
+                    raised_by: None,
                 },
             ],
         },
@@ -597,6 +609,8 @@ fn the_todo_header_counts_the_rows_the_pane_draws() {
                 by: TodoBy::Model,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             },
             TodoEntry {
                 content: "one I owe".into(),
@@ -604,6 +618,8 @@ fn the_todo_header_counts_the_rows_the_pane_draws() {
                 by: TodoBy::Operator,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             },
             TodoEntry {
                 content: "started".into(),
@@ -611,6 +627,8 @@ fn the_todo_header_counts_the_rows_the_pane_draws() {
                 by: TodoBy::Operator,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             },
             TodoEntry {
                 content: "finished".into(),
@@ -618,6 +636,8 @@ fn the_todo_header_counts_the_rows_the_pane_draws() {
                 by: TodoBy::Operator,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             },
             TodoEntry {
                 content: "push once CI lands".into(),
@@ -627,6 +647,8 @@ fn the_todo_header_counts_the_rows_the_pane_draws() {
                     handle: "j121".into(),
                 }),
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             },
         ],
     });
@@ -694,6 +716,8 @@ fn a_row_is_set_aside_and_lifted_by_number() {
             by: TodoBy::Operator,
             when: waiting.clone(),
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         }],
     });
     a.key(Key::CtrlT);
@@ -770,6 +794,8 @@ fn a_row_the_model_wrote_can_be_set_aside_by_its_words() {
                 by: TodoBy::Model,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             },
             TodoEntry {
                 content: "mine".into(),
@@ -777,6 +803,8 @@ fn a_row_the_model_wrote_can_be_set_aside_by_its_words() {
                 by: TodoBy::Operator,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             },
         ],
     });
@@ -862,6 +890,8 @@ fn a_row_the_model_wrote_can_be_set_aside_by_its_words() {
             by: TodoBy::parent_of("s-1789462738453908838"),
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         }],
     });
     assert_eq!(a.command("todo postpone told by the parent"), None);
@@ -889,6 +919,8 @@ fn a_cancelled_row_stays_on_the_board_and_is_not_open_work() {
                 by: TodoBy::Model,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             },
             TodoEntry {
                 content: "push leticl to github".into(),
@@ -896,6 +928,8 @@ fn a_cancelled_row_stays_on_the_board_and_is_not_open_work() {
                 by: TodoBy::Operator,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             },
         ],
     });
@@ -981,6 +1015,8 @@ fn a_todo_row_is_drawn_once_under_the_author_that_wrote_it() {
         status: TodoStatus::Pending,
         when: None,
         needs: Vec::new(),
+        priority: None,
+        raised_by: None,
     };
     let mut a = app();
     a.apply(hello(
@@ -1048,6 +1084,8 @@ fn each_half_of_the_board_says_when_it_is_the_empty_one() {
                 needs: Vec::new(),
                 content: "my own row".into(),
                 status: TodoStatus::Pending,
+                priority: None,
+                raised_by: None,
             }],
         },
     )));
@@ -1157,6 +1195,8 @@ fn a_todo_is_painted_by_its_state_in_both_halves() {
                     needs: Vec::new(),
                     content: "seated".into(),
                     status: letibot_sessionlog::event::TodoStatus::Completed,
+                    priority: None,
+                    raised_by: None,
                 },
                 letibot_sessionlog::event::TodoEntry {
                     // A model's plan, which is also the field's serde default.
@@ -1165,6 +1205,8 @@ fn a_todo_is_painted_by_its_state_in_both_halves() {
                     needs: Vec::new(),
                     content: "seating".into(),
                     status: letibot_sessionlog::event::TodoStatus::InProgress,
+                    priority: None,
+                    raised_by: None,
                 },
             ],
         },
@@ -1327,6 +1369,8 @@ fn an_operators_todo_is_on_the_pane_the_moment_it_is_sent() {
             by: letibot_sessionlog::event::TodoBy::Model,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         }],
     });
     // Add one of ours. No `TodosUpdated` is applied afterwards - the row must be on the
@@ -1358,6 +1402,8 @@ fn an_operators_todo_is_on_the_pane_the_moment_it_is_sent() {
             by: letibot_sessionlog::event::TodoBy::Operator,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         }],
     });
     let after = a.screen(110, 30).join("\n");
@@ -1387,6 +1433,8 @@ fn a_condition_is_attached_to_a_row_by_number_and_can_be_taken_off() {
             by: TodoBy::Operator,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         }],
     });
     match a.command("todo when 1 j121") {
@@ -1500,6 +1548,8 @@ fn a_row_filed_from_the_card_can_carry_a_condition() {
                 by: TodoBy::Operator,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             },
             TodoEntry {
                 content: "second".into(),
@@ -1507,6 +1557,8 @@ fn a_row_filed_from_the_card_can_carry_a_condition() {
                 by: TodoBy::Operator,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             },
         ],
     });
@@ -1557,6 +1609,8 @@ fn starter_todos_copy_onto_the_operators_half() {
                 by: letibot_sessionlog::event::TodoBy::Operator,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             },
             letibot_sessionlog::event::TodoEntry {
                 content: "a model row".into(),
@@ -1564,6 +1618,8 @@ fn starter_todos_copy_onto_the_operators_half() {
                 by: letibot_sessionlog::event::TodoBy::Model,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             },
         ],
     });
@@ -1916,6 +1972,8 @@ fn an_operator_row_written_before_the_bound_is_still_movable() {
                 by: TodoBy::Operator,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             }],
         },
     )));
@@ -1949,6 +2007,8 @@ fn a_board_row_with_a_newline_is_drawn_on_one_line() {
                 by: TodoBy::Operator,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             }],
         },
     )));
@@ -1987,6 +2047,8 @@ fn a_long_row_is_drawn_cut_to_the_panes_width() {
                     by: TodoBy::Model,
                     when: None,
                     needs: Vec::new(),
+                    priority: None,
+                    raised_by: None,
                 },
                 TodoEntry {
                     content: "after it".into(),
@@ -1994,6 +2056,8 @@ fn a_long_row_is_drawn_cut_to_the_panes_width() {
                     by: TodoBy::Model,
                     when: None,
                     needs: Vec::new(),
+                    priority: None,
+                    raised_by: None,
                 },
             ],
         },
@@ -2084,6 +2148,8 @@ fn todos_head(rows: &[(letibot_sessionlog::event::TodoBy, &str)]) -> App {
                     status: TodoStatus::Pending,
                     when: None,
                     needs: Vec::new(),
+                    priority: None,
+                    raised_by: None,
                 })
                 .collect(),
         },
@@ -2355,6 +2421,8 @@ fn a_row_that_moves_under_the_overlay_is_drawn_as_it_stands_now() {
                 status: TodoStatus::Completed,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             }],
         },
     )));
@@ -2375,6 +2443,8 @@ fn a_row_that_moves_under_the_overlay_is_drawn_as_it_stands_now() {
                 status: TodoStatus::Pending,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             }],
         },
     )));
@@ -2437,6 +2507,8 @@ fn the_overlay_shows_what_the_row_needs() {
                         handle: "j89".into(),
                     },
                 ],
+                priority: None,
+                raised_by: None,
             }],
         },
     )));
@@ -2502,6 +2574,8 @@ fn an_armed_wait_shows_on_the_row() {
                 needs: vec![TodoNeed::Job {
                     handle: "j55".into(),
                 }],
+                priority: None,
+                raised_by: None,
             },
             TodoEntry {
                 content: "the criterion row".into(),
@@ -2511,6 +2585,8 @@ fn an_armed_wait_shows_on_the_row() {
                 needs: vec![TodoNeed::Child {
                     id: "s-1-sub-9".into(),
                 }],
+                priority: None,
+                raised_by: None,
             },
             TodoEntry {
                 content: "nothing armed".into(),
@@ -2520,6 +2596,8 @@ fn an_armed_wait_shows_on_the_row() {
                 needs: vec![TodoNeed::Row {
                     content: "make tier 1 green".into(),
                 }],
+                priority: None,
+                raised_by: None,
             },
         ],
     });
@@ -2565,6 +2643,8 @@ fn waiting_board(a: &mut App) {
                     question: "which database should staging use?".into(),
                     options: vec!["postgres".into(), "sqlite".into()],
                 }],
+                priority: None,
+                raised_by: None,
             },
             TodoEntry {
                 content: "write the release notes".into(),
@@ -2572,6 +2652,8 @@ fn waiting_board(a: &mut App) {
                 by: TodoBy::Model,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             },
         ],
     });
@@ -2742,6 +2824,8 @@ fn a_question_the_model_takes_back_takes_its_card_and_its_line_down() {
                 by: TodoBy::Model,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             },
             TodoEntry {
                 content: "write the release notes".into(),
@@ -2749,6 +2833,8 @@ fn a_question_the_model_takes_back_takes_its_card_and_its_line_down() {
                 by: TodoBy::Model,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             },
         ],
     });
@@ -2806,6 +2892,8 @@ fn status_head(
                     status: *status,
                     when: None,
                     needs: Vec::new(),
+                    priority: None,
+                    raised_by: None,
                 })
                 .collect(),
         },
@@ -3570,6 +3658,8 @@ fn a_row_waiting_on_another_session_is_drawn_with_the_peer_and_the_ask() {
                     room: "host".into(),
                     question: "which port?".into(),
                 }],
+                priority: None,
+                raised_by: None,
             },
             TodoEntry {
                 content: "write the notes".into(),
@@ -3577,6 +3667,8 @@ fn a_row_waiting_on_another_session_is_drawn_with_the_peer_and_the_ask() {
                 by: TodoBy::Model,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             },
         ],
     });
@@ -3613,6 +3705,8 @@ fn a_row_that_owes_an_answer_is_drawn_as_waiting_on_the_person() {
             by: TodoBy::Model,
             when: None,
             needs: vec![TodoNeed::Owed { ask: 4211 }],
+            priority: None,
+            raised_by: None,
         }],
     });
     a.key(Key::CtrlT);

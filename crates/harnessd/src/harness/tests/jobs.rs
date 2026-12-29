@@ -104,6 +104,8 @@ fn the_evaluator_fires_a_row_whose_handle_is_gone() {
         by: TodoBy::Operator,
         when,
         needs: Vec::new(),
+        priority: None,
+        raised_by: None,
     };
     let waiting_on = |handle: &str| {
         Some(TodoCondition::Job {

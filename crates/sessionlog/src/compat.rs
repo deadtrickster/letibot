@@ -11,8 +11,8 @@ use crate::protocol::{
     FIRST_BYTE_SINCE, FOLD_PROMPT_SIZE_SINCE, HEAD_VISIBILITY_SINCE, MODE_CONFIRM_SEAT_SINCE,
     MODE_WITHDRAW_SINCE, OFFER_NOTICE_SINCE, OPEN_SECRETS_SINCE, OPERATOR_SHELL_INTERRUPT_SINCE,
     OPERATOR_SHELL_STARTED_SINCE, QUEUE_PROMPT_SINCE, QUEUE_READ_SINCE, RESEAT_AT_COMPACTION_SINCE,
-    ROOM_MARKS_SINCE, SEARCH_SINCE, SELECTION_SINCE, SUMMARY_TAIL_SINCE, TURN_ENDED_SINCE,
-    USAGE_POLL_SINCE,
+    ROOM_MARKS_SINCE, SEARCH_SINCE, SELECTION_SINCE, SUMMARY_TAIL_SINCE, TODO_PRIORITY_SINCE,
+    TURN_ENDED_SINCE, USAGE_POLL_SINCE,
 };
 use crate::view::{Snapshot, TurnState};
 
@@ -35,6 +35,16 @@ pub const TODO_BY_PEER_SINCE: u32 = 77;
 pub const OLD_HEAD_INLINE_MAX: u64 = 64 * 1024 * 1024;
 
 pub const SINCE: &[Since] = &[
+    Since {
+        version: TODO_PRIORITY_SINCE,
+        what: "`TodoEntry`'s `priority` and `raised_by`: how much a board row matters (0 urgent, \
+               3 low, absent is the ordinary row) and the seat that raised it on a board that is \
+               not its own. Additive on both halves and left out of the bytes when unset: a head \
+               older than it never sees either key on a plain row, drops both on a row that carries \
+               them, and draws the board in the order it drew it before; a daemon older than it \
+               drops both and keeps the row - nothing here to translate",
+        translated: true,
+    },
     Since {
         version: OFFER_NOTICE_SINCE,
         what: "`NoticeKind::Offer` on a notice row: a head below it is sent the same words as the \
@@ -649,6 +659,8 @@ mod tests {
                 by: TodoBy::Peer("cc@x".into()),
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             }],
         });
         let sent = |head: u32| -> Vec<SessionEvent> {

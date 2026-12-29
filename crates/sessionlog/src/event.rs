@@ -186,7 +186,29 @@ pub struct TodoEntry {
     /// and why an unresolvable one must never read as met.
     #[serde(default)]
     pub needs: Vec<TodoNeed>,
+    /// How much the row matters: [`TODO_PRIORITY_URGENT`] is the top, [`TODO_PRIORITY_LOW`] the
+    /// bottom, and `None` is the ordinary row - what every board held before the word existed, so
+    /// a head that reads one and a head that reads the other draw the same row. A head ORDERS by
+    /// it; nothing here acts on it, which is why no value in the range is a stop. Unset is left out
+    /// of the bytes rather than written `null`, so a plain board is the same JSON every head, every
+    /// fixture and every staging mock already reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u8>,
+    /// The SEAT that raised this row on a board which is not its own - a handle like `cc@rano`.
+    /// `by` says operator or model, and on a shared seat board that does not say which seat; this
+    /// is that word. `None` is a row the board's own author wrote, and is left out of the bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raised_by: Option<String>,
 }
+
+/// The top of the priority scale: a row that is to be worked before the others on its board.
+/// The wire's copy of the store's bound, kept here for the same reason [`TODO_ROW_MAX_BYTES`]
+/// is: a head and the daemon must read one row the same way.
+pub const TODO_PRIORITY_URGENT: u8 = 0;
+
+/// The bottom of the scale. A value above it is not refused here - the tool that accepts the word
+/// is what refuses it by name - so a head sorts on whatever a newer writer sent.
+pub const TODO_PRIORITY_LOW: u8 = 3;
 
 /// A Claude Code seat's own board (`docs/seat-todo.md`), as a head reads it: the handle it is kept
 /// under - `cc@<project>` - and its rows. A seat is not a session, so the head only ever draws one:

@@ -351,6 +351,8 @@ pub fn one_of_each() -> Vec<SessionEvent> {
                     by: TodoBy::Model,
                     when: None,
                     needs: Vec::new(),
+                    priority: None,
+                    raised_by: None,
                 },
                 TodoEntry {
                     content: "render the pane".into(),
@@ -358,6 +360,8 @@ pub fn one_of_each() -> Vec<SessionEvent> {
                     by: TodoBy::Model,
                     when: None,
                     needs: Vec::new(),
+                    priority: None,
+                    raised_by: None,
                 },
             ],
         },

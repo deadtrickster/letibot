@@ -68,6 +68,8 @@ fn seeded(tag: &str) -> (std::path::PathBuf, std::path::PathBuf, String) {
             by: TodoBy::Model,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         }],
     )
     .expect("the todo row");
@@ -197,6 +199,8 @@ fn a_paused_session_is_neither_armed_nor_checked() {
                 by: letibot_sessionlog::event::TodoBy::Operator,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             }],
             moved: Vec::new(),
         }),

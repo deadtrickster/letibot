@@ -62,6 +62,8 @@ fn a_resume_comes_back_with_the_plan_the_model_was_working_from() {
                     by: TodoBy::Model,
                     when: None,
                     needs: Vec::new(),
+                    priority: None,
+                    raised_by: None,
                 },
                 TodoItem {
                     content: "seat the tool".into(),
@@ -69,6 +71,8 @@ fn a_resume_comes_back_with_the_plan_the_model_was_working_from() {
                     by: TodoBy::Model,
                     when: None,
                     needs: Vec::new(),
+                    priority: None,
+                    raised_by: None,
                 },
                 TodoItem {
                     content: "render the pane".into(),
@@ -76,6 +80,8 @@ fn a_resume_comes_back_with_the_plan_the_model_was_working_from() {
                     by: TodoBy::Model,
                     when: None,
                     needs: Vec::new(),
+                    priority: None,
+                    raised_by: None,
                 },
             ],
         )
@@ -182,6 +188,8 @@ fn a_session_with_an_open_plan(tag: &str) -> (TempDir, std::path::PathBuf, Strin
             by: TodoBy::Model,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         }],
     )
     .expect("the todo row");
@@ -228,6 +236,8 @@ fn a_reopened_session_with_a_finished_plan_arms_nothing() {
                 by: TodoBy::Model,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             }],
         )
         .expect("the todo row");
@@ -286,6 +296,8 @@ fn a_row_the_operator_adds_to_an_idle_session_arms_the_clock() {
                 by: WireTodoBy::Operator,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             }],
             moved: Vec::new(),
         },
@@ -334,6 +346,8 @@ fn a_row_the_operator_adds_arms_the_check_sooner_than_the_idle_window() {
                 by: WireTodoBy::Operator,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             }],
             moved: Vec::new(),
         },
@@ -425,6 +439,8 @@ fn a_plan_the_store_refuses_is_said_on_the_hub() {
             by: TodoBy::Operator,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         }],
         &[("a row nobody wrote".into(), TodoStatus::Postponed)],
     );
@@ -444,5 +460,85 @@ fn a_plan_the_store_refuses_is_said_on_the_hub() {
     assert!(
         codes.iter().any(|c| c == "todo_move_unresolved"),
         "a move naming no row was dropped with a stderr line only: {codes:?}"
+    );
+}
+
+/// The head's half of the board, pushed on the frame a head pushes it in: a row with a priority and
+/// the seat that raised it reaches the store with both. The daemon is the only writer a head has, so
+/// a word dropped at this door is a word nobody downstream can put back.
+#[test]
+fn a_pushed_operators_row_keeps_its_priority_and_its_raiser() {
+    let Some(_) = letibot_harnessd::vocab_gguf() else {
+        return;
+    };
+    let (_dir, path, session_id) = a_session_with_an_open_plan("priority-push");
+    let cfg = config(&path, &session_id);
+    let parts = Parts::load(&cfg).expect("the vocabulary must load");
+    let registry = Registry::new();
+    registry
+        .create(&session_id, "", Sessions::wiring(&cfg))
+        .expect("the session is in the registry");
+    let mut sessions =
+        Sessions::open_first(&parts, cfg.clone(), registry).expect("the session opens");
+
+    let out = sessions.dispatch(
+        &session_id,
+        &QueuedCommand {
+            head_id: "test-head".into(),
+            identity: "dead".into(),
+            client_request_id: "req-1".into(),
+            at_seq: 0,
+            enqueued_ms: 0,
+            kind: CommandKind::SetOperatorTodos {
+                items: vec![
+                    TodoEntry {
+                        content: "the gate is red".into(),
+                        status: WireTodoStatus::Pending,
+                        by: WireTodoBy::Operator,
+                        when: None,
+                        needs: Vec::new(),
+                        priority: Some(letibot_sessionlog::event::TODO_PRIORITY_URGENT),
+                        raised_by: Some("cc@letibot".into()),
+                    },
+                    TodoEntry {
+                        content: "an ordinary row".into(),
+                        status: WireTodoStatus::Pending,
+                        by: WireTodoBy::Operator,
+                        when: None,
+                        needs: Vec::new(),
+                        priority: None,
+                        raised_by: None,
+                    },
+                ],
+                moved: Vec::new(),
+            },
+        },
+    );
+    assert!(matches!(out, Outcome::Ignored));
+
+    let rows = Store::open(&path)
+        .expect("the store")
+        .todos(&session_id)
+        .expect("the session's rows");
+    let pushed = rows
+        .iter()
+        .find(|t| t.content == "the gate is red")
+        .unwrap_or_else(|| panic!("the pushed row is on the board: {rows:#?}"));
+    assert_eq!(
+        (pushed.priority, pushed.raised_by.as_deref()),
+        (
+            Some(letibot_tokencore::store::TODO_PRIORITY_URGENT),
+            Some("cc@letibot")
+        ),
+        "**both words cross the wire into the store**: {rows:#?}"
+    );
+    let plain = rows
+        .iter()
+        .find(|t| t.content == "an ordinary row")
+        .expect("the row pushed without them is on the board too");
+    assert_eq!(
+        (plain.priority, plain.raised_by.clone()),
+        (None, None),
+        "and a row pushed without them is stored without them, not with a value invented"
     );
 }

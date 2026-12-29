@@ -995,6 +995,8 @@ fn a_v2_store_is_migrated_and_gains_a_todo_table() {
             by: TodoBy::Model,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         }],
     )
     .unwrap();
@@ -1239,6 +1241,8 @@ fn todos_are_replaced_whole_and_read_back_in_order() {
             by: TodoBy::Model,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         },
         TodoItem {
             content: "seat the tool".into(),
@@ -1246,6 +1250,8 @@ fn todos_are_replaced_whole_and_read_back_in_order() {
             by: TodoBy::Model,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         },
         TodoItem {
             content: "render the pane".into(),
@@ -1253,6 +1259,8 @@ fn todos_are_replaced_whole_and_read_back_in_order() {
             by: TodoBy::Model,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         },
     ];
     s.put_todos("sess-1", &first).unwrap();
@@ -1270,6 +1278,8 @@ fn todos_are_replaced_whole_and_read_back_in_order() {
         by: TodoBy::Model,
         when: None,
         needs: Vec::new(),
+        priority: None,
+        raised_by: None,
     }];
     s.put_todos("sess-1", &second).unwrap();
     assert_eq!(s.todos("sess-1").unwrap(), second);
@@ -1277,6 +1287,133 @@ fn todos_are_replaced_whole_and_read_back_in_order() {
     // An empty write clears; the row remains and answers empty.
     s.put_todos("sess-1", &[]).unwrap();
     assert!(s.todos("sess-1").unwrap().is_empty());
+}
+
+/// A row's `priority` and its raiser survive the store, and a board written before either key
+/// existed reads back exactly as it did. There is NO schema bump for these two and none is wanted:
+/// one board is one JSON blob (`todo.todos_json`), so `serde(default)` is the whole migration - a
+/// v83 row without the keys reads as the plain row it always was, and a board written by a build
+/// that knows them survives a downgrade with the words kept in the blob and unread. The same is
+/// true of `needs`, which arrived the same way with no arm either.
+#[test]
+fn a_rows_priority_and_raiser_survive_the_store_and_an_old_blob_reads_back_plain() {
+    let s = store();
+    let _seeded = seeded(&s);
+
+    // A board the PREVIOUS build wrote, byte for byte: neither key. It reads back as the plain row
+    // - absent is normal, not the bottom of the scale, which is what would otherwise move every
+    // board on the box when the head starts ordering on the word.
+    s
+        .conn()
+        .execute(
+            "INSERT INTO todo (session_id, todos_json, updated_ms) VALUES ('sess-1', ?1, 1)",
+            params![r#"[{"content":"from before","status":"pending","by":"operator","when":null,"needs":[]}]"#],
+        )
+        .unwrap();
+    let old = s.todos("sess-1").unwrap();
+    assert_eq!(old.len(), 1);
+    assert_eq!(old[0].content, "from before");
+    assert_eq!(old[0].status, TodoStatus::Pending);
+    assert_eq!(old[0].by, TodoBy::Operator);
+    assert_eq!(old[0].when, None);
+    assert!(old[0].needs.is_empty());
+    assert_eq!(
+        (old[0].priority, old[0].raised_by.clone()),
+        (None, None),
+        "neither key is a value the store invents"
+    );
+
+    let urgent = TodoItem {
+        content: "the gate is red".into(),
+        status: TodoStatus::InProgress,
+        by: TodoBy::Model,
+        when: None,
+        needs: Vec::new(),
+        priority: Some(TODO_PRIORITY_URGENT),
+        raised_by: Some("cc@rano".into()),
+    };
+    let low = TodoItem {
+        content: "tidy the fixture".into(),
+        status: TodoStatus::Pending,
+        by: TodoBy::Operator,
+        when: None,
+        needs: Vec::new(),
+        priority: Some(TODO_PRIORITY_LOW),
+        raised_by: None,
+    };
+    // And the old board is writable: the whole list is replaced on every write, so the words land
+    // on the rows that carry them.
+    s.put_todos("sess-1", &[urgent.clone(), low.clone()])
+        .unwrap();
+    assert_eq!(
+        s.todos("sess-1").unwrap(),
+        vec![urgent.clone(), low],
+        "both words survive, in the order the board had them"
+    );
+    let raw: String = s
+        .conn()
+        .query_row(
+            "SELECT todos_json FROM todo WHERE session_id = ?1",
+            params!["sess-1"],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(
+        raw.contains(r#""priority":0,"raised_by":"cc@rano""#),
+        "and they are kept as the two keys every reader of the blob looks for: {raw}"
+    );
+}
+
+/// One board, three rows, three shapes: both keys, the number on its own, and neither. The default
+/// is per row, not per board - which is the case that actually happens, because the two words can
+/// land in a build while an older blob on the box still holds rows in any of these shapes, and a
+/// board is one blob written whole.
+#[test]
+fn a_board_mixing_rows_with_and_without_the_two_keys_reads_back_row_by_row() {
+    let s = store();
+    let _seeded = seeded(&s);
+    s
+        .conn()
+        .execute(
+            "INSERT INTO todo (session_id, todos_json, updated_ms) VALUES ('sess-1', ?1, 1)",
+            params![
+                r#"[{"content":"both","status":"pending","by":"model","when":null,"needs":[],"priority":0,"raised_by":"cc@rano"},
+                    {"content":"the number only","status":"pending","by":"model","when":null,"needs":[],"priority":3},
+                    {"content":"neither","status":"pending","by":"model","when":null,"needs":[]}]"#
+            ],
+        )
+        .unwrap();
+    let rows = s.todos("sess-1").unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|r| (r.content.as_str(), r.priority, r.raised_by.as_deref()))
+            .collect::<Vec<_>>(),
+        vec![
+            ("both", Some(TODO_PRIORITY_URGENT), Some("cc@rano")),
+            ("the number only", Some(TODO_PRIORITY_LOW), None),
+            ("neither", None, None),
+        ],
+        "each row keeps its own shape: the board is one blob, not one schema"
+    );
+}
+
+/// A seat's board is the same blob under another key, so the two words cross it the same way - and
+/// a seat board is exactly where `raised_by` matters, since several seats write one board.
+#[test]
+fn a_seat_boards_priority_and_raiser_survive_the_store() {
+    let s = store();
+    let row = TodoItem {
+        content: "answer the ask".into(),
+        status: TodoStatus::Pending,
+        by: TodoBy::Peer("cc@rano".into()),
+        when: None,
+        needs: Vec::new(),
+        priority: Some(TODO_PRIORITY_URGENT),
+        raised_by: Some("cc@letibot".into()),
+    };
+    s.put_seat_todos("cc@proj", std::slice::from_ref(&row))
+        .unwrap();
+    assert_eq!(s.seat_todos("cc@proj").unwrap(), vec![row]);
 }
 
 /// A row's title is what precedes the detail separator - the part the pane draws first - and
@@ -1356,6 +1493,8 @@ fn a_postponed_row_round_trips_through_the_store_and_so_does_lifting_it() {
             handle: "j121".into(),
         }),
         needs: Vec::new(),
+        priority: None,
+        raised_by: None,
     };
     s.put_todos("sess-1", std::slice::from_ref(&set_aside))
         .unwrap();
@@ -1403,6 +1542,8 @@ fn a_cancelled_row_stays_on_the_board_and_the_store_keeps_it() {
         by: TodoBy::Operator,
         when: None,
         needs: Vec::new(),
+        priority: None,
+        raised_by: None,
     };
     s.put_todos("sess-1", std::slice::from_ref(&struck_off))
         .unwrap();
@@ -1438,6 +1579,8 @@ fn a_parents_row_round_trips_with_the_authors_own_string() {
         by: TodoBy::parent_of("s-1789462738453908838"),
         when: None,
         needs: Vec::new(),
+        priority: None,
+        raised_by: None,
     };
     s.put_todos("sess-1", std::slice::from_ref(&told)).unwrap();
     assert_eq!(s.todos("sess-1").unwrap(), vec![told]);
@@ -2524,6 +2667,8 @@ fn an_operator_question_round_trips_and_the_store_counts_who_is_waiting() {
         by: TodoBy::Model,
         when: None,
         needs,
+        priority: None,
+        raised_by: None,
     };
     let asked = TodoNeed::Operator {
         question: "which db?".into(),
@@ -2570,6 +2715,8 @@ fn an_ask_and_an_owed_edge_round_trip_and_an_old_answer_reads() {
         by: TodoBy::Model,
         when: None,
         needs,
+        priority: None,
+        raised_by: None,
     };
     let ask = TodoNeed::Ask {
         ask: 4211,

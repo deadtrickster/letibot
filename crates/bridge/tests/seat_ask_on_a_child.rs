@@ -39,6 +39,8 @@ fn asking_a_child_and_the_operator(child: &str) -> TodoItem {
                 options: vec!["interrupt it".into(), "let it run".into()],
             },
         ],
+        priority: None,
+        raised_by: None,
     }
 }
 

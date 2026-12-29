@@ -51,6 +51,8 @@ fn row(content: &str, status: TodoStatus, needs: Vec<TodoNeed>) -> TodoItem {
         by: TodoBy::Model,
         when: None,
         needs,
+        priority: None,
+        raised_by: None,
     }
 }
 

@@ -359,6 +359,8 @@ fn the_head_hands_the_layer_the_board_and_the_session_and_the_repo_outline() {
                     by: TodoBy::Model,
                     when: None,
                     needs: Vec::new(),
+                    priority: None,
+                    raised_by: None,
                 },
                 TodoEntry {
                     content: "the operator's row".into(),
@@ -366,6 +368,8 @@ fn the_head_hands_the_layer_the_board_and_the_session_and_the_repo_outline() {
                     by: TodoBy::Operator,
                     when: None,
                     needs: Vec::new(),
+                    priority: None,
+                    raised_by: None,
                 },
             ],
         },

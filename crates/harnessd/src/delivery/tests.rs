@@ -34,6 +34,8 @@ fn row(content: &str, when: Option<TodoCondition>, needs: Vec<TodoNeed>) -> Todo
         by: TodoBy::Model,
         when,
         needs,
+        priority: None,
+        raised_by: None,
     }
 }
 

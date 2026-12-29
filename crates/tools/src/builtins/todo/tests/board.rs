@@ -18,6 +18,8 @@ fn a_whole_file_migration_would_wipe_the_state_the_model_set() {
                 by: TodoBy::Operator,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             },
             TodoItem {
                 content: "T2 wire the pane".into(),
@@ -25,6 +27,8 @@ fn a_whole_file_migration_would_wipe_the_state_the_model_set() {
                 by: TodoBy::Operator,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             },
         ]
     };
@@ -66,6 +70,8 @@ fn a_tag_in_the_lines_tail_reaches_the_model_with_no_field_for_it() {
         by: TodoBy::Operator,
         when: None,
         needs: Vec::new(),
+        priority: None,
+        raised_by: None,
     }]);
     let all = b.snapshot();
     // The renderer the model reads.
@@ -95,6 +101,8 @@ fn a_postponed_row_is_marked_in_what_the_model_is_shown() {
             handle: "j121".into(),
         }),
         needs: Vec::new(),
+        priority: None,
+        raised_by: None,
     };
     let all = vec![item("the model's own row", TodoStatus::Pending), set_aside];
 
@@ -142,6 +150,8 @@ fn a_cancelled_row_is_marked_and_the_word_is_not_the_models() {
         by: TodoBy::Operator,
         when: None,
         needs: Vec::new(),
+        priority: None,
+        raised_by: None,
     };
     let all = vec![item("the model's own row", TodoStatus::Pending), struck_off];
 
@@ -259,6 +269,8 @@ fn the_board_returns_the_operators_rows_alongside_the_models() {
         by: TodoBy::Model,
         when: None,
         needs: Vec::new(),
+        priority: None,
+        raised_by: None,
     }]);
     assert_eq!(b.snapshot().len(), 1, "the model's list as given");
 
@@ -268,6 +280,8 @@ fn the_board_returns_the_operators_rows_alongside_the_models() {
         by: TodoBy::Operator,
         when: None,
         needs: Vec::new(),
+        priority: None,
+        raised_by: None,
     }]);
 
     let all = b.snapshot();
@@ -317,6 +331,8 @@ fn the_union_is_two_contiguous_blocks_so_a_half_is_a_suffix_not_a_scatter() {
             by: TodoBy::Model,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         },
         TodoItem {
             content: "m2".into(),
@@ -324,6 +340,8 @@ fn the_union_is_two_contiguous_blocks_so_a_half_is_a_suffix_not_a_scatter() {
             by: TodoBy::Model,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         },
     ]);
     b.set_operator(vec![
@@ -333,6 +351,8 @@ fn the_union_is_two_contiguous_blocks_so_a_half_is_a_suffix_not_a_scatter() {
             by: TodoBy::Operator,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         },
         TodoItem {
             content: "o2".into(),
@@ -340,6 +360,8 @@ fn the_union_is_two_contiguous_blocks_so_a_half_is_a_suffix_not_a_scatter() {
             by: TodoBy::Operator,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         },
     ]);
 
@@ -387,6 +409,8 @@ fn an_operator_block_inside_a_todos_entry_is_refused_by_name() {
         by: TodoBy::Operator,
         when: None,
         needs: Vec::new(),
+        priority: None,
+        raised_by: None,
     }]);
     let mut sink = RecordingToolSink::new();
 
@@ -447,6 +471,8 @@ fn an_unknown_field_other_than_operator_is_refused_too() {
         by: TodoBy::Operator,
         when: None,
         needs: Vec::new(),
+        priority: None,
+        raised_by: None,
     }]);
     let mut sink = RecordingToolSink::new();
     let r = rt.invoke(
@@ -513,6 +539,8 @@ fn a_row_the_operator_wrote_is_moved_by_its_own_words() {
             by: TodoBy::Operator,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         },
         TodoItem {
             content: "push leticl".into(),
@@ -520,6 +548,8 @@ fn a_row_the_operator_wrote_is_moved_by_its_own_words() {
             by: TodoBy::Operator,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         },
     ]);
     let mut sink = RecordingToolSink::new();
@@ -599,6 +629,8 @@ fn a_row_the_operator_wrote_is_moved_by_its_own_words() {
             by: TodoBy::Operator,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         },
         TodoItem {
             content: "same words".into(),
@@ -606,6 +638,8 @@ fn a_row_the_operator_wrote_is_moved_by_its_own_words() {
             by: TodoBy::Operator,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         },
     ]);
     let r = rt.invoke(
@@ -640,6 +674,8 @@ fn moving_a_row_bumps_the_version_once_and_a_no_op_does_not() {
         by: TodoBy::Operator,
         when: None,
         needs: Vec::new(),
+        priority: None,
+        raised_by: None,
     }]);
     let v = b.version();
 
@@ -687,6 +723,8 @@ fn the_nag_says_whose_row_it_is_and_how_to_dispose_of_it() {
         by: TodoBy::Operator,
         when: None,
         needs: Vec::new(),
+        priority: None,
+        raised_by: None,
     }])
     .unwrap();
     assert!(theirs.contains("— the operator's"), "{theirs}");
@@ -717,6 +755,8 @@ fn a_fired_condition_is_cleared_from_the_row_and_nothing_else_moves() {
                 handle: "j121".into(),
             }),
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         },
         TodoItem {
             content: "an ordinary row".into(),
@@ -724,6 +764,8 @@ fn a_fired_condition_is_cleared_from_the_row_and_nothing_else_moves() {
             by: TodoBy::Operator,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         },
     ]);
     let v = b.version();
@@ -767,6 +809,8 @@ fn the_stores_union_is_split_back_into_its_two_halves() {
             by: TodoBy::Model,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         },
         TodoItem {
             content: "the operator's, from the store".into(),
@@ -774,6 +818,8 @@ fn the_stores_union_is_split_back_into_its_two_halves() {
             by: TodoBy::Operator,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         },
     ];
     let b = TodoBoard::new(stored);

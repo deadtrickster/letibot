@@ -526,6 +526,8 @@ fn a_childs_check_names_the_operators_row_first() {
                 by: TodoBy::Operator,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             }],
             &[],
         );

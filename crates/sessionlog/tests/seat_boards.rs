@@ -87,6 +87,8 @@ fn row(content: &str, status: TodoStatus, needs: Vec<TodoNeed>) -> TodoEntry {
         by: letibot_sessionlog::event::TodoBy::Model,
         when: None,
         needs,
+        priority: None,
+        raised_by: None,
     }
 }
 

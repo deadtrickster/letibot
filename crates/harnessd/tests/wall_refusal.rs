@@ -758,6 +758,8 @@ fn the_nag_door_compacts_before_sending_when_the_next_turn_would_not_fit() {
             by: TodoBy::Model,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         }],
     );
     let rel = write_the_big_file(&dir, &mut cfg);
@@ -857,6 +859,8 @@ fn the_wake_door_compacts_before_sending_when_the_next_turn_would_not_fit() {
                 handle: "j-nothing".into(),
             }),
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         }],
     );
     let rel = write_the_big_file(&dir, &mut cfg);

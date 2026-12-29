@@ -544,6 +544,8 @@ fn asking(content: &str, question: &str) -> TodoEntry {
             question: question.into(),
             options: vec!["one".into(), "two".into()],
         }],
+        priority: None,
+        raised_by: None,
     }
 }
 
@@ -555,6 +557,8 @@ fn taken_back(content: &str) -> TodoEntry {
         by: TodoBy::Model,
         when: None,
         needs: Vec::new(),
+        priority: None,
+        raised_by: None,
     }
 }
 

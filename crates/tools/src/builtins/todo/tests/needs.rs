@@ -419,6 +419,8 @@ fn a_need_on_a_row_the_operator_struck_off_says_the_edge_can_never_be_met() {
         by: TodoBy::Operator,
         when: None,
         needs: Vec::new(),
+        priority: None,
+        raised_by: None,
     };
     // The cancelled row is not one the check may ask about, so the plan it is handed is the
     // narrowed one - exactly what `harnessd`'s `the_plan_as_checked` builds.

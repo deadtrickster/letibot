@@ -329,6 +329,8 @@ fn a_needed_completion_wakes_a_root_and_the_held_batch_rides_along() {
             needs: vec![TodoNeed::Job {
                 handle: "j30".into(),
             }],
+            priority: None,
+            raised_by: None,
         }],
     );
     let serv = canned::Canned::serve_replies(vec![a_plain_answer(&parts.vocab, "on it")], 1);

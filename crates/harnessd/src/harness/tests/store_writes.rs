@@ -338,6 +338,8 @@ fn a_todo_write_the_store_refused_is_made_by_the_next_flush() {
         by: TodoBy::Operator,
         when: None,
         needs: Vec::new(),
+        priority: None,
+        raised_by: None,
     }]);
 
     // `open_private`: the refusal has to come from OUTSIDE the harness's connection, and

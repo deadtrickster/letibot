@@ -5113,6 +5113,8 @@ fn asking_row() -> TodoItem {
             question: QUESTION.into(),
             options: OPTIONS.iter().map(|s| s.to_string()).collect(),
         }],
+        priority: None,
+        raised_by: None,
     }
 }
 
@@ -9912,6 +9914,8 @@ fn the_attention_list_has_each_card_once_and_no_external_wait() {
             what: "the forge review".into(),
             since_ms: Some(1_000),
         }],
+        priority: None,
+        raised_by: None,
     };
     let world = World::start_with_seat_board(
         "atcards",
@@ -10737,6 +10741,8 @@ fn board_row(content: &str, status: TodoStatus, by: TodoBy) -> TodoItem {
         by,
         when: None,
         needs: Vec::new(),
+        priority: None,
+        raised_by: None,
     }
 }
 

@@ -14,6 +14,8 @@ fn a_parents_write_upserts_its_own_rows_and_nobody_elses_move() {
             by: TodoBy::Operator,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         },
     ]);
     let author = TodoBy::parent_of("s-1789462738453908838");
@@ -149,6 +151,8 @@ fn a_parent_row_is_nag_worthy_by_construction() {
             by: author.clone(),
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         },
     ];
     let nag = nag_for(&all).expect("a pending parent row is open work");
@@ -180,6 +184,8 @@ fn a_parent_row_is_nag_worthy_by_construction() {
             by: author,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         },
     ]);
     let served: Vec<String> = open_priority(&board.snapshot())
@@ -202,6 +208,8 @@ fn the_reply_names_all_three_authors() {
             by: TodoBy::parent_of("s-1789462738453908838"),
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         },
         TodoItem {
             content: "the operator's".into(),
@@ -209,6 +217,8 @@ fn the_reply_names_all_three_authors() {
             by: TodoBy::Operator,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         },
     ]);
     assert!(shown.contains("— yours"), "{shown}");

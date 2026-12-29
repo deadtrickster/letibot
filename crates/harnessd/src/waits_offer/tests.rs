@@ -15,6 +15,8 @@ fn row(content: &str) -> TodoItem {
         by: letibot_tokencore::store::TodoBy::Model,
         when: None,
         needs: Vec::new(),
+        priority: None,
+        raised_by: None,
     }
 }
 

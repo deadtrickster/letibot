@@ -12,11 +12,19 @@ use crate::view::Snapshot;
 /// Bumped when a frame's meaning changes in a way the other side cannot parse: a new variant is a
 /// deserialisation fault in the middle of a turn. The daemon accepts a differing head and says so,
 /// translates for an older one (`compat::SINCE`), and refuses by name only below `OLDEST_HEAD`.
-pub const PROTOCOL_VERSION: u32 = 99;
+pub const PROTOCOL_VERSION: u32 = 100;
 
 /// The first version whose daemons send `NoticeKind::Offer`: the line a round offered the model,
 /// with its card in `facts`. A head below it is sent the line as the harness's own `User` row.
 pub const OFFER_NOTICE_SINCE: u32 = 99;
+
+/// The first version whose board rows may carry `priority` and `raised_by`: how much the row
+/// matters (0 urgent .. 3 low, absent means normal) and the SEAT that raised it on a board that is
+/// not its own. Additive on both halves and left out of the bytes when unset, so a plain row is
+/// exactly the bytes a head below this already parses. The number moves because a row that DOES
+/// carry them is a row whose bytes changed, and a head below it draws that row with the ordering
+/// and the raiser missing.
+pub const TODO_PRIORITY_SINCE: u32 = 100;
 
 /// The first version whose daemons push [`ServerFrame::RoomChatMarkMoved`]: a pin or a reaction
 /// that moved on a line the operator's room view draws, applied in place instead of waiting for

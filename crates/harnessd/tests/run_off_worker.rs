@@ -159,6 +159,8 @@ fn probe_todo() -> TodoEntry {
         by: TodoBy::Operator,
         when: None,
         needs: Vec::new(),
+        priority: None,
+        raised_by: None,
     }
 }
 

@@ -1811,6 +1811,8 @@ mod tests {
                 },
                 TodoNeed::Child { id: "s-x".into() },
             ],
+            priority: None,
+            raised_by: None,
         };
         let rows = [row];
         let mut v = rows_json(&rows, None);

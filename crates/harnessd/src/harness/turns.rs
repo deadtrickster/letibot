@@ -6542,7 +6542,7 @@ impl Harness {
     }
 
     /// The store's todo shape, as the wire spells it: two types because the two crates cannot share one, and one
-    /// conversion because the fields are the same four words.
+    /// conversion because the two shapes hold the same words.
     pub(crate) fn todo_entry(t: TodoItem) -> TodoEntry {
         TodoEntry {
             content: t.content,
@@ -6673,6 +6673,11 @@ impl Harness {
                 letibot_tokencore::store::TodoStatus::Postponed => WireTodoStatus::Postponed,
                 letibot_tokencore::store::TodoStatus::Cancelled => WireTodoStatus::Cancelled,
             },
+            // Both cross verbatim, the same rule `TodoBy::Peer`'s handle keeps: a head that lost
+            // the priority could not order the board, and one that lost the raiser draws a row
+            // whose ask the operator has nobody to go and ask.
+            priority: t.priority,
+            raised_by: t.raised_by,
         }
     }
 
@@ -9520,5 +9525,36 @@ mod restarting_door_tests {
             &letibot_turn::HttpError::Malformed("stopped".into()),
             false
         ));
+    }
+}
+
+/// The store's row as the wire's, for the two words that arrived at 99: a head that lost the
+/// priority cannot order the board, and one that lost the raiser draws a row whose ask nobody can
+/// be pointed at.
+#[cfg(test)]
+mod todo_row_words_tests {
+    use super::*;
+
+    #[test]
+    fn a_rows_priority_and_raiser_cross_into_the_wire_row() {
+        let row = letibot_tokencore::store::TodoItem {
+            content: "the gate is red".into(),
+            status: letibot_tokencore::store::TodoStatus::InProgress,
+            by: letibot_tokencore::store::TodoBy::Peer("cc@rano".into()),
+            when: None,
+            needs: Vec::new(),
+            priority: Some(letibot_tokencore::store::TODO_PRIORITY_URGENT),
+            raised_by: Some("cc@letibot".into()),
+        };
+        let wire = Harness::todo_entry(row.clone());
+        assert_eq!(wire.priority, row.priority, "the head can order on it");
+        assert_eq!(wire.raised_by, row.raised_by, "and name who raised the row");
+        // The plain row stays plain: nothing is invented on the way out.
+        let plain = Harness::todo_entry(letibot_tokencore::store::TodoItem {
+            priority: None,
+            raised_by: None,
+            ..row
+        });
+        assert_eq!((plain.priority, plain.raised_by), (None, None));
     }
 }

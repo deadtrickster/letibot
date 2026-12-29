@@ -35,6 +35,8 @@ fn asking(row: &str, question: &str) -> TodoItem {
             question: question.into(),
             options: vec!["go ahead".into(), "hold".into()],
         }],
+        priority: None,
+        raised_by: None,
     }
 }
 
@@ -54,6 +56,8 @@ fn world(tag: &str) -> (TempDir, StoreAt, Arc<Registry>) {
                     by: TodoBy::Model,
                     when: None,
                     needs: Vec::new(),
+                    priority: None,
+                    raised_by: None,
                 },
             ],
         )
@@ -67,6 +71,8 @@ fn world(tag: &str) -> (TempDir, StoreAt, Arc<Registry>) {
                 by: TodoBy::Model,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             }],
         )
         .unwrap();
@@ -214,6 +220,8 @@ fn a_question_the_seat_takes_back_is_withdrawn_from_the_head() {
                 by: TodoBy::Model,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             }],
         )
         .unwrap();
@@ -247,6 +255,8 @@ fn asking_a_child_and_the_operator() -> TodoItem {
                 options: vec!["interrupt it".into(), "let it run".into()],
             },
         ],
+        priority: None,
+        raised_by: None,
     }
 }
 

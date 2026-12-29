@@ -98,6 +98,8 @@ fn a_queue_row_is_quiet_while_its_review_is_in_flight() {
         by: TodoBy::Queue,
         when: None,
         needs: Vec::new(),
+        priority: None,
+        raised_by: None,
     };
     assert!(queue_review_in_flight(&queued, &ChildSessions::none()));
     let reviewing = TodoItem {

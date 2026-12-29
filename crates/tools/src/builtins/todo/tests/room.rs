@@ -15,6 +15,8 @@ fn room_row(item: u64, waiting: bool) -> TodoItem {
             item,
             working: waiting,
         }],
+        priority: None,
+        raised_by: None,
     }
 }
 
@@ -90,6 +92,8 @@ fn a_row_the_model_already_wrote_is_reused_and_a_reworded_one_is_left_alone() {
         by: TodoBy::Model,
         when: None,
         needs: Vec::new(),
+        priority: None,
+        raised_by: None,
     };
     // …and a row of its own about something else.
     let unrelated = item("wire the pane", TodoStatus::Pending);

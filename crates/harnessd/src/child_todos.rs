@@ -472,6 +472,8 @@ mod tests {
                     by: TodoBy::Model,
                     when: None,
                     needs: Vec::new(),
+                    priority: None,
+                    raised_by: None,
                 },
                 TodoItem {
                     content: "the operator's".into(),
@@ -479,6 +481,8 @@ mod tests {
                     by: TodoBy::Operator,
                     when: None,
                     needs: Vec::new(),
+                    priority: None,
+                    raised_by: None,
                 },
             ])),
         );

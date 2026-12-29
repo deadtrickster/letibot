@@ -31,6 +31,8 @@ fn asking(row: &str, question: &str) -> TodoItem {
             question: question.into(),
             options: vec!["yes".into(), "no".into()],
         }],
+        priority: None,
+        raised_by: None,
     }
 }
 

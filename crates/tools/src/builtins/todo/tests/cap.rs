@@ -165,6 +165,8 @@ fn a_row_written_before_the_bound_can_still_be_restated_and_moved() {
         by: TodoBy::Model,
         when: None,
         needs: Vec::new(),
+        priority: None,
+        raised_by: None,
     }]);
     let mut sink = RecordingToolSink::new();
 
@@ -261,6 +263,8 @@ fn a_board_holding_completed_rows_accepts_a_new_row_past_the_cap() {
             by: TodoBy::Model,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         })
         .collect();
     for content in ["open one", "open two"] {
@@ -270,6 +274,8 @@ fn a_board_holding_completed_rows_accepts_a_new_row_past_the_cap() {
             by: TodoBy::Model,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         });
     }
     let (rt, board) = runtime_with(rows);
@@ -315,6 +321,8 @@ fn the_open_row_cap_is_still_enforced() {
             by: TodoBy::Model,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         })
         .collect();
     let (rt, board) = runtime_with(rows);
