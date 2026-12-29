@@ -125,6 +125,7 @@ fn activity(busy: bool) -> Activity {
         starting: false,
         remote_control: false,
         working: false,
+        monitors: false,
     }
 }
 
@@ -160,14 +161,34 @@ fn the_notice_is_five_minutes_ahead_of_the_close() {
     assert_eq!(notice_at(&held, &a, closes_at - NOTICE_LEAD_MS), None);
 }
 
-/// A job alone does not hold off the hard TTL: it is the backstop a missing call bound needs. A
-/// working owner does, and so does a daemon that has not opened its sessions yet.
+/// The hard bound is the backstop a missing call bound needs, and it is a bound on an owner that is
+/// NOT working: a job running, a watch armed or a turn in flight all hold it off. What keeps a job
+/// that never ends from holding the bound for ever is not the close - it is the word said an hour
+/// before the instant (`Seat::package_closing_soon`, and `closing_soon` for the judgement).
 #[test]
-fn a_hard_ttl_fires_over_a_job_and_waits_for_work() {
-    let mut o = package("s-1", 0, 60_000);
+fn a_hard_ttl_waits_for_a_job_a_watch_and_a_turn() {
+    let mut o = package("s-1", 3_600_000 - 1_000, 60_000);
+    // The bound runs from an hour ago; the lease is a minute old, so nothing here closes for
+    // idleness and the only arm in question is the hard one.
+    o.live_since_ms = Some(0);
     o.hard_ttl_ms = Some(3_600_000);
-    let busy = activity(true);
-    assert!(close_due(&o, &busy, 3_600_000).is_some());
+    assert!(
+        close_due(&o, &activity(false), 3_600_000).is_some(),
+        "past the bound with nothing running, and it stayed open"
+    );
+    assert!(
+        close_due(&o, &activity(true), 3_600_000).is_none(),
+        "a job running was no reason to leave the package open"
+    );
+    let watching = Activity {
+        monitors: true,
+        ..activity(false)
+    };
+    assert_eq!(
+        close_due(&o, &watching, 3_600_000),
+        None,
+        "a package whose whole work is watching was closed by the bound"
+    );
     let working = Activity {
         working: true,
         ..activity(true)
@@ -178,6 +199,100 @@ fn a_hard_ttl_fires_over_a_job_and_waits_for_work() {
         ..activity(false)
     };
     assert_eq!(close_due(&o, &starting, 3_600_000), None);
+}
+
+/// A standing package - a monitor, started so and never any other way - is not bound by the hard
+/// TTL at all. Nothing else about it changes: the idle TTL and a daemon that is gone keep it.
+#[test]
+fn a_standing_package_is_never_closed_by_the_hard_ttl() {
+    let day = 24 * 60 * 60 * 1000;
+    let mut o = package("s-1", 2 * day - 60_000, 60 * 60 * 1000);
+    o.live_since_ms = Some(0);
+    o.hard_ttl_ms = Some(day);
+    o.standing = true;
+    assert_eq!(
+        close_due(&o, &activity(false), 2 * day),
+        None,
+        "the bound closed a standing package a day past it"
+    );
+    // The very same row without the flag is a package, and a package is bound.
+    o.standing = false;
+    let why = close_due(&o, &activity(false), 2 * day).expect("an ordinary package is bound");
+    assert!(why.starts_with("hard TTL"), "{why}");
+}
+
+/// What the exemption does NOT buy: an owner with nothing running and nothing said for its idle
+/// TTL is closed, standing or not. The bound is about age; idleness is about nobody caring.
+#[test]
+fn a_standing_package_still_closes_when_it_goes_idle() {
+    let day = 24 * 60 * 60 * 1000;
+    let mut o = package("s-1", 0, 30 * 60 * 1000);
+    o.standing = true;
+    o.hard_ttl_ms = Some(day);
+    let why = close_due(&o, &activity(false), 31 * 60 * 1000).expect("idleness closed it");
+    assert!(why.starts_with("idle"), "{why}");
+}
+
+/// Standing is the owner's kind of life, and no open takes it away. The daemon that reopens a
+/// package writes its row from scratch through `owner_for_open`, and a flag lost on the way puts
+/// the monitor back under the bound that killed it once already.
+#[test]
+fn a_reopen_keeps_a_standing_package_standing() {
+    let b = Box_::new("standing-reopen");
+    let store = b.store();
+    let day = 24 * 60 * 60 * 1000;
+    let mut first = crate::lifecycle::owner_for_open(&store, "s-1", OwnerKind::Package, None, 0)
+        .expect("the first open");
+    first.standing = true;
+    store.put_owner(&first).expect("standing");
+    assert!(
+        store.owner("s-1").unwrap().unwrap().standing,
+        "the flag did not survive the row"
+    );
+    store
+        .set_owner_state("s-1", OwnerState::Closed, "let go", day / 2)
+        .expect("closed");
+    let mut row = crate::lifecycle::owner_for_open(&store, "s-1", OwnerKind::Package, None, day)
+        .expect("the reopen");
+    assert!(row.standing, "the reopen dropped the flag");
+    // A fresh lease: the question here is the bound, and an idle close would answer it wrongly.
+    row.lease_ms = 3 * day - 60_000;
+    store.put_owner(&row).expect("live again");
+    let row = store.owner("s-1").unwrap().unwrap();
+    assert!(row.standing, "the flag did not survive the second write");
+    assert_eq!(
+        close_due(&row, &activity(false), 3 * day),
+        None,
+        "the bound came back with the reopen"
+    );
+}
+
+/// A live monitor row IS an armed watch, and `activity` reads it: a package whose whole job is the
+/// watching has no turn and no job for the reaper to find, which is how one came to be closed
+/// mid-watch on 2026-12-29.
+#[test]
+fn an_armed_monitor_is_activity_and_a_retired_one_is_not() {
+    let b = Box_::new("armed-watch");
+    let store = b.store();
+    let o = package("s-1", 0, 60_000);
+    store.put_owner(&o).expect("the owner");
+    let places = b.places();
+    assert!(
+        !activity(&store, &o, &places).monitors,
+        "a package with no watch was read as armed"
+    );
+    store
+        .put_monitor("s-1", "the-pr", "{}", "d-1", 60_000)
+        .expect("the watch");
+    assert!(
+        activity(&store, &o, &places).monitors,
+        "a live watch was not seen as work"
+    );
+    store.end_monitor("s-1", "the-pr").expect("retired");
+    assert!(
+        !activity(&store, &o, &places).monitors,
+        "a retired watch still held the bound off"
+    );
 }
 
 /// The hard TTL runs from the last return to live, not from creation: otherwise every resume of
@@ -206,8 +321,9 @@ fn a_reopened_package_older_than_hard_ttl_is_not_closed() {
     store.reopen_owner("s-1", reopen_at).expect("reopened");
     let row = store.owner("s-1").unwrap().unwrap();
     assert_eq!(close_due(&row, &activity(true), reopen_at + 60_000), None);
-    // And the bound still holds a day after the reopen.
-    assert!(close_due(&row, &activity(true), reopen_at + day).is_some());
+    // And the bound still holds a day after the reopen, with nothing running on it.
+    let why = close_due(&row, &activity(false), reopen_at + day).expect("the bound came back");
+    assert!(why.starts_with("hard TTL"), "{why}");
 }
 
 /// A close that follows a reopen waits its work grace again: the grace runs from the LAST close,
@@ -449,9 +565,10 @@ fn a_record_with_no_process_behind_it_closes_the_owner() {
 }
 
 /// A daemon that restarted keeping a job is not a daemon that is gone: the owner stays live for
-/// the next one, and its hard TTL still applies.
+/// the next one. The kept job is work, so the hard bound waits for it exactly as it waits for a
+/// job still running - and the bound closes the owner once the job is gone.
 #[test]
-fn a_kept_job_holds_its_owner_across_the_restart_and_the_hard_ttl_still_closes_it() {
+fn a_kept_job_holds_its_owner_across_the_restart_and_the_hard_ttl_waits_for_it() {
     let mut o = package("s-1", 0, 60 * 60 * 1000);
     let a = Activity {
         daemon: Some(false),
@@ -464,9 +581,17 @@ fn a_kept_job_holds_its_owner_across_the_restart_and_the_hard_ttl_still_closes_i
     );
     o.hard_ttl_ms = Some(3_600_000);
     assert!(
-        close_due(&o, &a, 3_600_000).is_some(),
-        "the hard TTL did not"
+        close_due(&o, &a, 3_600_000).is_none(),
+        "the hard TTL closed an owner over a job the restart kept alive"
     );
+    // The job ends. The daemon is still gone, and now the bound has its say.
+    let ended = Activity {
+        daemon: Some(false),
+        kept: true,
+        ..activity(false)
+    };
+    let why = close_due(&o, &ended, 3_600_000).expect("the bound fired once the job was gone");
+    assert!(why.starts_with("hard TTL"), "{why}");
 }
 
 // ---------------------------------------------------------------- the hands

@@ -42,7 +42,9 @@ CREATE TABLE IF NOT EXISTS owner (
     -- this owner's own daemon, when it recorded itself: pid and /proc start time (schema 59),
     -- so the daemon-gone trigger never reads another repo's daemon as this one's
     daemon_pid   INTEGER,
-    daemon_start INTEGER
+    daemon_start INTEGER,
+    -- a standing owner: the hard TTL never closes it (schema 85). 0 = the ordinary bound applies.
+    standing     INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS owner_by_state ON owner (state);
 CREATE INDEX IF NOT EXISTS owner_by_parent ON owner (parent_id);
@@ -314,6 +316,9 @@ pub struct OwnerRow {
     /// time, which together name one process and refuse a reused pid.
     pub daemon_pid: Option<u32>,
     pub daemon_start: Option<u64>,
+    /// A standing owner — a monitor package, started so and never any other way. The hard TTL does
+    /// not close it; the idle TTL and a daemon that is gone still do. `false` is every other owner.
+    pub standing: bool,
 }
 
 impl OwnerRow {
@@ -339,6 +344,7 @@ impl OwnerRow {
             last_closed_ms: None,
             daemon_pid: None,
             daemon_start: None,
+            standing: false,
         }
     }
 
@@ -472,7 +478,7 @@ pub struct ReapEvent {
 
 const OWNER_COLUMNS: &str = "id, kind, parent_id, repo, state, held_until_ms, lease_ms, idle_ttl_ms, \
                              hard_ttl_ms, closed_ms, closed_why, landed_sha, settled_ms, created_ms, \
-                             live_since_ms, last_closed_ms, daemon_pid, daemon_start";
+                             live_since_ms, last_closed_ms, daemon_pid, daemon_start, standing";
 
 fn owner_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<OwnerRow> {
     let kind: String = r.get(1)?;
@@ -498,6 +504,7 @@ fn owner_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<OwnerRow> {
         last_closed_ms: r.get(15)?,
         daemon_pid: r.get::<_, Option<i64>>(16)?.map(|p| p as u32),
         daemon_start: r.get::<_, Option<i64>>(17)?.map(|s| s as u64),
+        standing: r.get::<_, i64>(18)? != 0,
     })
 }
 
@@ -535,8 +542,8 @@ impl Store {
             "INSERT INTO owner (id, kind, parent_id, repo, state, held_until_ms, lease_ms,
                                 idle_ttl_ms, hard_ttl_ms, closed_ms, closed_why, landed_sha,
                                 settled_ms, created_ms, live_since_ms, last_closed_ms,
-                                daemon_pid, daemon_start)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+                                daemon_pid, daemon_start, standing)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
              ON CONFLICT(id) DO UPDATE SET
                kind = excluded.kind, parent_id = excluded.parent_id, repo = excluded.repo,
                state = excluded.state, held_until_ms = excluded.held_until_ms,
@@ -545,7 +552,7 @@ impl Store {
                closed_why = excluded.closed_why, landed_sha = excluded.landed_sha,
                settled_ms = excluded.settled_ms, live_since_ms = excluded.live_since_ms,
                last_closed_ms = excluded.last_closed_ms, daemon_pid = excluded.daemon_pid,
-               daemon_start = excluded.daemon_start",
+               daemon_start = excluded.daemon_start, standing = excluded.standing",
             params![
                 o.id,
                 o.kind.word(),
@@ -565,6 +572,7 @@ impl Store {
                 o.last_closed_ms,
                 o.daemon_pid,
                 o.daemon_start.map(|s| s as i64),
+                o.standing as i64,
             ],
         )?;
         Ok(())
@@ -799,6 +807,33 @@ mod tests {
         let back = s.owner("s-1").unwrap().unwrap();
         assert_eq!(back.state, OwnerState::Live);
         assert_eq!(back.closed_ms, Some(500), "the close is a fact");
+    }
+
+    /// Standing is a column of its own and the upsert keeps it. It is the flag that says the hard TTL
+    /// may not close this owner, and the row is rewritten by every daemon that serves it - so a write
+    /// that dropped the flag would put a monitor package back under the bound it was started to escape.
+    #[test]
+    fn a_standing_owner_reads_back_standing() {
+        let s = store();
+        let mut o = OwnerRow::live("s-1", OwnerKind::Package, None, 100);
+        assert!(!o.standing, "an ordinary owner is not standing");
+        s.put_owner(&o).expect("the owner");
+        assert!(!s.owner("s-1").unwrap().unwrap().standing);
+        o.standing = true;
+        s.put_owner(&o).expect("the standing write");
+        assert!(
+            s.owner("s-1").unwrap().unwrap().standing,
+            "the flag did not reach the row"
+        );
+        // And a later write of the row as it reads - a daemon stamping itself onto it, which is what an
+        // open does - carries it.
+        let mut stamped = s.owner("s-1").unwrap().unwrap();
+        stamped.daemon_pid = Some(4242);
+        stamped.daemon_start = Some(99);
+        s.put_owner(&stamped).expect("the daemon's write");
+        let back = s.owner("s-1").unwrap().unwrap();
+        assert!(back.standing, "a later write dropped the flag");
+        assert_eq!(back.daemon_pid, Some(4242));
     }
 
     /// A holding's key is `(owner, kind, host, handle)`: writing it twice is one row, and a row

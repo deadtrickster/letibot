@@ -170,3 +170,46 @@ fn the_words_name_which_half_has_not_happened() {
     let words = finished.words();
     assert!(words.contains("nothing pushed for 3h00m"), "{words}");
 }
+
+/// The hard bound is said to the seat that started the package an hour before it falls, so a close
+/// is never the first anyone hears of it - and an owner whose instant has already gone by is answered
+/// too, because the reaper left it open with something running and that is worth knowing.
+#[test]
+fn a_package_at_its_hard_bound_is_named_an_hour_ahead() {
+    let day = PACKAGE_HARD_TTL_MS;
+    let opened = 10 * day;
+    let at = opened + day;
+    assert_eq!(
+        closing_soon(opened, Some(day), false, at - 2 * HOUR),
+        None,
+        "two hours off is not news yet"
+    );
+    assert_eq!(
+        closing_soon(opened, Some(day), false, at - HOUR),
+        Some(ClosingSoon {
+            closes_at: at,
+            in_ms: HOUR,
+            ttl_ms: day
+        }),
+        "the lead is an hour, to the minute"
+    );
+    assert_eq!(
+        closing_soon(opened, Some(day), false, at + HOUR),
+        Some(ClosingSoon {
+            closes_at: at,
+            in_ms: -HOUR,
+            ttl_ms: day
+        }),
+        "a bound spent while something ran went unsaid"
+    );
+}
+
+/// What answers `None`: a standing owner, which the bound does not apply to and so has no instant
+/// to warn about, and an owner with no hard TTL at all - a session, which is the operator's to end.
+#[test]
+fn an_owner_the_bound_does_not_apply_to_has_nothing_to_warn_about() {
+    let day = PACKAGE_HARD_TTL_MS;
+    let at = 10 * day + day;
+    assert_eq!(closing_soon(10 * day, Some(day), true, at), None);
+    assert_eq!(closing_soon(10 * day, None, false, at), None);
+}

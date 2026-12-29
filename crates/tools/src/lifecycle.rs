@@ -461,10 +461,19 @@ impl Found {
 pub const PACKAGE_IDLE_TTL_MS: i64 = 30 * 60 * 1000;
 /// A gate run's own: its work is done the moment its landing ends, so it is closed sooner.
 pub const GATE_IDLE_TTL_MS: i64 = 10 * 60 * 1000;
-/// The hard bound on a package that is not working - the backstop a missing call bound needs.
+/// The hard bound on a package that is not working - the backstop a missing call bound needs. It
+/// fires on an owner with no turn, no job and no armed watch; one that is working is left open and
+/// its starter was told an hour before the instant ([`PACKAGE_HARD_TTL_ALERT_LEAD_MS`]), and a
+/// standing owner ([`OwnerRow::standing`]) is not bound by it at all.
 pub const PACKAGE_HARD_TTL_MS: i64 = 24 * 60 * 60 * 1000;
 /// And a gate run's.
 pub const GATE_HARD_TTL_MS: i64 = 6 * 60 * 60 * 1000;
+/// How far ahead of that bound the seat that started the package is told. The bound is a backstop,
+/// and a backstop that fires without a word is how a standing monitor died mid-work on 2026-12-29
+/// (`design/gap-followups.md`): the close was correct by the rule and useless to everyone. An hour
+/// is long enough to hold the package, promote it or land it, and the seat's own sweep runs far
+/// inside it.
+pub const PACKAGE_HARD_TTL_ALERT_LEAD_MS: i64 = 60 * 60 * 1000;
 
 // --------------------------------------------------------- what a package is meant to carry
 
@@ -605,6 +614,44 @@ pub fn stall_of(
     })
 }
 
+/// A package whose hard bound is inside [`PACKAGE_HARD_TTL_ALERT_LEAD_MS`]: the instant the reaper
+/// would close it, and how far off that is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClosingSoon {
+    /// `live_since + hard_ttl`, on the owner row's own clock. A sender keys its one notice on this:
+    /// the same instant is the same alert, and a reopen re-stamps `live_since` into a new one.
+    pub closes_at: i64,
+    /// How long from the reading's instant the reaper would close it. Negative means the instant has
+    /// passed and the owner is still open, which is only true while something is running.
+    pub in_ms: i64,
+    /// The bound itself, for the words.
+    pub ttl_ms: i64,
+}
+
+/// Is this owner's hard bound inside the alert's lead? `None` for a standing owner, the one the
+/// bound does not apply to, and for an owner with no hard TTL (a session). An owner whose instant
+/// has already gone by is still answered: the reaper left it open because a turn, a job or a watch
+/// was running, and the starter is owed to know the bound is spent rather than learn it at the next
+/// close that does come.
+pub fn closing_soon(
+    live_since_ms: i64,
+    hard_ttl_ms: Option<i64>,
+    standing: bool,
+    now_ms: i64,
+) -> Option<ClosingSoon> {
+    if standing {
+        return None;
+    }
+    let ttl_ms = hard_ttl_ms?;
+    let closes_at = live_since_ms + ttl_ms;
+    Some(ClosingSoon {
+        closes_at,
+        in_ms: closes_at.saturating_sub(now_ms),
+        ttl_ms,
+    })
+    .filter(|c| c.in_ms <= PACKAGE_HARD_TTL_ALERT_LEAD_MS)
+}
+
 /// The owner row an open writes: a new one, or the row this id already has with the operator's
 /// hold, the landing and the creation kept and its state `live` again - which is what a resume of
 /// a closed owner is (`docs/lifecycle.md` d.3). The TTLs come from the kind, so a session that
@@ -636,6 +683,10 @@ pub fn owner_for_open(
         row.held_until_ms = was.held_until_ms;
         row.landed_sha = was.landed_sha;
         row.parent_id = was.parent_id;
+        // Standing is the owner's own kind of life and no open takes it away: the daemon that
+        // reopens a monitor package writes its row from scratch, and dropping this would put it
+        // back under the bound that killed it.
+        row.standing = was.standing;
         // The close is a fact, and a resume does not rewrite it: a row that lost `closed_ms` on
         // its way back to `live` would make `letibot gc --log` answer nothing about why it was
         // shut, and the plan would count a first close that never happened. The latest close

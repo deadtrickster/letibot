@@ -121,6 +121,7 @@ fn a_takeover_stops_the_live_original_and_starts_in_its_worktree() {
             None,
             None,
             true,
+            false,
         )
         .expect("`takeover` stops the live original and starts here");
     let session = started["session"]

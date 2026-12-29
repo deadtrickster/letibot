@@ -118,7 +118,7 @@ fn running_job(store: &Store, dir: &Path, real: &Path, known: &mut Vec<u32>) -> 
 
 /// The open process rows a store holds for one session: its own routed `process` table, and every
 /// project file of a split set, because the rows live in the file of the daemon that ran them
-/// (`open_job_elsewhere`'s reason one question over).
+/// (`work_elsewhere`'s reason one question over).
 fn open_processes_of(store: &Store, id: &str) -> Vec<ProcessRecord> {
     let mut out = store
         .processes_of(id)
