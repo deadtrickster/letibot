@@ -39,6 +39,8 @@ mod tests_disks;
 #[cfg(test)]
 mod tests_docker;
 #[cfg(test)]
+mod tests_item_caps;
+#[cfg(test)]
 mod tests_work;
 pub mod units;
 pub mod work;
@@ -463,6 +465,142 @@ pub const GATE_IDLE_TTL_MS: i64 = 10 * 60 * 1000;
 pub const PACKAGE_HARD_TTL_MS: i64 = 24 * 60 * 60 * 1000;
 /// And a gate run's.
 pub const GATE_HARD_TTL_MS: i64 = 6 * 60 * 60 * 1000;
+
+// --------------------------------------------------------- what a package is meant to carry
+
+/// How many work items one package carries (the operator's rule). A package that keeps taking items
+/// stops being one reviewable branch and becomes a queue nobody is holding, so the cap is a door's
+/// refusal and not advice: see [`item_refusal`].
+pub const PACKAGE_ITEM_CAP: usize = 3;
+/// How long past its FIRST item a package may still be handed one. Three items in about this much
+/// time is what one package is worth; past it the next item is a package of its own.
+pub const PACKAGE_ITEM_WINDOW_MS: i64 = 2 * 60 * 60 * 1000;
+/// How long a package may be silent - no turn, nothing pushed - before the operator is told ONCE.
+/// It is deliberately longer than [`PACKAGE_IDLE_TTL_MS`]: a package that is merely resting is
+/// closed by the reaper, and only one that something is holding open reaches this.
+pub const PACKAGE_SILENCE_ALERT_MS: i64 = 3 * 60 * 60 * 1000;
+
+/// Why a package will not take another item. Two reasons because the rule has two halves: a package
+/// that has carried enough, and a package whose time is up whatever it carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemRefusal {
+    /// It already carries `carried`, which is [`PACKAGE_ITEM_CAP`].
+    Full { carried: usize },
+    /// Its first item landed `since_ms` ago: past [`PACKAGE_ITEM_WINDOW_MS`].
+    PastWindow { since_ms: i64 },
+}
+
+impl ItemRefusal {
+    /// The words back to whoever handed the item in. It names the rule, the number, and the move
+    /// that works, because a refusal with no way out turns every package into a question asked back.
+    pub fn words(&self) -> String {
+        match self {
+            ItemRefusal::Full { carried } => format!(
+                "a package carries {PACKAGE_ITEM_CAP} items and this one carries {carried}: start \
+                 this as a package of its own, or land what it has first.",
+            ),
+            ItemRefusal::PastWindow { since_ms } => format!(
+                "this package is {} past its first item and the window is {}: one package is one \
+                 branch, not a running list. Land it or close it, then start the next item as a \
+                 package of its own.",
+                human_millis(*since_ms as u64),
+                human_millis(PACKAGE_ITEM_WINDOW_MS as u64),
+            ),
+        }
+    }
+}
+
+/// Whether this package may take one more item right now. `carried` is what it already holds - the
+/// brief that opened it is item one - and `first_item_ms` is when that first item landed.
+/// A package with no recorded first item takes the item and starts its clock: this door has simply
+/// not seen one yet, which is not a reason to refuse.
+pub fn item_refusal(
+    carried: usize,
+    first_item_ms: Option<i64>,
+    now_ms: i64,
+) -> Option<ItemRefusal> {
+    if carried >= PACKAGE_ITEM_CAP {
+        return Some(ItemRefusal::Full { carried });
+    }
+    let Some(first) = first_item_ms else {
+        return None;
+    };
+    let since = now_ms.saturating_sub(first);
+    (since >= PACKAGE_ITEM_WINDOW_MS).then_some(ItemRefusal::PastWindow { since_ms: since })
+}
+
+/// A package that has neither turned nor pushed for [`PACKAGE_SILENCE_ALERT_MS`]: the fact behind
+/// one operator-visible alert. Read it from the records the door already has; nothing here runs a
+/// command or asks a daemon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stall {
+    /// The last turn it took, as this box's clock had it. `None` = none this record has.
+    pub last_turn_ms: Option<i64>,
+    /// The last push its work made. `None` = never, which is the case the operator most needs to
+    /// hear about: a package that thought and said nothing.
+    pub last_push_ms: Option<i64>,
+    /// The reading's own instant, so the words and the numbers come from one moment.
+    pub now_ms: i64,
+    /// When this became true: the later of the two stamps plus [`PACKAGE_SILENCE_ALERT_MS`]. A
+    /// sender keys its one notice on it - the same instant is the same alert, so a pass that runs
+    /// again in a minute says nothing - and a turn or a push moves it, arming the next episode.
+    pub due_ms: i64,
+}
+
+impl Stall {
+    /// How long it has been silent: since the later of its turn and its push.
+    pub fn silent_ms(&self) -> i64 {
+        let last = [self.last_turn_ms, self.last_push_ms]
+            .into_iter()
+            .flatten()
+            .max()
+            .unwrap_or(self.now_ms);
+        self.now_ms.saturating_sub(last)
+    }
+
+    /// The alert's one line. It says WHICH of the two has not happened, for as long as each has
+    /// gone without, because "silent" alone cannot tell a stalled package from a finished one.
+    pub fn words(&self) -> String {
+        let gone = |ms: Option<i64>, said: &str| match ms {
+            Some(at) => format!(
+                "{said} for {}",
+                human_millis(self.now_ms.saturating_sub(at) as u64)
+            ),
+            None => format!("{said} since it opened"),
+        };
+        format!(
+            "silent for {}: {}, {}",
+            human_millis(self.silent_ms() as u64),
+            gone(self.last_turn_ms, "no turn"),
+            gone(self.last_push_ms, "nothing pushed"),
+        )
+    }
+}
+
+/// Is this package stalled, on the two stamps a door can read? A push resets the clock, because a
+/// push is the work arriving. A package with neither stamp has no clock to run and answers `None`:
+/// nothing is known about it, and "nothing is known" is not an alert to raise.
+pub fn stall_of(
+    last_turn_ms: Option<i64>,
+    last_push_ms: Option<i64>,
+    now_ms: i64,
+) -> Option<Stall> {
+    let last = match (last_turn_ms, last_push_ms) {
+        (Some(turn), Some(push)) => turn.max(push),
+        (Some(turn), None) => turn,
+        (None, Some(push)) => push,
+        (None, None) => return None,
+    };
+    if now_ms.saturating_sub(last) < PACKAGE_SILENCE_ALERT_MS {
+        return None;
+    }
+    Some(Stall {
+        last_turn_ms,
+        last_push_ms,
+        now_ms,
+        due_ms: last + PACKAGE_SILENCE_ALERT_MS,
+    })
+}
 
 /// The owner row an open writes: a new one, or the row this id already has with the operator's
 /// hold, the landing and the creation kept and its state `live` again - which is what a resume of
