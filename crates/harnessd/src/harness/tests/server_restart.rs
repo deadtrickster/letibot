@@ -55,6 +55,9 @@ struct Server {
     port: u16,
     /// Rounds carrying [`ASK`] that reached it.
     asked: Arc<AtomicUsize>,
+    /// Summary turns that reached it, counted apart from the rounds: the fold is the call the turn
+    /// makes for itself, and a test of its rule counts those and nothing else.
+    summaries: Arc<AtomicUsize>,
     /// Starts the clock of a server that is away from the first.
     begin: std::sync::mpsc::Sender<()>,
 }
@@ -63,6 +66,11 @@ impl Server {
     /// The turn starts now: a session that was slow to open must not eat the outage.
     fn begin(&self) {
         let _ = self.begin.send(());
+    }
+
+    /// How many summary turns reached it, cut or answered.
+    fn summary_asks(&self) -> usize {
+        self.summaries.load(Ordering::SeqCst)
     }
 }
 
@@ -169,6 +177,8 @@ fn server(cut: Cut, times: usize, down: Duration) -> Server {
     let port = listener.as_ref().unwrap().local_addr().unwrap().port();
     let asked = Arc::new(AtomicUsize::new(0));
     let seen = asked.clone();
+    let summaries = Arc::new(AtomicUsize::new(0));
+    let fold = summaries.clone();
     let mut left = times;
     let (begin, begun) = std::sync::mpsc::channel();
     let mut away_until: Option<Instant> = None;
@@ -206,8 +216,12 @@ fn server(cut: Cut, times: usize, down: Duration) -> Server {
                     answers(&mut s);
                 } else {
                     seen.fetch_add(1, Ordering::SeqCst);
+                    let record = body.contains("Write the record in exactly these sections");
+                    if record {
+                        fold.fetch_add(1, Ordering::SeqCst);
+                    }
                     if left == 0 {
-                        match body.contains("Write the record in exactly these sections") {
+                        match record {
                             true => answers_with(&mut s, RECORD),
                             false => answers(&mut s),
                         }
@@ -225,7 +239,12 @@ fn server(cut: Cut, times: usize, down: Duration) -> Server {
             }
         }
     });
-    Server { port, asked, begin }
+    Server {
+        port,
+        asked,
+        summaries,
+        begin,
+    }
 }
 
 fn own_box(tag: &str, port: u16) -> OwnBox {
@@ -767,6 +786,14 @@ fn a_restart_that_lost_the_delta_state_is_sent_the_full_body_once() {
     assert_eq!(failed(&h.hub), Vec::<String>::new());
 }
 
+/// A conversation big enough that `compact` has to ask the door for a record of it.
+fn history_to_fold(h: &mut Harness) {
+    for n in 0..6 {
+        h.record_notice(&format!("{ASK} {n} {}", "x ".repeat(40_000)))
+            .expect("a history row");
+    }
+}
+
 /// A compaction's summary is a call of its own, outside the turn loop: it waits its server out too.
 #[test]
 fn a_summary_whose_server_restarted_is_asked_again_and_the_fold_lands() {
@@ -776,10 +803,7 @@ fn a_summary_whose_server_restarted_is_asked_again_and_the_fold_lands() {
         let mut cfg = config(&own, &format!("s-fold-{cut:?}"));
         cfg.context_window = Some(1_000_000);
         let mut h = open(cfg);
-        for n in 0..6 {
-            h.record_notice(&format!("{ASK} {n} {}", "x ".repeat(40_000)))
-                .expect("a history row");
-        }
+        history_to_fold(&mut h);
         let out = h.compact();
         assert!(
             out.is_ok(),
@@ -790,6 +814,86 @@ fn a_summary_whose_server_restarted_is_asked_again_and_the_fold_lands() {
         assert_eq!(count(&h, "self_door_back"), 1, "{cut:?}");
         assert!(!kept(&h, HALF), "{cut:?}");
     }
+}
+
+/// The pool drain of [`a_round_cut_seven_times_is_sent_an_eighth_time_and_answers`], on the call
+/// the turn makes for itself: seven restarts under one summary. It used to stop at four resends
+/// and fail the fold, which is a session losing its whole transcript's record to the door. The
+/// rule is the round's now: a cut is sent again however often it comes, and the restart window is
+/// the only bound.
+#[test]
+fn a_summary_cut_seven_times_is_asked_an_eighth_and_the_fold_lands() {
+    const CUTS: usize = 7;
+    let srv = server(Cut::MidStream, CUTS, Duration::from_millis(200));
+    let own = own_box("restart-fold-seven", srv.port);
+    let mut cfg = config(&own, "s-fold-seven");
+    cfg.context_window = Some(1_000_000);
+    let mut h = open(cfg);
+    history_to_fold(&mut h);
+    let out = h.compact();
+    let asked = srv.summary_asks();
+    assert!(
+        out.is_ok(),
+        "seven cuts of the summary failed the fold after {asked} send(s): {:?}",
+        out.err().map(|e| e.to_string())
+    );
+    // Seven cuts need eight sends; the bound this replaces stopped at four resends.
+    assert!(
+        asked > CUTS,
+        "the summary was sent {asked} time(s); seven cuts need eight sends"
+    );
+    assert_eq!(failed(&h.hub), Vec::<String>::new());
+    assert!(!kept(&h, HALF), "what a cut sent is kept nowhere");
+}
+
+/// The door is UP: its health route answers the whole time while the request is lost mid-answer,
+/// which is a router in front of a pool dropping one connection. A round is resent for that; a
+/// summary was not — its wait only began once the door stopped answering its probe, so the cut
+/// that costs a round nothing ended a fold.
+#[test]
+fn a_summary_cut_by_a_door_that_stays_up_is_resent_and_the_fold_lands() {
+    const CUTS: usize = 6;
+    let listener = TcpListener::bind("127.0.0.1:0").expect("an ephemeral port");
+    let port = listener.local_addr().unwrap().port();
+    let fold = Arc::new(AtomicUsize::new(0));
+    let seen = fold.clone();
+    std::thread::spawn(move || {
+        for s in listener.incoming() {
+            let Ok(mut s) = s else { continue };
+            let Some((line, body)) = read_request(&mut s) else {
+                continue;
+            };
+            if line.starts_with("GET ") {
+                reply(&mut s, "200 OK", "application/json", "{}");
+            } else if body.contains("Write the record in exactly these sections")
+                && seen.fetch_add(1, Ordering::SeqCst) < CUTS
+            {
+                let half =
+                    format!("data: {{\"choices\":[{{\"delta\":{{\"content\":\"{HALF}\"}}}}]}}\n\n");
+                let _ = s.write_all(format!("{STREAM}{half}").as_bytes());
+                let _ = s.flush();
+                // Let the delta be read as said, then close: no finish_reason, no [DONE]. The
+                // connection is dropped and the listener stays up, answering every probe.
+                std::thread::sleep(Duration::from_millis(50));
+            } else {
+                answers_with(&mut s, RECORD);
+            }
+        }
+    });
+    let own = own_box("restart-fold-up", port);
+    let mut cfg = config(&own, "s-fold-up");
+    cfg.context_window = Some(1_000_000);
+    let mut h = open(cfg);
+    history_to_fold(&mut h);
+    let out = h.compact();
+    let asked = fold.load(Ordering::SeqCst);
+    assert!(
+        out.is_ok(),
+        "a door that was up the whole time failed the fold after {asked} send(s): {:?}",
+        out.err().map(|e| e.to_string())
+    );
+    assert!(asked > CUTS, "the summary was sent {asked} time(s)");
+    assert_eq!(failed(&h.hub), Vec::<String>::new());
 }
 
 /// `--prompt` has no worker loop behind it: the run serves its own park, and answers.
