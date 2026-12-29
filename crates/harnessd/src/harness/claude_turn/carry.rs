@@ -347,7 +347,7 @@ mod tests {
                 decision: None,
             },
             TranscriptItem::Notice {
-                kind: NoticeKind::Monitor,
+                kind: letibot_transcript::NoticeKind::Monitor,
                 text: "monitor `build` fired\nwith details nobody asked for".into(),
                 facts: None,
             },
