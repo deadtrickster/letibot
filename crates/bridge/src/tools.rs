@@ -4876,19 +4876,16 @@ mod tests {
     /// `extraction: out` collects; a refusal is the collect naming what is missing, never a success.
     #[test]
     fn a_firecode_package_is_collected_only_when_its_work_is_out() {
-        use std::os::unix::fs::PermissionsExt as _;
         let root = letibot_sessionlog::testing::scratch_root()
             .join(format!("fc-collect-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let bin = root.join("firecode");
         let write = |body: &str, code: i32| {
-            std::fs::write(
+            crate::testing::write_stub(
                 &bin,
-                format!("#!/bin/sh\n[ \"$#\" -eq 0 ] && exit 0\necho '{body}'\nexit {code}\n"),
-            )
-            .unwrap();
-            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+                &format!("#!/bin/sh\n[ \"$#\" -eq 0 ] && exit 0\necho '{body}'\nexit {code}\n"),
+            );
         };
         // `out`: collected, and the answer carries the extraction.
         write(

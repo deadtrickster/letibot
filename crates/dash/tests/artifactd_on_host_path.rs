@@ -3,7 +3,6 @@
 //!
 //! Driven as a box drives it: `letibot-dash once` with a bare unit-like `PATH` and a fixture `$HOME`.
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -75,8 +74,9 @@ fn a_bare_artifactd_resolves_through_the_hosts_path() {
     let root = scratch("found");
     let home = fixture(&root, "[\"~/tools\"]");
     let probe = home.join("tools/letibot-dash-probe-artifactd");
-    std::fs::write(&probe, "#!/bin/sh\necho \"$@\" > \"$HOME/published\"\n").unwrap();
-    std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // `write_exec` and not `write_stub`: the probe's run publishes, and the publication the test
+    // reads has to be the one `letibot-dash` made from the host's path.
+    letibot_tools::testing::write_exec(&probe, b"#!/bin/sh\necho \"$@\" > \"$HOME/published\"\n");
     // Not on /usr/bin:/bin, so only the host's path can find it.
     assert!(
         Command::new("/bin/sh")

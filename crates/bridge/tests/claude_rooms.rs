@@ -57,7 +57,7 @@ fn a_claude_session_is_one_seat_reached_by_id_and_by_name() {
     let bin = std::env::temp_dir().join(format!("claude-rooms-bin-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&bin);
     std::fs::create_dir_all(&bin).expect("the fake's directory");
-    std::fs::copy(FAKE, bin.join("claude")).expect("the fake claude");
+    letibot_tools::testing::copy_exec(&bin.join("claude"), std::path::Path::new(FAKE));
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut dirs = vec![bin.clone()];
     dirs.extend(std::env::split_paths(&path));

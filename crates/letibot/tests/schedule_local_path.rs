@@ -4,7 +4,6 @@
 //! Driven as the coordinator drives it: `letibot-multi schedule exec <run dir>` with a bare
 //! daemon-like `PATH` and a fixture `$HOME`.
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 fn scratch() -> PathBuf {
@@ -36,8 +35,9 @@ fn a_local_scheduled_command_resolves_through_the_hosts_path() {
     )
     .unwrap();
     let probe = tools.join("letibot-sched-probe");
-    std::fs::write(&probe, "#!/bin/sh\ntouch ran-here\n").unwrap();
-    std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // `write_exec` and not `write_stub`: the probe's run touches the mark the test looks for, so a
+    // run of its own would be the touch that proves nothing.
+    letibot_tools::testing::write_exec(&probe, b"#!/bin/sh\ntouch ran-here\n");
 
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

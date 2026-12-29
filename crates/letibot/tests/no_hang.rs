@@ -4,7 +4,6 @@
 // Every case is a systemd user manager or scope, which the launcher never asks for on macOS.
 #![cfg(target_os = "linux")]
 
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex, mpsc};
@@ -109,21 +108,16 @@ fn scratch(tag: &str) -> PathBuf {
 
 /// The binary under test, put beside the stubs under the name the launcher resolves.
 ///
-/// A link when the filesystems allow it, else a copy made by a CHILD process: this test binary
-/// forks constantly, a fork inherits an open write fd until it execs, and exec'ing the name then
-/// fails with `ETXTBSY` - which is the flake. The writer has to be a process of its own.
+/// A link when the filesystems allow it, else an install by `copy_exec`: this test binary forks
+/// constantly, a fork inherits an open write fd until it execs, and exec'ing the name then fails
+/// with `ETXTBSY` - which is the flake. The copy is written under a temp name and renamed, so the
+/// name the launcher resolves never exists while a descriptor holds it open for writing.
 fn letibot_multi(bin: &Path) -> PathBuf {
     let me = bin.join("letibot-multi");
     let built = Path::new(env!("CARGO_BIN_EXE_letibot-multi"));
     if std::fs::hard_link(built, &me).is_err() {
-        let copied = std::process::Command::new("cp")
-            .arg(built)
-            .arg(&me)
-            .status()
-            .expect("cp runs");
-        assert!(copied.success(), "the binary is copied: {copied:?}");
+        letibot_tools::testing::copy_exec(&me, built);
     }
-    std::fs::set_permissions(&me, std::fs::Permissions::from_mode(0o755)).expect("executable");
     me
 }
 

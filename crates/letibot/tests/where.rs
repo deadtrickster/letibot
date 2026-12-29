@@ -96,10 +96,10 @@ fn where_prints_the_bridges_socket_and_ensure_starts_that_daemon() {
     // launcher looks for it. COPIED, not linked: `current_exe()` resolves the link, and the
     // daemon binary is looked for beside it — which would be another `harnessd` than the stub.
     let me = bin.join("letibot-multi");
-    std::fs::copy(env!("CARGO_BIN_EXE_letibot-multi"), &me).expect("the binary is copied");
-    use std::os::unix::fs::PermissionsExt as _;
-    let mode = std::fs::Permissions::from_mode(0o755);
-    std::fs::set_permissions(&me, mode).expect("the copy is executable");
+    letibot_tools::testing::copy_exec(
+        &me,
+        std::path::Path::new(env!("CARGO_BIN_EXE_letibot-multi")),
+    );
 
     // Every value is a path in the fixture - `$HOME` included - so nothing here can reach the
     // operator's own store, log or runtime directory. Held under the one env lock for the test's
@@ -263,9 +263,10 @@ fn the_launcher_socket_equals_where_json() {
     letibot_tools::testing::write_stub(&bin.join("room"), "#!/bin/sh\nexit 0\n");
     letibot_tools::testing::write_stub(&bin.join("head-stub"), "#!/bin/sh\necho head \"$@\"\n");
     let me = bin.join("letibot-multi");
-    std::fs::copy(env!("CARGO_BIN_EXE_letibot-multi"), &me).expect("the binary is copied");
-    use std::os::unix::fs::PermissionsExt as _;
-    std::fs::set_permissions(&me, std::fs::Permissions::from_mode(0o755)).expect("executable");
+    letibot_tools::testing::copy_exec(
+        &me,
+        std::path::Path::new(env!("CARGO_BIN_EXE_letibot-multi")),
+    );
     let room = dir.join("room.sock");
     let _room = std::os::unix::net::UnixListener::bind(&room).expect("bind the room");
 

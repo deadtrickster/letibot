@@ -85,7 +85,7 @@ fn a_daemon_that_ends_in_its_first_second_is_quoted_from_its_record() {
 
     // It ended by a status, having said why: the refusal has the status, its own words, and the
     // record's last lines.
-    std::fs::copy(&exits, bin.join("harnessd")).expect("the stub is the daemon");
+    letibot_tools::testing::copy_exec(&bin.join("harnessd"), &exits);
     let e = daemon::ensure_with(
         &worktree,
         None,
@@ -120,7 +120,7 @@ fn a_daemon_that_ends_in_its_first_second_is_quoted_from_its_record() {
 
     // Killed, with a word to nobody: the status says so, and the record the daemon wrote before
     // it died is what the refusal has to go on.
-    std::fs::copy(&killed, bin.join("harnessd")).expect("the stub is the daemon");
+    letibot_tools::testing::copy_exec(&bin.join("harnessd"), &killed);
     let e = daemon::ensure_with(
         &worktree,
         None,
