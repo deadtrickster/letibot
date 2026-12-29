@@ -16,7 +16,7 @@ use letibot_tools::remote::Hosts;
 
 use crate::daemon;
 use crate::diff;
-use crate::head::{self, Attention, Head, Turn};
+use crate::head::{self, Attention, CardSettled, Head, Turn};
 
 /// The default approval point. `writes-allowed` is the point whose grant scope is
 /// *session*, so an approval a person gives once covers that class of call - and exec,
@@ -3774,6 +3774,27 @@ pub fn wait_with(
         // session's model - needs no second call to ask what happened.
         Attention::Trouble(t) => (40, t.to_json().to_string()),
         Attention::Timeout => (30, String::new()),
+    }
+}
+
+/// Wait for ONE open card to leave one session, rather than for the session itself: the card is
+/// gone the moment somebody answers it, it expires, or the session withdraws it. The same codes as
+/// [`wait`]: `0` the card is gone, `20` no daemon or the connection ended, `30` the deadline passed
+/// with the card still open. A caller that routed the card to somebody else - a scheduler asking
+/// its row's owner - waits here, so an open card is not a failure of the caller's making.
+pub fn wait_card(worktree: &str, session: &str, req_id: &str, deadline: Instant) -> (i32, String) {
+    let d = match daemon::resolve(Path::new(worktree)) {
+        Ok(d) => d,
+        Err(e) => return (20, e),
+    };
+    let h = match Head::attach_watching(&d, session) {
+        Ok(h) => h,
+        Err(e) => return (20, daemon::saying_how_it_ended(&d.socket, e)),
+    };
+    match h.wait_card(req_id, deadline) {
+        CardSettled::Settled => (0, String::new()),
+        CardSettled::Open => (30, String::new()),
+        CardSettled::Gone(why) => (20, daemon::saying_how_it_ended(&d.socket, why)),
     }
 }
 
