@@ -29,10 +29,14 @@ room {"verb": "read", "room": "host", "check": true}
 room {"verb": "roster", "room": "host"}
 ```
 
-A param the verb does not read is refused at the door, naming the verb that would read it. Only
-`attachments`, `evidence` and `check` were refused that way, and 74 calls went through answering ok
-with a param dropped - 45 of them losing part of the message, usually a `says` on a `say`. `body`
-stays the alias of `text` on a `say` (and `text` of `body` on a `post`).
+A param the verb does not read is not dropped in silence any more. When it is plainly the message -
+`says`, `body`, `question`, `topic` on a verb that carries a line - it is folded into the verb's own
+words field, after what the caller wrote there, and the result says it was folded: 74 calls went
+through answering ok with a param dropped, 45 of them losing part of the message, usually a `says`
+on a `say`. A param that points at a thing (`item`, `room`, `evidence`, `check`) is refused, and the
+refusal is one sentence and ONE corrected call - the same call without the param it cannot use.
+Every other refusal of the door is the same shape: no lists of alternatives to choose between.
+`body` stays the alias of `text` on a `say` (and `text` of `body` on a `post`).
 
 `roster` lists who is in a room, one row per member, offline ones included and marked: the printed
 handle `name@box` `to` takes, the kind (`session`, `external`, `operator`), connected or offline,
@@ -239,10 +243,12 @@ The question is posted as a message addressed to the target, with a `ref`
 number `read {"thread": N}` shows. A top-level session is a SERVICE: it is expected to be running and
 one that stopped is a fault the operator repairs, so liveness never settles an ask - it only escalates.
 A subagent, the operator's seat, an unknown or ambiguous handle and another host's session are refused
-by name, and so is a target that cannot see the room: the refusal names the dm (`room: dm` with
-`to`) or an `invite`, and not `host`, which a package has no seat in - the two refusals between them
-left a package asking its lead nowhere at all. The same asker, target and question already open is
-THAT ask and not a second one, so several rows carry one id and one settle releases them all.
+by name. A target that cannot see the room is not refused: the question is held in the dm instead -
+the one room no project decides - and the answer says `delivered by dm to X (X cannot see <room>)`.
+A refusal there derailed whole turns: a package sent to `host` by it had no seat in `host`, and 30
+asks of a lead over 2026-12-27 to 12-29 went from one refusal to the other. The same asker, target
+and question already open is THAT ask and not a second one, so several rows carry one id and one
+settle releases them all.
 `todo_write` makes the same ask for a row, before it writes the edge, so every refusal reaches the
 model in that call:
 
@@ -1113,11 +1119,13 @@ top row of the session's chain, and a package's chain ends in the seat - no row 
 row the store holds is the package itself. Its workspace keys the room, exactly as a top-level
 session's does, and a child of it hangs off the same row: a package in a worktree, or in a review
 clone under a temp dir, is in the project's room and in no room of its own.
-- **Never the host room.** Every other seat on the box may post in `host`; a package may not, and its
-`room` tool refuses a frame that names it, saying where it does have a seat and naming the dm as the
-door to the seat it hangs from (`room: dm` with `to`). The dm is the only door that is always open
-from here: 30 asks of a lead over 2026-12-27 to 12-29 went from the room's "cannot see, ask in
-`host`" to this refusal and back, and neither named the dm. Its `rooms` answer does
+- **Never the host room.** Every other seat on the box may post in `host`; a package may not. A frame
+that names it and carries a `to` is a private line, so the daemon sends it by dm and the answer says
+`delivered by dm to X (`<seat>` has no seat in `host`)`; a frame with no addressee is an announcement
+this session cannot make, and the refusal is one sentence and the one call that works - the same call
+with the room dropped. The dm is the door that is always open from here: 30 asks of a lead over
+2026-12-27 to 12-29 went from the room's "cannot see, ask in `host`" to this refusal and back, and
+neither reached the seat. Its `rooms` answer does
 not offer it either, and the room does not even hand it a host line - a mention it could not answer
 would cost a turn for nothing. (The host room's roster still lists every project's top rows, a
 package's among them: that list is the box's index, not a seat it may act in.) The tagged queues

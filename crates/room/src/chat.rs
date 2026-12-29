@@ -1504,9 +1504,9 @@ pub struct AskView {
     /// provider error`, or `was stopped when asked`. Derived, never stored.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub cannot: String,
-    /// Why the question landed on this target, when it was not named outright: the scope the room
-    /// resolved and the rule that resolved it (see [`crate::scope::Placement::why`]). Empty for an
-    /// ask addressed to a session by name.
+    /// Why the question landed where it did, when that is not what the frame said: the scope the
+    /// room resolved and the rule that resolved it (see [`crate::scope::Placement::why`]), or that
+    /// it went by dm because the target cannot see the room it was asked in.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub why: String,
     /// The asker's box's own number for this ask, when the asker is on another box: what a settle
