@@ -1116,7 +1116,9 @@ cross-project consent ask: the seat that owns the work owns the answer about it,
 room that seat reads. An ASK of it is held in `dm`, which both do read, instead of being refused
 `cannot see` with the host room as the answer a package cannot use. Every form the room prints for
 the seat - its id, its `cc@` handle, its label, `name@box`, `box/name` - is that one seat, and the
-exemption follows the seat, not the spelling.
+exemption follows the seat, not the spelling. It is the relation's and has no direction: the seat that
+started a package dms it back by the id form or by the short handle its header printed, with the same
+no-consent passage, and a roommate of that package is a stranger either way.
 - **Its subagents are rows, not seats.** A session a package starts is in the tree at any depth as a
 `sub` row - a room's roster draws the top-level rows, so a subagent is in the room it works under and
 is not an addressee. It opens no connection of its own and speaks through the session that started
@@ -1162,8 +1164,11 @@ bridge's is what its session calls itself - the nick it was given, else the titl
 
 **What a name means.** A `to`, a dm, an ask and an `@mention` take the seat's printed handle
 `name@box`, its nick, its title, its id (`lab2x1/s-42`, `lab2x1/cc-<session>`), `box/name`,
-`box/id`, `box/nick`, or a bridge's `cc@<folder>[:<name>]` - every form resolves to the same seat,
-in every project and on every linked box; there is no project-scoped refusal. The name is looked up
+`box/id`, `box/nick`, a bridge's `cc@<folder>[:<name>]`, or the short id a header draws a seat by
+when it has no nick (`…66730@lab2x1`) - every form resolves to the same seat, in every project and on
+every linked box; there is no project-scoped refusal. Nothing the room prints may fail to read back:
+the drawn short form is an alias of the seat it names, because that line is often the only handle a
+reader has for the seat that wrote it. The name is looked up
 as it is typed - the exact spelling first, then the folded one, so `Rano Session` and `rano-session`
 are one name - among the seats this box holds and the seats linked boxes announced. One seat
 answering to it IS that seat; a word two seats answer to is refused with the candidates as
