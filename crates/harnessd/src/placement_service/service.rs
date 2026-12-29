@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 
 use letibot_placement::wire::{Answer, Call};
 use letibot_placement::{
-    Candidate, DecidedBy, Event, HoldState, Needs, Offer, Placed, Queue, Request, Rule,
-    SeatDefault, Snapshot, Sticky, pick,
+    Candidate, DecidedBy, Event, HoldState, Needs, Offer, Placed, Queue, Request, SeatDefault,
+    Snapshot, Sticky, pick,
 };
 use letibot_room::lease::{Acquired, CoordinatorLease};
 use serde_json::{Value, json};
