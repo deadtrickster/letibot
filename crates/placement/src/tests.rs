@@ -468,7 +468,11 @@ fn a_headless_seat_takes_a_vm_only_where_a_tap_is_free() {
     s.hosts[0].vm_ready = Some(true);
     s.hosts[0].vm_free = Some(0);
     let p = placed(decide(&s, &req(json!({}))));
-    assert_eq!(p.placement(), "host", "every tap is held: here, not in a guest");
+    assert_eq!(
+        p.placement(),
+        "host",
+        "every tap is held: here, not in a guest"
+    );
     assert!(p.why.contains("no free firecode tap"), "{:?}", p.why);
 
     s.hosts[0].vm_free = Some(1);
@@ -502,10 +506,29 @@ fn a_headless_seat_takes_a_vm_only_where_a_tap_is_free() {
     assert_eq!(p.placement(), "host:lab1x1");
     assert!(p.why.contains("no free firecode tap"), "{:?}", p.why);
     assert_eq!(on(Some(3)).placement(), "vm:lab1x1");
+
+    // The box with no tap at all is told apart from the one that is merely full: a person can
+    // wait out a held tap and never waits out one that was never made.
+    {
+        let none = s
+            .hosts
+            .iter_mut()
+            .find(|h| h.name == "lab1x1")
+            .expect("the fixture fleet has lab1x1");
+        none.vm_ready = Some(false);
+        none.vm_free = Some(0);
+    }
+    let p = placed(decide(&s, &req(json!({"host": {"only": ["lab1x1"]}}))));
+    assert_eq!(p.placement(), "host:lab1x1");
+    assert!(
+        p.why.contains("no firecode tap on that box"),
+        "not a shortage anything frees: {:?}",
+        p.why
+    );
 }
 
 /// A seat with a head is never put in a VM, free taps or not: no card could be answered
-/// there. The tap fact does not override that.
+/// there. The tap fact does not override that, and does not get to explain the answer either.
 #[test]
 fn an_interactive_seat_stays_on_the_host_though_a_tap_is_free() {
     let mut s = fleet();
@@ -514,6 +537,16 @@ fn an_interactive_seat_stays_on_the_host_though_a_tap_is_free() {
     let mut r = req(json!({}));
     r.seat = Seat::Interactive;
     assert_eq!(placed(decide(&s, &r)).placement(), "host");
+
+    // And a full box says nothing about taps to a seat that was never going in one.
+    s.hosts[0].vm_free = Some(0);
+    let p = placed(decide(&s, &r));
+    assert_eq!(p.placement(), "host");
+    assert!(
+        !p.why.contains("firecode tap"),
+        "the shortage is not why a seat with a head runs here: {:?}",
+        p.why
+    );
 }
 
 #[test]
