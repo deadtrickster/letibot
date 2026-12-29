@@ -13,7 +13,10 @@ use super::*;
 #[test]
 fn a_covered_window_is_hidden_while_it_holds_the_keyboard() {
     let mut a = app();
-    assert_eq!(a.key(Key::FocusIn), Some(Action::HeadVisibility { visible: true }));
+    assert_eq!(
+        a.key(Key::FocusIn),
+        Some(Action::HeadVisibility { visible: true })
+    );
     assert_eq!(
         a.key(Key::Visibility { visible: false }),
         Some(Action::HeadVisibility { visible: false }),
@@ -29,8 +32,14 @@ fn a_covered_window_is_hidden_while_it_holds_the_keyboard() {
 #[test]
 fn a_visible_surface_does_not_undo_a_focus_out() {
     let mut a = app();
-    assert_eq!(a.key(Key::FocusIn), Some(Action::HeadVisibility { visible: true }));
-    assert_eq!(a.key(Key::FocusOut), Some(Action::HeadVisibility { visible: false }));
+    assert_eq!(
+        a.key(Key::FocusIn),
+        Some(Action::HeadVisibility { visible: true })
+    );
+    assert_eq!(
+        a.key(Key::FocusOut),
+        Some(Action::HeadVisibility { visible: false })
+    );
     assert_eq!(
         a.key(Key::Visibility { visible: true }),
         Some(Action::HeadVisibility { visible: false }),
@@ -55,9 +64,15 @@ fn with_no_visibility_report_focus_is_the_rule_it_was() {
         a.head_visible(),
         "no report of any kind is attended: a notification goes to somebody known to be away"
     );
-    assert_eq!(a.key(Key::FocusOut), Some(Action::HeadVisibility { visible: false }));
+    assert_eq!(
+        a.key(Key::FocusOut),
+        Some(Action::HeadVisibility { visible: false })
+    );
     assert!(!a.head_visible());
-    assert_eq!(a.key(Key::FocusIn), Some(Action::HeadVisibility { visible: true }));
+    assert_eq!(
+        a.key(Key::FocusIn),
+        Some(Action::HeadVisibility { visible: true })
+    );
     assert!(a.head_visible());
 }
 
@@ -71,6 +86,9 @@ fn a_visible_report_with_no_focus_report_yet_leaves_focus_to_decide() {
         Some(Action::HeadVisibility { visible: true })
     );
     assert!(a.head_visible());
-    assert_eq!(a.key(Key::FocusOut), Some(Action::HeadVisibility { visible: false }));
+    assert_eq!(
+        a.key(Key::FocusOut),
+        Some(Action::HeadVisibility { visible: false })
+    );
     assert!(!a.head_visible());
 }
