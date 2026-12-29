@@ -293,11 +293,12 @@ pub(crate) fn todos_for(head: u32, todos: &mut [TodoEntry]) {
     }
 }
 
-fn offer_row(item: &TranscriptItem) -> bool {
+/// A notice whose kind a head below [`OFFER_NOTICE_SINCE`] refuses the whole frame for.
+fn untold_notice(item: &TranscriptItem) -> bool {
     matches!(
         item,
         TranscriptItem::Notice {
-            kind: NoticeKind::Offer,
+            kind: NoticeKind::Offer | NoticeKind::Unknown,
             ..
         }
     )
@@ -305,7 +306,7 @@ fn offer_row(item: &TranscriptItem) -> bool {
 
 fn item_for(head: u32, item: &mut TranscriptItem) {
     if head < OFFER_NOTICE_SINCE
-        && offer_row(item)
+        && untold_notice(item)
         && let TranscriptItem::Notice { text, .. } = item
     {
         *item = TranscriptItem::User {
@@ -376,7 +377,7 @@ fn needs_rewrite(head: u32, event: &SessionEvent) -> bool {
         | SessionEvent::TranscriptContent { item: i, .. } => {
             (head < SPEAKER_PEER_SINCE && peer_item(i))
                 || (head < BLOB_MEDIA_SINCE && letibot_transcript::blob::names_blob_bytes(i))
-                || (head < OFFER_NOTICE_SINCE && offer_row(i))
+                || (head < OFFER_NOTICE_SINCE && untold_notice(i))
         }
         SessionEvent::TodosUpdated { todos } => {
             head < TODO_BY_PEER_SINCE && todos.iter().any(|t| matches!(t.by, TodoBy::Peer(_)))
@@ -607,6 +608,13 @@ mod tests {
                 speaker: Speaker::Agent,
             }
         );
+        let mut unknown = TranscriptItem::Notice {
+            kind: NoticeKind::Unknown,
+            text: "[skill offer] `x`".into(),
+            facts: None,
+        };
+        item_for(OFFER_NOTICE_SINCE - 1, &mut unknown);
+        assert_eq!(unknown, old);
         let mut new = offer.clone();
         item_for(OFFER_NOTICE_SINCE, &mut new);
         assert_eq!(new, offer);

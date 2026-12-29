@@ -780,6 +780,39 @@ fn a_stored_row_with_one_edit_excerpt_reads_back_as_a_one_item_list() {
     }
 }
 
+/// A daemon rolled back past a new notice kind still opens the session that holds one.
+#[test]
+fn a_transcript_with_a_notice_of_an_unknown_kind_still_loads() {
+    let s = store();
+    let (tr, _) = seeded(&s);
+    let mut ledger = TokenLedger::new(&tr, &[1, 2, 3, 4]).unwrap();
+    let item = TranscriptItem::Notice {
+        kind: letibot_transcript::NoticeKind::Monitor,
+        text: "it fired".into(),
+        facts: None,
+    };
+    let row = ledger.append("it", &[1]).unwrap().clone();
+    s.append_item(&tr, 0, &item, &row, &[1]).unwrap();
+    s.conn()
+        .execute(
+            "INSERT INTO transcript_item
+                 (transcript_id, seq, item_id, kind, item_json, tok_offset, tok_len, h_k, tokens, created_at)
+             SELECT transcript_id, 1, 'it-new', 'notice', ?1, tok_offset + tok_len, tok_len, h_k, tokens, created_at
+               FROM transcript_item WHERE item_id = 'it'",
+            [r#"{"type":"notice","kind":"weather","text":"it rains"}"#],
+        )
+        .unwrap();
+    let back = s.load_transcript(&tr).expect("the session still opens");
+    assert_eq!(
+        back.items[1].0,
+        TranscriptItem::Notice {
+            kind: letibot_transcript::NoticeKind::Unknown,
+            text: "it rains".into(),
+            facts: None,
+        }
+    );
+}
+
 #[test]
 fn kinds_are_denormalised_correctly() {
     let s = store();
