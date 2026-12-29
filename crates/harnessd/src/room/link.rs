@@ -560,45 +560,53 @@ impl SessionRoom {
     }
 
     /// A package's door: its project's room and the rooms it was invited into. The host room is the
-    /// whole box's, and a package is one project's - so a frame that names it is refused here rather
-    /// than sent to a room that would take it.
+    /// whole box's, and a package is one project's - so a frame that names it never reaches the room.
     ///
-    /// The refusal names the dm, because that is the door a package does have: a `say` with a `to`
-    /// and an `ask` in `room: dm` reach the seat wherever it is and need no host seat. The usage
-    /// report found packages caught between this refusal and the room's own "cannot see", which
-    /// sent them to `host`; nine of thirty went straight from one to the other.
-    fn its_own_project_only(&self, request: &Request) -> Result<(), String> {
+    /// A frame that also names a seat is a private line, not an announcement: the room files a
+    /// `say` with a `to` in the dm, and asks an `ask` there when the seat cannot see the room, so
+    /// the room is rewritten to the dm, the call goes through, and the answer says it went by dm.
+    /// Refusing it put packages in a circle: nine of thirty asks went from this refusal straight
+    /// into the room's own "cannot see". With no addressee the frame is an announcement this
+    /// session cannot make, and the refusal is one sentence and the one call that works.
+    fn its_own_project_only(
+        &self,
+        request: &mut Request,
+        args: &serde_json::Value,
+    ) -> Result<Option<String>, String> {
         let Some(seat) = self.package_seat() else {
-            return Ok(());
+            return Ok(None);
         };
         if !names_the_host_room(request) {
-            return Ok(());
+            return Ok(None);
         }
-        // The frame usually names the seat it was for, so the refusal can hand back the call that
-        // works instead of a rule about rooms.
-        let asked = match request {
+        // The seat the frame is for, when it is for one.
+        let asked = match &*request {
             Request::Ask { to, .. } => to.trim().to_string(),
             Request::Say { to: Some(to), .. } => to.trim().to_string(),
             _ => String::new(),
         };
-        let dm = if asked.is_empty() {
-            "Ask in the dm instead: `room: dm` with `to` set to the seat you ask, which reaches it \
-             wherever it is and needs no host seat."
-                .to_string()
-        } else {
-            format!(
-                "Ask `{asked}` in the dm instead: `room: dm` with `to: {asked}`, which reaches it \
-                 wherever it is and needs no host seat."
-            )
-        };
-        Err(format!(
-            "this session is in its project's room only: it is a package `{seat}` started, and a \
-             package a seat starts has a seat in the project it works in and none in the box's host \
-             room - so nothing was sent to `{}`. {dm} Or say in `{}` (the default, its own room), \
-             addressing a member by `to` or `@`, or the operator's seat there",
-            letibot_room::chat::HOST_ROOM,
-            self.mine
-        ))
+        if asked.is_empty() {
+            let mut corrected = args.clone();
+            if let Some(fields) = corrected.as_object_mut() {
+                fields.remove("room");
+            }
+            return Err(format!(
+                "this session is a package started by `{seat}`, so it has a seat in `{}` and none \
+                 in the box's host room. Send `{}`.",
+                self.mine,
+                serde_json::to_string(&corrected).unwrap_or_else(|_| "{}".to_string())
+            ));
+        }
+        match request {
+            Request::Ask { room, .. } | Request::Say { room, .. } => {
+                *room = letibot_room::chat::DM_ROOM.to_string();
+            }
+            _ => {}
+        }
+        Ok(Some(format!(
+            "delivered by dm to `{asked}` (`{seat}` has no seat in `{}`)",
+            letibot_room::chat::HOST_ROOM
+        )))
     }
 
     pub fn seat(&self) -> Option<Arc<super::seat::SeatCell>> {
@@ -995,7 +1003,7 @@ impl SessionRoom {
         }
         let files = self.upload(verb, args)?;
         let mut request = request_of(verb, args)?;
-        self.its_own_project_only(&request)?;
+        let by_dm = self.its_own_project_only(&mut request, args)?;
         if !files.is_empty() {
             let said = args.get("text").and_then(|v| v.as_str()).unwrap_or("");
             let text = letibot_tools::builtins::room::referenced(said.trim(), &files);
@@ -1031,6 +1039,10 @@ impl SessionRoom {
                 Some(letibot_room::missed_sentence(missed));
         }
         let mut said = answer_sentence(&response, &self.session)?;
+        // A frame this session could not send where it asked went by dm instead, and it is told so.
+        if let Some(note) = &by_dm {
+            said = format!("{said} — {note}");
+        }
         // What the room wants the sender to know about a post it did not refuse: the owner an `ask`
         // could have reached, or why a scope ask went to the room instead.
         if let Response::Said { note, .. } = &response

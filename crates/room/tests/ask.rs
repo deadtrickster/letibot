@@ -681,16 +681,16 @@ fn self_operator_subagent_and_ambiguous_targets_are_refused() {
     assert!(by_me.is_empty(), "{by_me:?}");
 }
 
-/// A question would be said where the target cannot read it, so it is refused with the room and the
-/// way out - the dm, or an `Invite`. Not `host`: an asker that is a package has no seat there, and
-/// the two refusals between them left it nowhere to ask.
+/// A question asked where the target cannot read it is not a dead end: it is held in the dm, the
+/// one room no project decides, and the answer says it went that way and why. A refusal here
+/// derailed whole turns - a package that was sent to `host` by it had no seat in `host`.
 #[test]
-fn an_ask_into_a_room_the_target_cannot_see_is_refused() {
+fn an_ask_into_a_room_the_target_cannot_see_is_delivered_by_dm() {
     let dir = Scratch::new();
     let server = coordinator(&dir);
     let a = seat(&server, "s-a", A, Seat::Session);
-    let _b = seat(&server, "s-b", B, Seat::Session);
-    let unseen = refused(a.call(Request::Ask {
+    let b = seat(&server, "s-b", B, Seat::Session);
+    let ask = asked(a.call(Request::Ask {
         id: "q1".into(),
         room: letibot_room::project_room(A),
         to: "s-b".into(),
@@ -698,40 +698,36 @@ fn an_ask_into_a_room_the_target_cannot_see_is_refused() {
         topic: String::new(),
         question: "which port?".into(),
     }));
-    match &unseen {
-        Refused::AskCannotSee { session, room } => {
-            assert_eq!(session, "s-b");
-            assert_eq!(room, &letibot_room::project_room(A));
-        }
-        other => panic!("{other:?}"),
-    }
-    // What the sentence hands the caller is a call it can make: the dm is the one room no project
-    // decides, so it reaches the target from any seat, and the addressee is spelled out with it.
-    let said = unseen.to_string();
-    assert!(said.contains("`room: dm`"), "the dm is not named: {said}");
+    assert_eq!(ask.room, DM_ROOM, "the question is held in the dm: {ask:?}");
+    // The asker is told the question did not go where it aimed, and why.
+    assert!(ask.why.contains("delivered by dm to `s-b`"), "{ask:?}");
     assert!(
-        said.contains("`to: s-b`"),
-        "the addressee to put with it is not: {said}"
+        ask.why
+            .contains(&format!("cannot see `{}`", letibot_room::project_room(A))),
+        "and the room it could not see: {ask:?}"
     );
-    assert!(
-        !said.contains("`host`"),
-        "it names no room the asker may have no seat in: {said}"
-    );
-    // In the host room, every session hears it.
+    // And the seat owes the answer: it is in the dm, which it reads whatever project it is in.
+    let (_, of_me) = b.asks();
+    assert_eq!(of_me.len(), 1, "{of_me:?}");
+    assert_eq!((of_me[0].seq, of_me[0].room.as_str()), (ask.seq, DM_ROOM));
+    // Nothing was written to the room the frame named.
+    assert!(a.read(&letibot_room::project_room(A)).is_empty());
+    // In the host room, every session hears it, and nothing is redirected.
     let ask = asked(a.call(Request::Ask {
         id: "q2".into(),
         room: HOST_ROOM.into(),
         to: "s-b".into(),
         path: String::new(),
         topic: String::new(),
-        question: "which port?".into(),
+        question: "which index?".into(),
     }));
     assert_eq!(ask.room, HOST_ROOM);
+    assert!(ask.why.is_empty(), "no redirect to explain: {ask:?}");
 }
 
 /// A dm that asks is held in the dm, between the asker and the target, whatever project each is
-/// in: a `cc@` seat with a project room can ask a seat outside it. A `say` that names a room the
-/// target cannot see is still refused.
+/// in: a `cc@` seat with a project room can ask a seat outside it, and a room the target cannot
+/// see sends it there rather than refusing.
 #[test]
 fn a_dm_that_asks_is_held_in_the_dm_and_not_in_the_askers_room() {
     let dir = Scratch::new();
@@ -740,30 +736,21 @@ fn a_dm_that_asks_is_held_in_the_dm_and_not_in_the_askers_room() {
     let bridge = seat(&server, "cc@letibot", A, Seat::External);
     let them = seat(&server, "cc@dead", "", Seat::External);
 
-    // No room named is the asker's own, and the target is not in it.
-    match refused(bridge.kinded("q1", "", SayKind::Ask, "dead@lab2x1", "which port?")) {
-        Refused::AskCannotSee { session, room } => {
-            assert_eq!(session, "cc@dead");
-            assert_eq!(room, mine);
-        }
-        other => panic!("{other:?}"),
-    }
-    // The room named outright is refused the same way.
-    match refused(bridge.kinded("q2", &mine, SayKind::Ask, "dead@lab2x1", "which port?")) {
-        Refused::AskCannotSee { session, room } => {
-            assert_eq!(
-                (session.as_str(), room.as_str()),
-                ("cc@dead", mine.as_str())
-            );
-        }
-        other => panic!("{other:?}"),
-    }
+    // No room named is the asker's own, and the target is not in it: the dm takes the question.
+    let ask = asked(bridge.kinded("q1", "", SayKind::Ask, "dead@lab2x1", "which port?"));
+    assert_eq!(ask.room, DM_ROOM, "{ask:?}");
+    assert!(ask.why.contains("delivered by dm to `cc@dead`"), "{ask:?}");
+    // The room named outright goes the same way, and it is the SAME ask: one question, one row.
+    let again = asked(bridge.kinded("q2", &mine, SayKind::Ask, "dead@lab2x1", "which port?"));
+    assert_eq!(again.seq, ask.seq, "one ask for one question: {again:?}");
+    assert!(again.why.contains("delivered by dm"), "{again:?}");
 
-    // The dm is the one place neither project decides, so the question is held there.
+    // The dm named outright is the same row, and needs no explaining.
     let ask = asked(bridge.kinded("q3", DM_ROOM, SayKind::Ask, "dead@lab2x1", "which port?"));
     assert_eq!(ask.room, DM_ROOM, "{ask:?}");
     assert!(ask.open(), "{ask:?}");
     assert_eq!(ask.target, "cc@dead");
+    assert!(ask.why.is_empty(), "asked where it was said: {ask:?}");
 
     // It lands in the dm: the target is pushed it there and reads it there.
     let question = them.next();

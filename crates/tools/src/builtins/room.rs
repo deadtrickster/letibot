@@ -394,11 +394,17 @@ fn dispatch(
         },
     };
     if verb.is_empty() {
+        // One call to copy when the params already carry a line: `say` is the verb whose whole job
+        // is one. With nothing to say there is no call to guess, and no list of verbs to pick from.
+        if nonempty(args, "text") || nonempty(args, "body") {
+            let mut guess = args.clone();
+            guess["verb"] = json!("say");
+            return Err(Invocation::failed("no verb", send(&guess, &[], &[])));
+        }
         return Err(Invocation::failed(
             "no verb",
-            "the `room` tool needs a `verb`: `say`, `ask`, `read`, `rooms`, `roster`, `who` for \
-             the chat, or `post`, `claim`, `beat`, `waiting`, `done`, `abandon`, `queue`, \
-             `holding` for the queue (see the schema).",
+            "the `room` tool needs a `verb`, and this call carries no line to put one on: the verbs \
+             and their fields are in its schema - nothing was sent to the room.",
         ));
     }
     // `dm` is the verb two models reached for and the MCP door most used: it says a line in the
@@ -417,6 +423,15 @@ fn dispatch(
     }
     let args = match rewritten.as_ref() {
         Some(a) => a,
+        None => args,
+    };
+    // A param whose whole job is to carry words, on a verb that does not read it, is the line under
+    // the wrong name: a `says` on a `say`, a `question` on an `ask`. It is folded into the verb's
+    // own words field and said - the usage report counted 45 calls that answered ok and lost part
+    // of the message exactly this way. Only a param that points at a thing is refused, below.
+    let folded = fold_words(&verb, args);
+    let args = match &folded {
+        Some(f) => &f.call,
         None => args,
     };
     // The required field of each verb, checked here so a model that forgot one is told
@@ -462,10 +477,7 @@ fn dispatch(
             // one is `to`. `UnknownChatRoom` from three layers down read as a bad room name.
             return Err(Invocation::failed(
                 "a dm needs `to` - the seat it is for",
-                "`room: dm` is the private channel between two seats, so it names no room to say \
-                 a line in; put the addressee in `to` (`who` lists the live seats). To say it in \
-                 a room instead, drop `room` (your own project's) or name `host`. Nothing was \
-                 sent to the room.",
+                send(args, &[], &["to"]),
             ));
         }
         "say" if !nonempty(args, "text") => Some("text"),
@@ -474,12 +486,10 @@ fn dispatch(
             if args.get("kind").and_then(|v| v.as_str()).map(str::trim) == Some("ask")
                 && !nonempty(args, "to") =>
         {
-            // The kind is what needs `to`, not `say`; the reason carries the sentence once and
-            // the payload continues it, because the model is shown both.
+            // The kind is what needs `to`, not `say`; the sentence is one and the call is one.
             return Err(Invocation::failed(
                 "an ask (`kind: ask`) needs `to` - the one who owes the answer",
-                "to post a line to the room, drop `kind`; `who` lists the live seats. Nothing \
-                 was sent to the room.",
+                send(args, &[], &["to"]),
             ));
         }
         "own" | "accept" | "release" | "hand" if !nonempty(args, "scope") => Some("scope"),
@@ -510,24 +520,19 @@ fn dispatch(
     if let Some(field) = missing {
         return Err(Invocation::failed(
             format!("`{verb}` needs `{field}`"),
-            format!(
-                "the `room` verb `{verb}` cannot be run without `{field}` — nothing was sent to \
-                 the room."
-            ),
+            send(args, &[], &[field]),
         ));
     }
     if verb == "ask" && !(nonempty(args, "path") || nonempty(args, "topic") || nonempty(args, "to"))
     {
         return Err(Invocation::failed(
             "`ask` names who to ask",
-            "the `room` verb `ask` puts a question to an owner: name a `path`, a `topic`, or the \
-             session's `to` — nothing was sent to the room.",
+            send(args, &[], &["to"]),
         ));
     }
-    // A param the verb does not read is words that never reach the room. The usage report counted
-    // 74 calls that answered ok with one on them, and in 45 of them part of the message was lost -
-    // 34 of those a `says` on a `say`. A door that names the param and the verb that would read it
-    // costs one round instead of a sentence nobody gets.
+    // A param the verb reads nowhere and cannot fold is one the room has no use for. It is refused
+    // - an ok answer that dropped it is the failure the usage report counted 74 times - and the
+    // refusal is one sentence and the one call that works.
     if let Some(unread) = unread_of(&verb, args) {
         return Err(unread);
     }
@@ -549,6 +554,19 @@ fn dispatch(
         &with
     };
     link.call(&verb, args)
+        .map(|said| match &folded {
+            // The words it would have lost are named, so the caller knows the line it sent.
+            Some(f) => format!(
+                "{said} — folded {} into `{}`",
+                f.names
+                    .iter()
+                    .map(|n| format!("`{n}`"))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                f.into
+            ),
+            None => said,
+        })
         .map_err(|why| Invocation::failed(format!("the room refused `{verb}`"), why))
 }
 
@@ -654,13 +672,23 @@ fn reads_of(verb: &str) -> Option<&'static [&'static str]> {
     READS.iter().find(|(v, _)| *v == verb).map(|(_, p)| *p)
 }
 
-/// The verbs that read `param`, from the same table, so the refusal names the door that would.
-fn readers_of(param: &str) -> Vec<&'static str> {
-    READS
-        .iter()
-        .filter(|(_, p)| p.contains(&param))
-        .map(|(v, _)| *v)
-        .collect()
+/// The one call to send instead of the refused one: these params with the ones the verb cannot use
+/// taken out, and any field the verb needs shown as the hole to fill. One call, never a list of
+/// alternatives to choose between - a confused model picks the wrong one and asks again.
+fn send(args: &Value, drop: &[&str], fill: &[&str]) -> String {
+    let mut call = args.clone();
+    if let Some(fields) = call.as_object_mut() {
+        for key in drop {
+            fields.remove(*key);
+        }
+        for key in fill {
+            fields.entry(*key).or_insert_with(|| json!("..."));
+        }
+    }
+    format!(
+        "Send `{}`.",
+        serde_json::to_string(&call).unwrap_or_else(|_| String::from("{}"))
+    )
 }
 
 /// Whether a param carries something the caller meant to say. `null`, a blank string, an empty
@@ -675,15 +703,74 @@ fn carries_words(v: &Value) -> bool {
     }
 }
 
-/// The first param of this call that `verb` reads nowhere, as the refusal naming it and the verb
-/// that would read it. `None` when every param is read.
+/// The params whose whole job is to carry the message. A verb that reads none of them was handed
+/// the line under the wrong name, so it is folded into the verb's own words field. A param that
+/// points at a thing - `item`, `room`, `evidence` - is not words and stays refused.
+const MESSAGE_WORDS: &[&str] = &["says", "body", "question", "topic"];
+
+/// The field a verb's words ride in, for the verbs that carry a line.
+fn words_field(verb: &str) -> Option<&'static str> {
+    match verb {
+        "say" | "ask" => Some("text"),
+        "post" => Some("body"),
+        _ => None,
+    }
+}
+
+/// A call with its words folded in: the call to send, the field they went to, and the params that
+/// gave them.
+struct Folded {
+    call: Value,
+    into: &'static str,
+    names: Vec<&'static str>,
+}
+
+/// Fold every message-text param `verb` does not read into its words field, after whatever the
+/// caller already wrote there. `None` when there is nothing to fold.
+fn fold_words(verb: &str, args: &Value) -> Option<Folded> {
+    let into = words_field(verb)?;
+    let reads = reads_of(verb)?;
+    let mut names: Vec<&'static str> = Vec::new();
+    let mut call = args.clone();
+    for word in MESSAGE_WORDS {
+        if reads.contains(word) || !nonempty(args, word) {
+            continue;
+        }
+        let said = args[*word].as_str().unwrap_or("").trim().to_string();
+        let had = call
+            .get(into)
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        call[into] = json!(match had.is_empty() {
+            true => said,
+            false => format!("{had} {said}"),
+        });
+        names.push(*word);
+    }
+    // Their new home is the words field, so the params themselves go: left in place, the call
+    // below would carry a param the verb does not read and refuse the fold it just made.
+    if let Some(fields) = call.as_object_mut() {
+        for word in &names {
+            fields.remove(*word);
+        }
+    }
+    if names.is_empty() {
+        return None;
+    }
+    Some(Folded { call, into, names })
+}
+
+/// The params of this call that `verb` reads nowhere and `fold_words` could not place, as the
+/// refusal naming one of them and the one call that works. `None` when every param is read.
 fn unread_of(verb: &str, args: &Value) -> Option<Invocation> {
     let reads = reads_of(verb)?;
     let mut unread: Vec<&str> = args
         .as_object()?
         .iter()
         .filter(|(key, value)| {
-            *key != "verb" && !reads.iter().any(|p| *p == key.as_str()) && carries_words(value)
+            *key != "verb" && !reads.contains(&key.as_str()) && carries_words(value)
         })
         .map(|(key, _)| key.as_str())
         .collect();
@@ -694,45 +781,10 @@ fn unread_of(verb: &str, args: &Value) -> Option<Invocation> {
     // naming one param.
     unread.sort_unstable();
     let param = unread[0];
-    let also = match unread.len() {
-        1 => String::new(),
-        _ => format!(
-            " It reads no {} either.",
-            unread[1..]
-                .iter()
-                .map(|p| format!("`{p}`"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-    };
-    let (reason, why) = match readers_of(param).as_slice() {
-        [] => (
-            format!("`{param}` is no room verb's param"),
-            format!(
-                "`{verb}` reads no `{param}`: no room verb reads it, and nothing was sent to the \
-                 room. Drop it, or check the verb's fields in the schema.{also}"
-            ),
-        ),
-        [only] => (
-            format!("`{param}` is a `{only}` thing"),
-            format!(
-                "`{verb}` reads no `{param}`: only `{only}` reads it, and nothing was sent to the \
-                 room.{also}"
-            ),
-        ),
-        many => (
-            format!("`{verb}` reads no `{param}`"),
-            format!(
-                "`{param}` is read by {}, and nothing was sent to the room. Use the verb that \
-                 reads it, or drop it.{also}",
-                many.iter()
-                    .map(|v| format!("`{v}`"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-        ),
-    };
-    Some(Invocation::failed(reason, why))
+    Some(Invocation::failed(
+        format!("`{verb}` reads no `{param}`, and nothing was sent to the room"),
+        send(args, &unread, &[]),
+    ))
 }
 
 #[cfg(test)]
@@ -860,7 +912,8 @@ mod tests {
     }
 
     /// What backs a claim about the world is a `say`'s, and it reaches the room as it was written.
-    /// Any other verb that carries one is refused before the room is asked.
+    /// Any other verb that carries one is refused before the room is asked, with the one call that
+    /// works - the same call without the param it cannot use.
     #[test]
     fn evidence_is_a_say_thing_and_reaches_the_room() {
         let link = Recorder::new(Ok("said #1"));
@@ -875,9 +928,10 @@ mod tests {
             link.clone(),
             json!({"verb": "post", "tag": "ram", "body": "8 GB", "evidence": "m-7"}),
         );
+        assert!(!ok && text.contains("`post` reads no `evidence`"), "{text}");
         assert!(
-            !ok && text.contains("`evidence` is a `say` thing"),
-            "{text}"
+            text.contains(r#"Send `{"verb":"post","tag":"ram","body":"8 GB"}`"#),
+            "the one call that works: {text}"
         );
         assert!(
             link.seen.lock().unwrap().is_empty(),
@@ -885,8 +939,8 @@ mod tests {
         );
     }
 
-    /// `check` is a `read`'s: it reaches the link with the read, and any other verb that carries
-    /// one is refused before the room is asked.
+    /// `check` is a `read`'s: it reaches the link with the read, and a `say` that carries one is
+    /// refused with the call that drops it.
     #[test]
     fn check_is_a_read_thing_and_reaches_the_room() {
         let link = Recorder::new(Ok("#4 ...\ncheck: nothing to check"));
@@ -901,7 +955,11 @@ mod tests {
             link.clone(),
             json!({"verb": "say", "text": "landed", "check": true}),
         );
-        assert!(!ok && text.contains("`check` is a `read` thing"), "{text}");
+        assert!(!ok && text.contains("`say` reads no `check`"), "{text}");
+        assert!(
+            text.contains(r#"Send `{"verb":"say","text":"landed"}`"#),
+            "the one call that works: {text}"
+        );
         assert!(
             link.seen.lock().unwrap().is_empty(),
             "the room was not asked"
@@ -909,31 +967,86 @@ mod tests {
     }
 
     /// The case the usage report counted 34 times: a `say` that carries a `says`, which only
-    /// `dispute` reads. The words would have been dropped with an ok answer, so the door names the
-    /// param and the verb that would read it, and sends nothing.
+    /// `dispute` reads. Those are the message, so the door folds them into the line and says it
+    /// sent them - one round, not a refusal the model has to work out.
     #[test]
-    fn a_says_on_a_say_is_refused_and_names_dispute() {
-        let link = Recorder::new(Err("never"));
+    fn a_says_on_a_say_is_folded_into_the_line_and_said() {
+        let link = Recorder::new(Ok("said #1"));
         let (ok, text) = invoke(
             link.clone(),
             json!({"verb": "say", "text": "the port is 5433", "says": "still on it"}),
         );
-        assert!(!ok, "{text}");
-        assert!(text.contains("`says` is a `dispute` thing"), "{text}");
-        assert!(text.contains("`dispute`"), "it names the verb: {text}");
+        assert!(ok, "{text}");
+        assert_eq!(
+            link.seen.lock().unwrap()[0].1["text"],
+            "the port is 5433 still on it",
+            "appended after what the caller wrote"
+        );
+        assert!(text.contains("folded `says` into `text`"), "{text}");
+        // With no `text` of its own the folded param IS the line.
+        let link = Recorder::new(Ok("said #2"));
+        let (ok, text) = invoke(
+            link.clone(),
+            json!({"verb": "say", "says": "the port is 5433"}),
+        );
+        assert!(ok, "{text}");
+        assert_eq!(link.seen.lock().unwrap()[0].1["text"], "the port is 5433");
+    }
+
+    /// A `question` on an `ask` and a `topic` on a `say` are the line under the wrong name; a
+    /// param that points at a thing is not, and is refused with the call that drops it.
+    #[test]
+    fn a_words_param_the_verb_does_not_read_is_folded_and_a_thing_param_is_not() {
+        for (args, want) in [
+            (
+                json!({"verb": "ask", "to": "rano", "question": "which port?"}),
+                "which port?",
+            ),
+            (
+                json!({"verb": "say", "topic": "the ram",
+                       "text": "it is still short"}),
+                "it is still short the ram",
+            ),
+            (
+                json!({"verb": "post", "tag": "ram", "says": "8 GB free by friday"}),
+                "8 GB free by friday",
+            ),
+        ] {
+            let link = Recorder::new(Ok("said #1"));
+            let (ok, text) = invoke(link.clone(), args.clone());
+            assert!(ok, "{args}: {text}");
+            let field = match args["verb"].as_str().unwrap_or("") {
+                "post" => "body",
+                _ => "text",
+            };
+            assert_eq!(link.seen.lock().unwrap()[0].1[field], want, "{args}");
+        }
+        // A number is not words: `dispute` reads no `question`, and the row it means is a thing.
+        let link = Recorder::new(Err("never"));
+        let (ok, text) = invoke(
+            link.clone(),
+            json!({"verb": "dispute", "item": 7, "says": "not mine", "question": 12}),
+        );
+        assert!(
+            !ok && text.contains("`dispute` reads no `question`"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("\"question\""),
+            "the corrected call drops it: {text}"
+        );
         assert!(
             link.seen.lock().unwrap().is_empty(),
             "the room was not asked: {text}"
         );
     }
 
-    /// The rest of the dropped-param table, each refused with the door that reads it: a param of
-    /// another verb names its verbs, a word that is no verb's says so, and an empty one is nothing
-    /// to lose. `body` on a `say` stays the alias it has been, even beside a `text`.
+    /// Every param the verb reads goes through as written, an empty one is nothing to lose, and
+    /// one it reads nowhere is refused with the call minus that param.
     #[test]
     fn every_param_the_verb_reads_is_accepted_and_the_rest_are_named() {
         for (args, want) in [
-            // Read by several verbs, none of them this one.
+            // Read by other verbs, none of them this one: a thing, not words.
             (
                 json!({"verb": "read", "room": "host", "item": 7}),
                 "`read` reads no `item`",
@@ -945,36 +1058,40 @@ mod tests {
             // A word no verb of the room reads at all.
             (
                 json!({"verb": "say", "text": "landed", "host": "lab2x1"}),
-                "`host` is no room verb's param",
-            ),
-            // Two of them at once: the refusal names one and says the other is unreadable too.
-            (
-                json!({"verb": "say", "text": "hi", "says": "x", "why": "y"}),
-                "It reads no `why` either.",
+                "`say` reads no `host`",
             ),
         ] {
             let link = Recorder::new(Err("never"));
             let (ok, text) = invoke(link.clone(), args);
             assert!(!ok, "{text}");
             assert!(text.contains(want), "`{want}` is not in it: {text}");
+            assert_eq!(
+                text.matches("Send `").count(),
+                1,
+                "one call, never a list: {text}"
+            );
             assert!(
                 link.seen.lock().unwrap().is_empty(),
                 "the room was not asked: {text}"
             );
         }
-        // An empty param carries nothing that could be lost, so it is not refused.
+        // An empty param carries nothing that could be lost, so it is neither folded nor refused.
         let link = Recorder::new(Ok("said #1"));
         let (ok, text) = invoke(
             link.clone(),
             json!({"verb": "say", "text": "landed", "says": "  "}),
         );
         assert!(ok, "{text}");
+        assert!(!text.contains("folded"), "nothing was folded: {text}");
+        assert_eq!(link.seen.lock().unwrap()[0].1["text"], "landed");
         // `body` beside `text` is the alias, and the room gets the `text` the caller wrote.
+        let link = Recorder::new(Ok("said #2"));
         let (ok, text) = invoke(
             link.clone(),
             json!({"verb": "say", "text": "the port is 5433", "body": "the port is 5433"}),
         );
         assert!(ok, "{text}");
+        assert!(!text.contains("folded"), "the alias is not a fold: {text}");
         assert_eq!(
             link.seen.lock().unwrap()[0].1["text"],
             "the port is 5433",
@@ -1006,11 +1123,26 @@ mod tests {
         );
         assert!(ok, "{text}");
         assert_eq!(link.seen.lock().unwrap()[1].1["text"], "the port is 5433");
-        // Without the addressee it is the refusal a `say` in `dm` gets, not a room-name lesson.
+    }
+
+    /// A call with no addressee cannot be guessed at: it is refused, and the refusal is one
+    /// sentence and ONE call - the hole shown, no alternatives to choose between.
+    #[test]
+    fn an_ambiguous_call_is_refused_with_one_corrected_call() {
         let link = Recorder::new(Err("never"));
         let (ok, text) = invoke(link.clone(), json!({"verb": "dm", "text": "which port?"}));
         assert!(!ok, "{text}");
         assert!(text.contains("a dm needs `to`"), "{text}");
+        assert!(
+            text.contains(r#"Send `{"verb":"dm","text":"which port?","room":"dm","to":"..."}`"#),
+            "the one call, with the hole shown: {text}"
+        );
+        assert_eq!(
+            text.matches("Send `").count(),
+            1,
+            "a refusal names one call: {text}"
+        );
+        assert!(!text.contains(" or "), "no alternatives: {text}");
         assert!(
             link.seen.lock().unwrap().is_empty(),
             "the room was not asked: {text}"
@@ -1161,16 +1293,26 @@ mod tests {
         }
     }
 
-    /// The `no verb` refusal names both halves of the tool, chat first, because chat is the half
-    /// most calls want.
+    /// A call with a line in it and no verb is refused with the one call that says it; a call with
+    /// nothing in it is refused with a sentence, because there is no call to guess.
     #[test]
-    fn the_no_verb_refusal_lists_the_chat_verbs_and_the_queue_verbs() {
+    fn the_no_verb_refusal_gives_one_call_or_points_at_the_schema() {
         let link = Recorder::new(Ok("never"));
         let (ok, text) = invoke(link.clone(), json!({}));
         assert!(!ok, "{text}");
-        for want in ["`say`", "`ask`", "`read`", "`who`", "`post`", "`claim`"] {
-            assert!(text.contains(want), "`{want}` is not named: {text}");
-        }
+        assert!(text.contains("its schema"), "{text}");
+        assert_eq!(
+            text.matches("Send `").count(),
+            0,
+            "nothing to correct into one call: {text}"
+        );
+        let link = Recorder::new(Ok("never"));
+        let (ok, text) = invoke(link.clone(), json!({"body": "the port is 5433"}));
+        assert!(!ok, "{text}");
+        assert!(
+            text.contains(r#"Send `{"body":"the port is 5433","verb":"say"}`"#),
+            "the one call: {text}"
+        );
         assert!(
             link.seen.lock().unwrap().is_empty(),
             "the room was not asked"
@@ -1189,7 +1331,10 @@ mod tests {
         assert!(!ok, "{text}");
         assert!(text.contains("a dm needs `to`"), "{text}");
         assert!(!text.contains("not a room you can see"), "{text}");
-        assert!(text.contains("`who` lists the live seats"), "{text}");
+        assert!(
+            text.contains(r#"Send `{"verb":"say","text":"which port?","room":"dm","to":"..."}`"#),
+            "the one call that works, still a dm: {text}"
+        );
         assert!(
             link.seen.lock().unwrap().is_empty(),
             "the room was not asked: {text}"
@@ -1447,23 +1592,32 @@ mod tests {
         assert_eq!(seen[0].1["room"], "host");
     }
 
-    /// An ask with no `to` is refused for its kind, and the refusal says a plain `say` would have
-    /// posted: the model that read "`say` needs `to`" took it for the verb's rule.
+    /// An ask with no `to` is refused for its kind and not for the verb: a model that read "`say`
+    /// needs `to`" took it for the verb's rule and stopped saying anything in a room at all. The
+    /// refusal is one sentence and the one call that adds the addressee.
     #[test]
-    fn an_ask_without_to_names_the_kind_and_the_plain_say() {
+    fn an_ask_without_to_names_the_kind_and_one_call() {
         let link = Recorder::new(Ok("never"));
         let (ok, text) = invoke(
             link.clone(),
             json!({"verb": "say", "text": "which port?", "kind": "ask", "room": "host"}),
         );
         assert!(!ok, "{text}");
-        for want in [
-            "an ask (`kind: ask`) needs `to` - the one who owes the answer",
-            "to post a line to the room, drop `kind`",
-            "`who` lists the live seats",
-        ] {
-            assert!(text.contains(want), "`{want}` missing: {text}");
-        }
+        assert!(
+            text.contains("an ask (`kind: ask`) needs `to` - the one who owes the answer"),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                r#"Send `{"verb":"say","text":"which port?","kind":"ask","room":"host","to":"..."}`"#
+            ),
+            "the one call that works: {text}"
+        );
+        assert_eq!(
+            text.matches("Send `").count(),
+            1,
+            "a refusal names one call: {text}"
+        );
         assert!(!text.contains("`say` needs `to`"), "{text}");
         assert!(
             link.seen.lock().unwrap().is_empty(),

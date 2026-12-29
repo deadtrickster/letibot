@@ -8072,21 +8072,26 @@ impl Server {
             r => r.to_string(),
         };
         let remote = self.remote_host(&target);
-        // The dm is the one room no project decides: the question is held between the two seats,
-        // who read it whatever project each is in. Anywhere else both must see the room.
-        if room != chat::DM_ROOM {
+        // A target that cannot see the room is not a dead end. The dm is the one room no project
+        // decides, so the question is asked there instead and the answer says it was: a refusal
+        // here derailed whole turns (the package ask loop, 30 asks in three days) when the room
+        // had a way to reach the seat all along. Anywhere else both must see the room.
+        let mut by_dm = None;
+        let room = if room != chat::DM_ROOM {
             if !self.may_see(name, seat, project, &room) {
                 return refuse(Self::room_refusal(project, &room));
             }
             let (tseat, tproject) = self.seat_and_project_of(&target);
             // A seat on another box is asked in that box's own host room, which it always sees.
             if remote.is_none() && !self.may_see(&target, tseat, &tproject, &room) {
-                return refuse(crate::Refused::AskCannotSee {
-                    session: target,
-                    room,
-                });
+                by_dm = Some(room);
+                chat::DM_ROOM.to_string()
+            } else {
+                room
             }
-        }
+        } else {
+            room
+        };
         // The same question already open is THAT ask: several rows carry one id and one settle
         // releases them all, so a second copy would be a second nag for one question.
         let existing = {
@@ -8133,9 +8138,18 @@ impl Server {
         if remote.is_none() {
             self.note_if_absent(&target, ask.seq, now);
         }
+        let mut view = self.ask_view(&ask, name, now);
+        // The asker is told the question went by dm and why, in the same sentence it reads back.
+        if let Some(from) = by_dm {
+            let said = format!("delivered by dm to `{target}` (`{target}` cannot see `{from}`)");
+            view.why = match view.why.is_empty() {
+                true => said,
+                false => format!("{}; {said}", view.why),
+            };
+        }
         Response::Asked {
             id: id.to_string(),
-            ask: self.ask_view(&ask, name, now),
+            ask: view,
         }
     }
 

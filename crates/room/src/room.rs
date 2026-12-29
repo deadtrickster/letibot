@@ -420,10 +420,10 @@ pub enum Refused {
     AskOtherHost {
         name: String,
     },
-    /// The target may not see the room the question would be asked in. The dm is the way out and
-    /// the only door the refusal may name: no project decides it, so it reaches a seat whatever
-    /// rooms the two of them have - and an asker that is a package has no seat in `host` to be
-    /// sent to.
+    /// The target may not see the room the question would be asked in. This box answers with it
+    /// no more: `ask_to` asks in the dm instead, the one room no project decides, so the question
+    /// reaches the seat wherever it is. The variant stays because a frame from an older box still
+    /// decodes, and then the sentence must name the call that works.
     AskCannotSee {
         session: String,
         room: String,
@@ -826,9 +826,7 @@ impl fmt::Display for Refused {
             Refused::AskCannotSee { session, room } => write!(
                 f,
                 "`{session}` cannot see `{room}`, so the question would be said where it cannot \
-                 read it - ask it in the dm instead: `room: dm` with `to: {session}`, which \
-                 reaches a seat whatever room each of you is in. Or `invite` it into `{room}` \
-                 first."
+                 read it - ask it in the dm instead: `room: dm` with `to: {session}`"
             ),
             Refused::QueueSeatOwnProject { session } => write!(
                 f,

@@ -70,6 +70,17 @@ fn wire_room(server: &Server, key: &str) -> String {
     letibot_room::room_name(&server.name(), key)
 }
 
+/// The call a refusal hands over to copy: what sits between the first "Send `" and its
+/// closing backtick. Key order is not asserted - harnessd parses a frame without serde's
+/// `preserve_order`, so the params come back in whatever order the map holds them.
+fn corrected_call(told: &str) -> String {
+    told.split("Send `")
+        .nth(1)
+        .and_then(|rest| rest.split('`').next())
+        .unwrap_or_default()
+        .to_string()
+}
+
 /// One session, in a daemon's own registry shape: its entry is created with its parent edge before
 /// the harness opens, exactly as the daemon's worker does it. `parent` is the edge a subagent has;
 /// `parent_seat` is the `--parent-seat` a bridge-started daemon passes, which is what makes a
@@ -351,12 +362,26 @@ fn a_host_room_post_from_a_package_is_refused() {
         "a package has no host-room seat: {said:?}"
     );
     let told = said.render();
-    assert!(told.contains("project's room only"), "{told}");
+    assert!(told.contains("none in the box's host room"), "{told}");
     assert!(
         told.contains(SEAT),
         "it names the seat that started it: {told}"
     );
     assert!(told.contains(&mine), "and the room it does have: {told}");
+    // One call to copy, the same one with the room it cannot name taken out. No list of doors.
+    let call = corrected_call(&told);
+    assert!(call.contains(r#""verb":"say""#), "{call}");
+    assert!(call.contains(r#""kind":"announce""#), "{call}");
+    assert!(
+        call.contains(r#""text":"the planner loop is up""#),
+        "{call}"
+    );
+    assert!(!call.contains("room"), "the room stays out: {call}");
+    assert_eq!(
+        told.matches("Send `").count(),
+        1,
+        "a refusal names one call: {told}"
+    );
     // Nothing was said anywhere: the refusal is before the frame, not after it.
     let host = op
         .request(&Request::Read {
@@ -413,11 +438,11 @@ fn a_host_room_post_from_a_package_is_refused() {
 }
 
 /// The loop the usage report counted 30 times across 20 packages: a package asks its lead, the room
-/// refuses because the lead cannot read the project room and sends it to `host`, and `host` is the
-/// one room this session has no seat in. Both refusals now name the dm, and the call the first one
-/// names is the one that works: the ask is held in the dm, where the lead reads it.
+/// refused because the lead cannot read the project room and sent it to `host`, and `host` is the
+/// one room this session has no seat in. Nothing is refused now: the question goes by dm, the answer
+/// says it did, and only an announcement with no addressee is refused - with the call that works.
 #[test]
-fn a_package_asking_its_lead_is_told_the_dm_and_the_dm_works() {
+fn a_package_asking_its_lead_reaches_it_by_dm() {
     let _sole = the_room_socket();
     let socket = a_socket("ask-loop");
     point_the_box_at(&socket);
@@ -439,58 +464,61 @@ fn a_package_asking_its_lead_is_told_the_dm_and_the_dm_works() {
         Some(SEAT),
     );
 
-    // One. The ask of the session's own room, which the lead cannot see.
+    // One. The ask of the session's own room, which the lead cannot see: the room takes it to the
+    // dm and says so, because that is the one room the lead reads whatever project it is in.
     let first = room(
         &pkg,
         serde_json::json!({"verb": "ask", "to": SEAT_HANDLE, "text": "which port?"}),
     );
-    assert!(
-        matches!(first.outcome, ToolOutcome::Failed { .. }),
-        "the lead is not in the package's room: {first:?}"
-    );
+    assert_eq!(first.outcome, ToolOutcome::Ok, "{first:?}");
     let told = first.render();
+    assert!(told.contains("delivered by dm"), "{told}");
     assert!(
-        told.contains("cannot see"),
-        "it says why the room is no use: {told}"
-    );
-    assert!(told.contains("`room: dm`"), "it names the dm: {told}");
-    assert!(
-        told.contains(&format!("`to: {SEAT_HANDLE}`")),
-        "and the addressee that goes with it: {told}"
-    );
-    assert!(
-        !told.contains("ask in `host`"),
-        "a refusal may not name a room this session cannot post to: {told}"
+        told.contains(&format!("`{SEAT_HANDLE}` cannot see")),
+        "and the room it could not see: {told}"
     );
 
-    // Two. The room the old refusal sent it to, refused by its own daemon before the frame left.
+    // Two. The room the old refusal sent it to. A frame with an addressee is a private line, so the
+    // daemon sends it by dm rather than refusing it for a room this session has no seat in.
     let second = room(
         &pkg,
-        serde_json::json!({"verb": "ask", "room": "host", "to": SEAT_HANDLE, "text": "which port?"}),
+        serde_json::json!({"verb": "ask", "room": "host", "to": SEAT_HANDLE, "text": "and the branch?"}),
     );
-    assert!(
-        matches!(second.outcome, ToolOutcome::Failed { .. }),
-        "a package has no host seat: {second:?}"
-    );
+    assert_eq!(second.outcome, ToolOutcome::Ok, "{second:?}");
     let told = second.render();
-    assert!(told.contains("project's room only"), "{told}");
-    assert!(told.contains("`room: dm`"), "it names the dm: {told}");
+    assert!(told.contains("delivered by dm"), "{told}");
     assert!(
-        told.contains(&format!("`to: {SEAT_HANDLE}`")),
-        "and the addressee: {told}"
+        told.contains(&format!("`{SEAT}` has no seat in `host`")),
+        "why it did not go to host: {told}"
     );
 
-    // Three. The call both refusals name: nothing about it needs a host seat.
+    // Three. A line for the host room with nobody in it is an announcement this session cannot
+    // make. One sentence, and the one call that works.
     let third = room(
         &pkg,
-        serde_json::json!({"verb": "ask", "room": "dm", "to": SEAT_HANDLE, "text": "which port?"}),
+        serde_json::json!({"verb": "say", "room": "host", "text": "the build is red on arm"}),
     );
-    assert_eq!(third.outcome, ToolOutcome::Ok, "{third:?}");
-    let said = third.render();
-    assert!(said.contains("ask #"), "the ask is held: {said}");
+    assert!(
+        matches!(third.outcome, ToolOutcome::Failed { .. }),
+        "a package has no host seat: {third:?}"
+    );
+    let told = third.render();
+    assert!(told.contains(&format!("started by `{SEAT}`")), "{told}");
+    let call = corrected_call(&told);
+    assert!(call.contains(r#""verb":"say""#), "{call}");
+    assert!(
+        call.contains(r#""text":"the build is red on arm""#),
+        "{call}"
+    );
+    assert!(!call.contains("room"), "the room stays out: {call}");
+    assert_eq!(
+        told.matches("Send `").count(),
+        1,
+        "a refusal names one call: {told}"
+    );
 
-    // And it is in the dm, where the lead reads it - the room's own record, so this does not wait
-    // on a push still in flight.
+    // Both questions are in the dm, where the lead reads them - the room's own record, so this does
+    // not wait on a push still in flight.
     let held = seat
         .client
         .request(&Request::Read {
@@ -501,10 +529,9 @@ fn a_package_asking_its_lead_is_told_the_dm_and_the_dm_works() {
             before: None,
         })
         .expect("the seat reads its dm");
-    assert!(
-        format!("{held:?}").contains("which port?"),
-        "the question is not in the dm: {held:?}"
-    );
+    let held = format!("{held:?}");
+    assert!(held.contains("which port?"), "not in the dm: {held}");
+    assert!(held.contains("and the branch?"), "not in the dm: {held}");
 
     drop(seat);
     drop(pkg);
