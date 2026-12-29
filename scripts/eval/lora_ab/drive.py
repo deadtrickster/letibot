@@ -11,6 +11,7 @@ sent, as in production, so the server's own sampling applies. Finished samples a
 import argparse
 import concurrent.futures
 import json
+import math
 import os
 import random
 import sys
@@ -122,8 +123,8 @@ def first_token(door, head, case, arm):
 
 
 def gap(a, b):
-    both = a.keys() & b.keys()
-    return max((abs(a[t] - b[t]) for t in both), default=float("inf"))
+    """Total variation over the listed tokens. Logprobs of rare tokens shift with every new prefill, so they carry no weight here."""
+    return sum(abs(math.exp(a.get(t, -99)) - math.exp(b.get(t, -99))) for t in a.keys() | b.keys()) / 2
 
 
 def check_switch(door, head, case, arms):

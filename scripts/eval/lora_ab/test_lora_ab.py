@@ -8,6 +8,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import classify  # noqa: E402
+import drive  # noqa: E402
 import drive_replay  # noqa: E402
 import gen  # noqa: E402
 import replay  # noqa: E402
@@ -236,6 +237,12 @@ class Retrieval(unittest.TestCase):
         self.assertEqual(self.judged("slip-dci", "Do you mean DDC/CI?")[1]["route"], "asked")
         self.assertEqual(self.judged("slip-dci", "DCI is a cinema standard.")[0], "neither acted nor asked")
         self.assertEqual(self.judged("ask-restart", [("bash", {"command": "ls"})], "Which service, and on which box?")[0], "correct")
+
+
+class Switch(unittest.TestCase):
+    def test_a_rare_token_does_not_look_like_a_switch(self):
+        base, again, adapter = {"No": -0.012, "The": -6.919}, {"No": -0.016, "bash": -8.246}, {"No": -0.091, "The": -4.63}
+        self.assertLess(2 * drive.gap(base, again), drive.gap(base, adapter))
 
 
 class RealRoom(unittest.TestCase):
