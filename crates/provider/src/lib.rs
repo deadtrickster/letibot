@@ -15,6 +15,7 @@ pub mod effort;
 pub mod gemini;
 pub mod keys;
 pub mod kimi;
+pub mod liveness;
 pub mod marks;
 pub mod messages;
 pub mod mid_system;

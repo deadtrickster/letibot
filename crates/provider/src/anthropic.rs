@@ -310,7 +310,9 @@ impl AnthropicProvider {
             self.creds.has_key().then(|| self.creds.key.clone()),
             payload.clone(),
         );
-        let resp = off_thread(on_delta, None, move || {
+        // No dead-connection bound: this client does not ask a door to talk while it works, so a
+        // silence here proves nothing about the connection.
+        let resp = off_thread(on_delta, None, None, move || {
             // A signal is not the provider failing: the same one retry the OpenAI client takes.
             let mut interrupted = false;
             loop {
