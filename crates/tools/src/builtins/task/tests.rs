@@ -4280,3 +4280,29 @@ fn task_start_moves_off_a_full_box_and_says_which_fact_moved_it() {
     // The VM's seam line is not there: the child's work is the tree, not a copy in a guest.
     assert!(!said.contains("seam:"), "{said}");
 }
+
+/// `where` is read BEFORE the call, by a model that cannot see the box's taps, and `firecode` is
+/// no longer an unconditional promise of a guest: a box with no free tap keeps the child on its own
+/// boundary. The answer says which; the schema has to say so too, or the caller plans for a VM that
+/// was never there.
+#[test]
+fn where_firecode_says_in_the_schema_which_box_it_lands_on() {
+    let runner: Arc<dyn TaskRunner> = Arc::new(Echo::default());
+    // The failing row names the tool whose prose moved.
+    let said = |name: &str, schema: ToolSchema| {
+        let d = schema.parameters["properties"]["where"]["description"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        format!("{name}: {d}")
+    };
+    for line in [
+        said("task", TaskTool::new(runner.clone()).schema()),
+        said("task_start", TaskStartTool::new(runner).schema()),
+    ] {
+        assert!(
+            line.contains("when a tap is free") && line.contains("else this box"),
+            "`where` promises a VM this box cannot always keep: {line}"
+        );
+    }
+}
