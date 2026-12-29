@@ -6844,7 +6844,13 @@ impl Server {
         now: u64,
     ) -> Option<Response> {
         let other = self.project_of(to)?;
-        if other == project || self.consent_held(name, to) {
+        // Either half of the pair may be the starter: the package dms the seat that opened it, and
+        // that seat answers the package it owns. Both are one relation, and neither asks leave.
+        if other == project
+            || self.started_by(project, name, to)
+            || self.started_by(&other, to, name)
+            || self.consent_held(name, to)
+        {
             return None;
         }
         let question = format!(
@@ -7751,6 +7757,45 @@ impl Server {
             .flat_map(|r| r.members())
             .find(|m| m.session == session)
             .and_then(|m| m.parent.clone())
+    }
+
+    /// The Claude/MCP seat the daemon said started this session, as its tree row carries it.
+    fn starter_of(&self, session: &str) -> Option<String> {
+        let rooms = self.inner.rooms.lock().expect("the rooms lock");
+        rooms
+            .values()
+            .flat_map(|r| r.members())
+            .find(|m| m.session == session)
+            .and_then(|m| m.starter.clone())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    }
+
+    /// Whether `to` is the seat that started `from`. The seat that started a package owns the work
+    /// it started, and a package has no room but its project's: this is the one addressee it
+    /// reaches with no consent ask and no room either side reads - the dm, which both do.
+    ///
+    /// Three spellings have to meet. The row carries the seat as the bridge had it when it opened
+    /// the package - its full id, the bare `cc-<conversation>` a bridge writes as a parent, or a
+    /// `cc@` handle - and `to` is whatever the form the sender typed resolved to. So the row's half
+    /// is asked as itself, as this box's id, and through the resolver a `to` goes through.
+    fn started_by(&self, project: &str, from: &str, to: &str) -> bool {
+        let Some(starter) = self.starter_of(from) else {
+            return false;
+        };
+        let mut candidates: Vec<&str> = vec![starter.as_str()];
+        let qualified;
+        if crate::SeatId::parse(&starter).is_none() && starter.starts_with("cc-") {
+            qualified = format!("{}/{}", self.seat_host(), starter);
+            candidates.push(qualified.as_str());
+        }
+        candidates.iter().any(|c| {
+            self.same_seat(c, to)
+                || match self.resolve_name(project, c, Labels::Refuse) {
+                    Ok(who) => self.same_seat(&who, to),
+                    Err(_) => false,
+                }
+        })
     }
 
     /// The seats that DRIVE `message`'s author - its parent, or a seat that gave it work by dm -
@@ -9331,7 +9376,10 @@ fn seat_names(
     } else {
         host.to_string()
     };
-    let short = || {
+    // The name a seat with no nick is DRAWN by: `chat::drawn` prints `…<tail>@<box>` for a seat
+    // whose local id is long, and a form the room prints has to be a form the room reads back -
+    // that header line is the only handle a seat has for answering one.
+    let short = {
         let local = crate::SeatId::parse(address)
             .map(|id| id.local().to_string())
             .unwrap_or_else(|| address.to_string());
@@ -9357,7 +9405,7 @@ fn seat_names(
     } else if !plain_display.is_empty() {
         plain_display.clone()
     } else {
-        short()
+        short.clone()
     };
     let shown = chat::handle_of(&name, &host);
     let mut exact: Vec<String> = Vec::new();
@@ -9382,6 +9430,7 @@ fn seat_names(
         nick,
         plain_display.as_str(),
         display,
+        short.as_str(),
     ] {
         add(form, true);
     }
@@ -9393,6 +9442,7 @@ fn seat_names(
         nick,
         plain_display.as_str(),
         display,
+        short.as_str(),
     ] {
         if base.is_empty() || base.contains('/') {
             continue;

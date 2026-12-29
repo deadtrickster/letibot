@@ -63,6 +63,7 @@ fn member(session: &str, label: &str, group: Group, parent: Option<&str>, depth:
         handle: String::new(),
         group,
         parent: parent.map(str::to_string),
+        starter: None,
         depth,
         live: true,
     }

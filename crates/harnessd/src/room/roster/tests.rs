@@ -57,6 +57,42 @@ fn a_session_whose_parent_is_no_session_is_a_top_row() {
     );
 }
 
+/// The seat that started a package is said on the row, so the room knows whom the package may
+/// write to without asking. Two facts can say it - the parent edge that names no row, and the
+/// store's `starter` for the top of a chain - and a subagent of a package carries the same seat,
+/// because it works for the seat that opened the work.
+#[test]
+fn a_rows_starter_is_the_seat_its_chain_hangs_from() {
+    let rows = vec![
+        row("s-pkg", "the gate", Some("lab2x1/cc-7a1c4d2e")),
+        row("s-pkg-sub-1", "its child", Some("s-pkg")),
+        row("s-written", "no edge left", None),
+        row("s-plain", "nobody's child", None),
+    ];
+    let mut members = members_of(&rows, &letibot_room::project_key(PROJECT), |_| {
+        PROJECT.to_string()
+    });
+    let mut starters: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    starters.insert("s-written".to_string(), "cc@letibot-d5d".to_string());
+    join_starters(&rows, &starters, &mut members);
+    let found: std::collections::BTreeMap<&str, Option<&str>> = members
+        .iter()
+        .map(|m| (m.session.as_str(), m.starter.as_deref()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("s-plain", None),
+            ("s-pkg", Some("lab2x1/cc-7a1c4d2e")),
+            ("s-pkg-sub-1", Some("lab2x1/cc-7a1c4d2e")),
+            ("s-written", Some("cc@letibot-d5d")),
+        ]
+        .into_iter()
+        .collect::<std::collections::BTreeMap<&str, Option<&str>>>(),
+        "the seat is on the row of the package and of its tree, and on no other: {found:?}"
+    );
+}
+
 /// The four kinds of row the operator's sentence names, in one list: the project's own
 /// sessions, a subagent at depth 2, and the review queue's session under `system`.
 #[test]

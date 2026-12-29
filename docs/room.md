@@ -1130,6 +1130,14 @@ not offer it either, and the room does not even hand it a host line - a mention 
 would cost a turn for nothing. (The host room's roster still lists every project's top rows, a
 package's among them: that list is the box's index, not a seat it may act in.) The tagged queues
 (`post`, `claim`, an item) are not rooms and are unchanged.
+- **The seat that started it is the one addressee outside its room.** The daemon writes that seat on
+the package's own row (`Member`'s `starter`) - not in `parent`, which names a session of the tree or
+nothing - and the room reads it off the row. It is what exempts a dm to that seat from the
+cross-project consent ask: the seat that owns the work owns the answer about it, and a package has no
+room that seat reads. An ASK of it is held in `dm`, which both do read, instead of being refused
+`cannot see` with the host room as the answer a package cannot use. Every form the room prints for
+the seat - its id, its `cc@` handle, its label, `name@box`, `box/name` - is that one seat, and the
+exemption follows the seat, not the spelling.
 - **Its subagents are rows, not seats.** A session a package starts is in the tree at any depth as a
 `sub` row - a room's roster draws the top-level rows, so a subagent is in the room it works under and
 is not an addressee. It opens no connection of its own and speaks through the session that started

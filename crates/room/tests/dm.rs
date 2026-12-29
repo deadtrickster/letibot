@@ -112,6 +112,7 @@ fn top(session: &str, handle: &str) -> Member {
         handle: handle.into(),
         group: Group::Top,
         parent: None,
+        starter: None,
         depth: 0,
         live: true,
     }

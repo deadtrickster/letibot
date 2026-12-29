@@ -110,6 +110,7 @@ impl Seated {
             handle: "arango".into(),
             group: Group::Top,
             parent: None,
+            starter: None,
             depth: 0,
             live: true,
         }];

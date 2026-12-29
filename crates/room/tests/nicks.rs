@@ -98,6 +98,7 @@ fn top(session: &str, handle: &str) -> letibot_room::Member {
         handle: handle.into(),
         group: letibot_room::Group::Top,
         parent: None,
+        starter: None,
         depth: 0,
         live: true,
     }
@@ -112,6 +113,7 @@ fn titled(session: &str, title: &str, handle: &str) -> letibot_room::Member {
         handle: handle.into(),
         group: letibot_room::Group::Top,
         parent: None,
+        starter: None,
         depth: 0,
         live: true,
     }

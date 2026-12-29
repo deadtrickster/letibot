@@ -447,6 +447,7 @@ fn a_sessions_unaddressed_post_reaches_the_seat_that_drives_it() {
             handle: String::new(),
             group: letibot_room::Group::Top,
             parent: Some("s-driver".into()),
+            starter: None,
             depth: 1,
             live: true,
         }],

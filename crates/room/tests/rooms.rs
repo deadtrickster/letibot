@@ -131,6 +131,7 @@ fn top(session: &str, label: &str) -> Member {
         handle: String::new(),
         group: Group::Top,
         parent: None,
+        starter: None,
         depth: 0,
         live: true,
     }

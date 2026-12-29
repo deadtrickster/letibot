@@ -183,6 +183,7 @@ fn top(session: &str, handle: &str) -> Member {
         handle: handle.into(),
         group: Group::Top,
         parent: None,
+        starter: None,
         depth: 0,
         live: true,
     }
@@ -195,6 +196,7 @@ fn sub(session: &str, handle: &str, parent: &str) -> Member {
         handle: handle.into(),
         group: Group::Sub,
         parent: Some(parent.into()),
+        starter: None,
         depth: 1,
         live: true,
     }

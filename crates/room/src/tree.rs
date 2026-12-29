@@ -257,6 +257,12 @@ pub struct Member {
     pub group: Group,
     /// The parent it hangs from, for the rows that hang from one.
     pub parent: Option<String>,
+    /// The Claude/MCP seat that STARTED this session, when one did: what `--parent-seat` named.
+    /// Not `parent` - a seat is no session, and a row drawn under it would be an edge to nothing.
+    /// It is what says a session is a PACKAGE, and the one addressee a package may write to without
+    /// asking, because the seat that started a package owns the work it started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starter: Option<String>,
     /// How far under the project's top level it sits: 0 for a top-level session, 1 for its child,
     /// 2 for its child's child.
     pub depth: u32,
@@ -418,6 +424,7 @@ mod tests {
             handle: String::new(),
             group: Group::Top,
             parent: None,
+            starter: None,
             depth: 0,
             live: true,
         };
@@ -427,6 +434,7 @@ mod tests {
             handle: String::new(),
             group: Group::Sub,
             parent: Some("s-a".into()),
+            starter: None,
             depth: 1,
             live: true,
         };
@@ -436,6 +444,7 @@ mod tests {
             handle: String::new(),
             group: Group::Gatekeeper,
             parent: None,
+            starter: None,
             depth: 0,
             live: true,
         };
@@ -461,6 +470,7 @@ mod tests {
             handle: String::new(),
             group,
             parent: None,
+            starter: None,
             depth,
             live: true,
         };
