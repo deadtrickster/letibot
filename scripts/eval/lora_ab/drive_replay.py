@@ -165,7 +165,7 @@ def main():
 
     def play_all(arm, c, ns):
         for n in ns:
-            if time.time() >= end:
+            if time.time() >= end or count["row"] >= 3:
                 count["late"] += 1
                 continue
             try:
@@ -177,6 +177,7 @@ def main():
             with lock:
                 count["done"] += 1
                 count["bad"] += "error" in r
+                count["row"] = count["row"] + 1 if "error" in r else 0  # three lost in a row: the server is down
                 out.write(json.dumps(r, ensure_ascii=False) + "\n")
                 out.flush()
                 print(f"[{count['done']}/{total}] {arm['name']} {c['kind']} from {c['family']}, session {c['real']}, {c['id']} #{n}: {line}", file=sys.stderr, flush=True)
@@ -186,7 +187,7 @@ def main():
             for j in [pool.submit(job, *x) for x in block]:
                 j.result()
     if count["late"]:
-        print(f"{count['late']} samples not taken before {a.until}", file=sys.stderr)
+        print(f"{count['late']} samples not taken: {'three errors in a row' if count['row'] >= 3 else a.until}", file=sys.stderr)
     sys.exit(1 if count["bad"] else 0)
 
 
