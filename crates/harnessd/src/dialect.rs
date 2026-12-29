@@ -192,7 +192,6 @@ const OPTIONAL_TOOLS: &[&str] = &[
     "task_resume",
     "hosts",
     "digest",
-    "flowy",
     "transcript",
     "host",
     "web_search",
@@ -205,7 +204,6 @@ const OPTIONAL_TOOLS: &[&str] = &[
     "todo",
     "goal",
     "write_plan",
-    "say",
     "exit_plan_mode",
     "review_verdict",
 ];

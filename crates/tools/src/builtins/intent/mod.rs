@@ -78,8 +78,7 @@ pub fn close_the_turn_over(
 }
 
 /// Everything this module needs from the session it is registered into: a struct rather
-/// than five arguments, because two of the five are mounts whose `None` is meaningful and a
-/// positional `None` is the kind of thing that gets passed in the wrong slot exactly once.
+/// than four arguments, because the board is a mount whose `None` is meaningful.
 pub struct Wiring {
     pub ledger: std::sync::Arc<IntentLedger>,
     pub plan: std::sync::Arc<PlanMode>,
@@ -88,12 +87,10 @@ pub struct Wiring {
     /// this session's own, needs no node, no token and no network, and every result
     /// says so.
     pub queue: Option<std::sync::Arc<dyn Queue>>,
-    /// The fabric's rooms, for `say`. `None` is likewise a configuration.
-    pub chat: Option<std::sync::Arc<dyn Chat>>,
 }
 
 impl Wiring {
-    /// A session with no fabric at all: no board, no rooms, no head. Everything
+    /// A session with no fabric at all: no board, no head. Everything
     /// local works; everything shared refuses with `not_run` naming what is
     /// missing.
     pub fn standalone() -> Self {
@@ -102,7 +99,6 @@ impl Wiring {
             plan: std::sync::Arc::new(PlanMode::new()),
             questioner: std::sync::Arc::new(Headless),
             queue: None,
-            chat: None,
         }
     }
 
@@ -116,13 +112,6 @@ impl Wiring {
                     .as_ref()
                     .map(|q| q.describe())
                     .unwrap_or_else(|| NoMount.describe()),
-            ),
-            (
-                "fabric",
-                self.chat
-                    .as_ref()
-                    .map(|c| c.describe())
-                    .unwrap_or_else(|| NoFabric.describe()),
             ),
             ("questions", self.questioner.describe()),
             (
@@ -139,9 +128,9 @@ impl Wiring {
     }
 }
 
-/// Register the seven intent tools into a registry. A function rather than a `Vec` so the
-/// order is written down once - order is part of the stable prefix. `write_plan` and `say`
-/// are registered always: [`plan::seating`] decides what is seated, not what exists.
+/// Register the six intent tools into a registry. A function rather than a `Vec` so the
+/// order is written down once - order is part of the stable prefix. `write_plan` is
+/// registered always: [`plan::seating`] decides what is seated, not what exists.
 pub fn register_into(reg: &mut Registry, w: &Wiring) -> Result<(), RegisterError> {
     reg.register(Box::new(match &w.queue {
         Some(q) => Todo::mounted(w.ledger.clone(), q.clone()),
@@ -154,11 +143,6 @@ pub fn register_into(reg: &mut Registry, w: &Wiring) -> Result<(), RegisterError
         w.ledger.clone(),
     )))?;
     reg.register(Box::new(WritePlan))?;
-    reg.register(Box::new(Say::new(
-        w.chat
-            .clone()
-            .unwrap_or_else(|| std::sync::Arc::new(NoFabric)),
-    )))?;
     reg.register(Box::new(AskUserQuestion::new(w.questioner.clone())))?;
     Ok(())
 }
@@ -175,7 +159,6 @@ mod tests {
         let mut w = Wiring::standalone();
         if mounted {
             w.queue = Some(Arc::new(queue::FakeQueue::new("seat")));
-            w.chat = Some(Arc::new(chat::FakeChat::new("seat", &["general"])));
         }
         register_into(&mut r, &w).unwrap();
         r
@@ -199,10 +182,9 @@ mod tests {
         assert_eq!(by("ask_user_question"), Access::Session);
         // Leaving plan mode restores the ability to write.
         assert_eq!(by("exit_plan_mode"), Access::Write);
-        // The two scoped writes: a scoped write is still a write, and a room is off the box.
-        // Scope is what makes them cheap to approve, not a smaller class.
+        // A scoped write is still a write. Scope is what makes it cheap to approve, not a
+        // smaller class.
         assert_eq!(by("write_plan"), Access::Write);
-        assert_eq!(by("say"), Access::Network);
     }
 
     #[test]
@@ -216,10 +198,14 @@ mod tests {
         let s = seating(&r, &base, true);
         assert!(!s.tools.contains(&"write".to_string()), "{:?}", s.tools);
         assert!(!s.tools.contains(&"edit".to_string()), "{:?}", s.tools);
-        // …and gains the two that make a plan a plan, even though the base role
-        // never named them.
+        // …and gains the one that makes a plan a plan, even though the base role
+        // never named it.
         assert!(s.tools.contains(&"write_plan".to_string()), "{:?}", s.tools);
-        assert!(s.tools.contains(&"say".to_string()), "{:?}", s.tools);
+        assert!(
+            !s.tools.contains(&"say".to_string()),
+            "retired: {:?}",
+            s.tools
+        );
         let seated = r.resolve_role(&s).expect("the plan role resolves");
         let json = seated.tools_json().join("\n");
         assert!(!json.contains("\"name\":\"write\""), "{json}");
@@ -228,17 +214,21 @@ mod tests {
 
     #[test]
     fn a_plan_mode_tool_the_registry_lacks_is_not_invented() {
-        // A session with no fabric still registers `say` (it refuses at the seam), but a build that
-        // dropped the tool must not get a role naming it: that role would fail to resolve, and a
-        // session that merely lacks chat should still be able to plan.
+        // A build that dropped a plan tool must not get a role naming it: that role would fail to
+        // resolve, and a session that merely lacks the exit should still be able to plan.
         let mut bare =
             crate::coder_tools(Arc::new(crate::builtins::retrieval::Unavailable)).unwrap();
         bare.register(Box::new(WritePlan)).unwrap();
         let base = crate::runtime::Role::new("coder", &["read", "write"]);
         let s = seating(&bare, &base, true);
         assert!(s.tools.contains(&"write_plan".to_string()), "{:?}", s.tools);
-        assert!(!s.tools.contains(&"say".to_string()), "{:?}", s.tools);
-        bare.resolve_role(&s).expect("resolves without `say`");
+        assert!(
+            !s.tools.contains(&"exit_plan_mode".to_string()),
+            "{:?}",
+            s.tools
+        );
+        bare.resolve_role(&s)
+            .expect("resolves without `exit_plan_mode`");
     }
 
     #[test]
@@ -252,7 +242,7 @@ mod tests {
                 .unwrap()
         };
         assert!(by("board").starts_with("not mounted"), "{}", by("board"));
-        assert!(by("fabric").starts_with("not attached"), "{}", by("fabric"));
+        assert!(!d.iter().any(|(k, _)| *k == "fabric"), "`say` is retired");
         assert!(
             by("questions").starts_with("none attached"),
             "{}",
@@ -309,10 +299,10 @@ mod tests {
         let s = seating(&r, &base, true);
         // `todo` is Network here because a board is mounted, so plan mode drops it too. That is the
         // boundary doing its job rather than a special case: filing a row on the shared queue
-        // changes the world outside the session. What is left is the read tools plus the plan three.
+        // changes the world outside the session. What is left is the read tools plus the plan two.
         assert_eq!(
             s.tools,
-            vec!["read", "exit_plan_mode", "write_plan", "say"],
+            vec!["read", "exit_plan_mode", "write_plan"],
             "{:?}",
             s.tools
         );

@@ -156,8 +156,13 @@ impl Skill {
         // The unconditional half first: it is the one an operator's file also speaks about, and
         // the sentence a listing shows must be the same one a load refuses with.
         if let Some(missing) = requires.iter().find(|n| !capability(seat, n)) {
+            let retired = if crate::retired::is_retired(&missing.to_ascii_lowercase()) {
+                ": the tool is retired and no seat has it"
+            } else {
+                ""
+            };
             return Some(format!(
-                "requires `{missing}`, which this seat does not have"
+                "requires `{missing}`, which this seat does not have{retired}"
             ));
         }
         if let Some(present) = unless.iter().find(|n| capability(seat, n)) {

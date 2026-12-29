@@ -68,8 +68,8 @@ fn a_new_session_fork_takes_the_queue_with_it() {
     cfg.dialect = crate::Dialect::Qwen;
     cfg.store = Some(path);
     cfg.session_id = "s-src".into();
-    // A root seat carries `flowy`, which needs an adjudicator; this fixture is about the queue that
-    // follows a conversation, so it is a child like the one the hook forks.
+    // This fixture is about the queue that follows a conversation, so it is a child like the one
+    // the hook forks.
     cfg.parent_session_id = Some("s-parent".into());
     // A search key on the box seats `web_search`, and a gated tool with nobody behind the gate
     // refuses the open.

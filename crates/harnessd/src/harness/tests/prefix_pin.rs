@@ -113,8 +113,7 @@ fn parts(cfg: &Config) -> Parts {
     parts
 }
 
-/// The fixed head: the build's one system text and the tool names of `head::schemas` plus the
-/// flowy door. Fixtures assert against this.
+/// The fixed head: the build's one system text and the tool names of `head::schemas`. Fixtures assert against this.
 fn assert_the_fixed_head(prefix: &StablePrefix) {
     assert_eq!(
         prefix.system,
@@ -125,12 +124,10 @@ fn assert_the_fixed_head(prefix: &StablePrefix) {
         crate::harness::open::tool_schemas(&prefix.tools_json)
             .into_keys()
             .collect();
-    let mut want: std::collections::BTreeSet<String> =
-        letibot_tools::head::names().iter().cloned().collect();
-    want.insert("flowy".into());
     assert_eq!(
-        names, want,
-        "the head tools are the build's fixed head::schemas set plus flowy"
+        &names,
+        letibot_tools::head::names(),
+        "the head tools are the build's fixed head::schemas set"
     );
 }
 
@@ -359,11 +356,7 @@ fn a_tool_a_deploy_removed_is_not_sent_until_a_reseat() {
         crate::harness::open::tool_schemas(&third.1)
             .into_keys()
             .collect::<std::collections::BTreeSet<_>>(),
-        letibot_tools::head::names()
-            .iter()
-            .cloned()
-            .chain(std::iter::once("flowy".to_string()))
-            .collect::<std::collections::BTreeSet<_>>(),
+        *letibot_tools::head::names(),
         "the re-seat lands on the current build's fixed head tools"
     );
     assert_eq!(

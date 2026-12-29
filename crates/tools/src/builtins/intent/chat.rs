@@ -1,4 +1,5 @@
-//! `say` - the fleet chat verb, so a plan can be discussed while it is still a plan.
+//! `say` - the fleet chat verb, so a plan can be discussed while it is still a plan. RETIRED: no
+//! session is offered it (`crate::retired`); the code waits for flowy and the rooms to be reconciled.
 //! It is not how you talk to the person driving the session: it returns when the node has
 //! taken the message and never an answer, so there is no answer to misread.
 

@@ -387,9 +387,6 @@ pub struct Sessions<'a> {
     /// The flowy seat this daemon holds, when it holds one. Daemon-level, on purpose: a seat is
     /// a persistent identity with one inbox reader, and a session is a temporary consumer of it - see `letibot_flowy`'s crate docs.
     seat: Option<letibot_flowy::Seat>,
-    /// Each root session's `flowy` tool slot: the door is always seated, and the
-    /// slot is filled when a seat is attached - at open, or later.
-    slots: HashMap<String, letibot_flowy::tool::SeatSlot>,
     /// Each root session's condition on the seat, so a title change can rename
     /// the session's address (`@seat/title`).
     seated: HashMap<String, Arc<letibot_flowy::InboxCondition>>,
@@ -856,7 +853,6 @@ impl<'a> Sessions<'a> {
             open: HashMap::new(),
             armed: std::collections::HashSet::new(),
             seat,
-            slots: HashMap::new(),
             seated: HashMap::new(),
             fabric_seen: HashMap::new(),
             nags: HashMap::new(),
@@ -894,7 +890,7 @@ impl<'a> Sessions<'a> {
             threaded: false,
             reply: None,
         };
-        let (tool, cond) = sessions.seat_tool(&id);
+        let cond = sessions.seat_condition(&id);
         // A secret the person gives this daemon goes to the session tree it was given in, which
         // is a fact about a running command - so the masker is installed here, where the process
         // hosts are, and `sessionlog` only forwards the value (see `Registry::set_secret_kept`).
@@ -913,7 +909,7 @@ impl<'a> Sessions<'a> {
         cfg.seat_overlay.get_or_insert_with(Default::default);
         let cfg = sessions.with_fabric(cfg, cond.is_some());
         let mut harness =
-            Harness::open_with_registry(parts, cfg, hub, None, tool, registry.clone())?;
+            Harness::open_with_registry(parts, cfg, hub, None, None, registry.clone())?;
         registry.set_workspace(&id, &harness.config().workspace.to_string_lossy());
         // And who this daemon's own first session is for, written now that its row exists
         // (`Harness::open` writes the row and this is the first moment there is one to write on).
@@ -1241,7 +1237,6 @@ impl<'a> Sessions<'a> {
             open: HashMap::new(),
             armed: std::collections::HashSet::new(),
             seat: self.seat.clone(),
-            slots: HashMap::new(),
             seated: HashMap::new(),
             fabric_seen: HashMap::new(),
             nags: HashMap::new(),
@@ -1279,9 +1274,6 @@ impl<'a> Sessions<'a> {
             reply: self.reply.clone(),
         };
         court.open.insert(id.clone(), harness);
-        if let Some(slot) = self.slots.remove(&id) {
-            court.slots.insert(id.clone(), slot);
-        }
         if let Some(cond) = self.seated.remove(&id) {
             court.seated.insert(id.clone(), cond);
         }
@@ -1323,34 +1315,21 @@ impl<'a> Sessions<'a> {
         self.seat.as_ref()
     }
 
-    /// The `flowy` tool for a root session - always, as a door - and, when the
-    /// daemon holds a seat, the session's condition on it. A subagent gets
-    /// neither: it routes through its parent.
-    fn seat_tool(
-        &mut self,
-        session_id: &str,
-    ) -> (
-        Option<Box<dyn letibot_tools::runtime::Tool>>,
-        Option<Arc<letibot_flowy::InboxCondition>>,
-    ) {
+    /// A root session's condition on the seat, when the daemon holds one. A subagent gets none:
+    /// it hears through its parent.
+    fn seat_condition(&mut self, session_id: &str) -> Option<Arc<letibot_flowy::InboxCondition>> {
         if !is_root(&self.registry, session_id) {
-            return (None, None);
+            return None;
         }
-        let (tool, slot) = letibot_flowy::Flowy::unattached();
-        self.slots.insert(session_id.to_string(), slot.clone());
-        let cond = self
-            .seat
-            .clone()
-            .map(|seat| self.attach_session(&seat, session_id, &slot));
-        (Some(Box::new(tool)), cond)
+        let seat = self.seat.clone()?;
+        Some(self.attach_session(&seat, session_id))
     }
 
-    /// Attach one root session to the seat: its condition, its slot filled.
+    /// Attach one root session to the seat.
     fn attach_session(
         &mut self,
         seat: &letibot_flowy::Seat,
         session_id: &str,
-        slot: &letibot_flowy::tool::SeatSlot,
     ) -> Arc<letibot_flowy::InboxCondition> {
         // The title is the session's short address on the fabric - `@seat/title` beside `@seat/id`
         // - so agents on one project can name each other. Read from the registry EVERY time it is
@@ -1363,10 +1342,6 @@ impl<'a> Sessions<'a> {
         cond.set_alias_source(std::sync::Arc::new(move || {
             registry.title_of(&me).unwrap_or_default()
         }));
-        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(letibot_flowy::tool::Attachment {
-            seat: seat.clone(),
-            cond: cond.clone(),
-        });
         self.seated.insert(session_id.to_string(), cond.clone());
         cond
     }
@@ -2012,7 +1987,9 @@ impl<'a> Sessions<'a> {
                 let _ = session_id;
                 lines.extend(self.attach_seat(seat));
                 lines.push(
-                    "attached. `/flowy status` for the seat; the `flowy` tool speaks as it.".into(),
+                    "attached. `/flowy status` for the seat. Messages arrive; the `flowy` tool that \
+                     answered them is retired."
+                        .into(),
                 );
                 SlashReply { lines, ok: true }
             }
@@ -2230,7 +2207,7 @@ impl<'a> Sessions<'a> {
     }
 
     /// A seat arrives while sessions are open - `/flowy login` from a head. Every open root
-    /// session is attached: its slot filled, its `flowy` monitor declared, its wake armed, the
+    /// session is attached: its `flowy` monitor declared, its wake armed, the
     /// shelf installed, the fabric block appended as a system update.
     pub fn attach_seat(&mut self, seat: letibot_flowy::Seat) -> Vec<String> {
         let mut report = Vec::new();
@@ -2251,10 +2228,7 @@ impl<'a> Sessions<'a> {
             .cloned()
             .collect();
         for id in ids {
-            let Some(slot) = self.slots.get(&id).cloned() else {
-                continue;
-            };
-            let cond = self.attach_session(&seat, &id, &slot);
+            let cond = self.attach_session(&seat, &id);
             self.declare_flowy_monitor(&id, Some(cond));
             match self.refresh_fabric(&id) {
                 Ok(true) => report.push(format!(
@@ -2269,13 +2243,10 @@ impl<'a> Sessions<'a> {
         report
     }
 
-    /// `/flowy logout`: stop the seat, empty every slot, retire the monitors.
+    /// `/flowy logout`: stop the seat and retire the monitors.
     pub fn detach_seat(&mut self) -> Option<String> {
         let seat = self.seat.take()?;
         seat.stop();
-        for slot in self.slots.values() {
-            *slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        }
         self.seated.clear();
         for h in self.open.values() {
             if let Some(m) = h.monitors() {
@@ -2327,7 +2298,7 @@ impl<'a> Sessions<'a> {
                 let line = format!(
                     "{} skill summaries and {} memory titles from the node, read at {}; the \
                      model loads a skill through `skill` and reads a memory with the `flowy` \
-                     tool's `artifact` action or its CLI, when its seat has either",
+                     CLI, when its seat has either",
                     ctx.skills.len(),
                     ctx.memories.len(),
                     ctx.read_at
@@ -2423,8 +2394,8 @@ impl<'a> Sessions<'a> {
                     "flowy_not_seated",
                     format!(
                         "seat `{}` is attached to this session but its backend cannot hold \
-                         a monitor, so nothing said on the fabric can wake it. The `flowy` \
-                         tool still speaks; `flowy status` shows what is pending.",
+                         a monitor, so nothing said on the fabric can wake it. \
+                         `/flowy status` shows the seat.",
                         seat.name()
                     ),
                 );
@@ -2681,7 +2652,7 @@ impl<'a> Sessions<'a> {
                     .filter(|t| !t.trim().is_empty())
                     .unwrap_or(cfg.title);
             }
-            let (tool, cond) = self.seat_tool(session_id);
+            let cond = self.seat_condition(session_id);
             // The system prompt is composed at open, for the tools the seat holds, with this
             // session's own paragraph after the notes in the frozen prefix and its workspace-
             // derived part in the late tier. The daemon's role rode in through `self.base` and
@@ -2697,15 +2668,14 @@ impl<'a> Sessions<'a> {
                 cfg,
                 hub,
                 None,
-                tool,
+                None,
                 self.registry.clone(),
             ) {
                 Ok(h) => h,
                 Err(e) => {
                     // The seat's bookkeeping for a session that did not open goes with it:
-                    // `seat_tool` inserted the slot and the `seated` condition before the open
-                    // could fail, and a retry inserts them again.
-                    self.slots.remove(session_id);
+                    // `seat_condition` inserted it before the open could fail, and a retry
+                    // inserts it again.
                     self.seated.remove(session_id);
                     return Err(e);
                 }
@@ -4166,7 +4136,6 @@ impl<'a> Sessions<'a> {
             }
             None => None,
         };
-        self.slots.remove(session_id);
         self.seated.remove(session_id);
         self.fabric_seen.remove(session_id);
         self.nags.remove(session_id);
@@ -8536,12 +8505,12 @@ mod operator_run_failures {
 }
 
 #[cfg(test)]
-mod seat_slots {
-    //! A session that fails to open leaves no seat slot behind -.
+mod seat_conditions {
+    //! A session that fails to open leaves no seat condition behind.
     use super::*;
 
     #[test]
-    fn a_failed_open_takes_its_slot_with_it() {
+    fn a_failed_open_takes_its_seat_condition_with_it() {
         let Some(gguf) = crate::vocab_gguf() else {
             return;
         };
@@ -8561,15 +8530,33 @@ mod seat_slots {
         registry
             .create(&cfg.session_id, "", Sessions::wiring(&cfg))
             .expect("the first session registers");
+        // A seat on a node that is not there: attaching asks nothing of it.
+        let addr = "http://127.0.0.1:9".to_string();
+        let seat = letibot_flowy::Seat::open(
+            letibot_flowy::Credentials {
+                endpoint: letibot_flowy::creds::parse_addr(&addr).expect("a loopback address"),
+                addr,
+                agent: "seat".into(),
+                token: "t".into(),
+                token_file: None,
+                addr_from: letibot_flowy::Source::Explicit,
+                agent_from: letibot_flowy::Source::Explicit,
+                token_from: letibot_flowy::Source::Explicit,
+            },
+            Some(&dir),
+            Some(&dir),
+        )
+        .expect("the seat opens with its node away");
         let mut sessions =
-            Sessions::open_first(&parts, cfg.clone(), registry.clone()).expect("it opens");
+            Sessions::open_first_with_seat(&parts, cfg.clone(), registry.clone(), Some(seat))
+                .expect("it opens");
         assert!(
-            sessions.slots.contains_key("s-first"),
-            "a root session has a slot"
+            sessions.seated.contains_key("s-first"),
+            "a root session is attached to the seat"
         );
 
         // A root session whose workspace does not exist: `Harness::open` refuses it, after
-        // `seat_tool` has run.
+        // `seat_condition` has run.
         let mut wiring = Sessions::wiring(&cfg);
         wiring.workspace = dir.join("not-there").display().to_string();
         registry
@@ -8577,10 +8564,9 @@ mod seat_slots {
             .expect("the broken session registers");
         assert!(sessions.open("s-broken").is_err(), "the open must fail");
         assert!(
-            !sessions.slots.contains_key("s-broken"),
-            "a session that never opened kept its seat slot"
+            !sessions.seated.contains_key("s-broken"),
+            "a session that never opened kept its seat condition"
         );
-        assert!(!sessions.seated.contains_key("s-broken"));
         registry.close();
         let _ = std::fs::remove_dir_all(&dir);
     }

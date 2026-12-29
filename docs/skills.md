@@ -112,13 +112,10 @@ requires: flowy
 …and the skill that fits a seat with no fabric says `unless: flowy`.
 ```
 
-A capability is a **tool this session really has** (`bash`, `flowy`, `read`), or an `mcp__server` /
-`mcp__server__*`, which is any tool of that server. A name whose door has nothing behind it is not
-a capability: `flowy` is seated as a door on every root session so a `/flowy login` has somewhere to
-land, and a seat only *has* it when the daemon gave it a fabric seat. That is read at the session's
-open, so a session that logged in to the fabric afterwards keeps the answer it opened with - the
-registry is the daemon's and the seat is the session's, and the listing follows the session.
-Everything else is the tool name, exactly.
+A capability is a **tool this session really has** (`bash`, `read`), or an `mcp__server` /
+`mcp__server__*`, which is any tool of that server. `flowy` is the example above and is retired: no
+session has the tool, so `requires: flowy` fits no seat, and `unless: flowy` fits every one. The
+refusal says the tool is retired. Everything else is the tool name, exactly.
 
 `requires` and `unless` are checked for **every** source, a built-in included - the build's own
 skills are not exempt from a seat they cannot use. The older `mcp__`/connector half, which reads a
@@ -147,7 +144,7 @@ One rule, four doors. A skill this seat cannot use is
   never gets offered is measured rather than guessed at,
 - **not what `skill find` answers**, even when it scores highest, and
 - **refused by `skill load`**, in the sentence the listing shows it under: *requires `flowy`, which
-  this seat does not have*, or *hidden while `flowy` is on this seat*.
+  this seat does not have: the tool is retired and no seat has it*, or *hidden while `flowy` is on this seat*.
 
 `skill list` still names it, under `not for this seat`, with the reason - a model that silently
 loses a skill from a listing cannot tell a rule from a bug. The operator's own `/skills NAME` still

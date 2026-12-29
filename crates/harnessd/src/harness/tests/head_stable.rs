@@ -446,7 +446,8 @@ fn the_head_is_byte_identical_across_sessions() {
     assert_eq!(
         sha256_head(first_system, first_tools),
         HEAD_SHA256_PIN,
-        "the head changed: update HEAD_SHA256_PIN if the change is deliberate"
+        "the head changed ({} bytes of tools JSON): update HEAD_SHA256_PIN if the change is deliberate",
+        first_tools.iter().map(String::len).sum::<usize>()
     );
 }
 
@@ -601,9 +602,7 @@ fn the_head_is_one_text_on_every_open_path() {
     drop(own_b);
 
     let head = crate::config::head_system();
-    let mut want_tools: std::collections::BTreeSet<String> =
-        letibot_tools::head::names().iter().cloned().collect();
-    want_tools.insert("flowy".into());
+    let want_tools = letibot_tools::head::names().clone();
     let (first_label, first_system, first_tools, _) = &heads[0];
     for (label, system, tools, late) in &heads {
         assert_eq!(
@@ -617,7 +616,7 @@ fn the_head_is_one_text_on_every_open_path() {
                 .into_keys()
                 .collect::<std::collections::BTreeSet<_>>(),
             want_tools,
-            "{label}: the tools JSON is the build's fixed head::schemas set plus flowy"
+            "{label}: the tools JSON is the build's fixed head::schemas set"
         );
         for volatile in [
             "You work on a worktree branch",

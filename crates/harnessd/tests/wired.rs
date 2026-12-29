@@ -98,7 +98,7 @@ fn the_default_session_is_read_only_and_seats_exactly_what_it_did() {
     let w = h.wiring();
 
     assert_eq!(w.role, "orchestrator");
-    // `todo_write` is the session's own list and `flowy` the door to the room (without a seat it says so and names `/flowy login`).
+    // `todo_write` is the session's own list.
     // `recall` arrived with the compacted base's map: it is a re-prefill for every stored session and a capability change, so it is asserted here.
     // The three self verbs are the session's own door to what it would otherwise type into a pane.
     // `config` is the operator's decision: a session proposes a config edit and only the operator applies it.
@@ -120,23 +120,19 @@ fn the_default_session_is_read_only_and_seats_exactly_what_it_did() {
             "config",
             "reseat_self",
             "compact_self",
-            "nag_pause_self",
-            "flowy"
+            "nag_pause_self"
         ],
         "the default tool set changed; that is a re-prefill for every stored session \
          as well as a capability change"
     );
     assert!(!w.has_write_tools, "seated: {:?}", w.seated);
     assert!(!w.has_exec_tools, "seated: {:?}", w.seated);
-    // `flowy` declares `Network`: the door is seated, so the session opens with a gate that can name
-    // it - nothing behind it is reached without a seat.
-    assert!(w.has_network_tools, "seated: {:?}", w.seated);
+    assert!(!w.has_network_tools, "seated: {:?}", w.seated);
     assert!(!w.backend_writable);
-    // The door is gated, so the session carries the head adjudicator - and says that nobody is
-    // attached to it rather than claiming one is.
+    // Nothing seated reaches a gate, so there is no adjudicator and the wiring says so.
     assert!(
-        w.adjudicator.contains("none attached"),
-        "no head is attached and the adjudicator must say so: {}",
+        w.adjudicator.starts_with("none"),
+        "a seat with nothing to gate must not claim an adjudicator: {}",
         w.adjudicator
     );
 

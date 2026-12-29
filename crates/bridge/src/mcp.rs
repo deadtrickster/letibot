@@ -448,6 +448,13 @@ fn call_tool(bridge: &Bridge, params: &Value) -> Result<Value, (i64, String)> {
         return Err((-32602, "tools/call needs a `name`".into()));
     };
     if !crate::tools::names_with(bridge).iter().any(|n| n == name) {
+        if let Some(note) = letibot_tools::retired::note(
+            name,
+            "Use the room tools to speak to other sessions: `room_say`, `room_dm`, `room_ask` \
+             and `room_read`.",
+        ) {
+            return Err((-32602, note));
+        }
         return Err((
             -32602,
             format!(
@@ -538,6 +545,24 @@ mod tests {
             .lines()
             .map(|l| serde_json::from_str(l).expect("every answer is one JSON line"))
             .collect()
+    }
+
+    /// A retired tool is not listed, and a client that still names one is told so and pointed at
+    /// the room tools rather than handed the whole list.
+    #[test]
+    fn a_retired_tool_is_not_served_and_its_call_points_at_the_room() {
+        let bridge = Bridge::new();
+        for name in letibot_tools::retired::RETIRED {
+            assert!(
+                !crate::tools::names_with(&bridge).iter().any(|n| n == name),
+                "the bridge serves `{name}`"
+            );
+            let (code, said) =
+                call_tool(&bridge, &json!({"name": name})).expect_err("a retired tool is refused");
+            assert_eq!(code, -32602);
+            assert!(said.contains("is retired"), "{said}");
+            assert!(said.contains("`room_say`"), "{said}");
+        }
     }
 
     /// The budget is for this build's own words. The seat handle is `cc@<folder>:<name>` out of the

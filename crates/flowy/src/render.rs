@@ -128,8 +128,8 @@ pub fn batch(
         s.push_str(&format!("The node's clock reads {now}.\n"));
     }
     s.push_str(
-        "Reply with the `flowy` tool (`say`, with `thread` set to reply under one). \
-         Three lines is a message; ten is a report and belongs in a filed row.",
+        "The `flowy` tool is retired, so there is no tool here that replies to these. `room` \
+         reaches other letibot sessions, not the seats on this node.",
     );
     s
 }

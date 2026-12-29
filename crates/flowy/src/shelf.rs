@@ -61,10 +61,7 @@ impl SkillShelf for FabricShelf {
             hit
         };
         if art.kind != "skill" {
-            return Err(format!(
-                "{} is kind=`{}`, not a skill; read it with the flowy tool if it is what you meant",
-                art.id, art.kind
-            ));
+            return Err(format!("{} is kind=`{}`, not a skill", art.id, art.kind));
         }
         Ok(Skill::new(
             art.title,
