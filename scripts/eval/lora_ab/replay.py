@@ -4,8 +4,8 @@
 Reads letibot's session stores read-only. A point is a tool call that was refused, or an ordinary one
 as a control; its prefix is the request the model got next, rebuilt as crates/provider/src/messages.rs
 does it. A point is usable when its prefix fits the window and, for an edit, the simulator refuses the
-same call for the same reason over the file as the transcript shows it. With --server the prefix is counted by
-that server's own tokenizer; without, by four bytes a token, which was up to 39% too low, so only prefixes near the window are counted. DIR holds private session text.
+same call for the same reason over the file as the transcript shows it. Tokens are
+estimated from the bytes. With --server that server's own tokenizer counts the kept points, and with --exact all of them. DIR holds private session text.
 """
 import argparse
 import collections
@@ -26,8 +26,9 @@ import state  # noqa: E402
 LATE = "\n\n\x1eletibot-late\x1e\n\n"
 UNANSWERED = "[no result was recorded for this call: the turn ended before it finished, or it was never run]"
 BASE = os.path.expanduser("~/.local/share/letibot/")
-WINDOW = 235000  # tokens, by the four-bytes rule; the servers take 262144
+WINDOW = 235000  # tokens; the servers take 262144
 STEPS = 4
+TOKENS = 1.12  # real tokens per four bytes, the median of 185 prefixes; the most was 1.39
 LOOKS = {"read", "grep", "glob", "bash", "outline", "lsp"}
 FAULTS = (
     ("edit", "edit: changed since", r"changed since|modified on disk"),
@@ -41,8 +42,8 @@ FAULTS = (
     ("bash", "bash: no memory named", r"named no `memory`"),
     ("notes", "notes: near-copy", r"would be a near-copy"),
     ("notes", "notes: name or argument", r"no such note|needs a name|already exists|needs `?text"),
-    ("room", "room: argument", r"needs `text`|no verb|needs `to`|is not a room verb"),
-    ("room", "room: addressee", r"nobody on this host answers|is not a name in|cannot see|more than one"),
+    ("room", "room: argument", r"needs `text`|no verb|needs `to`|is not a room verb|cannot be run without|in the history of any room|is the dm between|names a `[^`]+` or a"),
+    ("room", "room: addressee", r"nobody on this host answers|is not a name in|cannot see|more than one|project's room only|is not a room you can see|is not a session of this host|is a name; address"),
     ("room", "room: etiquette", r"etiquette|at most 4000 bytes"),
 )
 
@@ -157,6 +158,13 @@ def mended(kind, payload, bad, args):
             return bool(args.get("text") or args.get("body")) or args.get("verb") != bad.get("verb")
         if "needs `to`" in head:
             return bool(args.get("to"))
+        if "cannot be run without" in head:
+            need = re.search(r"needs `([^`]+)`", head)
+            return args.get("verb") != bad.get("verb") or bool(need and args.get(need[1]))
+        if "history of any room" in head or "is the dm between" in head:
+            return any(args.get(k) != bad.get(k) for k in ("thread", "to", "room"))
+        if "not both" in head:
+            return not (args.get("path") and args.get("topic"))
         return bool(args.get("verb")) and args.get("verb") != bad.get("verb")
     if kind == "room: addressee":
         return args.get("to") != bad.get("to") or args.get("room") != bad.get("room") or args.get("text") != bad.get("text")
@@ -377,17 +385,20 @@ def main():
     a.add_argument("--out", required=True)
     a.add_argument("--per-cell", type=int, default=8, help="points kept per kind, source model and real outcome")
     a.add_argument("--stuck-per-cell", type=int, help="the same where the session got stuck; --per-cell when absent")
-    a.add_argument("--window", type=int, default=WINDOW, help="tokens a prefix may have, by the four-bytes rule")
+    a.add_argument("--window", type=int, default=WINDOW, help="tokens a prefix may have")
     a.add_argument("--server", help="http://host:port of a llama-server that counts the tokens; it gets the prefixes")
+    a.add_argument("--exact", action="store_true", help="with --server: count every point near the window, not only the kept")
     a.add_argument("--count-only", action="store_true")
     a.add_argument("--jobs", type=int, default=8)
     a = a.parse_args()
+    if a.exact and not a.server:
+        sys.exit("--exact needs --server")
     known, found = sessions(), []
     stores = sorted(glob.glob(BASE + "projects/*.db"), key=os.path.getsize, reverse=True)
     with concurrent.futures.ProcessPoolExecutor(a.jobs) as pool:
-        for part in pool.map(scan, stores, [known] * len(stores), [int(a.window * (1.3 if a.server else 1))] * len(stores)):
+        for part in pool.map(scan, stores, [known] * len(stores), [int(a.window * 1.3 if a.exact else a.window / TOKENS)] * len(stores)):
             found += map(grade, part)
-    if a.server:
+    if a.exact:
         fit = [p for p in found if not p["why_not"] and p["tokens"] * 1.4 > a.window]
         with concurrent.futures.ThreadPoolExecutor(2) as pool:
             for p, n in zip(fit, pool.map(lambda p: tokens(a.server, p), fit)):
@@ -427,6 +438,11 @@ def main():
             most = a.stuck_per_cell if p["real"] == "stuck" and a.stuck_per_cell is not None else a.per_cell
             if cells[cell] >= most or kept[one] >= 2:
                 continue
+            if a.server and not a.exact:
+                n = tokens(a.server, p)
+                if isinstance(n, str) or n > a.window:
+                    continue
+                p["tokens"] = n
             cells[cell] += 1
             kept[one] += 1
             p["messages"], p["tools"] = prefix(p)
