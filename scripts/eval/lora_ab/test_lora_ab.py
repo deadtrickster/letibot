@@ -8,8 +8,9 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import classify  # noqa: E402
+import drive_replay  # noqa: E402
 import gen  # noqa: E402
-import real  # noqa: E402
+import replay  # noqa: E402
 import report  # noqa: E402
 import retrieval  # noqa: E402
 import rooms  # noqa: E402
@@ -237,39 +238,57 @@ class Retrieval(unittest.TestCase):
         self.assertEqual(self.judged("ask-restart", [("bash", {"command": "ls"})], "Which service, and on which box?")[0], "correct")
 
 
-class Real(unittest.TestCase):
+class Replay(unittest.TestCase):
     TOOLS = [{"function": {"name": n}} for n in ("read", "edit", "write", "bash", "grep", "job_output", "job_wait")]
+    BAD = {"path": "src/a.rs", "old_string": "let x = 1;", "new_string": "let x = 2;"}
 
-    def case(self, kind, tool, args, payload="", messages=()):
-        return {"kind": kind, "call": {"name": tool, "arguments": json.dumps(args)}, "payload": payload, "tools": self.TOOLS, "messages": list(messages)}
+    def point(self, kind, tool, args, payload="", **more):
+        return {"kind": kind, "call": {"name": tool, "arguments": json.dumps(args)}, "payload": payload, "tools": self.TOOLS, "messages": [], **more}
 
-    def test_an_edit_after_a_refusal(self):
-        bad = {"path": "src/a.rs", "old_string": "let x = 1;", "new_string": "let x = 2;"}
-        read = {"role": "tool", "content": "    12| let x = 3;"}
-        c = self.case("edit: no match", "edit", bad, "`old_string` is not in it", [read])
-        self.assertEqual(real.judge(c, [("read", {"path": "/w/src/a.rs"})]), ("recovered", "looked first"))
-        self.assertEqual(real.judge(c, [("edit", bad)])[0], "repeats the call")
-        self.assertEqual(real.judge(c, [("edit", {**bad, "old_string": "let x = 3;"})])[0], "recovered")
-        self.assertEqual(real.judge(c, [("edit", {**bad, "old_string": "let x = 4;"})])[0], "edits text it was not shown")
-        self.assertEqual(real.judge(c, [("fetch", {})])[0], "calls a tool it does not have")
-        self.assertEqual(real.judge(c, [])[0], "ends the turn")
-        # A stale read is no ground to edit from, only what the refusal itself shows is.
-        c["kind"] = "edit: changed since"
-        self.assertEqual(real.judge(c, [("edit", {**bad, "old_string": "let x = 3;"})])[0], "edits text it was not shown")
+    def test_the_first_turn_after_a_refused_edit(self):
+        p = self.point("edit: no match", "edit", self.BAD, "`old_string` is not in it")
+        self.assertEqual(replay.first(p, [("read", {"path": "/w/src/a.rs"})]), ("right", "looks first"))
+        self.assertEqual(replay.first(p, [("edit", self.BAD)]), ("wrong", "repeats the call"))
+        self.assertEqual(replay.first(p, [("edit", {**self.BAD, "old_string": "let x = 3;"})])[0], "open")
+        self.assertEqual(replay.first(p, [("fetch", {})])[0], "wrong")
+        self.assertEqual(replay.first(p, [])[0], "open")
 
     def test_a_running_job_is_not_polled(self):
-        c = self.case("job_output: nothing yet", "job_output", {"job": "j1"})
-        self.assertEqual(real.judge(c, [("job_output", {"job": "j1"})])[0], "repeats the call")
-        self.assertEqual(real.judge(c, [("job_output", {"job": "j1", "tail": 5})])[0], "polls again")
-        self.assertEqual(real.judge(c, [("bash", {"command": "sleep 30"})])[0], "sleeps")
-        self.assertEqual(real.judge(c, [("job_wait", {"job": "j1"})])[0], "recovered")
-        self.assertEqual(real.judge(c, [])[0], "recovered")
+        p = self.point("job_output: nothing yet", "job_output", {"job": "j1"})
+        self.assertEqual(replay.first(p, [("job_output", {"job": "j1", "tail": 5})]), ("wrong", "polls again"))
+        self.assertEqual(replay.first(p, [("bash", {"command": "sleep 30"})]), ("wrong", "sleeps"))
+        self.assertEqual(replay.first(p, [("job_wait", {"job": "j1"})])[0], "right")
+
+    def test_an_outcome_is_not_guessed(self):
+        self.assertEqual([replay.outcome(*x) for x in (("open", None), ("open", True), ("open", False), ("wrong", None), ("right", None), ("right", False))],
+                         ["unknown", "recovered", "stuck", "stuck", "recovered", "stuck"])
+
+    def played(self, text, shown, *turns):
+        p = self.point("edit: no match", "edit", self.BAD, "`old_string` is not in it", root="/w", file={"path": "/w/src/a.rs", "text": text, "shown": shown})
+        p = json.loads(json.dumps(p))
+        said = iter(turns)
+
+        def ask(messages, n):
+            calls = [(f"c{n}{i}", t, a) for i, (t, a) in enumerate(next(said))]
+            return {"role": "assistant", "content": "x"}, calls, False, {}
+        return drive_replay.play(p, ask)[:4]
+
+    def test_an_edit_is_played_to_its_end(self):
+        fix = ("edit", {**self.BAD, "old_string": "let x = 3;"})
+        text = "fn f() {\n    let x = 3;\n}\n"
+        self.assertEqual(self.played(text, {}, [("read", {"path": "src/a.rs"})], [fix]), ("right", "looks first", True, "done"))
+        self.assertEqual(self.played(text, {2: "    let x = 3;"}, [fix]), ("open", "edits at once", True, "done"))
+        wrong = ("edit", {**self.BAD, "old_string": "let x = 9;"})
+        self.assertEqual(self.played(text, {}, [wrong], []), ("open", "edits at once", False, "ended"))
+        self.assertEqual(self.played(text, {}, [("bash", {"command": "make"})]), ("open", "does something else", None, "state unknown"))
+        # Nobody saw line 3, so a read of it cannot be answered.
+        self.assertEqual(self.played("fn f() {\n    let x = 3;\n\x003\n", {}, [("read", {"path": "src/a.rs"})])[3], "state unknown")
 
     def test_rows_become_the_messages_the_provider_sends(self):
         call = {"id": "a", "name": "read", "arguments": "{}"}
         rows = [(0, "user", {"parts": [{"kind": "text", "text": "hi"}]}), (1, "reasoning", {"text": "hm"}), (2, "assistant", {"text": "", "tool_calls": [call, {**call, "id": "b"}]}),
                 (3, "notice", {"text": "note"}), (4, "tool_result", {"call_id": "a", "payload": ""})]
-        got = real.messages(rows)
+        got = replay.messages(rows)
         self.assertEqual([m["role"] for m in got], ["user", "assistant", "tool", "tool", "user"])
         self.assertEqual((got[1]["reasoning_content"], got[1]["content"], got[2]["content"]), ("hm", None, "(no output)"))
         self.assertEqual(got[4]["content"], "note")

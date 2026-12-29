@@ -77,14 +77,28 @@ Every result is canned: `retrieval.py` plays the tools and opens no connection. 
 `model[+nudge]/head`. The `lazy` head is a session's own, with the kb behind `mcp_search` and
 `mcp_call`; `direct` adds `kb_search` as a plain tool.
 
-## Real refusals
+## Real sessions, replayed
 
-The same question on real sessions: cut each one at a refused call and sample the next turn.
+The main comparison: cut real sessions where a tool call was refused, play each arm from there, and
+compare with what the session itself did.
 
-    python3 -I real.py --out DIR
-    python3 -I drive_real.py --cases DIR/real.jsonl --out REAL.jsonl
-    python3 -I report.py REAL.jsonl --out report.md
+    python3 -I replay.py --out DIR --count-only
+    python3 -I replay.py --out DIR --window 57000 --server http://HOST:PORT --per-cell 6 --stuck-per-cell 40
+    python3 -I drive_replay.py --points DIR/points.jsonl --out REPLAY.jsonl --url http://HOST:PORT/v1/chat/completions \
+        --arm 'base={"lora":[{"id":0,"scale":0}]}' --arm 'adapter={"lora":[{"id":0,"scale":1.0}]}' --stuck-samples 8
+    python3 -I report.py REPLAY.jsonl --out report.md
 
-`real.py` opens the session stores read-only and prints what the sessions did after each kind of
-refusal. A `hard` point is one where the session's own next turn was wrong. Denials, approval timeouts
-and broken boxes are left out. DIR holds private session text: keep it out of any repository.
+`replay.py` opens the session stores read-only. A point's prefix is the request the model got next:
+that session's system prompt, tools and messages, uncut. It is usable when it fits the window and, for
+an edit, when `state.py` can rebuild the file from the transcript so that the simulator refuses the
+same call for the same reason. `counts.txt` has the counts and why points drop out. Denials, approval
+timeouts and broken boxes are left out; one ordinary call in 60 is a control.
+
+- An edit is played for up to 4 turns and stops where a reply would need what the transcript does not show.
+- Any other kind is judged on its first turn: the board, the processes and the notes are not in a transcript.
+- The session and the arm get the same judge: `recovered`, `stuck` or `unknown`.
+- Points where the session got stuck are picked for that, so any model does better than the session
+  there. Read the difference between two arms, not between an arm and the session.
+
+DIR holds private session text: keep it out of any repository. The report shows stuck calls cut to 160
+characters. The synthetic parts above are for what real sessions have too few of.
