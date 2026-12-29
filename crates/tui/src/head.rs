@@ -1515,8 +1515,20 @@ fn any_motion() -> rano::term::Options {
 fn outside_the_frame(term: &Terminal, app: &mut App) {
     term.set_title(&app.window_title());
     term.set_progress(app.progress());
-    if let Some(n) = app.take_notification() {
-        term.notify(&n);
+    // Under tmux neither focus report reaches a pane that is not the one a client shows, so the
+    // pane is asked where it stands - while something waits on the person, and no more than once a
+    // `PANE_ASK_MS`, since the answer costs a process. Asked BEFORE the notice is taken: the answer
+    // is one of the two things that notice's own gate reads.
+    if app.pane_state_due() {
+        app.set_pane_hidden(pane_in_front().map(|front| !front));
+    }
+    if let Some(n) = app.take_notice() {
+        term.notify_about(&n);
+    }
+    // An ask that is settled takes its toast off the desktop. A button left over from an answered
+    // card is a press that opens a card with nothing left to answer.
+    for id in app.take_notice_dismissals() {
+        term.dismiss_notice(&id);
     }
     if let Some(text) = app.take_clipboard() {
         term.copy(&text);
@@ -1611,16 +1623,68 @@ pub(crate) fn cell_report(bytes: &[u8]) -> Option<(u32, u32)> {
     Some((w, h))
 }
 
-/// The tmux command that lets this head's own pane pass pictures while its window is hidden.
-/// `allow-passthrough on` drops a DCS from a pane no client shows, and an upload dropped there is
-/// never sent again: its card and viewer stay empty. `all` is set on this pane only.
-fn pane_passthrough_args(proto: rano::term::Proto, pane: Option<&str>) -> Option<Vec<String>> {
+/// The tmux command that lets this head's own pane pass things through while its window is hidden.
+/// `allow-passthrough on` drops a DCS from a pane no client shows, and what is dropped there is
+/// never sent again: a picture's card and viewer stay empty, and a notification - which is sent
+/// precisely because nobody is looking at this window - never arrives. `all` is set on this pane
+/// only, never globally. Under a tmux that said its passthrough is off, rano turns `notify` off
+/// with it, so this is not asked for and the option is left as its owner set it.
+fn pane_passthrough_args(f: rano::term::Features, pane: Option<&str>) -> Option<Vec<String>> {
     let pane = pane.filter(|p| !p.is_empty())?;
-    (proto == rano::term::Proto::KittyPassthrough).then(|| {
+    let wants = f.proto == rano::term::Proto::KittyPassthrough || (f.tmux && f.notify);
+    wants.then(|| {
         ["set-option", "-p", "-t", pane, "allow-passthrough", "all"]
             .map(String::from)
             .to_vec()
     })
+}
+
+/// Ask the tmux server one thing and bring back its answer, bounded: a hung server must not hold
+/// the first frame, and must not hold a tick either. `None` when there is no tmux to ask, when it
+/// did not answer in `budget`, or when it said nothing.
+fn tmux_said(args: &[&str], budget: Duration) -> Option<String> {
+    let mut child = std::process::Command::new("tmux")
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = Instant::now() + budget;
+    let out = loop {
+        match child.try_wait().ok()? {
+            Some(_) => break child.wait_with_output().ok()?,
+            None if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            None => std::thread::sleep(Duration::from_millis(5)),
+        }
+    };
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (!text.is_empty()).then_some(text)
+}
+
+/// Whether tmux says THIS pane is the one a client is looking at: the active pane of the active
+/// window of an attached session. It is the only word about being looked at that crosses a tmux,
+/// since the multiplexer keeps `?1004` and mode 2033 for itself, and `None` says tmux is not there
+/// to be asked - which leaves the two reports alone rather than guessing.
+fn pane_in_front() -> Option<bool> {
+    let said = tmux_said(
+        &[
+            "display-message",
+            "-p",
+            "#{pane_active}:#{window_active}:#{?session_attached,1,0}",
+        ],
+        Duration::from_millis(250),
+    )?;
+    Some(pane_is_front(&said))
+}
+
+/// The answer above as a fact, kept apart so the shape tmux is asked for is the shape a test names.
+fn pane_is_front(said: &str) -> bool {
+    said == "1:1:1"
 }
 
 /// Ask the terminal for its focus reports (`?1004`) and take the ask back on the way out. rano only
@@ -1848,25 +1912,10 @@ mod pane_context_tests {
 /// upload. A tmux that does not answer leaves the pane as it was.
 fn set_features(app: &mut App, f: rano::term::Features) {
     let pane = std::env::var("TMUX_PANE").ok();
-    if let Some(args) = pane_passthrough_args(f.proto, pane.as_deref()) {
-        let child = std::process::Command::new("tmux")
-            .args(&args)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn();
+    if let Some(args) = pane_passthrough_args(f, pane.as_deref()) {
         // Bounded: a hung tmux server must not hold the first frame.
-        if let Ok(mut child) = child {
-            let deadline = Instant::now() + Duration::from_millis(500);
-            while matches!(child.try_wait(), Ok(None)) {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            }
-        }
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let _ = tmux_said(&args, Duration::from_millis(500));
     }
     app.set_features(f);
 }
@@ -2060,10 +2109,20 @@ mod passthrough_tests {
     /// tmux's `allow-passthrough on` forwards only from a pane in the window a client shows, so
     /// an upload made while the head's window is in the background never reaches the terminal and
     /// its card stays a grid of placeholders. The head widens its own pane to `all`.
+    ///
+    /// The same option is what carries a desktop notice, and that one matters more: a notification
+    /// is written precisely when nobody is looking at this window, so a pane that may not pass
+    /// anything through is a seat that asks and is never heard.
     #[test]
     fn behind_tmux_the_head_lets_its_own_pane_pass_pictures_while_hidden() {
+        let kitty_behind_tmux = rano::term::Features {
+            proto: Proto::KittyPassthrough,
+            tmux: true,
+            notify: true,
+            ..rano::term::Features::ALL
+        };
         assert_eq!(
-            pane_passthrough_args(Proto::KittyPassthrough, Some("%3")),
+            pane_passthrough_args(kitty_behind_tmux, Some("%3")),
             Some(vec![
                 "set-option".to_string(),
                 "-p".into(),
@@ -2073,13 +2132,70 @@ mod passthrough_tests {
                 "all".into(),
             ])
         );
-        for proto in [Proto::None, Proto::Kitty, Proto::Iterm] {
-            assert_eq!(pane_passthrough_args(proto, Some("%3")), None, "{proto:?}");
-        }
-        assert_eq!(pane_passthrough_args(Proto::KittyPassthrough, None), None);
-        assert_eq!(
-            pane_passthrough_args(Proto::KittyPassthrough, Some("")),
-            None
+        // A tmux that speaks no pictures at all still gets the option, for the notice's sake.
+        let no_pictures = rano::term::Features {
+            proto: Proto::None,
+            tmux: true,
+            notify: true,
+            ..rano::term::Features::ALL
+        };
+        assert!(
+            pane_passthrough_args(no_pictures, Some("%3")).is_some(),
+            "a notice a hidden pane may not carry is a seat nobody hears"
         );
+        for (what, f) in [
+            (
+                "no tmux",
+                rano::term::Features {
+                    tmux: false,
+                    notify: true,
+                    proto: Proto::None,
+                    ..rano::term::Features::ALL
+                },
+            ),
+            (
+                "no notify",
+                rano::term::Features {
+                    tmux: true,
+                    notify: false,
+                    proto: Proto::None,
+                    ..rano::term::Features::ALL
+                },
+            ),
+            (
+                "a direct kitty terminal",
+                rano::term::Features {
+                    tmux: false,
+                    notify: false,
+                    proto: Proto::Kitty,
+                    ..rano::term::Features::ALL
+                },
+            ),
+            (
+                "a direct iterm one",
+                rano::term::Features {
+                    tmux: false,
+                    notify: false,
+                    proto: Proto::Iterm,
+                    ..rano::term::Features::ALL
+                },
+            ),
+        ] {
+            assert_eq!(pane_passthrough_args(f, Some("%3")), None, "{what}");
+        }
+        assert_eq!(pane_passthrough_args(kitty_behind_tmux, None), None);
+        assert_eq!(pane_passthrough_args(kitty_behind_tmux, Some("")), None);
+    }
+
+    /// The one word tmux gives about a pane behind another, and the three shapes that are not it.
+    #[test]
+    fn the_pane_is_in_front_only_when_tmux_says_all_three() {
+        assert!(
+            pane_is_front("1:1:1"),
+            "active pane, active window, attached"
+        );
+        for said in ["0:1:1", "1:0:1", "1:1:0", "", "1:1:1 extra"] {
+            assert!(!pane_is_front(said), "{said:?} is not in front");
+        }
     }
 }

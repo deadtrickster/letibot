@@ -133,6 +133,44 @@ impl App {
         true
     }
 
+    /// Bring one named card under the eyes. This is what a desktop notice's button does: it opens
+    /// the card its notice was sent for and answers nothing - see [`App::notice_arrived`] for why
+    /// a toast cannot carry an answer.
+    ///
+    /// The card may already be the one on the screen (nothing to do), sit behind another card
+    /// (which this press does not move: the front card may hold an answer half-written), or be put
+    /// away in alt-h's drawer - the case a notice is sent for, since the person is not looking.
+    pub(crate) fn surface_card(&mut self, req_id: &str) {
+        if self.open.first().is_some_and(|d| d.req_id == req_id) {
+            return;
+        }
+        let Some(i) = self.away.iter().position(|a| a.decision.req_id == req_id) else {
+            if self.open.iter().any(|d| d.req_id == req_id) {
+                self.say("another card is in front of it — answer that one first");
+            } else {
+                // The ask was settled or taken down since the notice went out, which is the same
+                // edge that retires the toast: this is a press on one that had barely gone stale.
+                self.say("nothing is waiting on that card any more");
+            }
+            return;
+        };
+        // Out of the drawer before the front card goes into it, so the index in hand stays true.
+        let a = self.away.remove(i);
+        // What was in front is put away the way alt-h does it, its words and its mark with it:
+        // the press asked for a different card, and nothing of the first is lost.
+        self.stash_front_card();
+        self.card_field = letibot_ui::editor::Editor::new();
+        if !a.draft.is_empty() {
+            self.card_field.insert(&a.draft);
+        }
+        let rows = decision_rows(&a.decision);
+        self.sel = a.sel.min(rows.saturating_sub(1));
+        self.sel_for = a.decision.req_id.clone();
+        self.card_focus = true;
+        self.card_in_field = rows == 0 || a.in_field;
+        self.open.insert(0, a.decision);
+    }
+
     /// alt-h: a board question's card closes back onto its line; with none open and one waiting,
     /// the oldest opens; otherwise fold what waits on you away, or bring it back.
     pub(crate) fn alt_h(&mut self) {

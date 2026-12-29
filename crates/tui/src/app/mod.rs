@@ -562,10 +562,28 @@ pub struct App {
     pub(crate) terminal_visible: Option<bool>,
     /// The terminal's answer to OSC 11: is its background light. `None` until it answers.
     pub(crate) light_background: Option<bool>,
-    /// What needed the person last tick - see [`App::take_notification`]. `None` until the
+    /// What needed the person last tick - see [`App::take_notice`]. `None` until the
     /// first look, which is a baseline and never a notification: attaching to a session with
     /// a card already open is not news.
     pub(crate) attention: Option<Attention>,
+    /// The notices this head has out, by the `i=` the terminal was given: what an answer to one
+    /// may bring up, and nothing else. Held because a toast is answered by a number and this id,
+    /// and the card it was sent for is not necessarily the one asking now.
+    pub(crate) notices: std::collections::HashMap<String, NoticeTarget>,
+    /// The ids of notices whose ask has been settled, for the head to take off the desktop.
+    pub(crate) notice_close: Vec<String>,
+    /// The notices that only tell, and the clock the bucket was last filled on and the last
+    /// notice went out on - all three on [`App::now_ms`], so a test winds them without a clock.
+    pub(crate) notice_tokens: u32,
+    pub(crate) notice_refill_ms: u64,
+    pub(crate) notice_last_ms: Option<u64>,
+    /// What the pane said about itself: `Some(true)` when tmux reports this pane is not the one a
+    /// client is showing. `None` until it is asked, which is the two reports alone. tmux carries
+    /// neither `?1004` nor mode 2033 into a pane behind another, so this is the only word about
+    /// being looked at there. See [`App::wants_pane_state`].
+    pub(crate) pane_hidden: Option<bool>,
+    /// Not before this instant may the head ask the pane again - see [`App::pane_state_due`].
+    pub(crate) pane_ask_ms: u64,
     /// Text the operator asked to put on the clipboard, for the head to write (OSC 52).
     pub(crate) clipboard_out: Option<String>,
     /// Images already in the terminal's memory, by id (see `render::image_id`), and how many
@@ -1836,6 +1854,13 @@ impl App {
             terminal_visible: None,
             light_background: None,
             attention: None,
+            notices: std::collections::HashMap::new(),
+            notice_close: Vec::new(),
+            notice_tokens: attention::NOTICE_TOKENS,
+            notice_refill_ms: 0,
+            notice_last_ms: None,
+            pane_hidden: None,
+            pane_ask_ms: 0,
             clipboard_out: None,
             images_sent: std::collections::HashMap::new(),
             images_box: (0, 0),

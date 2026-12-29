@@ -312,8 +312,10 @@ impl App {
             | Key::FocusIn
             | Key::FocusOut
             // The terminal talking about itself is not a key aimed at the composer, and a report
-            // arriving over a focused card must not take the focus off it.
-            | Key::Visibility { .. } => ControlFlow::Continue(()),
+            // arriving over a focused card must not take the focus off it. The answer about one of
+            // this head's desktop notices is the same kind of arrival.
+            | Key::Visibility { .. }
+            | Key::Notice { .. } => ControlFlow::Continue(()),
             _ => {
                 // The draft stays open in the editor: a key aimed at the composer is not a Cancel.
                 if focus.draft.is_none() {

@@ -17,6 +17,10 @@ pub fn key_of(e: Event) -> Option<Key> {
         // The terminal's word on whether its pixels are on screen (`?2033`), which the head
         // weighs with focus before it tells the daemon anything — `App::head_visible`.
         Event::Visibility { visible } => Some(Key::Visibility { visible }),
+        // The answer about a desktop notice this head sent: which one, and what was done to it.
+        // Carried by id, so it is a key and not a report — `App::notice_arrived` opens the card the
+        // id names, and rano has already dropped an answer that names no id of ours.
+        Event::Notice { id, kind } => Some(Key::Notice { id, kind }),
         // Three answers this head never asked for: a clipboard packet needs
         // `Options::paste_events`, which the head does not set, and the mode report and the
         // status report answer questions the head does not ask. None of them is a key, and none
@@ -216,6 +220,40 @@ mod tests {
         );
         assert_eq!(decode(b"\x1b[57400u"), vec![Key::Char('1')]);
         assert_eq!(decode(b"\x1b[57420u"), vec![Key::Down]);
+    }
+
+    /// A person answering one of this head's desktop notices is the terminal talking about a thing
+    /// this program sent, and it reaches the head as the notice it names — never as text. Which one
+    /// is carried by the `i=` this head wrote out, so a click on a toast from ten minutes ago
+    /// cannot be read as an answer to the card up now.
+    #[test]
+    fn a_notice_answer_is_the_notice_it_names_and_never_text() {
+        use rano::term::NoticeKind;
+        assert_eq!(
+            decode(b"\x1b]99;i=lb-1;\x1b\\"),
+            vec![Key::Notice {
+                id: "lb-1".into(),
+                kind: NoticeKind::Activated,
+            }],
+            "the toast itself"
+        );
+        assert_eq!(
+            decode(b"\x1b]99;i=lb-1;2\x1b\\"),
+            vec![Key::Notice {
+                id: "lb-1".into(),
+                kind: NoticeKind::Button(2),
+            }],
+            "its second button"
+        );
+        // An answer that names nothing of ours is dropped rather than matched to whatever is
+        // asking now, and one that names a button that is not a number is the same.
+        for bytes in [
+            b"\x1b]99;;1\x1b\\".to_vec(),
+            b"\x1b]99;i=0;1\x1b\\".to_vec(),
+            b"\x1b]99;i=lb-1;not-a-button\x1b\\".to_vec(),
+        ] {
+            assert!(decode(&bytes).is_empty(), "{bytes:?} became a key");
+        }
     }
 
     #[test]
