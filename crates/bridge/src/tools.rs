@@ -4882,7 +4882,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let bin = root.join("firecode");
         let write = |body: &str, code: i32| {
-            crate::testing::write_stub(
+            letibot_tools::testing::write_stub(
                 &bin,
                 &format!("#!/bin/sh\n[ \"$#\" -eq 0 ] && exit 0\necho '{body}'\nexit {code}\n"),
             );

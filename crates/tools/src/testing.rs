@@ -1872,7 +1872,7 @@ mod tests {
         let stub = dir.join("busy");
         write_exec(&stub, BODY.as_bytes());
 
-        let mut f = std::fs::OpenOptions::new()
+        let f = std::fs::OpenOptions::new()
             .write(true)
             .open(&stub)
             .expect("a write descriptor on the stub");
@@ -1889,7 +1889,7 @@ mod tests {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
         let began = Instant::now();
-        let ran = spawn_exec(&mut run).expect("the busy exec is waited out, not failed on");
+        let mut ran = spawn_exec(&mut run).expect("the busy exec is waited out, not failed on");
         let waited = began.elapsed();
         assert_eq!(ran.wait().expect("the stub exits").code(), Some(0));
         assert!(
