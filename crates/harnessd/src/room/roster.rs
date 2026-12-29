@@ -125,7 +125,12 @@ impl Roster {
                 .map(|b| self.project_of(&b.wiring.workspace))
                 .find(|root| !root.is_empty() && letibot_room::project_key(root) == project)
                 .unwrap_or_default();
-            let members = members_of(&rows, project, |w| self.project_of(w));
+            let mut members = members_of(&rows, project, |w| self.project_of(w));
+            // Which seat started each row is the tree's own edge and the store's record, joined
+            // here - the one place that holds both - so every daemon that answers for this room
+            // sends the same rows and no link's frame can wipe another's starter.
+            let starters: HashMap<String, String> = self.registry.starters().into_iter().collect();
+            join_starters(&rows, &starters, &mut members);
             snap.answers
                 .insert(project.to_string(), (members.clone(), root.clone()));
             (members, root)
@@ -366,6 +371,16 @@ pub fn starter_of_row(
     None
 }
 
+/// Say which of these rows a seat started, on the row itself. `rows` is the whole tree (a member's
+/// chain can leave the room's own rows) and `starters` the store's record of who opened what; the
+/// rule is [`starter_of_row`], the same one `seat_of` asks when the open decides a session is a
+/// PACKAGE. A row no seat started keeps `starter: None`, which is what says so.
+pub fn join_starters(rows: &[Row<'_>], starters: &HashMap<String, String>, members: &mut [Member]) {
+    for m in members.iter_mut() {
+        m.starter = starter_of_row(rows, starters, &m.session);
+    }
+}
+
 /// The rows of one room, drawn: the groups, the handles, the parents that only count when this tree
 /// holds them, and the tree's own order.
 fn arranged(_rows: &[Row<'_>], mine: &[&Row<'_>]) -> Vec<Member> {
@@ -383,6 +398,9 @@ fn arranged(_rows: &[Row<'_>], mine: &[&Row<'_>]) -> Vec<Member> {
                 .parent
                 .filter(|p| mine.iter().any(|x| x.session == *p))
                 .map(str::to_string),
+            // Which seat started the row is joined where the store is (`Roster::answer`): this
+            // half has only the rows in front of it.
+            starter: None,
             depth: depth_of(mine, r),
             live: r.live,
         })

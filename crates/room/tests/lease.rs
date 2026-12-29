@@ -284,6 +284,7 @@ fn a_hand_to_a_member_of_the_tree_needs_no_vouch() {
             handle: String::new(),
             group: letibot_room::Group::Top,
             parent: None,
+            starter: None,
             depth: 0,
             live: true,
         },
@@ -293,6 +294,7 @@ fn a_hand_to_a_member_of_the_tree_needs_no_vouch() {
             handle: String::new(),
             group: letibot_room::Group::Sub,
             parent: Some("s-member".into()),
+            starter: None,
             depth: 1,
             live: true,
         },
@@ -318,6 +320,7 @@ fn a_hand_to_a_member_of_the_tree_needs_no_vouch() {
         handle: String::new(),
         group: letibot_room::Group::Sub,
         parent: Some("s-a".into()),
+        starter: None,
         depth: 1,
         live: true,
     }]);
