@@ -398,9 +398,11 @@ mod tests {
                 eta_ms: None
             })
         );
-        // The door's own estimate, on the line it already sends: nothing is polled for it.
+        // The door's own estimate, on the line it already sends: nothing is polled for it. This is
+        // the spelling the server writes (`server-context.cpp`, s9), `-1` being its word for "I do
+        // not know".
         assert_eq!(
-            comment(": queued 3/7 eta 12000"),
+            comment(": queued 3/7 eta_ms=12000"),
             Some(Seen::Queued {
                 position: 3,
                 depth: Some(7),
@@ -408,16 +410,34 @@ mod tests {
             })
         );
         assert_eq!(
-            comment(": queued 2 eta 0"),
+            comment(": queued 2 eta_ms=0"),
             Some(Seen::Queued {
                 position: 2,
                 depth: None,
                 eta_ms: Some(0)
             })
         );
+        assert_eq!(
+            comment(": queued 3/7 eta_ms=-1"),
+            Some(Seen::Queued {
+                position: 3,
+                depth: Some(7),
+                eta_ms: None
+            }),
+            "-1 is the door saying it has no estimate, not a wait of minus one millisecond"
+        );
         // A number the door could not say does not take the place it could say down.
         assert_eq!(
-            comment(": queued 3/7 eta soon"),
+            comment(": queued 3/7 eta_ms=soon"),
+            Some(Seen::Queued {
+                position: 3,
+                depth: Some(7),
+                eta_ms: None
+            })
+        );
+        // The other word, which no door writes: still not an estimate.
+        assert_eq!(
+            comment(": queued 3/7 eta 12000"),
             Some(Seen::Queued {
                 position: 3,
                 depth: Some(7),
