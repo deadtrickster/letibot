@@ -1255,7 +1255,7 @@ fn the_links_table_is_the_users_and_its_host_is_a_word_ssh_takes() {
 
     // Both spellings a reader's `ssh` may accept.
     for host in ["lab2x1.h.khaprov.com", "dead@10.0.0.5", "lab-2_x"] {
-        let path = write_file(&dir, format!("[links]\nhost = \"{host}\"\n"));
+        let path = write_file(&dir, &format!("[links]\nhost = \"{host}\"\n"));
         let cfg = LeticodeConfig::load(&path).expect("a host name parses");
         assert_eq!(cfg.links.host.as_deref(), Some(host));
     }
@@ -1274,7 +1274,7 @@ fn the_links_table_is_the_users_and_its_host_is_a_word_ssh_takes() {
     );
 
     for bad in ["lab 2x1", "lab2x1/", "@"] {
-        let path = write_file(&dir, format!("[links]\nhost = \"{bad}\"\n"));
+        let path = write_file(&dir, &format!("[links]\nhost = \"{bad}\"\n"));
         let err = LeticodeConfig::load(&path).unwrap_err();
         assert!(err.contains("host") && err.contains("[links]"), "{err}");
     }
