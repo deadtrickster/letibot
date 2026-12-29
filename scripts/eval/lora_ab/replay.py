@@ -5,7 +5,7 @@ Reads letibot's session stores read-only. A point is a tool call that was refuse
 as a control; its prefix is the request the model got next, rebuilt as crates/provider/src/messages.rs
 does it. A point is usable when its prefix fits the window and, for an edit, the simulator refuses the
 same call for the same reason over the file as the transcript shows it. Tokens are
-estimated from the bytes. With --server that server's own tokenizer counts the kept points, and with --exact all of them. DIR holds private session text.
+estimated from the bytes. With --server that server's own tokenizer counts the stuck and the kept points, and with --exact all of them. DIR holds private session text.
 """
 import argparse
 import collections
@@ -385,9 +385,10 @@ def main():
     a.add_argument("--out", required=True)
     a.add_argument("--per-cell", type=int, default=8, help="points kept per kind, source model and real outcome")
     a.add_argument("--stuck-per-cell", type=int, help="the same where the session got stuck; --per-cell when absent")
+    a.add_argument("--stuck-per-session", type=int, default=2, help="stuck points of one kind a session may give; 2 of the others")
     a.add_argument("--window", type=int, default=WINDOW, help="tokens a prefix may have")
     a.add_argument("--server", help="http://host:port of a llama-server that counts the tokens; it gets the prefixes")
-    a.add_argument("--exact", action="store_true", help="with --server: count every point near the window, not only the kept")
+    a.add_argument("--exact", action="store_true", help="with --server: count every point near the window, not only the stuck and the kept")
     a.add_argument("--count-only", action="store_true")
     a.add_argument("--jobs", type=int, default=8)
     a = a.parse_args()
@@ -396,16 +397,21 @@ def main():
     known, found = sessions(), []
     stores = sorted(glob.glob(BASE + "projects/*.db"), key=os.path.getsize, reverse=True)
     with concurrent.futures.ProcessPoolExecutor(a.jobs) as pool:
-        for part in pool.map(scan, stores, [known] * len(stores), [int(a.window * 1.3 if a.exact else a.window / TOKENS)] * len(stores)):
+        for part in pool.map(scan, stores, [known] * len(stores), [int(a.window * 1.3 if a.server else a.window / TOKENS)] * len(stores)):
             found += map(grade, part)
-    if a.exact:
-        fit = [p for p in found if not p["why_not"] and p["tokens"] * 1.4 > a.window]
-        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+    if a.server:
+        fit = []
+        for p in found:
+            if not p["why_not"] and (a.exact or p["real"] == "stuck"):
+                fit += [p] if p["tokens"] * 1.4 > a.window else []
+            elif not p["why_not"] and p["tokens"] > a.window / TOKENS:
+                p["why_not"] = "longer than the window"
+        with concurrent.futures.ThreadPoolExecutor(3) as pool:
             for p, n in zip(fit, pool.map(lambda p: tokens(a.server, p), fit)):
                 if isinstance(n, str):
                     p["why_not"] = n
                     continue
-                p["tokens"] = n
+                p["tokens"], p["counted"] = n, True
                 p["why_not"] = "longer than the window" if n > a.window else None
     kinds = sorted({p["kind"] for p in found})
     use = [p for p in found if not p["why_not"]]
@@ -434,15 +440,16 @@ def main():
         for p in use:
             if p["real"] == "unknown":
                 continue  # nothing to compare an arm with
-            cell, one = (p["kind"], p["family"], p["real"]), (p["session"], p["kind"])
+            cell, one = (p["kind"], p["family"], p["real"]), (p["session"], p["kind"], p["real"])
             most = a.stuck_per_cell if p["real"] == "stuck" and a.stuck_per_cell is not None else a.per_cell
-            if cells[cell] >= most or kept[one] >= 2:
+            if cells[cell] >= most or kept[one] >= (a.stuck_per_session if p["real"] == "stuck" else 2):
                 continue
-            if a.server and not a.exact:
+            if a.server and not p.get("counted"):
                 n = tokens(a.server, p)
                 if isinstance(n, str) or n > a.window:
                     continue
                 p["tokens"] = n
+            p["round"] = kept[one] // 2  # points past two of a session say little new, so they are played last
             cells[cell] += 1
             kept[one] += 1
             p["messages"], p["tools"] = prefix(p)
