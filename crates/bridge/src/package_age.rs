@@ -247,16 +247,23 @@ mod tests {
         worktree: PathBuf,
     }
 
+    /// A git that reads this repository's own config and nothing else. A developer's global
+    /// `commit.gpgsign = true` (measured on `xmg`) makes every fixture commit fail on a machine whose
+    /// gpg holds no key, which is a fact about that box and not about the code under test.
+    fn git_cmd(dir: &Path) -> Command {
+        let mut c = Command::new("git");
+        c.arg("-C")
+            .arg(dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null");
+        c
+    }
+
     impl Repo {
         fn new(tag: &str) -> Repo {
             let scratch = Scratch::new(tag);
             let git = |dir: &Path, args: &[&str]| {
-                let out = Command::new("git")
-                    .arg("-C")
-                    .arg(dir)
-                    .args(args)
-                    .output()
-                    .expect("git");
+                let out = git_cmd(dir).args(args).output().expect("git");
                 assert!(
                     out.status.success(),
                     "`git {}` said: {}",
@@ -312,9 +319,7 @@ mod tests {
 
         /// The branch this worktree stands on, pushed to `origin`.
         fn push(&self) {
-            let out = Command::new("git")
-                .arg("-C")
-                .arg(&self.worktree)
+            let out = git_cmd(&self.worktree)
                 .args(["push", "-q", "origin", "pk/x"])
                 .output()
                 .expect("git push");
