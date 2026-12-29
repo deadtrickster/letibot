@@ -1824,6 +1824,18 @@ fn a_siblings_card(session: &str, req_id: &str, subagent: bool) -> bool {
     }
 }
 
+/// What a wait on ONE open card ([`Head::wait_card`]) learned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CardSettled {
+    /// The card is no longer open: somebody answered it, it expired, or the session withdrew it.
+    Settled,
+    /// The caller's deadline passed with the card still open.
+    Open,
+    /// The connection ended: nothing more will ever be said about this card on it. The words are
+    /// the daemon's.
+    Gone(String),
+}
+
 /// What a caller waiting on a session learns.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Attention {
@@ -2124,6 +2136,34 @@ impl Head {
             .unwrap_or_else(|e| e.into_inner())
             .asks
             .clone()
+    }
+
+    /// [`Head::wait`] for ONE card rather than for the session: block until `req_id` is no longer
+    /// one of this session's open asks - answered, expired or withdrawn - or `deadline` passes.
+    /// A caller that routes the card to somebody else needs to know when that card is decided,
+    /// which is not the same moment the session next needs a person.
+    pub fn wait_card(&self, req_id: &str, deadline: Instant) -> CardSettled {
+        let mut g = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if !g.asks.iter().any(|a| a.req_id == req_id) {
+                return CardSettled::Settled;
+            }
+            // A connection the daemon closed will never hear about this card again, and a wait
+            // that ignored it would sit out its whole deadline on a dead socket.
+            if let Some(why) = &g.closed {
+                return CardSettled::Gone(why.clone());
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return CardSettled::Open;
+            }
+            g = self
+                .shared
+                .bell
+                .wait_timeout(g, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
     }
 
     /// The word `leticode_status` answers with, from the live state: `asking`, `failed`,

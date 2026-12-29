@@ -426,6 +426,246 @@ fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
+/// One card the session stopped on, read off the words `wait` answers with (`Ask::to_json`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Card {
+    req_id: String,
+    kind: String,
+    tool: String,
+    target: String,
+    summary: String,
+    options: Vec<String>,
+}
+
+impl Card {
+    /// The card from `wait`'s words. A card that names no id is nobody's to answer, so it is an
+    /// error rather than an ask the owner cannot act on.
+    fn of(said: &str) -> Result<Card, String> {
+        let v: serde_json::Value = serde_json::from_str(said).map_err(|e| {
+            format!("the session waits on an ask said as nothing readable ({e}): {said}")
+        })?;
+        let word = |k: &str| {
+            v.get(k)
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string()
+        };
+        let card = Card {
+            req_id: word("ask"),
+            kind: word("kind"),
+            tool: word("tool"),
+            target: word("target"),
+            summary: word("summary"),
+            options: v
+                .get("options")
+                .and_then(|v| v.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|o| o.get("option").and_then(|v| v.as_str()))
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default(),
+        };
+        if card.req_id.is_empty() {
+            return Err(format!(
+                "the session waits on an ask that names no id, so nobody can answer it: {said}"
+            ));
+        }
+        Ok(card)
+    }
+
+    /// The card in the few hundred characters a room line and a state row can carry.
+    fn one_line(&self) -> String {
+        let text = if self.summary.is_empty() {
+            self.target.clone()
+        } else {
+            self.summary.clone()
+        };
+        format!(
+            "{} `{}` ask {}",
+            if self.kind.is_empty() {
+                "card"
+            } else {
+                self.kind.as_str()
+            },
+            clip(&text, 400),
+            self.req_id
+        )
+    }
+}
+
+/// `text` on one line, cut to `max` characters with an ellipsis.
+fn clip(text: &str, max: usize) -> String {
+    let one = text.replace('\n', " ");
+    match one.char_indices().nth(max) {
+        Some((i, _)) => format!("{}…", &one[..i]),
+        None => one,
+    }
+}
+
+/// Where a run's wait on its session ended.
+#[derive(Debug)]
+enum Ride {
+    /// The session's own ending, in `wait`'s codes and never `10`: a card is ridden out here,
+    /// not handed on as a failure.
+    Waited(i32, String),
+    /// The run's deadline passed with a card still open. The words name the ask and who was asked.
+    Unanswered(String),
+}
+
+/// What a run does when its session stops on a card: ask the schedule's owner about it, once, and
+/// keep waiting. A card that settles sends the run back to waiting on the session, and a session
+/// that stops on a second card gets a second ask. Only the run's own deadline ends it over an open
+/// card, and then the words name which ask went unanswered — a card is the owner's to answer, and
+/// an unanswered one is a decision, not a bug in the run.
+///
+/// The three doors are the caller's, so the rule is read and tested without a daemon: `tell` asks
+/// the owner, `settled` waits for one card to leave the session, `then` waits on the session again.
+fn ride_asks(
+    spec: &RunSpec,
+    session: &str,
+    first: (i32, String),
+    until: Instant,
+    tell: &mut dyn FnMut(&RunSpec, &str, &Card) -> Result<(), String>,
+    settled: &dyn Fn(&str, &str, Instant) -> (i32, String),
+    then: &mut dyn FnMut(Instant) -> (i32, String),
+) -> Ride {
+    let mut code = first.0;
+    let mut said = first.1;
+    let mut asked: Vec<String> = Vec::new();
+    let mut told = String::new();
+    loop {
+        if code != 10 {
+            return Ride::Waited(code, said);
+        }
+        let card = match Card::of(&said) {
+            Ok(c) => c,
+            Err(why) => return Ride::Waited(20, why),
+        };
+        if !asked.contains(&card.req_id) {
+            told = match tell(spec, session, &card) {
+                Ok(()) => format!("asked of {}", spec.owner),
+                Err(why) => format!("the ask did not reach {}: {why}", spec.owner),
+            };
+            println!("{}: {told}", card.one_line());
+            asked.push(card.req_id.clone());
+        }
+        match settled(session, &card.req_id, until) {
+            // The card is gone — answered, expired or withdrawn. The session has the floor again.
+            (0, _) => {
+                let w = then(until);
+                code = w.0;
+                said = w.1;
+            }
+            (30, _) => {
+                return Ride::Unanswered(format!(
+                    "{} — {told}, and it went unanswered at the run's deadline {}",
+                    card.one_line(),
+                    stamp(spec.deadline_ms)
+                ));
+            }
+            (_, why) => {
+                return Ride::Waited(
+                    20,
+                    format!("the session went away with {} open: {why}", card.req_id),
+                );
+            }
+        }
+    }
+}
+
+/// The words the owner reads: which row and which run, which session is stopped, what the card
+/// asks, the ladder it offers, how to answer it, and when the run gives up.
+fn ask_words(spec: &RunSpec, session: &str, card: &Card) -> String {
+    let ladder = if card.options.is_empty() {
+        "no options were said".to_string()
+    } else {
+        card.options.join(", ")
+    };
+    format!(
+        "{} run {}: session {} is stopped on a {}. {} (ask {}, options: {}). Answer it there with \
+         `leticode_answer` (session {}, ask {}, one of those options) — asked of {}; the run \
+         fails at its deadline {} if nobody does.",
+        spec.schedule,
+        spec.run,
+        session,
+        if card.kind.is_empty() {
+            "card"
+        } else {
+            card.kind.as_str()
+        },
+        clip(
+            &if card.summary.is_empty() {
+                card.target.clone()
+            } else {
+                card.summary.clone()
+            },
+            400
+        ),
+        card.req_id,
+        ladder,
+        session,
+        card.req_id,
+        spec.owner,
+        stamp(spec.deadline_ms),
+    )
+}
+
+/// Route one card to the schedule's owner. The run's process is not the coordinator, so it dials
+/// this box's room socket itself as one more connection of the scheduler seat — the same seat its
+/// failure lines come from. `kind: ask` is held by the room, so it sits on the owner's board until
+/// they answer it. A target the room cannot resolve to a seat holds nothing, so the same words go
+/// to the host room as a `blocker`: somebody is stopped, and that is the box's own alarm.
+fn ask_owner(socket: &Path, spec: &RunSpec, session: &str, card: &Card) -> Result<(), String> {
+    use letibot_room::{Event, Request, Response, Seat, Speaker};
+    let wake: letibot_room::client::Wake = std::sync::Arc::new(|_: &Event| {});
+    let client = letibot_room::client::Client::connect_shared(
+        socket,
+        Speaker::top_level(sched::SEAT),
+        String::new(),
+        Seat::External,
+        String::new(),
+        wake,
+    )
+    .map_err(|e| format!("{}: {}", socket.display(), e.0))?;
+    let words = ask_words(spec, session, card);
+    let say = |kind: letibot_room::SayKind, to: Option<String>, id: String| Request::Say {
+        id,
+        room: String::new(),
+        text: words.clone(),
+        to,
+        thread: None,
+        refs: Vec::new(),
+        attachments: Vec::new(),
+        kind,
+    };
+    match client.request(&say(
+        letibot_room::SayKind::Ask,
+        Some(spec.owner.clone()),
+        format!("sched-ask-{}", card.req_id),
+    )) {
+        // `Asked` is the room holding it: anything else and the owner was told nothing.
+        Ok(Response::Asked { .. }) => Ok(()),
+        Ok(Response::Refused { why, .. }) => {
+            let first = format!("the room refused the ask: {why:?}");
+            match client.request(&say(
+                letibot_room::SayKind::Blocker,
+                None,
+                format!("sched-block-{}", card.req_id),
+            )) {
+                Ok(Response::Refused { why, .. }) => {
+                    Err(format!("{first}, and the blocker: {why:?}"))
+                }
+                Ok(_) => Ok(()),
+                Err(e) => Err(format!("{first}; the blocker did not go: {}", e.0)),
+            }
+        }
+        Ok(other) => Err(format!("the room answered the ask with {other:?}")),
+        Err(e) => Err(e.0),
+    }
+}
+
 /// A prompt into a new session in the project's hub folder (its tools on `host` when named), or
 /// into a named session; then a wait until it needs attention, then `verify` in its worktree.
 fn prompt(spec: &RunSpec, until: Instant) -> RunResult {
@@ -517,20 +757,31 @@ fn prompt(spec: &RunSpec, until: Instant) -> RunResult {
         }
     };
     println!("session {id} in {worktree}");
-    let (code, said) = letibot_bridge::tools::wait(&worktree, &id, until);
+    let socket = letibot_harnessd::room::socket_path();
+    let first = letibot_bridge::tools::wait(&worktree, &id, until);
+    let ride = ride_asks(
+        spec,
+        &id,
+        first,
+        until,
+        &mut |spec, session, card| match &socket {
+            Some(p) => ask_owner(p, spec, session, card),
+            None => Err("this box has no room socket: set $LETIBOT_ROOM_SOCKET".to_string()),
+        },
+        &|session, req, until| letibot_bridge::tools::wait_card(&worktree, session, req, until),
+        &mut |until| letibot_bridge::tools::wait(&worktree, &id, until),
+    );
     let with = |mut r: RunResult| {
         r.session = Some(id.clone());
         r.worktree = Some(worktree.clone());
         r
     };
+    let (code, said) = match ride {
+        Ride::Unanswered(why) => return with(fail("deadline", why)),
+        Ride::Waited(code, said) => (code, said),
+    };
     match code {
         0 => {}
-        10 => {
-            return with(fail(
-                "action",
-                format!("the session waits on an ask: {said}"),
-            ));
-        }
         30 => {
             // A prompt does not own the session it prompted. A session this run only asked a turn
             // of keeps working after this run's deadline, and closing it is not the schedule's call.
@@ -648,5 +899,267 @@ mod tests {
         assert_eq!(remote_dir("~/Projects/x y"), "\"$HOME\"/'Projects/x y'");
         assert_eq!(remote_dir("/abs"), "'/abs'");
         assert_eq!(sh_quote("it's"), "'it'\\''s'");
+    }
+
+    /// One open card as `wait` says it: `Ask::to_json`, the words the run reads.
+    fn card(req: &str, tool: &str, target: &str) -> String {
+        serde_json::json!({
+            "ask": req,
+            "kind": "permission",
+            "tool": tool,
+            "target": target,
+            "summary": format!("`{tool}` wants exec access to `{target}`"),
+            "access": "exec",
+            "call_id": "call-1",
+            "options": [
+                {"option": "allow_once", "label": "Allow this one", "kind": "allow_once"},
+                {"option": "deny", "label": "Deny", "kind": "reject_once"},
+            ],
+            "options_note": "",
+            "choices": [],
+            "deadline": null,
+            "from": null,
+        })
+        .to_string()
+    }
+
+    /// A prompt row's spec: the schedule and its owner are what an ask is routed by.
+    fn prompt_spec(tag: &str) -> RunSpec {
+        let mut s = spec(&["true"], None, &scratch(tag), 120);
+        s.schedule = "letibot/deslop".into();
+        s.owner = "cc@letibot".into();
+        s
+    }
+
+    /// A card is the owner's to answer, not the run's to fail on: the run asks them, waits for
+    /// the card, and goes back to waiting on the session.
+    #[test]
+    fn a_card_is_asked_of_the_owner_and_the_run_waits_for_it() {
+        let s = prompt_spec("ask-ride");
+        let mut told: Vec<(String, String)> = Vec::new();
+        let mut waits = 0;
+        let ride = ride_asks(
+            &s,
+            "s-1",
+            (10, card("adj-1", "bash", "git reflog -20")),
+            Instant::now() + Duration::from_secs(30),
+            &mut |_, session, c| {
+                told.push((session.to_string(), c.req_id.clone()));
+                Ok(())
+            },
+            &|_, _, _| (0, String::new()),
+            &mut |_| {
+                waits += 1;
+                (0, "done".into())
+            },
+        );
+        match ride {
+            Ride::Waited(0, said) => assert_eq!(said, "done"),
+            other => panic!("the run rides the card out: {other:?}"),
+        }
+        assert_eq!(told, vec![("s-1".to_string(), "adj-1".to_string())]);
+        assert_eq!(waits, 1, "back to waiting on the session once");
+    }
+
+    /// The only thing that ends a run over an open card is the run's own deadline, and the words
+    /// say which ask went unanswered and who was asked.
+    #[test]
+    fn an_ask_nobody_answers_fails_at_the_deadline_and_names_it() {
+        let s = prompt_spec("ask-deadline");
+        let ride = ride_asks(
+            &s,
+            "s-1",
+            (10, card("adj-4", "bash", "git reflog -20 --date=iso")),
+            Instant::now() + Duration::from_secs(30),
+            &mut |_, _, _| Ok(()),
+            &|_, _, _| (30, String::new()),
+            &mut |_| (0, "never reached".into()),
+        );
+        match ride {
+            Ride::Unanswered(why) => {
+                for want in [
+                    "adj-4",
+                    "git reflog -20 --date=iso",
+                    "cc@letibot",
+                    "deadline",
+                ] {
+                    assert!(why.contains(want), "{want} missing from: {why}");
+                }
+            }
+            other => panic!("the run fails at the deadline over an open card: {other:?}"),
+        }
+    }
+
+    /// One card is one ask, however many wakes it takes; two cards are two asks.
+    #[test]
+    fn every_card_is_asked_once_and_they_are_ridden_in_order() {
+        let s = prompt_spec("ask-twice");
+        let mut told: Vec<String> = Vec::new();
+        let mut waits = 0;
+        let ride = ride_asks(
+            &s,
+            "s-1",
+            (10, card("adj-1", "bash", "git reflog")),
+            Instant::now() + Duration::from_secs(30),
+            &mut |_, _, c| {
+                told.push(c.req_id.clone());
+                Ok(())
+            },
+            &|_, _, _| (0, String::new()),
+            &mut |_| {
+                waits += 1;
+                // The first card is said to be settled twice, then a second card, then the end.
+                match waits {
+                    1 => (10, card("adj-1", "bash", "git reflog")),
+                    2 => (10, card("adj-2", "bash", "git worktree list")),
+                    _ => (0, "done".into()),
+                }
+            },
+        );
+        match ride {
+            Ride::Waited(0, said) => assert_eq!(said, "done"),
+            other => panic!("both cards ridden out: {other:?}"),
+        }
+        assert_eq!(told, vec!["adj-1".to_string(), "adj-2".to_string()]);
+    }
+
+    /// An ask the room did not take is not swallowed: the deadline words say it never arrived.
+    #[test]
+    fn an_ask_the_room_refuses_is_said_when_the_run_fails() {
+        let s = prompt_spec("ask-refused");
+        let ride = ride_asks(
+            &s,
+            "s-1",
+            (10, card("adj-7", "bash", "git remote -v")),
+            Instant::now() + Duration::from_secs(30),
+            &mut |_, _, _| Err("unknown addressee `cc@letibot`".to_string()),
+            &|_, _, _| (30, String::new()),
+            &mut |_| (0, "never reached".into()),
+        );
+        match ride {
+            Ride::Unanswered(why) => {
+                assert!(why.contains("cc@letibot"), "{why}");
+                assert!(why.contains("unknown addressee"), "{why}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// A card with no id is nobody's to answer: the run says so instead of asking a question
+    /// nobody can act on.
+    #[test]
+    fn a_card_that_names_no_id_is_asked_of_nobody() {
+        let s = prompt_spec("ask-noid");
+        let ride = ride_asks(
+            &s,
+            "s-1",
+            (10, "{}".into()),
+            Instant::now() + Duration::from_secs(30),
+            &mut |_, _, _| panic!("a card with no id has nobody to ask"),
+            &|_, _, _| (0, String::new()),
+            &mut |_| (0, "never reached".into()),
+        );
+        match ride {
+            Ride::Waited(20, why) => assert!(why.contains("no id"), "{why}"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The words the owner reads: whose run, which session, what is stopped, the ladder it
+    /// offers, how to answer, and when the run gives up.
+    #[test]
+    fn the_ask_names_the_row_the_session_and_how_to_answer() {
+        let s = prompt_spec("ask-words");
+        let c = Card::of(&card("adj-1", "bash", "git reflog -20")).expect("the card");
+        let text = ask_words(&s, "s-1", &c);
+        for want in [
+            "letibot/deslop",
+            "s-1",
+            "git reflog -20",
+            "adj-1",
+            "allow_once",
+            "deny",
+            "leticode_answer",
+            "cc@letibot",
+        ] {
+            assert!(text.contains(want), "{want} missing from: {text}");
+        }
+    }
+
+    /// Through a real room: the owner's seat hears the ask, held as an ask, from the scheduler.
+    #[test]
+    fn the_room_carries_the_ask_to_the_owner_seat() {
+        use letibot_room::{Event, Message, Room, Seat, Speaker, client::Client, server::Server};
+        let dir = scratch("ask-room");
+        let server = Server::serve(&dir.join("room.sock"), Room::new()).expect("a room");
+        let room = letibot_room::room_name(&server.name(), "");
+        let (tx, rx) = std::sync::mpsc::channel::<Message>();
+        let tx = std::sync::Mutex::new(tx);
+        let owner = Client::connect_as(
+            server.path(),
+            Speaker::top_level("cc"),
+            room,
+            Seat::External,
+            std::sync::Arc::new(|_: &Event| {}),
+        )
+        .expect("the owner connects");
+        owner.on_chat(std::sync::Arc::new(move |m, _| {
+            let _ = tx.lock().unwrap().send(m.clone());
+        }));
+        let mut s = prompt_spec("ask-room");
+        s.owner = format!(
+            "cc@{}",
+            letibot_room::short_name(&letibot_room::host_name())
+        );
+        let c = Card::of(&card("adj-1", "bash", "git reflog -20")).expect("the card");
+        ask_owner(server.path(), &s, "s-1", &c).expect("the room takes the ask");
+        let m = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the owner hears the ask");
+        // An ask is a message whose ref says it is one, and its row is what the owner answers.
+        assert!(m.refs.iter().any(|r| r.kind == "ask"), "{}", m.line());
+        assert!(m.author.starts_with("scheduler@"), "{}", m.author);
+        assert!(
+            m.to.as_deref().is_some_and(|t| t.starts_with("cc")),
+            "{:?}",
+            m.to
+        );
+        assert!(m.text.contains("adj-1"), "{}", m.text);
+        assert!(m.text.contains("git reflog -20"), "{}", m.text);
+        server.stop();
+    }
+
+    /// An owner no seat answers to cannot hold an ask, so the same words go to the host room as a
+    /// blocker: the box is stopped on this, and a line nobody could address still says so.
+    #[test]
+    fn an_owner_that_is_not_a_seat_hears_the_ask_as_a_blocker() {
+        use letibot_room::{
+            Event, Message, Room, SayKind, Seat, Speaker, client::Client, server::Server,
+        };
+        let dir = scratch("ask-blocker");
+        let server = Server::serve(&dir.join("room.sock"), Room::new()).expect("a room");
+        let (tx, rx) = std::sync::mpsc::channel::<Message>();
+        let tx = std::sync::Mutex::new(tx);
+        let reader = Client::connect_as(
+            server.path(),
+            Speaker::top_level(letibot_room::OPERATOR),
+            "",
+            Seat::Operator,
+            std::sync::Arc::new(|_: &Event| {}),
+        )
+        .expect("the operator's seat connects");
+        reader.on_chat(std::sync::Arc::new(move |m, _| {
+            let _ = tx.lock().unwrap().send(m.clone());
+        }));
+        let s = prompt_spec("ask-blocker");
+        let c = Card::of(&card("adj-9", "bash", "git worktree list")).expect("the card");
+        ask_owner(server.path(), &s, "s-1", &c).expect("the blocker is taken");
+        let m = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the room hears the blocker");
+        assert_eq!(m.say_kind(), SayKind::Blocker, "{}", m.line());
+        assert!(m.text.contains("cc@letibot"), "{}", m.text);
+        assert!(m.text.contains("adj-9"), "{}", m.text);
+        server.stop();
     }
 }
