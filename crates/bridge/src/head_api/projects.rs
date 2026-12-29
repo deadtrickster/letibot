@@ -1355,6 +1355,7 @@ deadline = "1h"
                 .iter()
                 .map(|(b, p)| (b.to_string(), p.to_string()))
                 .collect(),
+            repos: BTreeMap::new(),
             prefer: vec![folders[0].0.to_string()],
             model: Some("darwin".into()),
             mode: None,
