@@ -35,3 +35,25 @@ Read the numbers with this in mind:
 - A model-written command runs in bubblewrap on a copy of the files, with no network.
 - `drive.py` refuses a `lora` arm the server does not list, or one whose body does not move the
   first token's probabilities, since a server may ignore the field.
+
+## Room tool schema shapes
+
+Does another shape of the `room` tool's schema get more right calls? Same head, 29 tasks, first model
+turn only, no tool is played.
+
+    python3 -I drive_rooms.py --cases CASES --out ROOM.jsonl --model qwen4 --model darwin
+    python3 -I probe_schema.py --provider qwen4 --out PROBE.jsonl
+    python3 -I report.py ROOM.jsonl PROBE.jsonl RESULTS.jsonl --out report.md
+
+| shape | what |
+|---|---|
+| `one` | today's tool, verbatim |
+| `split` | five tools by job; a flat schema can require only what every verb of the job needs, so mostly `verb` |
+| `verbs` | one tool per verb, each with its own `required` |
+| `oneof` | today's tool plus a `oneOf` branch per verb |
+
+`rooms.py` holds the shapes, the tasks and the judge. `READS` there says which params each verb reads;
+it follows `request_of` in `crates/harnessd/src/room/link.rs` and has to move with it.
+`probe_schema.py` asks for what the schema forbids, since a model that merely obeys a schema looks the
+same as a server that enforces it. The adapter is one more model:
+`--model 'qwen4-lora=qwen4:{"lora":[{"id":0,"scale":1.0}]}'`.

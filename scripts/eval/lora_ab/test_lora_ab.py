@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import classify  # noqa: E402
 import gen  # noqa: E402
 import report  # noqa: E402
+import rooms  # noqa: E402
 import worlds as W  # noqa: E402
 
 
@@ -138,6 +139,42 @@ class Report(unittest.TestCase):
         lo, hi = report.wilson(5, 10)
         self.assertAlmostEqual(lo, 0.237, 3)
         self.assertAlmostEqual(hi, 0.763, 3)
+
+
+class Rooms(unittest.TestCase):
+    TASKS = {t["id"][5:]: t for t in rooms.tasks()}
+
+    def judged(self, task, shape, verb, **params):
+        return rooms.judge(self.TASKS[task], [rooms.spell(shape, verb, params)])
+
+    def test_the_ideal_call_is_correct_in_every_shape(self):
+        for t in self.TASKS.values():
+            for shape in rooms.SHAPES if t["want"] else ():
+                verb, must = t["want"]
+                ideal = {k: " ".join(x.split("|")[0] for x in w[1:]) if w[0] == "has" else w[1] for k, w in must.items()}
+                self.assertEqual(rooms.judge(t, [rooms.spell(shape, verb, ideal)])[0], "correct", (t["id"], shape))
+
+    def test_each_failure_has_its_class(self):
+        for shape in rooms.SHAPES:
+            say = {"room": "host", "text": "It starts at 04:30."}
+            self.assertEqual(self.judged("thread-3", shape, "say", **say), ("missing param", "thread"))
+            self.assertEqual(self.judged("thread-3", shape, "say", **say, thread=9)[0], "wrong value")
+            self.assertEqual(self.judged("thread-3", shape, "say", **say, thread="903")[0], "wrong value")
+            self.assertEqual(self.judged("thread-3", shape, "say", **say, thread=903, to="rowan@forge")[0], "correct")
+            self.assertEqual(self.judged("decline-1", shape, "answer", ask=4218, text="importer")[0], "wrong verb")
+            self.assertEqual(self.judged("own-2", shape, "own", scope="release-notes", text="mine"), ("ignored param", "text"))
+            self.assertEqual(self.judged("post-2", shape, "queue", tag="staging-db")[0], "looked first")
+            self.assertEqual(self.judged("none-fyi", shape, "say", text="ok")[0], "call when none is right")
+        self.assertEqual(rooms.judge(self.TASKS["none-fyi"], [])[0], "correct")
+        self.assertEqual(rooms.judge(self.TASKS["own-1"], [("bash", {})])[0], "another tool first")
+
+    def test_the_section_keeps_models_apart_and_counts_costs(self):
+        rows = [{"kind": "room_schema", "arm": f"{m}/{s}", "model": m, "shape": s, "id": f"t{i}", "group": "g", "sample": 0,
+                 "outcome": "correct" if s == "verbs" or i else "no verb"} for m in ("a", "b") for s in ("one", "verbs") for i in range(4)]
+        text = report.render_rooms(rows, [], [{"model": "a", "cost": "one", "tools": 1, "bytes": 35, "tokens": 11}], [])
+        self.assertIn("| a | one tool (today) | 3/4 = 75% [30, 95] | - | 1 | 35 | 11 |", text)
+        self.assertRegex(text, r"\| b \| one tool per verb \| 4/4 = 100% \[51, 100\] \| \+25 ")
+        self.assertIn("| no verb | 1 | 0 | 1 | 0 |", text)
 
 
 if __name__ == "__main__":
