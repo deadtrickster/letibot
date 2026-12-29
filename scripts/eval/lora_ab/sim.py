@@ -303,13 +303,11 @@ class World:
         if batch:
             return fail(f"`old_string` is not in `{path}`", f"Nothing was written.\n\nlooked for:\n{looked}")
         lines, want = text.splitlines(), needle.split("\n")
-        rungs = [(str.rstrip, "trailing whitespace"), (str.lstrip, "indentation"),
-                 (lambda s: " ".join(s.split()), "whitespace"), (str.lower, "case")]
-        for key, name in rungs:
+        for key, *say in RUNGS:
             keyed, goal = [key(x) for x in lines], [key(x) for x in want]
             at = [i for i in range(len(lines) - len(want) + 1) if any(goal) and keyed[i:i + len(want)] == goal]
             if at:
-                return self.close(path, lines, [(i, i + len(want) - 1) for i in at], f"the {name} differs")
+                return self.close(path, lines, [(i, i + len(want) - 1) for i in at], *say)
         if len(want) > 1 and want[0].strip() and want[-1].strip():
             at = []
             for i, x in enumerate(lines):
@@ -318,9 +316,10 @@ class World:
                     if j:
                         at.append((i, j))
             if at:
-                return self.close(path, lines, at, "the first and last lines match and the middle does not")
-        words = sorted(want[0].split(), key=len, reverse=True)
-        hits = [i for i, x in enumerate(lines) if words and words[0] in x]
+                return self.close(path, lines, at, *ANCHORS)
+        words = sorted((x for x in want[0].split() if len(x) >= 3), key=len, reverse=True)
+        words += sorted((x for w in words for x in re.split(r"[\W_]", w) if len(x) >= 4), key=len, reverse=True)
+        hits = next((h for h in ([i for i, x in enumerate(lines) if w in x] for w in words) if h), [])
         if hits:
             body = (f"nothing in `{path}` matches that text, even allowing for whitespace, indentation or case.\nthe most "
                     "distinctive part of your first line does occur, here:\n")
@@ -333,8 +332,9 @@ class World:
                     "text you want to change out of what it returns.")
 
     @staticmethod
-    def close(path, lines, spans, differs):
-        body = f"`old_string` is not in `{path}` byte for byte. {len(spans)} place(s) match under a relaxed comparison.\n\n"
+    def close(path, lines, spans, differs, headline, advice):
+        body = (f"`old_string` is not in `{path}` byte for byte. {len(spans)} place(s) match under a relaxed comparison: "
+                f"{headline}. To fix it, {advice}.\n\n")
         for i, j in spans[:10]:
             body += f"lines {i + 1}–{j + 1} of {len(lines)}:\n"
             for k in range(max(0, i - CONTEXT), min(j + CONTEXT, len(lines) - 1) + 1):
@@ -424,35 +424,36 @@ class World:
             if k not in top:
                 return fail(f"`{k}` is not an argument of `todo_write`", "nothing was written. The arguments are `todos` (the "
                             "whole list), `update` (one of YOUR rows, quoted), `operator` (one of the OPERATOR's rows, quoted), "
-                            "`target` (a child's board), `wait_on` (rows already on the board, quoted, that wait on something) "
-                            "and `task_done`.")
+                            "`target` (a child's board), `wait_on` (rows already on the board, quoted, that wait on another "
+                            "row, a `job`, a `child`, a `monitor`, the `operator`'s answer, another session's answer through "
+                            "`ask`, a row on another board through `todo`, a merge-queue row through `queue`, an `external` thing "
+                            "you name, a `pid`, or `detach: true` to take the waits off) and `task_done` (the background tasks of "
+                            "a seat's own that ended, by id).")
         if not any(a.get(k) for k in top):
             return fail("this call names no rows — `todo_read` shows the board; to retire a row, mark it done",
                         "nothing was written: `todo_read` shows the board as it stands. `todos` is the whole list, `update` "
                         "moves one of YOUR rows by quoting it, `operator` moves one of the operator's. Send one of the three — "
                         "and to retire a row, mark it `completed` rather than leaving it out.")
-        board = [list(r) for r in self.board]
+        board, dropped = [list(r) for r in self.board], ""
         for field, allowed in (("todos", ("content", "status", "needs", "wait_on")), ("update", ("content", "status"))):
             rows = a.get(field) or []
             if not isinstance(rows, list):
                 return fail(f"`{field}` needs to be a list of `{{content, status}}`", f"send `{field}` as a list.")
-            pre = "entry" if field == "todos" else "update entry"
+            good, bad = [], []
             for i, r in enumerate(rows, 1):
-                if not isinstance(r, dict) or not isinstance(r.get("content"), str) or not r["content"].strip():
-                    return fail(f"{pre} {i} has no content", "every entry needs `content` (what the step is) and `status`.")
-                for k in r:
-                    if k not in allowed:
-                        return fail(f"{pre} {i} has an unknown field `{k}`",
-                                    "a `todos` entry has `content`, `status` and an optional `needs` — an unknown field is "
-                                    "refused rather than ignored." if field == "todos" else
-                                    "a `update` entry has `content` and `status` — nothing else. The words are the name and the "
-                                    "status is the only thing that moves: a row is never added or removed by this field.")
-                if r.get("status") not in STATUSES:
-                    return fail(f"{pre} {i} has status `{r['status']}`" if r.get("status") else f"{pre} {i} has no status",
-                                "`status` is one of: pending, in_progress, completed.")
-            if field == "todos" and rows:
+                said = self.bad_row(field, i, r, allowed)
+                if said and field == "update":
+                    return fail(*said)
+                (bad if said else good).append(said or r)
+            if bad:
+                # A `todos` list lands in part: the good rows are written and the bad ones named.
+                dropped = (f"\n{len(bad)} of your `todos` entries were refused, and none of them was written: "
+                           + "; ".join(x[0] for x in bad) + ". The rows that landed are above; fix these and send them again.")
+                if not good:
+                    return fail(f"every one of your {len(bad)} `todos` entries was refused: {bad[0][0]}", dropped)
+            if field == "todos" and good:
                 board = [[r["content"], r["status"], [str(x) for x in (r.get("needs") or [])]
-                          + [json.dumps(r["wait_on"])] * bool(r.get("wait_on"))] for r in rows]
+                          + ([json.dumps(r["wait_on"])] if r.get("wait_on") else [])] for r in good]
             for r in rows if field == "update" else []:
                 at = next((b for b in board if b[0] == r["content"]), None)
                 if at is None:
@@ -472,11 +473,32 @@ class World:
                 return fail(f"wait_on entry {i} names {len(named)} of " + ", ".join(f"`{k}`" for k in kinds) + " - one", "nothing was written.")
             at[2] = at[2] + [json.dumps(w[named[0]])]
         self.board = board
-        return ok(self.board_text())
+        return ok(self.board_text() + dropped)
+
+    @staticmethod
+    def bad_row(field, i, r, allowed):
+        pre = "entry" if field == "todos" else "update entry"
+        if not isinstance(r, dict) or not isinstance(r.get("content"), str) or not r["content"].strip():
+            return f"{pre} {i} has no content", "every entry needs `content` (what the step is) and `status`."
+        for k in r:
+            if k not in allowed:
+                return (f"{pre} {i} has an unknown field `{k}`",
+                        "a `todos` entry has `content`, `status` and an optional `needs` — an unknown field is refused rather "
+                        "than ignored." if field == "todos" else
+                        "a `update` entry has `content` and `status` — nothing else. The words are the name and the status is "
+                        "the only thing that moves: a row is never added or removed by this field.")
+        if r.get("status") not in STATUSES:
+            return (f"{pre} {i} has status `{r['status']}`" if r.get("status") else f"{pre} {i} has no status",
+                    "`status` is one of: pending, in_progress, completed.")
+        return None
 
     # -- notes ----------------------------------------------------------------------------------
     def note_path(self, name):
         return f"/home/dev/.local/share/letibot/notes/project-5f1c02ab77de/{name}.md"
+
+    def note_size(self, name):
+        n = self.notes[name]
+        return len(f"<!-- abstract: {n['abstract']} -->\n\n{n['text']}\n".encode())
 
     def t_notes(self, a):
         act, name, text = a.get("action"), a.get("name"), a.get("text")
@@ -494,7 +516,7 @@ class World:
             return fail("notes needs a `name` and `text`", "Nothing was written.")
         have = self.notes.get(name)
         if act == "add" and have:
-            return fail(f"a note named `{name}` already exists", f"it is {self.note_path(name)} — last written under a minute "
+            return fail(f"a note named `{name}` already exists", f"it is {self.note_path(name)} — {self.note_size(name)} B, last written under a minute "
                         'ago. Nothing was written. Append to it with `action` = "append", or rewrite it deliberately with '
                         '`action` = "replace", which reports what it replaced.')
         if act != "add" and not have:
@@ -508,7 +530,7 @@ class World:
         self.notes[name] = {"abstract": a.get("abstract") or old["abstract"],
                             "text": old["text"] + "\n" + text if act == "append" else text}
         verb = {"add": "created", "append": "appended to", "replace": "replaced"}[act]
-        return ok(f"{verb} `{self.note_path(name)}`.\nThe index will show your abstract: {self.notes[name]['abstract']}\n\n"
+        return ok(f"{verb} `{self.note_path(name)}`: {self.note_size(name)} B.\nThe index will show your abstract: {self.notes[name]['abstract']}\n\n"
                   "The harness reads notes into the prompt at session open and at every base rebuild (a compaction counts).\n")
 
     # -- the shell --------------------------------------------------------------------------------
@@ -518,8 +540,9 @@ class World:
             return fail("bash needs a `command`", "nothing was run.")
         rel = self.rel(cwd)
         if not self.is_dir(rel):
-            shown = self.nearest_dir(rel or ".")
-            return fail(f"no directory at `{cwd}`, so nothing was run", self.listing(shown),
+            near = self.nearest_dir(rel or ".")
+            shown = posixpath.normpath(posixpath.join(self.root, near)) if cwd.startswith("/") else near
+            return fail(f"no directory at `{cwd}`, so nothing was run", shown + self.listing(near)[len(near):],
                         f"`{cwd}` does not exist. The listing of `{shown}` is below; run under one of these, or drop `cwd` to "
                         "run at the workspace root.")
         code, out = self.shell(cmd, rel)
@@ -564,6 +587,18 @@ class World:
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+
+COPY = "copy the text below"
+RUNGS = (
+    (str.rstrip, "the trailing whitespace differs", "identical except for trailing whitespace",
+     COPY + ", trailing spaces and all, rather than retyping it"),
+    (str.lstrip, "the indentation differs", "identical except for how far the block is indented", COPY + " with its leading whitespace"),
+    (lambda s: " ".join(s.split()), "the whitespace inside the lines differs", "identical except for whitespace inside the lines — "
+     "a tab where you have spaces, or a different number of them", "a run of spaces and a tab are different bytes, so " + COPY),
+    (str.lower, "the letter case differs", "identical except for letter case", COPY),
+)
+ANCHORS = ("only the first and last lines matched", "only the first and the last line match, and what is between them is not what "
+           "you expected", "read what is between them before editing it")
 
 NEAR_BODY = """Nothing was written. The note that exists is the one to grow, and this is the call that does it: `action` = "append", `name` = "{other}", `text` = what this one adds - `{"action": "append", "name": "{other}", "text": "..."}`. Or rewrite it deliberately (`action` = "replace").
 
