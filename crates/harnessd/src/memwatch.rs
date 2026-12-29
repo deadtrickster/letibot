@@ -127,7 +127,129 @@ unsafe impl GlobalAlloc for Counting {
     }
 }
 
-// ===== 2. The watchdog =====
+// ===== 2. The C allocator =====
+
+/// glibc's `mallopt` parameters and `malloc_trim`, declared here rather than pulled in: the
+/// `libc` crate does not name the parameters, and they are glibc's own numbers.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+mod glibc {
+    /// `M_TRIM_THRESHOLD`, `M_MMAP_THRESHOLD` and `M_ARENA_MAX` from `malloc.h`.
+    pub const MMAP_THRESHOLD: i32 = -3;
+    pub const ARENA_MAX: i32 = -8;
+
+    // SAFETY: both declarations match the C library's prototypes in `malloc.h`.
+    unsafe extern "C" {
+        pub fn mallopt(param: i32, value: i32) -> i32;
+        pub fn malloc_trim(pad: usize) -> i32;
+    }
+}
+
+/// What [`bound_malloc`] asks glibc for: `(arena_max, mmap_threshold_bytes)`, where `0` leaves
+/// glibc's own value. Read from `LETIBOT_MALLOC_ARENA_MAX` (a count, default the cores up to
+/// 16) and `LETIBOT_MALLOC_MMAP_THRESHOLD` (bytes, default 4 MiB).
+pub fn malloc_bounds() -> (i32, usize) {
+    let cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1);
+    let arenas = match std::env::var("LETIBOT_MALLOC_ARENA_MAX") {
+        Ok(v) => v.trim().parse::<i32>().unwrap_or(0),
+        Err(_) => i32::try_from(cores.min(16)).unwrap_or(16),
+    };
+    let mmap = match std::env::var("LETIBOT_MALLOC_MMAP_THRESHOLD") {
+        Ok(v) => letibot_tools::exec::memory::Amount::parse(&v)
+            .map(|a| a.resolve(0) as usize)
+            .unwrap_or(0),
+        Err(_) => 4 << 20,
+    };
+    (arenas.max(0), mmap)
+}
+
+/// Bound what glibc keeps after a free, before the daemon spawns a thread.
+///
+/// The resident a daemon creeps with is not the Rust heap: `heap` counts what is LIVE, and the C
+/// allocator keeps what it freed. Measured on this box (glibc 2.43, C control, 29 Dec): a `free`
+/// returns only the top of a heap - 256 MiB touched and the top half freed came straight back to
+/// 130 MiB - while the same numbers with the MIDDLE freed held 257 MiB, and a heap that ends up
+/// empty is not released at all until somebody walks it. Each thread that contends for malloc gets
+/// an arena of its own, growing in 64 MiB heaps, so a daemon with sixty threads accumulates dozens
+/// of them: 0.3 to 1.5 GiB on the 12-28 sweep against a 200 MiB live heap, and the 24-thread
+/// control ran to 1.5 GiB with 0.77 GiB held over its live set.
+///
+/// `M_ARENA_MAX` caps how many heaps can exist; a fixed `M_MMAP_THRESHOLD` keeps a multi-megabyte
+/// buffer out of a heap altogether (glibc raises its dynamic one up to 32 MiB, and an mmap'd buffer
+/// is munmap'd on free, so it strands nothing). Neither one returns what is already stranded -
+/// [`reclaim`] does that.
+pub fn bound_malloc() {
+    let (arenas, mmap) = malloc_bounds();
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        if arenas > 0 {
+            // SAFETY: mallopt takes two ints and touches only glibc's own tunables.
+            unsafe { glibc::mallopt(glibc::ARENA_MAX, arenas) };
+        }
+        if mmap > 0 {
+            // SAFETY: as above. The value is in bytes and glibc caps it at 32 MiB.
+            unsafe { glibc::mallopt(glibc::MMAP_THRESHOLD, mmap as i32) };
+        }
+        if arenas > 0 || mmap > 0 {
+            eprintln!(
+                "memwatch: malloc bounds - arenas {} · mmap threshold {} · \
+                 `LETIBOT_MALLOC_ARENA_MAX=0 LETIBOT_MALLOC_MMAP_THRESHOLD=0` leaves glibc's own",
+                if arenas > 0 {
+                    arenas.to_string()
+                } else {
+                    "glibc's".to_string()
+                },
+                if mmap > 0 {
+                    human_bytes(mmap as u64)
+                } else {
+                    "glibc's".to_string()
+                },
+            );
+        }
+    }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    let _ = (arenas, mmap);
+}
+
+/// Below this the gap between the resident and the live heap is not worth a walk of every
+/// arena: a reading moves by pages, and a trim that freed a page would be noise.
+pub const TRIM_FLOOR: u64 = 64 << 20;
+
+/// Above this a trim says itself at the default level. A daemon that strands and reclaims a few
+/// tens of megabytes a minute is doing normal work; one that just gave back a quarter of a gigabyte
+/// is the case the operator wants in the log without turning on `debug`.
+pub const TRIM_LOUD: u64 = 256 << 20;
+
+/// Give back what the C allocator holds and nothing lives in, as `(was, now)` resident.
+///
+/// `rss` minus `live` is the memory the allocator does not count: the holes left by a free that was
+/// not at a heap's top, the heaps that ended up empty, and what the C libraries hold (see
+/// [`bound_malloc`]). `malloc_trim(0)` walks every arena, releases the heaps holding nothing live
+/// and trims each heap's top - the one call that makes a daemon's resident follow its live heap
+/// back down. Measured: 192 MiB stranded by a middle free, 191 MiB returned by the trim
+/// (`tests/stranded_memory.rs`). `None` when the gap is under `floor` or the trim released nothing.
+pub fn reclaim(rss: u64, live: usize, floor: u64) -> Option<(u64, u64)> {
+    if rss.saturating_sub(live as u64) < floor {
+        return None;
+    }
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        // SAFETY: malloc_trim(0) returns free pages of glibc's own arenas to the kernel and
+        // touches no pointer this program holds.
+        if unsafe { glibc::malloc_trim(0) } == 0 {
+            return None;
+        }
+        Some((rss, resident().rss))
+    }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    {
+        let _ = (rss, live, floor);
+        None
+    }
+}
+
+// ===== 3. The watchdog =====
 
 /// The first resident-memory step that triggers a census; each after it is double the last.
 const FIRST_STEP: u64 = 1 << 30;
@@ -159,8 +281,27 @@ fn watch(registry: Arc<Registry>, every: Duration, leaf: Option<PathBuf>) {
     loop {
         std::thread::sleep(every);
         tick += 1;
-        let rss = resident().unwrap_or(0);
+        let mut held = resident();
         let (live, peak, large_n) = heap();
+        // The resident minus the live heap is what the C allocator kept after the free. Give it
+        // back before the reading is taken, so the numbers below are what the daemon holds.
+        if let Some((was, now)) = reclaim(held.rss, live, TRIM_FLOOR) {
+            let freed = was.saturating_sub(now);
+            let line = format!(
+                "memwatch: TRIM - the allocator gave back {} (rss {} -> {}, heap live {})",
+                human_bytes(freed),
+                human_bytes(was),
+                human_bytes(now),
+                human_bytes(live as u64),
+            );
+            if freed >= TRIM_LOUD {
+                eprintln!("{line}");
+            } else {
+                log_debug!("{line}");
+            }
+            held = resident();
+        }
+        let rss = held.rss;
         let census = registry.census();
         let threads = thread_names();
         // The per-minute reading is the `debug` class: every daemon wrote one a minute whatever
@@ -169,11 +310,19 @@ fn watch(registry: Arc<Registry>, every: Duration, leaf: Option<PathBuf>) {
         // (the metrics DB) whatever the level says; the alarms below still print.
         log_debug!(
             "memwatch: {}",
-            summary(rss, live, peak, large_n, threads.values().sum(), &census)
+            summary(
+                rss,
+                held.anon,
+                live,
+                peak,
+                large_n,
+                threads.values().sum(),
+                &census
+            )
         );
         // What MOVED since the last line, because a total that is the same every minute says a leak
         // is not happening and a total that climbs says nothing about which term climbed.
-        let now = terms(rss, live, threads.values().sum(), &census);
+        let now = terms(rss, held.anon, live, threads.values().sum(), &census);
         if let Some(was) = &before {
             let grew = creep(was, &now);
             if !grew.is_empty() {
@@ -188,30 +337,23 @@ fn watch(registry: Arc<Registry>, every: Duration, leaf: Option<PathBuf>) {
             // Three lines running with nothing in the census to account for the resident growth:
             // the shape that took a daemon to 113 GB and left no line in its log about it.
             if creep_alarm.says(creeping, unaccounted(was, &now), tick) {
-                eprintln!(
-                    "memwatch: MEMORY CREEP — resident has grown on {creeping} lines running and \
-                     nothing the census holds has grown with it; the heap's own count is {} and \
-                     the daemon is holding {} of it",
-                    human_bytes(live as u64),
-                    human_bytes(rss)
-                );
-                registry.broadcast(SessionEvent::warning(
-                    "memory_creep",
-                    format!(
-                        "this daemon's resident memory has grown on {creeping} readings running \
-                         and nothing it can account for has grown with it (rss {} against heap {}). \
-                         The census is in its log. Restarting the daemon frees it",
-                        human_bytes(rss),
-                        human_bytes(live as u64)
-                    ),
-                ));
+                let detail = creep_detail(creeping, rss, held.anon, live, &grew);
+                eprintln!("memwatch: MEMORY CREEP - {detail}");
+                registry.broadcast(SessionEvent::warning("memory_creep", detail));
             }
         }
         before = Some(now);
         // The number over time: every fifth line - five minutes at the default - and at every
         // census step below.
         if tick % 5 == 1 || rss >= next_step {
-            crate::instruments::mem_sample(rss, live, peak, threads.values().sum(), &census);
+            crate::instruments::mem_sample(
+                rss,
+                held.anon,
+                live,
+                peak,
+                threads.values().sum(),
+                &census,
+            );
         }
 
         // The bounds, asserted.
@@ -265,13 +407,40 @@ fn watch(registry: Arc<Registry>, every: Duration, leaf: Option<PathBuf>) {
     }
 }
 
-/// `VmRSS` from `/proc/self/status`, bytes.
-fn resident() -> Option<u64> {
-    let s = std::fs::read_to_string("/proc/self/status").ok()?;
-    s.lines()
-        .find_map(|l| l.strip_prefix("VmRSS:"))
-        .and_then(|v| v.split_whitespace().next()?.parse::<u64>().ok())
-        .map(|kb| kb * 1024)
+/// The daemon's own resident memory, from `/proc/self/status`: what it holds, how much of it is
+/// anonymous, and how much the kernel has swapped out.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Resident {
+    pub rss: u64,
+    pub anon: u64,
+    pub swap: u64,
+}
+
+/// The daemon's own reading of `/proc/self/status`. `anon` is what has no file behind it, which is
+/// where the allocator's arenas and the C libraries live; `rss - anon` is the mapped binary and its
+/// libraries, which nobody is leaking.
+pub fn resident() -> Resident {
+    let Ok(s) = std::fs::read_to_string("/proc/self/status") else {
+        return Resident::default();
+    };
+    let mut out = Resident::default();
+    for l in s.lines() {
+        let Some((k, v)) = l.split_once(':') else {
+            continue;
+        };
+        let kb = v
+            .split_whitespace()
+            .next()
+            .and_then(|n| n.parse::<u64>().ok())
+            .unwrap_or(0);
+        match k {
+            "VmRSS" => out.rss = kb * 1024,
+            "RssAnon" => out.anon = kb * 1024,
+            "VmSwap" => out.swap = kb * 1024,
+            _ => {}
+        }
+    }
+    out
 }
 
 /// `memory.events`' `high` count for the daemon's leaf: how often it has been throttled.
@@ -286,13 +455,19 @@ fn throttle_events(leaf: &std::path::Path) -> Option<u64> {
 /// has to say to be actionable: `s-1 log` and not `logs`.
 pub fn terms(
     rss: u64,
+    anon: u64,
     live: usize,
     threads: usize,
     census: &[(HubCensus, usize)],
 ) -> BTreeMap<String, i64> {
     let mut out = BTreeMap::new();
     out.insert("rss".into(), rss as i64);
+    out.insert("rss anon".into(), anon as i64);
     out.insert("heap".into(), live as i64);
+    // The memory the allocator does not count live: the free pages of its arenas and what the C
+    // libraries hold. This is the term the daemon could not name before - `memory_creep` said
+    // "nothing it can account for" and gave the reader no number to go with it.
+    out.insert("stranded".into(), rss.saturating_sub(live as u64) as i64);
     out.insert("threads".into(), threads as i64);
     for (c, jobs) in census {
         let s = &c.session_id;
@@ -395,6 +570,28 @@ impl Creep {
     }
 }
 
+/// The sentence a creep says on every session and in the daemon's log: how long it has run, and
+/// the part of the resident the census cannot name. Before this the alarm said "nothing it can
+/// account for" and gave a reader no number and no term to go with it.
+pub fn creep_detail(creeping: u32, rss: u64, anon: u64, live: usize, grew: &str) -> String {
+    let stranded = rss.saturating_sub(live as u64);
+    format!(
+        "this daemon's resident memory has grown on {creeping} readings running and nothing the \
+         census holds has grown with it: rss {} of which {} is anonymous, against a heap count of \
+         {} - so {} is memory the allocator does not count live (freed arena pages and what the C \
+         libraries hold). {}The census is in its log. Restarting the daemon frees it",
+        human_bytes(rss),
+        human_bytes(anon),
+        human_bytes(live as u64),
+        human_bytes(stranded),
+        if grew.is_empty() {
+            String::new()
+        } else {
+            format!("What moved: {grew}. ")
+        },
+    )
+}
+
 /// Whether the resident growth is bigger than everything the census holds put together: the fact that
 /// says the leak is in a structure no term names yet.
 pub fn unaccounted(before: &BTreeMap<String, i64>, now: &BTreeMap<String, i64>) -> bool {
@@ -403,9 +600,16 @@ pub fn unaccounted(before: &BTreeMap<String, i64>, now: &BTreeMap<String, i64>) 
     const WORTH_SAYING: i64 = 4 << 20;
     let delta = |m: &BTreeMap<String, i64>, k: &str| m.get(k).copied().unwrap_or(0);
     let rss = delta(now, "rss") - delta(before, "rss");
+    // `rss anon` and `stranded` are derived from the resident, so counting them as terms that
+    // account for it would make every creep look explained and the alarm would never say.
     let held: i64 = now
         .keys()
-        .filter(|k| !matches!(k.as_str(), "rss" | "threads" | "events"))
+        .filter(|k| {
+            !matches!(
+                k.as_str(),
+                "rss" | "rss anon" | "stranded" | "threads" | "events"
+            )
+        })
         .map(|k| delta(now, k) - delta(before, k))
         .filter(|d| *d > 0)
         .sum();
@@ -447,6 +651,7 @@ pub fn thread_group(name: &str) -> String {
 /// The once-a-minute line.
 pub fn summary(
     rss: u64,
+    anon: u64,
     live: usize,
     peak: usize,
     large_n: u64,
@@ -460,10 +665,11 @@ pub fn summary(
     let jobs: usize = census.iter().map(|(_, j)| j).sum();
     let harness: usize = census.iter().map(|(c, _)| c.footprint.total()).sum();
     format!(
-        "rss {} · heap live {} (peak {}) · {large_n} large alloc(s) · {threads} threads · {} \
+        "rss {} (anon {}) · heap live {} (peak {}) · {large_n} large alloc(s) · {threads} threads · {} \
          sessions · logs {} / {log_events} events · view {items} items · {heads} heads · {jobs} \
          job rows · harness {}",
         human_bytes(rss),
+        human_bytes(anon),
         human_bytes(live as u64),
         human_bytes(peak as u64),
         census.len(),
@@ -544,7 +750,8 @@ fn full_census(
     threads: &BTreeMap<String, usize>,
 ) -> String {
     let mut s = format!(
-        "  rss {} · heap live {} · heap peak {} · resident not on the heap {}\n",
+        "  rss {} · heap live {} · heap peak {} · stranded (resident the allocator does not count \
+         live) {}\n",
         human_bytes(rss),
         human_bytes(live as u64),
         human_bytes(peak as u64),
@@ -828,10 +1035,22 @@ mod tests {
     /// session it belongs to - a total cannot say either.
     #[test]
     fn the_grew_line_names_the_term_that_moved_and_not_the_total() {
-        let still = terms(200 << 20, 10 << 20, 14, &[a_hub("s-1", 1 << 20, 40)]);
+        let still = terms(
+            200 << 20,
+            150 << 20,
+            10 << 20,
+            14,
+            &[a_hub("s-1", 1 << 20, 40)],
+        );
         assert_eq!(creep(&still, &still.clone()), "");
 
-        let later = terms(206 << 20, 11 << 20, 14, &[a_hub("s-1", 3 << 20, 41)]);
+        let later = terms(
+            206 << 20,
+            150 << 20,
+            11 << 20,
+            14,
+            &[a_hub("s-1", 3 << 20, 41)],
+        );
         let said = creep(&still, &later);
         for want in ["rss +", "heap +", "s-1 log +2 MiB", "s-1 events +"] {
             assert!(said.contains(want), "the line must say {want}: {said}");
@@ -839,7 +1058,7 @@ mod tests {
         assert!(!said.contains("threads"), "nothing moved there: {said}");
 
         // A session that went away is not a negative in a list of what grew.
-        let gone = terms(200 << 20, 10 << 20, 14, &[]);
+        let gone = terms(200 << 20, 150 << 20, 10 << 20, 14, &[]);
         let said = creep(&later, &gone);
         assert!(
             !said.contains("s-1"),
@@ -851,9 +1070,21 @@ mod tests {
     /// flat is the shape that took a daemon to 113 GB, and a term climbing with it is not.
     #[test]
     fn growth_with_nothing_accounted_for_it_is_what_the_watch_calls_creep() {
-        let before = terms(200 << 20, 10 << 20, 14, &[a_hub("s-1", 1 << 20, 40)]);
+        let before = terms(
+            200 << 20,
+            150 << 20,
+            10 << 20,
+            14,
+            &[a_hub("s-1", 1 << 20, 40)],
+        );
         // Nothing the census holds moved, and the resident count rose by 40 MiB.
-        let flat = terms(240 << 20, 10 << 20, 14, &[a_hub("s-1", 1 << 20, 40)]);
+        let flat = terms(
+            240 << 20,
+            190 << 20,
+            10 << 20,
+            14,
+            &[a_hub("s-1", 1 << 20, 40)],
+        );
         assert!(
             unaccounted(&before, &flat),
             "20 MiB of growth and no term moved is the whole of the defect"
@@ -861,7 +1092,13 @@ mod tests {
         assert!(creep(&before, &flat).contains("rss +"));
 
         // The same growth with a log that grew by more than half of it is accounted for.
-        let held = terms(240 << 20, 10 << 20, 14, &[a_hub("s-1", 12 << 20, 40)]);
+        let held = terms(
+            240 << 20,
+            190 << 20,
+            10 << 20,
+            14,
+            &[a_hub("s-1", 12 << 20, 40)],
+        );
         assert!(
             !unaccounted(&before, &held),
             "a log that grew by more than a quarter of the resident growth explains it"
@@ -869,5 +1106,95 @@ mod tests {
 
         // And a daemon that is not growing at all is never a creep.
         assert!(!unaccounted(&before, &before.clone()));
+    }
+
+    /// The alarm names what it cannot account for: the resident against the live heap, and the
+    /// anonymous part of it. "Nothing it can account for" with no number beside it is the line the
+    /// 12-28 sweep got all day and could do nothing with.
+    #[test]
+    fn the_creep_names_the_memory_the_allocator_does_not_count() {
+        let said = creep_detail(9, 725 << 20, 700 << 20, 123 << 20, "stranded +590 MiB");
+        for want in [
+            "9 readings running",
+            "rss 725 MiB",
+            "700 MiB is anonymous",
+            "heap count of 123 MiB",
+            "602 MiB is memory the allocator does not count live",
+            "What moved: stranded +590 MiB",
+            "The census is in its log",
+        ] {
+            assert!(said.contains(want), "the alarm must say {want}:\n{said}");
+        }
+        // And a reading where the census did name a grower says which one moved.
+        let quiet = creep_detail(3, 400 << 20, 380 << 20, 100 << 20, "");
+        assert!(!quiet.contains("What moved"), "nothing moved:\n{quiet}");
+        assert!(quiet.contains("300 MiB is memory the allocator does not count live"));
+    }
+
+    /// The derived terms must not silence the alarm they explain: `rss anon` and `stranded` move
+    /// with the resident, so counting them as terms that account for it would make every creep look
+    /// explained.
+    #[test]
+    fn a_derived_term_does_not_account_for_the_resident_it_describes() {
+        let before = terms(
+            200 << 20,
+            150 << 20,
+            10 << 20,
+            14,
+            &[a_hub("s-1", 1 << 20, 40)],
+        );
+        let flat = terms(
+            240 << 20,
+            190 << 20,
+            10 << 20,
+            14,
+            &[a_hub("s-1", 1 << 20, 40)],
+        );
+        assert!(
+            unaccounted(&before, &flat),
+            "the resident grew and only the terms derived from it moved"
+        );
+        assert!(
+            creep(&before, &flat).contains("stranded +"),
+            "the grew line names the stranded term: {}",
+            creep(&before, &flat)
+        );
+    }
+
+    /// The bounds the daemon asks glibc for are its own, and `0` is how an operator turns one off:
+    /// both are read from the environment and neither is a hard-coded constant the operator cannot
+    /// reach.
+    #[test]
+    fn the_malloc_bounds_are_read_from_the_environment() {
+        // SAFETY: this test is the only one in the crate that touches these two variables.
+        unsafe {
+            std::env::remove_var("LETIBOT_MALLOC_ARENA_MAX");
+            std::env::remove_var("LETIBOT_MALLOC_MMAP_THRESHOLD");
+        }
+        let (arenas, mmap) = malloc_bounds();
+        assert!(
+            (1..=16).contains(&arenas),
+            "the default arena cap: {arenas}"
+        );
+        assert_eq!(mmap, 4 << 20, "the default mmap threshold");
+
+        // SAFETY: as above.
+        unsafe {
+            std::env::set_var("LETIBOT_MALLOC_ARENA_MAX", "0");
+            std::env::set_var("LETIBOT_MALLOC_MMAP_THRESHOLD", "0");
+        }
+        assert_eq!(malloc_bounds(), (0, 0), "zero leaves glibc's own value");
+
+        // SAFETY: as above.
+        unsafe {
+            std::env::set_var("LETIBOT_MALLOC_ARENA_MAX", "4");
+            std::env::set_var("LETIBOT_MALLOC_MMAP_THRESHOLD", "8M");
+        }
+        assert_eq!(malloc_bounds(), (4, 8 << 20));
+        // SAFETY: leaving the process as it was found.
+        unsafe {
+            std::env::remove_var("LETIBOT_MALLOC_ARENA_MAX");
+            std::env::remove_var("LETIBOT_MALLOC_MMAP_THRESHOLD");
+        }
     }
 }

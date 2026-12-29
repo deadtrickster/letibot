@@ -897,6 +897,7 @@ pub fn context_claim(session: &str, f: &crate::context_claim::Finding) {
 /// The daemon's memory - memwatch, every fifth tick and at every census step.
 pub fn mem_sample(
     rss: u64,
+    anon: u64,
     live: usize,
     peak: usize,
     threads: usize,
@@ -916,6 +917,11 @@ pub fn mem_sample(
         .n1(rss / MIB)
         .n2(live as u64 / MIB)
         .n3(peak as u64 / MIB)
+        // The series a daemon's creep is read on: the anonymous resident, and the part of the
+        // resident the allocator does not count live. `n1` against `n2` alone says a daemon grew
+        // and never where.
+        .attr("rss_anon_mib", anon / MIB)
+        .attr("stranded_mib", rss.saturating_sub(live as u64) / MIB)
         .attr("threads", threads)
         .attr("sessions", sessions)
         .attr("heads", heads)
