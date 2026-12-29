@@ -6242,9 +6242,19 @@ fn sessions_start_route(stream: &mut TcpStream, server: &Server, label: &str, bo
         want.package
             .as_deref()
             .map(|name| (name, server.store.as_path())),
+        want.takeover,
     ) {
         Ok(started) => started,
-        Err(why) => return api_error(stream, 502, "start_failed", &why),
+        Err(why) => {
+            // A folder a package session holds is a conflict the caller can settle - stop it, or
+            // ask for the takeover - not a daemon that failed.
+            let (status, code) = if why.starts_with(crate::tools::REJECT_WORKTREE_HELD) {
+                (409, "worktree_held")
+            } else {
+                (502, "start_failed")
+            };
+            return api_error(stream, status, code, &why);
+        }
     };
     let id = started["session"].as_str().unwrap_or_default();
     match started_row(server, id, &identity) {
@@ -6274,6 +6284,9 @@ struct StartWant {
     max_turns: Option<u32>,
     /// The package's name as its directory and branch spell it.
     package: Option<String>,
+    /// Take the folder from the package session live in it, stopping that session first. Without
+    /// it, a start into a folder a package session holds is refused and the refusal names it.
+    takeover: bool,
 }
 
 impl StartWant {
@@ -6451,6 +6464,11 @@ fn start_want(body: &[u8]) -> Result<StartWant, (&'static str, String)> {
         },
     };
     let mode = optional("mode")?.filter(|m| !m.trim().is_empty());
+    let takeover = match v.get("takeover") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => return Err(("invalid_request", "`takeover` must be a boolean".into())),
+    };
     let prompt = optional("prompt")?.filter(|p| !p.trim().is_empty());
     let brief = optional("brief")?.filter(|b| !b.trim().is_empty());
     let prompt = match (&package, prompt, brief) {
@@ -6481,6 +6499,7 @@ fn start_want(body: &[u8]) -> Result<StartWant, (&'static str, String)> {
         prompt,
         max_turns,
         package,
+        takeover,
     })
 }
 
