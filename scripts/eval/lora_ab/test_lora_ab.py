@@ -2,12 +2,16 @@
 """python3 -I test_lora_ab.py: the simulator, the classifier and the report, with no server."""
 import collections
 import concurrent.futures
+import contextlib
+import http.server
+import io
 import json
 import os
 import sys
 import threading
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import classify  # noqa: E402
@@ -249,6 +253,59 @@ class Retrieval(unittest.TestCase):
         self.assertEqual(self.judged("slip-dci", "Do you mean DDC/CI?")[1]["route"], "asked")
         self.assertEqual(self.judged("slip-dci", "DCI is a cinema standard.")[0], "neither acted nor asked")
         self.assertEqual(self.judged("ask-restart", [("bash", {"command": "ls"})], "Which service, and on which box?")[0], "correct")
+
+
+class Resend(unittest.TestCase):
+    def door(self, *answers):
+        """A door to a server that gives these answers in turn: a status, or None for a dropped connection."""
+        left = list(answers)
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                code = left.pop(0)
+                if code is None:
+                    self.connection.close()
+                    return
+                self.send_response(code)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return drive.Door("", 5, f"http://127.0.0.1:{server.server_port}/v1/chat/completions", "m"), left
+
+    def asked(self, door):
+        waits = []
+        with mock.patch.object(drive.time, "sleep", waits.append), contextlib.redirect_stderr(io.StringIO()):
+            try:
+                return door.chat({}), waits
+            except RuntimeError as e:
+                return str(e), waits
+
+    def test_a_restarting_box_is_asked_again(self):
+        door, left = self.door(503, 502, None, 200)
+        self.assertEqual(self.asked(door), ({}, [1, 2, 4]))
+        got = door.resent()
+        self.assertEqual((got["503"], got["502"], sum(got.values()), left, door.resent()), (1, 1, 3, [], {}))
+
+    def test_what_may_be_the_model_or_the_request_is_not(self):
+        for code in (400, 500):
+            door, left = self.door(code, 200)
+            said, waits = self.asked(door)
+            self.assertEqual((said[:8], waits, left), (f"HTTP {code}", [], [200]))
+
+    def test_it_gives_up(self):
+        door, _ = self.door(*[503] * 40)
+        said, waits = self.asked(door)
+        self.assertIn("after", said)
+        self.assertLessEqual(sum(waits), door.patience)
+        self.assertEqual(waits[:7], [1, 2, 4, 8, 16, 30, 30])
 
 
 class Switch(unittest.TestCase):
