@@ -235,6 +235,19 @@ impl SeatCell {
         Some(owned || edited || place)
     }
 
+    /// The words that name this seat's OWN place: its branch and its worktree folder, the empty ones
+    /// and `main`/`master` dropped - a line that names `main` names the repository, not this seat.
+    /// A PACKAGE has no owned scope and no edited files to judge a room line by, and these two are
+    /// what a ref carries when it points at the package itself.
+    pub fn own_names(&self) -> Vec<String> {
+        let (_, branch, worktree) = git_place(&self.workspace);
+        [branch, worktree]
+            .into_iter()
+            .filter(|p| !p.is_empty())
+            .filter(|p| !matches!(p.as_str(), "main" | "master"))
+            .collect()
+    }
+
     /// What the seat works on now, for the ownership renewal and the wake's overlap.
     pub fn working(&self) -> WorkingOn {
         self.with(|f| f.working.clone())
