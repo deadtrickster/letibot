@@ -104,6 +104,10 @@ struct State {
     next: u64,
     /// The next answer keeps no record (`delta_state.response_id: null`), as for media.
     no_record: bool,
+    /// The next POST that names no previous response - a full body - gets one chunk and then the
+    /// stream ends, as a door restarting under that request does: no `finish_reason`, no `[DONE]`,
+    /// and no id kept. A delta asked before it is answered as the contract says.
+    cut_full: bool,
 }
 
 struct Door {
@@ -128,6 +132,13 @@ impl Door {
     /// A server restart: every kept state is gone.
     fn restart(&self) {
         self.state.lock().unwrap().kept.clear();
+    }
+
+    /// The next request for a FULL body is answered with one chunk and then the stream is closed,
+    /// as a door restarting under that request does: no `finish_reason`, no `[DONE]`, no id kept.
+    /// The delta whose miss asks for it is answered as the contract says.
+    fn cut_next_full(&self) {
+        self.state.lock().unwrap().cut_full = true;
     }
 
     fn last_conversation(&self) -> Vec<Value> {
@@ -307,6 +318,26 @@ fn door(mode: Mode) -> Door {
                 )
             } else {
                 st.lock().unwrap().heads.push(req.head.to_ascii_lowercase());
+                // The cut is for the request a miss asks for, not for the delta that missed: a
+                // door restarting under the FULL body leaves the answer in halves and no id kept.
+                let full_body = serde_json::from_slice::<Value>(&req.body)
+                    .ok()
+                    .is_some_and(|v| v.get("previous_response_id").is_none());
+                if full_body && std::mem::take(&mut st.lock().unwrap().cut_full) {
+                    // One chunk of answer, then a FIN: the request is recorded, its stream is not
+                    // finished, and no id is kept for it - a door restarted under the request.
+                    let raw = String::from_utf8_lossy(&req.body).into_owned();
+                    st.lock().unwrap().bodies.push(raw);
+                    let _ = write!(
+                        conn,
+                        "HTTP/1.1 200 X\r\nContent-Type: text/event-stream\r\n\
+                         x-llama-delta-hit: full\r\nConnection: close\r\n\r\n\
+                         data: {{\"id\":\"chatcmpl-cut\",\"choices\":[{{\"delta\":{{\"content\":\"half an\"}}}}]}}\n\n"
+                    );
+                    let _ = conn.flush();
+                    common::finish(conn);
+                    continue;
+                }
                 let m = *md.lock().unwrap();
                 let (s, h, t) = answer(&st, m, &req.body);
                 if s == 409 {
@@ -457,8 +488,9 @@ fn tools() -> Vec<String> {
 
 const SYSTEM: &str = "You are a careful assistant.";
 
-fn run(p: &OpenAiProvider, tools: &[String], items: &[TranscriptItem]) {
-    let req = TurnRequest {
+/// The request `run` makes, for the attempts that are not expected to be answered.
+fn request<'a>(tools: &'a [String], items: &'a [TranscriptItem]) -> TurnRequest<'a> {
+    TurnRequest {
         system: SYSTEM,
         tools_json: tools,
         items,
@@ -466,23 +498,17 @@ fn run(p: &OpenAiProvider, tools: &[String], items: &[TranscriptItem]) {
         max_output_tokens: Some(1000),
         thinking: None,
         json: false,
-    };
-    p.complete(&req, &mut |_| StreamFlow::Continue)
+    }
+}
+
+fn run(p: &OpenAiProvider, tools: &[String], items: &[TranscriptItem]) {
+    p.complete(&request(tools, items), &mut |_| StreamFlow::Continue)
         .expect("the turn is answered");
 }
 
 /// What the client's full body for `items` holds as `messages`.
 fn full_messages(p: &OpenAiProvider, tools: &[String], items: &[TranscriptItem]) -> Vec<Value> {
-    let req = TurnRequest {
-        system: SYSTEM,
-        tools_json: tools,
-        items,
-        tail: &[],
-        max_output_tokens: Some(1000),
-        thinking: None,
-        json: false,
-    };
-    p.body(&req).unwrap()["messages"]
+    p.body(&request(tools, items)).unwrap()["messages"]
         .as_array()
         .unwrap()
         .clone()
@@ -584,6 +610,55 @@ fn a_resend_full_answer_sends_the_full_body_once_in_the_same_turn_and_says_so() 
     run(&p, &tools, &t[2]);
     assert_eq!(outcomes(&rows), ["no_state", "resend_full", "hit"]);
     assert_eq!(d.last_conversation(), full_messages(&p, &tools, &t[2]));
+}
+
+/// A delta the door refuses with a reason that says it holds nothing usable for the id named, and
+/// the full body it asks for cut halfway through its answer. The chain named that dead id, and the
+/// next attempt sent it as a delta again: a second 409 and half a minute more. The miss drops the
+/// chain, so the retry is a full send, and the answer after it starts a chain again. The two dead
+/// shapes are a record that is gone (`unknown_id`) and one that is not this hash's
+/// (`hash_mismatch`): the same delta fails the same way twice on either.
+#[test]
+fn a_full_resend_cut_mid_answer_is_retried_as_a_full_send_not_the_dead_delta() {
+    for lose in ["unknown_id", "hash_mismatch"] {
+        let (d, chain, rows, heard) = setup(Mode::Delta);
+        let p = provider(&d, &chain, &rows, &heard);
+        let tools = tools();
+        let t = turns();
+        run(&p, &tools, &t[0]);
+        if lose == "unknown_id" {
+            d.restart();
+        } else {
+            let mut link: Value =
+                serde_json::from_str(&std::fs::read_to_string(&chain).unwrap()).unwrap();
+            link["wire_hash"] = Value::String("0".repeat(64));
+            std::fs::write(&chain, link.to_string()).unwrap();
+        }
+        d.cut_next_full();
+        p.complete(&request(&tools, &t[1]), &mut |_| StreamFlow::Continue)
+            .expect_err("a stream cut before its end is not an answer");
+        assert!(
+            Chain::at(&chain).load().is_none(),
+            "{lose}: the miss said the door holds nothing for that id, so the chain went with it"
+        );
+        // The retry sends the whole conversation, not the id the door already refused.
+        run(&p, &tools, &t[1]);
+        let bodies = d.bodies();
+        assert_eq!(bodies.len(), 4, "{lose}: full, delta, cut full, full again");
+        assert!(bodies[1].get("previous_response_id").is_some());
+        for b in [&bodies[2], &bodies[3]] {
+            assert!(b.get("previous_response_id").is_none(), "{lose}: {b}");
+        }
+        assert_eq!(d.last_conversation(), full_messages(&p, &tools, &t[1]));
+        // And the turn after the answered full send is a delta on the chain it wrote.
+        run(&p, &tools, &t[2]);
+        let bodies = d.bodies();
+        assert_eq!(bodies.len(), 5, "{lose}");
+        assert_eq!(bodies[4]["previous_response_id"], "chatcmpl-2", "{lose}");
+        assert_eq!(d.last_conversation(), full_messages(&p, &tools, &t[2]));
+        // The cut attempt recorded nothing, as it always did: it ended before any row was filed.
+        assert_eq!(outcomes(&rows), ["no_state", "no_state", "hit"], "{lose}");
+    }
 }
 
 #[test]

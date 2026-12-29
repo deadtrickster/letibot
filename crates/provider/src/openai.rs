@@ -1467,7 +1467,8 @@ impl OpenAiProvider {
     }
 
     /// What follows a delta that was not answered as one: the full body once, or, on a shadow
-    /// chain, a dropped chain and a failed request.
+    /// chain, a dropped chain and a failed request. A miss that says the server has no record for
+    /// the id the chain names drops the chain first, whatever kind of turn this is.
     #[allow(clippy::too_many_arguments)] // `round`'s own arguments, passed through.
     fn after_miss(
         &self,
@@ -1487,6 +1488,16 @@ impl OpenAiProvider {
                 Outcome::NotHonoured => dt::distrust(&props),
                 _ => dt::reprobe(&props),
             }
+        }
+        // The chain goes here, for EVERY turn kind, before the full body is sent: a miss that says
+        // the server has no record for the id named leaves nothing for that id to continue from,
+        // and a full send cut mid-answer - the door restarting under the request - returns before
+        // any chain is written, so the dead id would be tried again as a delta on the next attempt
+        // and cost a second miss. The answered turn writes a fresh chain below, as it always did.
+        if missed.record_is_dead()
+            && let Some(d) = &self.delta
+        {
+            d.chain.forget();
         }
         if let Some(d) = self.delta.as_ref().filter(|d| !d.resend_on_miss) {
             d.chain.forget();
