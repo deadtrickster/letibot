@@ -1344,7 +1344,51 @@ pub fn config(env: &Env) -> Vec<Check> {
         0o700,
         Status::Info,
     ));
+    let good = env.data_dir.join("config-good");
+    out.push(mode_check(
+        &good,
+        "config-good/ mode 0700",
+        0o700,
+        Status::Info,
+    ));
+    out.push(good_copies(&good));
     out
+}
+
+/// The last-good copies of `leticode.toml` under `<data dir>/config-good` are the config itself,
+/// keys included, so a copy another account can read is a failure naming it. The loader that reads
+/// these tightens one it finds; this row is what the operator sees before that happens.
+pub fn good_copies(dir: &Path) -> Check {
+    let label = "config-good copies private";
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return row(Status::Info, label, "no copies");
+    };
+    let mut loose: Vec<String> = Vec::new();
+    let mut n = 0usize;
+    for e in entries.flatten() {
+        let Some(mode) = letibot_paths::mode_of(&e.path()) else {
+            continue;
+        };
+        n += 1;
+        if letibot_paths::readable_by_others(mode) {
+            loose.push(format!("{} {mode:04o}", e.file_name().to_string_lossy()));
+        }
+    }
+    if !loose.is_empty() {
+        return row(
+            Status::Fail,
+            label,
+            format!("readable by others: {}", loose.join(", ")),
+        )
+        .fix([
+            format!("chmod 700 {}", dir.display()),
+            format!("chmod 600 {}/*", dir.display()),
+        ]);
+    }
+    if n == 0 {
+        return row(Status::Info, label, "no copies");
+    }
+    row(Status::Ok, label, format!("{n} copies, all private"))
 }
 
 // --- models ----------------------------------------------------------------------------

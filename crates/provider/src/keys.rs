@@ -955,13 +955,9 @@ fn write_section(
     }
     // The reference block is regenerated on every write; what is outside it is kept.
     let out = letibot_config_ref::splice(&out, &letibot_config_ref::files::PROVIDERS)?;
+    // The file holds the keys: the temp is created 0600, never chmodded into it afterwards.
     let tmp = file.with_extension("toml.tmp");
-    std::fs::write(&tmp, out).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
-    }
+    letibot_paths::write_private(&tmp, out.as_bytes()).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, file).map_err(|e| e.to_string())
 }
 

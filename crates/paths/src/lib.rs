@@ -1,6 +1,12 @@
 //! Where this box's letibot config lives: one resolver for every reader, so the launcher, the
 //! daemon, the head and the bridge cannot read different files.
 
+mod private;
+pub use private::{
+    PRIVATE_DIR, PRIVATE_FILE, create_private, create_private_dir, make_private, mode_of,
+    readable_by_others, write_private, write_with_mode,
+};
+
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
 

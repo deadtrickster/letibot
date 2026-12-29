@@ -3510,7 +3510,9 @@ impl GoodEnv {
         forget_last_good();
         let dir = project_dir(&format!("good-{test}")).join("config-good");
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        // The directory the loader itself makes: 0700, so a test that asserts no warning sees the
+        // box a copy written by this build sees rather than the umask's 0755.
+        letibot_paths::create_private_dir(&dir).unwrap();
         // SAFETY: the one writer of this variable while LOCK is held, and removed on drop.
         unsafe { std::env::set_var(crate::last_good::GOOD_DIR_ENV, &dir) };
         GoodEnv { _lock: lock, dir }

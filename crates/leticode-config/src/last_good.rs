@@ -12,6 +12,10 @@
 //! Every fallback is loud and said once per distinct error: a warning naming the file, the line,
 //! the key and what was kept. The user's own file is never opened for writing - the good copy is
 //! this box's cache, under its data directory.
+//!
+//! That cache is the config, keys included, so the copy, its sidecar and their directory are
+//! created 0600 and 0700 rather than at the umask, and a copy an older build left group- or
+//! world-readable is tightened by the next load and said once.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -83,11 +87,14 @@ pub fn load_keeping_last_good(path: &Path, level: Level) -> Loaded {
         };
     }
     let key = canonical(path);
+    // A copy or a directory an older build left readable by other accounts is tightened here and
+    // said once, before anything else about this level is answered.
+    let hardened = harden(level, &key);
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) => {
             let why = format!("{}: {e}", path.display());
-            return fell_back(path, level, &key, why);
+            return with_mode_warning(fell_back(path, level, &key, why), hardened);
         }
     };
     match LeticodeConfig::parse_text(&text, path, level) {
@@ -111,15 +118,59 @@ pub fn load_keeping_last_good(path: &Path, level: Level) -> Loaded {
             if !unchanged {
                 write_copy(level, &key, &text, &good);
             }
-            Loaded {
-                config,
-                warnings: Vec::new(),
-                error: None,
-                kept: Kept::File,
-            }
+            with_mode_warning(
+                Loaded {
+                    config,
+                    warnings: Vec::new(),
+                    error: None,
+                    kept: Kept::File,
+                },
+                hardened,
+            )
         }
-        Err(why) => fell_back(path, level, &key, why),
+        Err(why) => with_mode_warning(fell_back(path, level, &key, why), hardened),
     }
+}
+
+/// What a tightened copy or directory owes the reader, kept ahead of any fallback warning so the
+/// security fact is not buried by the parse one.
+fn with_mode_warning(mut loaded: Loaded, hardened: Option<String>) -> Loaded {
+    if let Some(w) = hardened {
+        loaded.warnings.insert(0, w);
+    }
+    loaded
+}
+
+/// The copies, their sidecar and the directory holding them are the operator's config, keys
+/// included. A build that wrote them with `std::fs::write` left them at the umask's 0664 and the
+/// directory at 0775, readable and editable by any other account on the box. Take those bits off
+/// what is there and say once, in one line, what was changed. `None` when everything already was
+/// private, which is every load after the first and every load on a box that wrote its own copies.
+fn harden(level: Level, key: &Path) -> Option<String> {
+    let (copy, meta) = paths_for(level, key)?;
+    let dir = copy.parent()?;
+    let mut loose: Vec<String> = Vec::new();
+    let name = |p: &Path| {
+        p.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| p.display().to_string())
+    };
+    if let Ok(Some(was)) = letibot_paths::make_private(dir, letibot_paths::PRIVATE_DIR) {
+        loose.push(format!("{} {was:04o}", name(dir)));
+    }
+    for p in [copy.as_path(), meta.as_path()] {
+        if let Ok(Some(was)) = letibot_paths::make_private(p, letibot_paths::PRIVATE_FILE) {
+            loose.push(format!("{} {was:04o}", name(p)));
+        }
+    }
+    if loose.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "{}: last-good copy readable by others ({}) - made private",
+        dir.display(),
+        loose.join(", ")
+    ))
 }
 
 /// Clear the in-memory last-good copies and the already-warned set, so a test can play a fresh
@@ -273,7 +324,8 @@ fn write_copy(level: Level, key: &Path, text: &str, good: &Good) {
     let Some(dir) = copy_path.parent() else {
         return;
     };
-    if std::fs::create_dir_all(dir).is_err() {
+    // The directory holds copies of a config file, so it is 0700 from its first byte.
+    if letibot_paths::create_private_dir(dir).is_err() {
         return;
     }
     let meta = Meta {
@@ -295,7 +347,9 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = path.with_extension(format!("tmp-{}-{n}", std::process::id()));
-    std::fs::write(&tmp, bytes)?;
+    // Created at 0600 rather than at the umask and chmodded afterwards: the bytes are the
+    // operator's config, and a rename that fails leaves this file where it stands.
+    letibot_paths::write_private(&tmp, bytes)?;
     std::fs::rename(&tmp, path)
 }
 
