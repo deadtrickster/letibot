@@ -14,6 +14,14 @@ pub fn key_of(e: Event) -> Option<Key> {
         Event::FocusGained => Some(Key::FocusIn),
         Event::FocusLost => Some(Key::FocusOut),
         Event::Background { light } => Some(Key::Background { light }),
+        // The terminal's word on whether its pixels are on screen (`?2033`), which the head
+        // weighs with focus before it tells the daemon anything — `App::head_visible`.
+        Event::Visibility { visible } => Some(Key::Visibility { visible }),
+        // Three answers this head never asked for: a clipboard packet needs
+        // `Options::paste_events`, which the head does not set, and the mode report and the
+        // status report answer questions the head does not ask. None of them is a key, and none
+        // is typed punctuation either — rano swallows the bytes either way.
+        Event::Clipboard(_) | Event::ModeReport { .. } | Event::StatusOk => None,
     }
 }
 
@@ -538,6 +546,22 @@ mod tests {
     fn focus_reports_and_the_background_reply_are_keys_not_text() {
         let (k, _) = decode_keys(b"\x1b[I\x1b[O", false);
         assert_eq!(k, vec![Key::FocusIn, Key::FocusOut]);
+        // A mode 2033 report is a key as well, and the digits are nobody's text: `App::key`
+        // records it and `App::head_visible` weighs it against the focus.
+        let (k, used) = decode_keys(b"\x1b[?999;2n\x1b[?999;1nx", false);
+        assert_eq!(
+            k,
+            vec![
+                Key::Visibility { visible: false },
+                Key::Visibility { visible: true },
+                Key::Char('x')
+            ],
+            "the two reports and the key that followed them"
+        );
+        assert_eq!(used, 19, "nine bytes a report, then the x");
+        // The answers this head never asked for are neither keys nor typed text.
+        let (k, _) = decode_keys(b"\x1b[0n\x1b[?2033;2$y", false);
+        assert!(k.is_empty(), "{k:?}");
         // Ghostty answers OSC 11 with four hex digits a channel, terminated by ST or BEL.
         let (k, used) = decode_keys(b"\x1b]11;rgb:ffff/ffff/ffff\x1b\\x", false);
         assert_eq!(k, vec![Key::Background { light: true }, Key::Char('x')]);

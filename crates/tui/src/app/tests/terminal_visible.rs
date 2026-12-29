@@ -5,6 +5,10 @@
 //! The rule is the conjunction: hidden if either has said its negative, and a terminal that
 //! never speaks 2033 keeps the focus rule it always had. The drawn `priority ` mark reads the
 //! same answer (`priority_mark.rs`).
+//!
+//! These drive `Key::Visibility` directly; the bytes that make it are
+//! `focus_reports_and_the_background_reply_are_keys_not_text` in `keys/input.rs`, and the mode is
+//! switched on by rano (`Features::visibility`, `tests/visibility_2033.rs` there).
 
 use super::*;
 
