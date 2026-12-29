@@ -103,6 +103,20 @@ fn top(session: &str, handle: &str) -> letibot_room::Member {
     }
 }
 
+/// A top-level member with a title of its own and the handle the tree gave it, which are not the
+/// same word when two seats carry one title.
+fn titled(session: &str, title: &str, handle: &str) -> letibot_room::Member {
+    letibot_room::Member {
+        session: session.into(),
+        label: title.into(),
+        handle: handle.into(),
+        group: letibot_room::Group::Top,
+        parent: None,
+        depth: 0,
+        live: true,
+    }
+}
+
 /// Every seat in a room, drawn as a reader sees it: `nick [seat id]`. The room's own answer, so a
 /// test asserts what a head would print rather than a second rendering of the same rows.
 fn roster(server: &Server, room: &str) -> Vec<String> {
@@ -868,5 +882,109 @@ fn a_reader_that_connected_first_does_not_hold_the_label_against_its_own_seat() 
     let _reader = hello(&server, "cc@dead", "", "blue");
     let mut bridge = hello(&server, "cc@dead", "lab2x1/cc-2e4a9c1b", "blue");
     answers_to_its_label(&server, &mut bridge);
+    server.stop();
+}
+
+/// The title two packages a seat started from one brief carry, word for word: the slug of a
+/// package brief's first five words.
+const ONE_BRIEF: &str = "cc-letibot-d5d-rules-letibot-build-design-opus-b";
+
+/// Two package seats of one title are drawn apart: the room prints a handle of its own for each,
+/// and the line each posts carries that seat's own label, never one the other answers to too.
+#[test]
+fn two_seats_of_one_title_print_distinct_handles() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let first = seated(&server, "s-1798458941624212046", "", "", Seat::Session, A);
+    let second = seated(&server, "s-1798403759014271358", "", "", Seat::Session, A);
+    // The roster a daemon pushes when the tree hands one slug to two seats.
+    first.call(Request::Members {
+        rows: vec![
+            titled("s-1798458941624212046", ONE_BRIEF, ONE_BRIEF),
+            titled("s-1798403759014271358", ONE_BRIEF, ONE_BRIEF),
+        ],
+        root: String::new(),
+        subtree: false,
+    });
+    let rows = roster(&server, &project_room(A));
+    let printed = |id: &str| -> String {
+        rows.iter()
+            .find(|r| r.ends_with(&format!("[{id}]")))
+            .and_then(|r| r.split(' ').next())
+            .map(str::to_string)
+            .unwrap_or_else(|| panic!("`{id}` is in the roster: {rows:?}"))
+    };
+    let one = printed("lab2x1/s-1798458941624212046");
+    let two = printed("lab2x1/s-1798403759014271358");
+    assert_ne!(one, two, "one printed handle per live seat: {rows:?}");
+    // What each seat says is drawn by the same handle, so a reader of the line can tell them
+    // apart - and the shared slug is nobody's label.
+    let say = |who: &Seated, id: &str, text: &str| -> Message {
+        match who.call(Request::Say {
+            id: id.into(),
+            room: project_room(A),
+            text: text.into(),
+            to: None,
+            thread: None,
+            refs: Vec::new(),
+            attachments: Vec::new(),
+            kind: Default::default(),
+        }) {
+            Response::Said { message, .. } => message,
+            other => panic!("`{text}` must land: {other:?}"),
+        }
+    };
+    let said_one = say(&first, "m1", "the cache tier is warm");
+    let said_two = say(&second, "m2", "the parser is fixed");
+    let drawn = |m: &Message| format!("{}@lab2x1", m.nick().unwrap_or(""));
+    assert_eq!(drawn(&said_one), one, "{:?}", said_one.refs);
+    assert_eq!(drawn(&said_two), two, "{:?}", said_two.refs);
+    assert_ne!(
+        said_one.nick(),
+        said_two.nick(),
+        "a line names the seat that said it"
+    );
+    server.stop();
+}
+
+/// A title two seats carry names both, whichever of them the tree handed the handle to: a dm to
+/// it is refused with the two ids and never picked for one of them.
+#[test]
+fn a_dm_to_a_title_two_seats_share_is_refused_with_both() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let holder = seated(&server, "s-1798458941624212046", "", "", Seat::Session, A);
+    let sender = seated(&server, "s-lead", "", "", Seat::Session, A);
+    holder.call(Request::Members {
+        rows: vec![
+            titled("s-1798458941624212046", ONE_BRIEF, ONE_BRIEF),
+            titled("s-1798403759014271358", ONE_BRIEF, ""),
+        ],
+        root: String::new(),
+        subtree: false,
+    });
+    match sender.call(Request::Dm {
+        id: "d1".into(),
+        to: ONE_BRIEF.into(),
+        text: "which of you is the restart meter".into(),
+        thread: None,
+        attachments: Vec::new(),
+    }) {
+        Response::Refused {
+            why: Refused::Ambiguous { candidates, .. },
+            ..
+        } => {
+            for id in [
+                "lab2x1/s-1798458941624212046",
+                "lab2x1/s-1798403759014271358",
+            ] {
+                assert!(
+                    candidates.iter().any(|c| c == id),
+                    "`{id}` is one of the candidates: {candidates:?}"
+                );
+            }
+        }
+        other => panic!("a title two seats carry is refused with both: {other:?}"),
+    }
     server.stop();
 }
