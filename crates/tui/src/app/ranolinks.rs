@@ -13,7 +13,7 @@
 //! one link was wrapped over carry the same id and the terminal joins them instead of offering
 //! fragments of one link.
 //!
-//! A click inside this head never leaves the process: [`App::open_link`] asks
+//! A click inside this head never leaves the process: [`crate::app::App::open_link`] asks
 //! [`RanoLinks::local_file`], which reads the URL back to the path it came from, and opens the
 //! editor pane - the same rano the URL would have started.
 
