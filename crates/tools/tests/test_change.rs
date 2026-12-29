@@ -6,7 +6,6 @@
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use letibot_tools::gatekeeper::{ReviewRequest, TestChanges, review_prompt};
 use letibot_tools::testchange::{self, TestChangeKind};
@@ -20,17 +19,8 @@ fn scratch(tag: &str) -> PathBuf {
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
+    let out = letibot_tools::testing::git(dir)
         .args(args)
-        .env("GIT_AUTHOR_NAME", "t")
-        .env("GIT_AUTHOR_EMAIL", "t@t")
-        .env("GIT_COMMITTER_NAME", "t")
-        .env("GIT_COMMITTER_EMAIL", "t@t")
-        // The box's own config is held out: a global `commit.gpgsign` needs a key no seat has.
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .current_dir(dir)
         .output()
         .unwrap();
     assert!(out.status.success(), "git {args:?}: {out:?}");

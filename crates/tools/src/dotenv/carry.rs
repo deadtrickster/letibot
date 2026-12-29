@@ -235,11 +235,7 @@ mod tests {
         let repo = root.join("repo");
         std::fs::create_dir_all(&repo).expect("repo");
         let run = |args: &[&str]| {
-            let out = std::process::Command::new("git")
-                .current_dir(&repo)
-                .args(args)
-                .output()
-                .expect("git");
+            let out = crate::testing::git(&repo).args(args).output().expect("git");
             assert!(
                 out.status.success(),
                 "git {args:?}: {}",
@@ -337,11 +333,7 @@ mod tests {
         let repo = root.join("repo");
         std::fs::create_dir_all(&repo).expect("repo");
         let run = |args: &[&str]| {
-            let out = std::process::Command::new("git")
-                .current_dir(&repo)
-                .args(args)
-                .output()
-                .expect("git");
+            let out = crate::testing::git(&repo).args(args).output().expect("git");
             assert!(
                 out.status.success(),
                 "git {args:?}: {}",

@@ -2650,9 +2650,8 @@ fn a_folder_projects_repositories_are_listen_rows() {
                 &format!("https://github.com/o/{n}.git"),
             ],
         ] {
-            let ok = std::process::Command::new("git")
+            let ok = letibot_testenv::git_in(&p)
                 .args(&args)
-                .current_dir(&p)
                 .status()
                 .unwrap()
                 .success();

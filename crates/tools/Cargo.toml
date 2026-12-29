@@ -71,6 +71,9 @@ letibot-code.workspace = true
 letibot-config-ref.workspace = true
 # The screen model behind the `screen` tool: bytes in, cells out, no dependencies of its own.
 letibot-vt.workspace = true
+# **The one fixture git, and the reason it is a dependency and not a dev-dependency:** `testing` is
+# compiled for the crates above as well, where a dev-dependency of this crate is not linked.
+letibot-testenv = { workspace = true, optional = true }
 # PNG for `screen shot`: a zlib stream and a crc, already in the tree through rano.
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 crc32fast = "1"
@@ -96,7 +99,7 @@ libc = "0.2"
 
 [features]
 # The fixture tree and the scripted retrieval backend, for `tests/`.
-testing = []
+testing = ["dep:letibot-testenv"]
 
 [dev-dependencies]
 letibot-tools = { path = ".", features = ["testing"] }
@@ -106,5 +109,3 @@ letibot-embeddings = { path = "../embeddings", features = ["testing"] }
 # The host's own hook-kind list, so the `plugin-hooks` skill is held to what the daemon asks
 # instead of to a second copy of that list written here.
 letibot-plugins = { path = "../plugins" }
-# Spawned letibot binaries drop the caller's `LETIBOT_*` doors.
-letibot-testenv.workspace = true

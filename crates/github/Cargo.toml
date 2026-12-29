@@ -14,3 +14,8 @@ description = "the GitHub reviewer seat's first half: pull requests behind one t
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+
+# The mirror's fixtures build repositories with `git`, and that git is the shared fixture git: one
+# door that holds the box's own config out of it.
+[dev-dependencies]
+letibot-testenv.workspace = true

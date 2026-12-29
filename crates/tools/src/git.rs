@@ -424,12 +424,7 @@ mod tests {
             vec!["config", "commit.gpgsign", "false"],
             vec!["config", "tag.gpgSign", "false"],
         ] {
-            let out = std::process::Command::new("git")
-                .arg("-C")
-                .arg(&dir)
-                .args(&args)
-                .output()
-                .expect("git");
+            let out = crate::testing::git(&dir).args(&args).output().expect("git");
             assert!(out.status.success(), "git {args:?}");
         }
         std::fs::write(dir.join("one"), "one\n").unwrap();

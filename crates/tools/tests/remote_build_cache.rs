@@ -17,8 +17,7 @@ fn repo_at(dir: &Path) -> PathBuf {
     let repo = dir.to_path_buf();
     std::fs::create_dir_all(&repo).expect("a repository");
     let git = |args: &[&str]| {
-        let out = std::process::Command::new("git")
-            .current_dir(&repo)
+        let out = letibot_tools::testing::git(&repo)
             .args(args)
             .output()
             .expect("git runs");

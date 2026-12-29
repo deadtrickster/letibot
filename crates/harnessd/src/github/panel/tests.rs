@@ -338,18 +338,10 @@ impl Drop for TempDir {
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    // The shared fixture git: the box's config is held out of it, so a global `commit.gpgsign`
+    // cannot decide whether this fixture's repository exists.
+    let out = letibot_testenv::git_in(dir)
         .args(args)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_AUTHOR_NAME", "letibot fixture")
-        .env("GIT_AUTHOR_EMAIL", "fixture@letibot.invalid")
-        .env("GIT_COMMITTER_NAME", "letibot fixture")
-        .env("GIT_COMMITTER_EMAIL", "fixture@letibot.invalid")
         .stdin(std::process::Stdio::null())
         .output()
         .expect("git runs");

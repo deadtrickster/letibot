@@ -61,6 +61,86 @@ pub fn daemon(program: impl AsRef<OsStr>) -> Command {
     cmd
 }
 
+/// The identity a fixture repository commits under. It is stated per command rather than read
+/// from the box, because whose name a test commit carries is an answer the box must not give.
+pub const FIXTURE_IDENTITY: (&str, &str) = ("letibot fixture", "fixture@letibot.invalid");
+
+/// The four variables that hold a box's git configuration out of a spawn, as pairs, for the places
+/// that assemble an environment instead of a [`Command`]: a fixture daemon's env, or a confined
+/// child's. The identity is NOT here - a caller that asserts whose name a commit carries says its
+/// own. [`git_off_box`] is the shape that adds it.
+pub const GIT_OFF_BOX_ENV: [(&str, &str); 4] = [
+    ("GIT_CONFIG_GLOBAL", "/dev/null"),
+    // `/dev/null` is this tree's only spelling for "no config": every box it builds on is a unix.
+    // `GIT_CONFIG_NOSYSTEM` is the same request in git's own words, for a git that honours one and
+    // not the other.
+    ("GIT_CONFIG_SYSTEM", "/dev/null"),
+    ("GIT_CONFIG_NOSYSTEM", "1"),
+    // A credential question in a test is a hang; this turns it into a failure that names itself.
+    ("GIT_TERMINAL_PROMPT", "0"),
+];
+
+/// Hold a box's git configuration out of a `git` this crate did not build, and give it an identity.
+/// [`git`] and [`git_in`] are the shape a fixture wants; this is for a [`Command`] assembled
+/// elsewhere.
+///
+/// The reason is a measured one: a developer's global `commit.gpgsign = true` (on `xmg`) makes
+/// every fixture commit die with "gpg failed to sign the data" on a box whose gpg holds no key, so
+/// the test fails on the machine and not on the code. A global `user.name` is the same class of
+/// fact. `GIT_TERMINAL_PROMPT=0` turns a credential question into a failure instead of a hang.
+///
+/// Deliberately absent: `-c commit.gpgsign=false`. A fixture that means to test signing says so in
+/// the repository's own config, and a command-line override outranks that and judges nothing.
+pub fn git_off_box(cmd: &mut Command) -> &mut Command {
+    let (name, email) = FIXTURE_IDENTITY;
+    cmd.envs(GIT_OFF_BOX_ENV)
+        .env("GIT_AUTHOR_NAME", name)
+        .env("GIT_AUTHOR_EMAIL", email)
+        .env("GIT_COMMITTER_NAME", name)
+        .env("GIT_COMMITTER_EMAIL", email)
+}
+
+/// `git` for a test: the doors off, and none of the box's git configuration. See
+/// [`git_off_box`].
+pub fn git() -> Command {
+    let mut cmd = command("git");
+    git_off_box(&mut cmd);
+    cmd
+}
+
+/// [`git`], run in `dir` - the shape almost every fixture wants.
+pub fn git_in(dir: impl AsRef<Path>) -> Command {
+    let mut cmd = git();
+    cmd.current_dir(dir);
+    cmd
+}
+
+/// The identity and signing policy a fixture repository states in its OWN config.
+///
+/// [`git`] cannot reach a commit made by code under test: that code inherits the daemon's
+/// environment, not the test's, so on a box that signs every commit a landing rebase inside a
+/// fixture repository fails however the test spawned its own git. What the repository says about
+/// itself is the only thing both paths read.
+pub fn repo_config(repo: &Path) {
+    for (key, value) in [
+        ("user.name", FIXTURE_IDENTITY.0),
+        ("user.email", FIXTURE_IDENTITY.1),
+        ("commit.gpgsign", "false"),
+        ("tag.gpgSign", "false"),
+    ] {
+        let out = git_in(repo)
+            .args(["config", key, value])
+            .output()
+            .expect("git config runs");
+        assert!(
+            out.status.success(),
+            "`git config {key} {value}` in {}: {}",
+            repo.display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
 static ENV: RwLock<()> = RwLock::new(());
 
 /// The environment, held for writing: every test in a binary that sets or removes a variable takes

@@ -1225,45 +1225,19 @@ impl Retrieval for Scripted {
     }
 }
 
-/// A fixture's `git` with none of this box's configuration: global and system config are dropped,
-/// identity is supplied, nothing may prompt (a global `commit.gpgsign` would refuse every commit).
+/// A fixture's `git` with none of this box's configuration. The one spelling lives in
+/// `letibot-testenv`, which every crate's tests already reach; this is the name the fixture code
+/// here and in `tests/` of the crates above was written against.
 /// Covers commands a TEST runs; code under test inherits the daemon's env, see [`repo_config`].
 pub fn git(dir: &std::path::Path) -> std::process::Command {
-    let mut cmd = std::process::Command::new("git");
-    cmd.current_dir(dir)
-        // `/dev/null` is this tree's only spelling: every box it builds on is a unix.
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_AUTHOR_NAME", "letibot fixture")
-        .env("GIT_AUTHOR_EMAIL", "fixture@letibot.invalid")
-        .env("GIT_COMMITTER_NAME", "letibot fixture")
-        .env("GIT_COMMITTER_EMAIL", "fixture@letibot.invalid");
-    cmd
+    letibot_testenv::git_in(dir)
 }
 
 /// The identity and signing policy a fixture repository states in its own config. Needed on top of
 /// [`git`] because code under test inherits the daemon's environment, and a global
 /// `commit.gpgsign` would fail every landing rebase.
 pub fn repo_config(repo: &std::path::Path) {
-    for (key, value) in [
-        ("user.name", "letibot fixture"),
-        ("user.email", "fixture@letibot.invalid"),
-        ("commit.gpgsign", "false"),
-        ("tag.gpgSign", "false"),
-    ] {
-        let out = git(repo)
-            .args(["config", key, value])
-            .output()
-            .expect("git config runs");
-        assert!(
-            out.status.success(),
-            "git config {key} in {}: {}",
-            repo.display(),
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
+    letibot_testenv::repo_config(repo)
 }
 
 /// How long a test waits for a thing to happen before it calls it never-happened. Generous on

@@ -1328,17 +1328,7 @@ fn a_close_brings_down_the_vm_its_session_holds_from_any_thread() {
 }
 
 fn git_in(dir: &Path, args: &[&str]) -> String {
-    let o = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "commit.gpgsign=false",
-        ])
+    let o = crate::testing::git(dir)
         .args(args)
         .output()
         .expect("git runs");

@@ -659,7 +659,6 @@ fn a_failed_child_leaves_no_worktree_and_keeps_its_branch() {
     std::fs::create_dir_all(&root).expect("mkdir");
     let git = |args: &[&str]| {
         let out = letibot_tools::testing::git(&root)
-            .args(["-c", "commit.gpgsign=false"])
             .args(args)
             .output()
             .expect("git");
@@ -693,7 +692,7 @@ fn a_failed_child_leaves_no_worktree_and_keeps_its_branch() {
     // Through the fixture's own git, which carries an identity and no signing: a commit made with
     // the box's own config depends on what the operator's `~/.gitconfig` says.
     let made = letibot_tools::testing::git(std::path::Path::new(&path))
-        .args(["-c", "commit.gpgsign=false", "commit", "-qam", "the work"])
+        .args(["commit", "-qam", "the work"])
         .output()
         .expect("git");
     assert!(
@@ -803,7 +802,6 @@ fn a_child_the_orderly_stop_ended_keeps_its_worktree() {
     std::fs::create_dir_all(&root).expect("mkdir");
     let git = |args: &[&str]| {
         let out = letibot_tools::testing::git(&root)
-            .args(["-c", "commit.gpgsign=false"])
             .args(args)
             .output()
             .expect("git");

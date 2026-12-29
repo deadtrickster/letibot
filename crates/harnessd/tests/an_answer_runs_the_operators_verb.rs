@@ -41,7 +41,6 @@ impl Drop for TempDir {
 fn a_repository_with_a_branch(ws: &std::path::Path) {
     let git = |args: &[&str]| {
         let out = letibot_tools::testing::git(ws)
-            .args(["-c", "commit.gpgsign=false"])
             .args(args)
             .output()
             .expect("git runs");

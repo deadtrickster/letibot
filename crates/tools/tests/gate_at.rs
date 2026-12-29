@@ -22,18 +22,10 @@ fn write_exe(path: &Path, body: &str) {
 }
 
 fn git(dir: &Path, args: &[&str]) {
-    let st = Command::new("git")
+    // The box's own config is held out of the fixture's git: a global `commit.gpgsign` needs a
+    // key no seat has, and these fixtures commit.
+    let st = letibot_tools::testing::git(dir)
         .args(args)
-        .env("GIT_AUTHOR_NAME", "t")
-        .env("GIT_AUTHOR_EMAIL", "t@t")
-        .env("GIT_COMMITTER_NAME", "t")
-        .env("GIT_COMMITTER_EMAIL", "t@t")
-        // The box's own config is held out of it: a global `commit.gpgsign` needs a key no
-        // seat has, and these fixtures commit.
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .current_dir(dir)
         .status()
         .unwrap();
     assert!(st.success(), "git {args:?}");

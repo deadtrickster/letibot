@@ -279,16 +279,12 @@ mod tests {
         // the tree is clean, and the commit holds the child's file and nothing else.
         let wt = Path::new(&r.wt.path);
         let sh = |cmd: &str| {
-            let out = Command::new("sh")
-                .arg("-c")
-                .arg(cmd)
-                // The two commands the nudge printed, run under the same policy a fixture's own
-                // `git` is run under: the box's global config decides nothing here.
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .env("GIT_CONFIG_SYSTEM", "/dev/null")
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .output()
-                .expect("sh runs");
+            // The two commands the nudge printed, run with the shared fixture git's env: the box's
+            // global config decides nothing here.
+            let mut sh = Command::new("sh");
+            sh.arg("-c").arg(cmd);
+            letibot_testenv::git_off_box(&mut sh);
+            let out = sh.output().expect("sh runs");
             assert!(
                 out.status.success(),
                 "{cmd}: {}",

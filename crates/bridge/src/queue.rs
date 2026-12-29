@@ -743,7 +743,7 @@ mod tests {
     /// against a real repository rather than against a spelling of it.
     #[test]
     fn a_worktree_is_keyed_by_its_main_checkout() {
-        let git_here = Command::new("git")
+        let git_here = letibot_testenv::git()
             .arg("--version")
             .output()
             .is_ok_and(|o| o.status.success());
@@ -757,14 +757,8 @@ mod tests {
         let main = d.0.join("main");
         std::fs::create_dir_all(&main).unwrap();
         let git = |args: &[&str]| {
-            let out = Command::new("git")
-                .arg("-C")
-                .arg(&main)
+            let out = letibot_testenv::git_in(&main)
                 .args(args)
-                .env("GIT_AUTHOR_NAME", "t")
-                .env("GIT_AUTHOR_EMAIL", "t@example.com")
-                .env("GIT_COMMITTER_NAME", "t")
-                .env("GIT_COMMITTER_EMAIL", "t@example.com")
                 .output()
                 .expect("git");
             assert!(

@@ -253,7 +253,7 @@ fn the_launcher_socket_equals_where_json() {
     for d in [&home, &rundir, &bin, &sub] {
         std::fs::create_dir_all(d).expect("a fixture directory");
     }
-    let git = std::process::Command::new("git")
+    let git = letibot_testenv::git()
         .args(["init", "-q"])
         .arg(&repo)
         .status()

@@ -213,18 +213,13 @@ pub fn parse_stage(line: &str) -> Option<(String, Option<u64>, bool)> {
 mod tests {
     use super::*;
 
+    /// A fixture command with the box's git config held out of it and an identity of its own: a
+    /// global `commit.gpgsign` needs a key no seat has. The one spelling is `letibot-testenv`'s.
     fn run(dir: &Path, prog: &str, args: &[&str]) -> String {
-        let out = std::process::Command::new(prog)
-            .current_dir(dir)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null")
-            .env("GIT_AUTHOR_NAME", "fixture")
-            .env("GIT_AUTHOR_EMAIL", "fixture@letibot.invalid")
-            .env("GIT_COMMITTER_NAME", "fixture")
-            .env("GIT_COMMITTER_EMAIL", "fixture@letibot.invalid")
-            .args(args)
-            .output()
-            .expect(prog);
+        let mut cmd = std::process::Command::new(prog);
+        cmd.current_dir(dir);
+        letibot_testenv::git_off_box(&mut cmd);
+        let out = cmd.args(args).output().expect(prog);
         assert!(
             out.status.success(),
             "{prog} {args:?}: {}",
