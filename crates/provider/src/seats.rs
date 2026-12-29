@@ -23,9 +23,15 @@
 //!
 //! The count is the SERVER's, not this box's. A fleet is several hosts driving one server, and a
 //! counter kept here would know about one of them.
+//!
+//! The counter is nonetheless this box's own job: [`take`] holds one seat per request the box has
+//! open, from the moment the request is decided until it comes back. `max_concurrent` is a promise
+//! about THIS box, the server's reading is up to [`FRESH`] stale, and the sends a check-then-send
+//! race hides behind a cached reading are exactly the ones only this count can see — that is how
+//! one daemon came to show `7/4 busy` on a four-seat door.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Condvar, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -363,10 +369,94 @@ pub fn first_saying_unknown(url: &str) -> bool {
     held.insert(at)
 }
 
-/// Forget every reading, every `parallel_max` and every sentence said. A test that serves one fake
-/// server on an address, changes its answer, and asks again would otherwise read the cached one.
+/// The requests this process holds open on each origin: this box's own count of what it has put
+/// on a server and not taken back. The gauges are the FLEET's count and can be [`FRESH`] old;
+/// this one cannot be wrong about this box, and `max_concurrent` is a promise about this box.
+fn open() -> &'static Mutex<HashMap<String, usize>> {
+    static OPEN: LazyLock<Mutex<HashMap<String, usize>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+    &OPEN
+}
+
+/// Notified when a seat comes back, so a waiting [`take`] wakes on the release rather than
+/// polling for one.
+fn freed() -> &'static Condvar {
+    static FREED: Condvar = Condvar::new();
+    &FREED
+}
+
+/// One request's seat on its door. The seat returns when the guard is dropped, however the
+/// request ended — answered, refused, timed out or unwound — so a resend asks for a seat of its
+/// own and a cut cannot strand one.
+#[derive(Debug)]
+pub struct Hold {
+    at: String,
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        if let Some(n) = open()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(&self.at)
+        {
+            *n = n.saturating_sub(1);
+        }
+        freed().notify_all();
+    }
+}
+
+/// How many requests this process is holding on the server behind `url` right now. `0` for a
+/// server it never posted to and for an address that is not http.
+pub fn held(url: &str) -> usize {
+    let Some(at) = at(url, "") else { return 0 };
+    *open()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&at)
+        .unwrap_or(&0)
+}
+
+/// Take one of the door's seats for one whole request. `None` limit — the door states no
+/// `max_concurrent`, or its address is not http — counts nothing and gates nothing: today's
+/// request. With a limit the seat is the box's own: while the box already holds as many open
+/// requests as its key allows, this WAITS for one to come back. Every request the daemon posts
+/// to the door — a round, a retry of one, a fold pass, a chunk summary — takes this before the
+/// wire, so all of them are counted and the box can never hold more of its own requests on the
+/// door than the key allows.
+///
+/// The wait ends by itself: every held request carries its own first-byte, stream-silence and
+/// answer deadlines, so the seat comes back no later than the slowest of them. Saying so is the
+/// caller's job — the session's wait line is said by `Harness::wait_for_a_seat`, which reads
+/// [`held`]; a background request waiting here is a queue, not a stall.
+pub fn take(url: &str, limit: Option<usize>) -> Option<Hold> {
+    let limit = limit?;
+    let at = at(url, "")?;
+    // The most seats the server will ever open, when it says: past `parallel_max` there is no
+    // seat to hold, and this box's next request would only queue inside the server — which the
+    // round's own reading calls full, so the box's share is capped there too.
+    let capacity = limit.min(parallel_max(url).unwrap_or(limit));
+    let mut counted = open().lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        let n = counted.entry(at.clone()).or_insert(0);
+        if *n < capacity {
+            *n += 1;
+            return Some(Hold { at });
+        }
+        counted = freed()
+            .wait_timeout(counted, Duration::from_millis(250))
+            .unwrap_or_else(|e| e.into_inner())
+            .0;
+    }
+}
+
+/// Forget every reading, every `parallel_max`, every sentence said, and every seat this process
+/// believes it holds. A test that serves one fake server on an address, changes its answer, and
+/// asks again would otherwise read the cached one. A [`Hold`] outliving this returns a seat that
+/// is no longer counted, which is the harmless direction for a mistake.
 pub fn forget() {
     cache().lock().unwrap_or_else(|e| e.into_inner()).clear();
     caps().lock().unwrap_or_else(|e| e.into_inner()).clear();
     said().lock().unwrap_or_else(|e| e.into_inner()).clear();
+    open().lock().unwrap_or_else(|e| e.into_inner()).clear();
 }

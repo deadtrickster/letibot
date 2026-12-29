@@ -5890,6 +5890,11 @@ pub fn build_provider(
                 // `hosting = "self"`: the door asks for `return_progress`, so its own stream
                 // carries the prefill and nothing polls an endpoint for it.
                 .with_self_hosted(pc.self_hosted(profiles))
+                // The door's own `max_concurrent`, read at every request: every completion this
+                // box posts holds one of those seats end to end, so the daemon can never hold
+                // more requests on the door than its key allows - rounds, resends, fold passes
+                // and chunk summaries alike, since every request this crate makes is built here.
+                .with_seat(&pc.name, profiles)
                 // Whether a system message after the first may go as a `system` turn: what the
                 // file says, else the protocol's default, else (on a door we host) its own
                 // `/props` template - see `letibot_provider::mid_system`.

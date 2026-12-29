@@ -106,6 +106,12 @@ pub struct OpenAiProvider {
     pinned: Option<crate::priority::Priority>,
     /// `delta_turns = true` on a door we host, for the session's own door only.
     delta: Option<crate::delta_turns::DeltaTurns>,
+    /// The door this client posts to, by its `providers.toml` name, and the file that states its
+    /// `max_concurrent`: every request through [`Self::complete`] holds one of that door's seats
+    /// for this box from the moment it is decided until it comes back. `None` on a client nobody
+    /// named — a fixture, a client built without a file — and its requests are uncounted, as
+    /// they were before the key existed.
+    seat: Option<(String, Option<std::path::PathBuf>)>,
 }
 
 /// What a provider learned that a person has to read. The KIND is here rather than in the
@@ -191,6 +197,7 @@ impl OpenAiProvider {
             waiting: None,
             pinned: None,
             delta: None,
+            seat: None,
         }
     }
 
@@ -199,6 +206,18 @@ impl OpenAiProvider {
     /// and its `prompt_cache_key` is the SESSION's - see [`Self::with_session`].
     pub fn with_self_hosted(mut self, self_hosted: bool) -> Self {
         self.self_hosted = self_hosted;
+        self
+    }
+
+    /// Name the door this client serves, so every request it posts counts against the
+    /// `max_concurrent` that door's `[provider.<name>]` states in `providers.toml` - the key
+    /// bounds THIS box's requests, and the only count that cannot be stale about this box is
+    /// this box's own. See [`crate::seats::take`].
+    pub fn with_seat(mut self, door: &str, providers_file: Option<&std::path::Path>) -> Self {
+        self.seat = Some((
+            door.to_string(),
+            providers_file.map(std::path::PathBuf::from),
+        ));
         self
     }
 
@@ -942,6 +961,18 @@ impl MessagesBackend for OpenAiProvider {
         req: &TurnRequest<'_>,
         on_delta: &mut dyn FnMut(&Delta) -> StreamFlow,
     ) -> Result<Completion, BackendError> {
+        // The box's own seat, taken before anything goes out: `max_concurrent` bounds THIS box's
+        // requests, and the server's reading - the round check's count - is the fleet's and up
+        // to two seconds stale, which is how one daemon came to hold seven requests on a
+        // four-seat door. It is held for this whole completion, the shape-retry reposts inside
+        // it included; a resend through the retry ladder asks for a seat of its own, and a fold
+        // pass or a chunk summary holds one for its own, because every one of them posts here.
+        let _seat = crate::seats::take(
+            &self.url,
+            self.seat
+                .as_ref()
+                .and_then(|(door, file)| crate::registry::max_concurrent(door, file.as_deref())),
+        );
         if let Some(note) = &self.effort_note
             && !self
                 .effort_said

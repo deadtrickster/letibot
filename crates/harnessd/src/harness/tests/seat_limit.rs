@@ -623,3 +623,60 @@ fn a_stop_ends_the_wait_for_a_seat_at_once() {
         at.elapsed()
     );
 }
+
+/// The server says three seats and none of them working, and the round still waits: the box
+/// itself holds all three as its own open requests — the 7/4 trouble line with the 7 accounted
+/// for. The reading is the fleet's and up to two seconds stale; the box's own count is the part
+/// of it that cannot lie about this box, and the wait reads the larger of the two.
+#[test]
+fn a_round_waits_when_this_box_holds_every_seat_its_key_allows() {
+    let (url, _) = slots_server(200, &slot_list(3, 0));
+    let (mut h, _bx) = opened_on("seat-own-wait", &doors(&url, 3));
+    h.set_provider(Some(on("capped")))
+        .expect("three free seats at the move");
+    let mut held: Vec<letibot_provider::seats::Hold> = (0..3)
+        .map(|_| letibot_provider::seats::take(&url, Some(3)).expect("a seat under the key"))
+        .collect();
+    let last = held.pop().expect("three seats were taken");
+    let freeing = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        drop(last);
+    });
+    assert_eq!(
+        h.wait_for_a_seat()
+            .expect("the wait ends when one of the box's own requests comes back"),
+        crate::harness::seats::SeatWait::Free
+    );
+    freeing.join().expect("the release ran");
+    let waits = said(&h, "model_seat_wait");
+    assert_eq!(waits.len(), 1, "the wait is said once: {waits:?}");
+    assert!(
+        waits[0].contains("capped") && waits[0].contains("3/3"),
+        "the trouble line carries the box's own numbers: {waits:?}"
+    );
+}
+
+/// A MOVE onto a door this box has filled with its own requests is refused with the numbers,
+/// though the server's reading still calls every seat free: the key bounds this box's rounds
+/// on the door, and a move that would add a fifth is the same overrun in another shape.
+#[test]
+fn a_move_onto_a_door_this_box_itself_has_filled_is_refused() {
+    let (url, _) = slots_server(200, &slot_list(3, 0));
+    let (mut h, _bx) = opened_on("seat-own-move", &doors(&url, 3));
+    let _held: Vec<_> = (0..3)
+        .map(|_| letibot_provider::seats::take(&url, Some(3)).expect("a seat under the key"))
+        .collect();
+    let err = h
+        .set_provider(Some(on("capped")))
+        .expect_err("all three seats are this box's own open requests");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("capped") && msg.contains("3/3"),
+        "the refusal names the door and the box's own count: {msg}"
+    );
+    assert!(
+        h.model_name().starts_with("plain"),
+        "a refusal leaves the session where it was: {}",
+        h.model_name()
+    );
+}
