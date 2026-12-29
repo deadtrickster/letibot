@@ -1884,7 +1884,7 @@ fn stored_session(r: &rusqlite::Row<'_>) -> rusqlite::Result<StoredSession> {
         // both changes appended to it; the pair comes first because it is the older change.
         last_item: r
             .get::<_, Option<String>>(19)?
-            .and_then(|j| serde_json::from_str(&j).ok()),
+            .and_then(|j| letibot_transcript::tolerant::row_from_json(&j).ok()),
         // Index 20, appended for the same reason 19 was. The list is read BY
         // POSITION and this is the newest fact on the row; the fingerprint goes
         // last so nothing above it shifts.
@@ -1950,7 +1950,8 @@ fn history_into(conn: &Connection, rows: &mut [StoredSession], idxs: &[usize]) -
                 row.transcript_id = tid;
                 row.items = items as u32;
                 row.last_activity_ms = last.unwrap_or(row.created_ms);
-                row.last_item = item.and_then(|j| serde_json::from_str(&j).ok());
+                row.last_item =
+                    item.and_then(|j| letibot_transcript::tolerant::row_from_json(&j).ok());
             }
         }
         Ok(())
@@ -4363,7 +4364,7 @@ impl Store {
         let mut items = Vec::new();
         for row in rows {
             let (item_id, item_json, tok_offset, tok_len, h_k, blob) = row?;
-            let item: TranscriptItem = serde_json::from_str(&item_json)?;
+            let item: TranscriptItem = letibot_transcript::tolerant::row_from_json(&item_json)?;
             let ledger_row = LedgerRow {
                 item_id,
                 tok_offset: tok_offset as u32,

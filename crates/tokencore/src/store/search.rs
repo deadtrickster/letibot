@@ -191,7 +191,9 @@ fn hit_of(
     created_at: u64,
     json: &str,
 ) -> Option<ConversationHit> {
-    let item: TranscriptItem = serde_json::from_str(json).ok()?;
+    // The tolerant reader, so a row a newer build wrote still answers a search on the words it
+    // kept instead of being skipped as unreadable.
+    let item: TranscriptItem = letibot_transcript::tolerant::row_from_json(json).ok()?;
     let m = row_match(q, &item)?;
     // The row's own wall clock when the store has one, and the session's last activity when it
     // does not: a hit with no time at all would sort as 1970.

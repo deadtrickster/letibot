@@ -17,6 +17,7 @@ const FACTS_KIND: &str = "offer";
 /// One offer, as its row carries it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Offered {
+    #[serde(deserialize_with = "crate::tolerant::offer_kind")]
     pub offer: OfferKind,
     /// The skill's name, the note's path, the todo row's words, the commit, the past turn.
     pub target: String,
@@ -89,6 +90,8 @@ impl Offered {
                 .is_some_and(|p| same_note(&p, Path::new(&self.target)))
                 .then_some("read"),
             OfferKind::Todo | OfferKind::Done | OfferKind::Recall | OfferKind::Shadow => None,
+            // A kind this build has no word for has no take-up this build can name.
+            OfferKind::Unknown => None,
         }
     }
 }

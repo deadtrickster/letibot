@@ -54,14 +54,22 @@ pub struct BlobRef {
     pub duration_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poster: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::tolerant::blob_state",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub state: Option<BlobState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<BlobOrigin>,
     /// What the bytes are, in words: what a model reads instead of them and what survives a fold.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub alt: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::tolerant::alt_by",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub alt_by: Option<AltBy>,
 }
 
