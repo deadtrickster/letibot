@@ -3310,7 +3310,15 @@ impl Server {
                 folded.push(seat);
             }
         }
-        let mut rows = if exact.is_empty() { folded } else { exact };
+        let mut rows = exact;
+        // A handle beats a title only for the seat that holds it: a word that fits another seat's
+        // title names two seats, and the room refuses it with both. Picking the exact one is how a
+        // dm to a title two seats carry reached whichever of them the tree handed the handle to.
+        for seat in folded {
+            if !rows.iter().any(|e| e.seat_id == seat.seat_id) {
+                rows.push(seat);
+            }
+        }
         rows.sort_by(|a, b| a.seat_id.cmp(&b.seat_id));
         rows.dedup_by(|later, kept| later.seat_id == kept.seat_id);
         rows.into_iter()
@@ -3477,7 +3485,14 @@ impl Server {
                 folded.push((seat.id.clone(), at));
             }
         }
-        let mut rows = if exact.is_empty() { folded } else { exact };
+        let mut rows = exact;
+        // A far seat's handle does not hide another far seat's title that folds to the same word:
+        // the word then names two seats, and the refusal names both.
+        for row in folded {
+            if !rows.iter().any(|e| e.0 == row.0) {
+                rows.push(row);
+            }
+        }
         rows.sort();
         rows.dedup_by(|later, kept| later.0 == kept.0);
         rows
@@ -4483,6 +4498,15 @@ impl Server {
                 std::collections::btree_map::Entry::Vacant(v) => {
                     v.insert((drawn, c.who.session.clone()));
                 }
+            }
+        }
+        // One label per live seat: a handle the room had to number is the label its seat posts
+        // under too, so a line carries the handle the roster prints and never a shared one.
+        for named in self.local_named_seats() {
+            if named.names.renumbered
+                && let Some(row) = out.get_mut(&named.seat_id)
+            {
+                row.0 = chat::label_of_handle(&named.names.shown).to_string();
             }
         }
         // A nick the room was told beats the one derived from a title: it is the operator's word.
@@ -9231,6 +9255,9 @@ impl Server {
 #[derive(Clone, Debug)]
 struct SeatNames {
     shown: String,
+    /// Whether [`SeatNames::set_shown`] had to number this seat's handle: another seat prints the
+    /// handle it was given, so its own is the numbered one.
+    renumbered: bool,
     exact: Vec<String>,
     folded: Vec<String>,
 }
@@ -9258,6 +9285,7 @@ impl SeatNames {
         self.exact.push(shown.clone());
         self.folded.push(shown.clone());
         self.shown = shown;
+        self.renumbered = true;
     }
 }
 
@@ -9365,6 +9393,7 @@ fn seat_names(
     }
     SeatNames {
         shown,
+        renumbered: false,
         exact,
         folded,
     }
