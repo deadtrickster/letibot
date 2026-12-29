@@ -401,11 +401,21 @@ fn dispatch(
              `holding` for the queue (see the schema).",
         ));
     }
+    // `dm` is the verb two models reached for and the MCP door most used: it says a line in the
+    // channel between two seats, so it is a `say` whose room is the dm. The daemon sees the `say`
+    // it has always seen, and every rule below that reads `room: dm` reads this call too.
+    let verb_was_dm = verb == DM;
+    let verb = if verb_was_dm { "say".to_string() } else { verb };
     // `say` carries `text` and `post` carries `body`. A caller that writes the other word means
     // the same line, so the door copies it into the field the room reads: the frame the daemon
     // sees is the one it has always seen.
-    let aliased = text_alias(&verb, args);
-    let args = match aliased.as_ref() {
+    let mut rewritten = text_alias(&verb, args);
+    if verb_was_dm {
+        let mut as_dm = rewritten.take().unwrap_or_else(|| args.clone());
+        as_dm["room"] = json!(DM);
+        rewritten = Some(as_dm);
+    }
+    let args = match rewritten.as_ref() {
         Some(a) => a,
         None => args,
     };
@@ -514,32 +524,12 @@ fn dispatch(
              session's `to` — nothing was sent to the room.",
         ));
     }
-    if verb != "say" && args.get("attachments").is_some_and(|v| !v.is_null()) {
-        return Err(Invocation::failed(
-            "`attachments` is a `say` thing",
-            format!(
-                "`{verb}` carries no files: only `say` takes `attachments`, and nothing was sent to \
-                 the room."
-            ),
-        ));
-    }
-    if verb != "say" && nonempty(args, "evidence") {
-        return Err(Invocation::failed(
-            "`evidence` is a `say` thing",
-            format!(
-                "`{verb}` takes no `evidence`: only a `say` makes a claim about the world, and \
-                 nothing was sent to the room."
-            ),
-        ));
-    }
-    if verb != "read" && args.get("check").is_some_and(|v| !v.is_null()) {
-        return Err(Invocation::failed(
-            "`check` is a `read` thing",
-            format!(
-                "`{verb}` takes no `check`: only `read` hands the messages back for judging, and \
-                 nothing was sent to the room."
-            ),
-        ));
+    // A param the verb does not read is words that never reach the room. The usage report counted
+    // 74 calls that answered ok with one on them, and in 45 of them part of the message was lost -
+    // 34 of those a `says` on a `say`. A door that names the param and the verb that would read it
+    // costs one round instead of a sentence nobody gets.
+    if let Some(unread) = unread_of(&verb, args) {
+        return Err(unread);
     }
     let files = match attachments_of(args, workspace) {
         Ok(files) => files,
@@ -600,6 +590,149 @@ fn text_alias(verb: &str, args: &Value) -> Option<Value> {
 
 fn item_of(args: &Value) -> Option<u64> {
     args.get("item").and_then(|v| v.as_u64())
+}
+
+/// Every verb this tool knows and the params it reads, as the daemon's `request_of` reads them.
+/// `claim` and `claim_item` read `text` because the daemon acks the claim with it. `body` on a
+/// `say` and `text` on a `post` are the alias above, so they are read too. A verb missing here is
+/// one the room refuses by name, which is a better sentence than a param list invented for it.
+const READS: &[(&str, &[&str])] = &[
+    ("post", &["tag", "body", "text"]),
+    ("claim", &["tag", "text"]),
+    ("claim_item", &["item", "text"]),
+    ("beat", &["item"]),
+    ("waiting", &["item", "text"]),
+    ("done", &["item"]),
+    ("abandon", &["item", "why"]),
+    ("dispute", &["item", "says"]),
+    ("rule", &["question", "decision", "to", "why"]),
+    ("queue", &["tag"]),
+    ("item", &["item"]),
+    ("holding", &["session"]),
+    ("reminders", &[]),
+    ("questions", &[]),
+    (
+        "say",
+        &[
+            "room",
+            "text",
+            "body",
+            "to",
+            "thread",
+            "todo",
+            "queue",
+            "evidence",
+            "attachments",
+            "kind",
+        ],
+    ),
+    ("ask", &["room", "to", "path", "topic", "text"]),
+    (
+        "read",
+        &["room", "since", "last", "thread", "before", "check"],
+    ),
+    ("answer", &["ask", "text"]),
+    ("decline", &["ask", "text"]),
+    ("asks", &[]),
+    ("rooms", &[]),
+    ("roster", &["room"]),
+    ("who", &["all"]),
+    ("invite", &["room", "session"]),
+    ("leave", &["room", "session"]),
+    ("archive", &["room"]),
+    ("unarchive", &["room"]),
+    ("own", &["scope", "ttl", "thread"]),
+    ("hand", &["scope", "to", "text"]),
+    ("accept", &["scope"]),
+    ("release", &["scope"]),
+    ("status", &["text", "ttl"]),
+];
+
+/// The params `verb` reads; `None` for a verb this tool does not know, which is the room's to
+/// refuse.
+fn reads_of(verb: &str) -> Option<&'static [&'static str]> {
+    READS.iter().find(|(v, _)| *v == verb).map(|(_, p)| *p)
+}
+
+/// The verbs that read `param`, from the same table, so the refusal names the door that would.
+fn readers_of(param: &str) -> Vec<&'static str> {
+    READS
+        .iter()
+        .filter(|(_, p)| p.contains(&param))
+        .map(|(v, _)| *v)
+        .collect()
+}
+
+/// Whether a param carries something the caller meant to say. `null`, a blank string, an empty
+/// array and an empty object carry nothing that could be lost, so they are not refused.
+fn carries_words(v: &Value) -> bool {
+    match v {
+        Value::Null => false,
+        Value::String(s) => !s.trim().is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(o) => !o.is_empty(),
+        _ => true,
+    }
+}
+
+/// The first param of this call that `verb` reads nowhere, as the refusal naming it and the verb
+/// that would read it. `None` when every param is read.
+fn unread_of(verb: &str, args: &Value) -> Option<Invocation> {
+    let reads = reads_of(verb)?;
+    let mut unread: Vec<&str> = args
+        .as_object()?
+        .iter()
+        .filter(|(key, value)| {
+            *key != "verb" && !reads.iter().any(|p| *p == key.as_str()) && carries_words(value)
+        })
+        .map(|(key, _)| key.as_str())
+        .collect();
+    if unread.is_empty() {
+        return None;
+    }
+    // The order the caller wrote them in is the map's, not the room's; sorting keeps one call
+    // naming one param.
+    unread.sort_unstable();
+    let param = unread[0];
+    let also = match unread.len() {
+        1 => String::new(),
+        _ => format!(
+            " It reads no {} either.",
+            unread[1..]
+                .iter()
+                .map(|p| format!("`{p}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
+    let (reason, why) = match readers_of(param).as_slice() {
+        [] => (
+            format!("`{param}` is no room verb's param"),
+            format!(
+                "`{verb}` reads no `{param}`: no room verb reads it, and nothing was sent to the \
+                 room. Drop it, or check the verb's fields in the schema.{also}"
+            ),
+        ),
+        [only] => (
+            format!("`{param}` is a `{only}` thing"),
+            format!(
+                "`{verb}` reads no `{param}`: only `{only}` reads it, and nothing was sent to the \
+                 room.{also}"
+            ),
+        ),
+        many => (
+            format!("`{verb}` reads no `{param}`"),
+            format!(
+                "`{param}` is read by {}, and nothing was sent to the room. Use the verb that \
+                 reads it, or drop it.{also}",
+                many.iter()
+                    .map(|v| format!("`{v}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        ),
+    };
+    Some(Invocation::failed(reason, why))
 }
 
 #[cfg(test)]
@@ -772,6 +905,115 @@ mod tests {
         assert!(
             link.seen.lock().unwrap().is_empty(),
             "the room was not asked"
+        );
+    }
+
+    /// The case the usage report counted 34 times: a `say` that carries a `says`, which only
+    /// `dispute` reads. The words would have been dropped with an ok answer, so the door names the
+    /// param and the verb that would read it, and sends nothing.
+    #[test]
+    fn a_says_on_a_say_is_refused_and_names_dispute() {
+        let link = Recorder::new(Err("never"));
+        let (ok, text) = invoke(
+            link.clone(),
+            json!({"verb": "say", "text": "the port is 5433", "says": "still on it"}),
+        );
+        assert!(!ok, "{text}");
+        assert!(text.contains("`says` is a `dispute` thing"), "{text}");
+        assert!(text.contains("`dispute`"), "it names the verb: {text}");
+        assert!(
+            link.seen.lock().unwrap().is_empty(),
+            "the room was not asked: {text}"
+        );
+    }
+
+    /// The rest of the dropped-param table, each refused with the door that reads it: a param of
+    /// another verb names its verbs, a word that is no verb's says so, and an empty one is nothing
+    /// to lose. `body` on a `say` stays the alias it has been, even beside a `text`.
+    #[test]
+    fn every_param_the_verb_reads_is_accepted_and_the_rest_are_named() {
+        for (args, want) in [
+            // Read by several verbs, none of them this one.
+            (
+                json!({"verb": "read", "room": "host", "item": 7}),
+                "`read` reads no `item`",
+            ),
+            (
+                json!({"verb": "answer", "ask": 1, "text": "5433", "room": "host"}),
+                "`answer` reads no `room`",
+            ),
+            // A word no verb of the room reads at all.
+            (
+                json!({"verb": "say", "text": "landed", "host": "lab2x1"}),
+                "`host` is no room verb's param",
+            ),
+            // Two of them at once: the refusal names one and says the other is unreadable too.
+            (
+                json!({"verb": "say", "text": "hi", "says": "x", "why": "y"}),
+                "It reads no `why` either.",
+            ),
+        ] {
+            let link = Recorder::new(Err("never"));
+            let (ok, text) = invoke(link.clone(), args);
+            assert!(!ok, "{text}");
+            assert!(text.contains(want), "`{want}` is not in it: {text}");
+            assert!(
+                link.seen.lock().unwrap().is_empty(),
+                "the room was not asked: {text}"
+            );
+        }
+        // An empty param carries nothing that could be lost, so it is not refused.
+        let link = Recorder::new(Ok("said #1"));
+        let (ok, text) = invoke(
+            link.clone(),
+            json!({"verb": "say", "text": "landed", "says": "  "}),
+        );
+        assert!(ok, "{text}");
+        // `body` beside `text` is the alias, and the room gets the `text` the caller wrote.
+        let (ok, text) = invoke(
+            link.clone(),
+            json!({"verb": "say", "text": "the port is 5433", "body": "the port is 5433"}),
+        );
+        assert!(ok, "{text}");
+        assert_eq!(
+            link.seen.lock().unwrap()[0].1["text"],
+            "the port is 5433",
+            "the alias did not overwrite it"
+        );
+    }
+
+    /// `dm` is the verb two models reached for and the MCP door most used: it says a line in the
+    /// channel between two seats, so it needs the addressee and reaches the room as a `say` whose
+    /// room is the dm.
+    #[test]
+    fn dm_is_a_verb_that_says_in_the_dm_and_needs_a_to() {
+        let link = Recorder::new(Ok("said #1 in [dm]"));
+        let (ok, text) = invoke(
+            link.clone(),
+            json!({"verb": "dm", "to": "rano", "text": "which port?"}),
+        );
+        assert!(ok, "{text}");
+        {
+            let seen = link.seen.lock().unwrap();
+            assert_eq!(seen[0].0, "say", "the wire keeps the verb the room reads");
+            assert_eq!(seen[0].1["room"], "dm", "and the room it names");
+            assert_eq!(seen[0].1["to"], "rano");
+        }
+        // Its words may be in `body`, as a `say`'s may.
+        let (ok, text) = invoke(
+            link.clone(),
+            json!({"verb": "dm", "to": "rano", "body": "the port is 5433"}),
+        );
+        assert!(ok, "{text}");
+        assert_eq!(link.seen.lock().unwrap()[1].1["text"], "the port is 5433");
+        // Without the addressee it is the refusal a `say` in `dm` gets, not a room-name lesson.
+        let link = Recorder::new(Err("never"));
+        let (ok, text) = invoke(link.clone(), json!({"verb": "dm", "text": "which port?"}));
+        assert!(!ok, "{text}");
+        assert!(text.contains("a dm needs `to`"), "{text}");
+        assert!(
+            link.seen.lock().unwrap().is_empty(),
+            "the room was not asked: {text}"
         );
     }
 

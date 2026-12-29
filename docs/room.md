@@ -14,17 +14,25 @@ MCP bridge build on. The rest is the long form of `crates/room`.
 ### Talking
 
 A session's `room` tool has `say` and `read`. The room defaults to the session's project room,
-`host` names the host room, `project` names the project room explicitly.
+`host` names the host room, `project` names the project room explicitly. `room: dm` is the channel
+between two seats and takes `to`; `dm` is a verb for the same line, which is what the MCP door is
+called.
 
 ```text
 room {"verb": "say", "room": "host", "text": "@s-b who has the disk?"}
 room {"verb": "say", "text": "build is green", "todo": "s-a/write the doc"}
 room {"verb": "say", "text": "landed in 2b97a092", "evidence": "2b97a092"}
+room {"verb": "dm", "to": "serenedb", "text": "just you: the port is 5433"}
 room {"verb": "read", "room": "host", "last": 20}
 room {"verb": "read", "thread": 14}
 room {"verb": "read", "room": "host", "check": true}
 room {"verb": "roster", "room": "host"}
 ```
+
+A param the verb does not read is refused at the door, naming the verb that would read it. Only
+`attachments`, `evidence` and `check` were refused that way, and 74 calls went through answering ok
+with a param dropped - 45 of them losing part of the message, usually a `says` on a `say`. `body`
+stays the alias of `text` on a `say` (and `text` of `body` on a `post`).
 
 `roster` lists who is in a room, one row per member, offline ones included and marked: the printed
 handle `name@box` `to` takes, the kind (`session`, `external`, `operator`), connected or offline,
@@ -231,10 +239,12 @@ The question is posted as a message addressed to the target, with a `ref`
 number `read {"thread": N}` shows. A top-level session is a SERVICE: it is expected to be running and
 one that stopped is a fault the operator repairs, so liveness never settles an ask - it only escalates.
 A subagent, the operator's seat, an unknown or ambiguous handle and another host's session are refused
-by name, and so is a target that cannot see the room (the refusal points at `host` or `invite`). The
-same asker, target and question already open is THAT ask and not a second one, so several rows carry
-one id and one settle releases them all. `todo_write` makes the same ask for a row, before it writes
-the edge, so every refusal reaches the model in that call:
+by name, and so is a target that cannot see the room: the refusal names the dm (`room: dm` with
+`to`) or an `invite`, and not `host`, which a package has no seat in - the two refusals between them
+left a package asking its lead nowhere at all. The same asker, target and question already open is
+THAT ask and not a second one, so several rows carry one id and one settle releases them all.
+`todo_write` makes the same ask for a row, before it writes the edge, so every refusal reaches the
+model in that call:
 
 ```text
 todo_write {"wait_on": [{"content": "wire the port",
@@ -1104,7 +1114,10 @@ row the store holds is the package itself. Its workspace keys the room, exactly 
 session's does, and a child of it hangs off the same row: a package in a worktree, or in a review
 clone under a temp dir, is in the project's room and in no room of its own.
 - **Never the host room.** Every other seat on the box may post in `host`; a package may not, and its
-`room` tool refuses a frame that names it, saying where it does have a seat. Its `rooms` answer does
+`room` tool refuses a frame that names it, saying where it does have a seat and naming the dm as the
+door to the seat it hangs from (`room: dm` with `to`). The dm is the only door that is always open
+from here: 30 asks of a lead over 2026-12-27 to 12-29 went from the room's "cannot see, ask in
+`host`" to this refusal and back, and neither named the dm. Its `rooms` answer does
 not offer it either, and the room does not even hand it a host line - a mention it could not answer
 would cost a turn for nothing. (The host room's roster still lists every project's top rows, a
 package's among them: that list is the box's index, not a seat it may act in.) The tagged queues

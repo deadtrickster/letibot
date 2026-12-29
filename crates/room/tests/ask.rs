@@ -682,27 +682,41 @@ fn self_operator_subagent_and_ambiguous_targets_are_refused() {
 }
 
 /// A question would be said where the target cannot read it, so it is refused with the room and the
-/// way out - `host`, or an `Invite`.
+/// way out - the dm, or an `Invite`. Not `host`: an asker that is a package has no seat there, and
+/// the two refusals between them left it nowhere to ask.
 #[test]
 fn an_ask_into_a_room_the_target_cannot_see_is_refused() {
     let dir = Scratch::new();
     let server = coordinator(&dir);
     let a = seat(&server, "s-a", A, Seat::Session);
     let _b = seat(&server, "s-b", B, Seat::Session);
-    match refused(a.call(Request::Ask {
+    let unseen = refused(a.call(Request::Ask {
         id: "q1".into(),
         room: letibot_room::project_room(A),
         to: "s-b".into(),
         path: String::new(),
         topic: String::new(),
         question: "which port?".into(),
-    })) {
+    }));
+    match &unseen {
         Refused::AskCannotSee { session, room } => {
             assert_eq!(session, "s-b");
-            assert_eq!(room, letibot_room::project_room(A));
+            assert_eq!(room, &letibot_room::project_room(A));
         }
         other => panic!("{other:?}"),
     }
+    // What the sentence hands the caller is a call it can make: the dm is the one room no project
+    // decides, so it reaches the target from any seat, and the addressee is spelled out with it.
+    let said = unseen.to_string();
+    assert!(said.contains("`room: dm`"), "the dm is not named: {said}");
+    assert!(
+        said.contains("`to: s-b`"),
+        "the addressee to put with it is not: {said}"
+    );
+    assert!(
+        !said.contains("`host`"),
+        "it names no room the asker may have no seat in: {said}"
+    );
     // In the host room, every session hears it.
     let ask = asked(a.call(Request::Ask {
         id: "q2".into(),

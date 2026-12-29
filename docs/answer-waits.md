@@ -202,7 +202,7 @@ and the check says the room is unreachable.
 | B is the operator | Refused, pointing to the `operator` wait. |
 | B is an external (`cc@...`) | Accepted. The bridge's `room_answer`, `room_decline` and `room_asks` serve it. No board row, the channel push is its nag. |
 | B or A is a subagent | Refused: a subagent has no room connection. A child waits on its parent's answer through its parent. |
-| B cannot see the room | Refused, naming `host` or an `Invite`. |
+| B cannot see the room | Refused, naming the dm (`room: dm` with `to: B`) or an `Invite` - not `host`, which a package has no seat in. |
 | B not connected at ask time | Accepted. The grace starts at the ask, and the reply says B is not connected now. |
 | B on another host | Refused: identities are not stable across hosts yet (TODO R138). |
 | Same asker, target and question, open | The room returns the existing ask. Several rows carry one id and one settle releases all of them. |
