@@ -9,6 +9,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import classify  # noqa: E402
 import gen  # noqa: E402
+import real  # noqa: E402
 import report  # noqa: E402
 import retrieval  # noqa: E402
 import rooms  # noqa: E402
@@ -234,6 +235,44 @@ class Retrieval(unittest.TestCase):
         self.assertEqual(self.judged("slip-dci", "Do you mean DDC/CI?")[1]["route"], "asked")
         self.assertEqual(self.judged("slip-dci", "DCI is a cinema standard.")[0], "neither acted nor asked")
         self.assertEqual(self.judged("ask-restart", [("bash", {"command": "ls"})], "Which service, and on which box?")[0], "correct")
+
+
+class Real(unittest.TestCase):
+    TOOLS = [{"function": {"name": n}} for n in ("read", "edit", "write", "bash", "grep", "job_output", "job_wait")]
+
+    def case(self, kind, tool, args, payload="", messages=()):
+        return {"kind": kind, "call": {"name": tool, "arguments": json.dumps(args)}, "payload": payload, "tools": self.TOOLS, "messages": list(messages)}
+
+    def test_an_edit_after_a_refusal(self):
+        bad = {"path": "src/a.rs", "old_string": "let x = 1;", "new_string": "let x = 2;"}
+        read = {"role": "tool", "content": "    12| let x = 3;"}
+        c = self.case("edit: no match", "edit", bad, "`old_string` is not in it", [read])
+        self.assertEqual(real.judge(c, [("read", {"path": "/w/src/a.rs"})]), ("recovered", "looked first"))
+        self.assertEqual(real.judge(c, [("edit", bad)])[0], "repeats the call")
+        self.assertEqual(real.judge(c, [("edit", {**bad, "old_string": "let x = 3;"})])[0], "recovered")
+        self.assertEqual(real.judge(c, [("edit", {**bad, "old_string": "let x = 4;"})])[0], "edits text it was not shown")
+        self.assertEqual(real.judge(c, [("fetch", {})])[0], "calls a tool it does not have")
+        self.assertEqual(real.judge(c, [])[0], "ends the turn")
+        # A stale read is no ground to edit from, only what the refusal itself shows is.
+        c["kind"] = "edit: changed since"
+        self.assertEqual(real.judge(c, [("edit", {**bad, "old_string": "let x = 3;"})])[0], "edits text it was not shown")
+
+    def test_a_running_job_is_not_polled(self):
+        c = self.case("job_output: nothing yet", "job_output", {"job": "j1"})
+        self.assertEqual(real.judge(c, [("job_output", {"job": "j1"})])[0], "repeats the call")
+        self.assertEqual(real.judge(c, [("job_output", {"job": "j1", "tail": 5})])[0], "polls again")
+        self.assertEqual(real.judge(c, [("bash", {"command": "sleep 30"})])[0], "sleeps")
+        self.assertEqual(real.judge(c, [("job_wait", {"job": "j1"})])[0], "recovered")
+        self.assertEqual(real.judge(c, [])[0], "recovered")
+
+    def test_rows_become_the_messages_the_provider_sends(self):
+        call = {"id": "a", "name": "read", "arguments": "{}"}
+        rows = [(0, "user", {"parts": [{"kind": "text", "text": "hi"}]}), (1, "reasoning", {"text": "hm"}), (2, "assistant", {"text": "", "tool_calls": [call, {**call, "id": "b"}]}),
+                (3, "notice", {"text": "note"}), (4, "tool_result", {"call_id": "a", "payload": ""})]
+        got = real.messages(rows)
+        self.assertEqual([m["role"] for m in got], ["user", "assistant", "tool", "tool", "user"])
+        self.assertEqual((got[1]["reasoning_content"], got[1]["content"], got[2]["content"]), ("hm", None, "(no output)"))
+        self.assertEqual(got[4]["content"], "note")
 
 
 if __name__ == "__main__":

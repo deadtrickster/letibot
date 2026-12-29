@@ -76,3 +76,15 @@ Does the model look a fact up or answer from memory, and does one more system li
 Every result is canned: `retrieval.py` plays the tools and opens no connection. An arm is
 `model[+nudge]/head`. The `lazy` head is a session's own, with the kb behind `mcp_search` and
 `mcp_call`; `direct` adds `kb_search` as a plain tool.
+
+## Real refusals
+
+The same question on real sessions: cut each one at a refused call and sample the next turn.
+
+    python3 -I real.py --out DIR
+    python3 -I drive_real.py --cases DIR/real.jsonl --out REAL.jsonl
+    python3 -I report.py REAL.jsonl --out report.md
+
+`real.py` opens the session stores read-only and prints what the sessions did after each kind of
+refusal. A `hard` point is one where the session's own next turn was wrong. Denials, approval timeouts
+and broken boxes are left out. DIR holds private session text: keep it out of any repository.
