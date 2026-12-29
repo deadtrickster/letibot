@@ -668,7 +668,8 @@ fn write_or_exec_in(words: &[ShellWord]) -> Option<(ShellWord, Writes)> {
 }
 
 /// `git branch` creates, deletes, moves, copies and retracks; only listing is a read. A name
-/// without `--list` creates a branch, so any operand outside list mode is a write.
+/// outside LIST mode creates a branch, and list mode is `--list` AND `-a`/`-r` AND the filters -
+/// beside any of those an operand is a pattern to match, not a branch to make.
 fn git_branch_write(args: &[ShellWord]) -> Option<&ShellWord> {
     const VALUE: &[&str] = &[
         "contains",
@@ -699,8 +700,21 @@ fn git_branch_write(args: &[ShellWord]) -> Option<&ShellWord> {
         return Some(w);
     }
     let listing = args.iter().any(|w| {
-        w.text == "--list"
-            || (w.text.starts_with('-') && !w.text.starts_with("--") && w.text.contains('l'))
+        matches!(
+            w.text
+                .strip_prefix("--")
+                .map(|t| t.split_once('=').map_or(t, |(name, _)| name)),
+            Some("list")
+                | Some("all")
+                | Some("remotes")
+                | Some("contains")
+                | Some("no-contains")
+                | Some("merged")
+                | Some("no-merged")
+                | Some("points-at")
+        ) || (w.text.starts_with('-')
+            && !w.text.starts_with("--")
+            && w.text.contains(['l', 'a', 'r']))
     });
     let mut skip_next = false;
     for w in args {
@@ -1345,6 +1359,9 @@ mod tests {
             "git log --oneline -5",
             "git branch -v",
             "git branch -a --contains HEAD",
+            // An operand beside a list selector is a PATTERN: `-a` and `-r` are list mode.
+            "git branch -a master",
+            "git branch -r master",
             "git branch --list 'ik/*'",
             "git branch -vl 'ik/*'",
             "git remote -v",
