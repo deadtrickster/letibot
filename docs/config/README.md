@@ -11,6 +11,7 @@ file (`FILE.bak` first). `head.toml` gets it on every save.
 - [providers.toml](providers.toml.md)
 - [head.toml](head.toml.md)
 - [hosts.toml](hosts.toml.md)
+- [projects.toml](projects.toml.md)
 - [prompts.toml](prompts.toml.md)
 - [theme.toml](theme.toml.md) (`themes/NAME.toml`)
 - [permission.json](permission.json.md)

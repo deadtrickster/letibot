@@ -23,7 +23,7 @@ deadline = "4h"                   # default 1h
 owner = "cc@letibot"              # who gets the failure fyi; default operator
 ```
 
-- `command`: the argv runs in the project's folder on each `box` in turn, the hub when none is
+- `command`: the argv runs in the project's folder (its first repository) on each `box` in turn, the hub when none is
   named, over the ssh reach `hosts.toml` declares. A box with no folder in the row runs in `~`.
 - `prompt`: a new session in the project's hub folder through the leticode start chain, its tools on
   `box` when named, in its own worktree and branch when `package` is set; or the prompt is queued

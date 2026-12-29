@@ -6,6 +6,7 @@ mod leticode;
 mod modes;
 mod permission;
 mod plugin_trust;
+mod projects;
 mod prompts;
 mod providers;
 mod theme;
@@ -16,6 +17,7 @@ pub use leticode::LETICODE;
 pub use modes::MODES;
 pub use permission::PERMISSION;
 pub use plugin_trust::PLUGIN_TRUST;
+pub use projects::PROJECTS;
 pub use prompts::PROMPTS;
 pub use providers::PROVIDERS;
 pub use theme::THEME;
@@ -25,6 +27,7 @@ pub static ALL: &[&crate::File] = &[
     &PROVIDERS,
     &HEAD,
     &HOSTS,
+    &PROJECTS,
     &PROMPTS,
     &THEME,
     &PERMISSION,
