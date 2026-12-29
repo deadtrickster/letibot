@@ -1619,27 +1619,127 @@ mod git_fixture {
 
 /// Write an executable stub and return only once it can be exec'd: a file written then exec'd
 /// races every fork, since a child holds the write descriptor until its own exec. The probe runs
-/// the stub with no arguments, so a no-argument run must be harmless and quick.
+/// the stub with no arguments, so a no-argument run must be harmless and quick; a stub whose bare
+/// run leaves a mark or blocks takes [`write_exec`] and runs through [`spawn_exec`].
 #[cfg(unix)]
 pub fn write_stub(path: &std::path::Path, body: &str) {
+    write_exec(path, body.as_bytes());
+    let mut probe = std::process::Command::new(path);
+    probe
+        .env(STUB_PROBE, "1")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    match spawn_until(&mut probe, std::time::Instant::now() + STUB_BUSY_BUDGET) {
+        Ok(probe) => {
+            let _ = probe.wait();
+        }
+        Err(e) => panic!("{} stayed busy for two seconds: {e}", path.display()),
+    }
+}
+
+/// Write an executable file so its name never exists half written: the bytes go to a unique name
+/// beside the target, are fsync'd and chmod'd, the descriptor is closed, and only then is it
+/// renamed into place. `fs::write` + `set_permissions` holds the real name open for writing for
+/// the whole write, and every fork of the process keeps that descriptor until its own exec:
+/// exec'ing the name in that window is `ETXTBSY`, and reading it is a truncated script.
+#[cfg(unix)]
+pub fn write_exec(path: &std::path::Path, body: &[u8]) {
+    install_exec(path, body, 0o755);
+}
+
+/// [`write_exec`] for bytes that live in another file: a built binary a fixture puts on its PATH.
+/// The source's mode carries over, with the owner's execute bit forced on.
+#[cfg(unix)]
+pub fn copy_exec(path: &std::path::Path, src: &std::path::Path) {
     use std::os::unix::fs::PermissionsExt;
-    std::fs::write(path, body).expect("stub");
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("stub mode");
-    for _ in 0..100 {
-        match std::process::Command::new(path)
-            .env(STUB_PROBE, "1")
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-        {
+    let body = std::fs::read(src).unwrap_or_else(|e| panic!("read {}: {e}", src.display()));
+    let mode = std::fs::metadata(src)
+        .unwrap_or_else(|e| panic!("{}: {e}", src.display()))
+        .permissions()
+        .mode()
+        | 0o100;
+    install_exec(path, &body, mode);
+}
+
+/// The one place a fixture's executable is written, synced, chmod'd, closed and renamed. The
+/// descriptor closes with the block, before the rename, and `File::create` sets `O_CLOEXEC`, so the
+/// only holder the target name can gain is a fork between the create and that close, still carrying
+/// the descriptor when the rename happens — which is what [`spawn_exec`] waits out.
+#[cfg(unix)]
+fn install_exec(path: &std::path::Path, body: &[u8], mode: u32) {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let name = path
+        .file_name()
+        .expect("an executable has a name to install under");
+    let dir = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => std::path::PathBuf::from("."),
+    };
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = dir.join(format!(
+        ".{}.letibot-tmp-{}-{seq}",
+        name.to_string_lossy(),
+        std::process::id()
+    ));
+    {
+        let mut file =
+            std::fs::File::create(&tmp).unwrap_or_else(|e| panic!("{}: {e}", tmp.display()));
+        file.write_all(body)
+            .unwrap_or_else(|e| panic!("{}: {e}", tmp.display()));
+        // The bytes are on the file before the name appears, so a rename cannot publish a short one.
+        file.sync_all()
+            .unwrap_or_else(|e| panic!("{}: {e}", tmp.display()));
+        file.set_permissions(std::fs::Permissions::from_mode(mode))
+            .unwrap_or_else(|e| panic!("{}: {e}", tmp.display()));
+    }
+    std::fs::rename(&tmp, path).unwrap_or_else(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        panic!("install {}: {e}", path.display());
+    });
+}
+
+/// How long [`write_stub`]'s probe waits out `ETXTBSY`: the holder can be a child of the test's own
+/// that lives a second, which is the case its test measures.
+#[cfg(unix)]
+const STUB_BUSY_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// How long [`spawn_exec`] waits: the holder is a fork on its way to its own exec, so this is a
+/// fork's latency and not a service's.
+#[cfg(unix)]
+const EXEC_BUSY_BUDGET: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// `cmd.spawn()` retried while the kernel answers `ETXTBSY`, the wait doubling from 2 ms to 50 ms
+/// until `deadline`. Any other error comes back at once.
+#[cfg(unix)]
+fn spawn_until(
+    cmd: &mut std::process::Command,
+    deadline: std::time::Instant,
+) -> std::io::Result<std::process::Child> {
+    let mut backoff = std::time::Duration::from_millis(2);
+    loop {
+        match cmd.spawn() {
+            Ok(child) => return Ok(child),
             Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
-                std::thread::sleep(std::time::Duration::from_millis(20))
+                let now = std::time::Instant::now();
+                if now >= deadline {
+                    return Err(e);
+                }
+                std::thread::sleep(backoff.min(deadline - now));
+                backoff = (backoff * 2).min(std::time::Duration::from_millis(50));
             }
-            _ => return,
+            Err(e) => return Err(e),
         }
     }
-    panic!("{} stayed busy for two seconds", path.display())
+}
+
+/// Run a file a test has just written: the `ETXTBSY` a fork leaves behind, holding the descriptor it
+/// inherited, is waited out rather than failed on. See [`write_exec`].
+#[cfg(unix)]
+pub fn spawn_exec(cmd: &mut std::process::Command) -> std::io::Result<std::process::Child> {
+    spawn_until(cmd, std::time::Instant::now() + EXEC_BUSY_BUDGET)
 }
 
 /// The fake `harnessd` a test starts in a daemon's place: it binds and accepts on its socket, and
@@ -1672,8 +1772,9 @@ exec python3 "$(dirname "$0")/lbt_stub.py" --socket "$sock"
 #[cfg(unix)]
 pub const STUB_PROBE: &str = "LETIBOT_STUB_PROBE";
 
-/// The race `write_stub` closes, forced to happen, so the fix is measured rather than waited for:
-/// the real failure is one run in three hundred under load. Linux only: see the test.
+/// The race [`write_exec`] and [`spawn_exec`] close, forced to happen, so the fix is measured rather
+/// than waited for: the real failure is one run in three hundred under load. Linux only, since
+/// `ETXTBSY` is its own.
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
@@ -1684,18 +1785,19 @@ mod tests {
 
     const BODY: &str = "#!/bin/sh\n[ $# -eq 0 ] && exit 0\nexit 3\n";
 
-    /// A stub a forked child still holds is waited for, not exec'd into `Text file busy`: the
-    /// window is microseconds in life and a second wide here, with `FD_CLOEXEC` cleared so the
-    /// holder keeps the descriptor across its own exec. Linux only, since `ETXTBSY` is its own.
+    /// The race, in the shape the fix has to survive: a name whose inode a process holds open for
+    /// writing is `ETXTBSY` to `execve`, and the window a plain write leaves is every fork inside
+    /// it. Installing a fresh inode closes the name for good, and the descriptor one fork already
+    /// carries is waited out by the spawn. Linux only, since `ETXTBSY` is its own.
     #[test]
-    fn a_stub_a_forked_child_holds_is_waited_for() {
+    fn a_stub_a_forked_child_holds_is_replaced_whole_and_runs_at_once() {
         let dir = std::env::temp_dir().join(format!("letibot-write-stub-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("a directory for the stub");
         let stub = dir.join("held");
 
         let mut f = std::fs::File::create(&stub).expect("create");
-        f.write_all(BODY.as_bytes()).expect("write");
+        f.write_all(b"#!/bin/sh\nexit 9\n").expect("write");
         f.flush().expect("flush");
         std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).expect("mode");
         // SAFETY: `fcntl` with `F_SETFD` and a zero: no state this process reads is touched, and
@@ -1705,7 +1807,6 @@ mod tests {
             .arg("1")
             .spawn()
             .expect("a holder to fork");
-        drop(f);
 
         let refused = std::process::Command::new(&stub)
             .stdin(std::process::Stdio::null())
@@ -1718,15 +1819,138 @@ mod tests {
             std::io::ErrorKind::ExecutableFileBusy,
             "the reproduction has to be the real one: {refused}"
         );
+        drop(f);
 
-        let began = Instant::now();
+        // The install does not wait for the holder: the name gains a new inode that nothing holds,
+        // so it runs the new body while the child still sits on the old one.
         write_stub(&stub, BODY);
-        let waited = began.elapsed();
-        assert!(
-            waited >= Duration::from_millis(500),
-            "write_stub returned in {waited:?}, before the holder could have let go of it"
+        assert_eq!(std::fs::read_to_string(&stub).expect("read"), BODY);
+        assert_eq!(
+            std::process::Command::new(&stub)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .expect("the installed stub runs while the holder lives")
+                .code(),
+            Some(0),
+            "the new body is the one that ran"
         );
         assert_eq!(holder.wait().expect("the holder exits").code(), Some(0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `spawn_exec` waits the holder out instead of failing on it: the holder here is a child that
+    /// keeps the descriptor across its own exec for a third of a second, so the first attempt is
+    /// `ETXTBSY` and the run is only had by retrying.
+    #[test]
+    fn a_busy_exec_is_retried_until_the_holder_lets_go() {
+        let dir = std::env::temp_dir().join(format!("letibot-spawn-exec-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a directory for the stub");
+        let stub = dir.join("busy");
+        write_exec(&stub, BODY.as_bytes());
+
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&stub)
+            .expect("a write descriptor on the stub");
+        // SAFETY: as above — `F_SETFD` with a zero, on a descriptor this test owns.
+        unsafe { libc::fcntl(f.as_raw_fd(), libc::F_SETFD, 0) };
+        let mut holder = std::process::Command::new("sleep")
+            .arg("0.3")
+            .spawn()
+            .expect("a holder to fork");
+        drop(f);
+
+        let mut run = std::process::Command::new(&stub);
+        run.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        let began = Instant::now();
+        let ran = spawn_exec(&mut run).expect("the busy exec is waited out, not failed on");
+        let waited = began.elapsed();
+        assert_eq!(ran.wait().expect("the stub exits").code(), Some(0));
+        assert!(
+            waited >= Duration::from_millis(50),
+            "spawn_exec answered in {waited:?}, before the holder can have let go of it"
+        );
+        assert_eq!(holder.wait().expect("the holder exits").code(), Some(0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The helper hammered, at the volume a loaded test run reaches: 200 write-and-exec rounds over
+    /// eight threads, with a ninth forking children without pause because an inherited descriptor
+    /// is the whole cause. A round fails if the name was busy and not waited out, or if the script
+    /// ran short — a truncated one leaves the shell's own exit, not the stub's `7`.
+    #[test]
+    fn two_hundred_write_and_exec_rounds_over_eight_threads_all_run_whole() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        const THREADS: usize = 8;
+        const ROUNDS: usize = 200;
+        let dir = std::env::temp_dir().join(format!("letibot-exec-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a directory for the stubs");
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let storm = {
+            let stop = Arc::clone(&stop);
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    // Each of these is a fork of this process holding every descriptor open at the
+                    // fork until its own exec; waiting for it keeps the box at forks, not at a heap
+                    // of stopped children.
+                    let _ = std::process::Command::new("sleep")
+                        .arg("0.01")
+                        .stdin(std::process::Stdio::null())
+                        .status();
+                }
+            })
+        };
+
+        let per_thread = ROUNDS / THREADS;
+        let workers: Vec<_> = (0..THREADS)
+            .map(|worker| {
+                let dir = dir.clone();
+                std::thread::spawn(move || {
+                    for round in 0..per_thread {
+                        let stub = dir.join(format!("stub-{worker}-{round}"));
+                        let said = format!("round-{worker}-{round}");
+                        write_exec(
+                            &stub,
+                            format!("#!/bin/sh\necho {said}\nexit 7\n").as_bytes(),
+                        );
+                        let mut run = std::process::Command::new(&stub);
+                        run.stdin(std::process::Stdio::null())
+                            .stdout(std::process::Stdio::piped())
+                            .stderr(std::process::Stdio::piped());
+                        let ran = spawn_exec(&mut run)
+                            .unwrap_or_else(|e| panic!("{}: {e}", stub.display()))
+                            .wait_with_output()
+                            .expect("the stub finishes");
+                        assert_eq!(
+                            String::from_utf8_lossy(&ran.stdout).as_ref(),
+                            format!("{said}\n").as_str(),
+                            "{} ran whole",
+                            stub.display()
+                        );
+                        assert_eq!(
+                            ran.status.code(),
+                            Some(7),
+                            "{} ran to its own exit, not the shell's: {}",
+                            stub.display(),
+                            String::from_utf8_lossy(&ran.stderr)
+                        );
+                        let _ = std::fs::remove_file(&stub);
+                    }
+                })
+            })
+            .collect();
+        for worker in workers {
+            assert!(worker.join().is_ok(), "a round of the 200 failed");
+        }
+        stop.store(true, Ordering::Relaxed);
+        storm.join().expect("the fork storm ends");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
