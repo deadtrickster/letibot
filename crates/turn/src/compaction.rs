@@ -1164,7 +1164,9 @@ fn compact_turn(
                             && let Some(gap) = f.ask_again()
                         {
                             reasked = true;
-                            held = Some((ok, record, fidelity, session.items.len()));
+                            if record.is_a_record() {
+                                held = Some((ok, record, fidelity, session.items.len()));
+                            }
                             append_salvage_notice(session, engine, sink, &gap)?;
                             from = session.items.len();
                             continue;

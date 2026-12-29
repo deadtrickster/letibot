@@ -62,6 +62,13 @@ fn user(text: &str) -> TranscriptItem {
 /// A self-hosted chat-completions door as the operator's `deepseek41` entry is built: no vendor
 /// fields, so the registry gives it the template kwarg (`enable_thinking`) as its thinking switch.
 fn template_kwarg_door() -> &'static letibot_provider::Preset {
+    // Once: the tests share the file, and one rewriting it is another reading it empty.
+    static DOOR: std::sync::OnceLock<&'static letibot_provider::Preset> =
+        std::sync::OnceLock::new();
+    DOOR.get_or_init(write_template_kwarg_door)
+}
+
+fn write_template_kwarg_door() -> &'static letibot_provider::Preset {
     let dir = std::env::temp_dir().join(format!(
         "letibot-fold-head-{}-{}",
         std::process::id(),
@@ -438,8 +445,7 @@ fn the_in_place_summary_caps_the_thought_and_leaves_the_template_switch_alone() 
     }
 }
 
-/// The three answers of the fold that stopped a session at its wall: a thought alone, a record
-/// with gaps, a thought alone. The record in hand is the fold's.
+/// A thought alone, a record with gaps, a thought alone: the record in hand is the fold's.
 #[test]
 fn a_record_sent_back_for_its_gaps_stands_when_the_second_ask_only_thinks() {
     let door = RecordingDoor::answering(&[(DRAFTED, ""), ("", THIN), (DRAFTED, "")]);
@@ -466,7 +472,7 @@ fn a_fuller_second_record_still_replaces_the_first() {
 /// A thought is never taken for the record: nothing in it says whether it is a draft or a plan.
 #[test]
 fn a_summary_that_only_ever_thinks_has_no_text() {
-    let door = RecordingDoor::answering(&[(DRAFTED, ""), (DRAFTED, "")]);
+    let door = RecordingDoor::answering(&[(DRAFTED, ""), (DRAFTED, ""), (DRAFTED, "")]);
     assert_eq!(summarise(&door).0.unwrap().summary, "");
-    assert_eq!(door.bodies().len(), 2);
+    assert_eq!(door.bodies().len(), 3);
 }
