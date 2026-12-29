@@ -592,22 +592,24 @@ fn the_write_form_of_a_read_only_git_verb_asks_where_the_read_does_not() {
 #[test]
 fn a_read_only_status_chain_is_the_sessions_even_with_a_subshell() {
     let sha = "e15c21433f04562c864e3f2624df3811ce7ac819";
+    let head = format!("cd /w && git log --oneline -1 {sha}");
+    let report = format!(
+        "cd /w && git log --oneline -1 {sha} && echo \"is-ancestor:\" \
+         && (git merge-base --is-ancestor {sha} HEAD && echo yes || echo no) \
+         && echo \"--- branches ---\" && git branch --show-current && git rev-parse HEAD \
+         && echo \"--- same-code now ---\" && which same-code; echo \"exit=$?\""
+    );
     for command in [
-        format!("cd /w && git log --oneline -1 {sha}"),
-        format!("cd /w && git branch --show-current && git rev-parse HEAD"),
+        head.as_str(),
+        "cd /w && git branch --show-current && git rev-parse HEAD",
         // The lookup of a name nothing can place is still a lookup: nothing runs.
-        "which same-code".into(),
-        format!(
-            "cd /w && git log --oneline -1 {sha} && echo \"is-ancestor:\" \
-             && (git merge-base --is-ancestor {sha} HEAD && echo yes || echo no) \
-             && echo \"--- branches ---\" && git branch --show-current && git rev-parse HEAD \
-             && echo \"--- same-code now ---\" && which same-code; echo \"exit=$?\""
-        ),
+        "which same-code",
+        report.as_str(),
     ] {
         assert!(
-            automode(&command).is_ok(),
+            automode(command).is_ok(),
             "{command}: {:?}",
-            automode(&command)
+            automode(command)
         );
     }
 }
