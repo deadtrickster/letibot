@@ -181,16 +181,15 @@ impl Store {
                     "a project is already named `{name}`"
                 )));
             }
-            if let Some(parent) = parent {
-                if tx
+            if let Some(parent) = parent
+                && tx
                     .query_row("SELECT 1 FROM project WHERE id = ?1", [parent], |_| Ok(()))
                     .optional()?
                     .is_none()
-                {
-                    return Err(StoreError::Refused(format!(
-                        "project `{parent}` does not exist"
-                    )));
-                }
+            {
+                return Err(StoreError::Refused(format!(
+                    "project `{parent}` does not exist"
+                )));
             }
             tx.execute(
                 "INSERT INTO project (id, name, parent, created_ms, updated_ms)
