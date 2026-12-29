@@ -49,6 +49,11 @@ struct Door {
     /// Records that name nothing, and live rounds that go on using `/src/part_0.rs`: a gap the
     /// re-ask does not close.
     thin: bool,
+    /// A name of its own, per test. One piece per door is the product's rule and `busy_doors` is a
+    /// process global keyed by this name, so a name two tests share makes one of them wait for the
+    /// other's piece: the pause under test answers false, and the test dies saying a pause started
+    /// no piece. Doors are named after the session they belong to.
+    name: String,
 }
 
 fn completion(text: &str, prompt_tokens: u64) -> letibot_backend::Completion {
@@ -75,7 +80,7 @@ impl letibot_backend::MessagesBackend for Door {
         letibot_backend::BackendCaps::METERED_API
     }
     fn name(&self) -> &str {
-        "glm"
+        &self.name
     }
     fn model(&self) -> &str {
         "glm-5.3"
@@ -176,6 +181,33 @@ fn session(dir: &Scratch, id: &str, slow: bool) -> (Harness, Arc<Asked>) {
     cfg.context_window = Some(200_000);
     cfg.auto_compact = false;
     at_always_ask(&mut cfg);
+    // The door this session's pieces go to, named for the session. A piece is counted against the
+    // model name: `busy_doors` (one piece per door) and `door_rates` are process globals keyed by
+    // it, and a session with no provider of its own is named `local` - so every rolling test in
+    // this binary is one door, and the piece one test holds answers another's pause no. Measured:
+    // 7 of 20 runs of this module at 24 threads died on "a pause starts a piece".
+    //
+    // The name has to be a door the session can read, so the test's scratch dir carries its own
+    // `providers.toml`: the address in it is one no process may bind, because the rounds go to the
+    // fake door above and never to the wire.
+    let name = door_name(id);
+    let providers = dir.0.join("providers.toml");
+    std::fs::write(
+        &providers,
+        format!(
+            "[provider.{name}]\nprotocol = \"chat-completions\"\nkey = \"sk-test\"\n\
+             model = \"glm-5.3\"\nwindow = 200000\nhosting = \"self\"\n\
+             url = \"http://127.0.0.1:1/v1/chat/completions\"\n"
+        ),
+    )
+    .expect("the session names its own door");
+    cfg.providers_file = Some(providers);
+    cfg.provider = Some(crate::config::ProviderConfig {
+        name: name.clone(),
+        model: Some("glm-5.3".into()),
+        api_key: Some("sk-test".into()),
+        thinking: false,
+    });
     let parts = Parts::load(&cfg).expect("the byte vocabulary loads");
     *parts.mode_store.write().unwrap() = crate::modes::ModeStore::default();
     let hub = Hub::new(id);
@@ -187,13 +219,22 @@ fn session(dir: &Scratch, id: &str, slow: bool) -> (Harness, Arc<Asked>) {
         asked: asked.clone(),
         slow: false,
         thin: false,
+        name: name.clone(),
     }));
     h.rolling_set_door(Arc::new(Door {
         asked: asked.clone(),
         slow,
         thin: false,
+        name,
     }));
     (h, asked)
+}
+
+/// The name one test's door answers to. It carries the session id so that no two tests in this
+/// binary share a door: see [`Door::name`] and the name on the session's provider, which is what
+/// `busy_doors` actually counts.
+fn door_name(id: &str) -> String {
+    format!("glm-{id}")
 }
 
 /// `n` operator turns of about 8 KB each, every one naming its own file.
@@ -426,7 +467,14 @@ fn the_chunk_request_shares_the_live_prompt_byte_for_byte() {
 }
 
 fn hosted_door() -> letibot_provider::OpenAiProvider {
-    let name = format!("rc-l1-stub-{}", std::process::id());
+    // A name of its own for every call. Named by pid alone, every test in this binary shared one
+    // entry, and the file it is read from was rewritten under whichever test got there second.
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let name = format!(
+        "rc-l1-stub-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::SeqCst)
+    );
     let file = std::env::temp_dir()
         .join(format!("letibot-{name}"))
         .join("providers.toml");
@@ -470,10 +518,11 @@ fn a_turn_stops_a_piece_in_flight() {
         .expect("the chunk is still unwritten")
         .chunk
         .from;
-    let waited = std::time::Instant::now();
-    while asked.chunk_requests.load(Ordering::SeqCst) == 0 && waited.elapsed().as_secs() < 5 {
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    // The turn is meant to catch a piece that is really at its door, so this is the premise of
+    // the test and not a grace: a piece that never reached the door is a failure, said as one.
+    letibot_provider::testing::wait_until("the piece reached its door", || {
+        asked.chunk_requests.load(Ordering::SeqCst) > 0
+    });
     talk(&mut h, 24, 1);
     assert!(!h.rolling_running(), "the turn stopped the piece");
     assert_eq!(h.rolling_preempted(from), 1);
@@ -496,6 +545,7 @@ fn a_gap_left_after_the_reask_is_patched_into_the_record() {
             asked: asked.clone(),
             slow: false,
             thin: true,
+            name: door_name("s-rc-patch"),
         })
     };
     h.provider = Some(thin());
