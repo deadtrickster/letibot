@@ -2780,7 +2780,9 @@ impl Hub {
                     };
                     if matches!(
                         &q.kind,
-                        CommandKind::Slash { .. } | CommandKind::Mode { .. }
+                        CommandKind::Slash { .. }
+                            | CommandKind::Mode { .. }
+                            | CommandKind::ModeConfirm { .. }
                     ) {
                         offered = Some(q.clone());
                     }

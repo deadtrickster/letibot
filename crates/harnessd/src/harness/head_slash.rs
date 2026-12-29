@@ -494,6 +494,22 @@ impl ImmediateHead {
             })
     }
 
+    /// A seat's ask for the `allow-all` in force is answered now: behind the turn it would run out
+    /// the seat's patience. Any other ask waits for the reader, and so does a child's, whose
+    /// parent may have narrowed since.
+    fn offer_mode_ask(&self, hub: &Hub, cmd: &QueuedCommand, name: &str) -> bool {
+        let at = *self.point_cell.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(asked) = Mode::parse(name) else {
+            return false;
+        };
+        if self.parent || asked.name != Mode::ALLOW_ALL.name || at.name != Mode::ALLOW_ALL_HERE.name
+        {
+            return false;
+        }
+        hub.take_command_by_id(&cmd.client_request_id).is_some()
+            && super::settle_if_in_force(hub, asked, at, &cmd.head_id, &cmd.client_request_id)
+    }
+
     fn offer_mode(&self, hub: &Hub, cmd: &QueuedCommand, name: &str, consented: bool) -> bool {
         if self.parent {
             return false;
@@ -654,6 +670,9 @@ impl HeadCommandSink for ImmediateHead {
         }
         if let CommandKind::Mode { name, consented } = &cmd.kind {
             return self.offer_mode(&hub, cmd, name, *consented);
+        }
+        if let CommandKind::ModeConfirm { name, .. } = &cmd.kind {
+            return self.offer_mode_ask(&hub, cmd, name);
         }
         let CommandKind::Slash { line } = &cmd.kind else {
             return false;
