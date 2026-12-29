@@ -1098,14 +1098,18 @@ impl Tool for JobOutput {
                 view.produced
             ));
             let w = wait_for_first_bytes(ctx, host, &jid, from, Duration::from_secs(wait_secs));
-            if let WaitedFor::Gone { .. } = w {
+            if let WaitedFor::Gone { took } = w {
                 return Invocation::failed(
                     format!(
-                        "`{label}` was running a moment ago and this read could not observe it"
+                        "`{label}` left the job table during the {} this call waited",
+                        secs(took)
                     ),
-                    "this is a harness defect rather than an answer about the job: `job_list` \
-                     shows what the table holds now."
-                        .to_string(),
+                    format!(
+                        "Nothing here is an answer about the job: no ending and no bytes were \
+                         observed. A finished job is reaped from the table and its completion \
+                         arrives separately, so `job_list` is where its row is now, under \
+                         `reaped:`. The job was not touched."
+                    ),
                 );
             }
             // The operator cut this wait short, which is its own answer: not a cap that passed
