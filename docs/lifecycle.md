@@ -1018,6 +1018,14 @@ first and never runs from a daemon's pass.
 - **Before an idle close**: the owner's session gets one notice row 5 minutes ahead
   ("closing in 5 min for idleness; `letibot hold` keeps it"), and the bridge delivers it as
   a channel event. It informs. It asks nothing, and no answer is needed for the close.
+- **A package that has gone silent**: one row on its MANAGER's own board - the Claude Code seat that
+  started it - carrying the question a person answers: `s-… has gone silent: silent for 3h04m, no turn
+  for 3h04m, nothing pushed for 1h02m`, with `still wanted / done, close it / leave it`. One row per
+  episode, keyed on the instant the silence became due, so a package that stays silent is said about
+  once and a turn or a push arms the next episode. The clock is the turn the bridge's watcher saw and
+  the branch's own ref file on `origin` (its mtime), never the owner's `lease_ms`: an attached head
+  renews the lease on every sweep while nothing has landed, so a parked package is never idle there.
+  A push that cannot be read is said as *no push this side can read*, not as *nothing was pushed*.
 - **Failures are loud once**: a `stuck` holding is a row in the room and stays at the top of
   every plan until the operator settles or adopts it.
 

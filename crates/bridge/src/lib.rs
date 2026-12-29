@@ -24,6 +24,7 @@ pub mod head_api;
 pub mod holds;
 pub mod mcp;
 pub mod names;
+pub mod package_age;
 pub mod panes;
 pub mod placement;
 pub mod plugins;

@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use letibot_sessionlog::PromptDelivery;
 use letibot_tools::builtins::task::{ModelWhen, Placement};
+use letibot_tools::lifecycle::ItemRefusal;
 use letibot_tools::remote::Hosts;
 
 use crate::daemon;
@@ -98,6 +99,10 @@ pub struct Bridge {
     rules: Mutex<Option<Arc<crate::push::Rules>>>,
     /// The sessions `start` opened: their caller is this bridge's client, so they close with it.
     leased: Mutex<std::collections::HashSet<String>>,
+    /// The age of each package this bridge opened: how many items it has taken, when the first
+    /// landed, when it last turned. The prompt door refuses the items past the bounds from here, and
+    /// the seat's watcher reads the same ledger for the one alert a silent package earns.
+    packages: Arc<crate::package_age::Ledger>,
     /// The session this bridge serves, asked once: the local half of its own seat, which is the
     /// Claude Code conversation a session it makes is FOR. `Some(None)` remembers that nothing named
     /// one, so a folder's records are read once rather than on every call.
@@ -150,6 +155,7 @@ impl Default for Bridge {
             plugins: Mutex::new(crate::plugins::Layers::default()),
             rules: Mutex::new(None),
             leased: Mutex::default(),
+            packages: Arc::default(),
             caller: Mutex::new(None),
             seat_id: Mutex::new(None),
         }
@@ -346,6 +352,7 @@ impl Bridge {
             )
             .with_window(self.seat_window)
             .with_folder(folder)
+            .with_packages(self.packages.clone())
             .speaking_for(crate::rooms::speaks_for()),
         );
         *g = Some(seat.clone());
@@ -1237,6 +1244,12 @@ impl Bridge {
             SendLine::Refuse => return Err(SLASH_NOT_HERE.into()),
             SendLine::Run(line) => return self.run_command(session, line),
         }
+        // A package's own bounds, judged at the door every item of a package's comes through: three
+        // items, and two hours from the first. Said back as a refusal with a way out, because the
+        // alternative is a branch that quietly becomes a queue.
+        if let Some(refusal) = self.refuses_an_item(session, because.as_ref(), delivery) {
+            return Err(refusal.words());
+        }
         let h = match self.head(session) {
             Ok(h) => h,
             Err(why) => match self.reopen_own(session)? {
@@ -1249,11 +1262,53 @@ impl Bridge {
             },
         };
         h.prompt_on(text, delivery)?;
+        // Carried. Only a package this bridge opened has an entry to count in; every other session
+        // is none of this ledger's business.
+        self.packages.took_item(session);
         Ok(json!({
             "queued": true,
             "session": session,
             "lane": lane_word(delivery),
         }))
+    }
+
+    /// Whether this prompt is one more ITEM of a package this bridge opened, and whether that package
+    /// has room for it - [`letibot_tools::lifecycle::PACKAGE_ITEM_CAP`] items and
+    /// [`letibot_tools::lifecycle::PACKAGE_ITEM_WINDOW_MS`] from its first, because a package is one
+    /// branch one person can hold in their head, and a fourth item is different work wearing the old
+    /// item's branch.
+    ///
+    /// Two prompts are not items, and neither is ever refused here:
+    /// - a STEER into a turn already running, which is a word inside an item already carried;
+    /// - a prompt a PERSON authored - one carrying an operator's message seq as its basis, or a
+    ///   schedule row, which is the operator's own word. A manager that has filled its package says
+    ///   so to the operator; it does not turn the operator away at the door.
+    ///
+    /// A session this bridge did not open has no entry in the ledger and is capped by nothing here.
+    fn refuses_an_item(
+        &self,
+        session: &str,
+        because: Option<&letibot_room::PromptBasis>,
+        delivery: PromptDelivery,
+    ) -> Option<ItemRefusal> {
+        if because.is_some() {
+            return None;
+        }
+        if delivery == PromptDelivery::Steer && self.turn_running(session) {
+            return None;
+        }
+        self.packages.refuses_item(session)
+    }
+
+    /// Whether this session's turn is in flight as this bridge last saw it. `false` for a session it
+    /// does not hold, and for one whose head cannot be read: a line to either opens a turn of its
+    /// own, which is what makes it an item.
+    fn turn_running(&self, session: &str) -> bool {
+        self.heads
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(session)
+            .is_some_and(|h| matches!(h.snapshot().turn, Turn::Running))
     }
 
     /// Run one of the daemon's verbs for a seat and say what it answered - the same door a head's
@@ -2586,6 +2641,10 @@ impl For<'_> {
                 .unwrap_or_else(|e| e.into_inner())
                 .insert(h.session.clone());
             b.record_starter(&h.session);
+            // The brief that opened it is item ONE, and this is the moment its window starts. A
+            // head-api session is the operator's own, not a package anyone manages, so it is not
+            // written down here.
+            b.packages.opened(&h.session, Some(h.worktree.clone()));
         }
     }
 

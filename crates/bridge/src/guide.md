@@ -131,6 +131,18 @@ a turn for it when the current one ends. Correcting a child is this, not stoppin
 names the other lane: the line waits for the running turn to end and opens a turn of its own, which
 is what "do that after this" means. A session of another project is prompted through its own daemon
 with a dm's consent: it needs `because`, the seq of the operator's message you are acting on.
+**A package carries three items and two hours.** The brief that opened it is item one, and the third
+prompt is the last one it takes: a fourth, or any item handed to it more than two hours past its
+first, is refused with the reason and the move that works - land what it has, or start the next piece
+as a package of its own. Two lines are never an item and are never refused: a steer into a turn
+already running is a word inside an item already carried, and a prompt a PERSON authored (one
+carrying an operator's message seq, or a schedule row) is not this seat's to turn away. A session
+this bridge did not open is capped by nothing here.
+**A silent package earns one row, not a nag.** A package of this bridge's that takes no turn and
+makes no push for three hours puts one row on THIS seat's own board, waiting on the operator's answer,
+and says it once per episode: a turn or a push arms the next one. Its clock is the turn the watcher
+saw and the branch's own ref on `origin`, never the head's lease, which an attached head renews on
+every reaper pass - which is exactly why a parked package needs this row to be seen at all.
 **A slash line is a command, not a prompt.** A `text` that begins with `/` and a word the daemon
 knows as a verb is never delivered to the model as its next row: `/models …` RUNS there and its
 answer comes back, and any other verb is refused with the pointer. The rest are a person's own
