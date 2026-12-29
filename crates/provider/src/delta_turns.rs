@@ -384,6 +384,29 @@ pub struct Missed {
     pub started: Instant,
 }
 
+/// The `resend_full` reasons that say the server holds NOTHING usable for the id named: no record
+/// at all (`unknown_id`, `gone`), or a record the SAME delta fails again for the SAME reason
+/// (`params_changed`, `hash_mismatch`). A reason about the REQUEST (`media`, `template_unsafe`,
+/// `disabled`) or about our history no longer being the record's (`prefix_changed`) is not one.
+pub const DEAD_RECORD_REASONS: &[&str] = &["unknown_id", "gone", "params_changed", "hash_mismatch"];
+
+impl Missed {
+    /// Whether the server has no usable record for the id the chain names: `resend_full` for one
+    /// of [`DEAD_RECORD_REASONS`], or a 200 that took the delta as a whole conversation. Kept
+    /// past this, the chain sends the dead id again on the next attempt - which costs a second
+    /// miss whenever the full body this miss asks for does not come back whole.
+    pub fn record_is_dead(&self) -> bool {
+        match self.outcome {
+            Outcome::NotHonoured => true,
+            Outcome::ResendFull => self
+                .reason
+                .as_deref()
+                .is_some_and(|r| DEAD_RECORD_REASONS.contains(&r)),
+            _ => false,
+        }
+    }
+}
+
 /// What to send this turn.
 pub enum Plan {
     Full(Why),
@@ -618,6 +641,47 @@ pub fn said(t: &Turn, link: Option<&Link>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The chain goes on a miss that says the id names nothing, and stays on one that is about the
+    /// request: dropping it for a `media` tail would throw away a record the next turn can use. A
+    /// reason the client has never heard of keeps the chain, being a claim about the request.
+    #[test]
+    fn only_a_miss_that_names_no_record_says_the_chain_is_dead() {
+        let missed = |outcome, reason: Option<&str>| Missed {
+            outcome,
+            reason: reason.map(str::to_string),
+            wasted: 0,
+            started: Instant::now(),
+        };
+        for reason in ["unknown_id", "gone", "params_changed", "hash_mismatch"] {
+            assert!(
+                missed(Outcome::ResendFull, Some(reason)).record_is_dead(),
+                "{reason}: the server says it holds nothing for that id"
+            );
+        }
+        for reason in [
+            "prefix_changed",
+            "media",
+            "template_unsafe",
+            "disabled",
+            "render_error",
+            "verify_mismatch",
+            "a_reason_invented_tomorrow",
+        ] {
+            assert!(
+                !missed(Outcome::ResendFull, Some(reason)).record_is_dead(),
+                "{reason}: the record is not said to be gone"
+            );
+        }
+        assert!(
+            !missed(Outcome::ResendFull, None).record_is_dead(),
+            "a miss with no reason says nothing about the record"
+        );
+        assert!(
+            missed(Outcome::NotHonoured, None).record_is_dead(),
+            "a server that answered the tail as the whole conversation is not holding it as a delta"
+        );
+    }
 
     /// A `/props` that answered NOTHING is not an answer about the door. Caching it as "no deltas
     /// here" for `PROPS_TTL` is exactly the wrong fact at the wrong moment: the probe fails when

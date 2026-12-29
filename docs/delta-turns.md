@@ -66,6 +66,13 @@ A delta is sent only when all of these hold, else the turn goes full and the row
 
 - `resend_full`, for any reason and in either form: the full body goes once in the same turn,
   never a second delta; `/props` is asked again on the next turn.
+- A miss that says the server holds nothing usable for the id named (`unknown_id`, `gone`,
+  `params_changed`, `hash_mismatch`, or a 200 that took the delta as a whole conversation) drops
+  the chain before that full body goes, whatever kind of turn this is: a full send cut mid-answer
+  by a restarting box would otherwise leave the dead id there to be tried again as a delta, and the
+  same delta fails the same way twice. A reason about the request (`media`, `template_unsafe`,
+  `disabled`), or one about our history no longer matching the record's (`prefix_changed`), keeps
+  the chain.
 - 200 to a delta without `x-llama-delta-hit`, or with `full`: a server that ignored
   `previous_response_id` and is answering
   the tail as the whole conversation. The stream is dropped unread, the full body goes once, and
