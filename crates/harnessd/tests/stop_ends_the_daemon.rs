@@ -114,7 +114,7 @@ impl Drop for Daemon {
 fn start(home: &Path) -> Daemon {
     let socket = home.join("d.sock");
     let _ = std::fs::remove_file(&socket);
-    let child = letibot_testenv::daemon(env!("CARGO_BIN_EXE_harnessd"))
+    let mut child = letibot_testenv::daemon(env!("CARGO_BIN_EXE_harnessd"))
         .args([
             "--provider",
             "deepseek",
@@ -150,6 +150,27 @@ fn start(home: &Path) -> Daemon {
         assert!(
             Instant::now() < deadline,
             "the daemon never bound its socket"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // The socket is bound BEFORE the session opens, and a head that reaches it in that gap is
+    // closing a session whose open is still running. That is not the moment this test is about:
+    // on a loaded box, where the vocabulary takes seconds, it is a race with the boot rather than
+    // a look at the leave. So wait for the daemon's own word that the session it was started for
+    // is open - the precondition, stated by the daemon itself.
+    let opened = format!("harnessd: session {ONLY}");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !log(home).contains(&opened) {
+        if let Ok(Some(status)) = child.try_wait() {
+            panic!(
+                "the daemon left before it opened the session it was started for: {status}\n{}",
+                log(home)
+            );
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the daemon bound its socket but never opened the session it was started for;\n{}",
+            log(home)
         );
         std::thread::sleep(Duration::from_millis(50));
     }
