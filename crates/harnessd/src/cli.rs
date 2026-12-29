@@ -1617,7 +1617,7 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
         // Named with the session's id, on the guard's rule and never the bare id: an unkeyed call is
         // placed by round-robin and takes a sequence slot on whichever replica it reached, which is
         // how a suggestion that fills a composer came to displace a conversation's KV.
-        let suggester = crate::suggest::LocalSuggester::new(ep, model)
+        let suggester = crate::shell_suggest::LocalSuggester::new(ep, model)
             .with_cache_key(crate::oracle::side_key(&cfg.session_id, "suggest"));
         registry.set_suggester(std::sync::Arc::new(suggester));
     }

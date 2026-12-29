@@ -1,6 +1,6 @@
 //! The daemon's model call for the smart `!`: the local endpoint, bounded. The prompt and
 //! the defensive parse live in `letibot_sessionlog::suggest`, where they are testable
-//! without standing up inference
+//! without standing up inference.
 
 use std::time::Duration;
 

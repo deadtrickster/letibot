@@ -158,6 +158,7 @@ pub mod seat_default;
 pub mod selfverbs;
 pub mod sessions;
 pub mod shadow;
+pub mod shell_suggest;
 pub mod skills_offer;
 pub mod slash;
 pub mod standing_notes;
