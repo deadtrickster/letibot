@@ -4914,6 +4914,7 @@ mod migrated_schema {
             "owners" => include_str!("owners.rs"),
             "packages" => include_str!("packages.rs"),
             "procs" => include_str!("procs.rs"),
+            "projects" => include_str!("projects.rs"),
             "prompts" => include_str!("prompts.rs"),
             "queues" => include_str!("queues.rs"),
             "recall" => include_str!("recall.rs"),

@@ -68,6 +68,7 @@ mod chunks;
 mod owners;
 mod packages;
 mod procs;
+mod projects;
 mod prompts;
 mod recall;
 mod search;
@@ -89,6 +90,7 @@ pub use owners::{
 };
 pub use packages::{ChangeState, PACKAGES_SQL, PackageChange, PackageRow};
 pub use procs::{Check, PROCS_SQL, ProcState, ProcessRecord};
+pub use projects::{PROJECTS_SQL, ProjectRepoLink, ProjectRow, RepoCheckout};
 pub use prompts::{PROMPTS_SQL, QueuedPrompt};
 pub use recall::{RECALL_SQL, RecallUnit};
 pub use search::{ConversationHit, Conversations, ScanTarget};
@@ -291,7 +293,7 @@ pub struct ShapelessAdmit {
 /// The schema version: what the FILE holds. [`floor`] says what a reader must know, and the
 /// two are separate on purpose: a migration that only adds leaves the floor alone, and one
 /// that rewrites what an older reader reads declares itself in [`READER_ARMS`].
-pub const SCHEMA_VERSION: i64 = 85;
+pub const SCHEMA_VERSION: i64 = 86;
 
 /// A session's plan-check pause as its row holds it: `until` is `0` for until resumed, else the
 /// unix ms it ends at. `at_ms` and `by` are `None` on a row written before v51.
@@ -3560,6 +3562,17 @@ impl Store {
                 self.conn().execute_batch(
                     "ALTER TABLE owner ADD COLUMN standing INTEGER NOT NULL DEFAULT 0",
                 )?;
+            }
+        }
+        if from < 86 {
+            // v86: the project registry - projects, their repo links and the checkouts discovered
+            // for those remotes. Additive: new shared tables, which no older reader names.
+            if split::holds_for(file, "project")
+                && self.probe(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session'",
+                )?
+            {
+                self.batch_for(file, projects::PROJECTS_SQL)?;
             }
         }
         Ok(())
