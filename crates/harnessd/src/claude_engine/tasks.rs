@@ -279,8 +279,7 @@ impl Tasks {
                         .filter(|p| !p.is_empty())
                         .map(str::to_string);
                     let row = row.clone();
-                    g.untold.retain(|r| r.id != row.id);
-                    g.untold.push(row.clone());
+                    file_untold(&mut g, row.clone());
                     Some(News::Settled(row))
                 }
                 _ => None,
@@ -375,15 +374,19 @@ impl Tasks {
     /// File an ending. Marked before the news is said, so a wake the ring brings round cannot
     /// arrive first and find nothing to say.
     fn mark_untold(&self, row: TaskRow) {
-        let mut g = self.lock();
-        g.untold.retain(|r| r.id != row.id);
-        g.untold.push(row);
-        let over = g.untold.len().saturating_sub(ENDED_KEPT);
-        g.untold.drain(..over);
+        self.lock().file_untold(row);
     }
 }
 
 impl Inner {
+    /// File an ending the model has not been told about: one row per id, and the oldest dropped.
+    fn file_untold(&mut self, row: TaskRow) {
+        self.untold.retain(|r| r.id != row.id);
+        self.untold.push(row);
+        let over = self.untold.len().saturating_sub(ENDED_KEPT);
+        self.untold.drain(..over);
+    }
+
     /// A resumed agent starts again under its old id: one row per id.
     fn open(&mut self, row: TaskRow) {
         self.rows.retain(|r| r.id != row.id);
