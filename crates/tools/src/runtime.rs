@@ -422,7 +422,10 @@ impl Seat {
     pub fn look(&self, job: &str) -> String {
         match (self.job_output, self.job_list) {
             (true, _) => {
-                format!("`job_output` with job=\"{job}\" reads what it has written so far.")
+                format!(
+                    "`job_output` with job=\"{job}\" reads what it has written so far, and with \
+                     `wait_seconds` set holds that call until its first bytes arrive."
+                )
             }
             (false, true) => format!(
                 "`job_list` shows `{job}` and how much it has written so far, without blocking."

@@ -833,6 +833,135 @@ fn a_wait_on_a_job_nobody_is_delivering_still_blocks_for_its_deadline() {
     let _ = h.call("job_kill", &serde_json::json!({"job": id}).to_string());
 }
 
+// ------------------------------------------------------- reading a job that has not written yet
+
+/// The verb a reader reaches for instead of a `sleep`: a `job_output` that asked to wait comes
+/// back when the job's first line arrives, not when its cap passes. Elapsed time is the
+/// measurement — the same bytes come back either way, so only the clock tells a wait that ended
+/// early from one that ran its whole deadline and found nothing.
+#[test]
+fn a_job_output_that_asked_to_wait_returns_on_the_first_line() {
+    let mut h = runner!("output_wait_early");
+    let started = h.call(
+        "bash",
+        &serde_json::json!({
+            "command": "sleep 2; echo ready; sleep 60",
+            "background": true
+        })
+        .to_string(),
+    );
+    let id = match &started.outcome {
+        ToolOutcome::Backgrounded { handle, .. } => handle.clone(),
+        other => panic!("{other:?}: {}", started.render()),
+    };
+
+    let t0 = std::time::Instant::now();
+    let r = h.call(
+        "job_output",
+        &serde_json::json!({"job": id.clone(), "wait_seconds": 30}).to_string(),
+    );
+    let took = t0.elapsed();
+
+    assert_eq!(r.outcome, ToolOutcome::Ok, "{}", r.render());
+    assert!(
+        took < std::time::Duration::from_secs(15),
+        "the line arrives after ~2s, so the wait must end then and not at its 30s cap; it \
+         took {took:?}"
+    );
+    let body = r.render();
+    assert!(
+        body.contains("ready"),
+        "the first line is the answer: {body}"
+    );
+    assert!(
+        body.contains("the first bytes arrived"),
+        "and the answer says the wait ended early, with the time it spent: {body}"
+    );
+    let _ = h.call("job_kill", &serde_json::json!({"job": id}).to_string());
+}
+
+/// The contrast, and the sentence the 213 polled-anyway calls were missing: a `job_output` that
+/// waited a silent job out spends the cap it was given, says that is what happened, and spells
+/// the call to make again. An answer that only says *nothing yet* is answered with a poll.
+#[test]
+fn a_job_output_that_waited_a_silent_job_out_says_it_reached_the_cap() {
+    let mut h = runner!("output_wait_cap");
+    let started = h.call(
+        "bash",
+        &serde_json::json!({"command": "sleep 300", "background": true}).to_string(),
+    );
+    let id = match &started.outcome {
+        ToolOutcome::Backgrounded { handle, .. } => handle.clone(),
+        other => panic!("{other:?}: {}", started.render()),
+    };
+
+    let t0 = std::time::Instant::now();
+    let r = h.call(
+        "job_output",
+        &serde_json::json!({"job": id.clone(), "wait_seconds": 2}).to_string(),
+    );
+    let took = t0.elapsed();
+
+    assert!(
+        took >= std::time::Duration::from_millis(1900),
+        "a silent job means the wait spent its whole 2s; it returned after {took:?}"
+    );
+    assert!(
+        matches!(r.outcome, ToolOutcome::Abstained { .. }),
+        "an empty window after waiting is no result, not an ok: {}",
+        r.render()
+    );
+    let body = r.render();
+    assert!(
+        body.contains("nothing arrived"),
+        "the answer names the ending it got: {body}"
+    );
+    assert!(
+        body.contains(&format!("job=\"{id}\" wait_seconds=60")),
+        "and spells the exact call that waits again, with the handle in it: {body}"
+    );
+    assert!(
+        body.contains("still running"),
+        "the job was neither killed nor finished — it is still going, and the answer says so: \
+         {body}"
+    );
+    let _ = h.call("job_kill", &serde_json::json!({"job": id}).to_string());
+}
+
+/// A `wait_seconds` beside a job whose stdout was redirected must not wait at all: its capture is
+/// empty by construction, so the wait could only ever reach its cap over an answer that was
+/// already true when the call began.
+#[test]
+fn a_wait_on_a_redirected_job_returns_at_once_with_the_file() {
+    let mut h = runner!("output_wait_redirect");
+    let started = h.call(
+        "bash",
+        &serde_json::json!({
+            "command": "echo one > out.log; sleep 30",
+            "background": true
+        })
+        .to_string(),
+    );
+    let id = job_id_anywhere(&started.render()).expect("a job id");
+
+    let t0 = std::time::Instant::now();
+    let r = h.call(
+        "job_output",
+        &serde_json::json!({"job": id.clone(), "wait_seconds": 20}).to_string(),
+    );
+    let took = t0.elapsed();
+    assert!(
+        took < std::time::Duration::from_secs(5),
+        "a redirected capture never fills, so nothing was worth waiting for; it took {took:?}"
+    );
+    let body = r.render();
+    assert!(
+        body.contains("output goes to"),
+        "the answer is the file, as it is without a wait: {body}"
+    );
+    let _ = h.call("job_kill", &serde_json::json!({"job": id}).to_string());
+}
+
 // --------------------------------------------------------------- the redirected job
 
 /// A job whose output is redirected says so when it is backgrounded: the redirect is in the

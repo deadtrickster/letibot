@@ -5707,7 +5707,13 @@ pub(crate) fn own_job_poll_why(command: &str, job: &str, seat: crate::runtime::S
     };
     let mut ways: Vec<String> = Vec::new();
     if seat.job_output {
-        ways.push(format!("`job_output {{\"job\": \"{job}\"}}`"));
+        // The wait, spelled in the reading call: a refusal that names only the instant read
+        // leaves the model with nothing to put in place of the clock it just took away.
+        ways.push(format!(
+            "`job_output {{\"job\": \"{job}\", \"wait_seconds\": {}}}` — it comes back the \
+             moment the job writes",
+            crate::builtins::jobs::SUGGESTED_OUTPUT_WAIT_SECS
+        ));
     }
     if seat.job_wait {
         ways.push(format!("`job_wait {{\"job\": \"{job}\"}}`"));
@@ -5716,8 +5722,8 @@ pub(crate) fn own_job_poll_why(command: &str, job: &str, seat: crate::runtime::S
         [] => "End the turn and let the completion arrive, with what the job wrote.".to_string(),
         [one] => format!("Use {one} — or end the turn and let the completion arrive."),
         [first, second] => format!(
-            "Read it now with {first}, block on it with {second} — which returns the moment it \
-             ends — or end the turn and let the completion arrive."
+            "Wait for what it writes with {first}, block on its ending with {second} — which \
+             returns the moment it ends — or end the turn and let the completion arrive."
         ),
         _ => unreachable!("two job verbs, and no third way to answer this refusal"),
     };
