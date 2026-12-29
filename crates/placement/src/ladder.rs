@@ -73,6 +73,20 @@ pub enum Seat {
     Interactive,
 }
 
+/// `[seat] default` as the seat's file says it, for a seat with no head. The ladder does not read
+/// the file: whoever does hands the word in on the request. These are the same two answers as
+/// `leticode_config::SeatDefault`, spelled here to keep the crate pure. `Vm` is the default here
+/// for the same reason it is the key's default there: a file that says nothing wants a guest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeatDefault {
+    /// A firecode VM, where one can boot.
+    #[default]
+    Vm,
+    /// The machine itself, warm taps or not.
+    Host,
+}
+
 /// What a session already runs on, for a resume or a re-place.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sticky {
@@ -98,6 +112,12 @@ pub struct Request {
     /// A move of this running session: its own seat is not counted against it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moving: Option<String>,
+    /// `[seat] default` for this start's workspace. Rule 8 takes a warm VM slot only for a seat
+    /// whose file wants a guest, so a box with a free tap cannot move a `host` seat into one.
+    /// `Vm` is what a request built without reading the file says, which is what a file that
+    /// says nothing says too.
+    #[serde(default)]
+    pub seat_default: SeatDefault,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -675,6 +695,14 @@ fn cargo_jobs_for(needs: &Needs, s: Spot) -> Option<u32> {
     Some(share.max(needs.jobs()).min(spare.max(needs.jobs())))
 }
 
+// Rule 8's clause for each way the tools end up on the machine instead of in a guest. A tap
+// never made and a tap somebody else holds are different facts: a person waits out the second
+// and never the first, and a `host` seat's idle tap is neither - it is the file's own answer.
+const NO_TAP_WORDS: &str = ", no firecode tap on that box, so the tools run on the box itself";
+const NO_FREE_WORDS: &str = ", no free firecode tap, so the tools run on the box itself";
+const SEAT_HOST_WORDS: &str =
+    ", [seat] default = \"host\", so the free firecode tap is left for another seat";
+
 #[allow(clippy::too_many_arguments)]
 fn placed(
     snap: &Snapshot,
@@ -687,10 +715,10 @@ fn placed(
     cargo_jobs: Option<u32>,
 ) -> Placed {
     let host = host_name(snap, s);
-    // 8: seat-default - an interactive seat stays on the host; a headless one takes a VM where
-    // firecode is known ready there, unless no tap is free for THIS guest, when the answer is the
-    // plain host. An unread fact refuses nothing, and `[seat] default` decides at the start
-    // wherever this one does not answer.
+    // 8: seat-default - an interactive seat stays on the host; a headless one takes a VM where a
+    // tap is free THERE and `[seat] default` wants a guest. A warm slot is an offer, not an
+    // order: the file's word decides which seat takes it. An unread fact refuses nothing and
+    // grants nothing, and `[seat] default` decides at the start wherever this one does not answer.
     let (ready, free) = match s {
         Spot::Host(h) => (h.vm_ready, h.vm_free),
         // This box's own VM facts are its `HostState` too, when `hosts.toml` names this machine.
@@ -699,13 +727,26 @@ fn placed(
             None => (None, None),
         },
     };
-    let vm = match req.seat {
-        crate::ladder::Seat::Interactive => Some(false),
-        // Known-full is answered as the plain host rather than left unknown: `[seat] default`
-        // would say `vm`, and the boot would wait minutes for a tap that is not coming. Unknown
-        // taps refuse nothing.
-        crate::ladder::Seat::Headless if free == Some(0) => Some(false),
-        crate::ladder::Seat::Headless => ready.filter(|r| *r),
+    // The answer and the clause that says WHY the tools run on the box rather than in a guest,
+    // when they do. Only a headless seat gets one: a seat with a head was never going in a VM.
+    let (vm, seat_words) = match req.seat {
+        Seat::Interactive => (Some(false), ""),
+        Seat::Headless => match (ready, free, req.seat_default) {
+            // Never a tap on that box: nothing frees one by waiting, and firecode's own refusal
+            // ("none, gone after a reboot") is the sentence a person has to see. A box that is
+            // merely out of taps for THIS guest is told apart from it below.
+            (Some(false), Some(0), _) => (Some(false), NO_TAP_WORDS),
+            (Some(false), _, _) => (None, NO_TAP_WORDS),
+            // Known-full is answered as the plain host rather than left unknown: `[seat] default`
+            // would say `vm`, and the boot would wait minutes for a tap that is not coming.
+            // Unknown taps refuse nothing.
+            (_, Some(0), _) => (Some(false), NO_FREE_WORDS),
+            // A warm slot only moves a seat that asked for one. A `host` seat leaves the tap for
+            // somebody else: that is what its file said.
+            (Some(true), _, SeatDefault::Vm) => (Some(true), ""),
+            (Some(true), _, SeatDefault::Host) => (Some(false), SEAT_HOST_WORDS),
+            (None, _, _) => (None, ""),
+        },
     };
     let seats = snap.seats(&d.pool);
     let door_words = match (seats.free(), seats.cap) {
@@ -718,17 +759,6 @@ fn placed(
             None => format!("{}, ", h.name),
         },
         Spot::Here => String::new(),
-    };
-    // Which box ran out of what, and only for a headless seat: a seat with a head was never
-    // going in a VM. No tap at all is told from a full box, because waiting frees a held tap and
-    // never one that was never made.
-    let tap_words = match req.seat {
-        crate::ladder::Seat::Interactive => "",
-        crate::ladder::Seat::Headless => match (ready, free) {
-            (Some(false), _) => ", no firecode tap on that box, so the tools run on the box itself",
-            (_, Some(0)) => ", no free firecode tap, so the tools run on the box itself",
-            _ => "",
-        },
     };
     let candidates = if candidates.is_empty() {
         vec![Candidate {
@@ -746,7 +776,7 @@ fn placed(
         vm,
         rule,
         decided_by: by,
-        why: format!("{}: {host_words}{door_words}{tap_words}", rule.name()),
+        why: format!("{}: {host_words}{door_words}{seat_words}", rule.name()),
         candidates,
         cargo_jobs,
         ladder_pick: None,

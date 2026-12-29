@@ -336,8 +336,8 @@ fn origin_is_scheme_host_and_port() {
 
 /// The VM facts a start needs to choose host-or-VM ride on the same probe as the load numbers:
 /// the taps the box made, and how many of them carry a guest. A box that answers no tap lines is
-/// unknown, not full, and unknown refuses nothing. `vm_ready` is answered only to DECLINE: the
-/// box with no tap at all, which no start should commit to and no wait fixes.
+/// unknown, not full, and unknown refuses nothing. `vm_ready` declines the box with no tap at all
+/// and grants the one with a tap nobody holds; everything in between is left for `vm_free`.
 #[test]
 fn the_snapshot_carries_the_vm_facts_a_start_needs() {
     let f = FakeFleet::new();
@@ -346,10 +346,15 @@ fn the_snapshot_carries_the_vm_facts_a_start_needs() {
     assert_eq!(full.vm_free, Some(0), "8 taps, every one with carrier");
     assert_eq!(
         full.vm_ready, None,
-        "a box that has taps is not declined, and this reader grants nothing"
+        "a box with taps and none free is not an offer of a guest"
     );
     let room = s.host("lab1x2").unwrap();
     assert_eq!(room.vm_free, Some(6));
+    assert_eq!(
+        room.vm_ready,
+        Some(true),
+        "8 taps, 2 held: a warm slot is a real fact, and rule 8 needs the seat's file to use it"
+    );
     let quiet = s.host("lubuntu3").unwrap();
     assert_eq!(quiet.vm_ready, None, "no tap lines, no answer");
     assert_eq!(quiet.vm_free, None);
@@ -376,6 +381,53 @@ fn the_snapshot_carries_the_vm_facts_a_start_needs() {
     };
     assert_eq!(p.placement(), "host:lab1x1", "{:?}", p.why);
     assert!(p.why.contains("no free firecode tap"), "{}", p.why);
+
+    // And the same fact the other way: the box with room takes a `vm` seat's start into a guest,
+    // and leaves a `host` seat's start on the machine.
+    let on = |seat_default| {
+        let mut r = Request {
+            needs: Needs::parse(&json!({"host": {"only": ["lab1x2"]}})).unwrap(),
+            requester: "lab2x1/cc-a".into(),
+            ..Request::default()
+        };
+        r.seat_default = seat_default;
+        decide(&s, &r)
+    };
+    assert!(
+        matches!(&on(letibot_placement::SeatDefault::Vm), Decision::Placed(p) if p.placement() == "vm:lab1x2"),
+        "a warm slot and a file that wants a guest: {:?}",
+        on(letibot_placement::SeatDefault::Vm)
+    );
+    assert!(
+        matches!(&on(letibot_placement::SeatDefault::Host), Decision::Placed(p) if p.placement() == "host:lab1x2"),
+        "the same warm slot, and the file says the machine: {:?}",
+        on(letibot_placement::SeatDefault::Host)
+    );
+}
+
+/// An unread busy count is not the same fact as nothing held. The decline may lean on `vm_free`,
+/// which treats it as zero because an unknown box refuses nothing; a GRANT may not, or the ladder
+/// would promise a guest a tap that may already carry one and the start would wait minutes to die
+/// in `firecode up`.
+#[test]
+fn a_grant_needs_the_busy_count_read_and_not_the_taps_alone() {
+    let read = |vm_taps, vm_busy| ProbeFacts {
+        cores: 0,
+        load: String::new(),
+        vm_taps,
+        vm_busy,
+    };
+    assert_eq!(read(Some(8), Some(2)).vm_free_known(), Some(6));
+    assert_eq!(read(Some(8), Some(8)).vm_free_known(), Some(0));
+    assert_eq!(
+        read(Some(8), None).vm_free_known(),
+        None,
+        "taps with no busy count are not an offer"
+    );
+    assert_eq!(read(None, Some(0)).vm_free_known(), None);
+    // The decline's own measure is unchanged: an unknown busy count holds nothing back.
+    assert_eq!(read(Some(8), None).vm_free(), Some(8));
+    assert_eq!(read(None, Some(3)).vm_free(), None);
 }
 
 /// A start that names no host need runs on this box and pays no ssh - and still knows this box's
@@ -388,6 +440,11 @@ fn the_local_boxs_vm_facts_are_read_without_a_probe() {
         s.host("lab2x1").unwrap().vm_free,
         Some(5),
         "8 taps, 3 with carrier, read with no ssh"
+    );
+    assert_eq!(
+        s.host("lab2x1").unwrap().vm_ready,
+        Some(true),
+        "this box read its own taps, so it offers a guest to a seat whose file wants one"
     );
     assert_eq!(
         s.host("lab1x2").unwrap().vm_free,

@@ -458,6 +458,74 @@ fn seat_default_keeps_an_interactive_seat_on_the_host_and_a_headless_one_in_a_re
     );
 }
 
+/// The gap rule 8 left open: `vm_ready` alone granted a guest, so a seat whose file says
+/// `[seat] default = "host"` booted one anyway and the readers could never fill the fact. A warm
+/// slot is an offer; the file's word is the answer - on this box and on a named one.
+#[test]
+fn a_warm_vm_slot_is_taken_only_by_a_seat_whose_file_wants_a_guest() {
+    let mut s = fleet();
+    s.hosts[0].vm_ready = Some(true);
+    s.hosts[0].vm_free = Some(2);
+
+    // `[seat] default = "vm"`, which is the key's default and `Request`'s: the warm tap is taken.
+    let p = placed(decide(&s, &req(json!({}))));
+    assert_eq!(p.placement(), "vm");
+    assert!(
+        !p.why.contains("firecode tap"),
+        "nothing ran out: {:?}",
+        p.why
+    );
+
+    // The same box and the same free tap, and a `host` seat stays on the box.
+    let mut r = req(json!({}));
+    r.seat_default = SeatDefault::Host;
+    let p = placed(decide(&s, &r));
+    assert_eq!(
+        p.placement(),
+        "host",
+        "a free tap does not move a host seat"
+    );
+    assert!(p.why.contains("[seat] default"), "{:?}", p.why);
+
+    // The same fact about a box the needs name.
+    let lab1x1 = s
+        .hosts
+        .iter_mut()
+        .find(|h| h.name == "lab1x1")
+        .expect("the fixture fleet has lab1x1");
+    lab1x1.vm_ready = Some(true);
+    lab1x1.vm_free = Some(1);
+    let on = |d: SeatDefault| {
+        let mut r = req(json!({"host": {"only": ["lab1x1"]}}));
+        r.seat_default = d;
+        placed(decide(&s, &r))
+    };
+    assert_eq!(on(SeatDefault::Vm).placement(), "vm:lab1x1");
+    assert_eq!(
+        on(SeatDefault::Host).placement(),
+        "host:lab1x1",
+        "the file's word, not the tap's"
+    );
+
+    // A seat with a head is untouched by either: no card could be answered in a guest.
+    let mut r = req(json!({}));
+    r.seat = Seat::Interactive;
+    r.seat_default = SeatDefault::Vm;
+    assert_eq!(placed(decide(&s, &r)).placement(), "host");
+
+    // And a box with no free tap still answers the host for a `vm` seat with the SHORTAGE named:
+    // which fact moved the start is the one a person acts on.
+    s.hosts[0].vm_free = Some(0);
+    let p = placed(decide(&s, &req(json!({}))));
+    assert_eq!(p.placement(), "host");
+    assert!(p.why.contains("no free firecode tap"), "{:?}", p.why);
+    assert!(
+        !p.why.contains("[seat] default"),
+        "the shortage moved it, not the file: {:?}",
+        p.why
+    );
+}
+
 /// Firecode being ready is one fact; having a tap free for THIS guest is another. A box whose
 /// every tap carries a guest - live, or one that died without giving it back - has no VM for
 /// this start, so the ladder says the plain host and names which shortage it is. Taps nobody read

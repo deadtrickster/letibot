@@ -100,13 +100,13 @@ pub struct HostState {
     pub gate_held: bool,
     /// Sessions placed there recently.
     pub placed: usize,
-    /// A firecode guest could boot there: the box has made at least one `fccode*` tap, which is
-    /// what a boot needs and what firecode's own refusal counts. `Some(false)` is the box with no
-    /// tap at all - never made, or gone after a reboot - where nothing frees a slot by waiting.
-    /// A box that has taps is left `None` rather than `Some(true)`: rule 8 grants `vm:` from this
-    /// fact alone and never reads `[seat] default`, so a `true` written here would answer "guest"
-    /// for starts whose seat default says the host. Whether a guest is wanted is that default's
-    /// answer at the start; this field answers only when one is impossible.
+    /// A firecode guest could boot there RIGHT NOW: the box answered, has made at least one
+    /// `fccode*` tap, and one of them is free. `Some(false)` is the box with no tap at all - never
+    /// made, or gone after a reboot - where nothing frees a slot by waiting. Everything else is
+    /// `None`: the box was not read, or was read without its busy count, or has taps with every
+    /// one held (which `vm_free` says better than this field does). Rule 8 reads this together
+    /// with `[seat] default` on the request, so a `true` here is an offer of a guest to a seat
+    /// that wants one and never a guest forced on a seat whose file says the machine.
     pub vm_ready: Option<bool>,
     /// Taps free for a new guest there now. `None` when the box was never read; `Some(0)` is a box
     /// that hosts guests but has none for THIS one - a live VM holds its tap, a dead one keeps its
