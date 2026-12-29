@@ -435,9 +435,9 @@ fn serve_askpass_on(registry: Arc<Registry>, stream: UnixStream) -> Result<(), W
 
 /// Serve a connection to a daemon that holds no live session. It has no seat: there is no hub to
 /// be a head in, so it gets no backlog, no pump and no vote, and the only frames it may send are
-/// the ones a sessionless daemon can answer - make a session, list them, detach. A head's socket
-/// still belongs to its session from frame one; this one is not a head's socket, and everything
-/// else is refused by name rather than done.
+/// the ones a sessionless daemon can answer - make a session, list them, stop the daemon, detach.
+/// A head's socket still belongs to its session from frame one; this one is not a head's socket,
+/// and everything else is refused by name rather than done.
 fn control_seat(
     registry: Arc<Registry>,
     mut reader: FrameReader<UnixStream>,
@@ -529,6 +529,29 @@ fn control_seat(
                         actual_seq: 0,
                     },
                 }
+            }
+            // The daemon's own stop: an act on the PROCESS, which therefore needs no session to
+            // act in. The caller that needs it is a launcher moving this folder onto a build that
+            // has since been installed, and the daemon it must stop is exactly this one - up, and
+            // holding nothing, so reachable only over a control seat.
+            Ok(ClientFrame::Stop {
+                client_request_id,
+                expected_seq: _,
+                who,
+            }) => {
+                eprintln!(
+                    "  head {identity:?} asked this daemon, holding no live session, to stop \
+                     (on the word of {who:?})"
+                );
+                writer.lock().unwrap().write(&ServerFrame::Accepted {
+                    client_request_id,
+                    seq: 0,
+                    note: crate::protocol::NOTE_STOPPING.into(),
+                })?;
+                // Acked before the close, as on a seated connection: after it there is no socket
+                // left to ack on, and a head waiting for one would wait for ever.
+                registry.close();
+                return Ok(());
             }
             Ok(frame) => {
                 let (client_request_id, expected_seq) = crate::peer::request_of(&frame);

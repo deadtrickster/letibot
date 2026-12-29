@@ -3391,6 +3391,68 @@ fn control_client(
     Ok((client, rx))
 }
 
+/// What a daemon up on this socket says it holds, read over the same bare attach
+/// [`control_client`] makes: `Some(false)` when it answered and holds no live session,
+/// `Some(true)` when it holds one, `None` when it would not say.
+///
+/// This is the one read that answers *may this daemon be stopped without ending somebody's
+/// session*. `None` is not `false`: a daemon that refuses the attach, or answers with anything but
+/// a `Hello`, has said nothing about what is in it.
+pub fn daemon_holds_a_session(d: &Daemon) -> Option<bool> {
+    let (mut client, hello, _reader) = HeadClient::attach(
+        &d.socket,
+        "",
+        0,
+        HEAD_KIND,
+        IDENTITY,
+        Caps {
+            can_decide: false,
+            ..Caps::default()
+        },
+    )
+    .ok()?;
+    let held = match &hello {
+        ServerFrame::Hello { sessions, .. } => sessions.iter().any(|s| s.live),
+        _ => return None,
+    };
+    let _ = client.detach();
+    Some(held)
+}
+
+/// Ask the daemon on this socket to stop, and wait for the socket to go: the half of a rebuild
+/// that ends the process running the older build. `true` is "it left".
+///
+/// A daemon still accepting when the patience runs out is LEFT ALONE and this says `false`: the
+/// caller then joins it, which is the service it always gave, on a build one behind. Stopping a
+/// daemon that will not stop would be a restart loop, and a start that fails is worse than a
+/// start on an older build.
+pub fn stop_daemon(d: &Daemon, who: &str, patience: Duration) -> bool {
+    let Ok((mut client, _hello, _reader)) = HeadClient::attach(
+        &d.socket,
+        "",
+        0,
+        HEAD_KIND,
+        who,
+        Caps {
+            can_decide: false,
+            ..Caps::default()
+        },
+    ) else {
+        return false;
+    };
+    if client.stop(0, who).is_err() {
+        return false;
+    }
+    let deadline = Instant::now() + patience;
+    while Instant::now() < deadline {
+        if !crate::daemon::is_up(&d.socket) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
 /// What the daemon answered a session-creating request with: the id it gave, or why not.
 fn await_created(
     client: &mut HeadClient,

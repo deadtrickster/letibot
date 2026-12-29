@@ -2376,7 +2376,15 @@ pub(crate) fn daemon_for_session(
     // join whichever daemon spelled it rather than the one this call is about.
     let mut d = daemon::resolve(Path::new(worktree))?;
     let session = session_name(session, &d.key)?;
-    if !daemon::is_up(&d.socket) {
+    // The right daemon, and the right BUILD of it: one up on an older build than this bridge runs,
+    // and holding no live session of its own, is stopped so the reopen below happens on the
+    // installed one. `daemon::retire_for_build_once` says why it joins instead, and is asked once
+    // per install rather than once per verb, because this function runs on every one.
+    let mut up = daemon::is_up(&d.socket);
+    if up {
+        up = !daemon::retire_for_build_once(&d);
+    }
+    if !up {
         if !stored_here(&d, &session) {
             return Err(format!(
                 "no daemon is up for {}: nothing is accepting on {}, and the store has no \

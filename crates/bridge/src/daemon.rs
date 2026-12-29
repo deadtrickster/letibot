@@ -1056,10 +1056,16 @@ fn ensure_here_for(
     parent_seat: Option<&str>,
 ) -> Result<Daemon, String> {
     if is_up(&d.socket) {
-        if d.placement.as_ref() == Some(placement) {
+        if d.placement.as_ref() != Some(placement) {
+            return Err(placed_elsewhere(&d, placement));
+        }
+        // Up, and placed where this call asked. One more fact decides whether this call joins it:
+        // which BUILD it is running. See [`retire_for_build`].
+        if !retire_for_build(&d) {
             return Ok(d);
         }
-        return Err(placed_elsewhere(&d, placement));
+        // It held nothing, it stopped, and its socket went with it. What follows is the start,
+        // which is the installed build.
     }
     // A second daemon for one folder is what corrupts a transcript, and the refusal that
     // catches it is harnessd's own folder claim. So the start is attempted, and a refusal
@@ -1189,6 +1195,112 @@ fn join_winner(mut d: Daemon, placement: &Placement) -> Result<Daemon, String> {
         return Ok(d);
     }
     Err(placed_elsewhere(&d, placement))
+}
+
+/// How long a daemon asked to stop for a rebuild is given before this call gives up and joins it.
+/// Its own shutdown is an unlink-and-return, so this is patience for a stuck worker, not for boot.
+const BUILD_RESTART_PATIENCE: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// The build the daemon beside this socket says it is, against the build this call would start.
+/// `Some((running, installed))` when both are known and they differ.
+///
+/// `None` means the two are the same or one side is unknown: a daemon from a build that predates
+/// the record's `build` line, a socket whose record belongs to a daemon that is gone, or a binary
+/// that carries no stamp. An unknown is `None` on purpose - a caller that stopped a daemon over it
+/// would end a session to fix nothing.
+fn build_skew(socket: &Path) -> Option<(String, String)> {
+    let running = letibot_sessionlog::placement::build(socket)?;
+    let installed = crate::exe_stamp::stamp_of_path(&daemon_binary().ok()?)?;
+    (running != installed).then_some((running, installed))
+}
+
+/// The pair of builds this process last declined to restart a daemon for, with the socket it
+/// declined on. Set by [`retire_for_build`] when it joined an older build anyway or could not stop
+/// it, cleared when a daemon did leave.
+static JOINED_SKEWED: std::sync::Mutex<Option<(std::path::PathBuf, String, String)>> =
+    std::sync::Mutex::new(None);
+
+/// [`retire_for_build`] for the path that runs on every verb that names a session: once this
+/// process has asked a daemon what it holds and joined its older build anyway, the same question is
+/// not asked again for the same two builds. Asking is a control attach whose `Hello` carries every
+/// session the daemon holds, which is a round trip bought per call for an answer that has not
+/// changed. An explicit start does not use this: `leticode_start` asks every time, because the
+/// session that held the old daemon open may have ended since.
+pub(crate) fn retire_for_build_once(d: &Daemon) -> bool {
+    let Some((running, installed)) = build_skew(&d.socket) else {
+        return false;
+    };
+    {
+        let declined = JOINED_SKEWED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if declined.as_ref().is_some_and(|(skipped, was, now)| {
+            *skipped == d.socket && *was == running && *now == installed
+        }) {
+            return false;
+        }
+    }
+    retire_for_build(d)
+}
+
+/// A daemon that is up is the build it started with, and the socket says nothing about which one
+/// that was. When the record beside it names another build than the one this call would start, and
+/// the daemon holds no live session, this call stops it so the start below is the installed build:
+/// `leticode_stop` then `leticode_start` is how a package is moved onto a new build, and until now
+/// the start reattached to the old process instead (`daemon_started: false`).
+///
+/// `true` is "it left - start your own". Every other answer is `false` and the caller joins as it
+/// did before: the stamps match, one is unknown, the daemon holds a session, it will not say what
+/// it holds, or it would not stop. A build one commit behind is worth less than a session ended,
+/// which is the same rule [`placed_elsewhere`] applies to a daemon placed somewhere else.
+pub(crate) fn retire_for_build(d: &Daemon) -> bool {
+    let Some((running, installed)) = build_skew(&d.socket) else {
+        return false;
+    };
+    if crate::head::daemon_holds_a_session(d) != Some(false) {
+        eprintln!(
+            "  the daemon for {} is build {running} and the installed build is {installed}, but it \
+             holds a session or would not say what it holds: joining it rather than stopping it.",
+            d.workspace.display()
+        );
+        remember_skew(d, &running, &installed);
+        return false;
+    }
+    if !crate::head::stop_daemon(d, "leticode", BUILD_RESTART_PATIENCE) {
+        eprintln!(
+            "  the daemon for {} (build {running}) did not stop within {}s of being asked: joining \
+             it on the older build.",
+            d.workspace.display(),
+            BUILD_RESTART_PATIENCE.as_secs()
+        );
+        // Recorded as joined: asking again would send another Stop to a daemon that is not
+        // answering, on every verb, until something else ends it.
+        remember_skew(d, &running, &installed);
+        return false;
+    }
+    eprintln!(
+        "  the daemon for {} held nothing and ran build {running}; it is stopped so this start is \
+         build {installed}.",
+        d.workspace.display()
+    );
+    // Whatever this socket's daemon answered, it is gone. A daemon started later on the older
+    // build is a different question and gets asked again.
+    forget_skew();
+    true
+}
+
+fn remember_skew(d: &Daemon, running: &str, installed: &str) {
+    let mut slot = JOINED_SKEWED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *slot = Some((d.socket.clone(), running.to_owned(), installed.to_owned()));
+}
+
+fn forget_skew() {
+    let mut slot = JOINED_SKEWED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *slot = None;
 }
 
 /// The refusal for a daemon that is already up and placed somewhere else. It says three
