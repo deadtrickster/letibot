@@ -87,6 +87,8 @@ struct DoorWait {
     since_ms: Option<u64>,
     /// How many requests the door says it is holding for a slot; `None` when it said none.
     queue: Option<u64>,
+    /// The door's estimate of what is left before the first token, carried by the place it said.
+    eta_ms: Option<u64>,
     frame: Option<PromptProgress>,
 }
 
@@ -96,6 +98,7 @@ impl DoorWait {
             phase: Phase::Prefill,
             since_ms,
             queue: None,
+            eta_ms: None,
             frame: None,
         }
     }
@@ -120,7 +123,8 @@ impl DoorWait {
 }
 
 /// The row as a status read answers it: the phase, when it began, and the one fact each phase
-/// carries besides - `ahead` for `queued`, the frame for `prefill`, the call for `tool`.
+/// carries besides - `ahead` for `queued`, the frame for `prefill`, the call for `tool`, the
+/// door's estimate for `seat`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Progress {
     pub phase: Phase,
@@ -133,10 +137,13 @@ pub struct Progress {
     pub prefill: Option<PromptProgress>,
     /// `tool`: the running call, by name and by the word the tool fence spells it.
     pub tool: Option<(String, String)>,
+    /// `seat`: the door's own estimate of what is left before the first token, in ms. Additive:
+    /// a client that does not know the key reads a seat wait exactly as it always did.
+    pub eta_ms: Option<u64>,
 }
 
 impl Progress {
-    /// The row's JSON. The three detail keys are present in their phase and left out elsewhere,
+    /// The row's JSON. The detail keys are present in their phase and left out elsewhere,
     /// so a client reads `phase` first and nothing else twice; `since_ms` is left out when the
     /// phase's start is not known.
     pub fn to_json(&self) -> Value {
@@ -146,6 +153,9 @@ impl Progress {
         }
         if let Some(ahead) = self.ahead {
             v["ahead"] = json!(ahead);
+        }
+        if let Some(eta_ms) = self.eta_ms {
+            v["eta_ms"] = json!(eta_ms);
         }
         if let Some(frame) = self.prefill {
             v["prefill"] = serde_json::to_value(frame).unwrap_or(Value::Null);
@@ -162,6 +172,7 @@ impl Progress {
             since_ms: stamp(call.started_ms),
             ahead: None,
             prefill: None,
+            eta_ms: None,
             tool: Some((
                 call.name.clone(),
                 tool_label(&call.name).unwrap_or_else(|| call.name.clone()),
@@ -243,6 +254,7 @@ impl Held {
                 since_ms: stamp(q.since_ms),
                 ahead: Some(q.ahead),
                 prefill: None,
+                eta_ms: None,
                 tool: None,
             });
         }
@@ -296,9 +308,21 @@ impl Fold {
             SessionEvent::FirstByte { .. } => {
                 self.door = Some(DoorWait::new(stamp(ts)));
             }
-            SessionEvent::DoorQueue { queued, .. } => {
+            SessionEvent::DoorQueue { queued, place, .. } => {
                 if let Some(d) = self.door.as_mut() {
                     d.queue = (*queued > 0).then_some(*queued);
+                    // The estimate rides on the door's own place: what it said on the queued
+                    // comment, or what its `GET /sched/eta` answered for this request. A place
+                    // restated without a number keeps the one we have, rather than blinking.
+                    d.eta_ms = match place.as_ref() {
+                        Some(letibot_sessionlog::DoorPlace::Queued {
+                            eta_ms: Some(ms),
+                            ..
+                        }) => Some(*ms),
+                        Some(letibot_sessionlog::DoorPlace::Queued { .. }) => d.eta_ms,
+                        // Restoring or seated: there is no wait left to estimate.
+                        _ => None,
+                    };
                     d.settle(ts);
                 }
             }
@@ -414,6 +438,7 @@ impl Fold {
                 since_ms: d.since_ms,
                 ahead: None,
                 prefill: d.frame.filter(|_| d.phase == Phase::Prefill),
+                eta_ms: d.eta_ms.filter(|_| d.phase == Phase::Seat),
                 tool: None,
             });
         }
@@ -423,6 +448,7 @@ impl Fold {
             since_ms,
             ahead: None,
             prefill: None,
+            eta_ms: None,
             tool: None,
         })
     }

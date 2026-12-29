@@ -957,22 +957,29 @@ fn queued_line(
     let tone = if slow { Role::Pending } else { Role::Success };
     use letibot_sessionlog::DoorPlace;
     // The door's own place for this request, when it says one: no first-byte deadline runs then.
-    let (head, short) = match place {
-        Some(DoorPlace::Queued { position, depth }) => {
+    // The estimate that comes with it is a part of its own, so a row that narrows drops the
+    // door's guess before it drops the place.
+    let (head, short, eta) = match place {
+        Some(DoorPlace::Queued {
+            position,
+            depth,
+            eta_ms,
+        }) => {
             let of = depth.map(|d| format!(" of {d}")).unwrap_or_default();
             let short = format!("queued #{position}{of}");
-            (format!("{short} at {door}"), short)
+            (format!("{short} at {door}"), short, eta_ms.map(eta_words))
         }
         Some(DoorPlace::Restoring { done, total, .. }) => {
             let short = match total {
                 0 => "restoring".to_string(),
                 _ => format!("restoring {}/{} tokens", tokens(*done), tokens(*total)),
             };
-            (format!("{short} at {door}"), short)
+            (format!("{short} at {door}"), short, None)
         }
         None => (
             format!("queued behind {queued} at {door}"),
             format!("{queued} queued"),
+            None,
         ),
     };
     let clock = match wait {
@@ -1015,23 +1022,45 @@ fn queued_line(
     };
     // Beside the head only when the head does not already say it.
     let also = (!head.contains(&short)).then(|| short.clone());
-    let candidates = vec![
-        join(&[
+    // With the estimate first and then without it: the door's guess goes before the size, the
+    // attempt and the wait's own clock, which is what the row has always said.
+    let mut candidates = Vec::new();
+    for with_eta in [true, false] {
+        let eta = with_eta.then(|| eta.clone()).flatten();
+        candidates.push(join(&[
             Some(head.clone()),
             also.clone(),
+            eta.clone(),
             size.clone(),
             attempt.clone(),
             clock.clone(),
-        ]),
-        join(&[Some(head.clone()), also.clone(), size, clock.clone()]),
-        join(&[Some(head.clone()), also.clone(), attempt, clock.clone()]),
-        join(&[Some(head.clone()), also.clone(), clock.clone()]),
-        join(&[Some(head.clone()), also]),
-        join(&[Some(short.clone()), clock.clone()]),
-        short,
-        join(&[Some(head), clock.clone()]),
-        clock.unwrap_or_else(|| "queued".to_string()),
-    ];
+        ]));
+        candidates.push(join(&[
+            Some(head.clone()),
+            also.clone(),
+            eta.clone(),
+            size.clone(),
+            clock.clone(),
+        ]));
+        candidates.push(join(&[
+            Some(head.clone()),
+            also.clone(),
+            eta.clone(),
+            attempt.clone(),
+            clock.clone(),
+        ]));
+        candidates.push(join(&[
+            Some(head.clone()),
+            also.clone(),
+            eta.clone(),
+            clock.clone(),
+        ]));
+        candidates.push(join(&[Some(head.clone()), also.clone(), eta]));
+    }
+    candidates.push(join(&[Some(short.clone()), clock.clone()]));
+    candidates.push(short);
+    candidates.push(join(&[Some(head), clock.clone()]));
+    candidates.push(clock.unwrap_or_else(|| "queued".to_string()));
     let room = w.saturating_sub(2);
     let text = candidates
         .into_iter()
@@ -1042,6 +1071,13 @@ fn queued_line(
         Span::raw(" "),
         Span::role(text, tone),
     ])
+}
+
+/// The door's estimate of what is left before the first token, beside the place it stands in:
+/// `first token ~1m40s`. The tilde is the whole claim - the door estimates, it does not promise -
+/// and a wait shorter than a second is said as one rather than as `~0s`.
+fn eta_words(ms: u64) -> String {
+    format!("first token ~{}", span(ms.max(1_000)))
 }
 
 fn spinner_str(now_ms: u64) -> String {

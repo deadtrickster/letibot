@@ -51,6 +51,21 @@ struct Door {
     sent: Arc<Mutex<Vec<(String, String)>>>,
     /// What `/health` answers. A probe is not counted as a request.
     healthy: Arc<AtomicBool>,
+    /// Every `GET /sched/eta`, in order, with when it came. A read, not a round: it is not
+    /// counted as a request.
+    eta_asks: Arc<Mutex<Vec<EtaAsk>>>,
+    /// Whether the door has the route at all. `false` answers 404, which is how a door that has
+    /// never learned this endpoint says so.
+    has_eta: Arc<AtomicBool>,
+    /// The estimate the route answers with, in ms.
+    eta_ms: Arc<Mutex<u64>>,
+}
+
+/// One `GET /sched/eta`: the path it carried (query included) and ms since the first ask.
+#[derive(Debug, Clone)]
+struct EtaAsk {
+    at_ms: u64,
+    path: String,
 }
 
 /// A loopback door that answers every request with `headers`, then plays `script`, then `tail`.
@@ -66,6 +81,13 @@ fn door(headers: &'static str, script: Vec<Step>, tail: &'static [Step]) -> Door
     let log = sent.clone();
     let healthy = Arc::new(AtomicBool::new(true));
     let health = healthy.clone();
+    let eta_asks: Arc<Mutex<Vec<EtaAsk>>> = Default::default();
+    let asks = eta_asks.clone();
+    let has_eta = Arc::new(AtomicBool::new(true));
+    let gate = has_eta.clone();
+    let eta_ms = Arc::new(Mutex::new(12_000_u64));
+    let eta = eta_ms.clone();
+    let since = std::time::Instant::now();
     std::thread::spawn(move || {
         for conn in listener.incoming() {
             let Ok(mut conn) = conn else { continue };
@@ -80,6 +102,35 @@ fn door(headers: &'static str, script: Vec<Step>, tail: &'static [Step]) -> Door
                 let _ = write!(
                     conn,
                     "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                common::finish(conn);
+                continue;
+            }
+            if req.path().starts_with("/sched/eta") {
+                asks.lock().unwrap().push(EtaAsk {
+                    at_ms: since.elapsed().as_millis() as u64,
+                    path: req.path().to_string(),
+                });
+                let ms = *eta.lock().unwrap();
+                let body = match gate.load(Ordering::SeqCst) {
+                    true => format!(
+                        "{{\"known\":true,\"eta_ms\":{ms},\"wait_ms\":{ms},\"wait_seat_ms\":{ms},\
+                         \"wait_cells_ms\":0,\"restore_ms\":0,\"prefill_ms\":0,\"fixed_ms\":385,\
+                         \"ahead\":2,\"n\":0,\"d\":0,\"src\":\"none\",\"seats\":6,\"running\":5,\
+                         \"waiting\":2,\"gate\":0,\"cells_free\":166369,\"prefill_tps\":560.5,\
+                         \"restore_tps\":68312.4,\"turn_ms\":73761,\"age_ms\":102}}"
+                    ),
+                    false => "{{\"error\":{{\"message\":\"File Not Found\"}}}}".to_string(),
+                };
+                let status = match gate.load(Ordering::SeqCst) {
+                    true => "200 OK",
+                    false => "404 Not Found",
+                };
+                let _ = write!(
+                    conn,
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
                 );
                 common::finish(conn);
                 continue;
@@ -128,6 +179,22 @@ fn door(headers: &'static str, script: Vec<Step>, tail: &'static [Step]) -> Door
         requests,
         sent,
         healthy,
+        eta_asks,
+        has_eta,
+        eta_ms,
+    }
+}
+
+impl Door {
+    /// The door has no `GET /sched/eta`: it answers 404, as a server that never learned the
+    /// endpoint does.
+    fn without_eta_route(&self) {
+        self.has_eta.store(false, Ordering::SeqCst);
+    }
+
+    /// Every ask the door saw, in order.
+    fn eta_asks(&self) -> Vec<EtaAsk> {
+        self.eta_asks.lock().unwrap().clone()
     }
 }
 
@@ -188,6 +255,21 @@ fn lines(said: &Said) -> Vec<String> {
         .iter()
         .filter_map(|h| match h {
             Heard::Queue(p) => Some(p.seen.said()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The estimate each place carried, in the order the door said them.
+fn etas(said: &Said) -> Vec<Option<u64>> {
+    said.lock()
+        .unwrap()
+        .iter()
+        .filter_map(|h| match h {
+            Heard::Queue(p) => match p.seen {
+                qp::Seen::Queued { eta_ms, .. } => Some(eta_ms),
+                _ => None,
+            },
             _ => None,
         })
         .collect()
@@ -271,6 +353,123 @@ fn a_position_that_stands_still_is_waited_out_and_sent_once() {
     assert!(took >= Duration::from_secs(4), "{took:?}");
     assert_eq!(d.requests.load(Ordering::SeqCst), 1);
     assert_eq!(report(&said).outcome, "answered");
+}
+
+/// A door we host that answers `GET /sched/eta` is asked while the request stands in its line, and
+/// the estimate rides to the head with the place it belongs to. One ask at a time, the next no
+/// sooner than `ETA_ASK`, and the wait itself is still waited out.
+#[test]
+fn the_door_is_asked_how_long_the_wait_runs_while_the_request_stands_in_its_line() {
+    // Six seconds at one place, 100 ms beats: the ask's own bound is what paces the reads.
+    let d = door(
+        ADMITTED,
+        vec![
+            Step::Frozen {
+                line: ": queued 3/9",
+                times: 60,
+                every: 100,
+            },
+            Step::Line(": seated"),
+        ],
+        ANSWER,
+    );
+    let said = Said::default();
+    let (done, took) = round(&provider(&d.url, &said).with_self_hosted(true));
+    assert_eq!(done.expect("a wait with an estimate is still a wait"), "hello");
+    assert!(took >= Duration::from_secs(6), "{took:?}");
+    assert_eq!(d.requests.load(Ordering::SeqCst), 1, "never sent again");
+    let asks = d.eta_asks();
+    assert!(!asks.is_empty(), "a door we host is asked for its estimate");
+    // The ask names the prompt the wait should be estimated for, in tokens.
+    assert!(asks[0].path.starts_with("/sched/eta?n="), "{asks:?}");
+    for pair in asks.windows(2) {
+        assert!(
+            pair[1].at_ms.saturating_sub(pair[0].at_ms) >= 2_700,
+            "one ask per few seconds, not one per beat: {asks:?}"
+        );
+    }
+    assert!(asks.len() <= 4, "{asks:?} in {took:?}");
+    let e = etas(&said);
+    assert!(
+        e.iter().any(|e| *e == Some(12_000)),
+        "the door's number reached the head: {e:?}"
+    );
+    assert!(
+        lines(&said).contains(&"queued #3 of 9".to_string()),
+        "the place still reads as it did: {:?}",
+        lines(&said)
+    );
+}
+
+/// A door with no such route answers 404, and that is a fact about the door: asked once, it is not
+/// asked again for the rest of the process, whatever the waits.
+#[test]
+fn a_door_with_no_eta_route_is_asked_once_and_never_again() {
+    let d = door(
+        ADMITTED,
+        vec![
+            Step::Frozen {
+                line: ": queued 3/9",
+                times: 20,
+                every: 100,
+            },
+            Step::Line(": seated"),
+        ],
+        ANSWER,
+    );
+    d.without_eta_route();
+    let said = Said::default();
+    let p = provider(&d.url, &said).with_self_hosted(true);
+    for _ in 0..2 {
+        let (done, _) = round(&p);
+        assert_eq!(
+            done.expect("a queue that estimates nothing is still a queue"),
+            "hello"
+        );
+    }
+    assert_eq!(
+        d.eta_asks().len(),
+        1,
+        "the 404 stands for the process: {:?}",
+        d.eta_asks()
+    );
+    assert!(
+        etas(&said).iter().all(|e| e.is_none()),
+        "no estimate is invented: {:?}",
+        etas(&said)
+    );
+}
+
+/// A door that puts the estimate on the queued comment it already sends is never asked: nothing is
+/// polled, and the number arrives with every restatement of the place.
+#[test]
+fn a_door_that_says_the_estimate_on_its_queued_line_is_never_asked() {
+    let d = door(
+        ADMITTED,
+        vec![
+            Step::Frozen {
+                line: ": queued 3/9 eta 12000",
+                times: 20,
+                every: 100,
+            },
+            Step::Line(": seated"),
+        ],
+        ANSWER,
+    );
+    let said = Said::default();
+    let (done, _) = round(&provider(&d.url, &said).with_self_hosted(true));
+    assert_eq!(done.expect("the line carries the estimate"), "hello");
+    assert!(
+        d.eta_asks().is_empty(),
+        "the line it already sends carries it: {:?}",
+        d.eta_asks()
+    );
+    let e = etas(&said);
+    assert_eq!(e.first().copied(), Some(None), "the headers say a place");
+    assert!(
+        e.iter().skip(1).all(|e| *e == Some(12_000)),
+        "and every comment the estimate: {e:?}"
+    );
 }
 
 /// A door that is in its queue says so constantly, and the caller is still asked whether to stop.
