@@ -1721,10 +1721,17 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
             letibot_tools::lifecycle::daemon_logs_dir(),
         );
     }
-    // Where this daemon's tools run, said once and beside the socket (RH2). The placement
-    // is a fact of the PROCESS - every session this daemon opens runs its `bash`, `read`
-    // `write` and jobs in the same place - and the protocol carries it nowhere
-    if let Err(e) = letibot_sessionlog::placement::write(&cfg.socket, &cfg.placement.as_str()) {
+    // Where this daemon's tools run, and which build it is, said once and beside the socket
+    // (RH2). The placement is a fact of the PROCESS - every session this daemon opens runs its
+    // `bash`, `read` `write` and jobs in the same place - and the protocol carries it nowhere.
+    // The build is here for the same reason: a launcher that joins a daemon cannot tell from the
+    // socket which binary it is, and a daemon that outlives its last session would be joined on
+    // the build it started with (see `Sessions::leave_when_quiet`).
+    if let Err(e) = letibot_sessionlog::placement::write_with_build(
+        &cfg.socket,
+        &cfg.placement.as_str(),
+        Some(crate::exe_stamp::mine()),
+    ) {
         eprintln!(
             "  could not record the placement beside {}: {e} — a head asking where this daemon's \
              tools run will be told there is no answer, and the bridge refuses to reuse a daemon \
