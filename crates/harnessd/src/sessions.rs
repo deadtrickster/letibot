@@ -116,6 +116,16 @@ pub(crate) const REVIEW_PASS_EVERY: Duration = Duration::from_secs(REVIEW_PASS_S
 /// How often a daemon that is still busy is looked at again for the idle exit - a head that
 /// detaches is noticed within this, so the hour it counts is an hour and at most five minutes.
 pub(crate) const IDLE_EXIT_RECHECK: Duration = Duration::from_secs(300);
+/// How soon the idle exit looks again once this daemon has closed a session it was started for and
+/// something is still winding down. What is left at that moment is the close's own teardown - the
+/// session thread finishing it and leaving - which is seconds, not minutes; a daemon that holds its
+/// binary open for five minutes after its last package went is the cost the leave exists to remove.
+pub(crate) const IDLE_EXIT_QUIET_RECHECK: Duration = Duration::from_secs(2);
+/// How long that short look is kept up, counted from the close that armed the leave. Past it a hold
+/// is no longer the teardown: it is a monitor, a parked session, a queue with work in line, and the
+/// daemon goes back to the five-minute look rather than opening the store twice a second for a hold
+/// that will not lift.
+pub(crate) const IDLE_EXIT_QUIET_GRACE: Duration = Duration::from_secs(60);
 /// How often a due age restart that something holds off looks again.
 const AGE_RESTART_RECHECK: Duration = Duration::from_secs(5);
 /// How far past `restart_after` a held age restart says loudly that it may miss the bound.
@@ -420,11 +430,16 @@ pub struct Sessions<'a> {
     /// (`Config::idle_exit_after`). Armed by the FIRST look rather than by the open, and `None` for
     /// ever when the daemon never exits on its own. See [`Sessions::idle_exit_due`].
     idle_exit_at: Option<Instant>,
-    /// The last session this daemon was started for is closed, so the idle window is not worth
-    /// waiting out: the daemon goes at the first moment nothing holds it. Armed by
-    /// [`Sessions::close`] for a daemon started for a package rather than for a repository's
-    /// queue, and spent by [`Sessions::idle_exit_due`].
-    leave_when_quiet: bool,
+    /// The first instant a session this daemon was started for closed - the leave, armed by the
+    /// close and not by a look, so a close that lands while a teardown is still running is
+    /// remembered rather than lost. From here the daemon goes at the first moment nothing holds it
+    /// rather than waiting out the idle window, which an hour of quiet would otherwise be: it holds
+    /// its binary open, and the next `leticode_start` joins this build instead of the installed one.
+    /// Set by [`Sessions::close`] for a daemon started for a package rather than for a repository's
+    /// queue, and read by [`Sessions::idle_exit_due`], which also counts its short recheck from
+    /// here - a hold older than [`IDLE_EXIT_QUIET_GRACE`] is not the close winding down any more.
+    /// A court's own copy answers nothing: only the daemon's worker asks the idle question.
+    closed_since: Option<Instant>,
     /// Why the last [`Sessions::idle_exit_due`] said yes, when it was this and not the window that
     /// ran out: the sentence for the daemon's log and its start record. Reset by every look.
     exit_said: Option<&'static str>,
@@ -435,6 +450,13 @@ pub struct Sessions<'a> {
     /// What last held the idle exit off, said once each time it changes, so a daemon that never
     /// exits names why in its log.
     idle_held: Option<String>,
+    /// The session threads this daemon let go without an answer: their close was asked while the
+    /// thread was inside a turn, so the thread closes the session itself when that turn ends. The
+    /// registry row and the court entry are gone by then, so the handle is all that is left of the
+    /// fact that this daemon still has work running - and a daemon that exits takes that turn down
+    /// with it. [`Sessions::idle_exit_refusal`] asks them, with the turns and the heads, so a look
+    /// that holds the daemon off says why instead of waiting quiet.
+    strays: Vec<(String, std::thread::JoinHandle<()>)>,
     /// What last held a due re-exec off, said once each time it changes (`crate::reexec`).
     reexec_held: Option<String>,
     /// What last held a due scope-age restart off, said once each time it changes.
@@ -766,7 +788,7 @@ impl Drop for Sessions<'_> {
     /// harness and its own clone of `Parts`, so a thread still inside either when the process
     /// exits is a SIGSEGV in `_dl_fini` - see [`COURT_TEARDOWN`].
     fn drop(&mut self) {
-        if self.courts.is_empty() {
+        if self.courts.is_empty() && self.strays.is_empty() {
             return;
         }
         let mut threads = Vec::new();
@@ -778,6 +800,11 @@ impl Drop for Sessions<'_> {
             if let Some(thread) = thread {
                 threads.push(thread);
             }
+        }
+        // A thread the daemon let go without an answer is the same hazard: it holds a harness and
+        // its own clone of `Parts`, and the leave was what kept the process alive for it.
+        for (_, thread) in std::mem::take(&mut self.strays) {
+            threads.push(thread);
         }
         if !self.registry.is_closed() {
             return;
@@ -872,10 +899,11 @@ impl<'a> Sessions<'a> {
             // below - the store, the harness, the layers - is work, and a window counting it is a
             // window a loaded box has spent before that look ever comes.
             idle_exit_at: None,
-            leave_when_quiet: false,
+            closed_since: None,
             exit_said: None,
             busy_seen: Instant::now(),
             idle_held: None,
+            strays: Vec::new(),
             reexec_held: None,
             age_held: None,
             age_warned: false,
@@ -1254,10 +1282,11 @@ impl<'a> Sessions<'a> {
             idle_exit_at: None,
             // A court is never the one that leaves: the daemon's worker decides that, and a court
             // arming the exit would be a second answer to *is this daemon done*.
-            leave_when_quiet: false,
+            closed_since: None,
             exit_said: None,
             busy_seen: Instant::now(),
             idle_held: None,
+            strays: Vec::new(),
             reexec_held: None,
             age_held: None,
             age_warned: false,
@@ -4088,17 +4117,26 @@ impl<'a> Sessions<'a> {
             // that the close it does itself.
             if let Some(Court { jobs, thread, .. }) = self.courts.remove(session_id) {
                 drop(jobs);
-                if let Some(thread) = thread {
-                    let _ = wait_for_threads(&[thread], COURT_TEARDOWN);
+                match thread {
+                    // An answer means the close happened on that thread and it is on its way out.
+                    Some(thread) if closed.is_some() => {
+                        let _ = wait_for_threads(&[thread], COURT_TEARDOWN);
+                    }
+                    // No answer means it was inside a turn. Its registry row and its court entry are
+                    // both gone by now, so this handle is the ONE thing left that says the daemon
+                    // still has work running: kept as a stray, the leave waits for the thread the
+                    // way it waits for a turn, and says so while it does, instead of arming nothing
+                    // and falling back on a window it no longer owns.
+                    Some(thread) => self.strays.push((session_id.to_string(), thread)),
+                    None => {}
                 }
             }
             // A court that answered is the close; one whose thread was gone, or inside a turn, still
             // closed the session here, and says so rather than claiming where the work went.
-            // Only the one that ANSWERED arms the exit: a court that did not is inside a turn, and
-            // a daemon that leaves now takes that turn down with it.
-            if closed.is_some() {
-                self.arm_exit_when_quiet();
-            }
+            // Either way the close is what arms the look: what is still running is now a fact the
+            // look can see - the stray above, or a session still served here - and naming it beats
+            // waiting out an hour nobody is waiting for.
+            self.arm_exit_when_quiet();
             return close_report(
                 match closed {
                     Some(said) => Some(said.unwrap_or_default()),
@@ -4158,6 +4196,10 @@ impl<'a> Sessions<'a> {
     /// that thread is still running, and a daemon that exits takes its turn down with it. A
     /// registry id with no row is held against it for the same reason - it may be a session in the
     /// middle of opening, which is the one moment it has no compute row yet.
+    ///
+    /// A thread the daemon let go without an answer is NOT one of this daemon's sessions - it is
+    /// asked about by [`Sessions::idle_exit_refusal`], with the turns and the heads, because it is
+    /// work still running rather than a session still held.
     fn holds_no_session(&self) -> bool {
         if !self.open.is_empty() || !self.courts.is_empty() {
             return false;
@@ -4169,27 +4211,48 @@ impl<'a> Sessions<'a> {
             .all(|id| id == &self.gatekeeper || gone.contains(id))
     }
 
-    /// Note that the last session this daemon was started for has closed, so the idle window is
-    /// not worth waiting out - see [`Sessions::leave_when_quiet`]. The look is armed at once
-    /// rather than left to the window's deadline, which is what an hour of quiet would otherwise
-    /// be: the daemon holds its binary open, and the next `leticode_start` joins this one instead
-    /// of starting the build that has since been installed.
+    /// Note that a session this daemon was started for has closed, so its idle window is not worth
+    /// waiting out - see [`Sessions::closed_since`]. The look is armed at once rather than left to
+    /// the window's deadline, which is what an hour of quiet would otherwise be: the daemon holds
+    /// its binary open, and the next `leticode_start` joins this one instead of starting the build
+    /// that has since been installed.
     ///
     /// Only a daemon a package owns does this. A daemon that serves the repository's queues is the
     /// box's rather than one session's: every seat reaches that work through it, and a seat
     /// closing its own session must not take the queue, its gatekeeper and its leases down with
     /// it. A daemon with no idle window is left alone for the same reason the idle exit leaves it:
     /// somebody started it to stay up.
+    ///
+    /// What is still held is not a reason to forget the close. A close that found the session's own
+    /// thread still finishing it armed nothing, and the daemon then waited out a window it had
+    /// stopped owning, in silence. So the close is recorded always, and when it cannot arm the look
+    /// for this instant the look is armed for a short one ahead instead: `idle_left` measures the
+    /// window from the events, so a look that comes early spends nothing of it.
     fn arm_exit_when_quiet(&mut self) {
-        if self.leave_when_quiet
-            || self.base.idle_exit_after.is_none()
-            || self.base.serve_queues
-            || !self.holds_no_session()
-        {
+        if self.base.idle_exit_after.is_none() || self.base.serve_queues {
             return;
         }
-        self.leave_when_quiet = true;
-        self.idle_exit_at = Some(Instant::now());
+        let now = Instant::now();
+        if self.closed_since.is_none() {
+            self.closed_since = Some(now);
+        }
+        let window = self.base.idle_exit_after.unwrap_or(IDLE_EXIT_RECHECK);
+        if self.holds_no_session() {
+            self.idle_exit_at = Some(now);
+            return;
+        }
+        // Still something here: a thread on its way out, or another session this daemon serves,
+        // in which case the window is the rule and this look is simply an early one.
+        self.idle_exit_at = Some(now + IDLE_EXIT_QUIET_RECHECK.min(window));
+    }
+
+    /// How long until the idle exit looks again while the leave waits on a hold. The arithmetic is
+    /// [`quiet_recheck`]; this only reads the clock it counts from.
+    fn quiet_recheck_at(&self, now: Instant, window: Duration) -> Duration {
+        quiet_recheck(
+            self.closed_since.map(|since| now.duration_since(since)),
+            window,
+        )
     }
 
     /// Arm the park clock for the subagents this worker holds, a window from now - called at
@@ -4278,6 +4341,14 @@ impl<'a> Sessions<'a> {
     pub fn idle_exit_refusal(&self) -> Option<String> {
         if self.seat.is_some() {
             return Some("it holds a flowy seat".into());
+        }
+        // A session thread the daemon let go without an answer: the registry row and the court
+        // entry went with the close, so this handle is all that is left of the fact that work is
+        // still running here, and a daemon that exits takes that turn down with it.
+        if let Some((id, _)) = self.strays.iter().find(|(_, t)| !t.is_finished()) {
+            return Some(format!(
+                "`{id}`'s own thread has not left: its close was asked while it was inside a turn"
+            ));
         }
         let closed = self.owners_with_no_compute();
         for id in self.registry.ids() {
@@ -4403,17 +4474,22 @@ impl<'a> Sessions<'a> {
             self.idle_held = held.clone();
         }
         self.registry.set_idle_hold(held.clone());
-        // The last session this daemon was started for is closed, so the window is not waited out:
-        // an hour of quiet is an hour the daemon holds its binary open, and a new build cannot
-        // take its place because the next start joins this one. The first look with nothing in it
-        // ends the daemon; one with something in it re-arms a short look instead of the window.
-        if self.leave_when_quiet {
-            if held.is_none() && self.holds_no_session() {
+        // A session this daemon was started for has closed, so the window is not waited out: an
+        // hour of quiet is an hour the daemon holds its binary open, and a new build cannot take
+        // its place because the next start joins this one. While it still holds a session the
+        // window IS the rule - an idle session is exactly what a window runs out on - so this is
+        // only the case a window was never meant for: nothing held, something active in the way.
+        // What is in the way is named by the hold above, and the next look is the short one: a
+        // close that found the session's own thread still finishing it used to fall back on the
+        // whole window it had stopped owning, and to say nothing while it waited.
+        self.strays.retain(|(_, thread)| !thread.is_finished());
+        if self.closed_since.is_some() && self.holds_no_session() {
+            if held.is_none() {
                 self.exit_said = Some("its last session closed and nothing holds it");
                 return true;
             }
             self.busy_seen = now;
-            self.idle_exit_at = Some(now + IDLE_EXIT_RECHECK.min(window / 4));
+            self.idle_exit_at = Some(now + self.quiet_recheck_at(now, window));
             return false;
         }
         match self.idle_exit_at {
@@ -7303,13 +7379,34 @@ fn idle_left(window: Duration, since_event: Duration, since_busy: Duration) -> O
     (quiet < window).then(|| window - quiet)
 }
 
+/// How long until the idle exit looks again while the LEAVE waits on a hold: the close of a
+/// session this daemon was started for has happened and nothing is held, and something is in the
+/// way. `since_close` is how long ago that close was; `window` is the idle window this daemon
+/// would otherwise be waiting out.
+///
+/// For as long as the hold could still be the teardown that close left running
+/// ([`IDLE_EXIT_QUIET_GRACE`]) the look is the short one - that is the whole point of the leave, since
+/// a daemon that holds its binary open five minutes after its package went is the cost it exists to
+/// remove, and the next `leticode_start` joins that build rather than the installed one. Past the
+/// grace the hold is a monitor, a parked session or a queue with work in line, and the daemon goes
+/// back to [`IDLE_EXIT_RECHECK`] rather than opening the store twice a second for a hold that is
+/// not going to lift. Pure, like [`idle_left`], so the arithmetic is assertable without a daemon.
+fn quiet_recheck(since_close: Option<Duration>, window: Duration) -> Duration {
+    if since_close.is_some_and(|since| since < IDLE_EXIT_QUIET_GRACE) {
+        IDLE_EXIT_QUIET_RECHECK.min(window)
+    } else {
+        IDLE_EXIT_RECHECK.min(window / 4)
+    }
+}
+
 #[cfg(test)]
 mod idle_exit_clock {
-    use super::idle_left;
+    use super::{IDLE_EXIT_QUIET_RECHECK, idle_left, quiet_recheck};
     use std::time::Duration;
 
     const HOUR: Duration = Duration::from_secs(3600);
     const MIN: Duration = Duration::from_secs(60);
+    const SEC: Duration = Duration::from_secs(1);
 
     /// A job that ran for two silent hours and finished a minute ago: the last event is two hours
     /// old, the daemon was busy a minute ago, and 59 minutes of the window are left.
@@ -7329,6 +7426,32 @@ mod idle_exit_clock {
     fn a_whole_window_of_both_is_idle() {
         assert_eq!(idle_left(HOUR, HOUR, 2 * HOUR), None);
         assert_eq!(idle_left(HOUR, 3 * HOUR, HOUR + MIN), None);
+    }
+
+    /// A hold found two seconds after a package's last close is still that close winding down, so
+    /// the next look is the short one and not the five minutes the window's own decline re-arms.
+    /// This is the difference between a daemon that has gone and one that is found holding its
+    /// binary open at the far end of the test's bound.
+    #[test]
+    fn a_hold_while_the_close_is_winding_down_is_looked_at_in_seconds() {
+        assert_eq!(quiet_recheck(Some(2 * SEC), HOUR), IDLE_EXIT_QUIET_RECHECK);
+        // And never longer than the window it is standing in for: a daemon whose whole window is
+        // shorter than the short look is not held past a look it already has.
+        assert_eq!(
+            quiet_recheck(Some(2 * SEC), Duration::from_millis(600)),
+            Duration::from_millis(600)
+        );
+    }
+
+    /// Past the grace a hold is a monitor, a parked session or a queue with work in line - not
+    /// teardown - and the daemon stops opening the store twice a second for a hold that is not
+    /// going to lift.
+    #[test]
+    fn a_hold_older_than_the_grace_goes_back_to_the_long_look() {
+        assert_eq!(quiet_recheck(Some(61 * SEC), HOUR), 5 * MIN);
+        assert_eq!(quiet_recheck(Some(HOUR), HOUR), 5 * MIN);
+        // The same fraction of a short window the window's own decline takes.
+        assert_eq!(quiet_recheck(Some(61 * SEC), 8 * MIN), 2 * MIN);
     }
 }
 

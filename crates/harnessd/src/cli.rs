@@ -1729,7 +1729,7 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
     // `bash`, `read` `write` and jobs in the same place - and the protocol carries it nowhere.
     // The build is here for the same reason: a launcher that joins a daemon cannot tell from the
     // socket which binary it is, and a daemon that outlives its last session would be joined on
-    // the build it started with (see `Sessions::leave_when_quiet`).
+    // the build it started with (see `Sessions::closed_since`).
     if let Err(e) = letibot_sessionlog::placement::write_with_build(
         &cfg.socket,
         &cfg.placement.as_str(),
@@ -2236,6 +2236,22 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
         match Sessions::open_first_with_seat(&parts, cfg, registry.clone(), seat.clone()) {
             Ok(s) => s,
             Err(e) => {
+                // The registry entry for this session was made above, before the socket was bound,
+                // so one that is no longer here was CLOSED in the meantime: a head that reached the
+                // bound socket with a stop while the vocabulary was still loading. That is not a
+                // start that failed - it is the fact the idle exit leaves on, this daemon holding
+                // nothing it was started for, arriving before the start finished. So it goes the
+                // same way. `boot.failed` would tell the head the daemon crashed and write a failed
+                // start for the next one to read as a crash, for a session that was stopped.
+                if registry.get(&session_id).is_none() {
+                    eprintln!(
+                        "  exiting: session {session_id} was closed while this daemon was \
+                         starting; every session is in the store"
+                    );
+                    daemon.shutdown();
+                    lifeline.stopped();
+                    return Ok(0);
+                }
                 let why = boot.failed(e.to_string());
                 // A head on its way to this socket is owed the reason rather than the fact: the socket
                 // is bound before the session opens, so a brief can already be queued behind an open
