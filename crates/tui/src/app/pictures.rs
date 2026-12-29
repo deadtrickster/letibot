@@ -232,8 +232,8 @@ impl App {
         // After the popup is open, because opening one closes the last and closing gives back what
         // that view held - this picture's bytes are not the previous view's to free. The box is the
         // one the conversation drew it in, so the terminal is already holding it at that size. A
-        // picture the transcript drew as a summary line was never uploaded: the viewer uploads it.
-        if self.images_sent.contains_key(&r.id) {
+        // picture that is not placed there may not be held at all: the viewer uploads it.
+        if self.glass.is_placed(r.id) {
             self.pictures.adopt(r.id, r.cells);
         }
     }

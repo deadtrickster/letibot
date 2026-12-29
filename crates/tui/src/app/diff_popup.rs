@@ -234,6 +234,7 @@ impl App {
         {
             let place = self.mermaid_card_place(*id, px);
             self.image_uploads.push(place);
+            self.note_thumbnail_back(*id);
             self.pictures = rano::term::Pictures::new(self.proto);
             self.picture_fixed = None;
             self.diff_popup = None;
@@ -249,6 +250,9 @@ impl App {
         let want: Vec<rano::term::Picture> = back.into_iter().collect();
         for bytes in self.pictures.sync(&want) {
             self.image_uploads.push(bytes);
+        }
+        if let Some(PopupBody::Picture { id, .. }) = &body {
+            self.note_thumbnail_back(*id);
         }
         // The book goes with the view: `sync` keeps the id it just placed, and a thumbnail left in
         // the book would be deleted by the next close. rano has no way to let an id go quietly.

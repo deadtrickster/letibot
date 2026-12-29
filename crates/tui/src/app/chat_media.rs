@@ -71,6 +71,12 @@ impl Media {
         t
     }
 
+    /// The picture behind an image id, base64, with its pixels.
+    pub(crate) fn picture_png(&self, id: u32) -> Option<((u32, u32), String)> {
+        let h = self.held.values().find(|h| h.id == id)?;
+        Some((h.px, letibot_transcript::media::encode_base64(&h.bytes)))
+    }
+
     /// Drop the pictures drawn longest ago until the cache is inside both caps. The terminal is
     /// told too: an id it still holds is memory nothing will free once the rows that named it are
     /// gone.
@@ -252,19 +258,8 @@ impl App {
         }
         let id = rano::term::graphics::image_id(&format!("blob:{blob}"));
         let px = (px.0.unwrap_or(0), px.1.unwrap_or(0));
-        let mut uploads = Vec::new();
-        if self
-            .images_sent
-            .insert(id, (Some(px.0), Some(px.1)))
-            .is_none()
-        {
-            let box_cols = rano::term::graphics::image_box(self.cfg.width);
-            let px_in = ((px.0 > 0).then_some(px.0), (px.1 > 0).then_some(px.1));
-            let (cols, rows) = rano::term::graphics::image_cells(px_in.0, px_in.1, box_cols);
-            let b64 = letibot_transcript::media::encode_base64(&bytes);
-            uploads.push(self.wrap_picture(&rano::term::graphics::image_upload(id, &b64)));
-            uploads.push(self.wrap_picture(&rano::term::graphics::image_place(id, cols, rows)));
-        }
+        let b64 = letibot_transcript::media::encode_base64(&bytes);
+        self.send_picture(id, (Some(px.0), Some(px.1)), &b64);
         self.media.held.insert(
             blob.to_string(),
             Held {
@@ -274,8 +269,11 @@ impl App {
                 used: Cell::new(self.media.now()),
             },
         );
-        self.media.evict(&mut uploads, &mut self.images_sent);
-        self.image_uploads.extend(uploads);
+        let mut freed = Vec::new();
+        self.media.evict(&mut freed, &mut self.images_sent);
+        for del in freed {
+            self.image_uploads.push(self.wrap_picture(&del));
+        }
         // The rows of a picture are drawn from the cache, so the frame this filled is stale.
         self.invalidate_history();
     }

@@ -642,6 +642,14 @@ impl MermaidCards {
         })
     }
 
+    /// The PNG behind an image id, base64, with its pixels.
+    pub(crate) fn picture_png(&self, id: u32) -> Option<((u32, u32), &str)> {
+        self.cards.values().find_map(|s| match s {
+            State::Held(h) if h.id == id => Some((h.px, &*h.png)),
+            _ => None,
+        })
+    }
+
     /// Whether any card still draws the picture under `id`: one download of the same diagram in
     /// two replies is two cards and one image, and neither may free the other's bytes.
     pub(crate) fn holds_image(&self, id: u32) -> bool {
@@ -1162,14 +1170,7 @@ impl App {
     /// box those rows use. Same two kitty commands every inline picture goes through; a picture
     /// taller than the card's rows is placed with the source rectangle the card shows.
     fn upload_mermaid_picture(&mut self, id: u32, base64: &str, px: (u32, u32)) {
-        if self.images_sent.contains_key(&id) {
-            return;
-        }
-        self.images_sent.insert(id, (Some(px.0), Some(px.1)));
-        let upload = rano::term::graphics::image_upload(id, base64);
-        self.image_uploads.push(self.wrap_picture(&upload));
-        let place = self.mermaid_card_place(id, px);
-        self.image_uploads.push(place);
+        self.send_picture(id, (Some(px.0), Some(px.1)), base64);
     }
 
     /// The wrapped placement of a card picture at this frame's width: what the upload, a resize
@@ -1236,7 +1237,7 @@ impl App {
             // places them at the pane's, so the book starts at the card's.
             let width = crate::ui::transcript::mermaid::card_width(self.cfg.width);
             let card = crate::ui::transcript::mermaid::card(px, width);
-            if self.images_sent.contains_key(&id) {
+            if self.glass.is_placed(id) {
                 self.pictures.adopt(id, (card.cols, card.rows));
             }
             return;

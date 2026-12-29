@@ -1540,6 +1540,7 @@ mod filter;
 mod find;
 mod fork_card;
 mod ghlinks;
+mod glass;
 mod header_ctx;
 mod header_fit;
 mod header_rate;
