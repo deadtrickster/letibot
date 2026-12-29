@@ -2008,6 +2008,11 @@ pub enum DoorPlace {
         position: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         depth: Option<u64>,
+        /// The door's own estimate of how long this wait runs to the first token, in ms: what it
+        /// said on the queued comment, or what its `GET /sched/eta` answered for this request.
+        /// Additive: an older head draws the place without it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        eta_ms: Option<u64>,
     },
     Restoring {
         tier: String,

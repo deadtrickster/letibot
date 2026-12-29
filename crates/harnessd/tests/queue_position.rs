@@ -28,6 +28,9 @@ enum Act {
     /// `: queued p/8` from 8 down to 1, 400 ms apart, then seated and answered: about 3.5 s,
     /// past the first byte (1 s) and the answer budget (2 s).
     Moving,
+    /// `: queued p/8 eta <ms>` with the estimate falling as the line drains: the door says the
+    /// wait itself, on the comment it already sends.
+    MovingWithEta,
     /// `: queued 3/8` every 200 ms for 5 s, then seated and answered.
     Still,
     /// The same still line, and then the door closes the connection with no seat given.
@@ -99,6 +102,12 @@ fn play(s: &mut TcpStream, act: Act) {
         Act::Moving => {
             for p in (1..=8).rev() {
                 say(&format!(": queued {p}/8"));
+                std::thread::sleep(Duration::from_millis(400));
+            }
+        }
+        Act::MovingWithEta => {
+            for p in (1..=8).rev() {
+                say(&format!(": queued {p}/8 eta {}", p * 1_000));
                 std::thread::sleep(Duration::from_millis(400));
             }
         }
@@ -274,7 +283,8 @@ fn a_queue_is_waited_out_moving_or_still_and_a_cut_one_is_sent_again() {
         rec.places.first(),
         Some(&DoorPlace::Queued {
             position: 8,
-            depth: Some(8)
+            depth: Some(8),
+            eta_ms: None
         }),
         "{:?}",
         rec.places
@@ -282,9 +292,46 @@ fn a_queue_is_waited_out_moving_or_still_and_a_cut_one_is_sent_again() {
     assert!(
         rec.places.contains(&DoorPlace::Queued {
             position: 1,
-            depth: Some(8)
+            depth: Some(8),
+            eta_ms: None
         }),
         "{:?}",
+        rec.places
+    );
+
+    // Scenario 1b: the same line, and the door says on each comment how long the wait runs. The
+    // number reaches the head on the place, which is what puts it beside `queued #N of M`.
+    fake.set(Act::MovingWithEta);
+    let rec = drive(&parts, config(&scratch, "eta"), |client, rx| {
+        client
+            .prompt(0, "say hello")
+            .expect("the prompt is accepted");
+        let mut rec = Rec::default();
+        watch(rx, &mut rec, |rec| rec.ended >= 1);
+        rec
+    });
+    assert_eq!(rec.failed, Vec::<String>::new(), "warnings: {:?}", rec.said);
+    assert!(
+        rec.places.iter().any(|p| matches!(
+            p,
+            DoorPlace::Queued {
+                eta_ms: Some(3_000),
+                ..
+            }
+        )),
+        "the door's estimate reached the head: {:?}",
+        rec.places
+    );
+    assert!(
+        rec.places.iter().any(|p| matches!(
+            p,
+            DoorPlace::Queued {
+                position: 1,
+                eta_ms: Some(1_000),
+                ..
+            }
+        )),
+        "and moves with the line: {:?}",
         rec.places
     );
 
@@ -316,7 +363,8 @@ fn a_queue_is_waited_out_moving_or_still_and_a_cut_one_is_sent_again() {
         assert!(
             rec.places.contains(&DoorPlace::Queued {
                 position: 3,
-                depth: Some(8)
+                depth: Some(8),
+                eta_ms: None
             }),
             "{tag}: {:?}",
             rec.places

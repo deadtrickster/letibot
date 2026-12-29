@@ -410,6 +410,20 @@ mod said {
         }
     }
 
+    /// The door's own place for this request, with the estimate of the wait it carries: its queued
+    /// comment, or the answer to its `GET /sched/eta`.
+    pub fn door_place(position: u64, depth: u64, eta_ms: Option<u64>) -> SessionEvent {
+        SessionEvent::DoorQueue {
+            host: "lab2x1".into(),
+            queued: position,
+            place: Some(letibot_sessionlog::DoorPlace::Queued {
+                position,
+                depth: Some(depth),
+                eta_ms,
+            }),
+        }
+    }
+
     /// The operator's own frame: a 32k prompt, 2k of it cached, estimated by the daemon.
     pub fn prefill_frame(processed: u64) -> SessionEvent {
         SessionEvent::PromptProgress {
@@ -804,6 +818,41 @@ fn the_live_row_is_clocked_from_its_own_phase() {
         since(&p) >= prefill_began,
         "the queue is not the prefill: {p}"
     );
+
+    hub.publish(said::round_ends("t-progress", true));
+    hub.publish(said::turn_ends("t-progress"));
+    wait_progress(addr, &model, "the turn over", |p| p.is_null());
+}
+
+/// The seat row carries the door's estimate of the wait as `eta_ms`, an additive key: a door that
+/// says no estimate leaves it out, and a door whose number moves moves the row.
+#[test]
+fn the_seat_row_carries_the_doors_estimate_of_the_wait() {
+    let _env = lock_env();
+    let world = World::start("progeta", vec![Script::Text("unused".into())]);
+    expose(&world);
+    let stub = NotifyStub::start();
+    let addr = start_server_notifying(&world, &stub);
+    let model = model_id(&world);
+    wait_until("the watch head attaches", || watch_attached(&world));
+    let hub = hub(&world);
+    let test_began = now_ms();
+
+    hub.publish(said::round_of("t-progress", test_began));
+    hub.publish(said::sent());
+    // A depth with no place carries no estimate, and the key is simply not there.
+    hub.publish(said::door_queue(3));
+    let p = wait_progress(addr, &model, "the door's queue", |p| p["phase"] == "seat");
+    assert!(p.get("eta_ms").is_none(), "nothing was invented: {p}");
+    hub.publish(said::door_place(3, 9, Some(100_000)));
+    let p = wait_progress(addr, &model, "the door's estimate", |p| {
+        p["phase"] == "seat" && p["eta_ms"] == 100_000
+    });
+    hub.publish(said::door_place(2, 9, Some(45_000)));
+    let p = wait_progress(addr, &model, "the estimate moving", |p| {
+        p["phase"] == "seat" && p["eta_ms"] == 45_000
+    });
+    assert_eq!(p["phase"], "seat", "{p}");
 
     hub.publish(said::round_ends("t-progress", true));
     hub.publish(said::turn_ends("t-progress"));

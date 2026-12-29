@@ -6094,9 +6094,18 @@ pub(crate) fn door_queue_event(
     use letibot_provider::queue_position::Seen;
     use letibot_sessionlog::DoorPlace;
     let (queued, place_now) = match place.seen {
-        Seen::Queued { position, depth } => {
-            (position.max(1), Some(DoorPlace::Queued { position, depth }))
-        }
+        Seen::Queued {
+            position,
+            depth,
+            eta_ms,
+        } => (
+            position.max(1),
+            Some(DoorPlace::Queued {
+                position,
+                depth,
+                eta_ms,
+            }),
+        ),
         Seen::Restoring { tier, done, total } => {
             (0, Some(DoorPlace::Restoring { tier, done, total }))
         }

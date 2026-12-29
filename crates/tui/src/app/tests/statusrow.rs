@@ -1720,6 +1720,7 @@ fn a_door_that_reports_our_place_says_it_and_the_restore() {
             place: Some(letibot_sessionlog::DoorPlace::Queued {
                 position: 3,
                 depth: Some(7),
+                eta_ms: None,
             }),
         },
     )));
@@ -1760,6 +1761,71 @@ fn a_door_that_reports_our_place_says_it_and_the_restore() {
     )));
     let row = a.turn_status(W);
     assert!(!row.contains("restoring"), "seated: {row}");
+}
+
+/// The door's estimate of what is left before the first token rides beside the place it stands
+/// in. It is the door's guess, so a row too narrow for both keeps the place and gives the guess
+/// up - and gives it up before the prompt size, the attempt and the wait's own clock.
+#[test]
+fn the_doors_estimate_of_the_wait_rides_beside_our_place() {
+    let (mut a, _hub) = conversation(true);
+    let seq = a.seq;
+    let door = |seq: u64, eta_ms| {
+        ServerFrame::Event(env_at(
+            seq,
+            61_000,
+            SessionEvent::DoorQueue {
+                host: "192.168.1.79:8084".into(),
+                queued: 3,
+                place: Some(letibot_sessionlog::DoorPlace::Queued {
+                    position: 3,
+                    depth: Some(7),
+                    eta_ms,
+                }),
+            },
+        ))
+    };
+    a.clock(1_000);
+    a.apply(ServerFrame::Event(env_at(
+        seq + 1,
+        1_000,
+        SessionEvent::FirstByte {
+            model: "darwin/darwin".into(),
+            host: "192.168.1.79:8084".into(),
+            tokens: 137_000,
+            cold: false,
+            attempt: 1,
+            of: 3,
+            deadline_ms: Some(120_000),
+        },
+    )));
+    a.clock(61_000);
+    a.apply(door(seq + 2, Some(100_000)));
+    let wide = a.turn_status(200);
+    assert!(
+        wide.contains("queued #3 of 7 at 192.168.1.79:8084 · first token ~1m40s"),
+        "the estimate sits beside the place: {wide}"
+    );
+    // A terminal of the usual width still has the estimate and the wait's own clock: what the row
+    // gives up to fit the door's guess is the attempt count, which says least about a wait.
+    let row = a.turn_status(80);
+    assert!(row.contains("queued #3 of 7"), "{row}");
+    assert!(row.contains("first token ~1m40s"), "{row}");
+    assert!(row.contains("1m00s"), "the wait's clock stays: {row}");
+    assert!(!row.contains("attempt 1 of 3"), "{row}");
+    // A wait the door puts under a second is said as a second, not as `~0s`.
+    a.apply(door(seq + 3, Some(900)));
+    let row = a.turn_status(80);
+    assert!(row.contains("first token ~1s"), "{row}");
+    // And a door that reports the place with no estimate says exactly what it said before.
+    a.apply(door(seq + 4, None));
+    let row = a.turn_status(80);
+    assert!(row.contains("queued #3 of 7"), "{row}");
+    assert!(!row.contains("first token"), "{row}");
+    // Narrower still: the place stands and the door's guess is what goes.
+    let narrow = a.turn_status(56);
+    assert!(narrow.contains("queued #3 of 7"), "{narrow}");
+    assert!(!narrow.contains("first token"), "{narrow}");
 }
 
 /// A fresh SEND is a new prompt out of the door, so a depth read for the attempt before it is a

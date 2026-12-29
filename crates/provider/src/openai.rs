@@ -1690,7 +1690,7 @@ impl OpenAiProvider {
         // stream while it has no answer is asked at each beat rather than here: the frame that says
         // so can be this round's own, and it is the byte that makes the next silence mean something.
         let dead = self.self_hosted.then_some(self.dead_connection);
-        let mut queue = Queue::start(self, &headers, silence);
+        let mut queue = Queue::start(self, &headers, silence, sent_payload.len());
         let lines = lines_off_thread(silent_body_unless(
             resp.into_body().into_reader(),
             silence,
@@ -1745,6 +1745,11 @@ impl OpenAiProvider {
             // No budget runs while the door says the request is still in its queue.
             if queue.wait.waiting() {
                 progress.moved();
+                // And while it stands there the door is asked how much longer the wait runs, so the
+                // head can say more than a position: one ask at a time, no fresher than ETA_ASK.
+                if let Some(ms) = queue.estimate.tick(&self.url) {
+                    queue.tell_eta(ms);
+                }
             }
             progress.check()?;
             let line = match lines.recv_timeout(BEAT) {
@@ -2011,11 +2016,159 @@ struct Queue<'a> {
     /// Set while the request waits for a seat: the body's silence bound is lifted.
     held: std::sync::Arc<std::sync::atomic::AtomicBool>,
     vitals: Vitals,
+    /// The door's own estimate of the wait, asked while the request stands in the line.
+    estimate: Estimate,
+}
+
+/// What a door's `GET /sched/eta` answered: the number, that it has no such route, or that it
+/// answered the route without an estimate this time.
+enum Est {
+    Has(u64),
+    NoneNow,
+    Absent,
+}
+
+/// Whether a door answers `GET /sched/eta` at all, decided by the first ask and kept for the
+/// process: a daemon with fifty sessions on one box asks a door that has no such route once, not
+/// fifty times, and one that answers it on its stream is asked once per wait either way.
+fn eta_routes() -> &'static std::sync::Mutex<std::collections::HashMap<String, bool>> {
+    static ROUTES: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, bool>>> =
+        std::sync::OnceLock::new();
+    ROUTES.get_or_init(Default::default)
+}
+
+fn eta_routes_to(door: &str) -> bool {
+    eta_routes()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(door)
+        .copied()
+        .unwrap_or(true)
+}
+
+fn eta_route(door: &str, answers: bool) {
+    eta_routes()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(door.to_string(), answers);
+}
+
+/// The door's estimate of how long the wait to the first token runs, asked while a request stands
+/// in its queue: one ask in flight at most, and the next no sooner than [`qp::ETA_ASK`] after the
+/// last. The read runs on a thread of its own so a box busy working its queue cannot hold this
+/// stream's beat; its answer is taken on a later one.
+struct Estimate {
+    /// The prompt size the estimate is asked about, from the serialised request.
+    n: u64,
+    /// Nothing is asked again: this is a door we do not host, one with no such route, or one that
+    /// already says the number on the line it sends for the place.
+    off: bool,
+    in_flight: Option<std::sync::mpsc::Receiver<Est>>,
+    next: Instant,
+}
+
+impl Estimate {
+    /// A door we do not host is never asked: its queue is not ours to read, and it has no route.
+    fn new(self_hosted: bool, n: u64) -> Estimate {
+        Estimate {
+            n,
+            off: !self_hosted,
+            in_flight: None,
+            next: Instant::now(),
+        }
+    }
+
+    /// One beat of the wait. `Some(ms)` when an answer arrived that the head has not read yet.
+    fn tick(&mut self, url: &str) -> Option<u64> {
+        use std::sync::mpsc::{TryRecvError, channel};
+        if self.off {
+            return None;
+        }
+        if let Some(rx) = &self.in_flight {
+            let est = match rx.try_recv() {
+                Ok(est) => est,
+                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Disconnected) => Est::NoneNow,
+            };
+            self.in_flight = None;
+            match est {
+                Est::Has(ms) => return Some(ms),
+                Est::NoneNow => return None,
+                Est::Absent => {
+                    self.off = true;
+                    eta_route(&authority_of(url), false);
+                    return None;
+                }
+            }
+        }
+        if Instant::now() < self.next {
+            return None;
+        }
+        let at = authority_of(url);
+        if !eta_routes_to(&at) {
+            self.off = true;
+            return None;
+        }
+        let (tx, rx) = channel();
+        let n = self.n;
+        std::thread::spawn(move || {
+            let _ = tx.send(eta_of_door(&at, n));
+        });
+        self.in_flight = Some(rx);
+        self.next = Instant::now() + crate::queue_position::ETA_ASK;
+        None
+    }
+}
+
+/// The door's address the estimate is asked at, the same `host:port` the round's own host carries.
+fn authority_of(url: &str) -> String {
+    crate::reach::authority(url).unwrap_or_else(|| url.to_string())
+}
+
+/// `GET /sched/eta` for a prompt of `n` tokens. The bounds are a probe's: the box is busy, and a
+/// slow answer is worth less than the beat this wait runs on.
+fn eta_of_door(at: &str, n: u64) -> Est {
+    let Ok(mut ep) = letibot_http::Endpoint::parse(at) else {
+        return Est::Absent;
+    };
+    ep.connect_timeout = Duration::from_millis(800);
+    ep.read_timeout = Duration::from_secs(2);
+    let path = if n > 0 {
+        format!("{}?n={n}", crate::queue_position::ETA_PATH)
+    } else {
+        crate::queue_position::ETA_PATH.to_string()
+    };
+    match letibot_http::get(&ep, &path) {
+        Ok(body) => {
+            let Ok(text) = body.read_to_string() else {
+                return Est::Absent;
+            };
+            let Ok(v) = serde_json::from_str::<Value>(&text) else {
+                return Est::Absent;
+            };
+            match crate::queue_position::eta_of(&v) {
+                Some(ms) => Est::Has(ms),
+                // The route is there and says it has nothing to say now: ask again on the beat.
+                None if v.get("known").is_some() || v.get("eta_ms").is_some() => Est::NoneNow,
+                None => Est::Absent,
+            }
+        }
+        // A route the door answered with a status is a route it does not have. A box that did not
+        // answer at all is busy or gone, which says nothing about its routes.
+        Err(letibot_http::HttpError::Status { .. }) => Est::Absent,
+        Err(_) => Est::NoneNow,
+    }
 }
 
 impl<'a> Queue<'a> {
-    /// The wait from the response head on, with the admission headers already read.
-    fn start(p: &'a OpenAiProvider, headers: &[(String, String)], silence: Duration) -> Queue<'a> {
+    /// The wait from the response head on, with the admission headers already read. `payload_bytes`
+    /// is the request as it went out, which is what the door's estimate is asked about.
+    fn start(
+        p: &'a OpenAiProvider,
+        headers: &[(String, String)],
+        silence: Duration,
+        payload_bytes: usize,
+    ) -> Queue<'a> {
         use crate::queue_position as qp;
         let get = |name: &str| {
             headers
@@ -2031,6 +2184,7 @@ impl<'a> Queue<'a> {
             outcome: "failed",
             held: Default::default(),
             vitals: Vitals::new(&p.url, silence),
+            estimate: Estimate::new(p.self_hosted, qp::prompt_tokens(payload_bytes)),
         };
         if let Some(seen) = qp::from_headers(get(qp::POSITION_HEADER), get(qp::DEPTH_HEADER)) {
             q.observe(seen);
@@ -2039,11 +2193,53 @@ impl<'a> Queue<'a> {
     }
 
     fn observe(&mut self, seen: crate::queue_position::Seen) {
+        // A door that puts the estimate on the line it already sends is not asked for one.
+        if matches!(
+            seen,
+            crate::queue_position::Seen::Queued {
+                eta_ms: Some(_),
+                ..
+            }
+        ) {
+            self.estimate.off = true;
+        }
         let changed = self.wait.observe(&seen, Instant::now());
+        // The number the head is told is the one the wait holds: a place restated by a door that
+        // says no estimate keeps the one we asked for, rather than blinking out of the row.
+        let seen = match seen {
+            crate::queue_position::Seen::Queued {
+                position,
+                depth,
+                eta_ms,
+            } => crate::queue_position::Seen::Queued {
+                position,
+                depth,
+                eta_ms: eta_ms.or(self.wait.eta()),
+            },
+            other => other,
+        };
         self.held
             .store(self.wait.waiting(), std::sync::atomic::Ordering::SeqCst);
         if changed && let Some(notes) = self.notes {
             let said = seen.said();
+            notes(
+                Heard::Queue(crate::queue_position::Place {
+                    host: self.host.clone(),
+                    seen,
+                }),
+                said,
+            );
+        }
+    }
+
+    /// The estimate moved on its own - the answer to our own ask, not a line the door sent. The
+    /// head is told the place it already stands in with the new number on it.
+    fn tell_eta(&mut self, ms: u64) {
+        let Some(seen) = self.wait.eta_said(ms) else {
+            return;
+        };
+        if let Some(notes) = self.notes {
+            let said = format!("{} in about {}s", seen.said(), ms / 1_000);
             notes(
                 Heard::Queue(crate::queue_position::Place {
                     host: self.host.clone(),
