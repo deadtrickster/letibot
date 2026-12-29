@@ -12,7 +12,8 @@ use letibot_transcript::OfferKind;
 use letibot_transcript::offer::Offered;
 use rano::style::Role;
 
-use crate::ui::transcript::line_cards::{CLICK, Card};
+use crate::ui::render::{trim_to, visible_width};
+use crate::ui::transcript::line_cards::{CLICK, Card, CardLine};
 
 /// The card for an offer row: its headline, the lead accented, the popup titled by the headline.
 pub(crate) fn offer_card(kind: OfferKind, title: &str) -> Card {
@@ -43,6 +44,14 @@ pub(crate) fn offer_card(kind: OfferKind, title: &str) -> Card {
 pub(crate) fn mark_at(items: &[SnapshotItem], k: usize) -> Option<&'static str> {
     Offered::of(items.get(k)?.item.as_ref()?)?
         .mark(items[k + 1..].iter().filter_map(|it| it.item.as_ref()))
+}
+
+/// The offer's one line in `cols`. The mark is kept whole and the headline gives up the columns: a
+/// long note name would otherwise hide that the note was read.
+pub(crate) fn offer_line(o: &Offered, mark: Option<&str>, cols: usize) -> CardLine {
+    let room = cols.saturating_sub(mark.map_or(0, |m| visible_width(m) + 3));
+    let head = o.title.lines().next().unwrap_or("").trim();
+    offer_card(o.offer, &marked(&trim_to(head, room), mark)).cut(cols)
 }
 
 /// An offer's headline with its take-up mark.

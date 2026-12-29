@@ -525,3 +525,37 @@ fn a_drawn_offer_card_is_marked_when_the_load_lands() {
     let marked = "rust-skills (0.41) · loaded · click for details";
     assert_eq!(rows_with(&a.screen(100, 30), marked).len(), 1);
 }
+
+/// A headline too long for the row gives up its own columns, never the mark's.
+#[test]
+fn a_long_offer_keeps_its_mark_on_a_narrow_screen() {
+    let name = format!("{}.md", "how-a-release-is-built-".repeat(5));
+    let offer = letibot_transcript::offer::Offered {
+        offer: letibot_transcript::OfferKind::Note,
+        target: format!("/n/{name}"),
+        title: format!("note offered: {name} (0.33)"),
+        score: 0.33,
+        body: String::new(),
+    };
+    let read = letibot_transcript::TranscriptItem::Assistant {
+        text: String::new(),
+        tool_calls: vec![letibot_transcript::ToolCall {
+            id: "c1".into(),
+            name: "read".into(),
+            arguments: serde_json::json!({"path": offer.target}).to_string(),
+        }],
+        truncated: false,
+    };
+    let hub = Hub::new("s");
+    hub.append_row("s#t1:0", "k", "00", &offer.row("[note offer] x".into()));
+    hub.append_row("s#t1:1", "k", "00", &read);
+    let mut a = app();
+    a.apply(hello("s", vec![brief("s", "one", false)], hub.snapshot()));
+    let screen = a.screen(80, 30);
+    let row = screen.iter().find(|l| l.contains("note offered:"));
+    assert!(
+        row.is_some_and(|l| l.contains("… · read")),
+        "{}",
+        screen.join("\n")
+    );
+}
