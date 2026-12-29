@@ -11,9 +11,7 @@
 
 use std::collections::HashMap;
 
-use letibot_transcript::{
-    NoticeKind, Speaker, SystemOrigin, ToolOutcome, TranscriptItem, UserPart,
-};
+use letibot_transcript::{Speaker, SystemOrigin, ToolOutcome, TranscriptItem, UserPart};
 
 /// What the block is, on the line Claude Code reads first. It has to say both that this is not the
 /// operator's words now and that the engine never saw any of it.

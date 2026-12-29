@@ -476,7 +476,7 @@ fn the_load() -> letibot_transcript::TranscriptItem {
 /// skill, with the words the model was sent and the skill's body one click away.
 #[test]
 fn a_stored_offer_row_is_drawn_as_its_card_and_opens_its_body() {
-    use super::redcard::rows_with;
+    use super::redcard::{holds, popup_text, rows_with};
     for w in [80, 200] {
         let hub = Hub::new("s");
         hub.append_row("s#t1:0", "k", "00", &stored_offer());
