@@ -1171,6 +1171,7 @@ impl Harness {
             return Err(e);
         }
         let before = self.measure_resident().tokens;
+        self.rolling_stop_piece();
         self.compacting = true;
         // A compaction forks, so the turn that follows begins on a record: the `steer_` input's
         // `after` says so, and a `compact_` layer's `wait` takes it back inside.

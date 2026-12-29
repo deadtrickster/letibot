@@ -363,14 +363,19 @@ struct Composed {
 }
 
 impl Harness {
-    /// A turn is starting: a piece in flight is stopped, and the pause it ends is recorded.
-    pub(crate) fn rolling_turn_starts(&mut self) {
+    /// Stop the piece and the shadow extension in flight: a turn or a fold needs the door.
+    pub(crate) fn rolling_stop_piece(&mut self) {
         self.shadow_turn_starts();
         if let Some(r) = self.rolling.running.take() {
             let key = (r.job.transcript_id.clone(), r.job.chunk.from);
             *self.rolling.preempted.entry(key).or_insert(0) += 1;
             // Dropping it sets the flag; the thread frees the door when the request returns.
         }
+    }
+
+    /// A prompt is starting: a piece in flight is stopped, and the pause it ends is recorded.
+    pub(crate) fn rolling_turn_starts(&mut self) {
+        self.rolling_stop_piece();
         if let Some(since) = self.rolling.idle_since.take() {
             let gap = since.elapsed();
             if gap >= PAUSE {
@@ -382,7 +387,7 @@ impl Harness {
         }
     }
 
-    /// A turn has ended: the session is idle from now.
+    /// A prompt has ended: the session is idle from now.
     pub(crate) fn rolling_turn_ends(&mut self) {
         self.rolling.idle_since = Some(Instant::now());
         self.rolling_watch_tick(false);

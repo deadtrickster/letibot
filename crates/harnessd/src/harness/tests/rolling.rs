@@ -485,6 +485,59 @@ fn a_turn_stops_a_piece_in_flight() {
     assert!(stored.is_empty(), "a stopped piece stores nothing");
 }
 
+/// A wake through the turn tail that finds nothing to say, as a ring with no news behind it does.
+fn empty_wake(h: &mut Harness) {
+    let out = crate::turn_tail::run_turn(
+        h,
+        &mut crate::turn_tail::Bare,
+        crate::turn_tail::Door::Wake,
+        |h| h.wake(),
+    );
+    assert!(out.is_none(), "the wake had nothing to say");
+}
+
+/// A wake with nothing to say is not a turn: a session rung every few seconds still reaches its
+/// pause, and a piece in flight runs on.
+#[test]
+fn an_empty_wake_neither_ends_the_pause_nor_stops_a_piece() {
+    let dir = Scratch::new("rc-l1-wake");
+    let (mut h, _asked) = session(&dir, "s-rc-wake", true);
+    h.rolling_force(true);
+    talk(&mut h, 0, 24);
+    h.cfg.context_window = Some(120_000);
+    h.rolling_idle_for(Duration::from_secs(30));
+    for _ in 0..3 {
+        empty_wake(&mut h);
+    }
+    assert!(h.rolling_due(), "the pause outlived the empty wakes");
+    let from = h
+        .rolling_next_job(false)
+        .expect("the chunk is still unwritten")
+        .chunk
+        .from;
+    empty_wake(&mut h);
+    assert!(h.rolling_running(), "an empty wake leaves the piece alone");
+    assert_eq!(h.rolling_preempted(from), 0);
+    talk(&mut h, 24, 1);
+    assert!(!h.rolling_running(), "a prompt still stops it");
+    assert_eq!(h.rolling_preempted(from), 1);
+    assert!(!h.rolling_due(), "and a new pause starts from its end");
+}
+
+/// A fold takes the door from a piece in flight, whichever door asked for the fold.
+#[test]
+fn a_fold_stops_a_piece_in_flight() {
+    let dir = Scratch::new("rc-l1-fold-stop");
+    let (mut h, _asked) = session(&dir, "s-rc-fold-stop", true);
+    h.rolling_force(true);
+    talk(&mut h, 0, 24);
+    h.cfg.context_window = Some(120_000);
+    h.rolling_idle_for(Duration::from_secs(30));
+    assert!(h.rolling_due(), "a pause starts a piece");
+    h.compact().expect("the fold lands");
+    assert!(!h.rolling_running(), "the fold stopped the piece");
+}
+
 /// A gap that survives the re-ask is patched in by the harness: the names later turns used are
 /// appended to the stored record, and the row says `patched`.
 #[test]
