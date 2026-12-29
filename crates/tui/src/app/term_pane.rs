@@ -339,7 +339,7 @@ impl TermPane {
     /// This pane as an OSC 3008 context, when it is one: the type its command opens, and the
     /// daemon's number. `None` while the number has not arrived, once the operator has left with
     /// `ctrl-\` (the program runs, the screen does not have it), and for a command that is not
-    /// somewhere else — see [`context_kind`].
+    /// somewhere else - see [`context_kind`].
     pub(crate) fn context(&self) -> Option<(&'static str, u32)> {
         if self.detached {
             return None;
@@ -349,7 +349,7 @@ impl TermPane {
 }
 
 impl App {
-    /// The context the head should have open on the glass right now — [`TermPane::context`], read
+    /// The context the head should have open on the glass right now - [`TermPane::context`], read
     /// through whichever pane this head holds.
     pub(crate) fn pane_context(&self) -> Option<(&'static str, u32)> {
         self.term.as_ref().and_then(TermPane::context)
@@ -357,8 +357,8 @@ impl App {
 }
 
 /// What kind of place a `!term` line opens, in the UAPI.15 words a terminal tints on: `remote`,
-/// `vm` or `container`. `None` is no context, and that is the common answer — an editor or a local
-/// shell is not somewhere else, and a tint for it would teach the person to ignore the tint.
+/// `vm` or `container`. `None` is no context, and that is the common answer - an editor or a
+/// local shell is not somewhere else, and a tint for it would teach the person to ignore the tint.
 ///
 /// The first word decides, and only the first: parsing an `ssh` command line for its host would
 /// mean understanding quoting, `-o ProxyCommand`, aliases and `~/.ssh/config`, and `type=` is all a
@@ -390,7 +390,7 @@ pub(crate) fn pane_context_start(id: &str, kind: &str) -> Vec<u8> {
 }
 
 /// OSC 3008 `end=`: the context is over. It goes out on every way a pane leaves, including the
-/// head's own exit — Ghostty keeps the context stack across a reset, so a tint with no `end=`
+/// head's own exit - Ghostty keeps the context stack across a reset, so a tint with no `end=`
 /// outlives the shell it was opened for.
 pub(crate) fn pane_context_end(id: &str) -> Vec<u8> {
     format!("\x1b]3008;end={}\x1b\\", context_id_text(id)).into_bytes()
