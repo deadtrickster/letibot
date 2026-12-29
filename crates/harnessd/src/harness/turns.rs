@@ -4108,6 +4108,7 @@ impl Harness {
         self.connect_ending = None;
         let outcome = loop {
             self.sync_immediate_modes();
+            self.settle_queued_mode_asks();
             // An edited deadline is the next attempt's, not only the next round's.
             self.follow_leticode();
             // The operator's own line, answered before the attempt rather than after
@@ -5177,7 +5178,31 @@ impl Harness {
         }
     }
 
+    /// Answer the asks for the `allow-all` in force that were queued before this turn began, which
+    /// the hub's immediate door never saw. The rest wait for the reader.
+    fn settle_queued_mode_asks(&self) {
+        use letibot_sessionlog::hub::CommandKind;
+        use letibot_tools::mode::Mode;
+        if self.cfg.mode.name != Mode::ALLOW_ALL_HERE.name {
+            return;
+        }
+        let in_force = |kind: &CommandKind| {
+            matches!(kind, CommandKind::ModeConfirm { name, .. }
+                if Mode::parse(name).is_ok_and(|m| m.name == Mode::ALLOW_ALL.name))
+        };
+        while let Some(cmd) = self.hub.try_command_for_running_turn(in_force) {
+            super::settle_if_in_force(
+                &self.hub,
+                Mode::ALLOW_ALL,
+                self.cfg.mode,
+                &cmd.head_id,
+                &cmd.client_request_id,
+            );
+        }
+    }
+
     pub(crate) fn apply_queued_mode(&mut self) {
+        self.settle_queued_mode_asks();
         while let Some(cmd) = self.hub.try_mode_command() {
             let letibot_sessionlog::hub::CommandKind::Mode { name, consented } = &cmd.kind else {
                 continue;

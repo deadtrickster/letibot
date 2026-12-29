@@ -200,6 +200,32 @@ pub(crate) fn a_programs_head(hub: &Hub, head: &str) -> bool {
         .is_some_and(|kind| !crate::waiting::a_persons_head(&kind))
 }
 
+/// Settle an ask for the `allow-all` a session already stands at on a person's word: there is
+/// nothing left to consent to. False when the ask is for anything else. The one answer for the
+/// session's own reader and for the hub's door while a turn holds that reader.
+pub(crate) fn settle_if_in_force(
+    hub: &Hub,
+    asked: letibot_tools::mode::Mode,
+    at: letibot_tools::mode::Mode,
+    from_head: &str,
+    client_request_id: &str,
+) -> bool {
+    use letibot_tools::mode::Mode;
+    if asked.name != Mode::ALLOW_ALL.name || at.name != Mode::ALLOW_ALL_HERE.name {
+        return false;
+    }
+    hub.push_frame(letibot_sessionlog::protocol::ServerFrame::ModeSettled {
+        session_id: hub.session_id(),
+        req_id: format!("{from_head}:{client_request_id}"),
+        client_request_id: client_request_id.to_string(),
+        name: at.name.to_string(),
+        applied: true,
+        answer: "nobody".into(),
+        said: format!("this session is already at `{}`", at.name),
+    });
+    true
+}
+
 /// The last failed turn's request, kept so `/retry` can re-ask it exactly as it stood
 /// without adding a user row, notice row or steering text to the transcript.
 ///
@@ -1915,19 +1941,7 @@ impl Harness {
             return Ok(());
         }
         // Already standing there on a person's word: there is nothing left to consent to.
-        if mode.name == letibot_tools::mode::Mode::ALLOW_ALL.name
-            && self.cfg.mode.name == letibot_tools::mode::Mode::ALLOW_ALL_HERE.name
-        {
-            self.hub
-                .push_frame(letibot_sessionlog::protocol::ServerFrame::ModeSettled {
-                    session_id: session,
-                    req_id,
-                    client_request_id: client_request_id.to_string(),
-                    name: self.cfg.mode.name.to_string(),
-                    applied: true,
-                    answer: "nobody".into(),
-                    said: format!("this session is already at `{}`", self.cfg.mode.name),
-                });
+        if settle_if_in_force(&self.hub, mode, self.cfg.mode, from_head, client_request_id) {
             return Ok(());
         }
         let asked = self
