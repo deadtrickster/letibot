@@ -46,9 +46,15 @@ match that plan and what was chosen instead. Nothing from rano is vendor-copied 
    wire and store change. The chosen route: the head routes a `FileRef` whose name ends
    `.stl`/`.obj`/`.3mf`/`.mp4`/`.m4v`/`.webm`/`.mkv` to a card and reads the path at load time
    (models only; a video is handed to ffmpeg by path and its bytes stay on disk). For a name that
-   says nothing the head sniffs the bytes (`App::media_seen` caches what each path's bytes said, up
-   to 16 MiB whole or 4 KiB for a signature) — the doc's "attachment whose bytes `stl::parse`
-   accepts" rule still holds, at the cost of one cached read per unknown path.
+   says nothing - no extension at all - the head sniffs the bytes (`App::media_seen` caches what
+   each path's bytes said, up to 16 MiB whole or 4 KiB for a signature); a name with any other
+   extension answers for the file, so a `.go` or `.md` source file is never read as a mesh because
+   one of its lines happens to start `f ` (2026-12-29: `server.go` was sniffed as an OBJ and its
+   chip printed `the OBJ has no faces`). The OBJ guess reads the file as a whole: three-or-four
+   number `v` lines, `f` lines of vertex refs, and nine lines in ten that are OBJ statements.
+   A card also records whether a name or a mime *claimed* the media: a guess off the bytes that
+   fails to load is an ordinary file chip (name and size, no glyph, no parser's words), while a
+   claimed `.obj` that will not parse still says why.
 2. **Tool results name files by their call target, not a new media type.**
    `TranscriptItem::ToolResult::media` feeds `media_in_order` and every provider's multimodal
    request; putting a model or a video there would send megabytes of non-image bytes to the model.
@@ -92,7 +98,16 @@ match that plan and what was chosen instead. Nothing from rano is vendor-copied 
 - `obj_and_3mf_attachments_reach_the_same_card` — both local parsers reach rano's viewer (12 facets,
   2 × 2 × 2 mm).
 - `a_tool_result_that_read_a_model_gets_a_card` — `read` round target routing.
-- `an_unnamed_stl_is_routed_by_its_bytes` — byte sniffing of a `.dat` file.
+- `an_unnamed_stl_is_routed_by_its_bytes` — byte sniffing of a file with no extension.
+- `the_obj_guess_reads_the_whole_file_not_one_line_of_it` — a `v `/`f ` pair inside source text is
+  not a mesh; a real OBJ with no name is, and a `.go`/`.md` name is never sniffed.
+- `a_read_round_over_a_source_file_is_never_a_model_card` and
+  `a_source_attachment_is_never_sniffed_as_a_model` — the tool-result and `FileRef` routes are both
+  gated by the name.
+- `an_unnamed_obj_is_routed_by_its_bytes` — the strict OBJ guess still takes a real OBJ.
+- `a_broken_obj_that_claims_its_name_shows_the_parser_error` — a claimed `.obj` owns its failure.
+- `a_failed_byte_guess_is_an_ordinary_file_chip` — a guess that will not parse shows name and size
+  only, with no model glyph and none of the parser's words.
 - `the_chip_fallback_names_the_model_and_its_box` — `Proto::None`: one line, no placeholder, no
   upload.
 - `a_video_attachment_is_routed_to_a_video_chip` — video routing and chip.

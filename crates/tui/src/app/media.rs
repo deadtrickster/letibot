@@ -100,6 +100,10 @@ pub(crate) struct MediaSpec {
     pub(crate) name: String,
     pub(crate) kind: MediaKind,
     pub(crate) source: Source,
+    /// Whether a name or a mime claims this media, as opposed to a guess made from its bytes.
+    /// A guess that fails to load leaves an ordinary file behind; only a claim may show the
+    /// parser's words.
+    pub(crate) claimed: bool,
 }
 
 /// The facts a model's chip and status line state, read from the parsed mesh.
@@ -188,7 +192,12 @@ impl MediaCard {
         };
         let name = &self.spec.name;
         if let Some(why) = &self.failed {
-            return format!("{glyph} {name} · {size} · {why}");
+            if self.shows_failure() {
+                return format!("{glyph} {name} · {size} · {why}");
+            }
+            // A model guessed from loose bytes that would not parse was never a model: name
+            // and size, no glyph and none of the parser's words.
+            return format!("{name} · {size}");
         }
         match self.spec.kind {
             MediaKind::Model(format) => match &self.model {
@@ -207,6 +216,13 @@ impl MediaCard {
                 duration_said(self.video.duration)
             ),
         }
+    }
+
+    /// Whether a failed load is the reader's news. A name or a mime that claimed this media owns
+    /// the reason it did not load, and so does a video, whose magic bytes are a claim in
+    /// themselves; a model guessed from loose text is just a file when it does not parse.
+    pub(crate) fn shows_failure(&self) -> bool {
+        self.failed.is_some() && (self.spec.claimed || matches!(self.spec.kind, MediaKind::Video))
     }
 
     /// The two lines under the picture: what it is, then the door into the viewer.
@@ -478,21 +494,86 @@ pub(crate) fn kind_of_bytes(bytes: &[u8]) -> Option<MediaKind> {
     None
 }
 
-/// The doc's rule: a name that ends `.stl`/`.obj`/`.3mf`/video extension, or bytes that say what
-/// they are. Bytes win when both speak, because a name is a claim and a header is not.
-pub(crate) fn kind_of(name: &str, bytes: Option<&[u8]>) -> Option<MediaKind> {
-    bytes.and_then(kind_of_bytes).or_else(|| kind_of_name(name))
+/// Whether a file's bytes may speak for it at all: a name that says nothing (no extension) or
+/// one that claims a model or a video. Any other extension - `rs`, `go`, `py`, `md`, `json`,
+/// and everything else that is not a model or video one - says what the file is, and a source
+/// file is never re-read as a mesh because one of its lines happens to start `f `.
+fn bytes_may_speak(name: &str) -> bool {
+    let name = name.rsplit('/').next().unwrap_or(name);
+    kind_of_name(name).is_some() || !name.contains('.')
 }
 
-fn looks_like_obj(bytes: &[u8]) -> bool {
+/// The doc's rule: a name that ends `.stl`/`.obj`/`.3mf`/video extension, or bytes that say what
+/// they are - bytes only for a file whose name does not already answer (see `bytes_may_speak`).
+/// Bytes win when both speak, because a name is a claim and a header is not.
+pub(crate) fn kind_of(name: &str, bytes: Option<&[u8]>) -> Option<MediaKind> {
+    if bytes_may_speak(name)
+        && let Some(kind) = bytes.and_then(kind_of_bytes)
+    {
+        return Some(kind);
+    }
+    kind_of_name(name)
+}
+
+/// A Wavefront OBJ read off its lines as a whole, not off any line that starts `v ` or `f `:
+/// three or four-number `v` lines, `f` lines of vertex refs (`i`, `i/t`, `i//n`, `i/t/n`,
+/// negatives included), and nine lines in ten that are OBJ statements at all. Loose text - a
+/// Go source file quoting a script - fails the ratio and the counts.
+pub(crate) fn looks_like_obj(bytes: &[u8]) -> bool {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return false;
     };
-    !text.contains('\0')
-        && text
-            .lines()
-            .any(|l| l.trim_start().starts_with("v ") || l.trim_start().starts_with("f "))
-        && text.lines().any(|l| l.trim_start().starts_with("f "))
+    if text.contains('\0') {
+        return false;
+    }
+    let (mut verts, mut faces, mut obj, mut seen) = (0usize, 0usize, 0usize, 0usize);
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        seen += 1;
+        let mut it = line.split_whitespace();
+        match it.next() {
+            Some("v") if obj_vertex(&mut it) => {
+                verts += 1;
+                obj += 1;
+            }
+            Some("f") if obj_face(&mut it) => {
+                faces += 1;
+                obj += 1;
+            }
+            Some("vt" | "vn" | "l" | "o" | "g" | "s" | "usemtl" | "mtllib") => obj += 1,
+            _ => {}
+        }
+    }
+    verts >= 3 && faces >= 1 && obj * 10 >= seen * 9
+}
+
+/// A `v` line: three coordinates, or four with the optional weight, all finite numbers.
+fn obj_vertex(it: &mut std::str::SplitWhitespace<'_>) -> bool {
+    let fields: Vec<&str> = it.collect();
+    (fields.len() == 3 || fields.len() == 4)
+        && fields
+            .iter()
+            .all(|f| f.parse::<f32>().is_ok_and(|v| v.is_finite()))
+}
+
+/// An `f` line: three or more vertex refs, each `i`, `i/t`, `i//n` or `i/t/n`.
+fn obj_face(it: &mut std::str::SplitWhitespace<'_>) -> bool {
+    let mut n = 0;
+    for tok in it {
+        let mut parts = tok.split('/');
+        let head = match parts.next().and_then(|h| h.parse::<i64>().ok()) {
+            Some(i) => i,
+            None => return false,
+        };
+        if head == 0 || !parts.all(|p| p.is_empty() || p.parse::<i64>().is_ok_and(|i| i != 0)) {
+            return false;
+        }
+        n += 1;
+    }
+    n >= 3
 }
 
 /// Parse a model of the format its name or bytes gave, into rano's triangle mesh.
@@ -720,7 +801,8 @@ impl App {
                         };
                         let name = file_name_of(path);
                         let path = self.media_path(path);
-                        let kind = kind_of_name(&name).or_else(|| {
+                        let named = kind_of_name(&name);
+                        let kind = named.or_else(|| {
                             self.media_seen
                                 .get(&path.display().to_string())
                                 .copied()
@@ -733,9 +815,11 @@ impl App {
                                     name,
                                     kind,
                                     source: Source::Path(path),
+                                    claimed: named.is_some(),
                                 },
                             ));
-                        } else if !self.media_seen.contains_key(&path.display().to_string())
+                        } else if bytes_may_speak(&name)
+                            && !self.media_seen.contains_key(&path.display().to_string())
                             && path.is_file()
                         {
                             sniff.push(((it.item_id.clone(), k), name, path));
@@ -755,6 +839,8 @@ impl App {
                                 name,
                                 kind,
                                 source: Source::Path(path),
+                                // The blob's row says "model"/"video": a claim by mime.
+                                claimed: true,
                             },
                         ));
                         continue;
@@ -762,7 +848,8 @@ impl App {
                     let target = targets.get(call_id).cloned().unwrap_or_default();
                     let name = file_name_of(&target);
                     let path = self.media_path(&target);
-                    let kind = kind_of_name(&name).or_else(|| {
+                    let named = kind_of_name(&name);
+                    let kind = named.or_else(|| {
                         self.media_seen
                             .get(&path.display().to_string())
                             .copied()
@@ -776,11 +863,13 @@ impl App {
                                     name,
                                     kind,
                                     source: Source::Path(path),
+                                    claimed: named.is_some(),
                                 },
                             ));
                             continue;
                         }
-                    } else if !self.media_seen.contains_key(&path.display().to_string())
+                    } else if bytes_may_speak(&name)
+                        && !self.media_seen.contains_key(&path.display().to_string())
                         && path.is_file()
                     {
                         sniff.push(((it.item_id.clone(), 0), name.clone(), path));
@@ -814,6 +903,8 @@ impl App {
                                     name,
                                     kind,
                                     source: Source::Bytes(Arc::new(bytes)),
+                                    // The row's own mime names the media.
+                                    claimed: true,
                                 },
                             ));
                         }
@@ -832,6 +923,8 @@ impl App {
                         name,
                         kind,
                         source: Source::Path(path),
+                        // A guess off the bytes alone: the name said nothing about media.
+                        claimed: false,
                     },
                 ));
             }
@@ -925,6 +1018,14 @@ impl App {
     /// Open one card's viewer in the popup: the same bytes, interactive, on a canvas at the cursor.
     pub(crate) fn open_media_viewer(&mut self, key: &MediaKey) {
         if !self.media_cards.cards.contains_key(key) {
+            return;
+        }
+        // A guess at a model that would not parse is an ordinary file: there is no viewer in it.
+        if self
+            .media_cards
+            .card(&key.0, key.1)
+            .is_some_and(|c| c.failed.is_some() && !c.shows_failure())
+        {
             return;
         }
         self.pump_media();

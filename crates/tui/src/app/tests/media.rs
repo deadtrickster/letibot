@@ -554,10 +554,11 @@ fn the_model_viewer_opens_on_the_card_and_takes_its_keys() {
     let _ = uploads(&mut a);
 }
 
-/// A model whose name says nothing is routed by its bytes, as the doc's rule says.
+/// A model whose name says nothing - no extension at all - is routed by its bytes, as the doc's
+/// rule says.
 #[test]
 fn an_unnamed_stl_is_routed_by_its_bytes() {
-    let path = fixture("cube.dat", cube_stl().as_bytes());
+    let path = fixture("cube", cube_stl().as_bytes());
     let mut a = an_app();
     kitty(&mut a);
     attach(&mut a, "s.0", &path, 1);
@@ -568,6 +569,149 @@ fn an_unnamed_stl_is_routed_by_its_bytes() {
         "the bytes were not sniffed for a model:\n{text}"
     );
     assert!(text.contains("12 facets"), "{text}");
+}
+
+/// A Go source file that embeds a client script. Two of the script's lines start the way an OBJ
+/// statement does, which is how a 39 KiB `server.go` became a mesh card whose chip printed
+/// `the OBJ has no faces` (2026-12-29).
+const GO_WITH_OBJ_LINES: &str = r#"package server
+
+import "net/http"
+
+const script = "
+var v = 1;
+f (1)
+v 0 0 0
+f 1 2 3
+"
+
+func handler(w http.ResponseWriter, r *http.Request) {
+	w.Write([]byte(script))
+}
+"#;
+
+/// The OBJ guess reads the file as a whole: a `v ` line and an `f ` line somewhere in loose text
+/// is not a mesh, and the real cube still is.
+#[test]
+fn the_obj_guess_reads_the_whole_file_not_one_line_of_it() {
+    use crate::app::media::{MediaKind, ModelFormat, kind_of, looks_like_obj};
+    assert!(!looks_like_obj(GO_WITH_OBJ_LINES.as_bytes()));
+    assert!(looks_like_obj(cube_obj().as_bytes()));
+    // A name that says nothing leaves the bytes to answer, and they answer for the cube.
+    assert_eq!(
+        kind_of("0-mesh", Some(cube_obj().as_bytes())),
+        Some(MediaKind::Model(ModelFormat::Obj))
+    );
+    assert_eq!(kind_of("0-cube", Some(GO_WITH_OBJ_LINES.as_bytes())), None);
+    // A name that claims source answers for it whatever the bytes say.
+    assert_eq!(kind_of("server.go", Some(cube_obj().as_bytes())), None);
+    assert_eq!(kind_of("notes.md", Some(cube_stl().as_bytes())), None);
+}
+
+/// A `read` round over a source file is not a model card and prints no parser error: the `.go`
+/// name says what the file is, so its bytes are never read for media.
+#[test]
+fn a_read_round_over_a_source_file_is_never_a_model_card() {
+    let path = fixture("server.go", GO_WITH_OBJ_LINES.as_bytes());
+    let mut a = an_app();
+    kitty(&mut a);
+    read_round(&mut a, "s.0", &path, 1);
+    let screen = settle(&mut a, 100, 40);
+    let text = plain(&screen);
+    assert!(
+        a.media_cards.cards.is_empty(),
+        "a Go file became a media card:\n{text}"
+    );
+    assert!(
+        !text.contains("OBJ"),
+        "a parser's words reached the row:\n{text}"
+    );
+}
+
+/// The same file as an attachment: the `FileRef` route is gated by its name too.
+#[test]
+fn a_source_attachment_is_never_sniffed_as_a_model() {
+    let path = fixture("handler.py", GO_WITH_OBJ_LINES.as_bytes());
+    let mut a = an_app();
+    kitty(&mut a);
+    attach(&mut a, "s.0", &path, 1);
+    let _ = settle(&mut a, 100, 40);
+    assert!(
+        a.media_cards.cards.is_empty(),
+        "a Python file became a card"
+    );
+}
+
+/// A real OBJ whose name says nothing is still detected by its bytes.
+#[test]
+fn an_unnamed_obj_is_routed_by_its_bytes() {
+    let path = fixture("mesh", cube_obj().as_bytes());
+    let mut a = an_app();
+    kitty(&mut a);
+    attach(&mut a, "s.0", &path, 1);
+    let screen = settle(&mut a, 100, 40);
+    let text = plain(&screen);
+    assert!(
+        !placeholder_rows(&screen).is_empty(),
+        "the OBJ bytes were not sniffed:\n{text}"
+    );
+    assert!(text.contains("12 facets"), "{text}");
+}
+
+/// Vertices with a face that refers past them: OBJ statements through and through, so the guess
+/// takes it, and nothing the parser can build.
+const FACELESS_OBJ: &str = "# faceless\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 9 9 9\n";
+
+/// A file that claims `.obj` and will not parse owns that news: the chip says why.
+#[test]
+fn a_broken_obj_that_claims_its_name_shows_the_parser_error() {
+    let path = fixture("broken.obj", FACELESS_OBJ.as_bytes());
+    let mut a = an_app();
+    a.set_proto(rano::term::Proto::None);
+    attach(&mut a, "s.0", &path, 1);
+    let screen = settle(&mut a, 100, 40);
+    let text = plain(&screen);
+    let line = text
+        .lines()
+        .find(|l| l.contains("the OBJ has no faces"))
+        .unwrap_or_else(|| panic!("no chip naming why the claimed OBJ failed:\n{text}"));
+    assert!(line.contains("broken.obj"), "{line}");
+    assert!(line.contains('▣'), "a claimed model lost its glyph: {line}");
+}
+
+/// The same bytes under a name that says nothing are a guess, and a guess that failed is an
+/// ordinary file chip: the name and the size, no model glyph and none of the parser's words.
+#[test]
+fn a_failed_byte_guess_is_an_ordinary_file_chip() {
+    let path = fixture("guess", FACELESS_OBJ.as_bytes());
+    let mut a = an_app();
+    a.set_proto(rano::term::Proto::None);
+    attach(&mut a, "s.0", &path, 1);
+    let screen = settle(&mut a, 100, 40);
+    let text = plain(&screen);
+    // The card exists and failed: what it must not do is tell the reader about a mesh.
+    assert!(
+        a.media_cards
+            .cards
+            .values()
+            .next()
+            .is_some_and(|c| c.failed.is_some()),
+        "the bytes were not guessed as a model at all:\n{text}"
+    );
+    let line = text
+        .lines()
+        .find(|l| l.contains("guess") && !l.contains("[file"))
+        .unwrap_or_else(|| panic!("no chip for the guessed file:\n{text}"));
+    assert!(line.contains('·'), "not a chip line: {line}");
+    assert!(line.contains(" B"), "the chip lost its size: {line}");
+    assert!(
+        !line.contains("OBJ"),
+        "a guess printed a parser's words: {line}"
+    );
+    assert!(
+        !line.contains('▣'),
+        "a file that is not a model wears its glyph: {line}"
+    );
 }
 
 /// The rendered STL picture is a snapshot: the same mesh and view produce the same pixels.

@@ -43,7 +43,7 @@ fn card(item_id: &str, part: usize, at: usize, ctx: &ItemCtx<'_>) -> Option<Vec<
     if !cfg.images || card.picture().is_none() {
         // A chip is one line: the name, the size and the shape, or why there is no picture.
         let text = card.chip_line();
-        let role = if card.failed.is_some() {
+        let role = if card.shows_failure() {
             Role::Failure
         } else {
             Role::Faint
