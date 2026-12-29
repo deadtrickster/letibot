@@ -1236,6 +1236,9 @@ mod tests {
         for ok in [
             "git status --short",
             "git log --oneline -5",
+            // A reflog read with a flag on it, and a branch sweep by their own rows.
+            "git reflog -20 --date=iso",
+            "git for-each-ref --sort=-committerdate",
             "cargo test -p letibot-tools",
             "go test ./...",
             "ls -la crates",
@@ -1249,6 +1252,9 @@ mod tests {
         for ask in [
             "git push",
             "git branch -d x",
+            // The flag-first reflog row admits a read and not the verbs beside it.
+            "git reflog expire --expire=now --all",
+            "git reflog delete 'HEAD@{0}'",
             // A `gh` call is on the always-ask list whatever a rule says: the program
             // authenticates as the operator, so the seed writes no rule for it.
             "gh pr view 12",
@@ -1428,6 +1434,16 @@ mod tests {
             ("git merge-base*", BY_DESIGN),
             ("git reflog", BY_DESIGN),
             ("git reflog show*", &["git reflog show --output=/tmp/x"]),
+            ("git for-each-ref*", BY_DESIGN),
+            // A flag-first `git reflog -20` is a read; the verbs that throw entries away are not a
+            // spelling of the dash, and the seed keeps them asked.
+            (
+                "git reflog -*",
+                &[
+                    "git reflog expire --expire=now --all",
+                    "git reflog delete 'HEAD@{0}'",
+                ],
+            ),
             ("git --version*", BY_DESIGN),
             ("cargo build*", BY_DESIGN),
             ("cargo check*", BY_DESIGN),
