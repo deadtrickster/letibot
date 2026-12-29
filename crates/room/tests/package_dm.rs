@@ -413,6 +413,46 @@ fn the_seat_that_started_a_package_answers_it_by_the_handle_its_header_prints() 
     }
 }
 
+/// The relation has no direction in the ASK either: a seat that started a package may hold a
+/// question for it, and the pair have no room but the dm to hold it in - the package reads none of
+/// the starter's, and the starter is told nothing about the package's worktree room.
+#[test]
+fn the_seat_that_started_a_package_asks_it_and_the_question_is_held_in_dm() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let start = starter(&server);
+    let pkg = seat(&server, PKG_SESSION, PKG, Seat::Session);
+    tell(
+        &pkg,
+        vec![Member {
+            starter: Some(SEAT_ID.into()),
+            ..top(PKG_SESSION, "")
+        }],
+    );
+
+    let drawn = format!("{}@lab2x1", letibot_room::chat::short_id(PKG_SESSION));
+    let ask = asked(start.ask("1", &drawn, "is the worktree still the one you want?"));
+    assert_eq!(
+        ask.room, DM_ROOM,
+        "the question of a starter is held where its package reads"
+    );
+    let (heard, named) = pkg.next();
+    assert_eq!(heard.seq, ask.seq, "the package was pushed nothing");
+    assert!(named, "the question did not name the package it asks");
+
+    let answer = pkg.reply("a", ask.seq, "yes - the same worktree");
+    assert!(
+        matches!(answer, Response::Asked { .. }),
+        "the answer did not settle the ask: {answer:?}"
+    );
+    let (back, _) = start.next();
+    assert!(
+        back.text.contains("the same worktree"),
+        "the answer did not come back to the asker: {}",
+        back.text
+    );
+}
+
 /// Being the starter of one package does not open the project it sits in: another seat of that
 /// room is a stranger, and the seat that started a package asks its leave like anyone else.
 #[test]
