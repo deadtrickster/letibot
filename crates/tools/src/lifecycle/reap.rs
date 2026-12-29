@@ -1249,7 +1249,7 @@ pub(super) fn owns_open_job(store: &Store, owner: &OwnerRow) -> bool {
     store
         .processes_of(&owner.id)
         .is_ok_and(|v| v.iter().any(|p| p.state.is_open()))
-        || open_job_elsewhere(store, owner)
+        || work_elsewhere(store, owner).job
 }
 
 /// The daemon a stop is aimed at: the pid, and the record that names it when one does. The owner
