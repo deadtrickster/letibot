@@ -406,7 +406,7 @@ fn the_chunk_request_shares_the_live_prompt_byte_for_byte() {
     };
     let piece = letibot_backend::TurnRequest {
         tail: &tail,
-        max_output_tokens: Some(job.cap),
+        max_output_tokens: None,
         thinking: job.thinking,
         ..live
     };
@@ -697,6 +697,157 @@ fn a_chunk_record_taken_from_the_thought_is_stored() {
         "{}",
         rows[0].summary_text
     );
+}
+
+/// The end of a real chunk answer whose thinking left the record too little room: 3512 tokens were
+/// allowed, the thought spent most of them and the record stopped here, in the middle of a line.
+const DARWIN_CUT: &str = "\
+## Decisions
+- Reuse `starter_of_row` for the join instead of writing a second rule.
+
+## Established
+- No `Member { ... }` literal remains outside `crates/room/` and `crates/harnessd/` (workspace grep).
+
+## Unresolved
+- Whether `project_of(to)` is `Some(OTHER)` for the bridge starter in";
+
+const DARWIN_REST: &str = " the test - open.\n\n## Failed\n\n## Files\n- `docs/room.md` - changed.";
+
+/// A door whose answer needs 5000 tokens, thought and record together, and is cut under any cap
+/// below that. `cut` cuts it whatever the request asked, as a full context does.
+struct LongThinker {
+    cut: bool,
+}
+
+impl letibot_backend::MessagesBackend for LongThinker {
+    fn caps(&self) -> letibot_backend::BackendCaps {
+        letibot_backend::BackendCaps::METERED_API
+    }
+    fn name(&self) -> &str {
+        "darwin"
+    }
+    fn model(&self) -> &str {
+        "darwin"
+    }
+    fn authority(&self) -> String {
+        "a fake provider".into()
+    }
+    fn complete(
+        &self,
+        req: &letibot_backend::TurnRequest<'_>,
+        _on_delta: &mut dyn FnMut(&letibot_backend::Delta) -> letibot_backend::StreamFlow,
+    ) -> Result<letibot_backend::Completion, letibot_backend::BackendError> {
+        let cut = self.cut || req.max_output_tokens.is_some_and(|n| n < 5_000);
+        let mut c = completion(DARWIN_CUT, 1_000);
+        c.reasoning = "Let me write concisely.".into();
+        if cut {
+            c.finish = letibot_backend::Finish::Length;
+        } else {
+            c.text.push_str(DARWIN_REST);
+        }
+        Ok(c)
+    }
+}
+
+#[test]
+fn a_chunk_record_is_not_cut_by_the_thinking_before_it() {
+    let dir = Scratch::new("rc-l1-room");
+    let (mut h, _asked) = session(&dir, "s-rc-room", false);
+    h.rolling_force(true);
+    talk(&mut h, 0, 24);
+    let job = h.rolling_next_job(true).expect("a chunk is due");
+    let never = std::sync::atomic::AtomicBool::new(false);
+    let answer = crate::harness::rolling::run_job(&job, &LongThinker { cut: false }, &never);
+    assert_eq!(answer.error, None);
+    assert_eq!(answer.text, format!("{DARWIN_CUT}{DARWIN_REST}"));
+}
+
+/// An answer the door cut is no record: nothing is stored, and the piece is asked again later.
+#[test]
+fn a_chunk_record_the_door_cut_is_not_stored() {
+    let dir = Scratch::new("rc-l1-cut");
+    let (mut h, _asked) = session(&dir, "s-rc-cut", false);
+    h.rolling_force(true);
+    talk(&mut h, 0, 24);
+    h.rolling_set_door(Arc::new(LongThinker { cut: true }));
+    let caught = h.rolling_catch_up();
+    assert_eq!(
+        (caught.failed, caught.written, caught.refused),
+        (1, 0, 0),
+        "{caught:?}"
+    );
+}
+
+/// Answers a chunk with a record over the bound, then with `second`.
+struct FatDoor {
+    second: String,
+    asks: Arc<Mutex<Vec<String>>>,
+}
+
+fn fat_record() -> String {
+    format!(
+        "## Decisions\n{}## Established\n## Unresolved\n## Failed\n## Files",
+        "- keep going with the same rule as before\n".repeat(2_000)
+    )
+}
+
+impl letibot_backend::MessagesBackend for FatDoor {
+    fn caps(&self) -> letibot_backend::BackendCaps {
+        letibot_backend::BackendCaps::METERED_API
+    }
+    fn name(&self) -> &str {
+        "darwin"
+    }
+    fn model(&self) -> &str {
+        "darwin"
+    }
+    fn authority(&self) -> String {
+        "a fake provider".into()
+    }
+    fn complete(
+        &self,
+        req: &letibot_backend::TurnRequest<'_>,
+        _on_delta: &mut dyn FnMut(&letibot_backend::Delta) -> letibot_backend::StreamFlow,
+    ) -> Result<letibot_backend::Completion, letibot_backend::BackendError> {
+        let last = req.tail.last().map(letibot_sessionlog::view::body_of);
+        self.asks.lock().unwrap().push(last.unwrap_or_default());
+        let text = if req.tail.len() == 1 {
+            fat_record()
+        } else {
+            self.second.clone()
+        };
+        Ok(completion(&text, 1_000))
+    }
+}
+
+/// The bound on a record's size is held on the record itself: one ask to shorten it, then refused.
+#[test]
+fn a_chunk_record_over_its_bound_is_asked_again_then_refused() {
+    let short = "## Decisions\n- keep going\n## Established\n## Unresolved\n## Failed\n## Files";
+    for (tag, second, state) in [
+        ("short", short.to_string(), "written"),
+        ("fat", fat_record(), "refused"),
+    ] {
+        let dir = Scratch::new(&format!("rc-l1-bound-{tag}"));
+        let (mut h, _asked) = session(&dir, "s-rc-bound", false);
+        h.rolling_force(true);
+        talk(&mut h, 0, 24);
+        let asks = Arc::new(Mutex::new(Vec::new()));
+        h.rolling_set_door(Arc::new(FatDoor {
+            second,
+            asks: asks.clone(),
+        }));
+        h.rolling_catch_up();
+        let rows = h
+            .store()
+            .expect("a store")
+            .fold_chunks(h.transcript_id())
+            .expect("the rows read");
+        assert_eq!(rows[0].state, state, "{tag}");
+        assert_eq!(rows[0].attempts, 2, "{tag}");
+        let asks = asks.lock().unwrap();
+        assert!(asks[1].contains("is too long"), "{tag}: {}", asks[1]);
+    }
 }
 
 // The shadow lineage, against a loopback door that keeps the delta-turn contract.

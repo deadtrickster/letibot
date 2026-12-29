@@ -188,9 +188,18 @@ pub fn chunk_budget(chunk_tokens: u64) -> u64 {
     (chunk_tokens / 8).clamp(1_000, 4_000)
 }
 
-/// The output cap a chunk summary is sent with: the budget and a small allowance.
-pub fn chunk_output_cap(budget: u64) -> u32 {
+/// The most a chunk record may be, in door tokens: the budget and a small allowance. Held on the
+/// record that came back, never sent as an output cap: a door counts the thinking in that.
+pub fn chunk_record_cap(budget: u64) -> u32 {
     (budget + budget / 2 + 512).min(u32::MAX as u64) as u32
+}
+
+/// The re-ask for a record of `tokens`, over its bound.
+pub fn too_long(tokens: u64, budget: u64) -> String {
+    format!(
+        "That record is too long: about {tokens} tokens, where about {budget} were asked for. \
+         Write it again now, shorter, under the same headings."
+    )
 }
 
 fn text_of(item: &TranscriptItem) -> String {
