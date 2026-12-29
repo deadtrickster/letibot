@@ -138,10 +138,10 @@ impl Fixture {
         let script = self.at("bin/firecracker");
         let body = "#!/bin/sh\n[ \"$1\" = \"--id\" ] || exit 0\ntrap '' TERM\nwhile :; do sleep 0.2; done\n";
         letibot_tools::testing::write_exec(&script, body.as_bytes());
-        let child = letibot_tools::testing::spawn_exec(
-            std::process::Command::new(&script).args(["--id", self.run.as_str()]),
-        )
-        .expect("the stand-in firecracker starts");
+        let mut start = std::process::Command::new(&script);
+        start.args(["--id", self.run.as_str()]);
+        let child = letibot_tools::testing::spawn_exec(&mut start)
+            .expect("the stand-in firecracker starts");
         let began = Instant::now();
         // Named on the process table before the fixture goes on: a loaded box takes seconds to
         // schedule the stand-in, and the deadline is only the one that says it never ran.

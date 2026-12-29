@@ -1631,10 +1631,15 @@ pub fn write_stub(path: &std::path::Path, body: &str) {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     match spawn_until(&mut probe, std::time::Instant::now() + STUB_BUSY_BUDGET) {
-        Ok(probe) => {
+        Ok(mut probe) => {
             let _ = probe.wait();
         }
-        Err(e) => panic!("{} stayed busy for two seconds: {e}", path.display()),
+        Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+            panic!("{} stayed busy for two seconds: {e}", path.display());
+        }
+        // Any other failure is the stub's own affair: a shebang for an interpreter this box has not
+        // got is for the test to notice, and it was the test's to notice before the probe existed.
+        Err(_) => {}
     }
 }
 
