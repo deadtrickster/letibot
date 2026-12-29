@@ -494,7 +494,7 @@ fn a_headless_seat_takes_a_vm_only_where_a_tap_is_free() {
         .expect("the fixture fleet has lab1x1");
     lab1x1.vm_ready = Some(true);
     lab1x1.vm_free = Some(0);
-    let on = |free: Option<usize>| {
+    let mut on = |free: Option<usize>| {
         s.hosts
             .iter_mut()
             .find(|h| h.name == "lab1x1")
