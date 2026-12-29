@@ -22,15 +22,12 @@ fn git(dir: &Path, args: &[&str]) -> String {
 }
 
 fn migrate(project: &Path, repo: &Path) -> std::process::Output {
-    Command::new("bash")
-        .arg(script())
-        .arg(project)
-        .arg("--repo")
-        .arg(repo)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .output()
-        .expect("bash")
+    // The script's git is a child of this command, so the shared fixture env is what keeps the
+    // box's config out of the commits the migration makes.
+    let mut cmd = Command::new("bash");
+    cmd.arg(script()).arg(project).arg("--repo").arg(repo);
+    letibot_testenv::git_off_box(&mut cmd);
+    cmd.output().expect("bash")
 }
 
 #[test]

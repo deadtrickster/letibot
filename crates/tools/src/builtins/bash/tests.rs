@@ -5,20 +5,9 @@ use super::*;
 // measured: the same file the same way `bash` would have written it, then the attach.
 
 /// `git` with this box's own config held out of it: the fixtures must commit the same way on
-/// every machine, and `testing::git` is behind a feature the unit tests are not built with.
+/// every machine. The one spelling is `letibot-testenv`'s, reached through this crate's `testing`.
 fn git(root: &std::path::Path, args: &[&str]) {
-    let out = std::process::Command::new("git")
-        .current_dir(root)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_AUTHOR_NAME", "letibot fixture")
-        .env("GIT_AUTHOR_EMAIL", "fixture@letibot.invalid")
-        .env("GIT_COMMITTER_NAME", "letibot fixture")
-        .env("GIT_COMMITTER_EMAIL", "fixture@letibot.invalid")
-        .args(args)
-        .output()
-        .expect("git");
+    let out = crate::testing::git(root).args(args).output().expect("git");
     assert!(out.status.success(), "git {args:?}: {out:?}");
 }
 

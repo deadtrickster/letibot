@@ -93,9 +93,9 @@ mod tests {
     use std::path::PathBuf;
 
     fn git(dir: &Path, args: &[&str]) -> String {
-        let out = std::process::Command::new("git")
-            .arg("-C")
-            .arg(dir)
+        // The shared fixture git: the box's config is held out, so a global `commit.gpgsign`
+        // cannot decide whether the queue has a branch to gate.
+        let out = letibot_testenv::git_in(dir)
             .args(args)
             .output()
             .unwrap_or_else(|e| panic!("git {args:?}: {e}"));

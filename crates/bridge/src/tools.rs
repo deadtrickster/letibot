@@ -4406,22 +4406,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         for args in [
             vec!["init", "-q"],
-            vec![
-                "-c",
-                "user.name=t",
-                "-c",
-                "user.email=t@t",
-                "commit",
-                "-q",
-                "--allow-empty",
-                "-m",
-                "x",
-            ],
+            vec!["commit", "-q", "--allow-empty", "-m", "x"],
         ] {
             assert!(
-                std::process::Command::new("git")
-                    .arg("-C")
-                    .arg(&dir)
+                letibot_testenv::git_in(&dir)
                     .args(args)
                     .status()
                     .unwrap()
@@ -4437,9 +4425,7 @@ mod tests {
         let branch = "remote/lab/abc12345";
         let make = |repo: std::path::PathBuf| {
             move || {
-                let ok = std::process::Command::new("git")
-                    .arg("-C")
-                    .arg(&repo)
+                let ok = letibot_testenv::git_in(&repo)
                     .args(["branch", "remote/lab/abc12345"])
                     .status()
                     .unwrap()
@@ -4539,9 +4525,7 @@ mod tests {
             host,
             Duration::from_millis(100),
             || {
-                let ok = std::process::Command::new("git")
-                    .arg("-C")
-                    .arg(&repo)
+                let ok = letibot_testenv::git_in(&repo)
                     .args(["branch", &branch])
                     .status()
                     .unwrap()
@@ -5294,13 +5278,8 @@ mod tests {
         env.set("LETIBOT_GC_ROOT", root.join("gc"))
             .set("XDG_CONFIG_HOME", root.join("config"));
         let git = |args: &[&str]| {
-            let out = std::process::Command::new("git")
-                .current_dir(&repo)
+            let out = letibot_testenv::git_in(&repo)
                 .args(args)
-                .env("GIT_AUTHOR_NAME", "t")
-                .env("GIT_AUTHOR_EMAIL", "t@t")
-                .env("GIT_COMMITTER_NAME", "t")
-                .env("GIT_COMMITTER_EMAIL", "t@t")
                 .output()
                 .expect("git runs");
             assert!(out.status.success(), "{args:?}: {out:?}");
@@ -5355,13 +5334,8 @@ mod tests {
                 &["init", "-q"][..],
                 &["commit", "-q", "--allow-empty", "-m", "first"],
             ] {
-                let out = std::process::Command::new("git")
-                    .current_dir(repo)
+                let out = letibot_testenv::git_in(repo)
                     .args(args)
-                    .env("GIT_AUTHOR_NAME", "t")
-                    .env("GIT_AUTHOR_EMAIL", "t@t")
-                    .env("GIT_COMMITTER_NAME", "t")
-                    .env("GIT_COMMITTER_EMAIL", "t@t")
                     .output()
                     .expect("git runs");
                 assert!(out.status.success(), "{args:?}: {out:?}");

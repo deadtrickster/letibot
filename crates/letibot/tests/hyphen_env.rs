@@ -3,14 +3,11 @@
 //! build; read at run time it falls back to some other binary without a word.
 
 use std::path::Path;
-use std::process::Command;
 
 #[test]
 fn no_test_reads_a_cargo_bin_path_at_run_time() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(&root)
+    let out = letibot_testenv::git_in(&root)
         .args(["ls-files", "--", "*.rs"])
         .output()
         .expect("git runs");

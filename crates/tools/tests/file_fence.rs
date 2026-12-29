@@ -557,15 +557,8 @@ fn stopped(r: &letibot_tools::result::ToolResult) {
 }
 
 fn git(dir: &Path, args: &[&str]) {
-    let o = std::process::Command::new("git")
+    let o = letibot_tools::testing::git(dir)
         .args(args)
-        .current_dir(dir)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_AUTHOR_NAME", "fixture")
-        .env("GIT_AUTHOR_EMAIL", "fixture@example.test")
-        .env("GIT_COMMITTER_NAME", "fixture")
-        .env("GIT_COMMITTER_EMAIL", "fixture@example.test")
         .output()
         .expect("git");
     assert!(o.status.success(), "{args:?}: {o:?}");

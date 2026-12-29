@@ -3,7 +3,6 @@
 //! no session.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 use letibot_bridge::queue_desk;
@@ -12,9 +11,10 @@ use letibot_tokencore::store::{MergeState, Move, ReviewState, Store};
 use serde_json::json;
 
 fn sh(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
+    // The shared fixture git: the box's config is held out, so a global `commit.gpgsign` cannot
+    // refuse a commit this fixture makes to give the queue a branch to hold.
+    let out = letibot_testenv::git_in(dir)
         .args(args)
-        .current_dir(dir)
         .output()
         .expect("git runs");
     assert!(

@@ -163,31 +163,27 @@ fn a_tree_that_is_not_a_repository_has_no_commits() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// One empty commit on a subject: the fixture's commits carry nothing else.
+/// One empty commit on a subject: the fixture's commits carry nothing else. The shared fixture git
+/// holds the box's config out and carries the identity, so no `-c` is needed here.
 fn commit(repo: &Path, subject: &str) {
-    letibot_tools::git::git(
-        repo,
-        &[
-            "-c",
-            "commit.gpgsign=false",
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "commit",
-            "-q",
-            "--allow-empty",
-            "-m",
-            subject,
-        ],
-    )
-    .expect("a commit");
+    let out = letibot_tools::testing::git(repo)
+        .args(["commit", "-q", "--allow-empty", "-m", subject])
+        .output()
+        .expect("a commit");
+    assert!(
+        out.status.success(),
+        "commit {subject}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 /// A repository whose `HEAD` is one commit of `subject`: what a session there is cut from.
 fn a_repo(at: &Path, subject: &str) -> PathBuf {
     std::fs::create_dir_all(at).expect("scratch");
-    letibot_tools::git::git(at, &["init", "-q"]).expect("init");
+    letibot_tools::testing::git(at)
+        .args(["init", "-q"])
+        .status()
+        .expect("init");
     commit(at, subject);
     at.to_path_buf()
 }

@@ -96,19 +96,13 @@ fn credential_fill(
     )
 }
 
-/// `git` for arranging a fixture, with the box's own config kept out of it.
+/// `git` for arranging a fixture, with the box's own config kept out of it. The absolute path is
+/// the one a confined view binds; the env is the shared fixture git's.
 fn git_in(dir: &Path, args: &[&str]) {
-    let o = std::process::Command::new("/usr/bin/git")
-        .args(args)
-        .current_dir(dir)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_AUTHOR_NAME", "fixture")
-        .env("GIT_AUTHOR_EMAIL", "fixture@example.test")
-        .env("GIT_COMMITTER_NAME", "fixture")
-        .env("GIT_COMMITTER_EMAIL", "fixture@example.test")
-        .output()
-        .expect("git");
+    let mut cmd = std::process::Command::new("/usr/bin/git");
+    cmd.current_dir(dir);
+    letibot_testenv::git_off_box(&mut cmd);
+    let o = cmd.args(args).output().expect("git");
     assert!(
         o.status.success(),
         "{args:?} in {}: {}",

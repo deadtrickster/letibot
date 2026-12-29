@@ -1824,6 +1824,7 @@ dependencies = [
 name = "letibot-github"
 version = "0.7.2"
 dependencies = [
+ "letibot-testenv",
  "serde",
  "serde_json",
 ]

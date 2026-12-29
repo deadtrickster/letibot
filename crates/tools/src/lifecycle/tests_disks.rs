@@ -180,18 +180,7 @@ fn pass(
 
 /// `git` with this box's config held out of it, so a fixture commits the same way everywhere.
 fn git(root: &Path, args: &[&str]) -> String {
-    let out = std::process::Command::new("git")
-        .current_dir(root)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_AUTHOR_NAME", "letibot fixture")
-        .env("GIT_AUTHOR_EMAIL", "fixture@letibot.invalid")
-        .env("GIT_COMMITTER_NAME", "letibot fixture")
-        .env("GIT_COMMITTER_EMAIL", "fixture@letibot.invalid")
-        .args(args)
-        .output()
-        .expect("git");
+    let out = crate::testing::git(root).args(args).output().expect("git");
     assert!(
         out.status.success(),
         "git {args:?}: {}",

@@ -890,9 +890,7 @@ mod tests {
     fn a_sha_says_whether_it_is_on_head() {
         let root = tree("sha");
         let head = {
-            let out = Command::new("git")
-                .arg("-C")
-                .arg(&root)
+            let out = crate::testing::git(&root)
                 .args(["rev-parse", "HEAD"])
                 .output()
                 .expect("git");
@@ -904,9 +902,7 @@ mod tests {
         git(&root, &["add", "-A"]);
         git(&root, &["commit", "-qm", "side"]);
         let off = {
-            let out = Command::new("git")
-                .arg("-C")
-                .arg(&root)
+            let out = crate::testing::git(&root)
                 .args(["rev-parse", "HEAD"])
                 .output()
                 .expect("git");

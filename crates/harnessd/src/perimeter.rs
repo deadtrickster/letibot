@@ -609,17 +609,9 @@ mod tests {
         )
         .expect("a source file");
         let git = |args: &[&str]| {
-            let out = std::process::Command::new("git")
-                .arg("-C")
-                .arg(&main)
-                .args([
-                    "-c",
-                    "commit.gpgsign=false",
-                    "-c",
-                    "user.email=fixture@example.invalid",
-                    "-c",
-                    "user.name=fixture",
-                ])
+            // The shared fixture git: the box's config is held out, so a global `commit.gpgsign`
+            // cannot stop this fixture's tree from having a commit to check out.
+            let out = letibot_testenv::git_in(&main)
                 .args(args)
                 .output()
                 .expect("git runs");

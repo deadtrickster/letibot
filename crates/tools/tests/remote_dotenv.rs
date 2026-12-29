@@ -17,8 +17,7 @@ fn repo_at(dir: &Path) -> PathBuf {
     let repo = dir.to_path_buf();
     std::fs::create_dir_all(&repo).expect("a repository");
     let git = |args: &[&str]| {
-        let out = std::process::Command::new("git")
-            .current_dir(&repo)
+        let out = letibot_tools::testing::git(&repo)
             .args(args)
             .output()
             .expect("git runs");
@@ -96,8 +95,8 @@ fn a_named_host_gets_the_files_and_git_ignores_them() {
     assert_eq!(mode(&wt.join(".env.local")), 0o600);
     assert!(!wt.join(".envrc").exists(), ".envrc is never carried");
     // Never a commit: a clean checkout, and the exclude file is what keeps it clean.
-    let status = std::process::Command::new("git")
-        .args(["-C", &wt.display().to_string(), "status", "--porcelain"])
+    let status = letibot_tools::testing::git(&wt)
+        .args(["status", "--porcelain"])
         .output()
         .expect("git");
     assert_eq!(

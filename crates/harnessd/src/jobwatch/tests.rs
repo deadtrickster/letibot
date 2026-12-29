@@ -1763,14 +1763,9 @@ fn a_jobs_spawn_snapshot_is_read_at_its_settlement() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("mkdir");
     let git = |args: &[&str]| {
-        let out = std::process::Command::new("git")
-            .current_dir(&dir)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null")
-            .env("GIT_AUTHOR_NAME", "fixture")
-            .env("GIT_AUTHOR_EMAIL", "fixture@letibot.invalid")
-            .env("GIT_COMMITTER_NAME", "fixture")
-            .env("GIT_COMMITTER_EMAIL", "fixture@letibot.invalid")
+        // The shared fixture git: the box's config is held out of it, so a global
+        // `commit.gpgsign` cannot stop this fixture's tree from being rewritten.
+        let out = letibot_testenv::git_in(&dir)
             .args(args)
             .output()
             .expect("git");

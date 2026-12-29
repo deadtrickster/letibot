@@ -4056,19 +4056,10 @@ mod tests {
         let root = std::env::temp_dir().join(format!("letibot-ccname-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let git = |dir: &std::path::Path, args: &[&str]| {
-            let out = std::process::Command::new("git")
-                // Signing off: this fixture wants a commit, and a box with `commit.gpgsign` and no
-                // secret key would refuse one the test does not care about.
-                .args([
-                    "-c",
-                    "user.name=t",
-                    "-c",
-                    "user.email=t@t",
-                    "-c",
-                    "commit.gpgsign=false",
-                ])
+            // The shared fixture git: the box's config is held out of it, so a global
+            // `commit.gpgsign` cannot refuse a commit this fixture does not care about.
+            let out = letibot_testenv::git_in(dir)
                 .args(args)
-                .current_dir(dir)
                 .output()
                 .expect("git runs");
             assert!(out.status.success(), "git {args:?}: {out:?}");

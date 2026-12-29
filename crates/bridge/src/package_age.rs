@@ -215,7 +215,6 @@ fn common_dir(git: &Path) -> PathBuf {
 mod tests {
     use super::*;
     use std::path::Path;
-    use std::process::Command;
 
     const HOUR: i64 = 60 * 60 * 1000;
 
@@ -247,23 +246,16 @@ mod tests {
         worktree: PathBuf,
     }
 
-    /// A git that reads this repository's own config and nothing else. A developer's global
-    /// `commit.gpgsign = true` (measured on `xmg`) makes every fixture commit fail on a machine whose
-    /// gpg holds no key, which is a fact about that box and not about the code under test.
-    fn git_cmd(dir: &Path) -> Command {
-        let mut c = Command::new("git");
-        c.arg("-C")
-            .arg(dir)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null");
-        c
-    }
-
     impl Repo {
         fn new(tag: &str) -> Repo {
             let scratch = Scratch::new(tag);
             let git = |dir: &Path, args: &[&str]| {
-                let out = git_cmd(dir).args(args).output().expect("git");
+                // The shared fixture git: none of the box's config, and an identity of its own, so
+                // a global `commit.gpgsign` cannot make this fixture answer for the machine.
+                let out = letibot_testenv::git_in(dir)
+                    .args(args)
+                    .output()
+                    .expect("git");
                 assert!(
                     out.status.success(),
                     "`git {}` said: {}",
@@ -277,20 +269,7 @@ mod tests {
             let main = scratch.0.join("repo");
             std::fs::create_dir_all(&main).unwrap();
             git(&main, &["init", "-q", "-b", "main", "."]);
-            git(
-                &main,
-                &[
-                    "-c",
-                    "user.name=t",
-                    "-c",
-                    "user.email=t@t",
-                    "commit",
-                    "-q",
-                    "--allow-empty",
-                    "-m",
-                    "x",
-                ],
-            );
+            git(&main, &["commit", "-q", "--allow-empty", "-m", "x"]);
             git(
                 &main,
                 &["remote", "add", "origin", origin.to_str().unwrap()],
@@ -299,10 +278,6 @@ mod tests {
             git(
                 &main,
                 &[
-                    "-c",
-                    "user.name=t",
-                    "-c",
-                    "user.email=t@t",
                     "worktree",
                     "add",
                     "-q",
@@ -319,7 +294,7 @@ mod tests {
 
         /// The branch this worktree stands on, pushed to `origin`.
         fn push(&self) {
-            let out = git_cmd(&self.worktree)
+            let out = letibot_testenv::git_in(&self.worktree)
                 .args(["push", "-q", "origin", "pk/x"])
                 .output()
                 .expect("git push");

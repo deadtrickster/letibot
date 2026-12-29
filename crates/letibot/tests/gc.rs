@@ -294,19 +294,9 @@ fn a_box_with_no_store_is_refused_by_name() {
     assert!(err.contains("no store"), "{err}");
 }
 
-/// One `git -C dir …`, asserted to succeed.
+/// One `git -C dir …`, asserted to succeed. The shared fixture git holds the box's config out.
 fn git(dir: &Path, args: &[&str]) -> String {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "commit.gpgsign=false",
-        ])
+    let out = letibot_testenv::git_in(dir)
         .args(args)
         .output()
         .expect("git runs");
@@ -381,9 +371,7 @@ fn adopting_worktrees_nothing_recorded_plans_them_and_removes_nothing() {
         );
         assert!(wt.exists(), "adoption removes nothing");
         // The stamp is the whole difference between *looks like ours* and *ours*.
-        let admin = std::process::Command::new("git")
-            .arg("-C")
-            .arg(wt)
+        let admin = letibot_testenv::git_in(wt)
             .args(["rev-parse", "--path-format=absolute", "--git-dir"])
             .output()
             .expect("git runs");

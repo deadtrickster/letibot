@@ -36,10 +36,13 @@ impl Fixture {
         ] {
             std::fs::create_dir_all(&d).expect("a fixture directory");
         }
-        // A git repository, so `git status` has something to answer about.
-        let ok = std::process::Command::new("/usr/bin/git")
+        // A git repository, so `git status` has something to answer about. The absolute path is the
+        // one the confined view binds; the env is the shared fixture git's.
+        let mut init = std::process::Command::new("/usr/bin/git");
+        init.current_dir(root.join("project"));
+        letibot_testenv::git_off_box(&mut init);
+        let ok = init
             .args(["init", "-q", "."])
-            .current_dir(root.join("project"))
             .status()
             .map(|s| s.success())
             .unwrap_or(false);
@@ -775,16 +778,11 @@ fn a_tight_seat_cannot_ask_the_keychain_its_parent_uses() {
 fn a_child_commits_in_a_worktree_with_the_operators_identity_and_has_no_credentials() {
     let f = Fixture::new("child");
     let git = |dir: &Path, args: &[&str]| {
-        let o = std::process::Command::new("/usr/bin/git")
-            .args(args)
-            .current_dir(dir)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_AUTHOR_NAME", "f")
-            .env("GIT_AUTHOR_EMAIL", "f@x.test")
-            .env("GIT_COMMITTER_NAME", "f")
-            .env("GIT_COMMITTER_EMAIL", "f@x.test")
-            .output()
-            .expect("git");
+        // The absolute path is the one the confined view binds; the env is the shared fixture git's.
+        let mut cmd = std::process::Command::new("/usr/bin/git");
+        cmd.current_dir(dir);
+        letibot_testenv::git_off_box(&mut cmd);
+        let o = cmd.args(args).output().expect("git");
         assert!(o.status.success(), "{args:?}: {o:?}");
     };
     let repo = f.root.join("repo");
@@ -888,16 +886,11 @@ fn a_wide_seat_cannot_persist_or_read_history_and_only_reads_the_git_config() {
 fn a_child_cannot_shadow_a_packed_only_branch_and_still_commits() {
     let f = Fixture::new("packed");
     let git = |dir: &Path, args: &[&str]| {
-        let o = std::process::Command::new("/usr/bin/git")
-            .args(args)
-            .current_dir(dir)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_AUTHOR_NAME", "f")
-            .env("GIT_AUTHOR_EMAIL", "f@x.test")
-            .env("GIT_COMMITTER_NAME", "f")
-            .env("GIT_COMMITTER_EMAIL", "f@x.test")
-            .output()
-            .expect("git");
+        // The absolute path is the one the confined view binds; the env is the shared fixture git's.
+        let mut cmd = std::process::Command::new("/usr/bin/git");
+        cmd.current_dir(dir);
+        letibot_testenv::git_off_box(&mut cmd);
+        let o = cmd.args(args).output().expect("git");
         assert!(o.status.success(), "{args:?}: {o:?}");
     };
     let repo = f.root.join("repo");

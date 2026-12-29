@@ -21,9 +21,8 @@ fn a_folder_is_resolved_on_the_box_with_its_home() {
     let home = dir.canonicalize().unwrap();
     let repo = home.join("Projects/demo");
     std::fs::create_dir_all(&repo).unwrap();
-    let git = std::process::Command::new("git")
+    let git = letibot_tools::testing::git(&repo)
         .args(["init", "-q"])
-        .current_dir(&repo)
         .status()
         .unwrap();
     assert!(git.success());

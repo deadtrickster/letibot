@@ -65,9 +65,7 @@ impl Fixture {
             vec!["config", "commit.gpgsign", "false"],
             vec!["config", "tag.gpgSign", "false"],
         ] {
-            let out = std::process::Command::new("git")
-                .arg("-C")
-                .arg(&repo)
+            let out = crate::testing::git(&repo)
                 .args(&args)
                 .output()
                 .expect("git");
@@ -88,9 +86,7 @@ fn lifecycle_pass(store: &Store, places: &Places, ops: &Ops, only: Option<&str>,
 }
 
 fn git(repo: &Path, args: &[&str]) -> String {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(repo)
+    let out = crate::testing::git(repo)
         .args(args)
         .output()
         .unwrap_or_else(|e| panic!("git {args:?}: {e}"));

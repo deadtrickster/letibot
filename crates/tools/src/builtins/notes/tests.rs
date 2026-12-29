@@ -1168,9 +1168,7 @@ fn a_write_is_committed_in_the_notes_repository() {
         assert!(r.is_grounded(), "{args}: {}", r.render());
         assert!(!r.render().contains("Not committed"), "{}", r.render());
     }
-    let log = std::process::Command::new("git")
-        .arg("-C")
-        .arg(h.notes_repo())
+    let log = crate::testing::git(&h.notes_repo())
         .args(["log", "--format=%s", "--name-only"])
         .output()
         .expect("git");

@@ -19,17 +19,11 @@ fn absent<T>(what: &str) -> Option<T> {
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let o = std::process::Command::new("/usr/bin/git")
-        .args(args)
-        .current_dir(dir)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_AUTHOR_NAME", "fixture")
-        .env("GIT_AUTHOR_EMAIL", "fixture@example.test")
-        .env("GIT_COMMITTER_NAME", "fixture")
-        .env("GIT_COMMITTER_EMAIL", "fixture@example.test")
-        .output()
-        .expect("git");
+    // The absolute path is the one a confined view binds; the env is the shared fixture git's.
+    let mut cmd = std::process::Command::new("/usr/bin/git");
+    cmd.current_dir(dir);
+    letibot_testenv::git_off_box(&mut cmd);
+    let o = cmd.args(args).output().expect("git");
     assert!(
         o.status.success(),
         "{args:?} in {}: {}",
@@ -126,14 +120,17 @@ impl Fixture {
                 scope: ScopeKind::Turn,
                 scope_name: None,
                 background: false,
-                env: vec![
-                    ("GIT_CONFIG_GLOBAL".into(), "/dev/null".into()),
-                    ("GIT_CONFIG_NOSYSTEM".into(), "1".into()),
-                    ("GIT_AUTHOR_NAME".into(), "child".into()),
-                    ("GIT_AUTHOR_EMAIL".into(), "child@example.test".into()),
-                    ("GIT_COMMITTER_NAME".into(), "child".into()),
-                    ("GIT_COMMITTER_EMAIL".into(), "child@example.test".into()),
-                ],
+                env: letibot_testenv::GIT_OFF_BOX_ENV
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    // The child commits as itself: one assertion below reads the author back.
+                    .chain([
+                        ("GIT_AUTHOR_NAME".into(), "child".into()),
+                        ("GIT_AUTHOR_EMAIL".into(), "child@example.test".into()),
+                        ("GIT_COMMITTER_NAME".into(), "child".into()),
+                        ("GIT_COMMITTER_EMAIL".into(), "child@example.test".into()),
+                    ])
+                    .collect(),
                 tty: false,
                 memory: None,
                 env_trailer: false,

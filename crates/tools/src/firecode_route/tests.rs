@@ -315,9 +315,7 @@ fn repo() -> PathBuf {
     std::fs::create_dir_all(dir.join(".git/hooks")).ok();
     let git = |args: &[&str]| {
         assert!(
-            std::process::Command::new("git")
-                .arg("-C")
-                .arg(&dir)
+            crate::testing::git(&dir)
                 .args(args)
                 .output()
                 .unwrap()
