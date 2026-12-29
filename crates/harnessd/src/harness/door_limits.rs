@@ -110,11 +110,53 @@ fn balance() -> std::sync::MutexGuard<'static, BTreeMap<String, Kept>> {
 
 /// A daemon starts knowing none of this, and a test that runs many daemons' worth of scenarios
 /// through one process starts each of them here: else the last one's spent account refuses the
-/// next one's fallback as soon as the one-at-a-time lock is not handed on in the tests' order.
+/// next one's fallback. A test calls this only while it holds [`marks_are_mine`], because a clear
+/// empties every other test's marks with its own.
 pub fn forget_daemon_wide_limits() {
+    #[cfg(test)]
+    assert!(
+        MARKS_MINE.with(|held| held.get()),
+        "the daemon-wide door tables were cleared without `marks_are_mine()`: another test's marks \
+         went with it, and a test that marks a door and then spawns is left asking a paid one"
+    );
     trouble().clear();
     out().clear();
     balance().clear();
+}
+
+/// The ONE lock for these tables, and for the box's config a test repoints to feed them. The
+/// tables are one per process, so a mutex per test file is not one lock: it lets one test clear
+/// the marks another made a moment ago, and a spawn that was to be refused on them is admitted.
+#[cfg(test)]
+static MARKS_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+// Whether this thread holds `MARKS_AT_A_TIME`, which is what lets a clear tell an owner from a
+// stranger. Thread-local because the guard and the clear are always on the test's own thread.
+#[cfg(test)]
+thread_local! {
+    static MARKS_MINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Take [`MARKS_AT_A_TIME`] and start the scenario with the tables empty. Hold the answer for the
+/// whole test: a mark lasts a daemon's life, and this process runs many daemons' worth of them.
+#[cfg(test)]
+pub(crate) fn marks_are_mine() -> MarksGuard {
+    let guard = MARKS_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    MARKS_MINE.with(|held| held.set(true));
+    forget_daemon_wide_limits();
+    MarksGuard(guard)
+}
+
+/// The hold on [`MARKS_AT_A_TIME`]. Holding it is what marks this thread as the owner, and it goes
+/// when the test does, panic or not.
+#[cfg(test)]
+pub(crate) struct MarksGuard(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+#[cfg(test)]
+impl Drop for MarksGuard {
+    fn drop(&mut self) {
+        MARKS_MINE.with(|held| held.set(false));
+    }
 }
 
 /// The account behind a door refused a call for want of money.

@@ -12,8 +12,11 @@ use letibot_tools::builtins::task::{Placement, TaskRunner as _, TaskSpec};
 
 use super::*;
 
-/// One test at a time: `XDG_CONFIG_HOME` is process-wide.
-static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// One test at a time: `XDG_CONFIG_HOME` is process-wide, and a spawn reads the daemon-wide door
+/// marks, so this file waits on the one lock every file that touches those tables takes.
+fn alone() -> crate::harness::door_limits::MarksGuard {
+    crate::harness::door_limits::marks_are_mine()
+}
 
 /// Two canned doors, on ports nothing listens on: no round is taken here, only the door a spawn
 /// that names no model resolves to and publishes on its parent's wall.
@@ -85,7 +88,7 @@ fn the_models_a_child_was_published_on(hub: &letibot_sessionlog::Hub, handle: &s
 /// the spawn rather than the one that was on disk when the daemon started.
 #[test]
 fn a_child_lands_on_the_subagent_model_the_file_says_now() {
-    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let _alone = alone();
     let (_env, dir, user_file) = a_box_naming("subagent-model-live", "alpha");
     // The daemon's own start read of the two levels — the user file, and no project file at or
     // above this workspace — and no read after it: a daemon running since the file said `alpha`.
@@ -150,7 +153,7 @@ fn a_child_lands_on_the_subagent_model_the_file_says_now() {
 /// nested key, and warns once for that distinct error rather than losing the whole level.
 #[test]
 fn a_broken_user_file_keeps_the_last_good_provider_override_and_seat_default() {
-    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let _alone = alone();
     let mut env = letibot_testenv::EnvGuard::lock();
     let dir = letibot_sessionlog::testing::scratch_root()
         .join(format!("config-last-good-{}", std::process::id()));
