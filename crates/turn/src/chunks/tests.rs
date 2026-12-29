@@ -360,3 +360,29 @@ fn a_job_handle_used_later_is_not_asked_for() {
     assert!(v.forward_misses.is_empty(), "{:?}", v.forward_misses);
     assert!(v.passed(), "{v:?}");
 }
+
+/// A chunk record keeps every heading and may leave most of them empty; the headings alone, or the
+/// instruction quoted back, are no record.
+#[test]
+fn a_record_in_a_thought_may_leave_sections_empty() {
+    let record =
+        "## Decisions\n## Established\n- `cargo test` passes\n## Unresolved\n## Failed\n## Files";
+    for after in ["", "\n</parameter>\n</function>", "\n\nThat is all of it."] {
+        assert_eq!(
+            record_in_thought(&format!("Let me write it.\n\n{record}{after}")).as_deref(),
+            Some(record),
+            "{after}"
+        );
+    }
+    let bare: Vec<&str> = CHUNK_SECTIONS.iter().map(|(h, _)| *h).collect();
+    assert_eq!(record_in_thought(&bare.join("\n")), None);
+    let quoted: Vec<String> = CHUNK_SECTIONS
+        .iter()
+        .map(|(h, ask)| format!("{h}\n{ask}"))
+        .collect();
+    assert_eq!(record_in_thought(&quoted.join("\n")), None);
+    assert_eq!(
+        record_in_thought("## Decisions\n- one\n## Files\n- a.rs"),
+        None
+    );
+}

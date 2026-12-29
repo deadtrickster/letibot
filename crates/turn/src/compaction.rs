@@ -1272,7 +1272,10 @@ impl Harvest {
             return;
         }
         let thought = thought_of(items);
-        if let Some(record) = record_in_thought(&thought, template) {
+        let sections = template.keeps();
+        // An empty section is allowed; a record of mostly headings is an outline.
+        let least = sections.len() / 2 + 1;
+        if let Some(record) = record_in_thought(&thought, &sections, &template.pinned, least) {
             eprintln!(
                 "letibot: a summary turn answered in its thought: {} of its {} character(s) are \
                  the record",
@@ -1295,11 +1298,16 @@ fn thought_of(items: &[TranscriptItem]) -> String {
     thoughts.join("\n\n")
 }
 
-/// The last complete record in a thought: every heading `template` keeps, in order, from the first
-/// to the end of the last one's list. A draft a later one replaced, a bare outline, the
-/// instruction quoted back and the deliberation around the record are not it.
-pub fn record_in_thought(thought: &str, template: &Template) -> Option<String> {
-    let sections = template.keeps();
+/// The last complete record in a thought: every heading of `sections`, in order, from the first to
+/// the end of the last one's list, with at least `least` of them written. A draft a later one
+/// replaced, a bare outline, the instruction quoted back and the deliberation around the record
+/// are not it.
+pub(crate) fn record_in_thought(
+    thought: &str,
+    sections: &[Section],
+    pinned: &[(String, String)],
+    least: usize,
+) -> Option<String> {
     let lines: Vec<&str> = thought.lines().collect();
     let first = heading_name(sections.first()?.heading)?;
     let is = |line: &str, want: &str| {
@@ -1308,7 +1316,7 @@ pub fn record_in_thought(thought: &str, template: &Template) -> Option<String> {
     let starts: Vec<usize> = (0..lines.len()).filter(|i| is(lines[*i], &first)).collect();
     starts.iter().enumerate().rev().find_map(|(n, start)| {
         let end = starts.get(n + 1).copied().unwrap_or(lines.len());
-        complete_record(&lines[*start..end], &sections, &template.pinned)
+        complete_record(&lines[*start..end], sections, pinned, least)
     })
 }
 
@@ -1317,6 +1325,7 @@ fn complete_record(
     lines: &[&str],
     sections: &[Section],
     pinned: &[(String, String)],
+    least: usize,
 ) -> Option<String> {
     let heading_at = |from: usize, want: &str| {
         (from..lines.len())
@@ -1335,8 +1344,7 @@ fn complete_record(
             written += 1;
         }
     }
-    // An empty section is allowed; a record of nothing but headings is an outline.
-    if written * 2 <= sections.len() {
+    if written < least {
         return None;
     }
     // What the session pinned follows the sections verbatim, so nothing in it marks an end.
@@ -1345,7 +1353,7 @@ fn complete_record(
     }
     let mut end = lines.len();
     if pinned.is_empty() {
-        for i in at + 1..lines.len() {
+        for i in at..lines.len() {
             let line = lines[i];
             let prose = !line.starts_with([' ', '\t']) && !is_list_line(line);
             let after_a_gap = lines[i - 1].trim().is_empty();
@@ -1391,7 +1399,18 @@ mod a_record_written_in_the_thought {
         - `roster.rs`: the starter";
 
     fn taken(thought: &str) -> Option<String> {
-        record_in_thought(thought, &Template::default())
+        taken_on(thought, &Template::default())
+    }
+
+    fn taken_on(thought: &str, template: &Template) -> Option<String> {
+        let mut answer = Harvest::default();
+        let items = [TranscriptItem::Reasoning {
+            text: thought.into(),
+            field: letibot_transcript::ReasoningField::ReasoningContent,
+            truncated: false,
+        }];
+        answer.or_from_thought(&items, template);
+        (!answer.summary.is_empty()).then_some(answer.summary)
     }
 
     #[test]
@@ -1442,9 +1461,9 @@ mod a_record_written_in_the_thought {
         };
         let whole = "## Objective\n- a\n## Next Move\n1. b\n## pinned: rules\nBe terse.\n\n\
                      And exact.";
-        assert_eq!(record_in_thought(whole, &template).as_deref(), Some(whole));
+        assert_eq!(taken_on(whole, &template).as_deref(), Some(whole));
         assert_eq!(
-            record_in_thought("## Objective\n- a\n## Next Move\n1. b", &template),
+            taken_on("## Objective\n- a\n## Next Move\n1. b", &template),
             None
         );
     }
