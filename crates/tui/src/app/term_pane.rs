@@ -136,6 +136,46 @@ pub(crate) fn focus_at(raw: &[u8], at: usize) -> Option<usize> {
     (rest.starts_with(b"\x1b[I") || rest.starts_with(b"\x1b[O")).then_some(at + 3)
 }
 
+/// What [`visibility_at`] found at one position of a read. (`Surface` is the view the head draws;
+/// this is a byte sequence, and both are in `app`.)
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum SurfaceReport {
+    /// A whole surface report, ending (exclusive) here.
+    At(usize),
+    /// The start of one that the read ended inside.
+    Partial,
+    /// Not a surface report.
+    No,
+}
+
+/// Is there a mode 2033 surface report at `at` - `ESC [ ? 999 ; 1 n` (potentially visible) or
+/// `ESC [ ? 999 ; 2 n` (not), the two `rano::term::visibility::report` reads? The head asks the
+/// outer terminal for these, so they land in a read the pane owns exactly as the `?1004` pair does,
+/// and only a program that set `?2033` itself may be handed them. Unlike a focus report this one
+/// carries parameters, so a read that stopped inside it is [`SurfaceReport::Partial`] and held:
+/// typed at a prompt in halves it is `^[[?999;` followed by the report's own bytes.
+///
+/// Every other private status report - the `ESC [ ? 998 n` a program asks with, the mode-2031
+/// theme report, a DECRPM - is not one and goes down as the bytes it was.
+pub(crate) fn visibility_at(raw: &[u8], at: usize) -> SurfaceReport {
+    let Some(body) = raw[at..].strip_prefix(b"\x1b[?") else {
+        return SurfaceReport::No;
+    };
+    let Some(end) = body.iter().position(|b| !b.is_ascii_digit() && *b != b';') else {
+        // Parameters to the end of the read: the report is waiting for its `n` - or it is a
+        // program typing at its own terminal, and past `999;1` there is nothing left to become.
+        return if body.len() <= 5 {
+            SurfaceReport::Partial
+        } else {
+            SurfaceReport::No
+        };
+    };
+    if body[end] != b'n' || !matches!(&body[..end], b"999;1" | b"999;2") {
+        return SurfaceReport::No;
+    }
+    SurfaceReport::At(at + 3 + end + 1)
+}
+
 /// One report, in the encoding the program asked for, at the pane's own coordinates
 /// (one-based). `None` when the X10 form cannot carry it - a column or row past 223.
 pub(crate) fn encode(r: &Report, sgr: bool, x: usize, y: usize) -> Option<Vec<u8>> {
@@ -185,8 +225,9 @@ pub(crate) struct TermPane {
     /// its top-left) - what turns the operator's click into the program's. Recorded by the draw,
     /// because the draw is the one layer that knows; see [`TermPane::route`].
     pub(crate) origin: (usize, usize),
-    /// The start of a mouse report that the read ended inside, kept for the
-    /// next read rather than forwarded in halves. See [`report_at`].
+    /// The start of a report - the operator's mouse, or one of the outer terminal's surface
+    /// reports - that the read ended inside, kept for the next read rather than forwarded in
+    /// halves. See [`report_at`] and [`visibility_at`].
     pub(crate) held: Vec<u8>,
     /// The daemon's number for this pane (protocol 44), `None` between the Enter that put
     /// the rectangle up and the `TermAttached` that names it. Every frame about a pane carries
@@ -230,7 +271,7 @@ impl TermPane {
     /// The pane's share of one read: the bytes the program is sent, with the operator's mouse
     /// decided one report at a time - sent where the program asked for one, cursor keys on the
     /// alternate screen where it did not, and the scrollback on the main screen - and with the
-    /// outer terminal's focus reports kept unless the program asked for those too.
+    /// outer terminal's focus and surface reports kept unless the program asked for those too.
     pub(crate) fn route(&mut self, raw: &[u8]) -> Vec<u8> {
         let mut read = std::mem::take(&mut self.held);
         read.extend_from_slice(raw);
@@ -249,6 +290,25 @@ impl TermPane {
                 }
                 at = end;
                 continue;
+            }
+            // The head asks the outer terminal for its surface reports too (mode 2033: Ghostty's
+            // occlusion, kitty's), so `ESC [ ? 999 ; Ps n` lands in this read whether or not the
+            // program asked, and one that never set `?2033` would read it as typed text. The head
+            // has already taken the same read's report as its own news about its window
+            // (`App::terminal_reports`); whose the BYTES are is this program's decision.
+            match visibility_at(&read, at) {
+                SurfaceReport::At(end) => {
+                    if self.screen.visibility_reporting() {
+                        out.extend_from_slice(&read[at..end]);
+                    }
+                    at = end;
+                    continue;
+                }
+                SurfaceReport::Partial => {
+                    self.held = read[at..].to_vec();
+                    break;
+                }
+                SurfaceReport::No => {}
             }
             match report_at(&read, at) {
                 Scan::Report(r, end) => {
