@@ -321,6 +321,32 @@ quiet = "00:00-07:00"
         }
     }
 
+    /// `letibot --config-reference projects.toml` lists the keys this reads, with values it takes.
+    #[test]
+    fn the_reference_lists_the_schedule_keys() {
+        use letibot_config_ref::{files::PROJECTS, probe};
+        let row = PROJECTS.table("project.<name>.schedule.<name>").unwrap();
+        let hub = PROJECTS.table("scheduler").unwrap();
+        let read = |f: Option<&'static [&'static str]>| -> std::collections::BTreeSet<&str> {
+            f.unwrap().iter().copied().collect()
+        };
+        assert_eq!(
+            probe::keys_of(row),
+            read(probe::serde_fields::<RawSchedule>())
+        );
+        assert_eq!(
+            probe::keys_of(hub),
+            read(probe::serde_fields::<RawScheduler>())
+        );
+        let mut doc = String::from("[project.p.schedule.s]\n");
+        for k in row.keys {
+            doc.push_str(&format!("{} = {}\n", k.key, k.example));
+        }
+        let l = parse(&doc);
+        assert!(l.errors.is_empty(), "{:?}", l.errors);
+        assert_eq!(l.schedules.len(), 1);
+    }
+
     /// A schedule runs in a box's first repository when the row lists several, never in `~`.
     #[test]
     fn a_box_with_repos_runs_in_its_first() {

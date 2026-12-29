@@ -94,6 +94,15 @@ fn check(f: &cref::File, text: &str, path: &Path) -> Result<String, String> {
             letibot_tools::remote::Hosts::parse(text)?;
             "letibot's own hosts.toml reader".to_string()
         }
+        "projects.toml" => {
+            let loaded = crate::scheduler::config::parse(text);
+            if !loaded.errors.is_empty() {
+                return Err(format!("{}: {}", path.display(), loaded.errors.join("; ")));
+            }
+            "the scheduler's own projects.toml reader; head-api's, which reads `folders`, `repos` \
+             and `prefer`, is the bridge's and is not run here"
+                .to_string()
+        }
         "prompts.toml" => {
             crate::config::Prompts::parse_text(text, path)?;
             "the daemon's own prompts.toml reader".to_string()

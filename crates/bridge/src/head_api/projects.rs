@@ -1052,8 +1052,8 @@ fn new_row(body: &[u8]) -> Result<NewRow, String> {
     })
 }
 
-/// `PUT /v1/projects/{name}` (owner-only): a new registry row. Each repository must be a directory on
-/// its box, asked there; the row is written as the box spelled it back.
+/// `PUT /v1/projects/{name}` (owner-only): a new registry row. Each repository must be a
+/// directory on its box, asked there; the row is written as the box spelled it back.
 pub fn put_route(stream: &mut TcpStream, server: &Server, name: &str, body: &[u8]) {
     let Some(path) = server.projects_file.clone() else {
         return api_error(
@@ -1854,6 +1854,24 @@ repos = { lab2x1 = ["~/Projects/letibot/letibot", "~/Projects/rano/rano"] }
             json!({"folders": {"a": "/x"}, "repos": {"a": [" "]}}),
         ] {
             assert!(new_row(bad.to_string().as_bytes()).is_err(), "{bad}");
+        }
+    }
+
+    /// `letibot --config-reference projects.toml` lists the keys this reads, with values it takes.
+    #[test]
+    fn the_reference_lists_the_row_this_reads() {
+        use letibot_config_ref::{files::PROJECTS, probe};
+        let t = PROJECTS.table("project.<name>").unwrap();
+        let read = probe::serde_fields::<RawDef>().unwrap();
+        let read: BTreeSet<&str> = read.iter().copied().collect();
+        assert_eq!(probe::keys_of(t), read);
+        for k in t.keys {
+            let folder = match k.key {
+                "folders" | "repos" => "",
+                _ => "folders = { lab2x1 = \"/x\" }\n",
+            };
+            let doc = format!("[project.x]\n{folder}{} = {}\n", k.key, k.example);
+            assert!(parse(&doc, HOME).is_ok(), "{doc}");
         }
     }
 }
