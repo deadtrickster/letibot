@@ -2502,18 +2502,6 @@ fn no_free_tap() -> Option<String> {
     Some(said)
 }
 
-/// Is this start failure the VM tap shortage - said here before the boot, or by `firecode up`
-/// after it got a boot slot and still could not make a tap? A door answers `no_vm_slot` and
-/// offers this box for either, because they are one shortage told at two moments.
-pub(crate) fn vm_slot_shortage(why: &str) -> bool {
-    let flat = why.split_whitespace().collect::<Vec<_>>().join(" ");
-    flat.contains("no free firecode tap")
-        || (flat.contains("tap")
-            && (flat.contains("needs tap")
-                || flat.contains("slots below this one were taken")
-                || (flat.contains("tap(s) exist") && flat.contains("have carrier"))))
-}
-
 /// The first line of a message, for a listing row - a status line is one line, and a
 /// report of forty lines in a table is a table nobody reads.
 fn first_line(text: &str) -> String {
@@ -4392,7 +4380,8 @@ mod tests {
         assert_eq!(said, None);
 
         // The file says host: also this box, and nothing to say about it.
-        let (placement, said) = seat_placement_with(None, SeatDefault::Host, None, None, &can, None);
+        let (placement, said) =
+            seat_placement_with(None, SeatDefault::Host, None, None, &can, None);
         assert_eq!(placement, Placement::Host);
         assert_eq!(said, None);
 
@@ -4421,20 +4410,37 @@ mod tests {
         assert_eq!(placement, Placement::Host);
         let (code, why) = said.expect("a fallback is owed a sentence");
         assert_eq!(code, FELL_BACK);
-        assert!(why.contains(shortage), "the shortage, in the reader's words: {why}");
+        assert!(
+            why.contains(shortage),
+            "the shortage, in the reader's words: {why}"
+        );
         assert!(why.contains("this box instead"), "{why}");
 
         // The file already says host: nothing to say, because nothing was moved.
+        let (placement, said) =
+            seat_placement_with(None, SeatDefault::Host, None, None, &can, Some(shortage));
+        assert_eq!(placement, Placement::Host);
+        assert_eq!(said, None);
+
+        // A caller who PINNED `vm: true` is not moved from here: this function answers the VM and
+        // says nothing, and `place_start` is what refuses the boot with the shortage and `vm: false`.
         let (placement, said) = seat_placement_with(
-            None,
+            Some(Placement::Firecode),
             SeatDefault::Host,
             None,
             None,
             &can,
             Some(shortage),
         );
-        assert_eq!(placement, Placement::Host);
-        assert_eq!(said, None);
+        assert_eq!(
+            placement,
+            Placement::Firecode,
+            "an ask is never moved in silence"
+        );
+        assert_eq!(
+            said, None,
+            "the refusal is the caller's to receive: {said:?}"
+        );
 
         // A session JOINING a VM that is already up needs no tap of its own.
         let (placement, said) = seat_placement_with(
@@ -4451,32 +4457,6 @@ mod tests {
         // And a box that IS read as having room keeps the VM.
         let (placement, _) = seat_placement_with(None, SeatDefault::Vm, None, None, &can, None);
         assert_eq!(placement, Placement::Firecode);
-    }
-
-    /// The tap shortage is recognised in both places it is told - by this box before the boot and
-    /// by `firecode up` after it - and nothing else is mistaken for it.
-    #[test]
-    fn the_tap_shortage_is_named_whichever_said_it() {
-        // Said here, before anything was booted.
-        assert!(vm_slot_shortage(
-            "nothing was started: no free firecode tap: 8 of 8 firecode taps are busy"
-        ));
-        // Said by firecode: the tap it needed, and the taps with carrier.
-        assert!(vm_slot_shortage(
-            "firecode up refused (exit 1): this run needs tap fccode9, and creating one needs root. \
-             8 tap(s) exist and 8 have carrier, so the slots below this one were taken"
-        ));
-        assert!(vm_slot_shortage(
-            "placing this session in a firecode VM: slots below this one were taken"
-        ));
-        // Not the shortage: the boot queue timing out, a missing CLI, a dead guest.
-        assert!(!vm_slot_shortage(
-            "no VM boot slot came free in 30 min; run it on a host session instead"
-        ));
-        assert!(!vm_slot_shortage(
-            "there is no `firecode` on this host's PATH (nor $FIRECODE_BIN)"
-        ));
-        assert!(!vm_slot_shortage("the VM is up but takes no command"));
     }
 
     /// A daemon already up for the folder decides where a start it was given no placement for
