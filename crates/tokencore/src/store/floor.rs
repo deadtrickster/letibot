@@ -137,6 +137,7 @@ pub const READER_ARMS: &[(i64, Arm)] = &[
     (81, Arm::Additive), // session.placement: a NULLed column an older reader never names
     (82, Arm::Additive), // package/package_change: new tables, which an older reader never names
     (83, Arm::Additive), // transcript.late_pin: a NULLed column an older reader never names
+    (84, Arm::Additive), // finding/finding_evidence: new tables, which an older reader never names
 ];
 
 /// The floor a store at `version` carries: the newest arm at or below it that [`Arm::Breaks`],

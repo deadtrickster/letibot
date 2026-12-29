@@ -57,6 +57,7 @@ mod subagents;
 pub use subagents::*;
 mod citations;
 mod disclosures;
+mod findings;
 mod grants;
 mod intents;
 mod leases;
@@ -76,6 +77,9 @@ pub mod split;
 mod told;
 pub use chunks::{FOLD_CHUNK_SQL, FoldChunk};
 pub use disclosures::{DISCLOSURES_SQL, Disclosure};
+pub use findings::{
+    EvidenceVerdict, FINDINGS_SQL, FindingEvidence, FindingRow, FindingStatus, FindingUpstream,
+};
 pub use grants::{BREAKER_SQL, BreakerRow, GRANTS_SQL, GrantRow, NewGrant};
 pub use intents::{INTENTS_SQL, Intent, IntentKind, Join, NewIntent, Put, ids_of};
 pub use leases::{Ask, FIRST_PORT, LEASES_SQL, Lease};
@@ -287,7 +291,7 @@ pub struct ShapelessAdmit {
 /// The schema version: what the FILE holds. [`floor`] says what a reader must know, and the
 /// two are separate on purpose: a migration that only adds leaves the floor alone, and one
 /// that rewrites what an older reader reads declares itself in [`READER_ARMS`].
-pub const SCHEMA_VERSION: i64 = 83;
+pub const SCHEMA_VERSION: i64 = 84;
 
 /// A session's plan-check pause as its row holds it: `until` is `0` for until resumed, else the
 /// unix ms it ends at. `at_ms` and `by` are `None` on a row written before v51.
@@ -3506,6 +3510,19 @@ impl Store {
             if table && !have {
                 self.conn()
                     .execute_batch("ALTER TABLE transcript ADD COLUMN late_pin TEXT")?;
+            }
+        }
+        if from < 84 {
+            // v84: findings and their evidence: the three axes (our status, the upstream filing,
+            // the run verdicts) as rows, keyed by the `docs/review` front-matter id. Additive:
+            // new tables, box-wide like the v82 packages', so the v48 arm's rule keeps them out
+            // of a set's project file.
+            if split::holds_for(file, "finding")
+                && self.probe(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session'",
+                )?
+            {
+                self.batch_for(file, findings::FINDINGS_SQL)?;
             }
         }
         Ok(())
