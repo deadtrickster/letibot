@@ -346,7 +346,7 @@ impl Tool for ConfigTool {
                     },
                     "file": {
                         "type": "string",
-                        "description": "A file name under the config directory, exactly as `explain` lists it: `leticode.toml`, `providers.toml`, `hosts.toml`, `projects.toml`, `prompts.toml`, `permission.json`, `plugin-trust.json`, `modes.tsv`. Not a path, and never under `keys/`."
+                        "description": "A file name under the config directory, exactly as `explain` lists it: `leticode.toml`, `providers.toml`, `hosts.toml`, `prompts.toml`, `permission.json`, `plugin-trust.json`, `modes.tsv`. Not a path, and never under `keys/`."
                     },
                     "key": {
                         "type": "string",
