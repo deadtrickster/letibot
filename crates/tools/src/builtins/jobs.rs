@@ -1104,12 +1104,10 @@ impl Tool for JobOutput {
                         "`{label}` left the job table during the {} this call waited",
                         secs(took)
                     ),
-                    format!(
-                        "Nothing here is an answer about the job: no ending and no bytes were \
-                         observed. A finished job is reaped from the table and its completion \
-                         arrives separately, so `job_list` is where its row is now, under \
-                         `reaped:`. The job was not touched."
-                    ),
+                    "Nothing here is an answer about the job: no ending and no bytes were \
+                     observed. A finished job is reaped from the table and its completion \
+                     arrives separately, so `job_list` is where its row is now, under \
+                     `reaped:`. The job was not touched.",
                 );
             }
             // The operator cut this wait short, which is its own answer: not a cap that passed
