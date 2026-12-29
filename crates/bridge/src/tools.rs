@@ -4948,10 +4948,13 @@ mod tests {
         .unwrap();
         let store_at = root.join("sessions.db");
         for repo in &repos {
-            let b = Bridge::new().with_names(store_at.clone(), repo);
-            let made = b
-                .package_worktree(&repo.display().to_string(), "fix it", Some("head"))
-                .expect("the package's worktree");
+            let made = package_worktree(
+                &store_at,
+                &repo.display().to_string(),
+                "fix it",
+                Some("head"),
+            )
+            .expect("the package's worktree");
             let store = crate::store::open(&store_at, "package", None).unwrap();
             let p = store.package(&made.id).unwrap().expect("the record");
             assert_eq!(p.changes.len(), 1);
