@@ -1668,7 +1668,12 @@ pub fn transcript(claude_id: &str) -> Option<Transcript> {
 /// How long a quiet process with nothing running is kept, and how long one with background work
 /// open may go silent before it is closed anyway.
 pub const IDLE: Duration = Duration::from_secs(10 * 60);
-pub const SILENCE_CAP: Duration = Duration::from_secs(30 * 60);
+/// The silence that means a wedged process, for one with background work open. A long check is
+/// silent by nature - its output goes to its own file, never to the stream - and closing at half
+/// an hour killed a package's 43-minute check with no news of it, three sessions among them
+/// (2026-12-28, three idle about three hours). The cap stays, because a wedged CLI holding a
+/// wedged task must not be held forever.
+pub const SILENCE_CAP: Duration = Duration::from_secs(6 * 60 * 60);
 
 /// Why the reaper closes a process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1678,7 +1683,8 @@ pub enum Reap {
 }
 
 /// The reaper's rule: never during a turn; an idle process with no background work after
-/// [`IDLE`]; one with background work open only after [`SILENCE_CAP`] of silence.
+/// [`IDLE`]; one with background work open only after [`SILENCE_CAP`] of silence - which a running
+/// check does not fill, since it writes nothing here.
 pub fn reap_verdict(in_turn: bool, open_tasks: usize, quiet: Duration) -> Option<Reap> {
     if in_turn {
         return None;
@@ -1813,6 +1819,8 @@ pub struct Proc {
     pub effort: Option<String>,
     /// It reports its state, so a `result` alone does not end the turn. An older one never does.
     pub tells_state: bool,
+    /// The table's number for this process: which task rows its own turn has heard.
+    pub process: u64,
     asks: u64,
     home: Option<home::Projected>,
 }
@@ -1971,9 +1979,9 @@ impl Proc {
                         reap_stdin.lock().unwrap_or_else(|e| e.into_inner()).take();
                         if why == Reap::Silent {
                             say(format!(
-                                "Claude Code's process was closed after {} minutes of silence \
-                                 with background work still open; the next prompt resumes it",
-                                SILENCE_CAP.as_secs() / 60
+                                "Claude Code's process was closed after {} of silence with \
+                                 background work still open; the next prompt resumes it",
+                                crate::restart::span(SILENCE_CAP)
                             ));
                         }
                         break;
@@ -1991,6 +1999,7 @@ impl Proc {
             stderr,
             effort: launch.effort.clone(),
             tells_state: false,
+            process,
             asks: 0,
             home: launch.home.clone(),
         };

@@ -176,10 +176,9 @@ fn a_task_that_ends_with_the_process_wakes_the_session_with_a_turn() {
     crate::harness::claude_turn::release(&cfg.session_id);
     assert_eq!(settled(&h).state, "ended with Claude Code's process");
     std::thread::sleep(std::time::Duration::from_millis(300));
-    let woken = h
-        .claude_wake()
-        .expect("the wake runs")
-        .expect("the wake opens a turn: the ending died with the process, so Claude Code cannot say it");
+    let woken = h.claude_wake().expect("the wake runs").expect(
+        "the wake opens a turn: the ending died with the process, so Claude Code cannot say it",
+    );
     assert_eq!(woken.text, "FAKE-CLAUDE-ANSWER");
     let told = told_claude(&bin);
     assert!(
