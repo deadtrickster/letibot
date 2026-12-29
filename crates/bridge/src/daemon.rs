@@ -1319,16 +1319,19 @@ pub(crate) fn placed_elsewhere(d: &Daemon, asked: &Placement) -> String {
             ),
         },
     };
-    format!(
-        "a daemon is already up for {} ({}) and {running}, but this call asked for `{}`. \
-         Nothing was started and nothing was joined: a package that joined it would run its \
-         tools somewhere other than it was told, and no answer would say so. Stop it — \
-         `letibot --stop {}` (or `letibot --stop` in that folder) — and call again; the next \
-         start is this call's own and carries the placement it asked for",
-        d.workspace.display(),
-        d.socket.display(),
-        asked.as_str(),
-        d.workspace.display()
+    crate::known_issue::append(
+        "placed_elsewhere",
+        format!(
+            "a daemon is already up for {} ({}) and {running}, but this call asked for `{}`. \
+             Nothing was started and nothing was joined: a package that joined it would run its \
+             tools somewhere other than it was told, and no answer would say so. Stop it — \
+             `letibot --stop {}` (or `letibot --stop` in that folder) — and call again; the next \
+             start is this call's own and carries the placement it asked for",
+            d.workspace.display(),
+            d.socket.display(),
+            asked.as_str(),
+            d.workspace.display()
+        ),
     )
 }
 

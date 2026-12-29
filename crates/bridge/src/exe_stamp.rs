@@ -164,11 +164,14 @@ pub fn refuse_if_replaced() -> Result<(), String> {
     if theirs == ours {
         return Ok(());
     }
-    Err(format!(
-        "this letibot-mcp is build {ours} and the build installed at {} is {theirs}, so it may \
-         not speak to the daemons that build starts. Restart the MCP server to pick up build \
-         {theirs}: in Claude Code, `/mcp`, then reconnect letibot. Nothing was started or attached.",
-        path.display()
+    Err(crate::known_issue::append(
+        "bridge_stale",
+        format!(
+            "this letibot-mcp is build {ours} and the build installed at {} is {theirs}, so it may \
+             not speak to the daemons that build starts. Restart the MCP server to pick up build \
+             {theirs}: in Claude Code, `/mcp`, then reconnect letibot. Nothing was started or attached.",
+            path.display()
+        ),
     ))
 }
 

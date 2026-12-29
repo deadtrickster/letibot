@@ -1563,7 +1563,11 @@ impl RoomLink {
 
     /// Turn the room channel off for good, saying so once. Nothing redials after this: the MCP
     /// server's own tools go on answering, and only the room goes quiet.
+    ///
+    /// Both doors here are a protocol skew, which is what the code says: the sentence is the one
+    /// the room's `wire` builds for a coordinator this build cannot speak to.
     fn go_dark(&self, said: String) -> String {
+        let said = crate::known_issue::append("protocol_skew", said);
         let mut off = self.inner.off.lock().unwrap_or_else(|e| e.into_inner());
         if off.is_none() {
             let note = self
@@ -1735,10 +1739,13 @@ impl RoomLink {
             }
             Some("refused") => {
                 let said = why(&first["why"]);
-                return Err(format!(
-                    "the room refused `{}`: {said}{}",
-                    handle(),
-                    upgrade_note(&said)
+                return Err(with_known_issue(
+                    &first["why"],
+                    format!(
+                        "the room refused `{}`: {said}{}",
+                        handle(),
+                        upgrade_note(&said)
+                    ),
                 ));
             }
             Some("bye") => {
@@ -1811,9 +1818,9 @@ impl RoomLink {
                     .unwrap_or_else(|e| e.into_inner()) = first["instance"].as_u64();
             }
             Some("refused") => {
-                return Err(format!(
-                    "the room refused `{session}`: {}",
-                    why(&first["why"])
+                return Err(with_known_issue(
+                    &first["why"],
+                    format!("the room refused `{session}`: {}", why(&first["why"])),
                 ));
             }
             _ => return Err(format!("the room answered hello with {first}")),
@@ -1974,7 +1981,7 @@ impl RoomLink {
             if let Some(why) =
                 letibot_room::wire::frame_refusal(theirs, frame["type"].as_str().unwrap_or(""))
             {
-                return Err(why);
+                return Err(crate::known_issue::append("protocol_skew", why));
             }
             // A `may_prompt` whose `because` is a schedule's name is the one field that changed
             // shape under a frame name an older coordinator knows: at 18 it is a number, so the
@@ -1983,7 +1990,7 @@ impl RoomLink {
                 && frame["because"].is_string()
                 && let Some(why) = letibot_room::wire::schedule_basis_refusal(theirs)
             {
-                return Err(why);
+                return Err(crate::known_issue::append("protocol_skew", why));
             }
         }
         let mut last = String::new();
@@ -1992,7 +1999,10 @@ impl RoomLink {
             match self.round_trip(frame) {
                 Ok(reply) => {
                     if reply["type"] == "refused" {
-                        return Err(format!("the room refused it: {}", why(&reply["why"])));
+                        return Err(with_known_issue(
+                            &reply["why"],
+                            format!("the room refused it: {}", why(&reply["why"])),
+                        ));
                     }
                     return Ok(reply);
                 }
@@ -2586,6 +2596,17 @@ fn upgrade_note(said: &str) -> String {
         .filter(|h| !said.contains(h))
         .map(|h| format!(" - {h}"))
         .unwrap_or_default()
+}
+
+/// The room's refusal tag: the code a known-issue row is written against, and the same word
+/// head-api passes through in its JSON body. The line is put at the END of the sentence rather
+/// than woven into it, because the room's own words are what a reader - and `upgrade_note` -
+/// match on. A refusal whose `why` carries no tag is said as it came.
+fn with_known_issue(why: &Value, said: String) -> String {
+    match why.get("refused").and_then(Value::as_str) {
+        Some(code) => crate::known_issue::append(code, said),
+        None => said,
+    }
 }
 
 fn why(v: &Value) -> String {
