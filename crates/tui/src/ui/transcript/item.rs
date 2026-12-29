@@ -243,9 +243,11 @@ pub(crate) fn item_lines(it: &SnapshotItem, ctx: &ItemCtx<'_>) -> (RowClass, Vec
         TranscriptItem::Notice { .. }
             if let Some(o) = letibot_transcript::offer::Offered::of(item) =>
         {
-            use crate::ui::transcript::offer_card::{marked, offer_card};
-            let line = offer_card(o.offer, &marked(&o.title, ctx.offer_mark))
-                .cut(session_text_cols(it.ts, cfg));
+            let line = crate::ui::transcript::offer_card::offer_line(
+                &o,
+                ctx.offer_mark,
+                session_text_cols(it.ts, cfg),
+            );
             (RowClass::Other, session_card_block(&[line], it.ts, cfg))
         }
         // A delivery is drawn exactly where the session's own voice has always been drawn - one
