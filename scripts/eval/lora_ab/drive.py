@@ -2,7 +2,7 @@
 """Send every prefix to one or two arms, play the tools for up to 4 model turns, classify each sample.
 
     drive.py --cases DIR --out results.jsonl [--samples 3] [--arm base] [--arm 'adapter={"lora":[{"id":0,"scale":1.0}]}']
-             [--provider qwen4] [--kind K] [--only SUBSTR] [--limit N] [--concurrency 2]
+             [--provider qwen4 | --url URL --model ID] [--kind K] [--only SUBSTR] [--limit N] [--concurrency 2]
 
 An arm is a name, or name=JSON merged into each request body. The url, the model and the key are read
 from providers.toml here; the key goes into the request header and nowhere else. No temperature is
@@ -10,12 +10,12 @@ sent, as in production, so the server's own sampling applies. Finished samples a
 """
 import argparse
 import concurrent.futures
+import itertools
 import json
 import math
 import os
 import random
 import sys
-import threading
 import time
 import tomllib
 import urllib.error
@@ -152,6 +152,8 @@ def main():
     p.add_argument("--cases", required=True, help="gen.py's --out")
     p.add_argument("--out", required=True)
     p.add_argument("--provider", default="qwen4")
+    p.add_argument("--url", help="a test server's chat endpoint, in place of --provider; no key is sent")
+    p.add_argument("--model", default="qwen4-35b-a3b", help="with --url")
     p.add_argument("--arm", action="append")
     p.add_argument("--samples", type=int, default=3)
     p.add_argument("--steps", type=int, default=4)
@@ -180,32 +182,33 @@ def main():
         cases = sorted(cases, key=lambda c: c["turn"])[:a.limit]
     if not cases:
         p.error("no case matches")
-    door = Door(a.provider, a.timeout)
+    door = Door(a.provider, a.timeout, a.url, a.model)
     head["model"] = door.model
     check_switch(door, head, cases[0], arms)
     done = set()
     if os.path.exists(a.out):
         with open(a.out) as f:
             done = {(r["arm"], r["id"], r["sample"]) for r in map(json.loads, f) if "outcome" in r}
-    # Arms alternate inside a prefix, so a change in the server's load meets both alike.
-    todo = [(c, arm, n) for n in range(a.samples) for c in cases for arm in arms if (arm["name"], c["id"], n) not in done]
+    # One arm at a time: the server cannot batch two adapter scales, and a switch clears its cache.
+    todo = [(c, arm, n) for n in range(a.samples) for arm in arms for c in cases if (arm["name"], c["id"], n) not in done]
     print(f"{len(cases)} prefixes, {len(todo)} samples to run, {len(done)} kept", file=sys.stderr)
-    lock, bad = threading.Lock(), 0
+    bad = i = 0
     with open(a.out, "a") as out, concurrent.futures.ThreadPoolExecutor(a.concurrency) as pool:
-        jobs = {pool.submit(sample, door, head, c, arm, n, a): (c["id"], arm["name"], n) for c, arm, n in todo}
-        for i, j in enumerate(concurrent.futures.as_completed(jobs), 1):
-            cid, arm, n = jobs[j]
-            try:
-                r = j.result()
-                line = f"{r['outcome']} {r['reason'] or r['route'] or ''} ({r['turns']} turns, {r['seconds']} s)"
-            except Exception as e:  # a lost sample is a row of its own and is taken again on a re-run
-                bad += 1
-                r = {"arm": arm, "id": cid, "sample": n, "error": f"{type(e).__name__}: {e}"}
-                line = r["error"]
-            with lock:
+        for _, block in itertools.groupby(todo, key=lambda x: (x[2], x[1]["name"])):
+            jobs = {pool.submit(sample, door, head, c, arm, n, a): (c["id"], arm["name"], n) for c, arm, n in block}
+            for j in concurrent.futures.as_completed(jobs):
+                i += 1
+                cid, arm, n = jobs[j]
+                try:
+                    r = j.result()
+                    line = f"{r['outcome']} {r['reason'] or r['route'] or ''} ({r['turns']} turns, {r['seconds']} s)"
+                except Exception as e:  # a lost sample is a row of its own and is taken again on a re-run
+                    bad += 1
+                    r = {"arm": arm, "id": cid, "sample": n, "error": f"{type(e).__name__}: {e}"}
+                    line = r["error"]
                 out.write(json.dumps(r, ensure_ascii=False) + "\n")
                 out.flush()
-            print(f"[{i}/{len(jobs)}] {arm} {cid} #{n}: {line}", file=sys.stderr)
+                print(f"[{i}/{len(todo)}] {arm} {cid} #{n}: {line}", file=sys.stderr, flush=True)
     sys.exit(1 if bad else 0)
 
 

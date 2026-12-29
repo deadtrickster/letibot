@@ -92,7 +92,7 @@ The main comparison: cut real sessions where a tool call was refused, play each 
 compare with what the session itself did.
 
     python3 -I replay.py --out DIR --count-only
-    python3 -I replay.py --out DIR --window 57000 --server http://HOST:PORT --per-cell 6 --stuck-per-cell 40
+    python3 -I replay.py --out DIR --window 57000 --server http://HOST:PORT --exact --per-cell 6 --stuck-per-cell 40
     python3 -I drive_replay.py --points DIR/points.jsonl --out REPLAY.jsonl --url http://HOST:PORT/v1/chat/completions \
         --arm 'base={"lora":[{"id":0,"scale":0}]}' --arm 'adapter={"lora":[{"id":0,"scale":1.0}]}' --stuck-samples 8
     python3 -I report.py REPLAY.jsonl --out report.md
