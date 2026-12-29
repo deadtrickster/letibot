@@ -15,9 +15,17 @@ fn step_said(run: &GateRun) -> String {
 /// The tail of a running step GROWS between two reads - the measurement behind *is it
 /// stuck?*: a step that is writing is not stuck, and a pane can only say so if the daemon
 /// reads the file the step is writing while it writes it.
+///
+/// Both reads are bounded and both must be reads OF THE RUNNING STEP: the first holds bytes and
+/// only the beginning of the step, the second strictly more bytes. Accepting whatever the last
+/// poll happened to see makes this a file compared with itself: `the tail grew: 138 then 138
+/// bytes` (lab1x1, 2026-12-29), which named neither read as the late one.
 #[test]
 fn a_running_steps_tail_grows_between_two_reads() {
     let dir = std::env::temp_dir().join(format!("letibot-gate-tail-{}", std::process::id()));
+    // Not `create_dir_all` on its own: a run that panicked leaves its `go` here, and a step that
+    // finds `go` waiting writes the whole of itself before the first read lands.
+    let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("the fixture's directory");
     let wt = dir.join("landing");
     std::fs::create_dir_all(&wt).expect("the landing tree");
@@ -36,16 +44,38 @@ fn a_running_steps_tail_grows_between_two_reads() {
             let ctl = GateControl::new(Duration::from_secs(60), &stop, &alive);
             run_with_memory(&wt, &steps, &ctl, Ask::Default)
         });
-        let wait_for = |word: &str| -> RunningGate {
-            let mut got = None;
-            let found = crate::testing::wait_until(crate::testing::PATIENCE, || {
-                got = running(&repo).filter(|g| g.tail.contains(word));
-                got.is_some()
+        // One read of the running step within the deadline: bytes in the tail, and `word` in it.
+        // The deadline's `false` IS the failure - there is no "or whatever the last poll saw".
+        let read_running = |word: &str| -> RunningGate {
+            let mut last: Option<RunningGate> = None;
+            let ok = crate::testing::wait_until(crate::testing::PATIENCE, || {
+                let now = running(&repo);
+                let hit = now
+                    .as_ref()
+                    .is_some_and(|g| !g.tail.is_empty() && g.tail.contains(word));
+                last = now;
+                hit
             });
-            assert!(found || got.is_some(), "the step never wrote {word:?}");
-            got.expect("the step wrote it")
+            let tail = last.as_ref().map(|g| g.tail.clone()).unwrap_or_default();
+            assert!(
+                ok,
+                "no read of the running step held {word:?} within the deadline; the last tail was \
+                 {tail:?}"
+            );
+            // The read that ended the wait is the one the assert above just proved.
+            last.expect("the read that ended the wait")
         };
-        let first = wait_for("one");
+        let first = read_running("one");
+        // The step is paused on `go` between its first line and its last, so a first read that
+        // already holds `three` is not a first read and nothing below it can grow. That is the
+        // measurement failing, and it belongs here with both tails rather than as two equal
+        // byte counts three lines down.
+        assert!(
+            !first.tail.contains("three"),
+            "the first read already holds the end of the step, so there is nothing left to grow: \
+             {:?}",
+            first.tail
+        );
         std::fs::write(wt.join("go"), "").expect("the step's go file");
         assert_eq!(
             (first.step, first.of),
@@ -56,13 +86,26 @@ fn a_running_steps_tail_grows_between_two_reads() {
             first.command,
             "echo one; while [ ! -f go ]; do sleep 0.05; done; echo two; echo three; sleep 1"
         );
-        let second = wait_for("three");
-        assert!(
-            second.log_bytes > first.log_bytes,
-            "the tail grew: {} then {} bytes",
-            first.log_bytes,
-            second.log_bytes
-        );
+        // The second read IS the growth: strictly more bytes than the first, and the step's last
+        // line, both inside the deadline. A step that stops writing is then named, not assumed.
+        let mut last: Option<RunningGate> = None;
+        let grew = crate::testing::wait_until(crate::testing::PATIENCE, || {
+            let now = running(&repo);
+            let hit = now
+                .as_ref()
+                .is_some_and(|g| g.log_bytes > first.log_bytes && g.tail.contains("three"));
+            last = now;
+            hit
+        });
+        let last_tail = last.as_ref().map(|g| g.tail.clone()).unwrap_or_default();
+        let second = match last {
+            Some(g) if grew => g,
+            _ => panic!(
+                "the tail never grew past {} bytes with `three` in it within the deadline; the \
+                 first read was {:?} and the last one {last_tail:?}",
+                first.log_bytes, first.tail
+            ),
+        };
         // The count is never older than the tail it comes with: a read whose stat landed
         // before the step's write must not report a smaller count than the bytes it drew.
         assert!(
@@ -72,7 +115,7 @@ fn a_running_steps_tail_grows_between_two_reads() {
             second.tail.len()
         );
         assert!(
-            second.tail.contains("two") && !first.tail.contains("three"),
+            second.tail.contains("two"),
             "each read is the file as it was: {:?} then {:?}",
             first.tail,
             second.tail
