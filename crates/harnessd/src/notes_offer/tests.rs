@@ -148,11 +148,9 @@ fn offer_note(f: &Fixture) -> PathBuf {
     )
 }
 
-/// The offer is composed at the tail, and it is not in the transcript. An assembly can be
-/// recomposed and nothing has to be un-said, so the item the request carries is returned by
-/// `Offers::tail` and appears in none of the items it was composed from.
+/// Composing hands back one line in the harness's voice; the round files it, not the offers.
 #[test]
-fn the_offer_is_at_the_tail_and_never_in_the_transcript() {
+fn the_offer_is_one_line_in_the_harness_voice() {
     let f = Fixture::new("tail");
     let path = corpus(&f);
     let items = prompt(ABOUT);

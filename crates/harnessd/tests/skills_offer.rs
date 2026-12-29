@@ -1,6 +1,6 @@
-//! A skill offers itself in the request's tail, the way a note does. The turns are driven through
-//! the whole production path with the model replaced by a stub, and the assertion is on the bytes the
-//! model was handed: an offer never becomes a row, so only the wire can show it.
+//! A skill offers itself in the newest row, the way a note does. The turns are driven through the
+//! whole production path with the model replaced by a stub, and the assertion is on the bytes the
+//! model was handed.
 
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -424,10 +424,9 @@ fn a_turn_about_nothing_the_corpus_holds_is_offered_nothing() {
     );
 }
 
-/// The offer is never a row: the transcript holds the person's prompt and the model's answer, and
-/// nothing that reads as the harness talking to itself.
+/// The offer is one row: the request it rode in is the prefix of the next, so what was sent stays.
 #[test]
-fn the_offer_is_a_tail_and_never_a_row() {
+fn the_offer_is_one_row_of_the_record() {
     let Some(_) = letibot_harnessd::vocab_gguf() else {
         return;
     };
@@ -478,9 +477,10 @@ fn the_offer_is_a_tail_and_never_a_row() {
         rows.iter().any(|r| r.contains("latex presentation")),
         "the fixture wrote no prompt row to compare against: {rows:?}"
     );
-    assert!(
-        !rows.iter().any(|r| r.contains(OFFER_MARK)),
-        "the offer became a row the model can never be rid of: {rows:?}"
+    assert_eq!(
+        rows.iter().filter(|r| r.contains(OFFER_MARK)).count(),
+        1,
+        "the line the model was sent is one row: {rows:?}"
     );
 }
 

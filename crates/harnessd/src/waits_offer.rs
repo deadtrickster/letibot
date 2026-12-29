@@ -1,4 +1,4 @@
-//! A brief that is already somebody's todo, said at the tail of the request - never the prefix (a change re-prefills the conversation) and never a row (cannot be un-said). Earned by a score floor, once per row, silent when nothing clears it.
+//! A brief that is already somebody's todo, filed as the newest row, so the next request still begins with this one. Earned by a score floor, once per row, silent when nothing clears it.
 //!
 //! Scored: the person's latest prompt and the model's words since. Against: the open rows of this session, its parent and its children, so a child starting what the parent's plan holds is caught.
 
@@ -52,19 +52,18 @@ impl Offer {
         format!("{}\u{1f}{}", self.owner, self.content)
     }
 
-    /// The line the model is given, as a transcript item that is not in the log: the request
-    /// assembly renders it after everything the session holds, and the next round composes a fresh
-    /// one. It names the row, whose it is and the edge that would join them, and it stops there.
+    /// The line the model is given. The harness files it as a row before the request goes, so the
+    /// next round's body still begins with it.
     pub fn tail(&self) -> TranscriptItem {
         TranscriptItem::User {
             speaker: Speaker::Agent,
             parts: vec![UserPart::Text {
                 text: format!(
-                    "[todo offer - the harness's own line, not the operator's] this brief looks \
+                    "[todo offer] this brief looks \
                      like the open todo `{}`, owned by {} (similarity {:.2} of 1.00). If it is the \
                      same work, `todo_write` a row with a `needs` entry naming it, or wait on it, \
-                     instead of starting it a second time. This line is composed for this round \
-                     and is gone from the next one.",
+                     instead of starting it a second time. This is the harness's own line, \
+                     not the operator's.",
                     self.content, self.owner, self.score
                 ),
             }],

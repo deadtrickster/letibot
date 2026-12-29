@@ -2589,13 +2589,9 @@ impl Harness {
         out
     }
 
-    /// The failed request's snapshot, keeping the tail and the SHAPE that round used - and not its
+    /// The failed request's snapshot, keeping the SHAPE that round used - and not its
     /// output cap, which is the next round's own budget to choose. See [`RetryRequest`].
-    fn retry_snapshot(
-        &self,
-        retry: Option<&RetryRequest>,
-        tail: &[TranscriptItem],
-    ) -> RetryRequest {
+    fn retry_snapshot(&self, retry: Option<&RetryRequest>) -> RetryRequest {
         RetryRequest {
             system: retry
                 .map(|r| r.system.clone())
@@ -2603,7 +2599,6 @@ impl Harness {
             tools_json: retry
                 .map(|r| r.tools_json.clone())
                 .unwrap_or_else(|| self.prefix.tools_json.clone()),
-            tail: tail.to_vec(),
             thinking: retry.map(|r| r.thinking).unwrap_or(self.engine.thinking),
             turn_id: (!self.last_turn_id.is_empty()).then(|| self.last_turn_id.clone()),
         }
@@ -2896,7 +2891,7 @@ impl Harness {
         let mut progress = crate::progress::ProgressDetector::new(self.cfg.stall_rounds);
         // The turn's standing-notes offers: per ROUND for the round's own offer and per SESSION for the memory,
         // since a note never read won the same slot turn after turn. `recall` reads back what this session was
-        // offered, from the log; the offer lives in the request assembly, because a row cannot be un-said.
+        // offered, from the log.
         let project_logs = self.cfg.project_logs();
         let mut offers = crate::notes_offer::Offers::new()
             .with_tier(self.cfg.tier())
@@ -2986,7 +2981,7 @@ impl Harness {
                 letibot_sessionlog::prefill::PrefillWindow::new(),
             ));
             sink.note_prefill_to(prefill_window.clone());
-            // This round's offer, a trailing item `session.items` never sees. Not on a compaction turn,
+            // This round's offers, filed as rows below. Not on a compaction turn,
             // where it would settle against calls the summary never made, nor on a cheap turn.
             if !self.compacting && !self.cheap_turn && !retrying {
                 // The instruction files through the session's own backend, the project's notes from
@@ -3067,22 +3062,22 @@ impl Harness {
                     );
                 }
             }
-            let tail = match &round_retry {
-                Some(r) => r.tail.clone(),
-                None => {
-                    let mut tail = offers.tail();
-                    tail.extend(skill_offers.tail());
-                    tail.extend(waits.tail());
-                    tail.extend(done.tail());
-                    tail.extend(recall.tail());
-                    tail
-                }
-            };
+            // Rows and not a request-only tail: a line sent once and then dropped is a changed
+            // prefix, and the round after it re-sends and re-prefills the whole conversation. A
+            // `/retry` asks again over the rows the failed round already filed.
+            if !retrying {
+                let mut lines = offers.tail();
+                lines.extend(skill_offers.tail());
+                lines.extend(waits.tail());
+                lines.extend(done.tail());
+                lines.extend(recall.tail());
+                self.file_offer_lines(lines)?;
+            }
             // Take the round again when the endpoint is what failed: an inner loop, so a retry does not spend a
             // `max_tool_rounds`, since it produced nothing. And `/models` is ANSWERED here but not APPLIED, because a
             // re-issued round carries the rest of the old turn, which a thinking-mode provider refuses.
             let (outcome, ladder) =
-                self.take_the_round(round, &mut sink, &tail, &mut key_asks, round_retry.as_ref())?;
+                self.take_the_round(round, &mut sink, &mut key_asks, round_retry.as_ref())?;
             // The outage this round was in, if any, is over, and it is said ONCE here where the count is final: a
             // round that ended on anything but an HTTP failure was answered, and a silent recovery is how somebody
             // spends an afternoon believing the endpoint is still down.
@@ -3109,7 +3104,7 @@ impl Harness {
                 }
                 Err(e) => {
                     if let HarnessError::Endpoint { .. } = &e {
-                        self.retry_request = Some(self.retry_snapshot(round_retry.as_ref(), &tail));
+                        self.retry_request = Some(self.retry_snapshot(round_retry.as_ref()));
                     }
                     return Err(e);
                 }
@@ -3256,16 +3251,10 @@ impl Harness {
             let text = visible_text(&appended);
             // The offer is settled here, where the round's calls are known, and logged whichever way it went. A round
             // that ends the turn with no calls settles with an empty list, which is an untaken offer recorded as one.
-            // A `/retry` carries the failed request's own tail and composes no new offer, so nothing is staged.
-            let mut staged = if retrying {
-                Vec::new()
-            } else {
-                let note_offer = offers
-                    .settle(&self.cfg.daemon_logs(), &self.cfg.session_id, &calls)
-                    .cloned();
-                let skill_taken =
-                    skill_offers.settle(&self.cfg.daemon_logs(), &self.cfg.session_id, &calls);
-                let staged = self.offer_rows(note_offer.as_ref(), &skill_taken);
+            // A `/retry` composes no new offer, so it settles none.
+            if !retrying {
+                offers.settle(&self.cfg.daemon_logs(), &self.cfg.session_id, &calls);
+                skill_offers.settle(&self.cfg.daemon_logs(), &self.cfg.session_id, &calls);
                 waits.settle(&self.cfg.daemon_logs(), &self.cfg.session_id, &calls);
                 done.settle(&self.cfg.daemon_logs(), &self.cfg.session_id, &calls);
                 // On the record: a model that was told its brief looks done and went to look is how a
@@ -3279,8 +3268,7 @@ impl Harness {
                 // The recall hint's take-up: the round's own `transcript`/`digest` call, matched on the
                 // term the hint named. Logged either way, because the ratio is what tunes the floor.
                 recall.settle(&self.cfg.daemon_logs(), &self.cfg.session_id, &calls);
-                staged
-            };
+            }
             // What the agent says it is doing, recorded before its calls are adjudicated: the sentence in front of its
             // tool calls is what the guard is missing when the operator's instruction names a goal rather than a file.
             // Never an authorisation and never citable.
@@ -3321,7 +3309,6 @@ impl Harness {
             // round owed to it; a round that proposed none is decided by the checks below, which are
             // this loop's own convergence and the only thing that knows whether the turn goes on.
             if calls.is_empty() {
-                self.append_offer_rows(&mut staged)?;
                 // Taken rather than read: `after` describes THIS turn, and a later turn begins on a
                 // record only if something folded again between them.
                 let after = *after_a_record.get_or_insert_with(|| self.after_the_fold());
@@ -3454,7 +3441,6 @@ impl Harness {
                 context_claim,
                 &mut nudges_left,
             )?;
-            self.append_offer_rows(&mut staged)?;
 
             // A backgrounded job gives the floor back to the OPERATOR, not to the model: ending only the `bash` call
             // handed control straight back, and the model's next move was a bounded wait. So the turn ends here, and
@@ -4039,7 +4025,6 @@ impl Harness {
         &mut self,
         round: usize,
         sink: &mut CapturingSink,
-        tail: &[TranscriptItem],
         key_asks: &mut usize,
         retry: Option<&RetryRequest>,
     ) -> Result<(Result<TurnOk, TurnFailure>, letibot_http::retry::Ladder), HarnessError> {
@@ -4329,12 +4314,9 @@ impl Harness {
             .then(|| self.watch_the_prefill_for_a_stop(spoke.clone()));
             let sent_at = std::time::Instant::now();
             let attempted = match &self.provider {
-                None => self.engine.run_turn_steered_with_tail(
-                    &mut self.session,
-                    sink,
-                    &mut steering,
-                    tail,
-                ),
+                None => self
+                    .engine
+                    .run_turn_steered(&mut self.session, sink, &mut steering),
                 // A cloud turn: the transcript as messages, the ledger as the
                 // record. Same events, same verdicts, same TurnOk.
                 Some(p) => {
@@ -4362,14 +4344,13 @@ impl Harness {
                     if let Some(r) = retry {
                         self.engine.thinking = r.thinking;
                     }
-                    let attempted = self.engine.run_turn_messages_with_tail(
+                    let attempted = self.engine.run_turn_messages(
                         &mut self.session,
                         sink,
                         &mut steering,
                         p.as_ref(),
                         system,
                         tools_json,
-                        tail,
                         cap,
                     );
                     self.engine.thinking = was_thinking;
@@ -6174,28 +6155,24 @@ impl Harness {
         })
     }
 
-    /// The rows that show the operator what the model was offered this round, settled.
-    fn offer_rows(
-        &self,
-        note: Option<&crate::notes_offer::Offer>,
-        skills: &[crate::skills_offer::Offer],
-    ) -> Vec<TranscriptItem> {
-        use crate::offer_rows as rows;
-        let mut out = Vec::new();
-        if let Some(o) = note {
-            let notes =
-                crate::standing_notes::Reader::new(&*self.runtime.backend, &self.cfg.workspace)
-                    .with_notes(self.cfg.project_notes());
-            out.push(rows::note_row(o, notes.read(&o.path).as_deref()));
-        }
-        for o in skills {
-            out.push(rows::skill_row(o, self.skills.load(&o.name).as_deref()));
-        }
-        out
+    /// File a round's offer lines, once. A round asked again over the same rows composes the same
+    /// offers, so a line no answer has followed yet is not filed twice.
+    pub(crate) fn file_offer_lines(
+        &mut self,
+        mut lines: Vec<TranscriptItem>,
+    ) -> Result<(), HarnessError> {
+        let unanswered = self
+            .session
+            .items
+            .iter()
+            .rposition(|i| matches!(i, TranscriptItem::Assistant { .. }))
+            .map_or(0, |at| at + 1);
+        lines.retain(|l| !self.session.items[unanswered..].contains(l));
+        self.append_offer_rows(&mut lines)
     }
 
     /// File staged offer rows at a round boundary, after the results: a row between a call and its
-    /// result closes the pairing window. They render to nothing, so the prompt is unchanged.
+    /// result closes the pairing window.
     pub(crate) fn append_offer_rows(
         &mut self,
         staged: &mut Vec<TranscriptItem>,

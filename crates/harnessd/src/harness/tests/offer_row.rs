@@ -1,4 +1,5 @@
-//! An offer row is in the record at its place, survives a reopen, and adds nothing to the prompt.
+//! A display-only offer row adds nothing to the prompt; an offer line the model is sent is a row that
+//! stays, so the next round is a delta.
 
 use super::*;
 use letibot_transcript::{OfferKind, TranscriptItem};
@@ -73,5 +74,88 @@ fn an_offer_row_adds_no_tokens_and_is_replayed_after_a_reopen() {
         .position(|i| matches!(i, TranscriptItem::Offer { .. }));
     assert!(at.is_some(), "the store kept the row");
     assert_eq!(offers_in(&hub).len(), 1, "a head attaching later has it");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn offer_lines(h: &Harness) -> usize {
+    h.items()
+        .iter()
+        .filter(|i| format!("{i:?}").contains("[skill offer]"))
+        .count()
+}
+
+/// The request that carried an offer is the prefix of the next one.
+#[test]
+fn a_round_after_an_offer_is_a_delta() {
+    use letibot_provider::delta_turns::Turn;
+    let dir = letibot_sessionlog::testing::scratch("offer-delta");
+    let _ = std::fs::remove_dir_all(&dir);
+    let skill = dir.join(".letibot/skills/latex-presentation");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: latex-presentation\ndescription: beamer slides for a talk\n\
+         keywords: latex, beamer, slides, talk\n---\none idea to a frame\n",
+    )
+    .unwrap();
+    let mut cfg = Config::for_this_box(&dir);
+    cfg.dialect = crate::Dialect::Qwen;
+    cfg.session_id = "s-offer-delta".into();
+    cfg.vocab_gguf = None;
+    at_always_ask(&mut cfg);
+    let parts = Parts::load(&cfg).expect("the byte vocabulary loads");
+    let mut h = Harness::open(&parts, cfg, Hub::new("s-offer-delta")).expect("opens");
+    let door = letibot_provider::testing::delta_door::start();
+    let outcomes = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = outcomes.clone();
+    h.provider = Some(Box::new(super::rolling::delta_provider(
+        &door,
+        dir.join("chain.json"),
+        true,
+        Some(Arc::new(move |t: &Turn| {
+            seen.lock().unwrap().push(t.outcome.word())
+        })),
+    )));
+
+    h.submit_operator("make latex beamer slides for the offsite talk")
+        .expect("the offered round");
+    h.submit_operator("thanks, that is all")
+        .expect("the round after it");
+
+    let posted = door.posted();
+    assert!(
+        posted[0].body["messages"]
+            .to_string()
+            .contains("[skill offer]"),
+        "the fixture earned no offer, so it proves nothing: {posted:#?}"
+    );
+    assert_eq!(*outcomes.lock().unwrap(), ["no_state", "hit"]);
+    assert_eq!(posted[1].previous.as_deref(), Some(posted[0].id.as_str()));
+    assert_eq!(offer_lines(&h), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A round asked again before any answer composes the same offer, and files it once.
+#[test]
+fn an_offer_line_no_answer_followed_is_not_filed_twice() {
+    let dir = letibot_sessionlog::testing::scratch("offer-once");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut cfg = Config::for_this_box(&dir);
+    cfg.dialect = crate::Dialect::Qwen;
+    cfg.session_id = "s-offer-once".into();
+    cfg.vocab_gguf = None;
+    let parts = Parts::load(&cfg).expect("the byte vocabulary loads");
+    let mut h = Harness::open(&parts, cfg, Hub::new("s-offer-once")).expect("opens");
+    let line = TranscriptItem::User {
+        speaker: letibot_transcript::Speaker::Agent,
+        parts: vec![UserPart::Text {
+            text: "[skill offer] `rust-skills` looks relevant".into(),
+        }],
+    };
+    h.file_offer_lines(vec![line.clone()]).expect("filed");
+    h.note_to_model("Your reply was all reasoning.")
+        .expect("the nudge");
+    h.file_offer_lines(vec![line]).expect("asked again");
+    assert_eq!(offer_lines(&h), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }

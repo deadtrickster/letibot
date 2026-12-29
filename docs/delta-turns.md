@@ -55,7 +55,7 @@ A delta is sent only when all of these hold, else the turn goes full and the row
 | `other_door` | the chain is another door's, model's or URL's |
 | `unconfirmed` | the previous response carried no `delta_state` |
 | `no_record` | its `delta_state.response_id` was null (media, unsafe template) |
-| `prefix_changed` | the full body no longer starts with the history the link stood for (fold, spill, system prompt, tools, a door rule learned from a refusal, request-only tail rows) |
+| `prefix_changed` | the full body no longer starts with the history the link stood for (fold, spill, system prompt, tools, a door rule learned from a refusal) |
 | `params_changed` | a prompt-shaping field after `messages` changed; the server would answer `params_changed` |
 | `no_tail` | nothing new since the previous request |
 | `media` | the new messages hold an image or a file; the server refuses media in a delta tail, and `/props` does not say otherwise |

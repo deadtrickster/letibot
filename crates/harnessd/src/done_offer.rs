@@ -1,4 +1,4 @@
-//! A brief the repository already did, said at the tail of the request like the notes and skills: earned by a score floor, once per record, silent when nothing clears it.
+//! A brief the repository already did, filed as the newest row like the notes and skills: earned by a score floor, once per record, silent when nothing clears it.
 //!
 //! The corpus is the commit subjects above the session's cut point (keyed by short sha), bounded: a commit from before the session started is what it was cut from, not work it did.
 
@@ -40,18 +40,17 @@ impl Offer {
         format!("{}{}", if self.commit { "c:" } else { "s:" }, self.label)
     }
 
-    /// The line the model is given: the request assembly renders it after everything the session
-    /// holds, and it names the record and the one command that settles it.
+    /// The line the model is given, filed as a row before the request goes: it names the record and
+    /// the one command that settles it.
     pub fn tail(&self) -> TranscriptItem {
         let check = format!("`git show {}` says what it changed", self.label);
         TranscriptItem::User {
             speaker: Speaker::Agent,
             parts: vec![UserPart::Text {
                 text: format!(
-                    "[done offer - the harness's own line, not the operator's] this brief looks \
+                    "[done offer] this brief looks \
                      like `{}` already did this (similarity {:.2} of 1.00) - check before \
-                     starting: {check}. This line is composed for this round and is gone from the \
-                     next one.",
+                     starting: {check}. This is the harness's own line, not the operator's.",
                     self.label, self.score
                 ),
             }],

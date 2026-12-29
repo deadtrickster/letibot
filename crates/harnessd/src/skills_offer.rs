@@ -1,6 +1,5 @@
-//! A skill that offers itself, the way a note does: the name composed at the TAIL of the request -
-//! never the prefix (a prefix change re-prefills the conversation) and never a row (a row cannot be
-//! un-said). Earned by a score floor, at most two, silent when unsure, recomposed each round.
+//! A skill that offers itself, the way a note does: the name filed as the newest row, so the next
+//! request still begins with this one. Earned by a score floor, at most two, silent when unsure.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -71,21 +70,19 @@ pub struct Offer {
 }
 
 impl Offer {
-    /// The line the model is given, as a transcript item that is not in the log: the request
-    /// assembly renders it after everything the session holds, and the next round composes a fresh
-    /// one. It names the skill and the verb that loads it, and it stops there.
+    /// The line the model is given. The harness files it as a row before the request goes, so the
+    /// next round's body still begins with it.
     pub fn tail(&self) -> TranscriptItem {
         if let Some((quote, _)) = &self.pick {
             return TranscriptItem::User {
                 speaker: Speaker::Agent,
                 parts: vec![UserPart::Text {
                     text: format!(
-                        "[skill offer - the harness's own line, not the operator's] `{}` looks \
+                        "[skill offer] `{}` looks \
                          relevant to what you are doing now: this session's shadow reviewer \
                          picked it for {quote:?}. Its body is not in this prompt. If it is worth \
-                         the context, load it - `skill` action=\"load\", name=\"{}\". This line \
-                         is composed for this round and is gone from the next one; the skill, once \
-                         loaded, is not.",
+                         the context, load it - `skill` action=\"load\", name=\"{}\". This \
+                         is the harness's own line, not the operator's.",
                         self.name, self.name
                     ),
                 }],
@@ -95,11 +92,11 @@ impl Offer {
             speaker: Speaker::Agent,
             parts: vec![UserPart::Text {
                 text: format!(
-                    "[skill offer - the harness's own line, not the operator's] `{}` looks \
+                    "[skill offer] `{}` looks \
                      relevant to what you are doing now (similarity {:.2} of 1.00, {}). Its body \
                      is not in this prompt. If it is worth the context, load it - `skill` \
-                     action=\"load\", name=\"{}\". This line is composed for this round and is \
-                     gone from the next one; the skill, once loaded, is not.",
+                     action=\"load\", name=\"{}\". This \
+                     is the harness's own line, not the operator's.",
                     self.name,
                     self.score,
                     match (self.by, self.blended) {

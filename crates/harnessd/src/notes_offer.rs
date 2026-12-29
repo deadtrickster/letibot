@@ -1,6 +1,6 @@
-//! A note that offers itself - the read hint, composed at the TAIL of the request: never the
-//! prefix (a prefix change re-prefills the conversation) and never a row (a row cannot be un-said).
-//! Earned by a score floor, rare, silent when unsure, never a fetch, and recomposed each round.
+//! A note that offers itself - the read hint, filed as the newest row: a line that left the request
+//! again would change its prefix and re-prefill the conversation. Earned by a score floor, rare,
+//! silent when unsure, never a fetch.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -40,18 +40,16 @@ pub struct Offer {
 }
 
 impl Offer {
-    /// The line the model is given, as a transcript item that is not in the log: the request
-    /// assembly renders it after everything the session holds, and the next round composes a fresh
-    /// one. Written in the harness's own voice and saying so, and it names the path and stops.
+    /// The line the model is given. The harness files it as a row before the request goes, so the
+    /// next round's body still begins with it.
     pub fn tail(&self) -> TranscriptItem {
         TranscriptItem::User {
             speaker: Speaker::Agent,
             parts: vec![UserPart::Text {
                 text: format!(
-                    "[note offer — the harness's own line, not the operator's] `{}` may be relevant to what you are doing now, and it \
+                    "[note offer] `{}` may be relevant to what you are doing now, and it \
                      is not in this prompt. Read it — `read` that path, or `notes` \
-                     action=\"read\". This line is composed for this round and is gone from \
-                     the next one; the note itself, once read, is not.",
+                     action=\"read\". This is the harness's own line, not the operator's.",
                     self.path.display(),
                 ),
             }],

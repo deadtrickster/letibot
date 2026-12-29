@@ -547,7 +547,7 @@ static SHADOW_PRESET: letibot_provider::Preset = letibot_provider::Preset {
 
 /// A door on `door` that continues the chain at `chain`: the session's own when `resend`, the
 /// shadow's when not.
-fn delta_provider(
+pub(super) fn delta_provider(
     door: &DeltaDoor,
     chain: PathBuf,
     resend: bool,

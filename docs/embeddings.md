@@ -227,7 +227,7 @@ thresholds:
 
 | caller | what a score does | floor |
 |---|---|---|
-| the note offer | offers a note that looks relevant, in the request's tail | 0.18 |
+| the note offer | offers a note that looks relevant, as the newest row | 0.18 |
 | the skill offer | offers a skill that looks relevant, at most two a round | 0.18 |
 | the note near-copy gate | refuses a note write that is a paraphrase of another note | 0.30 |
 | the context claim check | finds the claim a session already made, so it is not made twice | 0.25 |

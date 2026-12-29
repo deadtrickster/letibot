@@ -1,7 +1,6 @@
-//! A stretch of this project's conversation that the prompt no longer carries, offered at the TAIL
-//! of the request - never the prefix (a prefix change re-prefills) and never a row. Earned by the
-//! operator referring back or by a score over the floor, and silent otherwise, so it is not learned
-//! to be ignored.
+//! A stretch of this project's conversation that the prompt no longer carries, filed as the
+//! newest row, so the next request still begins with this one. Earned by the operator referring back
+//! or by a score over the floor, and silent otherwise, so it is not learned to be ignored.
 //!
 //! What it points at is `transcript` or `digest`, and the `match` it fills in is a term the row really
 //! carries - `transcript`'s `match` is a substring, not a bag of words.
@@ -118,9 +117,8 @@ pub struct Offer {
 }
 
 impl Offer {
-    /// The one line the model is given, as a transcript item that never becomes a row: the request
-    /// assembly renders it after everything the session holds, and the next round composes a fresh
-    /// one. It names the tool, the `match` to hand it, and where the turn was - and stops there.
+    /// The line the model is given. The harness files it as a row before the request goes, so the
+    /// next round's body still begins with it.
     pub fn tail(&self) -> TranscriptItem {
         let first = self.matched.first().map(String::as_str).unwrap_or_default();
         let call = match self.tool {
@@ -144,10 +142,9 @@ impl Offer {
             speaker: Speaker::Agent,
             parts: vec![UserPart::Text {
                 text: format!(
-                    "[recall offer — the harness's own line, not the operator's] this project's past \
-                     turns about {terms} are not in this prompt: call {call}{source}. This line is \
-                     composed for this round and is gone from the next one; what the call finds is \
-                     not."
+                    "[recall offer] this project's past \
+                     turns about {terms} are not in this prompt: call {call}{source}. This \
+                     is the harness's own line, not the operator's."
                 ),
             }],
         }
