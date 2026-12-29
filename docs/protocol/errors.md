@@ -89,6 +89,7 @@ IS. "Shape" is the one the code arrives in. "Golden" is the pinned file under
 | 409 | `already_there` | api | a board row with those exact words already on the board: a row's words are its key | `head_api.rs:6884-6892` | - |
 | 409 | `no_question` | api | `POST /v1/seats/{id}/todos/answer` for a row that is not waiting on that question any more (a question already answered is `200` with `already: true`, not this) | `head_api/seats.rs` `no_question_said` | - |
 | 409 | `held_elsewhere` | api | a wake, or a seat board's answer on a session, that another live process holds; the sentence names the holder - the same rule the session list's `held` reads | `head_api.rs:3862`, `head_api/seats.rs` `held_said` | - |
+| 409 | `worktree_held` | api | a start into a folder a PACKAGE session is live in: its worktree is that session's own, so a second one there would write one branch from two places. The sentence names the session; stop it, or send `"takeover":true` to stop it and start anyway | `tools.rs` `REJECT_WORKTREE_HELD`, `clear_worktree` | - |
 | 409 | `refused` | api | the daemon's own refusal of a mode move | `head_api.rs:5759` | - |
 | 409 | *(daemon's sentence)* | card | the daemon's refusal of a program's `allow-all` consent; the card stands | `head_api.rs:5934-5935` | - |
 | 410 | *(none)* | openai | a pairing code that expired, was declined, or was already used (`PairError::Expired`, `Denied`, `AlreadyUsed`) | `head_api/pair.rs:93-101` | - |

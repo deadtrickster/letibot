@@ -47,6 +47,22 @@ const STARTER_STEP: Duration = Duration::from_millis(250);
 
 /// How long `leticode_status` waits for the daemon's settings answer before it says null.
 const IDLE_EXIT_PATIENCE: Duration = Duration::from_millis(500);
+
+/// A package's worktree is cut for ONE session, so a second live session in it is a second writer
+/// on its branch. That happened on 2026-12-29: `s-1798502828391357028` was started as a "restart"
+/// of package 16623634 while its original `s-1798403753216623634` was still live in the same tree.
+/// A start that would do it is refused under this prefix, naming the holder; `takeover: true`
+/// stops the holder instead. See [`clear_worktree`].
+pub const REJECT_WORKTREE_HELD: &str = "worktree held by a live session";
+
+/// The warning a start carries when it stopped a live session to take the worktree: the stop is the
+/// caller's act, and its answer says whose work it interrupted.
+pub const WORKTREE_TAKEN_OVER: &str = "worktree_taken_over";
+
+/// How long a takeover waits for the daemon to take the close it already acked. The ack says the
+/// close was taken; the live list is where it has taken effect.
+const TAKEOVER_PATIENCE: Duration = Duration::from_secs(30);
+
 /// How long `leticode_todo` waits for the board to show its rows; the daemon writes them between turns.
 const TODO_PATIENCE: Duration = Duration::from_secs(30);
 
@@ -538,6 +554,26 @@ impl Bridge {
         package: Option<&str>,
         base: Option<&str>,
     ) -> Result<Value, String> {
+        self.start_with_takeover(worktree, brief, model, mode, host, vm, package, base, false)
+    }
+
+    /// [`Bridge::start_with_base`] with `takeover`: a package session already live in `worktree`
+    /// is stopped first, instead of this start being refused under [`REJECT_WORKTREE_HELD`]. The
+    /// stop is the caller's act, so it is said back in the answer as a warning naming whom it
+    /// stopped.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_with_takeover(
+        &self,
+        worktree: &str,
+        brief: &str,
+        model: Option<&str>,
+        mode: &str,
+        host: Option<&str>,
+        vm: Option<bool>,
+        package: Option<&str>,
+        base: Option<&str>,
+        takeover: bool,
+    ) -> Result<Value, String> {
         crate::exe_stamp::refuse_if_replaced()?;
         if brief.trim().is_empty() {
             return Err("`brief` is empty: a session with no brief runs no turn".into());
@@ -561,6 +597,9 @@ impl Bridge {
             None => worktree.to_string(),
         };
         let id = prepared.as_ref().map(|p| p.id.clone());
+        // ONE WRITER PER PACKAGE TREE, before anything is placed or started: a package's tree is cut
+        // for one session, and a second live session in it writes the same branch from two places.
+        let took_over = clear_worktree(Path::new(&worktree), id.as_deref(), takeover)?;
         // The host is checked before anything is done: a name this file does not declare is
         // refused by the operator's rule, listing the names it does, and no daemon is started
         // for it. And where this session runs comes with it: a package has no head, so
@@ -581,7 +620,7 @@ impl Bridge {
         let (skipped, config_fallbacks) = config_notes(Path::new(&worktree));
         // From here on, a failure is the daemon's doing when it has ended in the meantime, and
         // is said with how it ended.
-        Self::start_on(
+        let mut started = Self::start_on(
             &For::Bridge(self),
             &d,
             prepared.as_ref(),
@@ -595,7 +634,18 @@ impl Bridge {
             &skipped,
             &config_fallbacks,
         )
-        .map_err(|why| daemon::saying_how_it_ended(&d.socket, why))
+        .map_err(|why| daemon::saying_how_it_ended(&d.socket, why))?;
+        if let Some(holder) = took_over {
+            crate::placement::warn(
+                &mut started,
+                WORKTREE_TAKEN_OVER,
+                &format!(
+                    "`{holder}` was live in {worktree} and was stopped to start this session \
+                     there: the caller asked for `takeover`."
+                ),
+            );
+        }
+        Ok(started)
     }
 
     /// A start by `needs`: the box's placement service picks the door and the place, and the
@@ -611,14 +661,16 @@ impl Bridge {
         mode: &str,
         package: Option<&str>,
         base: Option<&str>,
+        takeover: bool,
     ) -> Result<Value, String> {
         use crate::placement::{self as pl, Asked};
         letibot_placement::Needs::parse(needs)
             .map_err(|why| format!("nothing was started: {why}"))?;
         let (model, host, vm) = pin;
         if model.is_some() || host.is_some() || vm.is_some() {
-            let mut v =
-                self.start_with_base(worktree, brief, model, mode, host, vm, package, base)?;
+            let mut v = self.start_with_takeover(
+                worktree, brief, model, mode, host, vm, package, base, takeover,
+            )?;
             pl::warn(
                 &mut v,
                 pl::PINNED,
@@ -634,8 +686,9 @@ impl Bridge {
         };
         match asked {
             Asked::Away(said) => {
-                let mut v =
-                    self.start_with_base(worktree, brief, None, mode, None, None, package, base)?;
+                let mut v = self.start_with_takeover(
+                    worktree, brief, None, mode, None, None, package, base, takeover,
+                )?;
                 pl::warn(&mut v, pl::AWAY, &said);
                 Ok(v)
             }
@@ -671,7 +724,7 @@ impl Bridge {
             }
             Asked::Placed(a) => {
                 let hold = a.hold.clone().unwrap_or_default();
-                let started = self.start_with_base(
+                let started = self.start_with_takeover(
                     worktree,
                     &pl::brief_for(brief, &a),
                     a.door.as_deref(),
@@ -680,6 +733,7 @@ impl Bridge {
                     a.vm,
                     package,
                     base,
+                    takeover,
                 );
                 match started {
                     Ok(mut v) => {
@@ -2768,6 +2822,113 @@ pub(crate) fn record_starter_in(
     }
 }
 
+/// The live session holding this worktree, off the daemon's own list: a session it holds live whose
+/// opener was a program rather than a person's terminal - what [`letibot_sessionlog::SessionOrigin`]
+/// spells PACKAGE. A daemon that answers nothing is read as holding nothing, the way every other
+/// scan of this socket reads it: a start is not held up by a socket that will not say.
+fn live_package_holder(d: &daemon::Daemon) -> Option<letibot_sessionlog::registry::SessionBrief> {
+    if !daemon::is_up(&d.socket) {
+        return None;
+    }
+    crate::fleet::briefs(&d.socket, "", crate::fleet::ATTACH_TIMEOUT)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|b| b.live && b.origin == letibot_sessionlog::SessionOrigin::Package)
+}
+
+/// How far above a worktree its owner root may sit. The box writes a package's tree at
+/// `<gc>/<box>/<owner>/wt/<name>`, two levels under the root that carries the stamp; the few extra
+/// steps are for a `[gc] root` with a tree of its own under it, and the bound is so that a start in
+/// an ordinary checkout does not walk to `/` looking for a stamp on every call.
+const OWNER_ROOT_WALK: usize = 5;
+
+/// The package whose tree `worktree` is, as the box's own record says it: the nearest directory from
+/// the folder upward that carries an `owner.json` of kind `package` - the stamp a package's owner
+/// root is written with ([`letibot_tools::lifecycle::Stamp`]). `None` for a folder nobody owns: an
+/// ordinary checkout, a scratch tree, a test's temp dir. This is the fact the one-writer rule needs,
+/// and it is NOT the session's origin: [`letibot_sessionlog::SessionOrigin::Package`] means "a
+/// program opened this session", which is every session the bridge starts, in every folder.
+fn package_owner_of(worktree: &Path) -> Option<letibot_tools::lifecycle::Stamp> {
+    use letibot_tokencore::store::OwnerKind;
+    let mut dir = Some(worktree);
+    for _ in 0..OWNER_ROOT_WALK {
+        let Some(at) = dir else { break };
+        if let Ok(text) = std::fs::read_to_string(at.join(letibot_tools::lifecycle::OWNER_JSON))
+            && let Ok(stamp) = serde_json::from_str::<letibot_tools::lifecycle::Stamp>(&text)
+            && stamp.kind == OwnerKind::Package.word()
+        {
+            return Some(stamp);
+        }
+        dir = at.parent();
+    }
+    None
+}
+
+/// Make `worktree` free for one new session, before anything is placed or started there. The rule
+/// is about a PACKAGE's tree: a package is one branch cut for one session, and a second live session
+/// in it writes that branch from two places. A folder that is nobody's package answers `Ok(None)` at
+/// once - several live sessions in one daemon and one checkout is a shape the harness sanctions.
+///
+/// `own_id` is the id this start is minting, when it mints one: the id equals the tree's owner for a
+/// start that IS the package, and that start is the tree's own, so it is never refused. `Ok(None)`:
+/// nothing live held it. `Ok(Some(id))`: the caller asked to take the worktree over and the session
+/// named was stopped, so the branch has one writer again. `Err`: a live package session holds it and
+/// this start was not given `takeover`, so the refusal names the holder and what would have the
+/// worktree anyway.
+fn clear_worktree(
+    worktree: &Path,
+    own_id: Option<&str>,
+    takeover: bool,
+) -> Result<Option<String>, String> {
+    let Some(owner) = package_owner_of(worktree) else {
+        return Ok(None);
+    };
+    if own_id.is_some_and(|id| id == owner.owner) {
+        return Ok(None);
+    }
+    let d = daemon::resolve(worktree)?;
+    let Some(holder) = live_package_holder(&d) else {
+        return Ok(None);
+    };
+    let title = if holder.title.is_empty() {
+        String::new()
+    } else {
+        format!(" \"{}\"", holder.title)
+    };
+    let who = format!("`{}{title}`", holder.session_id);
+    if !takeover {
+        return Err(format!(
+            "{REJECT_WORKTREE_HELD}: {who} is live in {}. A package's worktree is that session's \
+             own, so a second live session here would write the same branch from two places. Stop \
+             it (`leticode_stop` on `{}`), or start again with `takeover: true` to stop it and \
+             take the worktree.",
+            worktree.display(),
+            holder.session_id,
+        ));
+    }
+    let not_stopped = |why: String| {
+        format!(
+            "{who} is live in {} and stopping it did not finish: {why}. Nothing was started.",
+            worktree.display()
+        )
+    };
+    let h = Head::attach_named(&d, &holder.session_id, daemon::IDENTITY)
+        .map_err(|why| not_stopped(format!("the head to stop it could not attach: {why}")))?;
+    h.stop()
+        .map_err(|why| not_stopped(format!("its close was refused: {why}")))?;
+    let deadline = Instant::now() + TAKEOVER_PATIENCE;
+    while live_package_holder(&d).is_some() {
+        if Instant::now() >= deadline {
+            return Err(not_stopped(format!(
+                "the daemon still says it is live {}s after acking the close",
+                TAKEOVER_PATIENCE.as_secs()
+            )));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok(Some(holder.session_id))
+}
+
 /// A package's own worktree, row first: the owner row and root, then branch `pk/<sid8>/<name>`
 /// and the tree, stamped with both. The id is minted here because all three are named by it and
 /// exist before the session does. `store_at` is the store the owner row goes in.
@@ -2873,6 +3034,7 @@ pub(crate) fn start_from_chat(
     max_turns: Option<u32>,
     identity: &str,
     package: Option<(&str, &Path)>,
+    takeover: bool,
 ) -> Result<Value, String> {
     crate::exe_stamp::refuse_if_replaced()?;
     let model = check_start(mode, model)?;
@@ -2885,6 +3047,13 @@ pub(crate) fn start_from_chat(
         None => worktree.to_string(),
     };
     let worktree = worktree.as_str();
+    // The same one-writer rule as `leticode_start`: a package session live here is stopped first
+    // only when the body asked, and the refusal names it.
+    clear_worktree(
+        Path::new(worktree),
+        prepared.as_ref().map(|p| p.id.as_str()),
+        takeover,
+    )?;
     let (placement, fell_back) = place_start(Path::new(worktree), model.as_deref(), host, vm)?;
     let d = daemon::ensure_as(
         Path::new(worktree),
@@ -3134,7 +3303,8 @@ pub fn list() -> Value {
                     "base": { "type": "string", "description": "For `package`: where the branch is cut from - `target` (default, the repository's queue target: `origin/<target>` after a fetch, else the local branch), `head` (the HEAD of `worktree`), or a ref." },
                     "vm": { "type": "boolean", "description": "Run this session's tools inside a firecode VM. Omitted: `[seat] default`, which is a VM for a session with no head; `false` runs them on this box (or on `host`), and a machine that cannot start a VM falls back to this box with a warning saying why." },
                     "needs": { "type": "object", "description": "What the work needs, instead of `model` and `host`: the box's placement service picks the door and the machine. Keys: `window` (tokens, `512k`), `vision`, `builds` (`none`|`rust`), `jobs`, `staging` (a service to bring up), `host` {`only`, `avoid`, `class`}, `priority` (`interactive`|`batch`), `by` (ISO-8601 UTC). With `model`, `host` or `vm` the pin wins. When nothing fits now the start is queued: the answer has `hold`, and a board row waits on it." },
-                    "hold": { "type": "string", "description": "A placement hold (`p-…`) a queued `needs` start answered: start it now that it is placed." }
+                    "hold": { "type": "string", "description": "A placement hold (`p-…`) a queued `needs` start answered: start it now that it is placed." },
+                    "takeover": { "type": "boolean", "description": "Take `worktree` from the package session live in it: that session is stopped first, so the branch has one writer and not two. Omitted: the start is refused and the refusal names the session that holds the worktree. A worktree nothing live holds starts the same either way." }
                 },
                 "required": ["worktree", "brief"]
             }),
@@ -3778,6 +3948,7 @@ pub fn call(bridge: &Bridge, name: &str, args: &Value) -> Result<Value, String> 
             let package = arg_opt_str(args, "package")?;
             let base = arg_opt_str(args, "base")?;
             let hold = arg_opt_str(args, "hold")?;
+            let takeover = arg_bool(args, "takeover", false)?;
             let needs = args.get("needs").filter(|v| !v.is_null());
             if needs.is_some() || hold.is_some() {
                 return bridge.start_with_needs(
@@ -3789,9 +3960,10 @@ pub fn call(bridge: &Bridge, name: &str, args: &Value) -> Result<Value, String> 
                     &mode,
                     package.as_deref(),
                     base.as_deref(),
+                    takeover,
                 );
             }
-            bridge.start_with_base(
+            bridge.start_with_takeover(
                 &worktree,
                 &brief,
                 model.as_deref(),
@@ -3800,6 +3972,7 @@ pub fn call(bridge: &Bridge, name: &str, args: &Value) -> Result<Value, String> 
                 vm,
                 package.as_deref(),
                 base.as_deref(),
+                takeover,
             )
         }
         "leticode_attach" => {
