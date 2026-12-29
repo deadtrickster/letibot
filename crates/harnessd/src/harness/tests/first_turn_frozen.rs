@@ -26,13 +26,13 @@ impl Scratch {
     }
 
     fn note(&self, name: &str) {
-        let dir = config(self, "scratch").project_notes();
+        let dir = config(self, "one").project_notes();
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(name), format!("# {name}\n\nwhat it says.\n")).unwrap();
     }
 
     fn drop_note(&self, name: &str) {
-        std::fs::remove_file(config(self, "scratch").project_notes().join(name)).unwrap();
+        std::fs::remove_file(config(self, "one").project_notes().join(name)).unwrap();
     }
 }
 
@@ -115,15 +115,18 @@ impl letibot_backend::MessagesBackend for Sent {
     }
 }
 
-fn config(dir: &Scratch, scratch: &str) -> Config {
-    let mut cfg = Config::for_this_box(&dir.0.join("ws"));
+/// `line` is the session's own line in the late tier, which a reopen may compose differently.
+fn config(dir: &Scratch, line: &str) -> Config {
+    let mut cfg = Config::for_this_box(dir.0.join("ws"));
     at_always_ask(&mut cfg);
     cfg.dialect = crate::Dialect::Qwen;
     cfg.session_id = "s-frozen".into();
-    cfg.session_scratch = Some(dir.0.join(scratch));
     cfg.vocab_gguf = None;
     cfg.seat = crate::config::Seat::Coder;
-    cfg.seat_overlay = Some(crate::config::SeatOverlay::default());
+    cfg.seat_overlay = Some(crate::config::SeatOverlay {
+        own_late: Some(format!("The session's own line is {line}.")),
+        ..Default::default()
+    });
     cfg.http_retries = 0;
     cfg.auto_compact = false;
     cfg.context_window = Some(262_144);
@@ -132,8 +135,8 @@ fn config(dir: &Scratch, scratch: &str) -> Config {
     cfg
 }
 
-fn open_at(dir: &Scratch, scratch: &str) -> (Harness, Sent) {
-    let cfg = config(dir, scratch);
+fn open_at(dir: &Scratch, line: &str) -> (Harness, Sent) {
+    let cfg = config(dir, line);
     let parts = Parts::load(&cfg).expect("the byte vocabulary loads");
     *parts.mode_store.write().unwrap() = crate::modes::ModeStore::default();
     let hub = Hub::new(&cfg.session_id);
@@ -144,7 +147,7 @@ fn open_at(dir: &Scratch, scratch: &str) -> (Harness, Sent) {
 }
 
 fn open(dir: &Scratch) -> (Harness, Sent) {
-    open_at(dir, "scratch")
+    open_at(dir, "one")
 }
 
 fn ask(h: &mut Harness, sent: &Sent, words: &str) -> Asked {
@@ -231,22 +234,13 @@ fn a_session_line_that_moved_at_a_reopen_is_said_in_the_latest_turn() {
     let dir = Scratch::new("frozen-line");
     let (mut h, sent) = open(&dir);
     let was = ask(&mut h, &sent, "first");
-    let new = dir.0.join("other-scratch").display().to_string();
-    assert!(
-        was.system
-            .contains(&dir.0.join("scratch").display().to_string()),
-        "the late tier names the scratch: {}",
-        was.system
-    );
+    assert!(was.system.contains("own line is one."), "{}", was.system);
     drop(h);
-    let (mut h, sent) = open_at(&dir, "other-scratch");
+    let (mut h, sent) = open_at(&dir, "two");
     let now = ask(&mut h, &sent, "second");
     assert_extends(&was, &now);
-    assert!(
-        now.items.iter().any(|i| i.contains(&new)),
-        "{:?}",
-        now.items
-    );
+    assert_eq!(now.says("now: The session's own line is two."), 1);
+    assert_eq!(now.says("no longer: The session's own line is one."), 1);
 }
 
 /// A fold opens a new conversation: its first turn is composed from the disk, and is then as frozen
