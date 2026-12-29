@@ -1547,4 +1547,194 @@ folders = { lab2x1 = "~", arangodb1 = "~" }
             &json!({"registered": false, "folders": {}, "live": 0})
         ));
     }
+
+    const TWO_REPOS: &str = r#"
+[project.letibot]
+folders = { lab1x1 = "~/Projects/letibot" }
+
+[project.terminal]
+repos = { lab2x1 = ["~/Projects/letibot/letibot", "~/Projects/rano/rano"] }
+"#;
+
+    fn json_row(p: &Projector, name: &str) -> Value {
+        let def = p.defs.iter().find(|d| d.name == name).cloned();
+        assert!(def.is_some(), "`{name}` is registered");
+        let b = Bucket {
+            def,
+            ..Bucket::default()
+        };
+        b.row(name)
+    }
+
+    /// The keys `repos` adds, taken off again: what is left is the row a chat reads today.
+    fn without_repos(mut row: Value) -> Value {
+        row.as_object_mut().unwrap().remove("repos");
+        for b in row["boxes"].as_array_mut().unwrap() {
+            b.as_object_mut().unwrap().remove("repos");
+        }
+        row
+    }
+
+    #[test]
+    fn a_single_folder_row_reads_as_it_always_did_but_for_the_added_keys() {
+        let p = projector(REG);
+        let key = letibot_room::project_key("/home/u/Projects/stroppy");
+        let want = json!({
+            "name": "stroppy",
+            "registered": true,
+            "folders": {"lab1x1": "~/Projects/stroppy", "lab1x2": "/home/u/Projects/stroppy/"},
+            "boxes": [
+                {"box": "lab1x2", "folder": "/home/u/Projects/stroppy/",
+                 "path": "/home/u/Projects/stroppy", "key": key, "rank": 0},
+                {"box": "lab1x1", "folder": "~/Projects/stroppy",
+                 "path": "/home/u/Projects/stroppy", "key": key, "rank": 1},
+            ],
+            "prefer": ["lab1x2", "lab1x1"],
+            "keys": [key],
+            "default_box": "lab1x2",
+            "model": "darwin",
+            "mode": null,
+            "engine": null,
+            "members": [],
+            "sessions": 0,
+            "live": 0,
+            "seats": 0,
+            "open_cards": 0,
+            "open_rows": 0,
+            "last_activity_ms": null,
+        });
+        let got = without_repos(json_row(&p, "stroppy"));
+        assert_eq!(got.to_string(), want.to_string());
+    }
+
+    #[test]
+    fn a_row_shows_every_repo_of_a_box_and_the_box_once() {
+        let row = json_row(&projector(TWO_REPOS), "terminal");
+        let letibot = letibot_room::project_key("/home/u/Projects/letibot/letibot");
+        let rano = letibot_room::project_key("/home/u/Projects/rano/rano");
+        assert_eq!(
+            row["folders"],
+            json!({"lab2x1": "~/Projects/letibot/letibot"})
+        );
+        assert_eq!(
+            row["repos"],
+            json!({"lab2x1": ["~/Projects/letibot/letibot", "~/Projects/rano/rano"]})
+        );
+        assert_eq!(
+            row["boxes"],
+            json!([{
+                "box": "lab2x1", "folder": "~/Projects/letibot/letibot",
+                "path": "/home/u/Projects/letibot/letibot", "key": letibot, "rank": 0,
+                "repos": [
+                    {"folder": "~/Projects/letibot/letibot",
+                     "path": "/home/u/Projects/letibot/letibot", "key": letibot},
+                    {"folder": "~/Projects/rano/rano",
+                     "path": "/home/u/Projects/rano/rano", "key": rano},
+                ],
+            }])
+        );
+        assert_eq!(row["prefer"], json!(["lab2x1"]));
+        let keys: BTreeSet<&str> = [letibot.as_str(), rano.as_str()].into();
+        assert_eq!(row["keys"], json!(keys));
+        // A row of one folder says it in the same shape.
+        let single = json_row(&projector(TWO_REPOS), "letibot");
+        assert_eq!(single["repos"], json!({"lab1x1": ["~/Projects/letibot"]}));
+    }
+
+    #[test]
+    fn every_repo_of_a_box_is_the_projects() {
+        let p = projector(TWO_REPOS);
+        for repo in ["letibot/letibot", "rano/rano"] {
+            let abs = format!("/home/u/Projects/{repo}");
+            let hit = p.of_place("lab2x1", &format!("{abs}/crates"));
+            assert_eq!(
+                (hit.name.as_str(), hit.folder.as_deref()),
+                ("terminal", Some(abs.as_str()))
+            );
+            assert!(p.names_folder("lab2x1", &format!("~/Projects/{repo}")));
+            let key = letibot_room::project_key(&abs);
+            let keyed = who("lab2x1/cc-1", &key, "");
+            let hit = p.of_who_row(&keyed, &HashMap::new()).expect("placed");
+            assert_eq!(
+                (hit.name.as_str(), hit.folder.as_deref()),
+                ("terminal", Some(abs.as_str()))
+            );
+        }
+        // With only the roster line to go by, the repository it names is the folder.
+        let row = who("lab2x1/cc-2", "", "cc (lab2x1/cc-2) (rano, main)");
+        let hit = p.of_who_row(&row, &HashMap::new()).expect("placed");
+        assert_eq!(
+            (hit.name.as_str(), hit.folder.as_deref()),
+            ("terminal", Some("/home/u/Projects/rano/rano"))
+        );
+        // The parent of two of one project's repos is that project, at the first of them.
+        let side = projector("[project.x]\nrepos = { b = [\"/p/two\", \"/p/one\"] }\n");
+        let hit = side.of_place("b", "/p");
+        assert_eq!(
+            (hit.name.as_str(), hit.folder.as_deref()),
+            ("x", Some("/p/two"))
+        );
+    }
+
+    #[test]
+    fn folders_name_a_boxs_first_repo_and_repos_add_to_it() {
+        let p = projector(
+            "[project.x]\nfolders = { a = \"~/one\", b = \"/b\" }\n\
+             repos = { a = [\"/two\", \"/home/u/one/\"], c = [\"/c\"] }\nprefer = [\"c\"]\n",
+        );
+        let got: Vec<(&str, &str)> = p.defs[0]
+            .folders
+            .iter()
+            .map(|f| (f.box_.as_str(), f.abs.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("c", "/c"),
+                ("a", "/home/u/one"),
+                ("a", "/two"),
+                ("b", "/b")
+            ]
+        );
+        for bad in [
+            "repos = { a = [] }",
+            "repos = { a = [\" \"] }",
+            "folders = { a = \"/x\" }\nrepos = { a = [] }",
+            "repos = { a = \"/x\" }",
+        ] {
+            assert!(
+                parse(&format!("[project.x]\n{bad}\n"), HOME).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    /// `folders` keeps each box's first repo, so a reader that knows only it still finds one.
+    #[test]
+    fn a_put_body_writes_repos_beside_the_first_folder() {
+        let write = |body: Value| {
+            let row = new_row(body.to_string().as_bytes()).expect("a row");
+            with_row("", "x", &row, HOME).expect("written")
+        };
+        assert_eq!(
+            write(json!({"repos": {"a": ["~/one", "/two", "/home/u/one"], "b": ["/b"]}})),
+            "\n[project.x]\nfolders = { a = \"~/one\", b = \"/b\" }\n\
+             repos = { a = [\"~/one\", \"/two\"] }\nmembers = [\"operator\"]\n"
+        );
+        assert_eq!(
+            write(json!({"folders": {"a": "/one"}, "repos": {"a": ["/two"]}})),
+            "\n[project.x]\nfolders = { a = \"/one\" }\n\
+             repos = { a = [\"/one\", \"/two\"] }\nmembers = [\"operator\"]\n"
+        );
+        for bad in [
+            json!({}),
+            json!({"repos": ["/x"]}),
+            json!({"repos": {"a": "/x"}}),
+            json!({"repos": {"a": []}}),
+            json!({"repos": {"a": [1]}}),
+            json!({"folders": {"a": "/x"}, "repos": {"a": [" "]}}),
+        ] {
+            assert!(new_row(bad.to_string().as_bytes()).is_err(), "{bad}");
+        }
+    }
 }

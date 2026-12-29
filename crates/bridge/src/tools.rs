@@ -4807,4 +4807,56 @@ mod tests {
         assert_eq!(c.base_sha, made.base_sha);
         assert_eq!(c.state, ChangeState::Briefed);
     }
+
+    /// A project of two repositories on this box owns a change in the second as in the first.
+    #[test]
+    fn a_change_in_a_projects_second_repo_is_recorded_under_the_project() {
+        let mut env = letibot_testenv::EnvGuard::lock();
+        let dir = letibot_testenv::TempDir::new("letibot-package-second-repo");
+        let root = dir.path().canonicalize().expect("the scratch");
+        env.set("LETIBOT_GC_ROOT", root.join("gc"))
+            .set("XDG_CONFIG_HOME", root.join("config"));
+        let repos = [root.join("first"), root.join("second")];
+        for repo in &repos {
+            std::fs::create_dir_all(repo).unwrap();
+            for args in [
+                &["init", "-q"][..],
+                &["commit", "-q", "--allow-empty", "-m", "first"],
+            ] {
+                let out = std::process::Command::new("git")
+                    .current_dir(repo)
+                    .args(args)
+                    .env("GIT_AUTHOR_NAME", "t")
+                    .env("GIT_AUTHOR_EMAIL", "t@t")
+                    .env("GIT_COMMITTER_NAME", "t")
+                    .env("GIT_COMMITTER_EMAIL", "t@t")
+                    .output()
+                    .expect("git runs");
+                assert!(out.status.success(), "{args:?}: {out:?}");
+            }
+        }
+        std::fs::create_dir_all(root.join("config/letibot")).unwrap();
+        std::fs::write(
+            root.join("config/letibot/projects.toml"),
+            format!(
+                "[project.demo]\nrepos = {{ {:?} = [{:?}, {:?}] }}\n",
+                crate::head_api::seats::seat_host(),
+                repos[0].display().to_string(),
+                repos[1].display().to_string()
+            ),
+        )
+        .unwrap();
+        let store_at = root.join("sessions.db");
+        for repo in &repos {
+            let b = Bridge::new().with_names(store_at.clone(), repo);
+            let made = b
+                .package_worktree(&repo.display().to_string(), "fix it", Some("head"))
+                .expect("the package's worktree");
+            let store = crate::store::open(&store_at, "package", None).unwrap();
+            let p = store.package(&made.id).unwrap().expect("the record");
+            assert_eq!(p.changes.len(), 1);
+            assert_eq!(p.changes[0].project, "demo");
+            assert_eq!(p.changes[0].repo, repo.display().to_string());
+        }
+    }
 }
