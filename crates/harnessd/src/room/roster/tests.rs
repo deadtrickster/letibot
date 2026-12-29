@@ -376,12 +376,13 @@ fn a_package_and_its_children_are_in_the_projects_room() {
 }
 
 /// A named top-level session is a member by the slug of its name. Unnamed, a subagent, a slug
-/// that reads as an id, a bridge alias and a repeated slug are not.
+/// that reads as an id, a bridge alias and a slug two sessions share are not.
 #[test]
 fn a_named_top_level_session_is_a_member_by_its_slug() {
     let rows = vec![
         row("s-a", "Stroppy Conformity", None),
         row("s-b", "stroppy-conformity", None),
+        row("s-g", "the cache tier", None),
         row("s-c", "", None),
         row("s-d", "s-looks-like-an-id", None),
         row("s-e", "claude code", None),
@@ -398,17 +399,72 @@ fn a_named_top_level_session_is_a_member_by_its_slug() {
             .map(|m| m.handle.as_str())
             .unwrap_or("?")
     };
-    assert_eq!(handle("s-a"), "stroppy-conformity");
+    assert_eq!(
+        handle("s-g"),
+        "the-cache-tier",
+        "a slug one seat has is its name"
+    );
+    assert_eq!(
+        handle("s-a"),
+        "",
+        "a slug two sessions share names neither of them"
+    );
     assert_eq!(
         handle("s-b"),
         "",
-        "the later of two equal slugs keeps its id"
+        "a slug two sessions share names neither of them"
     );
     assert_eq!(handle("s-c"), "");
     assert_eq!(handle("s-d"), "");
     assert_eq!(handle("s-e"), "", "`claude-code` is a bridge alias");
     assert_eq!(handle("s-f"), "");
     assert_eq!(handle("s-a-sub"), "", "a subagent is not addressed by name");
+}
+
+/// Two packages a seat started from one brief carry the same title, word for word: the slug is
+/// nobody's handle, and each seat prints its own id. Handing the slug to whichever row the store
+/// listed first moved the label between the seats whenever the listing order changed, and a dm
+/// written to it reached the wrong one.
+#[test]
+fn two_packages_of_one_brief_share_no_handle() {
+    let shared = "cc-letibot-d5d-rules-letibot-build-design-opus-b";
+    let rows = vec![
+        Row {
+            session: "s-1798458941624212046",
+            title: shared,
+            parent: None,
+            workspace: PROJECT,
+            origin: letibot_sessionlog::SessionOrigin::Package,
+            live: true,
+            moved_ms: 0,
+        },
+        Row {
+            session: "s-1798403759014271358",
+            title: shared,
+            parent: None,
+            workspace: PROJECT,
+            origin: letibot_sessionlog::SessionOrigin::Package,
+            live: true,
+            moved_ms: 0,
+        },
+    ];
+    let members = members_of(&rows, &letibot_room::project_key(PROJECT), |_| {
+        PROJECT.to_string()
+    });
+    assert_eq!(members.len(), 2, "{members:?}");
+    assert!(
+        members.iter().all(|m| m.handle.is_empty()),
+        "the slug two seats share is no seat's handle: {members:?}"
+    );
+    // What the room prints for each is its own id, so the two are distinct.
+    let printed: Vec<&str> = members
+        .iter()
+        .map(|m| match m.handle.is_empty() {
+            true => m.session.as_str(),
+            false => m.handle.as_str(),
+        })
+        .collect();
+    assert_ne!(printed[0], printed[1], "{printed:?}");
 }
 
 mod cached {
