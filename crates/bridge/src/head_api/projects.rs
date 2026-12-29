@@ -7,7 +7,10 @@ use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 
 use letibot_room::SeatId;
-use letibot_tokencore::store::{Archived, StoredSession};
+use letibot_room::peer::profile::normalise_remote;
+use letibot_tokencore::store::{
+    Archived, ProjectRepoLink, ProjectRow, RepoCheckout, Store, StoredSession,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -53,7 +56,11 @@ pub struct Folder {
 /// together, its first one first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Def {
+    /// The store's stable identity; the `projects.toml` row key for an imported row.
+    pub id: String,
     pub name: String,
+    /// The parent project's id, when nested.
+    pub parent: Option<String>,
     pub folders: Vec<Folder>,
     pub default_box: Option<String>,
     pub model: Option<String>,
@@ -163,7 +170,9 @@ pub fn parse(text: &str, home: &str) -> Result<Vec<Def>, String> {
             })
             .collect();
         out.push(Def {
+            id: name.clone(),
             name,
+            parent: None,
             folders,
             default_box: d.default_box,
             model: d.model,
@@ -191,6 +200,153 @@ pub fn clone_origin(folder: &str) -> Option<String> {
     let gitdir = text.lines().next()?.strip_prefix("gitdir:")?.trim();
     let (repo, _) = gitdir.split_once("/.git/worktrees/")?;
     (!repo.is_empty() && repo != folder).then(|| repo.to_string())
+}
+
+/// The remote URLs in a `.git/config` text: every `url` row of a `[remote "..."]` section.
+fn remote_urls_of_config(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut in_remote = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_remote = line.starts_with("[remote ") || line.starts_with("[remote\t");
+            continue;
+        }
+        if !in_remote {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if key.trim().eq_ignore_ascii_case("url") {
+            let v = value.trim().trim_matches('"').trim();
+            if !v.is_empty() {
+                out.push(v.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// The git config of a repository at `root`, for a checkout (`.git` directory) or a linked
+/// worktree (`.git` file naming its gitdir).
+fn git_config_of(root: &Path) -> Option<String> {
+    let dot = root.join(".git");
+    if dot.is_dir() {
+        return std::fs::read_to_string(dot.join("config")).ok();
+    }
+    let text = std::fs::read_to_string(&dot).ok()?;
+    let gitdir = text.lines().next()?.strip_prefix("gitdir:")?.trim();
+    let gitdir = if Path::new(gitdir).is_absolute() {
+        PathBuf::from(gitdir)
+    } else {
+        root.join(gitdir)
+    };
+    let common = std::fs::read_to_string(gitdir.join("commondir"))
+        .ok()
+        .map(|s| gitdir.join(s.trim()))
+        .unwrap_or_else(|| gitdir.clone());
+    std::fs::read_to_string(gitdir.join("config"))
+        .ok()
+        .or_else(|| std::fs::read_to_string(common.join("config")).ok())
+}
+
+/// The repository a workspace belongs to and the remote URLs its git config names. A package
+/// clone's `.git` file names its origin repository; otherwise the nearest `.git` above the
+/// workspace is the repository.
+pub fn workspace_remotes(workspace: &str) -> Option<(String, Vec<String>)> {
+    let ws = Path::new(workspace.trim_end_matches('/'));
+    if let Some(origin) = clone_origin(&ws.display().to_string()) {
+        let root = PathBuf::from(origin);
+        let urls = git_config_of(&root)
+            .map(|t| remote_urls_of_config(&t))
+            .unwrap_or_default();
+        if !urls.is_empty() {
+            return Some((root.display().to_string(), urls));
+        }
+    }
+    for dir in ws.ancestors() {
+        if dir.join(".git").exists() {
+            let urls = git_config_of(dir)
+                .map(|t| remote_urls_of_config(&t))
+                .unwrap_or_default();
+            if !urls.is_empty() {
+                return Some((dir.display().to_string(), urls));
+            }
+            break;
+        }
+    }
+    None
+}
+
+/// What the store holds about projects: their rows, repo links and discovered checkouts.
+#[derive(Debug, Default, Clone)]
+pub struct StoreView {
+    pub projects: Vec<ProjectRow>,
+    pub links: Vec<ProjectRepoLink>,
+    pub checkouts: Vec<RepoCheckout>,
+}
+
+impl StoreView {
+    pub fn of_store(store: &Store) -> Result<StoreView, String> {
+        Ok(StoreView {
+            projects: store.projects().map_err(|e| e.to_string())?,
+            links: store.project_repo_links().map_err(|e| e.to_string())?,
+            checkouts: store.checkouts().map_err(|e| e.to_string())?,
+        })
+    }
+
+    pub fn read(server: &Server) -> Result<StoreView, String> {
+        if !crate::store::exists(&server.store) {
+            return Ok(StoreView::default());
+        }
+        let store = crate::store::open_read(&server.store, "project", None)?;
+        StoreView::of_store(&store)
+    }
+
+    pub fn project(&self, key: &str) -> Option<&ProjectRow> {
+        self.projects
+            .iter()
+            .find(|p| p.id == key)
+            .or_else(|| self.projects.iter().find(|p| p.name == key))
+    }
+
+    /// The remote URLs one project links, sorted and without repeats.
+    pub fn repos_of(&self, id: &str) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .links
+            .iter()
+            .filter(|l| l.project == id)
+            .map(|l| l.remote_url.clone())
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// The checkouts of every remote one project links, one row per (box, path).
+    pub fn checkouts_of(&self, id: &str) -> Vec<RepoCheckout> {
+        let remotes: BTreeSet<&str> = self
+            .links
+            .iter()
+            .filter(|l| l.project == id)
+            .map(|l| l.remote_url.as_str())
+            .collect();
+        let mut by_place: BTreeMap<(String, String), RepoCheckout> = BTreeMap::new();
+        for c in &self.checkouts {
+            if !remotes.contains(c.remote_url.as_str()) {
+                continue;
+            }
+            let key = (c.box_.clone(), c.path.clone());
+            match by_place.get(&key) {
+                Some(prev) if prev.seen_ms >= c.seen_ms => {}
+                _ => {
+                    by_place.insert(key, c.clone());
+                }
+            }
+        }
+        by_place.into_values().collect()
+    }
 }
 
 fn label_of(folder: &str, home: &str) -> String {
@@ -261,11 +417,54 @@ impl Projector {
     }
 
     pub fn of_server(server: &Server) -> Projector {
-        Projector::load(
+        let mut p = Projector::load(
             server.projects_file.as_deref(),
             &std::env::var("HOME").unwrap_or_default(),
             &seats::seat_host(),
-        )
+        );
+        if let Ok(view) = StoreView::read(server) {
+            p.merge(&view);
+        }
+        p
+    }
+
+    /// Fold the store's projects into the defs: a renamed project takes its new name, a project
+    /// only the store has becomes a def, and discovered checkouts become folders so placement by
+    /// folder works for both.
+    pub fn merge(&mut self, view: &StoreView) {
+        for p in &view.projects {
+            match self.defs.iter_mut().find(|d| d.id == p.id) {
+                Some(d) => {
+                    d.name = p.name.clone();
+                    d.parent = p.parent.clone();
+                }
+                None => self.defs.push(Def {
+                    id: p.id.clone(),
+                    name: p.name.clone(),
+                    parent: p.parent.clone(),
+                    folders: Vec::new(),
+                    default_box: None,
+                    model: None,
+                    mode: None,
+                    engine: None,
+                    members: Vec::new(),
+                }),
+            }
+        }
+        for d in &mut self.defs {
+            for c in view.checkouts_of(&d.id) {
+                let abs = expand(&c.path, &self.home);
+                if d.folders.iter().any(|f| f.box_ == c.box_ && f.abs == abs) {
+                    continue;
+                }
+                d.folders.push(Folder {
+                    key: letibot_room::project_key(&abs),
+                    box_: c.box_,
+                    written: c.path,
+                    abs,
+                });
+            }
+        }
     }
 
     fn registered(&self, name: &str) -> bool {
@@ -535,6 +734,11 @@ pub fn stored_sessions(server: &Server) -> HashMap<String, StoredSession> {
 #[derive(Default)]
 struct Bucket {
     def: Option<Def>,
+    /// The store's id and parent, linked remotes and discovered checkouts for a registered row.
+    id: Option<String>,
+    parent: Option<String>,
+    linked_repos: Vec<String>,
+    checkouts: Vec<RepoCheckout>,
     /// Folders seen, by box, for an auto-project.
     seen: BTreeMap<String, (Option<String>, Option<String>)>,
     sessions: Vec<Value>,
@@ -636,8 +840,24 @@ impl Bucket {
             .map(|b| b["rows"].as_array().map_or(0, Vec::len))
             .sum();
         let d = self.def.as_ref();
+        let checkouts: Vec<Value> = self
+            .checkouts
+            .iter()
+            .map(|c| {
+                json!({
+                    "box": c.box_,
+                    "path": c.path,
+                    "remote_url": c.remote_url,
+                    "seen_ms": c.seen_ms,
+                })
+            })
+            .collect();
         json!({
             "name": name,
+            "id": self.id.clone(),
+            "parent": self.parent.clone(),
+            "linked_repos": self.linked_repos.clone(),
+            "checkouts": checkouts,
             "registered": d.is_some(),
             "folders": folders,
             "boxes": boxes,
@@ -669,7 +889,7 @@ struct Gathered {
     rooms_error: Option<String>,
 }
 
-fn gather(server: &Server, projector: &Projector) -> Result<Gathered, String> {
+fn gather(server: &Server, projector: &Projector, view: &StoreView) -> Result<Gathered, String> {
     let mut buckets: BTreeMap<String, Bucket> = projector
         .defs
         .iter()
@@ -678,6 +898,10 @@ fn gather(server: &Server, projector: &Projector) -> Result<Gathered, String> {
                 d.name.clone(),
                 Bucket {
                     def: Some(d.clone()),
+                    id: Some(d.id.clone()),
+                    parent: d.parent.clone(),
+                    linked_repos: view.repos_of(&d.id),
+                    checkouts: view.checkouts_of(&d.id),
                     ..Bucket::default()
                 },
             )
@@ -743,22 +967,117 @@ fn gather(server: &Server, projector: &Projector) -> Result<Gathered, String> {
     })
 }
 
-/// `/v1/projects` or `/v1/projects/{name}`: `Some(None)` for the list, `Some(Some(name))` for one.
-pub fn route_of(path: &str) -> Option<Option<String>> {
+/// `/v1/projects`, `/v1/projects/{id or name}` and `/v1/projects/{id or name}/repos`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Route {
+    List,
+    One(String),
+    Repos(String),
+}
+
+pub fn route_of(path: &str) -> Option<Route> {
     if path == PATH_PROJECTS {
-        return Some(None);
+        return Some(Route::List);
     }
     let rest = path.strip_prefix(PATH_PROJECTS)?.strip_prefix('/')?;
-    (!rest.is_empty() && !rest.contains('/')).then(|| Some(super::decode_segment(rest)))
+    if rest.is_empty() {
+        return None;
+    }
+    if let Some((name, tail)) = rest.split_once('/') {
+        return (tail == "repos" && !name.is_empty())
+            .then(|| Route::Repos(super::decode_segment(name)));
+    }
+    Some(Route::One(super::decode_segment(rest)))
+}
+
+fn now_ms() -> i64 {
+    letibot_sessionlog::registry::now_ms() as i64
+}
+
+/// The store, opened for a project write: missing means no store to write into, not a new one
+/// made behind the daemon's back.
+pub fn project_store(server: &Server) -> Result<Store, String> {
+    if !crate::store::exists(&server.store) {
+        return Err(format!(
+            "{} holds no store to record a project in",
+            server.store.display()
+        ));
+    }
+    crate::store::open(&server.store, "project", None)
+}
+
+/// Import `projects.toml` rows once, link the remotes of this box's folders and discover checkouts
+/// from stored sessions' worktrees. Idempotent: the store's own edits always win.
+fn sync_store(server: &Server, defs: &[Def], here: &str) -> Result<StoreView, String> {
+    if !crate::store::exists(&server.store) {
+        return Ok(StoreView::default());
+    }
+    let store = crate::store::open(&server.store, "project", None)?;
+    let now = now_ms();
+    for d in defs {
+        store
+            .import_project(&d.id, &d.name, now)
+            .map_err(|e| e.to_string())?;
+        for f in &d.folders {
+            if !super::folder_check::is_here(&f.box_, &server.host, here) {
+                continue;
+            }
+            let Some((root, urls)) = workspace_remotes(&f.abs) else {
+                continue;
+            };
+            for url in urls {
+                let Some(norm) = normalise_remote(&url) else {
+                    continue;
+                };
+                store
+                    .link_repo(&d.id, &norm, now)
+                    .map_err(|e| e.to_string())?;
+                store
+                    .record_checkout(&norm, here, &root, now)
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    for s in stored_sessions(server).values() {
+        if s.workspace_root.is_empty() {
+            continue;
+        }
+        let Some((root, urls)) = workspace_remotes(&s.workspace_root) else {
+            continue;
+        };
+        for url in urls {
+            let Some(norm) = normalise_remote(&url) else {
+                continue;
+            };
+            if store.repo_is_linked(&norm).map_err(|e| e.to_string())? {
+                store
+                    .record_checkout(&norm, here, &root, now)
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    StoreView::of_store(&store)
 }
 
 fn gathered_or_refuse(stream: &mut TcpStream, server: &Server) -> Option<Gathered> {
-    let projector = Projector::of_server(server);
+    let mut projector = Projector::load(
+        server.projects_file.as_deref(),
+        &std::env::var("HOME").unwrap_or_default(),
+        &seats::seat_host(),
+    );
     if let Some(why) = &projector.error {
         api_error(stream, 500, "registry_unreadable", why);
         return None;
     }
-    match gather(server, &projector) {
+    let view = match sync_store(server, &projector.defs, projector.here()) {
+        Ok(v) => v,
+        Err(why) => {
+            api_error(stream, 500, "store_unreadable", &why);
+            return None;
+        }
+    };
+    projector.merge(&view);
+    match gather(server, &projector, &view) {
         Ok(g) => Some(g),
         Err(why) => {
             api_error(stream, 500, "store_unreadable", &why);
@@ -814,7 +1133,12 @@ pub fn one_route(stream: &mut TcpStream, server: &Server, name: &str) {
     let Some(g) = gathered_or_refuse(stream, server) else {
         return;
     };
-    let Some(b) = g.buckets.get(name) else {
+    let b = g.buckets.get(name).or_else(|| {
+        g.buckets
+            .values()
+            .find(|b| b.def.as_ref().is_some_and(|d| d.id == name))
+    });
+    let Some(b) = b else {
         return api_error(
             stream,
             404,
@@ -822,7 +1146,12 @@ pub fn one_route(stream: &mut TcpStream, server: &Server, name: &str) {
             &format!("no project `{name}`; `GET /v1/projects` lists them"),
         );
     };
-    match one_body(server, b, name, &g.rooms_error) {
+    let shown = b
+        .def
+        .as_ref()
+        .map(|d| d.name.clone())
+        .unwrap_or_else(|| name.to_string());
+    match one_body(server, b, &shown, &g.rooms_error) {
         Ok(body) => reply::json(stream, 200, None, &body),
         Err(why) => api_error(stream, 500, "store_unreadable", &why),
     }
@@ -851,7 +1180,8 @@ fn one_body(
     row["seats"] = Value::Array(b.seats.clone());
     row["rooms"] = Value::Array(rooms);
     row["board"] = Value::Array(b.board.clone());
-    row["packages"] = Value::Array(super::packages::rows(server, Some(name))?);
+    let id = b.def.as_ref().map(|d| d.id.as_str()).unwrap_or(name);
+    row["packages"] = Value::Array(super::packages::rows(server, Some(id))?);
     Ok(with_rooms_error(row, rooms_error))
 }
 
@@ -1142,6 +1472,318 @@ pub fn put_route(stream: &mut TcpStream, server: &Server, name: &str, body: &[u8
             "the row written is not read back",
         ),
     }
+}
+
+/// What a project route refuses with: the HTTP status, the error code and the sentence.
+type Refusal = (u16, &'static str, String);
+
+fn store_unreadable(e: impl std::fmt::Display) -> Refusal {
+    (500, "store_unreadable", e.to_string())
+}
+
+fn refuse(stream: &mut TcpStream, (status, code, why): Refusal) {
+    api_error(stream, status, code, &why);
+}
+
+fn body_object(body: &[u8]) -> Result<serde_json::Map<String, Value>, Refusal> {
+    let v: Value = serde_json::from_slice(body).map_err(|e| {
+        (
+            400u16,
+            "invalid_project",
+            format!("the body is not JSON: {e}"),
+        )
+    })?;
+    match v {
+        Value::Object(o) => Ok(o),
+        _ => Err((
+            400,
+            "invalid_project",
+            "the body must be a JSON object".into(),
+        )),
+    }
+}
+
+fn name_of_value(v: &Value) -> Result<String, Refusal> {
+    let Some(s) = v.as_str() else {
+        return Err((400, "invalid_project", "`name` must be a string".into()));
+    };
+    let name = s.trim().to_string();
+    valid_name(&name).map_err(|why| (400u16, "invalid_project", why))?;
+    Ok(name)
+}
+
+fn optional_string(
+    map: &serde_json::Map<String, Value>,
+    key: &str,
+) -> Result<Option<String>, Refusal> {
+    match map.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.trim().to_string())),
+        _ => Err((400, "invalid_project", format!("`{key}` must be a string"))),
+    }
+}
+
+fn remote_of(map: &serde_json::Map<String, Value>) -> Result<String, Refusal> {
+    let raw = map
+        .get("remote_url")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let Some(raw) = raw else {
+        return Err((
+            400,
+            "invalid_remote",
+            "`remote_url` is required: a git remote URL".into(),
+        ));
+    };
+    normalise_remote(raw).ok_or_else(|| {
+        (
+            400,
+            "invalid_remote",
+            format!("`{raw}` is not a remote URL (want git@host:o/r or https://host/o/r)"),
+        )
+    })
+}
+
+fn find_project(store: &Store, key: &str) -> Result<ProjectRow, Refusal> {
+    store
+        .project_of(key)
+        .map_err(store_unreadable)?
+        .ok_or_else(|| {
+            (
+                404,
+                "no_project",
+                format!("no project `{key}`; `GET /v1/projects` lists them"),
+            )
+        })
+}
+
+fn unique_id(store: &Store, name: &str) -> Result<String, Refusal> {
+    for n in 1..=9999u32 {
+        let id = if n == 1 {
+            name.to_string()
+        } else {
+            format!("{name}-{n}")
+        };
+        if store
+            .project_by_id(&id)
+            .map_err(store_unreadable)?
+            .is_none()
+        {
+            return Ok(id);
+        }
+    }
+    Err((409, "project_exists", format!("no free id for `{name}`")))
+}
+
+/// Answer with the project row a mutation wrote, read back through the same gather a GET uses.
+fn reply_project(stream: &mut TcpStream, server: &Server, status: u16, id: &str) {
+    let Some(g) = gathered_or_refuse(stream, server) else {
+        return;
+    };
+    let b = g
+        .buckets
+        .values()
+        .find(|b| b.def.as_ref().is_some_and(|d| d.id == id));
+    let Some(b) = b else {
+        return api_error(
+            stream,
+            500,
+            "store_unreadable",
+            "the project written is not read back",
+        );
+    };
+    let name = b.def.as_ref().map(|d| d.name.clone()).unwrap_or_default();
+    match one_body(server, b, &name, &g.rooms_error) {
+        Ok(body) => reply::json(stream, status, None, &body),
+        Err(why) => api_error(stream, 500, "store_unreadable", &why),
+    }
+}
+
+/// `POST /v1/projects` (owner-only): a new store project. `{"name", "parent"?, "remote_url"?}`.
+pub fn create_route(stream: &mut TcpStream, server: &Server, body: &[u8]) {
+    if let Err(r) = create(stream, server, body) {
+        refuse(stream, r);
+    }
+}
+
+fn create(stream: &mut TcpStream, server: &Server, body: &[u8]) -> Result<(), Refusal> {
+    let map = body_object(body)?;
+    let Some(name_value) = map.get("name") else {
+        return Err((400, "invalid_project", "`name` is required".into()));
+    };
+    let name = name_of_value(name_value)?;
+    let parent_key = optional_string(&map, "parent")?.filter(|s| !s.is_empty());
+    let remote = map.get("remote_url").map(|_| remote_of(&map)).transpose()?;
+    let store = project_store(server).map_err(store_unreadable)?;
+    if store
+        .project_by_name(&name)
+        .map_err(store_unreadable)?
+        .is_some()
+    {
+        return Err((
+            409,
+            "project_exists",
+            format!("project `{name}` is already registered"),
+        ));
+    }
+    let parent = match parent_key {
+        Some(key) => {
+            let p = store
+                .project_of(&key)
+                .map_err(store_unreadable)?
+                .ok_or_else(|| {
+                    (
+                        404u16,
+                        "no_parent",
+                        format!("no parent project `{key}`; `GET /v1/projects` lists them"),
+                    )
+                })?;
+            Some(p.id)
+        }
+        None => None,
+    };
+    let id = unique_id(&store, &name)?;
+    let now = now_ms();
+    store
+        .create_project(&id, &name, parent.as_deref(), now)
+        .map_err(store_unreadable)?;
+    if let Some(url) = remote {
+        store.link_repo(&id, &url, now).map_err(store_unreadable)?;
+    }
+    reply_project(stream, server, 201, &id);
+    Ok(())
+}
+
+/// `PATCH /v1/projects/{id or name}` (owner-only): rename and/or nest. `{"name"?, "parent"?}`.
+pub fn patch_route(stream: &mut TcpStream, server: &Server, key: &str, body: &[u8]) {
+    if let Err(r) = patch(stream, server, key, body) {
+        refuse(stream, r);
+    }
+}
+
+fn patch(stream: &mut TcpStream, server: &Server, key: &str, body: &[u8]) -> Result<(), Refusal> {
+    let map = body_object(body)?;
+    if !map.contains_key("name") && !map.contains_key("parent") {
+        return Err((
+            400,
+            "invalid_project",
+            "send `name`, `parent`, or both".into(),
+        ));
+    }
+    let store = project_store(server).map_err(store_unreadable)?;
+    let p = find_project(&store, key)?;
+    let now = now_ms();
+    let new_name = match map.get("name") {
+        Some(v) => {
+            let n = name_of_value(v)?;
+            if store
+                .project_by_name(&n)
+                .map_err(store_unreadable)?
+                .is_some_and(|o| o.id != p.id)
+            {
+                return Err((
+                    409,
+                    "project_exists",
+                    format!("a project is already named `{n}`"),
+                ));
+            }
+            Some(n)
+        }
+        None => None,
+    };
+    let new_parent = match map.get("parent") {
+        Some(Value::Null) => Some(None),
+        Some(Value::String(s)) if s.trim().is_empty() => Some(None),
+        Some(Value::String(s)) => {
+            let parent = store
+                .project_of(s.trim())
+                .map_err(store_unreadable)?
+                .ok_or_else(|| {
+                    (
+                        404u16,
+                        "no_parent",
+                        format!(
+                            "no parent project `{}`; `GET /v1/projects` lists them",
+                            s.trim()
+                        ),
+                    )
+                })?;
+            if store
+                .project_parent_cycle(&p.id, &parent.id)
+                .map_err(store_unreadable)?
+            {
+                return Err((
+                    400,
+                    "project_cycle",
+                    format!(
+                        "project `{}` cannot be under `{}`: one is the other's ancestor",
+                        p.name, parent.name
+                    ),
+                ));
+            }
+            Some(Some(parent.id))
+        }
+        Some(_) => {
+            return Err((
+                400,
+                "invalid_project",
+                "`parent` must be a project name or id, or null".into(),
+            ));
+        }
+    };
+    if let Some(name) = new_name {
+        store
+            .rename_project(&p.id, &name, now)
+            .map_err(store_unreadable)?;
+    }
+    if let Some(parent) = new_parent {
+        store
+            .set_project_parent(&p.id, parent.as_deref(), now)
+            .map_err(store_unreadable)?;
+    }
+    reply_project(stream, server, 200, &p.id);
+    Ok(())
+}
+
+/// `POST` (link) or `DELETE` (unlink) `/v1/projects/{id or name}/repos` (owner-only), a body of
+/// `{"remote_url": "..."}`. The remote is stored in its canonical `host/path` spelling.
+pub fn repo_link_route(
+    stream: &mut TcpStream,
+    server: &Server,
+    key: &str,
+    body: &[u8],
+    link: bool,
+) {
+    if let Err(r) = repo_link(stream, server, key, body, link) {
+        refuse(stream, r);
+    }
+}
+
+fn repo_link(
+    stream: &mut TcpStream,
+    server: &Server,
+    key: &str,
+    body: &[u8],
+    link: bool,
+) -> Result<(), Refusal> {
+    let map = body_object(body)?;
+    let url = remote_of(&map)?;
+    let store = project_store(server).map_err(store_unreadable)?;
+    let p = find_project(&store, key)?;
+    if link {
+        store
+            .link_repo(&p.id, &url, now_ms())
+            .map_err(store_unreadable)?;
+    } else if !store.unlink_repo(&p.id, &url).map_err(store_unreadable)? {
+        return Err((
+            404,
+            "no_repo_link",
+            format!("project `{}` does not link `{url}`", p.name),
+        ));
+    }
+    reply_project(stream, server, 200, &p.id);
+    Ok(())
 }
 
 /// The project a repository of this box is in: what a package's change is recorded under.
@@ -1686,9 +2328,12 @@ repos = { lab2x1 = ["~/Projects/letibot/letibot", "~/Projects/rano/rano"] }
         b.row(name)
     }
 
-    /// The keys `repos` adds, taken off again: what is left is the row a chat reads today.
+    /// The keys this change adds, taken off again: what is left is the row a chat reads today.
     fn without_repos(mut row: Value) -> Value {
-        row.as_object_mut().unwrap().remove("repos");
+        let o = row.as_object_mut().unwrap();
+        for key in ["repos", "id", "parent", "linked_repos", "checkouts"] {
+            o.remove(key);
+        }
         for b in row["boxes"].as_array_mut().unwrap() {
             b.as_object_mut().unwrap().remove("repos");
         }
@@ -1874,5 +2519,113 @@ repos = { lab2x1 = ["~/Projects/letibot/letibot", "~/Projects/rano/rano"] }
             let doc = format!("[project.x]\n{folder}{} = {}\n", k.key, k.example);
             assert!(parse(&doc, HOME).is_ok(), "{doc}");
         }
+    }
+
+    /// A workspace's repository and remotes: a plain checkout, a subfolder of one, and a package
+    /// clone whose `.git` file names its origin repository's config.
+    #[test]
+    fn a_worktree_reads_the_git_remote_of_its_repository() {
+        let dir = std::env::temp_dir().join(format!("projects-remotes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let repo = dir.join("Projects/demo");
+        let sub = repo.join("crates");
+        let clone = dir.join("cache/gc/box/s-1/wt/fix");
+        for d in [&sub, &clone] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::write(
+            repo.join(".git/config"),
+            "[core]\n\trepositoryformatversion = 0\n[remote \"origin\"]\n\turl = git@github.com:o/demo.git\n\turl = https://github.com/o/mirror\n",
+        )
+        .unwrap();
+        std::fs::write(
+            clone.join(".git"),
+            format!("gitdir: {}/.git/worktrees/fix\n", repo.display()),
+        )
+        .unwrap();
+        let want = vec![
+            "git@github.com:o/demo.git".to_string(),
+            "https://github.com/o/mirror".to_string(),
+        ];
+        for (workspace, root) in [
+            (repo.display().to_string(), repo.display().to_string()),
+            (sub.display().to_string(), repo.display().to_string()),
+            (clone.display().to_string(), repo.display().to_string()),
+        ] {
+            let (read, urls) =
+                workspace_remotes(&workspace).unwrap_or_else(|| panic!("{workspace}"));
+            assert_eq!(
+                (read.as_str(), urls),
+                (root.as_str(), want.clone()),
+                "{workspace}"
+            );
+        }
+        let bare = dir.join("plain");
+        std::fs::create_dir_all(&bare).unwrap();
+        assert!(workspace_remotes(&bare.display().to_string()).is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The store's projects fold into the toml defs by id: a rename wins, a store-only project
+    /// arrives with its checkouts as folders, and checkouts dedup by (box, path).
+    #[test]
+    fn a_store_project_merges_into_the_projector_by_id() {
+        let mut p = projector("[project.a]\nfolders = { lab2x1 = \"/w/a\" }\n");
+        let row = |id: &str, name: &str, parent: Option<&str>| ProjectRow {
+            id: id.into(),
+            name: name.into(),
+            parent: parent.map(str::to_string),
+            created_ms: 1,
+            updated_ms: 2,
+        };
+        let remote = "github.com/o/new";
+        let view = StoreView {
+            projects: vec![row("a", "renamed", None), row("b", "beta", Some("a"))],
+            links: vec![
+                ProjectRepoLink {
+                    project: "b".into(),
+                    remote_url: remote.into(),
+                    created_ms: 1,
+                },
+                ProjectRepoLink {
+                    project: "b".into(),
+                    remote_url: "github.com/o/other".into(),
+                    created_ms: 1,
+                },
+            ],
+            checkouts: vec![
+                RepoCheckout {
+                    remote_url: remote.into(),
+                    box_: "lab2x1".into(),
+                    path: "/w/new".into(),
+                    seen_ms: 5,
+                },
+                RepoCheckout {
+                    remote_url: remote.into(),
+                    box_: "lab2x1".into(),
+                    path: "/w/new".into(),
+                    seen_ms: 9,
+                },
+            ],
+        };
+        assert_eq!(view.checkouts_of("b").len(), 1);
+        assert_eq!(view.checkouts_of("a").len(), 0);
+        assert_eq!(
+            view.repos_of("b"),
+            ["github.com/o/new", "github.com/o/other"]
+        );
+        p.merge(&view);
+        let a = p.defs.iter().find(|d| d.id == "a").unwrap();
+        assert_eq!((a.name.as_str(), a.parent.clone()), ("renamed", None));
+        assert_eq!(a.folders.len(), 1, "the toml folder is kept");
+        let b = p.defs.iter().find(|d| d.id == "b").unwrap();
+        assert_eq!((b.name.as_str(), b.parent.as_deref()), ("beta", Some("a")));
+        assert_eq!(b.folders.len(), 1);
+        assert_eq!(
+            (b.folders[0].abs.as_str(), b.folders[0].box_.as_str()),
+            ("/w/new", "lab2x1")
+        );
+        assert_eq!(p.of_place("lab2x1", "/w/new/crate").name, "beta");
     }
 }

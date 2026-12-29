@@ -3984,15 +3984,24 @@ fn handle(stream: &mut TcpStream, server: &Server, pre_auth: &mut Option<Slot>) 
     if claude_code::route(stream, server, &req.method, path, &req.path) {
         return;
     }
-    if let Some(one) = projects::route_of(path) {
-        return match (req.method.as_str(), one) {
-            ("GET", None) => projects::list_route(
+    if let Some(route) = projects::route_of(path) {
+        use projects::Route;
+        return match (req.method.as_str(), route) {
+            ("GET", Route::List) => projects::list_route(
                 stream,
                 server,
                 query_param(&req.path, "all").is_some_and(|v| v == "1" || v == "true"),
             ),
-            ("GET", Some(name)) => projects::one_route(stream, server, &name),
-            ("PUT", Some(name)) => projects::put_route(stream, server, &name, &req.body),
+            ("POST", Route::List) => projects::create_route(stream, server, &req.body),
+            ("GET", Route::One(name)) => projects::one_route(stream, server, &name),
+            ("PATCH", Route::One(name)) => projects::patch_route(stream, server, &name, &req.body),
+            ("PUT", Route::One(name)) => projects::put_route(stream, server, &name, &req.body),
+            ("POST", Route::Repos(name)) => {
+                projects::repo_link_route(stream, server, &name, &req.body, true)
+            }
+            ("DELETE", Route::Repos(name)) => {
+                projects::repo_link_route(stream, server, &name, &req.body, false)
+            }
             _ => openai_error(stream, 405, "wrong method"),
         };
     }

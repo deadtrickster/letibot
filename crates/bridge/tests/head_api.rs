@@ -13909,8 +13909,11 @@ fn projects_group_sessions_and_seats_by_the_registry() {
     assert!(body.contains("no_project"), "{body}");
     let (status, _) = call(addr, "GET", "/v1/projects", Some(TOKEN_B), None);
     assert_eq!(status, 403, "owner-only");
-    let (status, _) = call(addr, "POST", "/v1/projects", Some(TOKEN_A), Some("{}"));
+    let (status, _) = call(addr, "DELETE", "/v1/projects", Some(TOKEN_A), None);
     assert_eq!(status, 405);
+    let (status, body) = call(addr, "POST", "/v1/projects", Some(TOKEN_A), Some("{}"));
+    assert_eq!(status, 400, "a project needs a name: {body}");
+    assert!(body.contains("invalid_project"), "{body}");
 
     std::fs::write(&reg, "[project.bad]\nprefer = [\"x\"]\n").unwrap();
     let (status, body) = call(addr, "GET", "/v1/projects", Some(TOKEN_A), None);
@@ -14358,6 +14361,365 @@ fn save_as_project_appends_a_row_and_keeps_the_file() {
         std::fs::read_to_string(&reg).unwrap(),
         after,
         "a refusal writes nothing"
+    );
+}
+
+/// The store owns projects: create, rename, nest with a cycle check, and link/unlink a repo.
+#[test]
+fn projects_are_created_renamed_and_nested_in_the_store() {
+    let _env = lock_env();
+    let world = World::start("projects-store", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("projects-store");
+    registry(&world, "");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let ask = |method: &str, path: &str, token: &str, body: Option<Value>| {
+        let body = body.map(|b| b.to_string());
+        let (status, text) = call(addr, method, path, Some(token), body.as_deref());
+        (
+            status,
+            serde_json::from_str::<Value>(&text).unwrap_or(Value::Null),
+        )
+    };
+    let (status, alpha) = ask(
+        "POST",
+        "/v1/projects",
+        TOKEN_A,
+        Some(json!({ "name": "alpha" })),
+    );
+    assert_eq!(status, 201, "{alpha}");
+    assert_eq!(alpha["name"], "alpha", "{alpha}");
+    assert_eq!(alpha["id"], "alpha", "{alpha}");
+    assert_eq!(alpha["parent"], Value::Null, "{alpha}");
+    assert_eq!(alpha["registered"], true, "{alpha}");
+    assert_eq!(alpha["linked_repos"], json!([]), "{alpha}");
+    assert_eq!(alpha["checkouts"], json!([]), "{alpha}");
+    let (status, beta) = ask(
+        "POST",
+        "/v1/projects",
+        TOKEN_A,
+        Some(json!({ "name": "beta", "parent": "alpha" })),
+    );
+    assert_eq!(status, 201, "{beta}");
+    assert_eq!(beta["parent"], "alpha", "{beta}");
+    let (status, renamed) = ask(
+        "PATCH",
+        "/v1/projects/beta",
+        TOKEN_A,
+        Some(json!({ "name": "gamma" })),
+    );
+    assert_eq!(status, 200, "{renamed}");
+    assert_eq!(renamed["name"], "gamma", "{renamed}");
+    assert_eq!(renamed["id"], "beta", "a rename keeps the id: {renamed}");
+    assert_eq!(renamed["parent"], "alpha", "{renamed}");
+    // Both the new name and the stable id address it.
+    for key in ["gamma", "beta"] {
+        let (status, got) = ask("GET", &format!("/v1/projects/{key}"), TOKEN_A, None);
+        assert_eq!(status, 200, "{key}: {got}");
+        assert_eq!(got["name"], "gamma", "{got}");
+    }
+    // A child cannot become its parent's parent, nor itself its own.
+    for (key, parent) in [("alpha", "gamma"), ("alpha", "alpha")] {
+        let (status, v) = ask(
+            "PATCH",
+            &format!("/v1/projects/{key}"),
+            TOKEN_A,
+            Some(json!({ "parent": parent })),
+        );
+        assert_eq!(
+            (status, v["error"]["code"].as_str()),
+            (400, Some("project_cycle")),
+            "{key}->{parent}: {v}"
+        );
+    }
+    let (status, v) = ask(
+        "PATCH",
+        "/v1/projects/alpha",
+        TOKEN_A,
+        Some(json!({ "parent": "nope" })),
+    );
+    assert_eq!(
+        (status, v["error"]["code"].as_str()),
+        (404, Some("no_parent")),
+        "{v}"
+    );
+    let (status, v) = ask(
+        "POST",
+        "/v1/projects",
+        TOKEN_A,
+        Some(json!({ "name": "alpha" })),
+    );
+    assert_eq!(
+        (status, v["error"]["code"].as_str()),
+        (409, Some("project_exists")),
+        "{v}"
+    );
+    let (status, v) = ask(
+        "POST",
+        "/v1/projects",
+        TOKEN_A,
+        Some(json!({ "name": "bad.name" })),
+    );
+    assert_eq!(
+        (status, v["error"]["code"].as_str()),
+        (400, Some("invalid_project")),
+        "{v}"
+    );
+    let (status, v) = ask(
+        "PATCH",
+        "/v1/projects/nope",
+        TOKEN_A,
+        Some(json!({ "name": "x" })),
+    );
+    assert_eq!(
+        (status, v["error"]["code"].as_str()),
+        (404, Some("no_project")),
+        "{v}"
+    );
+    let (status, _) = ask(
+        "POST",
+        "/v1/projects",
+        TOKEN_B,
+        Some(json!({ "name": "other" })),
+    );
+    assert_eq!(status, 403, "owner-only");
+    let (status, list) = ask("GET", "/v1/projects", TOKEN_A, None);
+    assert_eq!(status, 200, "{list}");
+    let names: Vec<&str> = list["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|p| p["name"].as_str())
+        .collect();
+    assert!(
+        names.contains(&"alpha") && names.contains(&"gamma"),
+        "{list}"
+    );
+    assert!(
+        !names.contains(&"other"),
+        "the refused create wrote nothing: {list}"
+    );
+}
+
+/// A repo is linked by its canonical remote URL, and a session worktree whose git remote matches
+/// records its checkout `(box, path)` where the project's list reads it.
+#[test]
+fn a_linked_repo_lists_discovered_checkouts() {
+    let _env = lock_env();
+    let world = World::start("projects-repos", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("projects-repos");
+    registry(&world, "");
+    let repo = world.dir.path().join("Projects/letibot");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    std::fs::write(
+        repo.join(".git/config"),
+        "[core]\n\trepositoryformatversion = 0\n[remote \"origin\"]\n\turl = git@github.com:deadtrickster/letibot.git\n",
+    )
+    .unwrap();
+    let repo_s = repo.display().to_string();
+    // A package clone cut from that repository: its `.git` file names the origin.
+    let clone = world.dir.path().join("cache/gc/lab2x1/s-1/wt/fix");
+    std::fs::create_dir_all(&clone).unwrap();
+    std::fs::write(
+        clone.join(".git"),
+        format!("gitdir: {repo_s}/.git/worktrees/fix\n"),
+    )
+    .unwrap();
+    let store = Store::open(&world.store_path).expect("the store");
+    store
+        .put_session(&SessionRecord {
+            id: "s-proj-checkout".into(),
+            title: None,
+            model_id: "glm".into(),
+            dialect_sha: String::new(),
+            workspace_root: clone.display().to_string(),
+            owner: "operator".into(),
+            approvers: Vec::new(),
+            role: None,
+            parent_session_id: None,
+        })
+        .unwrap();
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let ask = |method: &str, path: &str, token: &str, body: Option<Value>| {
+        let body = body.map(|b| b.to_string());
+        let (status, text) = call(addr, method, path, Some(token), body.as_deref());
+        (
+            status,
+            serde_json::from_str::<Value>(&text).unwrap_or(Value::Null),
+        )
+    };
+    let (status, created) = ask(
+        "POST",
+        "/v1/projects",
+        TOKEN_A,
+        Some(json!({ "name": "terminal" })),
+    );
+    assert_eq!(status, 201, "{created}");
+    let (status, linked) = ask(
+        "POST",
+        "/v1/projects/terminal/repos",
+        TOKEN_A,
+        Some(json!({ "remote_url": "https://github.com/deadtrickster/letibot.git" })),
+    );
+    assert_eq!(status, 200, "{linked}");
+    assert_eq!(
+        linked["linked_repos"],
+        json!(["github.com/deadtrickster/letibot"]),
+        "{linked}"
+    );
+    let (status, got) = ask("GET", "/v1/projects/terminal", TOKEN_A, None);
+    assert_eq!(status, 200, "{got}");
+    let checkouts = got["checkouts"].as_array().expect("checkouts");
+    assert!(
+        checkouts.iter().any(|c| {
+            c["path"] == repo_s.as_str()
+                && c["remote_url"] == "github.com/deadtrickster/letibot"
+                && c["box"].as_str().is_some_and(|b| !b.is_empty())
+        }),
+        "the clone's origin checkout is discovered: {got}"
+    );
+    let (status, v) = ask(
+        "POST",
+        "/v1/projects/terminal/repos",
+        TOKEN_A,
+        Some(json!({ "remote_url": "/local/path" })),
+    );
+    assert_eq!(
+        (status, v["error"]["code"].as_str()),
+        (400, Some("invalid_remote")),
+        "{v}"
+    );
+    let (status, unlinked) = ask(
+        "DELETE",
+        "/v1/projects/terminal/repos",
+        TOKEN_A,
+        Some(json!({ "remote_url": "git@github.com:deadtrickster/letibot" })),
+    );
+    assert_eq!(status, 200, "{unlinked}");
+    assert_eq!(unlinked["linked_repos"], json!([]), "{unlinked}");
+    assert_eq!(
+        unlinked["checkouts"],
+        json!([]),
+        "no link, no checkout listed: {unlinked}"
+    );
+    let (status, v) = ask(
+        "DELETE",
+        "/v1/projects/terminal/repos",
+        TOKEN_A,
+        Some(json!({ "remote_url": "git@github.com:deadtrickster/letibot" })),
+    );
+    assert_eq!(
+        (status, v["error"]["code"].as_str()),
+        (404, Some("no_repo_link")),
+        "{v}"
+    );
+}
+
+/// A `projects.toml` row is imported once, keeping its id, and a rename edits the store row
+/// rather than being overwritten by the next read.
+#[test]
+fn projects_toml_rows_import_once_and_keep_their_ids() {
+    use letibot_tokencore::store::{ChangeState, OwnerKind, OwnerRow, PackageChange, PackageRow};
+    let _env = lock_env();
+    let world = World::start("projects-import", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("projects-import");
+    let repo = world.dir.path().join("Projects/demo");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    std::fs::write(
+        repo.join(".git/config"),
+        "[remote \"origin\"]\n\turl = git@github.com:o/demo.git\n",
+    )
+    .unwrap();
+    let repo_s = repo.display().to_string();
+    registry(
+        &world,
+        &format!("[project.demo]\nfolders = {{ local = \"{repo_s}\" }}\n"),
+    );
+    let store = Store::open(&world.store_path).expect("the store");
+    store
+        .put_owner(&OwnerRow::live(
+            "s-pkg-import",
+            OwnerKind::Package,
+            None,
+            10,
+        ))
+        .unwrap();
+    store
+        .put_package(&PackageRow {
+            id: "s-pkg-import".into(),
+            name: "fix".into(),
+            milestone: None,
+            created_ms: 10,
+            updated_ms: 20,
+            changes: vec![PackageChange {
+                project: "demo".into(),
+                repo: repo_s.clone(),
+                branch: "pk/1/fix".into(),
+                base_sha: "a".repeat(40),
+                state: ChangeState::Briefed,
+                created_ms: 10,
+                updated_ms: 20,
+            }],
+        })
+        .unwrap();
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let ask = |method: &str, path: &str, token: &str, body: Option<Value>| {
+        let body = body.map(|b| b.to_string());
+        let (status, text) = call(addr, method, path, Some(token), body.as_deref());
+        (
+            status,
+            serde_json::from_str::<Value>(&text).unwrap_or(Value::Null),
+        )
+    };
+    let (status, list) = ask("GET", "/v1/projects", TOKEN_A, None);
+    assert_eq!(status, 200, "{list}");
+    let demo = list["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "demo")
+        .expect("demo imported");
+    assert_eq!(demo["id"], "demo", "{demo}");
+    assert_eq!(demo["registered"], true, "{demo}");
+    assert_eq!(demo["linked_repos"], json!(["github.com/o/demo"]), "{demo}");
+    assert!(
+        demo["checkouts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["path"] == repo_s.as_str()),
+        "the row's own checkout is recorded: {demo}"
+    );
+    let (status, renamed) = ask(
+        "PATCH",
+        "/v1/projects/demo",
+        TOKEN_A,
+        Some(json!({ "name": "demo-two" })),
+    );
+    assert_eq!(status, 200, "{renamed}");
+    assert_eq!(
+        (renamed["id"].as_str(), renamed["name"].as_str()),
+        (Some("demo"), Some("demo-two")),
+        "{renamed}"
+    );
+    let (status, list) = ask("GET", "/v1/projects", TOKEN_A, None);
+    assert_eq!(status, 200, "{list}");
+    let rows = list["projects"].as_array().unwrap();
+    assert!(
+        rows.iter().all(|p| p["name"] != "demo"),
+        "the toml row is imported once, not remade: {list}"
+    );
+    let one = rows
+        .iter()
+        .find(|p| p["name"] == "demo-two")
+        .expect("the renamed project");
+    assert_eq!(one["id"], "demo", "{one}");
+    let (status, got) = ask("GET", "/v1/projects/demo", TOKEN_A, None);
+    assert_eq!(status, 200, "by stable id: {got}");
+    assert_eq!(got["name"], "demo-two", "{got}");
+    assert_eq!(
+        got["packages"].as_array().map_or(0, Vec::len),
+        1,
+        "the package recorded under the old name is still the project's: {got}"
     );
 }
 
