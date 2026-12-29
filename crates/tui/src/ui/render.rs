@@ -364,6 +364,18 @@ pub fn path_span(root: Option<&str>, text: &str, style: Style) -> Span {
     }
 }
 
+/// [`path_span`] linked AT a line: the text stays the path, the URL carries `path:LINE`, so the
+/// reader opens the change where it is rather than the top of the file. `line` 0 is no line.
+/// The `:LINE` is this head's own, added after the encoding, and both readers of it -
+/// `links::file_target` and `ranolinks::RanoLinks::local_file` - split it before decoding.
+pub fn path_span_at(root: Option<&str>, text: &str, line: usize, style: Style) -> Span {
+    match root.and_then(|r| rano::term::links::file_url(r, text)) {
+        Some(url) if line > 0 => Span::styled(text, style.link(format!("{url}:{line}"))),
+        Some(url) => Span::styled(text, style.link(url)),
+        None => Span::styled(text, style),
+    }
+}
+
 /// Render one block to rows, unbounded. One-shot: see `rano::markdown::render_block`.
 pub fn render_block(b: &Block, cfg: &RenderConfig) -> Vec<String> {
     rows(
@@ -942,6 +954,33 @@ mod tests {
             assert_eq!(sp.content, text);
             assert_eq!(sp.style, Style::of(Role::Strong));
         }
+    }
+
+    /// The same span linked AT a line: the label stays the path and the URL carries
+    /// `path:LINE`, which is what opens the change instead of the top of the file. `line` 0 is
+    /// no line, and a terminal that speaks no links is the same span it was.
+    #[test]
+    fn a_paths_span_linked_at_a_line_carries_the_line_in_the_url() {
+        let sp = path_span_at(
+            Some("/w/proj"),
+            "crates/tui/src/ui/render.rs",
+            190,
+            Style::new(),
+        );
+        assert_eq!(sp.content, "crates/tui/src/ui/render.rs");
+        let url = sp.style.link.as_deref().expect("the path is a link");
+        assert!(
+            url.ends_with("/w/proj/crates/tui/src/ui/render.rs:190"),
+            "{url}"
+        );
+        // No line is the plain path's URL, byte for byte.
+        let zero = path_span_at(Some("/w/proj"), "a/b.rs", 0, Style::new());
+        let plain = path_span(Some("/w/proj"), "a/b.rs", Style::new());
+        assert_eq!(zero.style.link, plain.style.link, "line 0 is no line");
+        // No root, no link - the register is the one it was drawn in.
+        let off = path_span_at(None, "a/b.rs", 7, Style::of(Role::Strong));
+        assert!(off.style.link.is_none(), "{off:?}");
+        assert_eq!(off.content, "a/b.rs");
     }
 
     #[test]
