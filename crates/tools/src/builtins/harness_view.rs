@@ -255,11 +255,7 @@ mod tests {
         fn disclosures(&self) -> Vec<(String, String, String)> {
             vec![
                 ("mode".into(), String::new(), "writes allowed".into()),
-                (
-                    "fabric".into(),
-                    "OFF".into(),
-                    "nothing is behind it".into(),
-                ),
+                ("fabric".into(), "OFF".into(), "nothing is behind it".into()),
             ]
         }
         fn warnings(&self) -> Vec<(String, String, u64)> {
