@@ -1122,22 +1122,8 @@ pub fn serve_conn_on(
     }
 
     // Any other differing version is accepted and said: `compat` sends an older head what it
-    // can decode, and a newer head judges the skew itself. Said in the conversation, once per
-    // head, because a log line is not a place an operator looks.
-    let skew = (protocol_version != PROTOCOL_VERSION).then(|| {
-        let which = if protocol_version > PROTOCOL_VERSION {
-            "newer"
-        } else {
-            "older"
-        };
-        format!(
-            "a head attached speaking protocol {protocol_version}, {which} than this daemon's \
-             {PROTOCOL_VERSION}, and was served rather than refused: the two builds are not the \
-             same install. Frames the other half cannot read are reported as they arrive and \
-             skipped, and the rest of the stream is unaffected. Restart both halves from one \
-             build (`letibot --stop`, then `letibot`) to make them agree."
-        )
-    });
+    // can decode, and a newer head judges the skew itself. It is said INSIDE `seat_in`, before the
+    // `Hello` goes out - see the note there.
 
     // A seat is a head's. An inside peer may take one only to reach `sudo`'s askpass door.
     if peer.inside && kind != crate::peer::ASKPASS_KIND {
@@ -1181,12 +1167,8 @@ pub fn serve_conn_on(
         &writer,
     )?;
 
-    // The skew, said where a person reads it: a warning beside the conversation, once per head.
-    if let Some(said) = skew
-        && registry.first_skew_for(&session_id, &identity)
-    {
-        seat.hub.warn("protocol_skew", said);
-    }
+    // The skew was said inside `seat_in`, before the `Hello`: a head that is told it is attached
+    // before it is told the two builds differ can act on the attach for that moment.
 
     // The connection's chat answers, handed to a worker on the first `RoomChat` frame: `None`
     // until a head chats, so a connection that never opens the rooms view pays no thread.
@@ -2964,6 +2946,29 @@ fn seat_in(
     // the other half of that, said at the door.
     if let Some(said) = registry.store_older() {
         hub.warn("store_newer", said);
+    }
+    // The protocol skew, said HERE - before the `Hello` is written - because the `Hello` is what a
+    // head reads as "attached". Said after it, the warning is appended to the hub only once this
+    // thread is scheduled again, and a head that had already read the `Hello` can say whatever it
+    // says first; the fact then arrives after the thing it qualifies, or is beaten to the stream
+    // entirely. Before the write, the append cannot lose: the head cannot react to bytes that have
+    // not gone out. Once per head, like the three above it.
+    if head_protocol != PROTOCOL_VERSION && registry.first_skew_for(&session_id, identity) {
+        let which = if head_protocol > PROTOCOL_VERSION {
+            "newer"
+        } else {
+            "older"
+        };
+        hub.warn(
+            "protocol_skew",
+            format!(
+                "a head attached speaking protocol {head_protocol}, {which} than this daemon's \
+                 {PROTOCOL_VERSION}, and was served rather than refused: the two builds are not \
+                 the same install. Frames the other half cannot read are reported as they arrive \
+                 and skipped, and the rest of the stream is unaffected. Restart both halves from \
+                 one build (`letibot --stop`, then `letibot`) to make them agree."
+            ),
+        );
     }
     {
         let mut w = writer.lock().unwrap();
