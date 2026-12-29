@@ -334,8 +334,8 @@ fn a_refused_reseat_runs_on_the_old_prompt_and_is_said_once() {
     assert_eq!(warned(&h, "auto_reseat_failed").len(), 1);
 }
 
-/// The skill pins ride the late tier with the standing notes, so a reopened session keeps
-/// the fixed head and its late tier carries the pin the box now names.
+/// The skill pins ride the late tier with the standing notes, and a reopened session keeps both the
+/// fixed head and the late tier it was sent: the pin the box now names is said in the next turn.
 fn repinned(dir: &Scratch, id: &str) -> Harness {
     let mut h = open(dir, id, None);
     h.submit_operator("first").expect("the first turn runs");
@@ -351,11 +351,19 @@ fn repinned(dir: &Scratch, id: &str) -> Harness {
         "and the pin is not in the head bytes either"
     );
     assert!(
-        h.late_system().contains("`ghost-skill`"),
-        "the pin is in the late tier: {}",
+        !h.late_system().contains("`ghost-skill`"),
+        "the late tier already sent is not rewritten: {}",
         h.late_system()
     );
     h
+}
+
+/// The rows that name the pin.
+fn pin_rows(h: &Harness) -> usize {
+    user_texts(h)
+        .iter()
+        .filter(|t| t.contains("now: pinned `ghost-skill`"))
+        .count()
 }
 
 #[test]
@@ -378,15 +386,23 @@ fn a_changed_skill_pin_is_not_sent_until_the_rebuild() {
         "and no file is said to have changed: {:#?}",
         h.items()
     );
+    assert_eq!(pin_rows(&h), 1, "the turn names the pin: {:#?}", h.items());
     h.submit_operator("again").expect("the next turn runs");
     assert!(notes_rows(&h).is_empty(), "{:#?}", h.items());
+    assert_eq!(pin_rows(&h), 1, "once: {:#?}", h.items());
     // A pin lives in the late tier, so the head never moves for it: no re-seat exists to take.
     assert!(
         h.reseat_target().expect("probing").is_none(),
         "a pin change moves nothing in the head"
     );
     assert!(!h.prefix.system.contains("`ghost-skill`"));
-    assert!(h.late_system().contains("`ghost-skill`"));
+    assert!(!h.late_system().contains("`ghost-skill`"));
+    h.compact().expect("the compaction runs");
+    assert!(
+        h.late_system().contains("`ghost-skill`"),
+        "a fold composes the late tier anew: {}",
+        h.late_system()
+    );
 }
 
 #[test]
@@ -402,6 +418,7 @@ fn a_changed_skill_pin_gives_an_operator_session_no_card() {
     let old = h.prefix.clone();
     h.submit_operator("carry on").expect("the turn runs");
     assert!(reseat_rows(&h).is_empty(), "{:#?}", h.items());
+    assert_eq!(pin_rows(&h), 1, "{:#?}", h.items());
     assert_eq!(h.prefix, old, "the operator's prompt is theirs to move");
 }
 
