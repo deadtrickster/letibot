@@ -390,6 +390,9 @@ fn the_clients_that_cannot_hear_a_room_event_say_so_where_a_person_looks() {
                     "letibot_room::id::seat_host(",
                     // A `/pin` or `/react` refusal, said in the room's own sentence.
                     "letibot_room::Refused",
+                    // `/invite` and `/leave`: the frame the head composes, checked in a test against
+                    // the room's own request so the head and the operator's seat cannot drift.
+                    "letibot_room::Request",
                     "letibot_room::chat::slug_of(",
                     "letibot_room::chat::is_member_handle(",
                     "letibot_room::chat::short_id(",

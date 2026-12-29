@@ -353,3 +353,120 @@ fn a_record_is_read_whole_in_the_sessions_own_name() {
     assert!(theirs["error"].is_null(), "{theirs}");
     server.stop();
 }
+
+/// A head's `/invite` and `/leave` are the operator's seat's to carry: the op it receives is exactly
+/// what the TUI composes (`crates/tui/src/app/rooms.rs`, `room_guest`), and the seat used to answer
+/// it with its own "chat requests only" sentence, leaving a model's verb as the only working
+/// membership door. The proof is the room's and not the answer's type: the guest reads a room that
+/// was another project's a line earlier, and cannot once it is shown out.
+#[test]
+fn the_operator_seat_carries_a_heads_invite_and_leave() {
+    let dir = std::env::temp_dir().join(format!("letibot-chat-guest-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("room.sock");
+    let server = Server::serve(&path, Room::new()).expect("a coordinator");
+    let bell: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(|_: &str| {});
+    let connect = |id: &str, project: &str| {
+        SessionRoom::connect(id, &path, project, None, bell.clone(), None).expect("connects")
+    };
+    let a1 = connect("s-guest-a1", A);
+    let b1 = connect("s-guest-b1", B);
+    let seat = OperatorSeat::new(path.clone());
+    b1.call(
+        "say",
+        &json!({"room": "project", "text": "the disk is on fire"}),
+    )
+    .expect("a word in project B's room");
+
+    // Project B's room is not project A's to read.
+    let err = a1
+        .call("read", &json!({"room": project_room(B)}))
+        .expect_err("another project's room is refused");
+    assert!(err.contains("is another project's room"), "{err}");
+
+    let invited = seat.ask(
+        "h1",
+        json!({"type": "invite", "room": project_room(B), "session": "s-guest-a1"}),
+    );
+    assert_eq!(invited["type"], "roster", "{invited}");
+    assert!(
+        invited["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == "s-guest-a1"),
+        "the roster does not carry the guest: {invited}"
+    );
+    let read = a1
+        .call("read", &json!({"room": project_room(B)}))
+        .expect("an invited guest reads the room");
+    assert!(read.contains("the disk is on fire"), "{read}");
+
+    let left = seat.ask(
+        "h1",
+        json!({"type": "leave", "room": project_room(B), "session": "s-guest-a1"}),
+    );
+    assert_eq!(left["type"], "roster", "{left}");
+    assert!(
+        !left["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == "s-guest-a1"),
+        "the guest is still on the roster: {left}"
+    );
+    let err = a1
+        .call("read", &json!({"room": project_room(B)}))
+        .expect_err("shown out, the room is closed again");
+    assert!(err.contains("is another project's room"), "{err}");
+    server.stop();
+}
+
+/// `docs/room.md` promises the operator's seat may `release` any scope, and the coordinator's
+/// wide-seat arm is written for that one caller: it hunts the scope across every project because
+/// this seat speaks with no project of its own. The daemon's seat was the only door that refused
+/// it, which left a claim whose owner had stopped with nothing but its TTL to end it. A session's
+/// own release of somebody else's claim stays the room's refusal.
+#[test]
+fn the_operator_seat_releases_a_scope_a_session_holds() {
+    let dir = std::env::temp_dir().join(format!("letibot-chat-claims-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("room.sock");
+    let server = Server::serve(&path, Room::new()).expect("a coordinator");
+    let bell: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(|_: &str| {});
+    let connect = |id: &str, project: &str| {
+        SessionRoom::connect(id, &path, project, None, bell.clone(), None).expect("connects")
+    };
+    // One project: a claim is a project's, so this is the case where one session is blocked.
+    let a1 = connect("s-claim-a1", A);
+    let a2 = connect("s-claim-a2", A);
+    let seat = OperatorSeat::new(path.clone());
+
+    let own = a1
+        .call("own", &json!({"scope": "crates/room/**", "ttl": 10}))
+        .expect("a session owns its scope");
+    assert!(own.contains("you own `crates/room/**`"), "{own}");
+    let err = a2
+        .call("own", &json!({"scope": "crates/room/src/server.rs"}))
+        .expect_err("a covered path is not free");
+    assert!(err.contains("owned by `s-claim-a1`"), "{err}");
+    let err = a2
+        .call("release", &json!({"scope": "crates/room/**"}))
+        .expect_err("a claim is its owner's, or the operator's, to end");
+    assert!(err.contains("`s-claim-a1`'s, not yours"), "{err}");
+
+    let gone = seat.ask(
+        "h1",
+        json!({"type": "release", "id": "op-1", "scope": "crates/room/**"}),
+    );
+    assert_eq!(gone["type"], "owned", "{gone}");
+    assert_eq!(gone["said"], "`crates/room/**` is nobody's now", "{gone}");
+    assert_eq!(gone["claim"]["ended"]["by"], "operator", "{gone}");
+
+    // The scope is free for the session that was waiting on it.
+    let got = a2
+        .call("own", &json!({"scope": "crates/room/src/server.rs"}))
+        .expect("the operator's release freed the scope");
+    assert!(got.contains("you own `crates/room/src/server.rs`"), "{got}");
+    server.stop();
+}
