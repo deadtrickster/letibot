@@ -117,7 +117,7 @@ def render(rows, errors):
     return "\n".join(out) + "\n"
 
 
-SHAPE_NAMES = {"one": "one tool (today)", "split": "five tools by job", "verbs": "one tool per verb", "oneof": "one tool, oneOf per verb"}
+SHAPE_NAMES = {"one": "one tool (today)", "split": "five tools by job", "verbs": "one tool per verb", "oneof": "one tool, oneOf per verb", "trim": "one tool, 16 unused verbs cut"}
 
 
 def render_rooms(rows, errors, costs, probes):
@@ -135,6 +135,10 @@ def render_rooms(rows, errors, costs, probes):
         d = paired([r for r in rows if r["model"] == m], f"{m}/one", f"{m}/{s}") if s != "one" else None
         body.append([m, SHAPE_NAMES[s], rate(of(m, s)), points(d), *(c.get(k, "-") for k in ("tools", "bytes", "tokens"))])
     out += table(["model", "shape", "correct", "against today, points", "tools", "bytes", "head tokens"], body)
+    if any(s == "trim" for _, s in pairs):
+        shared = {r["id"] for r in rows if r["shape"] == "trim"}
+        out += ["The cut tool has no verb for owning or releasing a scope, so it did not get those tasks. On the tasks it did get:", ""]
+        out += table(["model", "shape", "correct"], [[m, SHAPE_NAMES[s], rate([r for r in of(m, s) if r["id"] in shared])] for m, s in pairs if any(x["model"] == m and x["shape"] == "trim" for x in rows)])
     groups = list(dict.fromkeys(r["group"] for r in rows))
     count = lambda x: f"{sum(r['outcome'] in GOOD for r in x)}/{len(x)}"
     heads = [f"{m} {s}" for m, s in pairs]

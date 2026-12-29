@@ -175,6 +175,15 @@ class Rooms(unittest.TestCase):
         self.assertEqual(rooms.judge(self.TASKS["none-fyi"], [])[0], "correct")
         self.assertEqual(rooms.judge(self.TASKS["own-1"], [("bash", {})])[0], "another tool first")
 
+    def test_the_cut_tool_only_loses_what_nobody_called(self):
+        kept = {v for v in rooms.READS if v not in rooms.NEVER}
+        props = {k: {"type": "string", "description": "x"} for v in rooms.READS for k in sum(rooms.fields(v), [])}
+        today = rooms.function("room", "The rooms.", {"type": "object", "properties": {"verb": {"enum": list(rooms.READS), "description": "x"}, **props}, "required": ["verb"]})
+        got = rooms.tools("trim", today)[0]["function"]["parameters"]["properties"]
+        self.assertEqual((len(rooms.NEVER), set(got["verb"]["enum"])), (16, kept))
+        self.assertEqual(set(got) - {"verb"}, {k for v in kept for k in sum(rooms.fields(v), [])})
+        self.assertEqual({k for k in self.TASKS if not rooms.can("trim", self.TASKS[k])}, {"own-1", "own-2", "release-1", "release-2"})
+
     def test_the_section_keeps_models_apart_and_counts_costs(self):
         rows = [{"kind": "room_schema", "arm": f"{m}/{s}", "model": m, "shape": s, "id": f"t{i}", "group": "g", "sample": 0,
                  "outcome": "correct" if s == "verbs" or i else "no verb"} for m in ("a", "b") for s in ("one", "verbs") for i in range(4)]
@@ -265,7 +274,7 @@ class RealRoom(unittest.TestCase):
         call = {"id": "a", "type": "function", "function": {"name": "room", "arguments": json.dumps({"verb": "read", "last": 3})}}
         m = [{"role": "assistant", "content": None, "tool_calls": [call]}]
         got = {s: rooms.respell(m, s)[0]["tool_calls"][0]["function"] for s in rooms.SHAPES}
-        self.assertEqual({s: g["name"] for s, g in got.items()}, {"one": "room", "oneof": "room", "split": "room_chat", "verbs": "room_read"})
+        self.assertEqual({s: g["name"] for s, g in got.items()}, {"one": "room", "oneof": "room", "trim": "room", "split": "room_chat", "verbs": "room_read"})
         self.assertEqual(json.loads(got["verbs"]["arguments"]), {"last": 3})
         self.assertEqual(m[0]["tool_calls"][0], call)
 
