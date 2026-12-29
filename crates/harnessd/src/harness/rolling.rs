@@ -301,8 +301,7 @@ pub(crate) fn run_job(job: &Job, door: &dyn MessagesBackend, cancel: &AtomicBool
         json: false,
     };
     let started = Instant::now();
-    // A door that would think anyway is capped: a record drafted in the thought is no record.
-    let out = door.complete_thoughtless(&req, &mut |_| {
+    let out = door.complete(&req, &mut |_| {
         if cancel.load(Ordering::SeqCst) {
             StreamFlow::Stop
         } else {
@@ -606,8 +605,7 @@ impl Harness {
             facts: self.harness_facts(),
             reask: None,
             attempt: 1,
-            // Reasoning off where it does not change the prompt's head; else the session's own,
-            // and `run_job` caps it.
+            // Reasoning off where it does not change the prompt's head; else the session's own.
             thinking: if reshapes {
                 self.engine.thinking
             } else {

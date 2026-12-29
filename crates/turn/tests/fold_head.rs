@@ -179,13 +179,6 @@ impl MessagesBackend for RecordingDoor {
     ) -> Result<Completion, BackendError> {
         self.answer(self.provider.body(req)?, on_delta)
     }
-    fn complete_thoughtless(
-        &self,
-        req: &TurnRequest<'_>,
-        on_delta: &mut dyn FnMut(&Delta) -> StreamFlow,
-    ) -> Result<Completion, BackendError> {
-        self.answer(self.provider.body_thoughtless(req)?, on_delta)
-    }
 }
 
 impl RecordingDoor {
@@ -332,20 +325,13 @@ fn a_folds_summary_request_carries_the_same_head_as_the_live_turn() {
     );
     // Every top-level field the server renders into its preamble: the template kwargs (the fold
     // must not ask a template-switch door to think differently), the thinking object, the model
-    // and the prompt cache key. Only `messages` (the slice itself), `max_tokens` (the fold's own
-    // cap) and the reasoning budget, which the server applies after rendering, may differ.
-    assert_eq!(live.get("reasoning_budget_tokens"), None, "{live}");
-    assert_eq!(fold["reasoning_budget_tokens"], 0, "{fold}");
+    // and the prompt cache key. Only `messages` (the slice itself) and `max_tokens` (the fold's
+    // own cap) may differ.
     let key_set = |b: &serde_json::Value| -> std::collections::BTreeSet<String> {
         b.as_object()
             .expect("a request object")
             .keys()
-            .filter(|k| {
-                !matches!(
-                    k.as_str(),
-                    "messages" | "max_tokens" | "reasoning_budget_tokens"
-                )
-            })
+            .filter(|k| !matches!(k.as_str(), "messages" | "max_tokens"))
             .cloned()
             .collect()
     };
@@ -363,11 +349,22 @@ fn a_folds_summary_request_carries_the_same_head_as_the_live_turn() {
     }
 }
 
-/// Darwin's failed fold, as a replay of it recorded: `finish_reason: stop`, the whole record in
-/// `reasoning_content` from its first heading on, and `content` empty.
-const DRAFTED: &str = "## Objective\n- One fix, one package: a package seat and the seat that \
-                       started it must reach each other by every printed form\n\n\
-                       ## Important Details\n- Brief: `gap-followups.md`\n";
+/// A thought that never reaches a record: `finish_reason: stop`, and `content` empty.
+const PONDERED: &str = "I should name every file. Let me check which ones were read.";
+
+/// Darwin's answer to a real fold: `finish_reason: stop`, `content` empty, and the whole record in
+/// `reasoning_content`.
+fn drafted() -> String {
+    let mut record = String::from(
+        "## Objective\n- carry the work across\n\n## Important Details\n- (none)\n\n\
+         ## Work State\n\n### Completed\n- the reads\n\n### Active\n- (none)\n\n\
+         ### Blocked\n- (none)\n\n## Next Move\n1. write the fix\n\n## Relevant Files",
+    );
+    for i in 0..40 {
+        record.push_str(&format!("\n- crates/turn/src/file_{i}.rs: read"));
+    }
+    record
+}
 
 /// Forty files read, so a record that names one of them is sent back for its gaps.
 fn forty_files() -> Vec<TranscriptItem> {
@@ -436,19 +433,26 @@ const THIN: &str = "## Objective\n- carry the work across\n## Relevant Files\n\
                     - crates/turn/src/file_0.rs: read";
 
 #[test]
-fn the_in_place_summary_caps_the_thought_and_leaves_the_template_switch_alone() {
-    let door = RecordingDoor::new();
-    summarise(&door).0.expect("the door answers");
-    for body in door.bodies() {
-        assert_eq!(body["reasoning_budget_tokens"], 0, "{body}");
-        assert!(body.get("chat_template_kwargs").is_none(), "{body}");
-    }
+fn a_record_written_in_the_thought_is_the_folds() {
+    let door = RecordingDoor::answering(&[(&drafted(), "")]);
+    let out = summarise(&door).0.expect("the record is in the thought");
+    assert_eq!(out.summary, drafted());
+    let bodies = door.bodies();
+    assert_eq!(bodies.len(), 1, "nothing is asked twice");
+    assert!(bodies[0].get("reasoning_budget_tokens").is_none());
+}
+
+/// Text is the answer whenever there is any: a draft in the thought does not replace it.
+#[test]
+fn a_record_in_the_text_is_taken_before_the_thoughts_draft() {
+    let door = RecordingDoor::answering(&[(&drafted(), THIN), (&drafted(), THIN)]);
+    assert_eq!(summarise(&door).0.unwrap().summary, THIN);
 }
 
 /// A thought alone, a record with gaps, a thought alone: the record in hand is the fold's.
 #[test]
 fn a_record_sent_back_for_its_gaps_stands_when_the_second_ask_only_thinks() {
-    let door = RecordingDoor::answering(&[(DRAFTED, ""), ("", THIN), (DRAFTED, "")]);
+    let door = RecordingDoor::answering(&[(PONDERED, ""), ("", THIN), (PONDERED, "")]);
     let (out, items) = summarise(&door);
     let out = out.expect("the first record is kept");
     assert_eq!(out.summary, THIN);
@@ -469,10 +473,9 @@ fn a_fuller_second_record_still_replaces_the_first() {
     assert_eq!(door.bodies().len(), 2);
 }
 
-/// A thought is never taken for the record: nothing in it says whether it is a draft or a plan.
 #[test]
 fn a_summary_that_only_ever_thinks_has_no_text() {
-    let door = RecordingDoor::answering(&[(DRAFTED, ""), (DRAFTED, ""), (DRAFTED, "")]);
+    let door = RecordingDoor::answering(&[(PONDERED, ""), (PONDERED, ""), (PONDERED, "")]);
     assert_eq!(summarise(&door).0.unwrap().summary, "");
     assert_eq!(door.bodies().len(), 3);
 }

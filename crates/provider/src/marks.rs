@@ -263,27 +263,6 @@ impl Scoped {
     }
 }
 
-impl Scoped {
-    /// Run one request under this session's marks, and say what it learned.
-    fn marked(
-        &self,
-        ask: impl FnOnce(&dyn MessagesBackend) -> Result<Completion, BackendError>,
-    ) -> Result<Completion, BackendError> {
-        let before = self.snapshot();
-        let outcome = {
-            let _entered = enter(self.marks.clone());
-            ask(&*self.inner)
-        };
-        let after = self.snapshot();
-        if after != before
-            && let Some(said) = &self.learned
-        {
-            said(&after);
-        }
-        outcome
-    }
-}
-
 impl MessagesBackend for Scoped {
     fn caps(&self) -> BackendCaps {
         self.inner.caps()
@@ -340,15 +319,18 @@ impl MessagesBackend for Scoped {
         req: &TurnRequest<'_>,
         on_delta: &mut dyn FnMut(&Delta) -> StreamFlow,
     ) -> Result<Completion, BackendError> {
-        self.marked(|inner| inner.complete(req, on_delta))
-    }
-
-    fn complete_thoughtless(
-        &self,
-        req: &TurnRequest<'_>,
-        on_delta: &mut dyn FnMut(&Delta) -> StreamFlow,
-    ) -> Result<Completion, BackendError> {
-        self.marked(|inner| inner.complete_thoughtless(req, on_delta))
+        let before = self.snapshot();
+        let outcome = {
+            let _entered = enter(self.marks.clone());
+            self.inner.complete(req, on_delta)
+        };
+        let after = self.snapshot();
+        if after != before
+            && let Some(said) = &self.learned
+        {
+            said(&after);
+        }
+        outcome
     }
 }
 

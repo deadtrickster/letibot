@@ -1422,13 +1422,6 @@ impl MessagesBackend for SharedDoor {
     ) -> Result<letibot_backend::Completion, letibot_backend::BackendError> {
         self.0.complete(req, on_delta)
     }
-    fn complete_thoughtless(
-        &self,
-        req: &TurnRequest<'_>,
-        on_delta: &mut dyn FnMut(&letibot_backend::Delta) -> StreamFlow,
-    ) -> Result<letibot_backend::Completion, letibot_backend::BackendError> {
-        self.0.complete_thoughtless(req, on_delta)
-    }
 }
 
 #[cfg(test)]
