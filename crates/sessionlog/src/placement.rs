@@ -13,18 +13,27 @@ pub fn path(socket: &Path) -> PathBuf {
 /// after the bind, so only the serving daemon writes here; written to a sibling and renamed so a
 /// reader never sees half a record.
 pub fn write(socket: &Path, spelling: &str) -> std::io::Result<()> {
+    write_with_build(socket, spelling, None)
+}
+
+/// The same record, with one more fact: the build the daemon is, as `exe_stamp` keeps it in the
+/// binary. A launcher compares it with the stamp of the binary it would start, and restarts a
+/// daemon running another one. `None` writes nothing, which `build` reads back as *unknown* -
+/// never as *the same*.
+pub fn write_with_build(socket: &Path, spelling: &str, build: Option<&str>) -> std::io::Result<()> {
     let ((dev, ino), (secs, nsec)) = socket_identity(socket)?;
     let target = path(socket);
     let mut tmp = target.clone();
     tmp.set_extension("placement.tmp");
-    std::fs::write(
-        &tmp,
-        format!(
-            "socket {dev}:{ino}\nstamp {secs}.{nsec}\nplacement {}\nprotocol {}\n",
-            spelling.trim(),
-            crate::protocol::PROTOCOL_VERSION
-        ),
-    )?;
+    let mut record = format!(
+        "socket {dev}:{ino}\nstamp {secs}.{nsec}\nplacement {}\nprotocol {}\n",
+        spelling.trim(),
+        crate::protocol::PROTOCOL_VERSION
+    );
+    if let Some(build) = build.map(str::trim).filter(|b| !b.is_empty()) {
+        record.push_str(&format!("build {build}\n"));
+    }
+    std::fs::write(&tmp, record)?;
     std::fs::rename(&tmp, &target)
 }
 
@@ -32,7 +41,7 @@ pub fn write(socket: &Path, spelling: &str) -> std::io::Result<()> {
 /// not this socket's. The daemon's own statement: a head cannot read it off a refusal's prose,
 /// which says nothing about a version the daemon accepts and serves.
 pub fn protocol(socket: &Path) -> Option<u32> {
-    let (_, protocol) = parse(socket)?;
+    let (_, protocol, _) = parse(socket)?;
     protocol
 }
 
@@ -40,17 +49,26 @@ pub fn protocol(socket: &Path) -> Option<u32> {
 /// the record is not this socket's. `None` is *nothing is known*, never *local*: a caller that has to
 /// decide something from this must fail closed on it.
 pub fn read(socket: &Path) -> Option<String> {
-    let (spelling, _) = parse(socket)?;
+    let (spelling, _, _) = parse(socket)?;
     spelling
 }
 
+/// Which build the daemon beside this socket says it is, or `None` when there is no record, the
+/// record is not this socket's, or the daemon predates the field. `None` is *nothing is known*:
+/// a launcher that restarts a daemon over it must fail closed on it, the way `read` asks.
+pub fn build(socket: &Path) -> Option<String> {
+    let (_, _, build) = parse(socket)?;
+    build
+}
+
 /// The record at this socket, when it is this socket's: the placement spelling and the protocol.
-fn parse(socket: &Path) -> Option<(Option<String>, Option<u32>)> {
+fn parse(socket: &Path) -> Option<(Option<String>, Option<u32>, Option<String>)> {
     let text = std::fs::read_to_string(path(socket)).ok()?;
     let mut recorded: Option<(u64, u64)> = None;
     let mut stamp: Option<(i64, u64)> = None;
     let mut spelling: Option<String> = None;
     let mut protocol: Option<u32> = None;
+    let mut build: Option<String> = None;
     for line in text.lines() {
         let Some((key, value)) = line.split_once(' ') else {
             continue;
@@ -75,6 +93,12 @@ fn parse(socket: &Path) -> Option<(Option<String>, Option<u32>)> {
                 }
             }
             "protocol" => protocol = value.trim().parse().ok(),
+            "build" => {
+                let value = value.trim();
+                if !value.is_empty() {
+                    build = Some(value.to_string());
+                }
+            }
             // A key this build does not know is not a fault: the record is a fact of the build
             // that wrote it, and a reader that refused the whole file over a line it does not
             // use would break on the next field added.
@@ -86,7 +110,7 @@ fn parse(socket: &Path) -> Option<(Option<String>, Option<u32>)> {
     // daemon that is gone (see this module's doc). The stamp is the half a reused inode
     // cannot fake: a rebind that takes the inode back still binds later than the record.
     let stamp = stamp?;
-    (socket_identity(socket).ok()? == (recorded, stamp)).then_some((spelling, protocol))
+    (socket_identity(socket).ok()? == (recorded, stamp)).then_some((spelling, protocol, build))
 }
 
 /// The identity of a socket: `(dev, ino)` - the pair that says *this file, not another one at the
@@ -135,6 +159,39 @@ mod tests {
             protocol(&socket),
             Some(crate::protocol::PROTOCOL_VERSION),
             "the daemon's own protocol, beside its own socket"
+        );
+        let _ = std::fs::remove_dir_all(socket.parent().expect("a parent"));
+    }
+
+    /// The build line, and its absence. A record written by a daemon that predates the field reads
+    /// as *unknown*, which is what keeps a launcher from restarting a healthy daemon over a line
+    /// that was never written.
+    #[test]
+    fn a_record_names_the_build_or_it_names_nothing() {
+        let (socket, _l) = a_socket("build");
+        write(&socket, "host").expect("the record is written");
+        assert_eq!(
+            build(&socket),
+            None,
+            "a record with no build line knows nothing about the build"
+        );
+        write_with_build(&socket, "host", Some("2026-12-29T00:00:00Z abc1234"))
+            .expect("the record is rewritten with its build");
+        assert_eq!(
+            build(&socket).as_deref(),
+            Some("2026-12-29T00:00:00Z abc1234"),
+            "the build the daemon wrote is the build a reader gets"
+        );
+        assert_eq!(
+            read(&socket).as_deref(),
+            Some("host"),
+            "and the placement is still there: the build line is one more fact, not a new record"
+        );
+        write_with_build(&socket, "host", Some("   ")).expect("an empty build writes nothing");
+        assert_eq!(
+            build(&socket),
+            None,
+            "a blank build is not a build someone can compare"
         );
         let _ = std::fs::remove_dir_all(socket.parent().expect("a parent"));
     }
