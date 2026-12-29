@@ -164,6 +164,8 @@ impl OperatorSeat {
     /// is refused, so the queue's verbs and `notify` stay out of a head's reach. The `mark` and
     /// `record` ops are this seat's own: they name no room verb. A `marks` op naming no room is the
     /// seat's reading cursors; one naming a room is the room's own read of its pins and reactions.
+    /// Three verbs outside the chat set are in it as well, because a person and not a model is
+    /// their actor: `invite`, `leave` and `release`. The comment at each says why.
     pub fn ask(self: &Arc<Self>, head: &str, op: Value) -> Value {
         // The marks are this seat's own state, not the coordinator's.
         let mut marks = self.marks.lock().unwrap_or_else(|e| e.into_inner());
@@ -218,6 +220,15 @@ impl OperatorSeat {
                 // head, or a bridge acting for a person, reaches it from.
                 | Request::ArchiveRoom { .. }
                 | Request::UnarchiveRoom { .. }
+                // Membership is plainly a person's: the TUI's `/invite` and `/leave` compose
+                // exactly these, and the coordinator already lets a wide seat do both in any
+                // project (`server.rs`, `Request::Invite` / `Request::Leave`).
+                | Request::Invite { .. }
+                | Request::Leave { .. }
+                // The one ownership verb with no session-side escape: the server's wide branch
+                // hunts the scope across every project because this seat has none, and it is the
+                // only door that clears a claim its owner will not (`docs/room.md`, Ownership).
+                | Request::Release { .. }
         ) {
             return json!({"error": "the operator seat takes chat requests only"});
         }
@@ -672,6 +683,10 @@ mod tests {
             json!({"type": "post", "id": "1", "tag": "ram", "body": "x"}),
             json!({"type": "notify", "id": "1", "source": "todo", "text": "x"}),
             json!({"type": "room"}),
+            // `release` is a person's; a claim is only ever a session's, so these two words are
+            // not admitted together.
+            json!({"type": "own", "id": "1", "scope": "crates/room/**"}),
+            json!({"type": "claim", "id": "1", "tag": "ram"}),
             json!({"nonsense": true}),
         ] {
             assert!(seat.ask("h1", op.clone())["error"].is_string(), "{op}");

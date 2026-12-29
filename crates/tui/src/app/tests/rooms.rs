@@ -1433,16 +1433,40 @@ fn scrolling_to_the_first_line_asks_for_the_page_before_it_once() {
 }
 
 /// `/invite` asks the room to let a session into a named project room, and its answer is said in
-/// the conversation whether the pane is open or not; a refusal says why.
+/// the conversation whether the pane is open or not; a refusal says why. Both verbs are checked
+/// against the wire `Request` they must be: the operator's seat is what answers them, and its side
+/// of the door is pinned in `crates/harnessd/tests/room_chat.rs`.
 #[test]
 fn invite_asks_for_a_guest_and_says_the_answer() {
     let mut a = app();
+    let sent = a.command("invite fuzzing project/aaaaaaaaaaaa");
     assert_eq!(
-        a.command("invite fuzzing project/aaaaaaaaaaaa"),
+        sent,
         Some(Action::RoomChat {
             op: json!({"type": "invite", "room": "project/aaaaaaaaaaaa", "session": "fuzzing"}),
             id: Some("invite:fuzzing:project/aaaaaaaaaaaa".into()),
         })
+    );
+    let Some(Action::RoomChat { op, .. }) = sent.as_ref() else {
+        panic!("`/invite` composed no room request")
+    };
+    assert!(
+        matches!(
+            serde_json::from_value::<letibot_room::Request>(op.clone()),
+            Ok(letibot_room::Request::Invite { .. })
+        ),
+        "the composed op is not the room's `invite`: {op}"
+    );
+    let left = a.command("leave fuzzing project/aaaaaaaaaaaa");
+    let Some(Action::RoomChat { op, .. }) = left.as_ref() else {
+        panic!("`/leave` composed no room request")
+    };
+    assert!(
+        matches!(
+            serde_json::from_value::<letibot_room::Request>(op.clone()),
+            Ok(letibot_room::Request::Leave { .. })
+        ),
+        "the composed op is not the room's `leave`: {op}"
     );
     a.apply(ServerFrame::RoomChat {
         client_request_id: "invite:fuzzing:project/aaaaaaaaaaaa".into(),

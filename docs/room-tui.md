@@ -85,8 +85,10 @@ Server (`crates/room`)
 - One frame is at most 1 MiB (`server.rs:40`).
 
 Daemon
-- The operator seat speaks to the coordinator as `operator` and takes chat requests only
-  (`crates/harnessd/src/room/operator.rs:57-72`). It connects with a no-op wake and installs no `on_chat`
+- The operator seat speaks to the coordinator as `operator` and takes chat requests only - plus the
+  three a person's own hands work: `invite` and `leave` (the TUI's `/invite` and `/leave`), and
+  `release`, the one door that ends a claim its owner will not
+  (`crates/harnessd/src/room/operator.rs`). It connects with a no-op wake and installs no `on_chat`
   hook (`operator.rs:91-99`), so pushed chat stops at the daemon.
 - A head asks with `ClientFrame::RoomChat` and is answered with `ServerFrame::RoomChat`
   (`crates/sessionlog/src/protocol.rs:714-716`, `:1029-1034`, `crates/sessionlog/src/server.rs:505-520`).
