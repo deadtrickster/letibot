@@ -258,6 +258,13 @@ fn a_pane_that_never_asked_for_focus_events_is_sent_no_focus_report() {
             String::from_utf8_lossy(not_a_report)
         );
     }
+    // A read that ended inside `ESC [` is held for the next one, and the completion is still one
+    // report: the halves are never typed at the program, and the whole of it is dropped.
+    assert!(a.pane_keys(b"\x1b[").is_empty());
+    assert!(
+        a.pane_keys(b"O").is_empty(),
+        "the held `ESC [` and this `O` are one report, and not the program's"
+    );
 }
 
 /// A program that asked for focus events — `vim`'s autocommands, a `tmux` running in the pane —
@@ -284,6 +291,16 @@ fn a_pane_that_asked_for_focus_events_is_sent_them() {
             pane: 1,
             bytes: b"l\x1b[Is\r".to_vec()
         }]
+    );
+    // A report the read cut in half goes down whole once the next read completes it.
+    assert!(a.pane_keys(b"\x1b[").is_empty(), "half a report is held");
+    assert_eq!(
+        a.pane_keys(b"I"),
+        vec![Action::TermInput {
+            pane: 1,
+            bytes: b"\x1b[I".to_vec()
+        }],
+        "the halves are one report, sent whole"
     );
     // It gave them back: the next report is the head's news about its window again.
     a.apply(ServerFrame::TermOutput {

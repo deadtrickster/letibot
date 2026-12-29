@@ -154,6 +154,10 @@ pub struct Screen {
     /// `DECCKM` (`?1`): the cursor keys send `ESC O A` rather than `ESC [ A`. Recorded because
     /// the head writes cursor keys on the program's behalf when it turns a wheel notch into one.
     app_cursor: bool,
+    /// `?1004`: the program asked for focus-in/out reports. Recorded because a head's own terminal
+    /// sends them on every read - the head asked for the mode, not the pane's program - and only
+    /// the program that asked may be handed them as input.
+    focus: bool,
 }
 
 impl Screen {
@@ -175,6 +179,7 @@ impl Screen {
             scrolled: 0,
             mouse: MouseMode::default(),
             app_cursor: false,
+            focus: false,
         }
     }
 
@@ -281,6 +286,12 @@ impl Screen {
     /// Whether the cursor keys are in application mode (`?1h`), so an up arrow is `ESC O A`.
     pub fn app_cursor_keys(&self) -> bool {
         self.app_cursor
+    }
+
+    /// Whether the program asked for focus reports (`?1004`). Its outer terminal reports focus
+    /// whether or not the program asked, and a report nobody asked for is `^[[I` at its prompt.
+    pub fn focus_reporting(&self) -> bool {
+        self.focus
     }
 
     /// How many rows have ever been pushed into the scrollback - a counter that keeps moving
@@ -450,10 +461,13 @@ impl Screen {
                 1002 => self.track(MouseTracking::Drag, set),
                 1003 => self.track(MouseTracking::Motion, set),
                 1006 => self.mouse.sgr = set,
-                // Highlight tracking, focus events, the UTF-8 and urxvt encodings, bracketed
-                // paste, synchronised output, cursor blink: consumed and dropped. The module
-                // header says what the pane therefore will not show.
-                12 | 1001 | 1004 | 1005 | 1015 | 1016 | 2004 | 2026 => {}
+                // `?1004`: focus events. Recorded, because the reports arrive on a head's raw
+                // stream whether or not this screen's program asked for them.
+                1004 => self.focus = set,
+                // Highlight tracking, the UTF-8 and urxvt encodings, bracketed paste,
+                // synchronised output, cursor blink: consumed and dropped. The module header says
+                // what the pane therefore will not show.
+                12 | 1001 | 1005 | 1015 | 1016 | 2004 | 2026 => {}
                 _ => {}
             }
         }
@@ -495,6 +509,7 @@ impl Screen {
         self.history.clear();
         self.mouse = MouseMode::default();
         self.app_cursor = false;
+        self.focus = false;
         // The charset a program selected is part of the terminal's state, and the parser holds it.
         self.parser_reset = true;
     }
