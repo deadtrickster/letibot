@@ -293,9 +293,10 @@ fn a_url_with_a_port_is_not_read_as_a_path_and_line() {
     );
 }
 
-/// The change popup's path is a link AT the line the change is at. The label stays the bare path
-/// - the edge already says which line in prose - and the URL carries `PATH:LINE`, which is what
-/// the reader's handler runs and what a click in this head reads back into the editor pane.
+/// The change popup's path is a link AT the line the change is at. The label stays the bare
+/// path, since the edge already says which line in prose, and the URL carries `PATH:LINE`,
+/// which is what the reader's handler runs and what a click in this head reads back into the
+/// editor pane.
 #[test]
 fn a_changes_path_links_the_line_the_change_is_at() {
     let mut a = replied("nothing to see");
