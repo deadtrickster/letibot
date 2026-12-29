@@ -1669,15 +1669,7 @@ mod tests {
         waiting.needs = vec![TodoNeed::Child { id: "K2".into() }];
         let rows = vec![waiting];
         let mut clock = TodoNagClock::with_window(window).keyed_by_plan();
-        let said = a_pass(
-            &mut clock,
-            &rows,
-            &children,
-            &jobs,
-            true,
-            t0,
-            t0 + window,
-        );
+        let said = a_pass(&mut clock, &rows, &children, &jobs, true, t0, t0 + window);
         assert!(
             !matches!(&said, Some(Some(text)) if text.contains("waits on nothing")),
             "{said:?}"
