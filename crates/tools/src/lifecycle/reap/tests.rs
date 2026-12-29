@@ -278,19 +278,19 @@ fn an_armed_monitor_is_activity_and_a_retired_one_is_not() {
     store.put_owner(&o).expect("the owner");
     let places = b.places();
     assert!(
-        !activity(&store, &o, &places).monitors,
+        !super::activity(&store, &o, &places).monitors,
         "a package with no watch was read as armed"
     );
     store
         .put_monitor("s-1", "the-pr", "{}", "d-1", 60_000)
         .expect("the watch");
     assert!(
-        activity(&store, &o, &places).monitors,
+        super::activity(&store, &o, &places).monitors,
         "a live watch was not seen as work"
     );
     store.end_monitor("s-1", "the-pr").expect("retired");
     assert!(
-        !activity(&store, &o, &places).monitors,
+        !super::activity(&store, &o, &places).monitors,
         "a retired watch still held the bound off"
     );
 }

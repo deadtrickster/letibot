@@ -1750,14 +1750,14 @@ mod tests {
                 .unwrap_or(0)
         ));
         std::fs::create_dir_all(&dir).expect("temp dir");
-        let said = dir.join("said");
+        let asked = dir.join("said");
         let run = dir.join("systemd-run");
         letibot_tools::testing::write_stub(
             &run,
             &format!(
                 "#!/bin/sh\n[ $# -eq 0 ] && exit 0\necho \"$@\" >> {}\n\
                  while [ $# -gt 0 ] && [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n",
-                said.display()
+                asked.display()
             ),
         );
         let script = dir.join("harnessd");
@@ -1787,7 +1787,7 @@ mod tests {
             child.wait().expect("waited").success(),
             "the scope ran the daemon"
         );
-        let said = std::fs::read_to_string(&said).expect("the manager was asked");
+        let said = std::fs::read_to_string(&asked).expect("the manager was asked");
         let start = said
             .lines()
             .find(|l| l.contains("--unit"))
@@ -1824,7 +1824,7 @@ mod tests {
         )
         .expect("the standing daemon starts");
         assert!(second.wait().expect("waited").success());
-        let said = std::fs::read_to_string(&said).expect("the manager was asked twice");
+        let said = std::fs::read_to_string(&asked).expect("the manager was asked twice");
         let standing = said
             .lines()
             .find(|l| l.contains("--unit") && l.contains("s-standing"))
