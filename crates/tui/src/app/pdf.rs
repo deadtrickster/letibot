@@ -37,6 +37,8 @@ pub(crate) fn dpi_for(cols: u32) -> u32 {
 pub(crate) struct Shot {
     pub(crate) page: u32,
     pub(crate) px: (u32, u32),
+    /// The page's PNG, base64: a terminal that dropped it is sent it again.
+    pub(crate) png: Arc<str>,
 }
 
 /// One document of one row, and what this head holds of it.
@@ -111,6 +113,14 @@ impl PdfCards {
     /// The card, made if this row's document has none yet.
     pub(crate) fn entry(&mut self, item_id: &str, part: usize) -> &mut PdfCard {
         self.cards.entry((item_id.to_string(), part)).or_default()
+    }
+
+    /// The rendered page behind an image id, base64, with its pixels.
+    pub(crate) fn picture_png(&self, id: u32) -> Option<((u32, u32), &str)> {
+        self.cards.iter().find_map(|((item_id, part), card)| {
+            let shot = |s: &&Shot| page_id(item_id, *part, s.page) == id;
+            card.shots.iter().find(shot).map(|s| (s.px, &*s.png))
+        })
     }
 
     /// Record where a draw put the card. Called by the drawing side, which is handed a `&`.
@@ -358,6 +368,7 @@ impl App {
                     card.shots.push_back(Shot {
                         page,
                         px: (w.unwrap_or(0), h.unwrap_or(0)),
+                        png: b64.clone(),
                     });
                     while card.shots.len() > KEEP_PAGES {
                         card.shots.pop_front();
@@ -400,17 +411,7 @@ impl App {
         b64: &str,
         px: (Option<u32>, Option<u32>),
     ) {
-        let id = page_id(item_id, part, page);
-        if self.images_sent.contains_key(&id) {
-            return;
-        }
-        let box_cols = rano::term::graphics::image_box(self.cfg.width);
-        let (cols, rows) = rano::term::graphics::image_cells(px.0, px.1, box_cols);
-        self.images_sent.insert(id, px);
-        let upload = rano::term::graphics::image_upload(id, b64);
-        self.image_uploads.push(self.wrap_picture(&upload));
-        let place = rano::term::graphics::image_place(id, cols, rows);
-        self.image_uploads.push(self.wrap_picture(&place));
+        self.send_picture(page_id(item_id, part, page), px, b64);
     }
 
     /// Start a render for a card the reader can actually see whose page this head does not hold. Only
@@ -735,7 +736,11 @@ mod tests {
     fn the_page_cache_keeps_a_bounded_number_of_pages() {
         let mut card = PdfCard::default();
         for page in 0..10u32 {
-            card.shots.push_back(Shot { page, px: (2, 2) });
+            card.shots.push_back(Shot {
+                page,
+                px: (2, 2),
+                png: Arc::from(""),
+            });
             while card.shots.len() > KEEP_PAGES {
                 card.shots.pop_front();
             }

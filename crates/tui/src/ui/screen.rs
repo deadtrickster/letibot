@@ -20,6 +20,7 @@ impl App {
         // Whatever a key handler left owing is said before this frame is composed, so the line it
         // belongs on is part of the picture rather than a tick behind it.
         self.say_refusals();
+        self.note_frame_size((term_w, h));
         if self.hold
             && self.hold_size == (term_w, h)
             && let Some(frame) = &self.hold_frame
@@ -27,11 +28,14 @@ impl App {
             // The held frame, with the pointer's marks on it - a selection made on a held view
             // (and a drag holds the view, `app::pointer`) changes only the rows it marks.
             let mut out = frame.clone();
+            // A picture whose bytes land while the view is held still fills its cells.
+            self.sync_pictures(&out);
             self.relight();
             self.paint_pointer(&mut out);
             return out;
         }
         let mut out = self.compose_framed(term_w, h);
+        self.sync_pictures(&out);
         self.media_frame = false;
         // Every key hint on this frame is a button, read back off the frame itself - see
         // `app::keyhints`. Before the links pass, which only adds escapes.
@@ -192,7 +196,7 @@ impl App {
             rano::term::Proto::Kitty | rano::term::Proto::KittyPassthrough
         );
         if self.cfg.images {
-            self.queue_image_uploads();
+            self.register_pictures();
             // The composer's image chips, likewise: a chip's bytes go out once here and its
             // thumbnail is drawn by `chip_strip` on this same frame.
             self.sync_chip_thumbs();

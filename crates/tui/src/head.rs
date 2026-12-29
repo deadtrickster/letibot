@@ -1154,6 +1154,8 @@ fn live(
                     app.restart_fell_back(&why.to_string());
                     term = Terminal::enter_with(any_motion()).ok();
                     focus = term.as_ref().map(FocusReporting::arm);
+                    // Leaving the screen dropped its pictures.
+                    app.forget_pictures();
                     if let Some(t) = &term {
                         set_features(&mut app, t.features());
                     }

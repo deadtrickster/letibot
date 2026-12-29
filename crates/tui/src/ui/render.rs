@@ -140,6 +140,14 @@ pub fn reply_image(item_id: &str, target: &str) -> Option<(u32, Option<u32>, Opt
         .copied()
 }
 
+/// The file behind a reply's picture id, for the pass that sends its bytes.
+pub(crate) fn reply_image_target(id: u32) -> Option<String> {
+    let m = REPLY_IMAGES.lock().ok()?;
+    m.iter()
+        .find(|(_, image)| image.0 == id)
+        .map(|((_, target), _)| target.clone())
+}
+
 /// The pictures an operator's row carries that the head has uploaded: `(item, part)` ->
 /// `(id, pixel width, pixel height)`. Same bargain as [`REPLY_IMAGES`]: the renderer has `&` and
 /// must not encode a megabyte of base64 to draw, so an unreached picture draws nothing yet.

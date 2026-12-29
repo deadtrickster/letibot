@@ -586,13 +586,10 @@ pub struct App {
     pub(crate) pane_ask_ms: u64,
     /// Text the operator asked to put on the clipboard, for the head to write (OSC 52).
     pub(crate) clipboard_out: Option<String>,
-    /// Images already in the terminal's memory, by id (see `render::image_id`), and how many
-    /// rows of `items` have been looked at for new ones.
+    /// Images already in the terminal's memory, by id (see `render::image_id`), with their pixels.
     pub(crate) images_sent: std::collections::HashMap<u32, (Option<u32>, Option<u32>)>,
-    /// The image box, and the transcript width a mermaid card takes, the placements were last
-    /// sent for. A frame at another width re-sends every placement at the new size.
-    pub(crate) images_box: (u32, u32),
-    pub(crate) images_scanned: usize,
+    /// Which of those are placed, and at what box: `app::glass`.
+    pub(crate) glass: glass::Glass,
     /// Upload bytes for the head to write before the next frame (kitty graphics).
     pub(crate) image_uploads: Vec<Vec<u8>>,
     /// Which picture protocol the terminal speaks, decided from the same environment
@@ -1865,8 +1862,7 @@ impl App {
             pane_ask_ms: 0,
             clipboard_out: None,
             images_sent: std::collections::HashMap::new(),
-            images_box: (0, 0),
-            images_scanned: 0,
+            glass: glass::Glass::default(),
             image_uploads: Vec::new(),
             proto: rano::term::Proto::None,
             pictures: rano::term::Pictures::default(),
@@ -2308,11 +2304,9 @@ impl App {
         }
         let repaint = std::mem::take(&mut self.repaint);
         if repaint {
-            // A full repaint writes every row over the glass, and a picture placed AT THE CURSOR
-            // is drawn into those rows: it goes with what was there. A placement on placeholders
-            // needs nothing of the kind - the frame redraws the placeholders and the terminal
-            // redraws the picture with them - so forgetting the one is all it costs.
-            self.picture_fixed = None;
+            // The erase takes pictures with it, and a person asks for a repaint when the glass is
+            // wrong: everything the frame shows is sent again.
+            self.forget_pictures();
         }
         repaint
     }
@@ -2409,6 +2403,7 @@ pub(crate) mod filter;
 pub(crate) mod find;
 pub(crate) mod fork_card;
 mod ghlinks;
+mod glass;
 mod hits;
 pub(crate) mod keyhints;
 mod keys;
