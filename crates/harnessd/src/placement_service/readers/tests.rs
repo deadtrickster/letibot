@@ -336,19 +336,32 @@ fn origin_is_scheme_host_and_port() {
 
 /// The VM facts a start needs to choose host-or-VM ride on the same probe as the load numbers:
 /// the taps the box made, and how many of them carry a guest. A box that answers no tap lines is
-/// unknown, not full, and unknown refuses nothing.
+/// unknown, not full, and unknown refuses nothing. `vm_ready` is answered only to DECLINE: the
+/// box with no tap at all, which no start should commit to and no wait fixes.
 #[test]
 fn the_snapshot_carries_the_vm_facts_a_start_needs() {
     let f = FakeFleet::new();
     let s = snapshot(&f, true, &ProbeCache::default(), Instant::now());
     let full = s.host("lab1x1").unwrap();
-    assert_eq!(full.vm_ready, Some(true));
     assert_eq!(full.vm_free, Some(0), "8 taps, every one with carrier");
+    assert_eq!(
+        full.vm_ready, None,
+        "a box that has taps is not declined, and this reader grants nothing"
+    );
     let room = s.host("lab1x2").unwrap();
     assert_eq!(room.vm_free, Some(6));
     let quiet = s.host("lubuntu3").unwrap();
     assert_eq!(quiet.vm_ready, None, "no tap lines, no answer");
     assert_eq!(quiet.vm_free, None);
+
+    // The box whose `/sys/class/net` holds no `fccode*` at all is the one fact that must move a
+    // headless start off a guest here, rather than leave it for `[seat] default` to answer.
+    let mut dry = FakeFleet::new();
+    dry.taps.insert("lubuntu3".to_string(), (0, 0));
+    let d = snapshot(&dry, true, &ProbeCache::default(), Instant::now());
+    let none = d.host("lubuntu3").unwrap();
+    assert_eq!(none.vm_ready, Some(false), "no tap was ever made here");
+    assert_eq!(none.vm_free, Some(0));
 
     // The ladder uses the fact: a headless start that must run on the full box runs on the box.
     let Decision::Placed(p) = decide(

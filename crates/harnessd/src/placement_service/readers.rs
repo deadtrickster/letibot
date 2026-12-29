@@ -319,7 +319,10 @@ pub fn snapshot(
                 .get(&h.name.to_ascii_lowercase())
                 .copied()
                 .unwrap_or(0),
-            vm_ready: vm.vm_ready(),
+            // Only ever a DECLINE: `Some(false)` is the box with no tap at all, which no start
+            // should commit to and no wait fixes. A box that has taps is left `None` - the grant
+            // is not this reader's to give, as [`HostState::vm_ready`] says.
+            vm_ready: vm.vm_ready().filter(|ready| !ready),
             vm_free: vm.vm_free(),
         });
     }

@@ -103,6 +103,10 @@ pub struct HostState {
     /// A firecode guest could boot there: the box has made at least one `fccode*` tap, which is
     /// what a boot needs and what firecode's own refusal counts. `Some(false)` is the box with no
     /// tap at all - never made, or gone after a reboot - where nothing frees a slot by waiting.
+    /// A box that has taps is left `None` rather than `Some(true)`: rule 8 grants `vm:` from this
+    /// fact alone and never reads `[seat] default`, so a `true` written here would answer "guest"
+    /// for starts whose seat default says the host. Whether a guest is wanted is that default's
+    /// answer at the start; this field answers only when one is impossible.
     pub vm_ready: Option<bool>,
     /// Taps free for a new guest there now. `None` when the box was never read; `Some(0)` is a box
     /// that hosts guests but has none for THIS one - a live VM holds its tap, a dead one keeps its
