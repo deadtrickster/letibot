@@ -196,9 +196,11 @@ impl HeadClient {
         ))
     }
 
-    /// Take the head id from a `Hello` this client has read off its own reader: the pair to
-    /// [`Self::start_attach`], and whichever loop reads that `Hello` must say the name back or
-    /// every later `Ack` is unattributed.
+    /// Take the seating from a `Hello` this client has read off its own reader: the pair to
+    /// [`Self::start_attach`], and whichever loop reads that `Hello` must say it back or every later
+    /// `Ack` is unattributed and every frame a version is asked for is dropped. The id and the version
+    /// are one fact and are taken together: an id on its own leaves a head that has met its daemon
+    /// believing it has not.
     pub fn seated_by(&mut self, hello: &ServerFrame) {
         if let ServerFrame::Hello {
             head_id,
@@ -1225,12 +1227,6 @@ impl HeadClient {
         self.writer
             .write(&ClientFrame::HeadVisibility { visible })?;
         Ok(())
-    }
-
-    /// Take the head id from a `Hello` the caller pumped off the socket. Not folded into `switch`,
-    /// because the caller is the one that read the frame.
-    pub fn seated(&mut self, head_id: &str) {
-        self.head_id = head_id.to_string();
     }
 
     pub fn detach(&mut self) -> Result<(), ClientError> {
