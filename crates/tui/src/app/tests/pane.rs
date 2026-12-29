@@ -223,6 +223,83 @@ fn the_pane_is_never_sent_the_operators_mouse() {
     );
 }
 
+/// The head asks the outer terminal for its focus reports (`?1004`), so `ESC [ I` and `ESC [ O`
+/// land on the raw stream of every read. A pane's program that never asked for them must not
+/// receive them as typed input: `bash` at a prompt would show `^[[I` where the cursor was.
+#[test]
+fn a_pane_that_never_asked_for_focus_events_is_sent_no_focus_report() {
+    let mut a = app();
+    pane(&mut a, b"bash");
+    for report in [b"\x1b[I".as_slice(), b"\x1b[O"] {
+        assert!(
+            a.pane_keys(report).is_empty(),
+            "a program that never set ?1004 was sent {} as input",
+            String::from_utf8_lossy(report)
+        );
+    }
+    // A report between typed keys: the keys survive, the report does not.
+    assert_eq!(
+        a.pane_keys(b"l\x1b[Os\r"),
+        vec![Action::TermInput {
+            pane: 1,
+            bytes: b"ls\r".to_vec()
+        }]
+    );
+    // `ESC O A` is the application-mode up arrow, which `ESC O` also begins, and goes down as it
+    // came; `ESC [ 2 I` is a tab with a parameter, which is not a report either.
+    for not_a_report in [b"\x1bOA".as_slice(), b"\x1b[2I"] {
+        assert_eq!(
+            a.pane_keys(not_a_report),
+            vec![Action::TermInput {
+                pane: 1,
+                bytes: not_a_report.to_vec()
+            }],
+            "{} is not a focus report and is the program's",
+            String::from_utf8_lossy(not_a_report)
+        );
+    }
+}
+
+/// A program that asked for focus events — `vim`'s autocommands, a `tmux` running in the pane —
+/// gets exactly the bytes the outer terminal sent, and stops getting them the moment it turns the
+/// mode back off.
+#[test]
+fn a_pane_that_asked_for_focus_events_is_sent_them() {
+    let mut a = app();
+    pane(&mut a, b"\x1b[?1004h$ ");
+    for report in [b"\x1b[I".as_slice(), b"\x1b[O"] {
+        assert_eq!(
+            a.pane_keys(report),
+            vec![Action::TermInput {
+                pane: 1,
+                bytes: report.to_vec()
+            }],
+            "the program asked for these, so they go down as they came"
+        );
+    }
+    // Between typed keys, and the keys around it are untouched.
+    assert_eq!(
+        a.pane_keys(b"l\x1b[Is\r"),
+        vec![Action::TermInput {
+            pane: 1,
+            bytes: b"l\x1b[Is\r".to_vec()
+        }]
+    );
+    // It gave them back: the next report is the head's news about its window again.
+    a.apply(ServerFrame::TermOutput {
+        pane: 1,
+        bytes: b"\x1b[?1004l".to_vec(),
+    });
+    assert!(
+        a.pane_keys(b"\x1b[I").is_empty(),
+        "?1004 off means the report is not the program's"
+    );
+    // The mode is this pane's own: a second head's pane is a different program's screen.
+    let mut b = app();
+    pane(&mut b, b"mc");
+    assert!(b.pane_keys(b"\x1b[O").is_empty());
+}
+
 /// Leaving gives the conversation back, and the ending stays as a row: the drawing is gone from
 /// the rectangle, the transcript is back, and the ending is a row carrying the line and the daemon's
 /// own sentence ([`Note::Pane`]). A detach files no row; a program's own exit is the `×`.

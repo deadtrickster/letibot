@@ -1678,4 +1678,22 @@ mod tests {
         assert_eq!(s.mouse(), MouseMode::default());
         assert!(!s.app_cursor_keys());
     }
+
+    /// `?1004` (focus events) is recorded, so a head can tell a focus report the program asked for
+    /// from its own terminal's news about its window - the one a pane must not be handed as input.
+    #[test]
+    fn the_programs_focus_request_is_recorded_not_dropped() {
+        let mut s = screen(3, 10);
+        assert!(!s.focus_reporting());
+        s.feed(b"\x1b[?1004h");
+        assert!(s.focus_reporting());
+        // A mode is the terminal's, not a face's: the alternate screen does not reset it.
+        s.feed(b"\x1b[?1049h");
+        assert!(s.focus_reporting());
+        s.feed(b"\x1b[?1004l");
+        assert!(!s.focus_reporting());
+        // `RIS` turns every mode off, this with the mouse.
+        s.feed(b"\x1b[?1004h\x1bc");
+        assert!(!s.focus_reporting());
+    }
 }
