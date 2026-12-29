@@ -1166,11 +1166,9 @@ mod tests {
     /// reach.
     #[test]
     fn the_malloc_bounds_are_read_from_the_environment() {
-        // SAFETY: this test is the only one in the crate that touches these two variables.
-        unsafe {
-            std::env::remove_var("LETIBOT_MALLOC_ARENA_MAX");
-            std::env::remove_var("LETIBOT_MALLOC_MMAP_THRESHOLD");
-        }
+        let mut env = letibot_testenv::EnvGuard::lock();
+        env.remove("LETIBOT_MALLOC_ARENA_MAX")
+            .remove("LETIBOT_MALLOC_MMAP_THRESHOLD");
         let (arenas, mmap) = malloc_bounds();
         assert!(
             (1..=16).contains(&arenas),
@@ -1178,23 +1176,12 @@ mod tests {
         );
         assert_eq!(mmap, 4 << 20, "the default mmap threshold");
 
-        // SAFETY: as above.
-        unsafe {
-            std::env::set_var("LETIBOT_MALLOC_ARENA_MAX", "0");
-            std::env::set_var("LETIBOT_MALLOC_MMAP_THRESHOLD", "0");
-        }
+        env.set("LETIBOT_MALLOC_ARENA_MAX", "0")
+            .set("LETIBOT_MALLOC_MMAP_THRESHOLD", "0");
         assert_eq!(malloc_bounds(), (0, 0), "zero leaves glibc's own value");
 
-        // SAFETY: as above.
-        unsafe {
-            std::env::set_var("LETIBOT_MALLOC_ARENA_MAX", "4");
-            std::env::set_var("LETIBOT_MALLOC_MMAP_THRESHOLD", "8M");
-        }
+        env.set("LETIBOT_MALLOC_ARENA_MAX", "4")
+            .set("LETIBOT_MALLOC_MMAP_THRESHOLD", "8M");
         assert_eq!(malloc_bounds(), (4, 8 << 20));
-        // SAFETY: leaving the process as it was found.
-        unsafe {
-            std::env::remove_var("LETIBOT_MALLOC_ARENA_MAX");
-            std::env::remove_var("LETIBOT_MALLOC_MMAP_THRESHOLD");
-        }
     }
 }

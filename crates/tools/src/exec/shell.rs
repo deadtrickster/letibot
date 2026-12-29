@@ -1184,9 +1184,11 @@ mod tests {
     /// fact — the shell's own status, in the stream, for a line nobody read a trailer for.
     #[test]
     fn a_shell_that_marks_its_prompts_writes_marks_the_scanner_reads() {
-        if !Path::new("/bin/bash").exists() {
+        let Some(_) =
+            letibot_tokencore::apparatus::present("/bin/bash", Path::new("/bin/bash").exists())
+        else {
             return;
-        }
+        };
         let dir = tmp("marks");
         let rc = dir.join("rc");
         std::fs::write(&rc, super::super::marks::bash_snippet()).expect("an rc file");
