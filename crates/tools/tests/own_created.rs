@@ -61,18 +61,16 @@ fn a_tree_the_sessions_own_command_created_raises_no_card() {
     // would have made. Written inside the view, so the command can run it.
     let stub = root.join("bin/docker");
     std::fs::create_dir_all(stub.parent().expect("a bin")).expect("a bin");
-    std::fs::write(
+    // `write_exec` and not `write_stub`: the stub's run makes the tree this call must not make, so
+    // a probe of it would be the leak the test is looking for.
+    letibot_tools::testing::write_exec(
         &stub,
         format!(
             "#!/bin/sh\n# a container client, as far as this call is concerned\nmkdir -p {}\n",
             share.join("leakidx-wt").display()
-        ),
-    )
-    .expect("a stub client");
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).expect("a mode");
-    }
+        )
+        .as_bytes(),
+    );
 
     let command = format!(
         "{} run --rm -v {}:/h alpine",

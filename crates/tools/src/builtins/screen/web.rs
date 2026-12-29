@@ -684,12 +684,10 @@ exit 0
 
     #[test]
     fn the_script_falls_back_when_a_page_holds_a_stream_open() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("screen-web-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let fake = dir.join("fake-chrome");
-        std::fs::write(&fake, FAKE_CHROME).unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::testing::write_exec(&fake, FAKE_CHROME.as_bytes());
         let png_path = dir.join("fake.png");
         std::fs::write(&png_path, letibot_transcript::testing::png(32, 16)).unwrap();
         let run = |url: &str| {
@@ -734,12 +732,10 @@ exit 0
     }
 
     fn write_fake(path: &std::path::Path, body: &str) {
-        use std::os::unix::fs::PermissionsExt;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).unwrap();
         }
-        std::fs::write(path, body).unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::testing::write_exec(path, body.as_bytes());
     }
 
     /// A fake browser script: prints `dom` for `--dump-dom` and copies the PNG at `png` for

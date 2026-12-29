@@ -60,24 +60,13 @@ impl TaskRunner for Recorder {
 
 /// The stub binary: a script that writes its arguments, one per line, to `argv-<pid>.txt` in the tree
 /// it was started in - so two runs on one review are two records - and then does what its body
-/// says. Renamed into place whole, so a reader never sees a run's argv half written.
+/// says. `write_exec` installs it whole, so a reader never sees a half-written script and a fork of a
+/// sibling test never finds it open for writing (`ETXTBSY`).
 fn stub(dir: &TempDir, name: &str, body: &str) -> PathBuf {
     let path = dir.0.join(name);
     let script =
         format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > .argv.$$ && mv .argv.$$ argv-$$.txt\n{body}\n");
-    // Written in this process and installed by another: a sibling test's fork can inherit an open
-    // write fd, and exec'ing a file still open for writing is ETXTBSY. `install`'s fd dies with it.
-    let draft = dir.0.join(format!(".{name}.draft"));
-    std::fs::write(&draft, script).expect("the stub is written");
-    let ok = std::process::Command::new("install")
-        .arg("-m")
-        .arg("755")
-        .arg(&draft)
-        .arg(&path)
-        .status()
-        .expect("install runs");
-    assert!(ok.success(), "the stub is installed");
-    let _ = std::fs::remove_file(&draft);
+    letibot_tools::testing::write_exec(&path, script.as_bytes());
     path
 }
 

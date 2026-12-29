@@ -357,7 +357,7 @@ fn the_handshake_is_the_first_line_a_process_reads() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("the fake's directory");
     let program = dir.join("claude");
-    std::fs::copy(FAKE, &program).expect("the fake claude");
+    letibot_tools::testing::copy_exec(&program, std::path::Path::new(FAKE));
     let launch = Launch {
         claude_id: "00000000-0000-0000-0000-000000000001".into(),
         resume: false,
@@ -993,13 +993,11 @@ fn spend_deltas_a_cumulative_total_from_its_first_baseline() {
 /// The switch wins over a `claude` that is on PATH.
 #[test]
 fn the_switch_turns_claude_code_off_whatever_is_on_the_path() {
-    use std::os::unix::fs::PermissionsExt;
     let bin = letibot_testenv::TempDir::new("letibot-claude-switch");
     let path = Some(bin.as_os_str());
     assert!(!available_given(false, path), "an empty folder has none");
     let fake = bin.join("claude");
-    std::fs::write(&fake, "#!/bin/sh\nexit 1\n").unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    letibot_tools::testing::write_stub(&fake, "#!/bin/sh\nexit 1\n");
     assert!(available_given(false, path));
     assert!(!available_given(true, path));
     assert!(!available_given(false, None));
@@ -1180,7 +1178,7 @@ fn a_process_that_dies_leaves_its_last_stderr_lines_sans_any_key() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("the fake's directory");
     let program = dir.join("claude");
-    std::fs::copy(FAKE, &program).expect("the fake claude");
+    letibot_tools::testing::copy_exec(&program, std::path::Path::new(FAKE));
     let launch = Launch {
         claude_id: "00000000-0000-0000-0000-000000000002".into(),
         resume: false,
@@ -1277,7 +1275,7 @@ fn a_process_started_with_a_billing_variable_in_its_inheritance_does_not_see_it(
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("the fake's directory");
     let program = dir.join("claude");
-    std::fs::copy(FAKE, &program).expect("the fake claude");
+    letibot_tools::testing::copy_exec(&program, std::path::Path::new(FAKE));
     let launch = Launch {
         claude_id: "00000000-0000-0000-0000-000000000003".into(),
         resume: false,

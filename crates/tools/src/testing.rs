@@ -1662,28 +1662,13 @@ pub fn copy_exec(path: &std::path::Path, src: &std::path::Path) {
     install_exec(path, &body, mode);
 }
 
-/// The one place a fixture's executable is written, synced, chmod'd, closed and renamed. The
-/// descriptor closes with the block, before the rename, and `File::create` sets `O_CLOEXEC`, so the
-/// only holder the target name can gain is a fork between the create and that close, still carrying
-/// the descriptor when the rename happens — which is what [`spawn_exec`] waits out.
+/// The one place a fixture's executable is written, synced, chmod'd, closed and renamed. A body too
+/// large to hold in memory streams through [`exec_temp_name`] and [`rename_exec`] by the same rule.
 #[cfg(unix)]
 fn install_exec(path: &std::path::Path, body: &[u8], mode: u32) {
     use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
-    static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let name = path
-        .file_name()
-        .expect("an executable has a name to install under");
-    let dir = match path.parent() {
-        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
-        _ => std::path::PathBuf::from("."),
-    };
-    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp = dir.join(format!(
-        ".{}.letibot-tmp-{}-{seq}",
-        name.to_string_lossy(),
-        std::process::id()
-    ));
+    let tmp = exec_temp_name(path);
     {
         let mut file =
             std::fs::File::create(&tmp).unwrap_or_else(|e| panic!("{}: {e}", tmp.display()));
@@ -1695,8 +1680,39 @@ fn install_exec(path: &std::path::Path, body: &[u8], mode: u32) {
         file.set_permissions(std::fs::Permissions::from_mode(mode))
             .unwrap_or_else(|e| panic!("{}: {e}", tmp.display()));
     }
-    std::fs::rename(&tmp, path).unwrap_or_else(|e| {
-        let _ = std::fs::remove_file(&tmp);
+    rename_exec(&tmp, path);
+}
+
+/// The temp name [`write_exec`] installs through: beside the target, so the rename stays inside one
+/// filesystem, unique to this process and call, and hidden. A body streamed rather than written
+/// whole starts here and ends at [`rename_exec`], after it has been synced, chmod'd and closed.
+#[cfg(unix)]
+pub fn exec_temp_name(path: &std::path::Path) -> std::path::PathBuf {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static SEQ: AtomicUsize = AtomicUsize::new(0);
+    let name = path
+        .file_name()
+        .expect("an executable has a name to install under");
+    let dir = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => std::path::PathBuf::from("."),
+    };
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    dir.join(format!(
+        ".{}.letibot-tmp-{}-{seq}",
+        name.to_string_lossy(),
+        std::process::id()
+    ))
+}
+
+/// The last step of an install: the descriptor is the caller's to have closed, and the rename is
+/// what makes the name exist. `File::create` sets `O_CLOEXEC`, so the only holder the target name
+/// can gain is a fork made while the temp file was open that reaches its own exec after this rename
+/// — which is what [`spawn_exec`] waits out.
+#[cfg(unix)]
+pub fn rename_exec(tmp: &std::path::Path, path: &std::path::Path) {
+    std::fs::rename(tmp, path).unwrap_or_else(|e| {
+        let _ = std::fs::remove_file(tmp);
         panic!("install {}: {e}", path.display());
     });
 }

@@ -126,7 +126,7 @@ impl Rig {
         let log = dir.join("argv.log");
         let helper = dir.join("bin").join("bwrap");
         // It runs nothing: the question is what the probe was asked for, not what the kernel did.
-        std::fs::write(
+        letibot_tools::testing::write_stub(
             &helper,
             format!(
                 "#!/bin/bash\n\
@@ -137,11 +137,7 @@ impl Rig {
                  exit 0\n",
                 log = log.display()
             ),
-        )
-        .expect("the shim");
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755))
-            .expect("exec bit");
+        );
         Rig {
             dir,
             project,

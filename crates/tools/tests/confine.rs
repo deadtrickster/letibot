@@ -1608,7 +1608,6 @@ fn a_sessions_build_dirs_from_the_gc_root_are_writable_with_no_ask() {
 #[test]
 fn a_loaded_skills_own_scripts_run_from_its_folder_with_no_view_ask() {
     use letibot_tools::builtins::skill::{SkillRegistry, SkillTool};
-    use std::os::unix::fs::PermissionsExt;
     let mut h = confined!("a_loaded_skills_own_scripts_run");
     let home = std::env::temp_dir().join(format!("letibot-skill-dir-{}", std::process::id()));
     let dir = home.join("pane-shot");
@@ -1619,8 +1618,7 @@ fn a_loaded_skills_own_scripts_run_from_its_folder_with_no_view_ask() {
     )
     .expect("skill file");
     let script = dir.join("scripts/x.sh");
-    std::fs::write(&script, "#!/bin/sh\necho skill-script-ran\n").expect("script");
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    letibot_tools::testing::write_stub(&script, "#!/bin/sh\necho skill-script-ran\n");
     let real = dir.canonicalize().expect("real dir");
     let registry = SkillRegistry::load_from_dirs(std::slice::from_ref(&home));
     h.rt.registry

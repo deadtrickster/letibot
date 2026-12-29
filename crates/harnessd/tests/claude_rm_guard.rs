@@ -40,9 +40,7 @@ fn wait_for<T>(what: &str, home: &Path, mut ready: impl FnMut() -> Option<T>) ->
 }
 
 fn executable(path: &Path, body: &[u8]) {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::write(path, body).expect("a stub");
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("its mode");
+    letibot_tools::testing::write_exec(path, body);
 }
 
 fn start(home: &Path, exe: &Path) -> Daemon {
@@ -114,16 +112,13 @@ fn the_hook_runs_after(tag: &str, deploy: impl Fn(&Path)) {
     for sub in ["ws", ".config/letibot", "run", "bin", "it's (here)"] {
         std::fs::create_dir_all(home.join(sub)).expect("the box");
     }
-    executable(
-        &home.join("bin/claude"),
-        &std::fs::read(FAKE).expect("the fake"),
-    );
+    letibot_tools::testing::copy_exec(&home.join("bin/claude"), Path::new(FAKE));
     executable(
         &home.join("bin/letibot-mcp"),
         b"#!/bin/sh\nexec sleep 600\n",
     );
     let exe = home.join("it's (here)/harnessd");
-    std::fs::copy(env!("CARGO_BIN_EXE_harnessd"), &exe).expect("a daemon of its own");
+    letibot_tools::testing::copy_exec(&exe, Path::new(env!("CARGO_BIN_EXE_harnessd")));
 
     let daemon = start(&home, &exe);
     let caps = || Caps {
@@ -156,7 +151,9 @@ fn the_hook_runs_after(tag: &str, deploy: impl Fn(&Path)) {
 fn the_rm_guard_runs_after_a_deploy_replaced_the_daemons_binary() {
     the_hook_runs_after("new", |exe| {
         let next = exe.with_extension("next");
-        std::fs::copy(env!("CARGO_BIN_EXE_harnessd"), &next).expect("the next build");
+        // Installed under a temp name, then renamed onto the running binary: the deploy stays a
+        // rename, and nothing holds the new build open for writing on its way there.
+        letibot_tools::testing::copy_exec(&next, Path::new(env!("CARGO_BIN_EXE_harnessd")));
         std::fs::rename(&next, exe).expect("the deploy");
     });
 }
