@@ -12,11 +12,10 @@ use letibot_tools::builtins::task::{Placement, TaskRunner as _, TaskSpec};
 
 use super::*;
 
-/// One test at a time: `XDG_CONFIG_HOME` is process-wide.
-static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-fn alone() -> std::sync::MutexGuard<'static, ()> {
-    ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner())
+/// One test at a time: `XDG_CONFIG_HOME` is process-wide, and a spawn reads the daemon-wide door
+/// marks, so this file waits on the one lock every file that touches those tables takes.
+fn alone() -> crate::harness::door_limits::MarksGuard {
+    crate::harness::door_limits::marks_are_mine()
 }
 
 /// A box whose own `providers.toml` is the operator's fleet: two servers of one machine, both

@@ -14,15 +14,10 @@ use letibot_tools::builtins::task::{Placement, TaskRunner as _, TaskSpec};
 
 use super::*;
 
-/// One test at a time: the marks are daemon-wide (process-wide), and `XDG_CONFIG_HOME` is too.
-static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-fn alone() -> std::sync::MutexGuard<'static, ()> {
-    let guard = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-    // Nothing another run left behind: a mark is for the daemon's life, and this process runs
-    // several daemons' worth of them.
-    door_limits::forget_daemon_wide_limits();
-    guard
+/// One test at a time: the marks are daemon-wide (process-wide), and `XDG_CONFIG_HOME` is too. The
+/// lock is `door_limits`' own, so no other file clears these marks during this test.
+fn alone() -> door_limits::MarksGuard {
+    door_limits::marks_are_mine()
 }
 
 /// The refusal the operator met, in the shape the provider crate renders it.

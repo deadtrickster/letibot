@@ -5,13 +5,10 @@
 use super::*;
 use crate::harness::door_limits::{self, Kept};
 
-/// One at a time: the out-of-balance marks are process-wide, and this file both sets and clears them.
-static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-fn alone() -> std::sync::MutexGuard<'static, ()> {
-    let guard = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-    door_limits::forget_daemon_wide_limits();
-    guard
+/// One at a time: the out-of-balance marks are process-wide, this file both sets and clears them,
+/// and the lock is `door_limits`' own — the same one every file that touches those tables waits on.
+fn alone() -> door_limits::MarksGuard {
+    door_limits::marks_are_mine()
 }
 
 /// The refusal that moved the session, in the shape the mark keeps it.
