@@ -760,6 +760,15 @@ impl Harness {
         &mut self,
         choice: Option<crate::config::ProviderConfig>,
     ) -> Result<String, HarnessError> {
+        self.enter_door(choice, false)
+    }
+
+    /// [`Harness::set_provider`]; `coming_back` is a resume's return to the door the session was on.
+    fn enter_door(
+        &mut self,
+        choice: Option<crate::config::ProviderConfig>,
+        coming_back: bool,
+    ) -> Result<String, HarnessError> {
         if self.prompt_in_flight.load(Ordering::SeqCst) {
             let target = model_name_of(&choice);
             if target != self.model_name() {
@@ -778,7 +787,7 @@ impl Harness {
         // replaced is named.
         let before = self.model_name();
         let waiting = self.pending_switch.take();
-        let mut line = self.set_provider_now(choice)?;
+        let mut line = self.enter_door_now(choice, coming_back)?;
         // A switch made with nothing in flight has no moment of the card's to name: it was taken
         // between turns, and that is what is said rather than one of the four invented.
         self.session_registry.note_model_taken(
@@ -1073,6 +1082,14 @@ impl Harness {
         &mut self,
         choice: Option<crate::config::ProviderConfig>,
     ) -> Result<String, HarnessError> {
+        self.enter_door_now(choice, false)
+    }
+
+    fn enter_door_now(
+        &mut self,
+        choice: Option<crate::config::ProviderConfig>,
+        coming_back: bool,
+    ) -> Result<String, HarnessError> {
         // A switch clears the measured ratio in both directions: a measurement made on one model is not evidence about
         // another, and carrying it across presents a stale measurement as a current one. The old pair is kept as an
         // estimate that names its model, and the clear sits inside each arm so a refusal still changes nothing.
@@ -1092,7 +1109,9 @@ impl Harness {
                 // box — the ones nobody can see from here, which is why the key asks the machine
                 // instead of counting this daemon's own. The numbers are the answer: "full" without
                 // them cannot be told apart from a door that was never reachable.
-                if let Some((busy, capacity)) = self.no_seat_for(&pc) {
+                // A session coming back is not a move: its round waits for a seat there, as it did
+                // before the daemon ended.
+                if !coming_back && let Some((busy, capacity)) = self.no_seat_for(&pc) {
                     let target = model_name_of(&Some(pc.clone()));
                     self.hub.warn(
                         "model_seat_full",
@@ -2333,7 +2352,7 @@ impl Harness {
             self.cfg.providers_file.as_deref(),
         ) {
             Ok((crate::slash::ModelChoice::Metered(choice), _)) => {
-                match self.set_provider(Some(choice)) {
+                match self.enter_door(Some(choice), true) {
                     Ok(_) => Some(format!("restored to {stored}")),
                     Err(e) => Some(format!("could not restore {stored}: {e}")),
                 }
