@@ -86,8 +86,8 @@ fn note_rate(door: &str, wall_ms: u64, generated: u64) {
     }
 }
 
-/// How long a piece with this output cap is expected to take on this door: the p90 of the measured
-/// time per token times the cap, or the assumed rate until the door has enough samples.
+/// How long a record of at most `cap` tokens is expected to take on this door, its thinking not
+/// counted: the p90 of the measured time per token times the cap, or the assumed rate until the door has enough samples.
 pub(crate) fn predicted_ms(door: &str, cap: u32) -> u64 {
     let rates = door_rates().lock().unwrap_or_else(|e| e.into_inner());
     let per_token = match rates.get(door) {
@@ -235,7 +235,8 @@ pub(crate) struct Job {
     pub part: u64,
     pub hash: String,
     pub budget: u64,
-    pub cap: u32,
+    /// The most the record may be, in door tokens. The request carries no output cap.
+    pub record_cap: u32,
     pub system: String,
     pub tools_json: Vec<String>,
     /// The conversation the summary is asked over: the session's items when it went out.
@@ -287,10 +288,9 @@ pub(crate) fn request_tail(job: &Job) -> Vec<TranscriptItem> {
     tail
 }
 
-/// The record an answer holds: its text, or with no text the record its thought ends on. A thought
-/// the output cap cut may stop inside its record, so nothing is taken from one.
-fn answered(text: String, thought: &str, finish: &Finish) -> String {
-    if !text.trim().is_empty() || *finish == Finish::Length {
+/// The record an answer holds: its text, or with no text the record its thought ends on.
+fn answered(text: String, thought: &str) -> String {
+    if !text.trim().is_empty() {
         return text;
     }
     let Some(record) = chunks::record_in_thought(thought) else {
@@ -314,7 +314,7 @@ pub(crate) fn run_job(job: &Job, door: &dyn MessagesBackend, cancel: &AtomicBool
         tools_json: &job.tools_json,
         items: &items,
         tail: &tail,
-        max_output_tokens: Some(job.cap),
+        max_output_tokens: None,
         thinking: job.thinking,
         json: false,
     };
@@ -343,8 +343,17 @@ pub(crate) fn run_job(job: &Job, door: &dyn MessagesBackend, cancel: &AtomicBool
             wall_ms,
             ..Default::default()
         },
+        // A cut answer may stop inside its record, whichever channel it is in.
+        Ok(c) if c.finish == Finish::Length => Answer {
+            error: Some(format!(
+                "the summary was cut by the door after {} token(s)",
+                c.cost.generated_tokens
+            )),
+            wall_ms,
+            ..Default::default()
+        },
         Ok(c) => Answer {
-            text: answered(c.text, &c.reasoning, &c.finish),
+            text: answered(c.text, &c.reasoning),
             prompt_tokens: c.cost.prompt_tokens,
             cached_tokens: c.cost.cached_tokens,
             generated_tokens: c.cost.generated_tokens,
@@ -558,6 +567,16 @@ impl Harness {
         }
     }
 
+    /// A record's size as the door counts it.
+    fn record_tokens(&self, record: &str) -> u64 {
+        let ledger = self
+            .engine
+            .vocab()
+            .tokenize_text(record)
+            .map_or(record.len() as u64, |ids| ids.len() as u64);
+        self.ledger_to_door(ledger)
+    }
+
     /// Ledger units back to door tokens, for a budget the model reads.
     fn ledger_to_door(&self, n: u64) -> u64 {
         match self.cfg.scale() {
@@ -604,7 +623,7 @@ impl Harness {
         let budget = chunks::chunk_budget(self.ledger_to_door(chunk.tokens));
         let superseded = chunks::superseded(&items[..upto], &chunk);
         let door = self.model_name();
-        let cap = chunks::chunk_output_cap(budget);
+        let record_cap = chunks::chunk_record_cap(budget);
         let reshapes = self
             .provider
             .as_ref()
@@ -615,7 +634,7 @@ impl Harness {
             part,
             hash: items_hash(&items[chunk.from..chunk.to]),
             budget,
-            cap,
+            record_cap,
             system: self.provider_system(),
             tools_json: self.prefix.tools_json.clone(),
             items: items[..upto].to_vec(),
@@ -629,7 +648,7 @@ impl Harness {
             } else {
                 Some(false)
             },
-            predicted_ms: predicted_ms(&door, cap),
+            predicted_ms: predicted_ms(&door, record_cap),
             preempted: self
                 .rolling
                 .preempted
@@ -786,12 +805,14 @@ impl Harness {
         let rendered = chunks::render_segment(job.part, &summary, &operator, &calls);
         // The base carries the facts item beside the segment, so the gate reads both.
         let verdict = chunks::judge(&job.items, &job.chunk, &job.system, &rendered, &job.facts);
-        let passed = verdict.passed() && !summary.is_empty();
+        let size = self.record_tokens(&summary);
+        let fits = size <= u64::from(job.record_cap);
+        let passed = verdict.passed() && !summary.is_empty() && fits;
         if !passed {
             let some = |v: &[String]| v.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
             eprintln!(
                 "  {}: chunk part {} (items {}..{}) failed the gate on ask {}: {}; introduced [{}]; \
-                 used later and missing [{}]; contradicted [{}]",
+                 used later and missing [{}]; contradicted [{}]; {size} token(s) of at most {}",
                 self.cfg.session_id,
                 job.part,
                 job.chunk.from,
@@ -801,12 +822,16 @@ impl Harness {
                 some(&verdict.fidelity.introduced),
                 some(&verdict.forward_misses),
                 some(&verdict.contradictions),
+                job.record_cap,
             );
         }
         if !passed && job.attempt == 1 {
-            let gap = verdict
-                .ask_again()
-                .unwrap_or_else(|| "That record is empty. Write it now.".into());
+            let long = (!fits).then(|| chunks::too_long(size, job.budget));
+            let gap = match (verdict.ask_again(), long) {
+                (Some(gap), Some(long)) => format!("{gap}\n{long}"),
+                (Some(said), None) | (None, Some(said)) => said,
+                (None, None) => "That record is empty. Write it now.".into(),
+            };
             self.meter_chunk(&job, &answer, "reask", Some(&verdict));
             self.rolling.reask = Some(Job {
                 reask: Some((summary, gap)),
@@ -815,9 +840,9 @@ impl Harness {
             });
             return;
         }
-        // After the second ask only a wrong fact is refused. A gap is patched in: the names later
+        // After the second ask only a wrong fact or a record over its bound is refused. A gap is patched in: the names later
         // turns used are appended to the record by the harness, with no model call.
-        let keep = passed || (!summary.is_empty() && !verdict.refuses());
+        let keep = passed || (fits && !summary.is_empty() && !verdict.refuses());
         let patch: &[String] = if keep && !passed {
             &verdict.forward_misses
         } else {
