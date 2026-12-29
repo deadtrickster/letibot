@@ -125,6 +125,17 @@ pub(crate) fn report_at(raw: &[u8], at: usize) -> Scan {
     Scan::No
 }
 
+/// Is there a focus report at `at` - `ESC [ I` (gained) or `ESC [ O` (lost), xterm's `?1004` pair?
+/// Returns where it ends, three bytes on, in the absolute index `report_at` uses: a report in the
+/// middle of a read must not cost the read its `ESC [` and keep the letter. A report has no
+/// parameters, so `ESC [ 2 I` is a tab and `ESC O A` an application cursor key, and neither is
+/// one. A read that ended inside `ESC [` is not held here: [`report_at`] already holds that
+/// introducer for the mouse, and the held bytes are scanned again with the next read.
+pub(crate) fn focus_at(raw: &[u8], at: usize) -> Option<usize> {
+    let rest = &raw[at..];
+    (rest.starts_with(b"\x1b[I") || rest.starts_with(b"\x1b[O")).then_some(at + 3)
+}
+
 /// One report, in the encoding the program asked for, at the pane's own coordinates
 /// (one-based). `None` when the X10 form cannot carry it - a column or row past 223.
 pub(crate) fn encode(r: &Report, sgr: bool, x: usize, y: usize) -> Option<Vec<u8>> {
@@ -218,7 +229,8 @@ impl TermPane {
 
     /// The pane's share of one read: the bytes the program is sent, with the operator's mouse
     /// decided one report at a time - sent where the program asked for one, cursor keys on the
-    /// alternate screen where it did not, and the scrollback on the main screen.
+    /// alternate screen where it did not, and the scrollback on the main screen - and with the
+    /// outer terminal's focus reports kept unless the program asked for those too.
     pub(crate) fn route(&mut self, raw: &[u8]) -> Vec<u8> {
         let mut read = std::mem::take(&mut self.held);
         read.extend_from_slice(raw);
@@ -226,6 +238,18 @@ impl TermPane {
         let mut keyed = false;
         let mut at = 0;
         while at < read.len() {
+            // The head asked the outer terminal for focus reports (`?1004`, armed by
+            // `FocusReporting` in `head.rs`), so they land in every read and would reach a program
+            // that never asked as `^[[I` typed at its prompt. Only a program that set the mode
+            // itself is sent them. Neither way is a keystroke: a window gaining focus must not
+            // snap the operator's scrollback view back to the live screen.
+            if let Some(end) = focus_at(&read, at) {
+                if self.screen.focus_reporting() {
+                    out.extend_from_slice(&read[at..end]);
+                }
+                at = end;
+                continue;
+            }
             match report_at(&read, at) {
                 Scan::Report(r, end) => {
                     let sent = self.mouse(&r);
