@@ -158,6 +158,11 @@ pub struct Screen {
     /// sends them on every read - the head asked for the mode, not the pane's program - and only
     /// the program that asked may be handed them as input.
     focus: bool,
+    /// `?2033`: the program asked for surface-visibility reports (Ghostty, kitty). Recorded for the
+    /// same reason as `?1004`: the head asks the outer terminal for these, so `CSI ? 999 ; Ps n`
+    /// lands in a read the pane owns too, and a program that never set the mode would be handed
+    /// the report as typed bytes.
+    visibility: bool,
 }
 
 impl Screen {
@@ -180,6 +185,7 @@ impl Screen {
             mouse: MouseMode::default(),
             app_cursor: false,
             focus: false,
+            visibility: false,
         }
     }
 
@@ -292,6 +298,13 @@ impl Screen {
     /// whether or not the program asked, and a report nobody asked for is `^[[I` at its prompt.
     pub fn focus_reporting(&self) -> bool {
         self.focus
+    }
+
+    /// Whether the program asked for surface-visibility reports (`?2033`). As with `?1004`, the
+    /// head's outer terminal sends them whether this program asked or not, and `CSI ? 999 ; 1 n`
+    /// at a prompt is a report nobody asked for.
+    pub fn visibility_reporting(&self) -> bool {
+        self.visibility
     }
 
     /// How many rows have ever been pushed into the scrollback - a counter that keeps moving
@@ -464,6 +477,9 @@ impl Screen {
                 // `?1004`: focus events. Recorded, because the reports arrive on a head's raw
                 // stream whether or not this screen's program asked for them.
                 1004 => self.focus = set,
+                // `?2033`: the same, for the surface-visibility reports (Ghostty's occlusion,
+                // kitty's). Recorded so the head can decide whose bytes the report is.
+                2033 => self.visibility = set,
                 // Highlight tracking, the UTF-8 and urxvt encodings, bracketed paste,
                 // synchronised output, cursor blink: consumed and dropped. The module header says
                 // what the pane therefore will not show.
@@ -510,6 +526,7 @@ impl Screen {
         self.mouse = MouseMode::default();
         self.app_cursor = false;
         self.focus = false;
+        self.visibility = false;
         // The charset a program selected is part of the terminal's state, and the parser holds it.
         self.parser_reset = true;
     }
@@ -1709,6 +1726,27 @@ mod tests {
         assert!(!s.focus_reporting());
         // `RIS` turns every mode off, this with the mouse.
         s.feed(b"\x1b[?1004h\x1bc");
+        assert!(!s.focus_reporting());
+    }
+
+    /// `?2033` (surface-visibility reports) is recorded as `?1004` is: the head's own terminal sends
+    /// `CSI ? 999 ; Ps n` because the HEAD asked for the mode, and a pane's program that never set it
+    /// must not be handed the report as typed input.
+    #[test]
+    fn the_programs_visibility_request_is_recorded_not_dropped() {
+        let mut s = screen(3, 10);
+        assert!(!s.visibility_reporting());
+        s.feed(b"\x1b[?2033h");
+        assert!(s.visibility_reporting());
+        // A mode is the terminal's, not a face's: the alternate screen does not reset it.
+        s.feed(b"\x1b[?1049h");
+        assert!(s.visibility_reporting());
+        s.feed(b"\x1b[?2033l");
+        assert!(!s.visibility_reporting());
+        // `RIS` turns it off with every other mode, and one mode says nothing about the other:
+        // a program that wants focus reports does not thereby want surface reports.
+        s.feed(b"\x1b[?2033h\x1b[?1004h\x1bc");
+        assert!(!s.visibility_reporting());
         assert!(!s.focus_reporting());
     }
 }

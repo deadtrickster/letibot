@@ -317,6 +317,121 @@ fn a_pane_that_asked_for_focus_events_is_sent_them() {
     assert!(b.pane_keys(b"\x1b[O").is_empty());
 }
 
+/// The head asks the outer terminal for its surface reports (mode 2033: Ghostty's occlusion,
+/// kitty's), so `ESC [ ? 999 ; 1 n` and `; 2 n` land on the raw stream of every read. A pane's
+/// program that never asked for them must not receive them as typed input: at a `bash` prompt
+/// they would draw as text where the cursor was, exactly as a focus report does.
+#[test]
+fn a_pane_that_never_asked_for_surface_reports_is_sent_none() {
+    let mut a = app();
+    pane(&mut a, b"bash");
+    for report in [b"\x1b[?999;1n".as_slice(), b"\x1b[?999;2n"] {
+        assert!(
+            a.pane_keys(report).is_empty(),
+            "a program that never set ?2033 was sent {} as input",
+            String::from_utf8_lossy(report)
+        );
+    }
+    // A report between typed keys: the keys survive, the report does not.
+    assert_eq!(
+        a.pane_keys(b"l\x1b[?999;2ns\r"),
+        vec![Action::TermInput {
+            pane: 1,
+            bytes: b"ls\r".to_vec()
+        }]
+    );
+    // A report the read cut in half is held for the next one and then dropped whole. Half of it
+    // typed at a prompt is `^[[?999;`, and the rest would follow as the report's own bytes.
+    assert!(
+        a.pane_keys(b"\x1b[?999;").is_empty(),
+        "half a report is held"
+    );
+    assert!(
+        a.pane_keys(b"1n").is_empty(),
+        "the held `ESC [ ? 999 ;` and this completion are one report, and not the program's"
+    );
+    // Not every private status report is a surface report. The `?998 n` a program asks the
+    // terminal with, the mode-2031 theme report and a report with a value nobody sends are
+    // bytes this head claims nothing about, and they go down as they came.
+    for not_a_report in [b"\x1b[?998n".as_slice(), b"\x1b[?997;1n", b"\x1b[?999;3n"] {
+        assert_eq!(
+            a.pane_keys(not_a_report),
+            vec![Action::TermInput {
+                pane: 1,
+                bytes: not_a_report.to_vec()
+            }],
+            "{} is not a surface report and is the program's",
+            String::from_utf8_lossy(not_a_report)
+        );
+    }
+}
+
+/// A program that asked for surface reports — a nested head, a terminal-multiplexer running in
+/// the pane — gets exactly the bytes the outer terminal sent, and stops getting them the moment it
+/// turns the mode back off. The head has read the same report as news about its own window either
+/// way (`App::terminal_reports`): whose the bytes are is a separate question.
+#[test]
+fn a_pane_that_asked_for_surface_reports_is_sent_them() {
+    let mut a = app();
+    pane(&mut a, b"\x1b[?2033h$ ");
+    for report in [b"\x1b[?999;1n".as_slice(), b"\x1b[?999;2n"] {
+        assert_eq!(
+            a.pane_keys(report),
+            vec![Action::TermInput {
+                pane: 1,
+                bytes: report.to_vec()
+            }],
+            "the program asked for these, so they go down as they came"
+        );
+    }
+    // Between typed keys, and the keys around it are untouched.
+    assert_eq!(
+        a.pane_keys(b"l\x1b[?999;2ns\r"),
+        vec![Action::TermInput {
+            pane: 1,
+            bytes: b"l\x1b[?999;2ns\r".to_vec()
+        }]
+    );
+    // A report the read cut in half goes down whole once the next read completes it.
+    assert!(
+        a.pane_keys(b"\x1b[?999").is_empty(),
+        "half a report is held"
+    );
+    assert_eq!(
+        a.pane_keys(b";1n"),
+        vec![Action::TermInput {
+            pane: 1,
+            bytes: b"\x1b[?999;1n".to_vec()
+        }],
+        "the halves are one report, sent whole"
+    );
+    // It gave them back: the next report is the head's news about its window again.
+    a.apply(ServerFrame::TermOutput {
+        pane: 1,
+        bytes: b"\x1b[?2033l".to_vec(),
+    });
+    assert!(
+        a.pane_keys(b"\x1b[?999;1n").is_empty(),
+        "?2033 off means the report is not the program's"
+    );
+    // Two modes and not one: a program that asked for focus events has not thereby asked for
+    // surface ones, and each is this pane's own screen's state.
+    let mut b = app();
+    pane(&mut b, b"\x1b[?1004h mc");
+    assert!(
+        b.pane_keys(b"\x1b[?999;2n").is_empty(),
+        "?1004 does not buy a program ?2033"
+    );
+    assert_eq!(
+        b.pane_keys(b"\x1b[I"),
+        vec![Action::TermInput {
+            pane: 1,
+            bytes: b"\x1b[I".to_vec()
+        }],
+        "and the focus report it did ask for still goes down"
+    );
+}
+
 /// Leaving gives the conversation back, and the ending stays as a row: the drawing is gone from
 /// the rectangle, the transcript is back, and the ending is a row carrying the line and the daemon's
 /// own sentence ([`Note::Pane`]). A detach files no row; a program's own exit is the `×`.
