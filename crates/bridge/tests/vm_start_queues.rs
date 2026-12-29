@@ -13,6 +13,14 @@ use serde_json::json;
 const BRIEF: &str = "brief-marker: say one line";
 const MODEL: &str = "deepseek/deepseek-chat";
 
+/// The wedge bound, not a bar on how long a correct start may take. Everything this path can
+/// legitimately wait on is bounded inside the app — `MODEL_PATIENCE` and `MODE_PATIENCE` at 120 s,
+/// `daemon::START_PATIENCE` (a daemon still coming up) at 300 s, the widest — so an answer that
+/// has not arrived by now is a stuck start, not a loaded box. The old bars here were 30 s and
+/// 10 s; a box at load 44 crossed the first with the start correct (32.3 s, and 36.1 s again in a
+/// later run) because nothing was awaited and the answer simply travelled slowly.
+const WEDGE_BOUND: std::time::Duration = std::time::Duration::from_secs(300);
+
 /// A scratch directory that removes itself.
 struct TempDir(PathBuf);
 
@@ -72,6 +80,13 @@ fn a_start_on_a_placed_session_queues_the_model_the_mode_and_the_brief() {
     letibot_sessionlog::placement::write(&socket, "firecode").expect("the placement record");
     let bridge = Bridge::new();
 
+    // THAT the start answers at all is the condition, and the call below is what proves it: nothing
+    // stands behind this socket, so a start that waited for its model, its mode or its brief to take
+    // effect would be waiting still, and would come back with the patience's sentence instead of an
+    // answer. THAT it waited for nobody is proved by the mechanism, not by seconds: `model_queued`,
+    // `queued` and the sentence are only set by the branch that writes the frames and does not wait
+    // for them, and the exact three-frame list at the end shows nothing else reached the daemon — a
+    // card asked of a person would be a fourth frame.
     let began = std::time::Instant::now();
     let started = tools::call(
         &bridge,
@@ -85,11 +100,9 @@ fn a_start_on_a_placed_session_queues_the_model_the_mode_and_the_brief() {
         }),
     )
     .expect("a start on a session whose VM is still booting");
-    // The bar: it answers rather than waiting out a boot. A worker that never opens is the worst
-    // case of one that opens in minutes, and the wait this replaces was two minutes.
     assert!(
-        began.elapsed() < std::time::Duration::from_secs(30),
-        "the start waited {:?} for a session nothing is opening",
+        began.elapsed() < WEDGE_BOUND,
+        "the start is wedged, not slow: {:?} for a session nothing is opening",
         began.elapsed()
     );
 
@@ -123,7 +136,7 @@ fn a_start_on_a_placed_session_queues_the_model_the_mode_and_the_brief() {
     let began = std::time::Instant::now();
     while hub.census().commands < 3 {
         assert!(
-            began.elapsed() < std::time::Duration::from_secs(10),
+            began.elapsed() < WEDGE_BOUND,
             "the daemon took {} of the three frames",
             hub.census().commands
         );

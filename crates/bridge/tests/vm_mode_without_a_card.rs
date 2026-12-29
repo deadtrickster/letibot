@@ -10,6 +10,13 @@ use letibot_sessionlog::registry::{Registry, SessionWiring};
 use letibot_sessionlog::server::serve_registry;
 use serde_json::json;
 
+/// The wedge bound, not a bar on how long anything here may take. The frames go to a session with
+/// no worker behind it, so their arrival is only the box scheduling the daemon's reader: 10 s was
+/// the old bound, and a loaded box takes longer than that for a correct build. Nothing the app
+/// waits for on this path is unbounded — `MODEL_PATIENCE` and `MODE_PATIENCE` are 120 s,
+/// `daemon::START_PATIENCE` 300 s — so a frame still missing by now is a stuck daemon.
+const WEDGE_BOUND: std::time::Duration = std::time::Duration::from_secs(300);
+
 /// A scratch directory that removes itself.
 struct TempDir(PathBuf);
 
@@ -94,7 +101,7 @@ fn a_mode_on_a_vm_session_is_applied_without_a_card() {
     let began = std::time::Instant::now();
     while hub.census().commands < 3 {
         assert!(
-            began.elapsed() < std::time::Duration::from_secs(10),
+            began.elapsed() < WEDGE_BOUND,
             "the daemon took {} of the three frames",
             hub.census().commands
         );
