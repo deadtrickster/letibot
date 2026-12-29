@@ -1088,7 +1088,9 @@ fn compact_turn(
         !reshapes,
         |engine| -> Result<(TurnOk, Harvest, Option<Fidelity>), TurnFailure> {
             loop {
-                let run = answerer.run(engine, session, sink, Some(cap));
+                let mut heard = ThoughtHeard::over(&mut *sink);
+                let run = answerer.run(engine, session, &mut heard, Some(cap));
+                let thought = heard.thought;
                 if engine.cancel_requested() {
                     return Err(TurnFailure::Cancelled);
                 }
@@ -1183,7 +1185,14 @@ fn compact_turn(
                         Some(wait) => std::thread::sleep(wait),
                         None => return Err(TurnFailure::Http(e)),
                     },
-                    // Everything that is not a length finish: a guard trip, a spent budget, a
+                    // A guard trip commits nothing, so the log is the only place its thought is read.
+                    Err(TurnFailure::Guard { turn_id, trip }) => {
+                        if !thought.is_empty() {
+                            eprintln!("letibot: {}", guard_said(trip.code, &thought, &template));
+                        }
+                        return Err(TurnFailure::Guard { turn_id, trip });
+                    }
+                    // Everything that is not a length finish: a spent budget, a
                     // stream that broke. Propagating is honest - a compaction that did not run must
                     // say so.
                     Err(e) => return Err(e),
@@ -1272,10 +1281,7 @@ impl Harvest {
             return;
         }
         let thought = thought_of(items);
-        let sections = template.keeps();
-        // An empty section is allowed; a record of mostly headings is an outline.
-        let least = sections.len() / 2 + 1;
-        if let Some(record) = record_in_thought(&thought, &sections, &template.pinned, least) {
+        if let Some(record) = folds_record_in(&thought, template) {
             eprintln!(
                 "letibot: a summary turn answered in its thought: {} of its {} character(s) are \
                  the record",
@@ -1285,6 +1291,14 @@ impl Harvest {
             self.summary = record;
         }
     }
+}
+
+/// The record of a fold on `template` that `thought` holds.
+fn folds_record_in(thought: &str, template: &Template) -> Option<String> {
+    let sections = template.keeps();
+    // An empty section is allowed; a record of mostly headings is an outline.
+    let least = sections.len() / 2 + 1;
+    record_in_thought(thought, &sections, &template.pinned, least)
 }
 
 fn thought_of(items: &[TranscriptItem]) -> String {
@@ -1431,6 +1445,27 @@ mod a_record_written_in_the_thought {
         }
     }
 
+    /// The loop alone fills the guard's span, so the line reaches back past it.
+    #[test]
+    fn a_guarded_thought_is_told_with_what_came_before_its_loop() {
+        let looped = " record.\n- `q`.\n- Nothing.\n- End.\n- `q`.\n- End of".repeat(21);
+        let mut inner = crate::events::RecordingSink::new();
+        let mut heard = ThoughtHeard::over(&mut inner);
+        for text in [RECORD, looped.as_str()] {
+            heard.emit(TurnEvent::Delta {
+                turn_id: "t".into(),
+                target: DeltaTarget::Reasoning,
+                text: text.into(),
+            });
+        }
+        let said = guard_said("repetition_collapse", &heard.thought, &Template::default());
+        assert!(said.contains("a whole record is in it"), "{said}");
+        assert!(said.contains("`roster.rs`: the starter record."), "{said}");
+        assert_eq!(inner.events.len(), 2, "every event is passed on");
+        let said = guard_said("repetition_collapse", &looped, &Template::default());
+        assert!(said.contains("no whole record is in it"), "{said}");
+    }
+
     #[test]
     fn the_last_complete_draft_wins() {
         let first = RECORD.replace("the resolver", "an early draft");
@@ -1467,6 +1502,55 @@ mod a_record_written_in_the_thought {
             None
         );
     }
+}
+
+/// Passes every event on and keeps the thought as it streams: a stopped turn commits no rows.
+struct ThoughtHeard<'a> {
+    inner: &'a mut dyn EventSink,
+    thought: String,
+}
+
+impl<'a> ThoughtHeard<'a> {
+    fn over(inner: &'a mut dyn EventSink) -> Self {
+        ThoughtHeard {
+            inner,
+            thought: String::new(),
+        }
+    }
+}
+
+impl EventSink for ThoughtHeard<'_> {
+    fn emit(&mut self, event: TurnEvent) {
+        if let TurnEvent::Delta {
+            target: DeltaTarget::Reasoning,
+            text,
+            ..
+        } = &event
+        {
+            self.thought.push_str(text);
+        }
+        self.inner.emit(event);
+    }
+}
+
+/// Twice what the text guard needs to call a loop, so the log shows what came before one too.
+const GUARDED_TAIL: usize = 2 * crate::guards::TEXT_REPEAT_MIN_SPAN;
+
+/// How a summary turn a guard stopped is told in the daemon's log.
+fn guard_said(code: &str, thought: &str, template: &Template) -> String {
+    let chars = thought.chars().count();
+    let end: String = thought
+        .chars()
+        .skip(chars.saturating_sub(GUARDED_TAIL))
+        .collect();
+    let holds = match folds_record_in(thought, template) {
+        Some(_) => "a whole record is in it",
+        None => "no whole record is in it",
+    };
+    format!(
+        "a summary turn was stopped by `{code}`: {chars} character(s) of thinking, {holds}, \
+         ending {end:?}"
+    )
 }
 
 /// How an answer without a record is told in the daemon's log: its rows are taken back, so this
