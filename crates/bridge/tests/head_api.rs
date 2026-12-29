@@ -125,7 +125,7 @@ fn start_server_tokens(
     rooms: Option<std::path::PathBuf>,
     text: &str,
 ) -> SocketAddr {
-    start_server_patiences(world, first_token, None, roster, rooms, text)
+    start_server_patiences(world, first_token, None, roster, rooms, text, None)
 }
 
 /// The same server with a chosen turn deadline, so a turn that outlives its completion
@@ -138,6 +138,22 @@ fn start_server_turn(world: &World, turn: Duration) -> SocketAddr {
         None,
         None,
         &format!("alice {TOKEN_A} 2026-12-21 owner\nphone {TOKEN_B}\n"),
+        None,
+    )
+}
+
+/// The server with the Claude Code answer pinned, so the model listing is the same on a box that
+/// runs `claude` and on one that does not: `true` lists the engine's rows, `false` lists none.
+/// A test that counts `/v1/models` rows takes this instead of [`start_server`].
+fn start_server_engine(world: &World, claude: bool) -> SocketAddr {
+    start_server_patiences(
+        world,
+        None,
+        None,
+        None,
+        None,
+        &format!("alice {TOKEN_A} 2026-12-21 owner\nphone {TOKEN_B}\n"),
+        Some(claude),
     )
 }
 
@@ -148,6 +164,7 @@ fn start_server_patiences(
     roster: Option<Arc<dyn head_api::SeatRoster>>,
     rooms: Option<std::path::PathBuf>,
     text: &str,
+    claude: Option<bool>,
 ) -> SocketAddr {
     // A start or a wake first reads the build stamp out of this process's executable, once per
     // process. A debug test binary is a gigabyte, so it is read here, outside any read timeout.
@@ -181,6 +198,11 @@ fn start_server_patiences(
     };
     let server = match rooms {
         Some(p) => server.with_room_socket(p),
+        None => server,
+    };
+    let server = match claude {
+        Some(true) => server.with_claude_available(|| true),
+        Some(false) => server.with_claude_available(|| false),
         None => server,
     };
     let server = Arc::new(server);
@@ -1155,7 +1177,8 @@ fn stored_and_exposed(world: &World, id: &str, title: &str) {
 /// A stopped session is still a model, and the list says which is which. LibreChat refuses a
 /// whole conversation whose stored model id is not on the list, so a session that is merely asleep
 /// has to stay there - with the word that says it is. The key is additive: every other field of a
-/// running row is what it was.
+/// running row is what it was. The engine answer is pinned off: the golden is the sessions alone,
+/// on a box that runs `claude` as much as on one that does not.
 #[test]
 fn models_lists_a_stopped_session_and_says_it_is_stopped() {
     let _env = lock_env();
@@ -1163,7 +1186,7 @@ fn models_lists_a_stopped_session_and_says_it_is_stopped() {
     expose(&world);
     const SLEEPING: &str = "s-head-model-sleeping";
     stored_and_exposed(&world, SLEEPING, "sleeping one");
-    let addr = start_server(&world);
+    let addr = start_server_engine(&world, false);
     let (status, body) = call(addr, "GET", "/v1/models", Some(TOKEN_A), None);
     assert_eq!(status, 200, "{body}");
     let v: Value = serde_json::from_str(&body).unwrap();
@@ -1739,11 +1762,14 @@ fn exposed_drops_a_session_that_is_not_live_in_an_up_daemon() {
     );
 }
 
+/// What `GET /v1/models` lists is the exposed sessions and nothing else. The engine answer is
+/// pinned off, so the count is the same on a box that has `claude` installed as on one that has
+/// not.
 #[test]
 fn models_lists_only_the_sessions_with_remote_control_on() {
     let _env = lock_env();
     let world = World::start("models", vec![Script::Text("ok".into())]);
-    let addr = start_server(&world);
+    let addr = start_server_engine(&world, false);
     let expected = model_id(&world);
 
     let (status, body) = call(addr, "GET", "/v1/models", Some(TOKEN_A), None);
@@ -1759,6 +1785,52 @@ fn models_lists_only_the_sessions_with_remote_control_on() {
     assert_eq!(data.len(), 1, "{body}");
     assert_eq!(data[0]["id"], expected, "{body}");
     assert_eq!(data[0]["object"], "model");
+    assert_eq!(data[0]["session_id"], world.session, "{body}");
+}
+
+/// The other side of the pin: a box that runs Claude Code lists its models too, after its
+/// sessions, so a chat can START a session on one. Six rows - the engine and one per model - each
+/// with the id a completion names and the label a person reads, and no `session_id`, since an
+/// engine is no session to speak to. Pinned on the probe and not on the runner's `PATH`, so the
+/// six are six on every box, with `claude` installed or without it.
+#[test]
+fn the_claude_code_models_are_listed_on_a_box_that_runs_the_engine() {
+    let _env = lock_env();
+    let world = World::start("models-claude", vec![Script::Text("ok".into())]);
+    expose(&world);
+    let addr = start_server_engine(&world, true);
+    let (status, body) = call(addr, "GET", "/v1/models", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let data = v["data"].as_array().unwrap();
+    let engine: Vec<&Value> = data.iter().filter(|r| r.get("engine").is_some()).collect();
+    let ids: Vec<&str> = engine
+        .iter()
+        .map(|r| r["id"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        ids,
+        vec![
+            "claude",
+            "claude/opus5.6",
+            "claude/opus5.5",
+            "claude/sonnet5.6",
+            "claude/haiku5.5",
+            "claude/fable5.2",
+        ],
+        "{body}"
+    );
+    assert_eq!(engine[0]["label"], "Claude Code", "{body}");
+    assert_eq!(engine[1]["label"], "Claude Code · opus5.6", "{body}");
+    for row in &engine {
+        assert_eq!(row["object"], "model", "{body}");
+        assert_eq!(row["owned_by"], "letibot", "{body}");
+        assert_eq!(row["engine"], "claude-code", "{body}");
+        assert_eq!(row["created"], 0, "{body}");
+        assert!(row.get("session_id").is_none(), "an engine is no session: {row}");
+    }
+    // The sessions are the rest of the list, and they come first: `created` is 0 for an engine.
+    assert_eq!(data.len(), engine.len() + 1, "{body}");
     assert_eq!(data[0]["session_id"], world.session, "{body}");
 }
 
