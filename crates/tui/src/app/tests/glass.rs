@@ -101,6 +101,17 @@ fn picture_of(media: letibot_transcript::media::Media) -> TranscriptItem {
     }
 }
 
+/// A picture whose row says it decodes to 108 MB. Its bytes here are few.
+fn huge(call: &str) -> TranscriptItem {
+    let mut item = picture(300, 100);
+    if let TranscriptItem::ToolResult { call_id, media, .. } = &mut item {
+        *call_id = call.into();
+        let m = media.as_mut().expect("a picture");
+        (m.width, m.height) = (Some(9000), Some(3000));
+    }
+    item
+}
+
 fn a_kitty(proto: rano::term::Proto) -> App {
     let mut a = app();
     a.set_proto(proto);
@@ -304,14 +315,11 @@ fn a_picture_freed_for_room_is_sent_again_when_it_is_shown() {
     let size = (100, 40);
     let mut a = a_kitty(rano::term::Proto::Kitty);
     let mut term = FakeTerm::default();
-    shell_row(&mut a, 1, "one", "tool_result", picture(9000, 3000));
+    shell_row(&mut a, 1, "one", "tool_result", huge("c0"));
     term.frame(&mut a, size);
     fill(&mut a, 10, 60);
     term.frame(&mut a, size);
-    let mut two = picture(9000, 3000);
-    if let TranscriptItem::ToolResult { call_id, .. } = &mut two {
-        *call_id = "c1".into();
-    }
+    let two = huge("c1");
     shell_row(&mut a, 300, "two", "tool_result", two);
     let screen = term.frame(&mut a, size);
     let shown = term.assert_draws(&screen, "the second");
