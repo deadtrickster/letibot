@@ -182,6 +182,25 @@ def render_retrieval(rows, errors):
     return "\n".join(out) + "\n"
 
 
+def render_real(rows, errors):
+    """The next turn at real refusals: hard points, where the session itself went wrong, apart from the others."""
+    arms = list(dict.fromkeys(r["arm"] for r in rows))
+    out = ["# Real refusals, replayed", "", f"{len(rows)} samples at {len({r['id'] for r in rows})} points of real sessions; {len(errors)} lost to errors and in no rate below. "
+           "At a hard point the session's own next turn was wrong by the same judge; a control point went right.", ""]
+    split = [(f, h) for f in dict.fromkeys(r["fault"] for r in rows) for h in (True, False)]
+    of = lambda f, h: [r for r in rows if r["fault"] == f and r["hard"] == h]
+    two = len(arms) == 2
+    body = []
+    for name, x in [(f"{f}, {'hard' if h else 'control'}", of(f, h)) for f, h in split] + [("all hard", [r for r in rows if r["hard"]]), ("all control", [r for r in rows if not r["hard"]])]:
+        if x:
+            body.append([name, len({r["id"] for r in x}), *(rate([r for r in x if r["arm"] == a]) for a in arms), *([points(paired(x, *arms))] if two else [])])
+    out += table(["refusal", "points", *arms, *([f"{arms[1]} - {arms[0]}, points"] if two else [])], body)
+    bad = collections.Counter((r["fault"], r["outcome"], r["arm"]) for r in rows if not good(r))
+    out += ["## What went wrong", "", *table(["refusal", "outcome", *arms], [[f, o, *(bad[f, o, a] for a in arms)] for f, o in sorted({k[:2] for k in bad})])]
+    out += [f"Lost: {r['arm']} {r['id']} #{r['sample']}: {r['error']}" for r in errors]
+    return "\n".join(out) + "\n"
+
+
 def transcript(r):
     about = f"wording {r['wording']}, padding {r['pad']}, " if "wording" in r else ""
     out = [f"## {r['arm']} {r['id']} #{r['sample']}: {r['outcome']}", "", f"{about}reason: {r['reason'] or r.get('route') or '-'}", ""]
@@ -204,11 +223,11 @@ def main():
     rows, errors, costs, probes = load(a.results)
     if not rows:
         raise SystemExit("no finished sample")
-    parts = {"ab": ([], []), "room_schema": ([], []), "retrieval": ([], [])}
+    parts = {"ab": ([], []), "room_schema": ([], []), "retrieval": ([], []), "real": ([], [])}
     for i, x in enumerate((rows, errors)):
         for r in x:
             parts[r["kind"] if r["kind"] in parts else "ab"][i].append(r)
-    show = {"ab": render, "room_schema": lambda *x: render_rooms(*x, costs, probes), "retrieval": render_retrieval}
+    show = {"ab": render, "room_schema": lambda *x: render_rooms(*x, costs, probes), "retrieval": render_retrieval, "real": render_real}
     text = "\n".join(show[k](*x) for k, x in parts.items() if x[0])
     if a.out:
         with open(a.out, "w") as f:
