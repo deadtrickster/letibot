@@ -191,7 +191,7 @@ fn ident(path: &Path) -> Option<Ident> {
 }
 
 /// The stamp at `path`, read once per version of that file.
-fn stamp_of_path(path: &Path) -> Option<String> {
+pub(crate) fn stamp_of_path(path: &Path) -> Option<String> {
     static LAST: std::sync::Mutex<Option<(Ident, Option<String>)>> = std::sync::Mutex::new(None);
     let key = ident(path)?;
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
