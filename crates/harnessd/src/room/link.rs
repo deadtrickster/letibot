@@ -562,6 +562,11 @@ impl SessionRoom {
     /// A package's door: its project's room and the rooms it was invited into. The host room is the
     /// whole box's, and a package is one project's - so a frame that names it is refused here rather
     /// than sent to a room that would take it.
+    ///
+    /// The refusal names the dm, because that is the door a package does have: a `say` with a `to`
+    /// and an `ask` in `room: dm` reach the seat wherever it is and need no host seat. The usage
+    /// report found packages caught between this refusal and the room's own "cannot see", which
+    /// sent them to `host`; nine of thirty went straight from one to the other.
     fn its_own_project_only(&self, request: &Request) -> Result<(), String> {
         let Some(seat) = self.package_seat() else {
             return Ok(());
@@ -569,11 +574,28 @@ impl SessionRoom {
         if !names_the_host_room(request) {
             return Ok(());
         }
+        // The frame usually names the seat it was for, so the refusal can hand back the call that
+        // works instead of a rule about rooms.
+        let asked = match request {
+            Request::Ask { to, .. } => to.trim().to_string(),
+            Request::Say { to: Some(to), .. } => to.trim().to_string(),
+            _ => String::new(),
+        };
+        let dm = if asked.is_empty() {
+            "Ask in the dm instead: `room: dm` with `to` set to the seat you ask, which reaches it \
+             wherever it is and needs no host seat."
+                .to_string()
+        } else {
+            format!(
+                "Ask `{asked}` in the dm instead: `room: dm` with `to: {asked}`, which reaches it \
+                 wherever it is and needs no host seat."
+            )
+        };
         Err(format!(
             "this session is in its project's room only: it is a package `{seat}` started, and a \
              package a seat starts has a seat in the project it works in and none in the box's host \
-             room - so nothing was sent to `{}`. Say in `{}` (the default, its own room), address a \
-             member by `to` or `@`, or ask the operator's seat in that room",
+             room - so nothing was sent to `{}`. {dm} Or say in `{}` (the default, its own room), \
+             addressing a member by `to` or `@`, or the operator's seat there",
             letibot_room::chat::HOST_ROOM,
             self.mine
         ))

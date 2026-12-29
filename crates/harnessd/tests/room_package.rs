@@ -17,8 +17,8 @@ use letibot_harnessd::room as daemon_room;
 use letibot_harnessd::{Harness, Sessions};
 use letibot_room::client::Client;
 use letibot_room::{
-    Event, HOST_ROOM, Message, OPERATOR, Presence, Request, Response, Room, Seat, Server, Speaker,
-    project_key, project_room,
+    DM_ROOM, Event, HOST_ROOM, Message, OPERATOR, Presence, Request, Response, Room, Seat, Server,
+    Speaker, project_key, project_room,
 };
 use letibot_sessionlog::registry::Registry;
 use letibot_tools::{NullToolSink, ToolResult};
@@ -405,6 +405,105 @@ fn a_host_room_post_from_a_package_is_refused() {
     assert!(
         !held.iter().any(|line| line.contains("across the box")),
         "a host-room line was read by a package: {held:?}"
+    );
+
+    drop(seat);
+    drop(pkg);
+    server.stop();
+}
+
+/// The loop the usage report counted 30 times across 20 packages: a package asks its lead, the room
+/// refuses because the lead cannot read the project room and sends it to `host`, and `host` is the
+/// one room this session has no seat in. Both refusals now name the dm, and the call the first one
+/// names is the one that works: the ask is held in the dm, where the lead reads it.
+#[test]
+fn a_package_asking_its_lead_is_told_the_dm_and_the_dm_works() {
+    let _sole = the_room_socket();
+    let socket = a_socket("ask-loop");
+    point_the_box_at(&socket);
+    let server = Server::serve(&socket, Room::new()).expect("a room on this test's socket");
+    let dir = socket.parent().expect("the socket's directory");
+    let parts =
+        Parts::load(&Config::for_this_box(dir.join("project"))).expect("the byte vocabulary");
+    let registry = Registry::new();
+    // The lead in another project's room, which is where a seat that starts packages usually is:
+    // the two seats share no room, and that is the whole shape of the loop.
+    let seat = the_seat(&server, &wire_room(&server, "bbbbbbbbbbbb"));
+    let pkg = open(
+        &parts,
+        &registry,
+        dir,
+        "s-asker",
+        "the asking package",
+        None,
+        Some(SEAT),
+    );
+
+    // One. The ask of the session's own room, which the lead cannot see.
+    let first = room(
+        &pkg,
+        serde_json::json!({"verb": "ask", "to": SEAT_HANDLE, "text": "which port?"}),
+    );
+    assert!(
+        matches!(first.outcome, ToolOutcome::Failed { .. }),
+        "the lead is not in the package's room: {first:?}"
+    );
+    let told = first.render();
+    assert!(
+        told.contains("cannot see"),
+        "it says why the room is no use: {told}"
+    );
+    assert!(told.contains("`room: dm`"), "it names the dm: {told}");
+    assert!(
+        told.contains(&format!("`to: {SEAT_HANDLE}`")),
+        "and the addressee that goes with it: {told}"
+    );
+    assert!(
+        !told.contains("ask in `host`"),
+        "a refusal may not name a room this session cannot post to: {told}"
+    );
+
+    // Two. The room the old refusal sent it to, refused by its own daemon before the frame left.
+    let second = room(
+        &pkg,
+        serde_json::json!({"verb": "ask", "room": "host", "to": SEAT_HANDLE, "text": "which port?"}),
+    );
+    assert!(
+        matches!(second.outcome, ToolOutcome::Failed { .. }),
+        "a package has no host seat: {second:?}"
+    );
+    let told = second.render();
+    assert!(told.contains("project's room only"), "{told}");
+    assert!(told.contains("`room: dm`"), "it names the dm: {told}");
+    assert!(
+        told.contains(&format!("`to: {SEAT_HANDLE}`")),
+        "and the addressee: {told}"
+    );
+
+    // Three. The call both refusals name: nothing about it needs a host seat.
+    let third = room(
+        &pkg,
+        serde_json::json!({"verb": "ask", "room": "dm", "to": SEAT_HANDLE, "text": "which port?"}),
+    );
+    assert_eq!(third.outcome, ToolOutcome::Ok, "{third:?}");
+    let said = third.render();
+    assert!(said.contains("ask #"), "the ask is held: {said}");
+
+    // And it is in the dm, where the lead reads it - the room's own record, so this does not wait
+    // on a push still in flight.
+    let held = seat
+        .client
+        .request(&Request::Read {
+            room: DM_ROOM.to_string(),
+            since: 0,
+            last: Some(20),
+            thread: None,
+            before: None,
+        })
+        .expect("the seat reads its dm");
+    assert!(
+        format!("{held:?}").contains("which port?"),
+        "the question is not in the dm: {held:?}"
     );
 
     drop(seat);
