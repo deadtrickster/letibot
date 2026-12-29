@@ -19,8 +19,10 @@ pub const SELF_DOOR_ENDPOINT_WAITS: usize = 3;
 /// failing, not for an empty port, and waiting them out is a prompt that hangs silently.
 pub const UNREACHABLE_ATTEMPTS: u32 = 3;
 
-/// How many times a self door that closed a request mid-way is sent the round again after it
-/// answers its probe. A server that crashes on this prompt must not be crashed for an hour.
+/// How many times a SUMMARY turn whose door went away under it is asked again once the door
+/// answers its probe. A round has no such bound: a cut is always sent again (see the restart arm
+/// of the round's failure handling). A summary is a call the turn makes for itself, and one the
+/// same door dies on every time is not asked for ever.
 pub const MID_REQUEST_RESENDS: u32 = 4;
 
 /// The waits before the second and the last try: three calls over five seconds.
@@ -4089,8 +4091,6 @@ impl Harness {
         let mut unreachable_waited = std::time::Duration::ZERO;
         // Whether the one "the model server is restarting" notice has been said this round.
         let mut restart_said = false;
-        // Closes mid-request on a self door this round, bounded by `MID_REQUEST_RESENDS`.
-        let mut mid_request_closes = 0u32;
         // Health probes this round has made, so each new wait does not start fast again.
         let mut probes = 0u32;
         // Set when a self door's wait ran out: the turn is parked on the door, not failed.
@@ -4462,17 +4462,18 @@ impl Harness {
             let backend_died = matches!(&e, letibot_turn::HttpError::Status { code: 502, .. })
                 && sent_at.elapsed() >= BACKEND_HELD_IT;
             let closed_mid = backend_died || closed_mid_request(&e, spoke_now);
-            if self_door && closed_mid {
-                mid_request_closes += 1;
-            }
             // A self door with every slot working is up and busy: a seat wait, not a refusal.
             let seat_wait = self_door
                 && self.cfg.http_retries > 0
                 && letibot_http::retry::Policy::is_out_of_slots(&e);
+            // A cut is waited out however often it happens. A door in front of a pool restarts,
+            // drains and loses boxes, and every one of those cuts is the door's, not this
+            // prompt's: a count of them is not evidence that the prompt is what the server dies
+            // on, and the turn it ends is a turn nobody asked to end. What bounds the wait is the
+            // restart window below, and its end is a park the session takes up again.
             let restart_wait = self_door
                 && self.cfg.http_retries > 0
                 && !seat_wait
-                && (!closed_mid || mid_request_closes <= MID_REQUEST_RESENDS)
                 && (restarting_door(&e, spoke_now) || self.the_door_is_out(&e));
             // Any other HTTP answer means the door is back; the wait's notice comes down
             // before this failure's own notice replaces it.
@@ -4574,11 +4575,22 @@ impl Harness {
                         } => std::time::Duration::from_secs(*s),
                         _ => std::time::Duration::ZERO,
                     };
-                    // A door that came back and failed again backs off; the first failure of an
-                    // outage is probed at once.
-                    let again = match unreachable_attempts {
-                        1 => letibot_http::retry::self_door_probe(0),
-                        n => letibot_http::retry::self_door_backoff(n - 1),
+                    // A cut cost the door no work - it had the request and lost it - so the round
+                    // goes out again on the ladder's first step and whatever the door asked for,
+                    // not on a growing backoff: the wait is short so a box that is back is used,
+                    // and a box that is down is not sent anything at all, because the probe below
+                    // holds the round until it answers.
+                    let again = if closed_mid {
+                        letibot_http::retry::Policy::new(self.cfg.http_retries)
+                            .after(&e, 0)
+                            .unwrap_or(letibot_http::retry::self_door_probe(0))
+                    } else {
+                        // A door that came back and failed again backs off; the first failure of
+                        // an outage is probed at once.
+                        match unreachable_attempts {
+                            1 => letibot_http::retry::self_door_probe(0),
+                            n => letibot_http::retry::self_door_backoff(n - 1),
+                        }
                     };
                     let w = again.max(asked).min(left);
                     unreachable_waited += w;
@@ -7134,8 +7146,8 @@ fn refused_connection(e: &letibot_turn::HttpError) -> bool {
 
 /// A failure a restarting self-hosted door produces: a refused connection, a reset before
 /// the first byte, the `503` of a server still loading, or a request the server closed mid-way (an
-/// in-band `PeerClosed`, a stream that broke after it began). The caller bounds the last kind by
-/// `MID_REQUEST_RESENDS`.
+/// in-band `PeerClosed`, a stream that broke after it began). Every one of them is waited out and
+/// sent again; the restart window is the bound, and its end is a park.
 fn restarting_door(e: &letibot_turn::HttpError, spoke: bool) -> bool {
     if refused_connection(e) || closed_mid_request(e, spoke) {
         return true;
