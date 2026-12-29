@@ -598,23 +598,93 @@ fn the_stl_card_render_is_a_snapshot() {
     );
 }
 
+/// One frame of the 10 fps clip this test writes. The head's clock, which is the player's only
+/// clock, is walked this far at a time while the decoder works: the player is due for a frame at
+/// every step, so the wait is on the decoder and not on the clock having moved yet.
+const CLIP_FRAME_MS: u64 = 100;
+
+/// The key of the media viewer the open popup holds — the viewer's canvas is named after it.
+fn the_viewer_key(a: &App) -> crate::app::media::MediaKey {
+    match &a.diff_popup.as_ref().expect("a popup is open").body {
+        crate::app::diff_popup::PopupBody::Media { key } => key.clone(),
+        other => panic!("the popup is not a media viewer: {other:?}"),
+    }
+}
+
+/// The uploads the viewer's own canvas sent since the last look. Its image id is what tells that
+/// picture from the card's placeholder picture, which is another canvas under another id.
+fn the_viewer_uploads(a: &mut App, key: &crate::app::media::MediaKey) -> Vec<String> {
+    let id = format!("i={},", crate::app::media::viewer_id(key));
+    uploads(a).into_iter().filter(|u| u.contains(&id)).collect()
+}
+
+/// The distinct pictures the viewer has sent, waiting for the one that is not the canvas it laid
+/// out when it opened: a frame the decoder delivered. The player is paced by `App`'s clock, which
+/// a test drives by hand, while the decoder is a real ffmpeg process on the box's own clock — so
+/// the clock steps one frame interval of the clip at a time and the deadline is on the real
+/// condition, the picture moving, rather than on a fixed pair of ticks the decoder may or may not
+/// have won.
+fn until_the_viewer_shows_a_frame(
+    a: &mut App,
+    key: &crate::app::media::MediaKey,
+    w: usize,
+    h: usize,
+) -> Vec<String> {
+    use std::time::{Duration, Instant};
+    let mut seen: Vec<String> = Vec::new();
+    let mut now = a.now_ms + CLIP_FRAME_MS;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        a.clock(now);
+        let _ = a.screen(w, h);
+        for upload in the_viewer_uploads(a, key) {
+            if !seen.contains(&upload) {
+                seen.push(upload);
+            }
+        }
+        if seen.len() > 1 {
+            return seen;
+        }
+        match &a.media_viewer {
+            Some(v) => {
+                if let Some(crate::app::media::Viewer::Video { player }) = &v.view
+                    && let Some(why) = player.message()
+                {
+                    panic!("the player stopped before it showed a frame: {why}");
+                }
+            }
+            None => panic!("the viewer closed while it was still waiting for a frame"),
+        }
+        assert!(
+            Instant::now() < deadline,
+            "in 30 s the viewer sent one picture only — the canvas it laid out, before any frame \
+             was decoded: {seen:?}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+        now += CLIP_FRAME_MS;
+    }
+}
+
 /// A 1-second video, generated with ffmpeg where the box has it: the card draws its first frame
 /// and the viewer plays it, the space bar pauses it. Without ffmpeg/ffprobe the test skips loudly.
 #[test]
 fn a_video_plays_in_the_viewer() {
-    let (Some(_), Some(_)) = (
-        letibot_tokencore::apparatus::present(
-            "ffmpeg on PATH",
-            rano::media::video::which("ffmpeg").is_some(),
-        ),
-        letibot_tokencore::apparatus::present(
-            "ffprobe on PATH",
-            rano::media::video::which("ffprobe").is_some(),
-        ),
-    ) else {
+    let (ffmpeg, ffprobe) = (
+        rano::media::video::which("ffmpeg"),
+        rano::media::video::which("ffprobe"),
+    );
+    if ffmpeg.is_none() || ffprobe.is_none() {
+        // A box with no decoder is not a box where this failed: `present` names the tool that is
+        // missing and says this is not a pass, and turns it into one for a run that demands it.
+        let what = match (ffmpeg.is_some(), ffprobe.is_some()) {
+            (false, false) => "ffmpeg and ffprobe on PATH",
+            (false, true) => "ffmpeg on PATH",
+            _ => "ffprobe on PATH",
+        };
+        letibot_tokencore::apparatus::present(what, false);
         return;
-    };
-    let ffmpeg = rano::media::video::which("ffmpeg").expect("checked");
+    }
+    let ffmpeg = ffmpeg.expect("both were just checked");
     let path = fixture("clip.mp4", b"");
     let ok = std::process::Command::new(ffmpeg)
         .args([
@@ -653,18 +723,23 @@ fn a_video_plays_in_the_viewer() {
         y: first as u16,
     });
     assert!(a.diff_popup.is_some(), "the click opened no player");
+    let key = the_viewer_key(&a);
+    // The frame that records where the viewer's picture goes: the clock after it lays the canvas
+    // out, restarts the decoder at that size and starts the wait for the first frame.
     let _ = a.screen(100, 40);
-    a.clock(48);
-    let _ = a.screen(100, 40);
-    let _ = uploads(&mut a);
-    a.clock(64);
-    let _ = a.screen(100, 40);
-    let playing = uploads(&mut a);
+    let shown = until_the_viewer_shows_a_frame(&mut a, &key, 100, 40);
     assert!(
-        playing.iter().any(|u| u.contains("a=T,U=1")),
-        "the player presented nothing: {playing:?}"
+        shown.len() > 1,
+        "the viewer presented one picture only, never a decoded frame: {shown:?}"
     );
     let _ = a.route(vec![Event::Key(rano::term::KeyEvent::char(' '))]);
+    assert!(
+        matches!(
+            &a.media_viewer.as_ref().expect("the player is still open").view,
+            Some(crate::app::media::Viewer::Video { player }) if !player.playing()
+        ),
+        "space did not pause the player"
+    );
     let _ = a.route(vec![Event::Key(rano::term::KeyEvent::char('q'))]);
     assert!(a.diff_popup.is_none(), "q did not close the player");
 }
