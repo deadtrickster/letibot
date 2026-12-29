@@ -484,6 +484,12 @@ fn a_vm_placements_checkout_is_a_clone_and_a_host_placements_is_a_worktree() {
     placed.close().expect("a close says where the work went");
 }
 
+/// The wedge bound, not a bar on how long a correct start may take. Every step of this path is
+/// bounded inside the app — `STEP_BOUND` 20 s, `PLACE_STEP_BOUND` 60 s, `GIT_BOUND` 300 s, the
+/// widest — so a call that has not returned by now is stuck, not a loaded box. The old bar was
+/// 30 s, and a box at load 44 crosses that with the launcher correct.
+const WEDGE_BOUND: Duration = Duration::from_secs(300);
+
 /// A background job starts in a guest whose client forwards no stdin. The launcher is staged by
 /// `Ssh::write_abs`, whose payload travels on the ssh's stdin, so the guest would wait for an end that
 /// cannot come.
@@ -508,9 +514,12 @@ fn a_background_job_starts_in_a_guest_whose_client_forwards_no_stdin() {
             env_trailer: false,
         })
         .expect("the launcher reaches the guest and the job starts");
+    // THAT it is not a wait is the mechanism, not this number: the call returned a job id and the
+    // job ran, and its output is waited for below — a launcher still holding the ssh's stdin
+    // never gets here at all, so the bound only says "wedged".
     assert!(
-        began.elapsed() < Duration::from_secs(30),
-        "a job's start is not a wait: {:?}",
+        began.elapsed() < WEDGE_BOUND,
+        "the job's start is wedged, not slow: {:?}",
         began.elapsed()
     );
 
