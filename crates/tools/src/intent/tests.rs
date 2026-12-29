@@ -679,6 +679,9 @@ fn a_read_only_git_verb_reads_and_the_write_form_of_it_does_not() {
         "git branch --list -D foo",
         "git branch -a -d foo",
         "git branch -m a b",
+        // `-v` is a listing flag and `newbranch` beside it is a branch this creates.
+        "git branch -v newbranch",
+        "git notes append -m x",
         "git stash drop",
         "git remote add o https://example.com/x",
         "git remote set-url origin https://example.com/y",

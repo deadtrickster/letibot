@@ -719,6 +719,21 @@ fn git_branch_write(args: &[ShellWord]) -> Option<&ShellWord> {
     None
 }
 
+/// [`git_branch_write`] over a caller's own argument words. Layer A's `git` arm asks this rather
+/// than reading flags on its own, so `-D` beside `--list` cannot be a read to one reader and a
+/// write to the other — the same list `the_seed_admits_no_write_or_exec_flag` walks.
+pub(crate) fn git_branch_writes(args: &[&str]) -> bool {
+    let words: Vec<ShellWord> = args
+        .iter()
+        .map(|text| ShellWord {
+            at: 0,
+            end: 0,
+            text: text.to_string(),
+        })
+        .collect();
+    git_branch_write(&words).is_some()
+}
+
 /// The second operand of a getopt program whose operands are `[INPUT [OUTPUT]]`: that one is
 /// written. `takes_arg` and `long` name the options whose value is the next word.
 fn second_operand<'a>(
