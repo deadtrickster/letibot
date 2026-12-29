@@ -459,11 +459,11 @@ fn seat_default_keeps_an_interactive_seat_on_the_host_and_a_headless_one_in_a_re
 }
 
 /// Firecode being ready is one fact; having a tap free for THIS guest is another. A box whose
-/// every tap carries a guest - live or one that died without giving it back - has no VM for
-/// this start, so the ladder says the plain host and the `why` names the taps. Taps nobody
-/// read leave `[seat] default` the one that decides: no facts, no refusal.
+/// every tap carries a guest - live, or one that died without giving it back - has no VM for
+/// this start, so the ladder says the plain host and names which shortage it is. Taps nobody read
+/// are not a shortage and refuse nothing: the ready box keeps rule 8's answer, as it does above.
 #[test]
-fn a_headless_seat_takes_a_vm_only_where_a_tap_is_free() {
+fn a_headless_seat_takes_no_vm_where_no_tap_is_free() {
     let mut s = fleet();
     s.hosts[0].vm_ready = Some(true);
     s.hosts[0].vm_free = Some(0);
@@ -478,12 +478,10 @@ fn a_headless_seat_takes_a_vm_only_where_a_tap_is_free() {
     s.hosts[0].vm_free = Some(1);
     assert_eq!(placed(decide(&s, &req(json!({})))).placement(), "vm");
 
+    // Not read is not the same fact as held: with nothing to decline, rule 8 answers as it did
+    // before the taps were counted.
     s.hosts[0].vm_free = None;
-    assert_eq!(
-        placed(decide(&s, &req(json!({})))).vm,
-        None,
-        "taps nobody read: [seat] default decides"
-    );
+    assert_eq!(placed(decide(&s, &req(json!({})))).vm, Some(true));
 
     // The same fact about the box the start is placed on, not only about this one.
     s.hosts[0].vm_free = None;

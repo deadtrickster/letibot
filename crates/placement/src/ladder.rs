@@ -687,9 +687,10 @@ fn placed(
     cargo_jobs: Option<u32>,
 ) -> Placed {
     let host = host_name(snap, s);
-    // 8: seat-default - an interactive seat stays on the host; a headless one takes a VM only
-    // where firecode is known ready there AND a tap is free for this guest, else `[seat] default`
-    // decides at the start.
+    // 8: seat-default - an interactive seat stays on the host; a headless one takes a VM where
+    // firecode is known ready there, unless no tap is free for THIS guest, when the answer is the
+    // plain host. An unread fact refuses nothing, and `[seat] default` decides at the start
+    // wherever this one does not answer.
     let (ready, free) = match s {
         Spot::Host(h) => (h.vm_ready, h.vm_free),
         // This box's own VM facts are its `HostState` too, when `hosts.toml` names this machine.
