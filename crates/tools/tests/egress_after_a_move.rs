@@ -128,7 +128,7 @@ impl Rig {
         // It runs nothing: the question is what the probe was asked for, not what the kernel did.
         letibot_tools::testing::write_stub(
             &helper,
-            format!(
+            &format!(
                 "#!/bin/bash\n\
                  [ $# -eq 0 ] && exit 0\n\
                  if [ \"$1\" = \"--version\" ]; then echo 'bubblewrap 0.11.1 (fake)'; exit 0; fi\n\
