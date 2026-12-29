@@ -649,6 +649,9 @@ fn a_read_only_git_verb_reads_and_the_write_form_of_it_does_not() {
         "git branch -r",
         "git branch --show-current",
         "git branch --contains HEAD",
+        // `-a` and `-r` ARE list mode: the operand beside them is a pattern, not a new branch.
+        "git branch -a master",
+        "git branch -r 'ik/*'",
         // A reflog READ carries flags: the verb is the first word, and `-20` is not one.
         "git reflog",
         "git reflog -20 --date=iso",
