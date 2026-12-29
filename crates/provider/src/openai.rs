@@ -141,13 +141,14 @@ pub enum Heard {
     QueueWait(crate::queue_position::Report),
 }
 
-/// How much of the history is sent the empty `reasoning_content` field it has no thought for, for
-/// one attempt. `Door` is the door's own rule (`Compat::fills_absent_thoughts`); `All` is the
-/// re-render a refusal of the shape earned, which carries the field on every assistant turn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Thoughts {
-    Door,
-    All,
+/// How one attempt treats thinking, beyond what the request itself says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct Thoughts {
+    /// Send the empty `reasoning_content` field on every assistant turn: the re-render a refusal of
+    /// the shape earned. Off is the door's own rule (`Compat::fills_absent_thoughts`).
+    on_every_turn: bool,
+    /// Send a reasoning budget of zero, the one word for "do not think" the template never sees.
+    capped: bool,
 }
 
 /// Where a provider says something a person has to read. `Arc<dyn Fn>` because the
@@ -577,7 +578,22 @@ impl OpenAiProvider {
             self.senses(req),
             crate::messages::Withheld::nothing(),
             self.budget,
-            Thoughts::Door,
+            Thoughts::default(),
+        )
+    }
+
+    /// The body [`MessagesBackend::complete_thoughtless`] posts first, as [`Self::body`] is
+    /// [`MessagesBackend::complete`]'s.
+    pub fn body_thoughtless(&self, req: &TurnRequest<'_>) -> Result<Value, BackendError> {
+        self.body_for(
+            req,
+            self.senses(req),
+            crate::messages::Withheld::nothing(),
+            self.budget,
+            Thoughts {
+                capped: true,
+                ..Default::default()
+            },
         )
     }
 
@@ -704,6 +720,11 @@ impl OpenAiProvider {
                 body[k] = v.clone();
             }
         }
+        // After the sampling, which must not lift it: a door whose switch is a template kwarg would
+        // render another prompt, and a hosted server applies this number after rendering.
+        if thoughts.capped && self.self_hosted && self.thinking_off_reshapes_the_prompt() {
+            body[crate::presets::REASONING_BUDGET_FIELD] = json!(0);
+        }
         // The request's cap is a ceiling the operator's sampling cannot lift: a cheap turn's
         // whole point is that it cannot run long.
         if let Some(n) = req.max_output_tokens {
@@ -726,7 +747,7 @@ impl OpenAiProvider {
         // call it must parse, DeepSeek on every turn while it thinks. Its own client's answer, and
         // this one's, is the empty string. A door that has TAUGHT us the rule with a 400 - a history
         // that arrived from another door - gets the field on every assistant turn from then on.
-        let learned = thoughts == Thoughts::All
+        let learned = thoughts.on_every_turn
             || crate::messages::known_absent_thoughts(self.preset.name, &self.model);
         match self.preset.compat.fills_absent_thoughts(history_thinks) {
             _ if learned => crate::kimi::fill_every_absent_thought(&mut body),
@@ -951,7 +972,7 @@ impl MessagesBackend for OpenAiProvider {
             self.senses(req),
             crate::messages::Withheld::because(&withheld),
             self.budget,
-            Thoughts::Door,
+            Thoughts::default(),
         )
         .ok()
         .map(|v| v.to_string())
@@ -961,6 +982,33 @@ impl MessagesBackend for OpenAiProvider {
         &self,
         req: &TurnRequest<'_>,
         on_delta: &mut dyn FnMut(&Delta) -> StreamFlow,
+    ) -> Result<Completion, BackendError> {
+        self.complete_as(req, on_delta, Thoughts::default())
+    }
+
+    fn complete_thoughtless(
+        &self,
+        req: &TurnRequest<'_>,
+        on_delta: &mut dyn FnMut(&Delta) -> StreamFlow,
+    ) -> Result<Completion, BackendError> {
+        self.complete_as(
+            req,
+            on_delta,
+            Thoughts {
+                capped: true,
+                ..Default::default()
+            },
+        )
+    }
+}
+
+impl OpenAiProvider {
+    /// One request to its end, with the one retry each kind of refusal earns.
+    fn complete_as(
+        &self,
+        req: &TurnRequest<'_>,
+        on_delta: &mut dyn FnMut(&Delta) -> StreamFlow,
+        thoughts: Thoughts,
     ) -> Result<Completion, BackendError> {
         // The box's own seat, taken before anything goes out: `max_concurrent` bounds THIS box's
         // requests, and the server's reading - the round check's count - is the fleet's and up
@@ -999,7 +1047,7 @@ impl MessagesBackend for OpenAiProvider {
             senses,
             crate::messages::Withheld::nothing(),
             budget,
-            Thoughts::Door,
+            thoughts,
         );
         // A refusal is read off the wire, never assumed: the status is 400 and the request ACTUALLY
         // carried a picture. Two different refusals answer that shape and they are two different
@@ -1040,7 +1088,10 @@ impl MessagesBackend for OpenAiProvider {
                 senses,
                 crate::messages::Withheld::nothing(),
                 budget,
-                Thoughts::All,
+                Thoughts {
+                    on_every_turn: true,
+                    ..thoughts
+                },
             );
         }
         // A refused DOCUMENT is its own fact and comes next: the model may see perfectly well and
@@ -1073,7 +1124,7 @@ impl MessagesBackend for OpenAiProvider {
                 text_only,
                 crate::messages::Withheld::nothing(),
                 budget,
-                Thoughts::Door,
+                thoughts,
             );
         }
         let carried = crate::messages::carries_pictures(req.items.iter().chain(req.tail.iter()));
@@ -1104,7 +1155,7 @@ impl MessagesBackend for OpenAiProvider {
                 crate::messages::Senses::of(crate::messages::Eyes::TextOnly(&self.model)),
                 crate::messages::Withheld::nothing(),
                 budget,
-                Thoughts::Door,
+                thoughts,
             );
         }
         // The pictures this request actually carried: the one number a picture refusal is about.
@@ -1134,7 +1185,7 @@ impl MessagesBackend for OpenAiProvider {
                 senses,
                 crate::messages::Withheld::nothing(),
                 budget.tightened(Some(cap)),
-                Thoughts::Door,
+                thoughts,
             );
         }
         // A code that names no field, on a request carrying pictures: the one guess left is that the
@@ -1162,7 +1213,7 @@ impl MessagesBackend for OpenAiProvider {
                 senses,
                 crate::messages::Withheld::nothing(),
                 tighter,
-                Thoughts::Door,
+                thoughts,
             );
             // Answered at the smaller number: that is the ceiling this session keeps, so the NEXT
             // turn starts there instead of sending the refused count again and halving once more.
@@ -1206,7 +1257,7 @@ impl MessagesBackend for OpenAiProvider {
             senses,
             crate::messages::Withheld::trying(&trying),
             budget,
-            Thoughts::Door,
+            thoughts,
         );
         let said = match &second {
             Ok(_) => {

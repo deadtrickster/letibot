@@ -306,6 +306,11 @@ pub struct TurnEngine {
     ///
     /// A property of ONE turn, set by the compaction and cleared however it ends.
     suppress_reasoning: bool,
+    /// Ask the provider with [`MessagesBackend::complete_thoughtless`]: the summary turn's switch on
+    /// a door where turning thinking off would change the prompt. Scoped as the flag above is.
+    ///
+    /// [`MessagesBackend::complete_thoughtless`]: letibot_backend::MessagesBackend::complete_thoughtless
+    cap_thought: bool,
     /// `Some(false)` runs the next rounds without thinking, on both paths; `None` is the
     /// backend's own setting. Set per turn by whoever runs the rounds.
     pub thinking: Option<bool>,
@@ -351,19 +356,22 @@ impl TurnEngine {
     ///
     /// Scoped, so neither flag can outlive the turn - including when that turn fails.
     pub fn without_reasoning<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
-        self.without_reasoning_if(true, f)
+        self.without_reasoning_on(false, f)
     }
 
-    /// [`TurnEngine::without_reasoning`] when `on`, and `f` as the engine stands otherwise.
-    pub fn without_reasoning_if<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T {
-        if !on {
-            return f(self);
+    /// [`TurnEngine::without_reasoning`] for a door that may render its thinking switch into the
+    /// prompt (`reshapes`): there the conversation's own switch stands, so its cached prefix holds,
+    /// and the thought is capped instead.
+    pub fn without_reasoning_on<T>(&mut self, reshapes: bool, f: impl FnOnce(&mut Self) -> T) -> T {
+        let was = (self.suppress_reasoning, self.thinking, self.cap_thought);
+        if reshapes {
+            self.cap_thought = true;
+        } else {
+            self.suppress_reasoning = true;
+            self.thinking = Some(false);
         }
-        let was = (self.suppress_reasoning, self.thinking);
-        self.suppress_reasoning = true;
-        self.thinking = Some(false);
         let out = f(self);
-        (self.suppress_reasoning, self.thinking) = was;
+        (self.suppress_reasoning, self.thinking, self.cap_thought) = was;
         out
     }
 
@@ -453,6 +461,7 @@ impl TurnEngine {
             frame_capture: FrameCapture::default(),
             // Every turn reasons unless one asks not to; see `without_reasoning`.
             suppress_reasoning: false,
+            cap_thought: false,
             thinking: None,
             turn_began_ms: None,
             // A talkative turn unless the door that opens it says otherwise; see the field.
@@ -1656,7 +1665,11 @@ impl TurnEngine {
             }
             StreamFlow::Continue
         };
-        let failed = backend.complete(&req, &mut on_delta);
+        let failed = if self.cap_thought {
+            backend.complete_thoughtless(&req, &mut on_delta)
+        } else {
+            backend.complete(&req, &mut on_delta)
+        };
         // Whatever the stream returned after the stop, the round ends the way a local guard
         // trip ends it: a named warning, an interrupt, nothing committed.
         if let Some(trip) = guard_trip {

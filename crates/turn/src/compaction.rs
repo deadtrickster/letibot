@@ -1072,16 +1072,19 @@ fn compact_turn(
     let mut spent: Option<(u64, usize)> = None;
     // Where the turn's own rows begin: the instruction is this fold's and stays, everything after it
     // is an attempt's and is taken back when the attempt is cut.
-    let from = session.items.len();
+    let mut from = session.items.len();
+    // A whole record that was sent back for its gaps, and where its rows end. The second ask can
+    // only improve on it: an answer that is not a record leaves this one standing.
+    let mut held: Option<(TurnOk, Harvest, Option<Fidelity>, usize)> = None;
     let was_salvage = engine.salvage;
     engine.salvage = SalvageBudget::new(1);
     let asked_chars = ask.map_or(WRITE_ROOM * CHARS_PER_TOKEN, |a| a.budget.chars());
     // A door whose thinking switch is rendered by its template would send the summary a prompt
-    // whose head differs from the conversation's, and its prefix cache would reuse none of it: the
-    // record is then written after thinking, which the cap already pays for.
+    // whose head differs from the conversation's, and its prefix cache would reuse none of it:
+    // there the thought is capped after the prompt is rendered.
     let reshapes = matches!(answerer, Answerer::Provider { backend, .. } if backend.thinking_off_reshapes_the_prompt());
-    let turned = engine.without_reasoning_if(
-        !reshapes,
+    let turned = engine.without_reasoning_on(
+        reshapes,
         |engine| -> Result<(TurnOk, Harvest, Option<Fidelity>), TurnFailure> {
             loop {
                 let run = answerer.run(engine, session, sink, Some(cap));
@@ -1127,8 +1130,10 @@ fn compact_turn(
                         if record.summary.trim().is_empty()
                             && record.tool_calls == 0
                             && !empty_asked
+                            && held.is_none()
                         {
                             empty_asked = true;
+                            eprintln!("letibot: {}", no_text_said(&ok));
                             undo_failed_fold(session, from);
                             append_salvage_notice(
                                 session,
@@ -1140,7 +1145,7 @@ fn compact_turn(
                         }
                         // A record that proposed calls is not a record either: asked once more, with
                         // the attempt's rows taken back so the retry carries none of them.
-                        if record.tool_calls > 0 && !calls_asked {
+                        if record.tool_calls > 0 && !calls_asked && held.is_none() {
                             calls_asked = true;
                             undo_failed_fold(session, from);
                             append_salvage_notice(session, engine, sink, TOOL_CALLS_NOT_A_RECORD)?;
@@ -1159,7 +1164,9 @@ fn compact_turn(
                             && let Some(gap) = f.ask_again()
                         {
                             reasked = true;
+                            held = Some((ok, record, fidelity, session.items.len()));
                             append_salvage_notice(session, engine, sink, &gap)?;
+                            from = session.items.len();
                             continue;
                         }
                         break Ok((ok, record, fidelity));
@@ -1181,7 +1188,24 @@ fn compact_turn(
         },
     );
     engine.salvage = was_salvage;
-    let (ok, record, fidelity) = turned?;
+    let (ok, record, fidelity) = match (turned, held) {
+        (Err(TurnFailure::Cancelled), _) => return Err(TurnFailure::Cancelled),
+        (Ok(second), Some(_)) if second.1.is_a_record() => second,
+        (second, Some((ok, record, fidelity, end))) => {
+            let why = match second {
+                Ok((ok, record, _)) if record.tool_calls == 0 => no_text_said(&ok),
+                Ok((_, record, _)) => format!("it proposed {} tool call(s)", record.tool_calls),
+                Err(e) => e.to_string(),
+            };
+            eprintln!(
+                "letibot: the second ask for a fuller record gave none ({why}); the first record \
+                 is kept"
+            );
+            undo_failed_fold(session, end);
+            (ok, record, fidelity)
+        }
+        (turned, None) => turned?,
+    };
 
     let Harvest {
         summary,
@@ -1229,6 +1253,33 @@ pub struct Harvest {
     /// The prompt this pass was sent, as the ledger counts it and as the door did: what a rolling
     /// fold plans its next pass by. `None` when the door reported no count.
     pub door_count: Option<(u64, u64)>,
+}
+
+impl Harvest {
+    /// Whether this answer can stand in for the conversation: it has text and asked for no work.
+    fn is_a_record(&self) -> bool {
+        self.tool_calls == 0 && !self.summary.trim().is_empty()
+    }
+}
+
+/// How an answer without a record is told in the daemon's log: its rows are taken back, so this
+/// line is all that is left to say what the model wrote instead.
+fn no_text_said(ok: &TurnOk) -> String {
+    let thought: String = ok
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            TranscriptItem::Reasoning { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let chars = thought.chars().count();
+    let end: String = thought.chars().skip(chars.saturating_sub(200)).collect();
+    format!(
+        "a summary turn answered with no text: {} token(s), {chars} character(s) of thinking, \
+         ending {end:?}",
+        ok.metrics.predicted_tokens
+    )
 }
 
 pub fn harvest(items: &[TranscriptItem]) -> Harvest {
@@ -3319,7 +3370,7 @@ fn summarise_one(
 
     // A door whose thinking switch is rendered by its template would send the fold's summary a
     // prompt whose head differs from the conversation's, and its prefix cache would reuse none
-    // of it: the fold keeps the conversation's own switch, as `compact_turn` does.
+    // of it: the thought is capped there instead, as `compact_turn` does.
     let reshapes = matches!(answerer, Answerer::Provider { backend, .. } if backend.thinking_off_reshapes_the_prompt());
     // The session's salvage cap, fresh per pass: a pass's streak is its own, and the session's is
     // neither grown nor spent by the fold. A door that thinks through its cap twice is asked a third
@@ -3331,7 +3382,7 @@ fn summarise_one(
     *asked = prompt_tokens;
     // Progress, not warnings: warnings per half would be four rows per compaction.
     let ok = run_half(sink, half, halves, prompt_tokens, measured, |progress| {
-        engine.without_reasoning_if(!reshapes, |engine| -> Result<TurnOk, TurnFailure> {
+        engine.without_reasoning_on(reshapes, |engine| -> Result<TurnOk, TurnFailure> {
             loop {
                 // A half is a scratch transcript, not this session's record: it gets the room
                 // the caller held back for it plus the thinking's allowance, and its own salvage

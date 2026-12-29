@@ -116,6 +116,8 @@ fn door_provider() -> letibot_provider::OpenAiProvider {
 struct RecordingDoor {
     provider: letibot_provider::OpenAiProvider,
     bodies: Mutex<Vec<serde_json::Value>>,
+    /// `(thinking, text)` per answer, in order; past its end every answer is the short record.
+    script: Mutex<std::collections::VecDeque<(String, String)>>,
 }
 
 impl RecordingDoor {
@@ -123,7 +125,17 @@ impl RecordingDoor {
         RecordingDoor {
             provider: door_provider(),
             bodies: Mutex::new(Vec::new()),
+            script: Mutex::default(),
         }
+    }
+
+    fn answering(script: &[(&str, &str)]) -> Self {
+        let door = Self::new();
+        *door.script.lock().unwrap_or_else(|e| e.into_inner()) = script
+            .iter()
+            .map(|(thought, text)| (thought.to_string(), text.to_string()))
+            .collect();
+        door
     }
 
     fn bodies(&self) -> Vec<serde_json::Value> {
@@ -158,19 +170,42 @@ impl MessagesBackend for RecordingDoor {
         req: &TurnRequest<'_>,
         on_delta: &mut dyn FnMut(&Delta) -> StreamFlow,
     ) -> Result<Completion, BackendError> {
-        let body = self
-            .provider
-            .body(req)
-            .map_err(|e| BackendError::Malformed(e.to_string()))?;
+        self.answer(self.provider.body(req)?, on_delta)
+    }
+    fn complete_thoughtless(
+        &self,
+        req: &TurnRequest<'_>,
+        on_delta: &mut dyn FnMut(&Delta) -> StreamFlow,
+    ) -> Result<Completion, BackendError> {
+        self.answer(self.provider.body_thoughtless(req)?, on_delta)
+    }
+}
+
+impl RecordingDoor {
+    fn answer(
+        &self,
+        body: serde_json::Value,
+        on_delta: &mut dyn FnMut(&Delta) -> StreamFlow,
+    ) -> Result<Completion, BackendError> {
         self.bodies
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .push(body);
-        let text = "## Objective\n- the record";
-        let _ = on_delta(&Delta::Text(text.to_string()));
+        let (reasoning, text) = self
+            .script
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front()
+            .unwrap_or_else(|| (String::new(), "## Objective\n- the record".into()));
+        if !reasoning.is_empty() {
+            let _ = on_delta(&Delta::Reasoning(reasoning.clone()));
+        }
+        if !text.is_empty() {
+            let _ = on_delta(&Delta::Text(text.clone()));
+        }
         Ok(Completion {
-            text: text.to_string(),
-            reasoning: String::new(),
+            text,
+            reasoning,
             tool_calls: Vec::new(),
             finish: Finish::Stop,
             cost: TurnCost {
@@ -290,13 +325,20 @@ fn a_folds_summary_request_carries_the_same_head_as_the_live_turn() {
     );
     // Every top-level field the server renders into its preamble: the template kwargs (the fold
     // must not ask a template-switch door to think differently), the thinking object, the model
-    // and the prompt cache key. Only `messages` (the slice itself) and `max_tokens` (the fold's
-    // own cap) may differ.
+    // and the prompt cache key. Only `messages` (the slice itself), `max_tokens` (the fold's own
+    // cap) and the reasoning budget, which the server applies after rendering, may differ.
+    assert_eq!(live.get("reasoning_budget_tokens"), None, "{live}");
+    assert_eq!(fold["reasoning_budget_tokens"], 0, "{fold}");
     let key_set = |b: &serde_json::Value| -> std::collections::BTreeSet<String> {
         b.as_object()
             .expect("a request object")
             .keys()
-            .filter(|k| !matches!(k.as_str(), "messages" | "max_tokens"))
+            .filter(|k| {
+                !matches!(
+                    k.as_str(),
+                    "messages" | "max_tokens" | "reasoning_budget_tokens"
+                )
+            })
             .cloned()
             .collect()
     };
@@ -312,4 +354,116 @@ fn a_folds_summary_request_carries_the_same_head_as_the_live_turn() {
             fold.get(&key).unwrap_or(&serde_json::Value::Null)
         );
     }
+}
+
+/// Darwin's failed fold: the whole record drafted in `reasoning_content` and `content` empty.
+const DRAFTED: &str = "Let me write the record.\n\n## Objective\n- carry the work across\n";
+
+/// Forty files read, so a record that names one of them is sent back for its gaps.
+fn forty_files() -> Vec<TranscriptItem> {
+    let mut items = vec![user("read them all")];
+    for i in 0..40 {
+        items.push(TranscriptItem::Assistant {
+            text: String::new(),
+            tool_calls: vec![letibot_transcript::ToolCall {
+                id: format!("r{i}"),
+                name: "read".into(),
+                arguments: format!(r#"{{"path":"crates/turn/src/file_{i}.rs"}}"#),
+            }],
+            truncated: false,
+        });
+        items.push(TranscriptItem::ToolResult {
+            call_id: format!("r{i}"),
+            name: "read".into(),
+            outcome: letibot_transcript::ToolOutcome::Ok,
+            payload: "the file's body".into(),
+            edits: Vec::new(),
+            origin: None,
+            media: None,
+            ran_ms: None,
+            decision: None,
+            blobs: Vec::new(),
+        });
+    }
+    items
+}
+
+/// One in-place summary turn over [`forty_files`], and the rows the session holds after it.
+fn summarise(
+    door: &RecordingDoor,
+) -> (
+    Result<letibot_turn::CompactionOutcome, letibot_turn::TurnFailure>,
+    Vec<TranscriptItem>,
+) {
+    let mut engine = engine();
+    let prefix = prefix();
+    let mut session = engine.open("s-r599", &prefix).unwrap();
+    let mut sink = RecordingSink::new();
+    session
+        .append_items(&engine, &forty_files(), &mut sink)
+        .unwrap();
+    let ask = letibot_turn::SummaryAsk {
+        budget: letibot_turn::summary_budget(262_144, 6_880, 16_384, 200_000),
+        carried: "",
+        template: None,
+    };
+    let out = letibot_turn::run_compaction(
+        &mut engine,
+        &mut session,
+        &mut sink,
+        &Answerer::Provider {
+            backend: door,
+            system: &prefix.system,
+            tools_json: &prefix.tools_json,
+        },
+        &mut letibot_http::retry::Ladder::new(letibot_http::retry::Policy::none()),
+        Some(&ask),
+    );
+    (out, session.items.clone())
+}
+
+const THIN: &str = "## Objective\n- carry the work across\n## Relevant Files\n\
+                    - crates/turn/src/file_0.rs: read";
+
+#[test]
+fn the_in_place_summary_caps_the_thought_and_leaves_the_template_switch_alone() {
+    let door = RecordingDoor::new();
+    summarise(&door).0.expect("the door answers");
+    for body in door.bodies() {
+        assert_eq!(body["reasoning_budget_tokens"], 0, "{body}");
+        assert!(body.get("chat_template_kwargs").is_none(), "{body}");
+    }
+}
+
+/// The three answers of the fold that stopped a session at its wall: a thought alone, a record
+/// with gaps, a thought alone. The record in hand is the fold's.
+#[test]
+fn a_record_sent_back_for_its_gaps_stands_when_the_second_ask_only_thinks() {
+    let door = RecordingDoor::answering(&[(DRAFTED, ""), ("", THIN), (DRAFTED, "")]);
+    let (out, items) = summarise(&door);
+    let out = out.expect("the first record is kept");
+    assert_eq!(out.summary, THIN);
+    assert!(out.fidelity.is_some_and(|f| !f.passed()));
+    assert_eq!(door.bodies().len(), 3);
+    assert!(
+        matches!(items.last(), Some(TranscriptItem::Assistant { text, .. }) if text == THIN),
+        "the failed second ask leaves no rows: {:?}",
+        items.last()
+    );
+}
+
+#[test]
+fn a_fuller_second_record_still_replaces_the_first() {
+    let fuller = format!("{THIN}\n- crates/turn/src/file_1.rs: read");
+    let door = RecordingDoor::answering(&[("", THIN), ("", &fuller)]);
+    assert_eq!(summarise(&door).0.unwrap().summary, fuller);
+    assert_eq!(door.bodies().len(), 2);
+}
+
+/// A thought is never taken for the record: nothing marks where a draft ends and a plan begins.
+#[test]
+fn a_summary_that_only_ever_thinks_has_no_text() {
+    let door = RecordingDoor::answering(&[(DRAFTED, ""), (DRAFTED, "")]);
+    assert_eq!(summarise(&door).0.unwrap().summary, "");
+    assert_eq!(door.bodies().len(), 2);
 }

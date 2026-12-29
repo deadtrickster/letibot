@@ -272,6 +272,18 @@ pub trait MessagesBackend: Send + Sync {
         false
     }
 
+    /// [`Self::complete`] for a request whose answer must not be spent on thinking, on a door where
+    /// [`Self::thinking_off_reshapes_the_prompt`]: the thought is capped after the prompt is
+    /// rendered, so the prompt stays the conversation's. The default thinks as the door does.
+    /// A wrapper must forward it.
+    fn complete_thoughtless(
+        &self,
+        req: &TurnRequest<'_>,
+        on_delta: &mut dyn FnMut(&Delta) -> StreamFlow,
+    ) -> Result<Completion, BackendError> {
+        self.complete(req, on_delta)
+    }
+
     /// The body a round on this door WOULD post, built by the same function the real round calls —
     /// not a copy of it. R412 puts these exact bytes to a server's prompt-cache probe
     /// (`POST <base>/v1/cache/probe`), and a probe asked with a hand-made body is a question about
