@@ -222,6 +222,8 @@ mod fold_continues;
 // switch, and a summary turn that ended without a record.
 mod fold_failures;
 mod fold_hold;
+// The late tier rides in the first user turn, which nothing rewrites once it is sent.
+mod first_turn_frozen;
 // A fold request keeps the late tier where the cached turn had it.
 mod fold_keeps_late_tier;
 // One byte-stable prompt head per letibot version.
