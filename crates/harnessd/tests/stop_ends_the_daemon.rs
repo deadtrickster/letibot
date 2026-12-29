@@ -190,6 +190,30 @@ fn log(home: &Path) -> String {
     std::fs::read_to_string(home.join("daemon.log")).unwrap_or_default()
 }
 
+/// Attach, retrying for a moment. A session the daemon has just created is answered with its id
+/// before its harness is open, and an attach to one that is not open yet is refused - which is a
+/// wait, not a verdict, in a test about what the daemon does LATER.
+fn attached(home: &Path, session: &str) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Ok(head) = HeadClient::attach(
+            home.join("d.sock"),
+            session,
+            0,
+            "remote",
+            "leticode",
+            caps(),
+        ) {
+            drop(head);
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// The close `leticode_stop` sends, and the wait for its ack: the daemon has taken the session by
 /// the answer, which is the point after which it holds nothing.
 fn close_session(home: &Path, session: &str) {
@@ -292,15 +316,15 @@ fn the_last_session_closed_ends_the_package_daemon() {
 fn a_daemon_holding_another_session_takes_one_close_and_stays() {
     let (url, _seen) = fake();
     let home = scratch("two", &url);
-    let socket = home.join("d.sock");
     let mut daemon = start(&home);
     let second = new_session(&home, &home.join("ws"));
     assert_ne!(second, ONLY);
     // It is live before anything is closed, so a daemon still serving it below is the same fact
     // measured twice rather than a session that never opened.
-    drop(
-        HeadClient::attach(&socket, &second, 0, "remote", "leticode", caps())
-            .expect("the second session is live"),
+    assert!(
+        attached(&home, &second),
+        "the second session never became attachable; the daemon said:\n{}",
+        log(&home)
     );
 
     close_session(&home, ONLY);
@@ -313,7 +337,7 @@ fn a_daemon_holding_another_session_takes_one_close_and_stays() {
         log(&home)
     );
     assert!(
-        HeadClient::attach(&socket, &second, 0, "remote", "leticode", caps()).is_ok(),
+        attached(&home, &second),
         "the session it still holds is still served; it said:\n{}",
         log(&home)
     );

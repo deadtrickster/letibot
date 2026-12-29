@@ -557,15 +557,26 @@ impl Daemon {
                         break;
                     }
                     if sessions.idle_exit_due() {
-                        eprintln!(
-                            "  idle for {} min: no head, turn, job, subagent, monitor or queue work \
-                             — exiting; every session is in the store",
-                            sessions.idle_window().map_or(0, |w| w.as_secs() / 60)
-                        );
-                        crate::start_record::say(format!(
-                            "exit: idle for {} min, nothing holding the daemon",
-                            sessions.idle_window().map_or(0, |w| w.as_secs() / 60)
-                        ));
+                        // Two reasons to leave at an idle point: the window ran out, or the last
+                        // session this daemon was started for closed. They are different facts and
+                        // the log answers different questions about each, so each gets its own.
+                        match sessions.exit_said() {
+                            Some(why) => {
+                                eprintln!("  exiting: {why}; every session is in the store");
+                                crate::start_record::say(format!("exit: {why}"));
+                            }
+                            None => {
+                                eprintln!(
+                                    "  idle for {} min: no head, turn, job, subagent, monitor or queue work \
+                                     — exiting; every session is in the store",
+                                    sessions.idle_window().map_or(0, |w| w.as_secs() / 60)
+                                );
+                                crate::start_record::say(format!(
+                                    "exit: idle for {} min, nothing holding the daemon",
+                                    sessions.idle_window().map_or(0, |w| w.as_secs() / 60)
+                                ));
+                            }
+                        }
                         self.registry().close();
                         for line in sessions.checkpoint_store() {
                             eprintln!("  {line}");
