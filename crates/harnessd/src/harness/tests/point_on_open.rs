@@ -103,6 +103,65 @@ fn a_recorded_allow_all_beats_the_mode_the_command_line_asked_for() {
     );
 }
 
+/// The whole cycle the 24 h bound cost a monitor package on 2026-12-29: the operator put the
+/// session at `allow-all` and gave their word, its daemon ended, and a NEW daemon opened it with
+/// the `--mode writes-allowed` every reopen is given. The point comes back with the session, and
+/// so does what that point means to the engine running it - a Claude Code session at a consented
+/// allow-all runs `auto`, and one that lost it runs `acceptEdits`.
+#[test]
+fn a_reopened_session_keeps_the_allow_all_it_was_consent_to() {
+    let dir = Scratch::new("point-on-open-reopen");
+    // 1. A new session, at the point its command line asked for.
+    let h = opened_at(&dir, "s-monitor", Mode::WRITES_ALLOWED);
+    assert_eq!(h.config().mode.name, Mode::WRITES_ALLOWED.name);
+    assert_eq!(
+        h.config().claude_permission_mode(),
+        "acceptEdits",
+        "what the engine runs at while the session is at writes allowed"
+    );
+    // 2. The operator moves it, with their word: the writer `move_and_record_at` uses, and no
+    //    project row - a seat's `leticode_mode` speaks for one session.
+    crate::modes::record(&h.mode_store, None, "s-monitor", Mode::ALLOW_ALL, true)
+        .expect("the move is recorded");
+    // 3. That daemon ends. Nothing is held across it: the next open reads only the rows.
+    drop(h);
+    // 4. A new daemon on the same store, with the argv `daemon_for_session` always passes.
+    let again = opened_at(&dir, "s-monitor", Mode::WRITES_ALLOWED);
+    assert_eq!(
+        again.config().mode.name,
+        Mode::ALLOW_ALL_HERE.name,
+        "the reopen opened it at the command line's point, not the one it was consented to"
+    );
+    assert_eq!(
+        again.config().claude_permission_mode(),
+        "auto",
+        "and the engine it runs were not put back at the point the consent implies"
+    );
+    let notes = again.open_notes().join("\n");
+    assert!(
+        notes.contains("because you said so on"),
+        "the consent that brought it back is disclosed: {notes}"
+    );
+    assert!(
+        !again.mode_source().contains("fallen back"),
+        "the recorded point was carried here, not dropped for want of a prerequisite: {}",
+        again.mode_source()
+    );
+    // And the row is still the session's own with its word beside it, so a second reopen works
+    // for the same reason as the first.
+    let rows = crate::modes::ModeStore::load(&dir.0.join("sessions.db"));
+    let (name, when) = rows
+        .session_row("s-monitor")
+        .0
+        .map(|(m, when, _set_at)| (m, when))
+        .expect("the session's own row survives its own open");
+    assert_eq!(name.name, Mode::ALLOW_ALL.name);
+    assert!(
+        when.is_some(),
+        "and so does the instant it was consented at"
+    );
+}
+
 #[test]
 fn the_command_lines_mode_is_what_a_new_session_opens_at() {
     let dir = Scratch::new("point-on-open-new");

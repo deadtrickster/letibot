@@ -130,6 +130,9 @@ pub struct Activity {
     pub remote_control: bool,
     /// The daemon running this pass serves it and sees a turn, an owed turn or a held wait.
     pub working: bool,
+    /// An armed monitor of its own: a watch declared and not retired. A package whose work IS the
+    /// watching is working with no turn and no job running, and no bound closes it for that.
+    pub monitors: bool,
 }
 
 impl Activity {
@@ -153,8 +156,13 @@ impl Activity {
 /// The order is the design's (d.3): a parent that closed takes its children with it, a hard TTL
 /// fires on an owner that is not working, a daemon that is gone means nothing is running it, and
 /// only then does idleness get a say - and idleness never fires with a turn in flight or a job
-/// running. A job alone does not hold off the hard TTL: one that never ends would hold it for
-/// ever. An interactive `session` owner is never closed by any of them: the operator's own
+/// running. The hard TTL is no different in what it refuses to end: a turn, a job or an armed watch
+/// holds it off, because the bound exists to catch a package nobody is holding and not to end one
+/// mid-work. What a running job no longer buys for ever is bought by the word said first: the seat
+/// that started the package is told an hour before the instant
+/// ([crate::lifecycle::PACKAGE_HARD_TTL_ALERT_LEAD_MS]), so a close is never the first anyone hears
+/// of it. A standing owner - a monitor package, started so and never any other way - is not bound
+/// by it at all. An interactive `session` owner is never closed by any of them: the operator's own
 /// conversation is theirs to end.
 pub fn close_due(o: &OwnerRow, a: &Activity, now_ms: i64) -> Option<String> {
     if o.state != OwnerState::Live || o.held(now_ms) {
@@ -177,13 +185,17 @@ pub fn close_due(o: &OwnerRow, a: &Activity, now_ms: i64) -> Option<String> {
         return None;
     }
     if o.kind != OwnerKind::Session
+        && !o.standing
         && let Some(ttl) = o.hard_ttl_ms
         && now_ms - o.live_since() >= ttl
         && !a.working
+        && !a.busy
+        && !a.monitors
         && !a.judged_elsewhere(o, now_ms)
     {
         return Some(format!(
-            "hard TTL: a {} is closed {} after it was created or reopened, once no turn runs",
+            "hard TTL: a {} is closed {} after it was created or reopened, once no turn, no job and \
+             no armed watch of its own is running",
             o.kind.noun(),
             human_millis(ttl as u64)
         ));
@@ -404,6 +416,9 @@ pub fn activity(store: &Store, o: &OwnerRow, places: &Places) -> Activity {
         starting: false,
         remote_control: store.remote_control(&o.id).unwrap_or(false),
         working: false,
+        monitors: store
+            .monitors_of(&o.id)
+            .is_ok_and(|v| v.iter().any(|m| m.live)),
     }
 }
 
@@ -420,20 +435,30 @@ fn served_elsewhere(o: &OwnerRow, places: &Places) -> Option<u32> {
         .find(|&p| p != std::process::id() && held::alive(&places.proc_root, p))
 }
 
-/// Does any project file of this store's directory hold an open job for `o`? A daemon's store
-/// routes `process` to its own project file, and the owner's rows are in the file of the daemon
-/// that ran them. Read-only, and only asked when a close or a notice is about to be made.
-pub fn open_job_elsewhere(store: &Store, o: &OwnerRow) -> bool {
+/// What any project file of this store's directory holds for `o`: an open job, or an armed
+/// monitor. A daemon's store routes `process` and `session_monitor` to its own project file, and
+/// the owner's rows are in the file of the daemon that ran them. Read-only, and only asked when a
+/// close or a notice is about to be made.
+pub struct Elsewhere {
+    pub job: bool,
+    pub monitor: bool,
+}
+
+pub fn work_elsewhere(store: &Store, o: &OwnerRow) -> Elsewhere {
+    let mut out = Elsewhere {
+        job: false,
+        monitor: false,
+    };
     let Some(dir) = store
         .is_set()
         .then(|| store.path().and_then(Path::parent))
         .flatten()
     else {
-        return false;
+        return out;
     };
     let projects = dir.join(letibot_tokencore::store::split::PROJECTS_DIR);
     let Ok(entries) = std::fs::read_dir(&projects) else {
-        return false;
+        return out;
     };
     let mut files: Vec<PathBuf> = entries
         .flatten()
@@ -448,12 +473,23 @@ pub fn open_job_elsewhere(store: &Store, o: &OwnerRow) -> bool {
         ));
         files.sort_by_key(|p| *p != own);
     }
-    files.iter().any(|f| {
-        Store::open_reader(f).is_ok_and(|s| {
-            s.processes_of(&o.id)
-                .is_ok_and(|v| v.iter().any(|p| p.state.is_open()))
-        })
-    })
+    for f in &files {
+        if out.job && out.monitor {
+            break;
+        }
+        let Ok(s) = Store::open_reader(f) else {
+            continue;
+        };
+        if !out.job {
+            out.job = s
+                .processes_of(&o.id)
+                .is_ok_and(|v| v.iter().any(|p| p.state.is_open()));
+        }
+        if !out.monitor {
+            out.monitor = s.monitors_of(&o.id).is_ok_and(|v| v.iter().any(|m| m.live));
+        }
+    }
+    out
 }
 
 /// Is a turn in flight or a job running? The cgroup answers it, because the seat's own `ps` cannot
@@ -662,7 +698,9 @@ fn compute(
             if !a.busy
                 && (notice_at(owner, &a, at_ms).is_some() || close_due(owner, &a, at_ms).is_some())
             {
-                a.busy = open_job_elsewhere(store, owner);
+                let elsewhere = work_elsewhere(store, owner);
+                a.busy = elsewhere.job;
+                a.monitors |= elsewhere.monitor;
             }
             if let Some(closes_at) = notice_at(owner, &a, at_ms) {
                 note_idle_close(store, owner, closes_at, ops, at_ms, out);

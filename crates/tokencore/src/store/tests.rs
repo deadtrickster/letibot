@@ -2247,6 +2247,37 @@ fn a_v82_store_gains_the_late_pin_column() {
     assert!(s.set_late_pin("no-such", "{}").is_err());
 }
 
+/// An owner written before v85 has no standing flag, and one it is given comes back. The flag is
+/// what keeps the hard TTL from closing a monitor package, so a migration that left it out would
+/// put every standing watch back under the bound it was started to escape.
+#[test]
+fn a_v84_store_gains_the_standing_column() {
+    let dir = letibot_testenv::TempDir::new("letibot-migrate-v84");
+    let path = dir.join("store.db");
+    {
+        let s = Store::open(&path).unwrap();
+        let _ = seeded(&s);
+        s.put_owner(&OwnerRow::live("s-old", OwnerKind::Package, None, 1_000))
+            .expect("the owner");
+        s.connection()
+            .execute_batch(
+                "ALTER TABLE owner DROP COLUMN standing;
+                 UPDATE schema_version SET version = 84;",
+            )
+            .unwrap();
+    }
+    let s = Store::open(&path).unwrap();
+    let back = s.owner("s-old").unwrap().expect("the row");
+    assert!(
+        !back.standing,
+        "a row from before the column reads as bound, which is what it was"
+    );
+    let mut standing = back.clone();
+    standing.standing = true;
+    s.put_owner(&standing).expect("the standing write");
+    assert!(s.owner("s-old").unwrap().unwrap().standing);
+}
+
 /// A session written before v77 reads as nothing owed to Claude Code, and the switch's mark then
 /// round-trips: the fact exists precisely so that a restart between the switch and the turn that
 /// pays for it does not lose it, and does not pay for it twice.

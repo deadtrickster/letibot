@@ -538,10 +538,11 @@ impl Bridge {
         vm: Option<bool>,
         package: Option<&str>,
     ) -> Result<Value, String> {
-        self.start_with_base(worktree, brief, model, mode, host, vm, package, None)
+        self.start_with_base(worktree, brief, model, mode, host, vm, package, None, false)
     }
 
-    /// [`Bridge::start`] with the package's `base` argument: `target` (default), `head`, or a ref.
+    /// [`Bridge::start`] with the package's `base` argument: `target` (default), `head`, or a ref,
+    /// and its `standing` flag - see [`Bridge::start_with_needs`].
     #[allow(clippy::too_many_arguments)]
     pub fn start_with_base(
         &self,
@@ -553,14 +554,17 @@ impl Bridge {
         vm: Option<bool>,
         package: Option<&str>,
         base: Option<&str>,
+        standing: bool,
     ) -> Result<Value, String> {
-        self.start_with_takeover(worktree, brief, model, mode, host, vm, package, base, false)
+        self.start_with_takeover(
+            worktree, brief, model, mode, host, vm, package, base, false, standing,
+        )
     }
 
     /// [`Bridge::start_with_base`] with `takeover`: a package session already live in `worktree`
     /// is stopped first, instead of this start being refused under [`REJECT_WORKTREE_HELD`]. The
     /// stop is the caller's act, so it is said back in the answer as a warning naming whom it
-    /// stopped.
+    /// stopped. `standing` is the package's own kind of life - see [`Bridge::start_with_needs`].
     #[allow(clippy::too_many_arguments)]
     pub fn start_with_takeover(
         &self,
@@ -573,6 +577,7 @@ impl Bridge {
         package: Option<&str>,
         base: Option<&str>,
         takeover: bool,
+        standing: bool,
     ) -> Result<Value, String> {
         crate::exe_stamp::refuse_if_replaced()?;
         if brief.trim().is_empty() {
@@ -589,6 +594,7 @@ impl Bridge {
                 worktree,
                 name,
                 base,
+                standing,
             )?),
             None => None,
         };
@@ -650,6 +656,7 @@ impl Bridge {
 
     /// A start by `needs`: the box's placement service picks the door and the place, and the
     /// start runs there. A named `model`, `host` or `vm` is the operator's pin and bypasses it.
+    /// `standing` is the package's own kind of life: the reaper's hard bound never closes it.
     #[allow(clippy::too_many_arguments)]
     pub fn start_with_needs(
         &self,
@@ -662,6 +669,7 @@ impl Bridge {
         package: Option<&str>,
         base: Option<&str>,
         takeover: bool,
+        standing: bool,
     ) -> Result<Value, String> {
         use crate::placement::{self as pl, Asked};
         letibot_placement::Needs::parse(needs)
@@ -669,7 +677,7 @@ impl Bridge {
         let (model, host, vm) = pin;
         if model.is_some() || host.is_some() || vm.is_some() {
             let mut v = self.start_with_takeover(
-                worktree, brief, model, mode, host, vm, package, base, takeover,
+                worktree, brief, model, mode, host, vm, package, base, takeover, standing,
             )?;
             pl::warn(
                 &mut v,
@@ -687,7 +695,7 @@ impl Bridge {
         match asked {
             Asked::Away(said) => {
                 let mut v = self.start_with_takeover(
-                    worktree, brief, None, mode, None, None, package, base, takeover,
+                    worktree, brief, None, mode, None, None, package, base, takeover, standing,
                 )?;
                 pl::warn(&mut v, pl::AWAY, &said);
                 Ok(v)
@@ -734,6 +742,7 @@ impl Bridge {
                     package,
                     base,
                     takeover,
+                    standing,
                 );
                 match started {
                     Ok(mut v) => {
@@ -2940,12 +2949,14 @@ fn clear_worktree(
 
 /// A package's own worktree, row first: the owner row and root, then branch `pk/<sid8>/<name>`
 /// and the tree, stamped with both. The id is minted here because all three are named by it and
-/// exist before the session does. `store_at` is the store the owner row goes in.
+/// exist before the session does. `store_at` is the store the owner row goes in; `standing` is
+/// written on that row, which is the one place the reaper and every later daemon read it from.
 fn package_worktree(
     store_at: &Path,
     source: &str,
     name: &str,
     base: Option<&str>,
+    standing: bool,
 ) -> Result<Prepared, String> {
     use letibot_tokencore::store::{ChangeState, OwnerKind, PackageChange, PackageRow};
     let dir = letibot_tools::lifecycle::package_dir(name)?;
@@ -2963,7 +2974,7 @@ fn package_worktree(
     let places = letibot_tools::lifecycle::Places::here();
     let id = letibot_sessionlog::registry::new_id();
     let now = letibot_tools::lifecycle::now_ms();
-    let row = letibot_tools::lifecycle::owner_for_open(
+    let mut row = letibot_tools::lifecycle::owner_for_open(
         &store,
         &id,
         OwnerKind::Package,
@@ -2971,6 +2982,9 @@ fn package_worktree(
         now,
     )
     .map_err(|e| format!("no owner row for {id}: {e}"))?;
+    // Said once, here, by whoever asked for the package. The row outlives every daemon that serves
+    // it, and `owner_for_open` carries the flag across a reopen, so no later open can lose it.
+    row.standing = standing;
     // THE ROW FIRST: a row with no resource is harmless, a resource with no row is the leak
     // this whole lifecycle exists to stop.
     letibot_tools::lifecycle::register(&store, &places, &row)
@@ -3048,7 +3062,7 @@ pub(crate) fn start_from_chat(
     crate::exe_stamp::refuse_if_replaced()?;
     let model = check_start(mode, model)?;
     let prepared = match package {
-        Some((name, store)) => Some(package_worktree(store, worktree, name, None)?),
+        Some((name, store)) => Some(package_worktree(store, worktree, name, None, false)?),
         None => None,
     };
     let worktree = match &prepared {
@@ -3310,6 +3324,7 @@ pub fn list() -> Value {
                     "host": { "type": "string", "description": "A machine from `hosts.toml` (or the `hosts` tool), where this session's tools run. Omitted: on this box." },
                     "package": { "type": "string", "description": "A name: make this a package, a worktree of that repository on its own branch, cut from the repository's queue target (default), the HEAD of `worktree` (`base: head`), or `base`'s ref. Omitted: run in `worktree` as it is." },
                     "base": { "type": "string", "description": "For `package`: where the branch is cut from - `target` (default, the repository's queue target: `origin/<target>` after a fetch, else the local branch), `head` (the HEAD of `worktree`), or a ref." },
+                    "standing": { "type": "boolean", "description": "For `package`: this one is meant to keep running - a monitor, a watcher. Its owner row is exempt from the 24 h hard bound and from the wall-clock bound on its daemon, so nothing closes it for age; it is still closed when it goes idle for half an hour with no head on it, and `leticode_stop` and a person's hold work on it as on any package. A day's work is a package, not a standing one: this is for the watch that has no end. Written once, at the start, and kept across every reopen." },
                     "vm": { "type": "boolean", "description": "Run this session's tools inside a firecode VM. Omitted: `[seat] default`, which is a VM for a session with no head; `false` runs them on this box (or on `host`), and a machine that cannot start a VM falls back to this box with a warning saying why." },
                     "needs": { "type": "object", "description": "What the work needs, instead of `model` and `host`: the box's placement service picks the door and the machine. Keys: `window` (tokens, `512k`), `vision`, `builds` (`none`|`rust`), `jobs`, `staging` (a service to bring up), `host` {`only`, `avoid`, `class`}, `priority` (`interactive`|`batch`), `by` (ISO-8601 UTC). With `model`, `host` or `vm` the pin wins. When nothing fits now the start is queued: the answer has `hold`, and a board row waits on it." },
                     "hold": { "type": "string", "description": "A placement hold (`p-…`) a queued `needs` start answered: start it now that it is placed." },
@@ -3956,6 +3971,7 @@ pub fn call(bridge: &Bridge, name: &str, args: &Value) -> Result<Value, String> 
             let vm = arg_opt_bool(args, "vm")?;
             let package = arg_opt_str(args, "package")?;
             let base = arg_opt_str(args, "base")?;
+            let standing = arg_bool(args, "standing", false)?;
             let hold = arg_opt_str(args, "hold")?;
             let takeover = arg_bool(args, "takeover", false)?;
             let needs = args.get("needs").filter(|v| !v.is_null());
@@ -3970,6 +3986,7 @@ pub fn call(bridge: &Bridge, name: &str, args: &Value) -> Result<Value, String> 
                     package.as_deref(),
                     base.as_deref(),
                     takeover,
+                    standing,
                 );
             }
             bridge.start_with_takeover(
@@ -3982,6 +3999,7 @@ pub fn call(bridge: &Bridge, name: &str, args: &Value) -> Result<Value, String> 
                 package.as_deref(),
                 base.as_deref(),
                 takeover,
+                standing,
             )
         }
         "leticode_attach" => {
@@ -5311,6 +5329,7 @@ mod tests {
             &repo.display().to_string(),
             "fix it",
             Some("head"),
+            false,
         )
         .expect("the package's worktree");
         let store = crate::store::open(&store_at, "package", None).unwrap();
@@ -5368,6 +5387,7 @@ mod tests {
                 &repo.display().to_string(),
                 "fix it",
                 Some("head"),
+                false,
             )
             .expect("the package's worktree");
             let store = crate::store::open(&store_at, "package", None).unwrap();

@@ -9,7 +9,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use letibot_tokencore::store::{JobRecord, Store, TodoItem, TodoNeed, TodoStatus};
+use letibot_tokencore::store::{JobRecord, OwnerRow, Store, TodoItem, TodoNeed, TodoStatus};
 use letibot_tools::builtins::jobs::{Found, JobLookup, JobTable, SeatTasks, TASK_ID_SHAPE};
 use letibot_tools::builtins::todo::{
     Board, Boards, ChildSessions, ChildTodos, RunningChild, RunningJobs, TodoBoard, TodoNagClock,
@@ -17,7 +17,7 @@ use letibot_tools::builtins::todo::{
     the_plan_as_checked, unfinished_plan, wait_ended,
 };
 use letibot_tools::exec::procs;
-use letibot_tools::lifecycle::Stall;
+use letibot_tools::lifecycle::{ClosingSoon, Stall, human_millis, now_ms};
 use letibot_tools::runtime::Invocation;
 use serde_json::{Value, json};
 
@@ -498,6 +498,87 @@ impl Seat {
         ));
     }
 
+    /// The owner rows of the packages this seat opened, as the store holds them. A package with no
+    /// row - one the store has never heard of - is not in the list, and a store that will not open
+    /// answers nothing at all rather than a warning about everything.
+    fn package_rows(&self) -> Vec<OwnerRow> {
+        let sessions = self.package_age.sessions();
+        if sessions.is_empty() {
+            return Vec::new();
+        }
+        let Ok(store) = opened(&self.store) else {
+            return Vec::new();
+        };
+        sessions
+            .iter()
+            .filter_map(|s| store.owner(s).ok().flatten())
+            .collect()
+    }
+
+    /// A package of this seat's whose hard bound is inside the lead: say it, once per instant.
+    /// The reaper is the one that closes, and it closes an owner that is not working; this is the
+    /// word said before it, which is what makes the bound a backstop rather than an ambush.
+    fn warn_closing_soon(&self) {
+        let rows = self.package_rows();
+        if rows.is_empty() {
+            return;
+        }
+        for (session, soon) in self.package_age.take_closing_soon(&rows, now_ms()) {
+            self.package_closing_soon(&session, &soon);
+        }
+    }
+
+    /// A package of this seat's at its hard bound: ONE row on the seat's own board, waiting on the
+    /// operator, and one note saying it is there - the same shape as [`Seat::package_stalled`],
+    /// for the same reason: a package's seat has no room of its own, and the operator's card is the
+    /// only door from here to a person.
+    pub fn package_closing_soon(&self, session: &str, soon: &ClosingSoon) {
+        // Past its instant means the reaper looked and left it open, because a turn, a job or a
+        // watch was running. That is worth saying too - the bound is spent, and the next idle pass
+        // is the one that closes it.
+        let (words, asked) = if soon.in_ms > 0 {
+            let in_ms = human_millis(soon.in_ms as u64);
+            (
+                format!("`{session}` is closed by its hard bound in {in_ms}"),
+                format!(
+                    "`{session}` has been open {} and the reaper closes it in {in_ms}, once no \
+                     turn, no job and no armed watch of its own is running. Hold it, land it, or \
+                     let it close?",
+                    human_millis(soon.ttl_ms.saturating_sub(soon.in_ms).max(0) as u64),
+                ),
+            )
+        } else {
+            let past = human_millis(soon.in_ms.unsigned_abs());
+            (
+                format!("`{session}`'s hard bound passed {past} ago and it stayed open"),
+                format!(
+                    "`{session}`'s hard bound of {} passed {past} ago; something was running, so \
+                     the reaper left it. It goes at the first idle pass after that. Hold it, or is \
+                     its work done?",
+                    human_millis(soon.ttl_ms as u64),
+                ),
+            )
+        };
+        self.board.upsert_model(&[(
+            words.clone(),
+            TodoStatus::Pending,
+            vec![TodoNeed::Operator {
+                question: asked,
+                options: vec![
+                    format!("Keep it: `letibot hold {session}`"),
+                    "Done: close it".to_string(),
+                    "Leave it: the reaper decides".to_string(),
+                ],
+            }],
+        )]);
+        let _ = self.persisted(json!({ "row": words }));
+        self.say(&format!(
+            "{session} is at its hard bound - a package is closed {} after it was opened or \
+             reopened unless it is working - and a row on your board asks whether it is wanted",
+            human_millis(soon.ttl_ms as u64)
+        ));
+    }
+
     /// One note on this seat's channel, or to a waiting `todo-wait`.
     pub fn say(&self, text: &str) {
         let n = self.notes.fetch_add(1, Ordering::SeqCst);
@@ -937,6 +1018,11 @@ fn run(seat: &Arc<Seat>, outbox: &Arc<Outbox>) {
             for (session, stall) in seat.package_age.take_stalls() {
                 seat.package_stalled(&session, &stall);
             }
+            // And a package nearing the bound the reaper closes an idle owner at. The reaper acts;
+            // this is the word said an hour first, so a package that was never meant to end is held
+            // or promoted rather than found closed. One alert per due instant, and an owner row is
+            // the only place the bound and the exemption live.
+            seat.warn_closing_soon();
         }
         let rows = seat.board.snapshot();
         let (children, jobs, signature) = seat.packages(&rows);

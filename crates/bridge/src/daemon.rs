@@ -503,9 +503,23 @@ fn probe_scope(run: &Path) -> bool {
     }
 }
 
+/// Is the owner this daemon is opened for a standing one? Its row is written before this daemon is
+/// spawned - a package's by `package_worktree`, a reopened one's by the daemon that first held it -
+/// and the wall-clock bound below is the reaper's hard TTL's backstop, so the exemption is the same
+/// row's fact rather than an argument carried down to say it a second time.
+fn standing_owner(d: &Daemon, session: Option<&str>) -> bool {
+    let Some(id) = session else {
+        return false;
+    };
+    crate::store::open_read(&d.store, "owner", None)
+        .ok()
+        .and_then(|s| s.owner(id).ok().flatten())
+        .is_some_and(|o| o.standing)
+}
+
 /// The words that start a package daemon in its own scope under `letibot.slice`, with the
 /// runtime bound, ending at `--` so the daemon's own command follows.
-fn scope_args(d: &Daemon) -> Vec<String> {
+fn scope_args(d: &Daemon, session: Option<&str>) -> Vec<String> {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|t| t.as_nanos())
@@ -532,7 +546,11 @@ fn scope_args(d: &Daemon) -> Vec<String> {
     ] {
         words.push(w.into());
     }
-    words.push(format!("RuntimeMaxSec={RUNTIME_BOUND_SECS}"));
+    // A standing owner is exempt from the hard TTL, and this bound IS that TTL's backstop: the user
+    // manager ending a monitor package's daemon an hour later is the same silent death, a day in.
+    if !standing_owner(d, session) {
+        words.push(format!("RuntimeMaxSec={RUNTIME_BOUND_SECS}"));
+    }
     words.push("--".into());
     words
 }
@@ -592,7 +610,7 @@ fn start_with(
     let mut cmd = match systemd_run {
         Some(run) => {
             let mut c = Command::new(run);
-            c.args(scope_args(d)).arg(binary);
+            c.args(scope_args(d, session)).arg(binary);
             c
         }
         None => Command::new(binary),
@@ -1782,6 +1800,42 @@ mod tests {
         assert!(
             start.contains("--parent-seat"),
             "and runs the package daemon: {start}"
+        );
+        // A standing owner is exempt from the hard TTL, and this bound IS that TTL's backstop: the
+        // user manager ending a monitor package's daemon an hour later is the same silent death.
+        let store = crate::store::open(&d.store, "owner", None).expect("the store");
+        let mut row = letibot_tokencore::store::OwnerRow::live(
+            "s-standing",
+            letibot_tokencore::store::OwnerKind::Package,
+            None,
+            1,
+        );
+        row.standing = true;
+        store.put_owner(&row).expect("the standing row");
+        let mut second = start_with(
+            Some(&run),
+            &script,
+            &d,
+            None,
+            "writes-allowed",
+            &Placement::Host,
+            Some("s-standing"),
+            Some(&super::super::rooms::seat()),
+        )
+        .expect("the standing daemon starts");
+        assert!(second.wait().expect("waited").success());
+        let said = std::fs::read_to_string(&said).expect("the manager was asked twice");
+        let standing = said
+            .lines()
+            .find(|l| l.contains("--unit") && l.contains("s-standing"))
+            .expect("a scope for the standing daemon");
+        assert!(
+            standing.contains("--slice letibot.slice"),
+            "it still runs in its own scope: {standing}"
+        );
+        assert!(
+            !standing.contains("RuntimeMaxSec"),
+            "the bound the owner is exempt from was put on its daemon: {standing}"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

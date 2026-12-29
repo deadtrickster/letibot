@@ -15,8 +15,10 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use letibot_tokencore::store::OwnerRow;
 use letibot_tools::lifecycle::{
-    ItemRefusal, PACKAGE_SILENCE_ALERT_MS, Stall, item_refusal, now_ms, stall_of,
+    ClosingSoon, ItemRefusal, PACKAGE_SILENCE_ALERT_MS, Stall, closing_soon, item_refusal, now_ms,
+    stall_of,
 };
 
 /// What the seat knows of one package it opened.
@@ -34,6 +36,10 @@ struct Entry {
     /// so a pass that runs again a minute later says nothing; a turn or a push moves it, and the
     /// next stall is a new one.
     told_about: Option<i64>,
+    /// The `closes_at` of the hard bound the seat has already told the operator about. Same rule:
+    /// the same instant is the same news, and a reopen re-stamps `live_since_ms` so the next one is
+    /// news again.
+    told_close: Option<i64>,
 }
 
 /// The seat's ledger of the packages it opened. Every method is a stamp or a judgement over the
@@ -62,6 +68,7 @@ impl Ledger {
                     last_turn_ms: now,
                     worktree,
                     told_about: None,
+                    told_close: None,
                 },
             );
     }
@@ -122,6 +129,42 @@ impl Ledger {
             }
             e.told_about = Some(stall.due_ms);
             out.push((session.clone(), stall));
+        }
+        out
+    }
+
+    /// The packages this seat opened, by id. The seat forgot them when this process restarted -
+    /// the ledger is process-owned - so a package started by an earlier bridge is warned about by
+    /// nobody but the reaper.
+    pub fn sessions(&self) -> Vec<String> {
+        self.entries
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
+            .cloned()
+            .collect()
+    }
+
+    /// Every package of this seat's whose hard bound is inside the lead and not yet told about,
+    /// judged on the owner rows the caller read from the store. Taking one writes its instant down,
+    /// so the alert is one per episode and not one per pass: the same `closes_at` is the same news,
+    /// and only a reopen - which re-stamps `live_since_ms` - makes the next one worth saying.
+    pub fn take_closing_soon(&self, rows: &[OwnerRow], now: i64) -> Vec<(String, ClosingSoon)> {
+        let mut out = Vec::new();
+        let mut g = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        for o in rows {
+            let Some(e) = g.get_mut(&o.id) else {
+                // Not this seat's package: nobody here is owed a word about it.
+                continue;
+            };
+            let Some(soon) = closing_soon(o.live_since(), o.hard_ttl_ms, o.standing, now) else {
+                continue;
+            };
+            if e.told_close == Some(soon.closes_at) {
+                continue;
+            }
+            e.told_close = Some(soon.closes_at);
+            out.push((o.id.clone(), soon));
         }
         out
     }
@@ -474,5 +517,79 @@ mod tests {
     fn a_tree_that_is_no_repository_has_no_push_to_read() {
         let scratch = Scratch::new("not-a-repo");
         assert_eq!(pushed_ms(&scratch.0), None);
+    }
+
+    /// A package an hour from its hard bound is told about ONCE, not once a sweep: the same
+    /// `closes_at` is the same news. A reopen re-stamps `live_since_ms`, and the next instant is
+    /// worth saying again - which is why the key is the instant and not a flag.
+    #[test]
+    fn a_package_at_its_hard_bound_is_told_about_once() {
+        let day = 24 * 60 * 60 * 1000;
+        let opened = 10 * day;
+        let l = Ledger::new();
+        l.opened("s-1", None);
+        let mut row = letibot_tokencore::store::OwnerRow::live(
+            "s-1",
+            letibot_tokencore::store::OwnerKind::Package,
+            None,
+            opened,
+        );
+        row.hard_ttl_ms = Some(day);
+        // Two hours off: not news yet.
+        assert!(
+            l.take_closing_soon(&[row.clone()], opened + day - 2 * HOUR)
+                .is_empty(),
+            "a package two hours from its bound was already warned"
+        );
+        // Inside the lead: the word goes out.
+        let told = l.take_closing_soon(&[row.clone()], opened + day - HOUR);
+        assert_eq!(told.len(), 1, "an hour from its bound and nothing said");
+        assert_eq!(told[0].0, "s-1");
+        assert_eq!(told[0].1.closes_at, opened + day);
+        assert_eq!(told[0].1.in_ms, HOUR);
+        // The next pass, a minute on: the same instant is the same news.
+        assert!(
+            l.take_closing_soon(&[row.clone()], opened + day - HOUR + 60_000)
+                .is_empty(),
+            "the same bound was announced twice"
+        );
+        // A reopen moves the instant, and the new one is news again.
+        row.live_since_ms = Some(opened + day);
+        let again = l.take_closing_soon(&[row], opened + 2 * day - 60_000);
+        assert_eq!(again.len(), 1, "a reopened package's new bound went unsaid");
+        assert_eq!(again[0].1.closes_at, opened + 2 * day);
+    }
+
+    /// The exemption reads through the ledger, and so does ownership: a standing owner has no bound
+    /// to be warned about, and a row whose package this seat never opened is not this seat's word.
+    #[test]
+    fn a_standing_package_and_a_stranger_are_not_warned_about() {
+        let day = 24 * 60 * 60 * 1000;
+        let opened = 10 * day;
+        let at = opened + day - 60_000;
+        let l = Ledger::new();
+        l.opened("s-1", None);
+        let mut standing = letibot_tokencore::store::OwnerRow::live(
+            "s-1",
+            letibot_tokencore::store::OwnerKind::Package,
+            None,
+            opened,
+        );
+        standing.hard_ttl_ms = Some(day);
+        standing.standing = true;
+        assert!(
+            l.take_closing_soon(&[standing], at).is_empty(),
+            "a standing package was told a bound it does not have"
+        );
+        // The same row, a seat that never opened the package: it has no word to say about it.
+        let other = Ledger::new();
+        let mut row = letibot_tokencore::store::OwnerRow::live(
+            "s-1",
+            letibot_tokencore::store::OwnerKind::Package,
+            None,
+            opened,
+        );
+        row.hard_ttl_ms = Some(day);
+        assert!(other.take_closing_soon(&[row], at).is_empty());
     }
 }
