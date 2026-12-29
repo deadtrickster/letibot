@@ -4790,9 +4790,10 @@ fn claude_rows(entries: &[letibot_harnessd::claude_engine::Entry]) -> Vec<Value>
 }
 
 /// `GET /v1/sessions` - the operator's sessions panel: by default the top-level conversations with
-/// `/remote-control` on, the ones a remote operator can act on. Subagents, shadows, review work and
-/// unexposed sessions are left out. `?all=1` lists every row the head can see; `?archived=1` adds
-/// the archived exposed top-level ones.
+/// `/remote-control` on, the ones a remote operator can act on. Subagents, shadows, review work,
+/// unexposed sessions and anything archived are left out - both of the panel's store reads skip an
+/// archived row - so `?archived=1` shows through only beside `?all=1`, the head's own list, which
+/// it then widens to the archived top-level rows as well.
 fn sessions_route(stream: &mut TcpStream, server: &Server, path_and_query: &str) {
     match sessions_list_json(server, path_and_query) {
         Ok(body) => reply::json(stream, 200, None, &body),
@@ -4864,6 +4865,8 @@ fn panel_sessions(server: &Server) -> Result<Vec<Value>, String> {
 /// exposed, and the shape a conversation has - `is_operator_top_level`, the one test the launcher,
 /// the picker and the sidebar read, applied to the store's own row so the panel cannot disagree
 /// with them. A subagent, a shadow and the review queue's work are not a conversation to return to.
+/// An archived row is never named here either: `remote_control_sessions` and `list_sessions` each
+/// skip what is put away, whatever the caller asked `head_rows` for.
 fn panel_rows(
     store_path: &Path,
     rows: &[crate::fleet::HeadRow],

@@ -557,7 +557,9 @@ the panel and out of the picker: a subagent, a shadow and the review queue's own
 conversation to return to, and a session nobody exposed is not remote control's business. A panel
 that listed every row of the box was a task manager. `?all=1` is the escape for a caller that wants
 every row the head can see (still no subagent - `head_rows` has never listed one); `?archived=1`
-adds the archived ones, which are still only the exposed top-level ones.
+widens that escape and nothing else - it adds the top-level rows put out of sight, which the panel
+itself never lists, because both of its tests (`/remote-control` on, and the conversation shape)
+skip an archived row.
 
 `held` is the additive key a client reads before it offers Wake. It is `null` on every row a wake
 can act on - live or stopped, held by nobody, or held by a claim whose process is gone. It is an

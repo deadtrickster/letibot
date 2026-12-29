@@ -1018,6 +1018,50 @@ fn the_sessions_list_shows_a_stopped_session_and_the_live_one() {
     );
 }
 
+/// `?archived=1` does not widen the panel. Both of the panel's store reads skip an archived row,
+/// so the flag shows through only beside `?all=1`, where it adds the archived rows to the head's
+/// own list. A row a wake would refuse is not a conversation a remote operator can act on.
+#[test]
+fn an_archived_session_is_a_row_of_all_and_of_nothing_else() {
+    let _env = lock_env();
+    let world = World::start("lst-arch", vec![Script::Text("ok".into())]);
+    expose(&world);
+    const AWAY: &str = "s-head-archived";
+    stored_and_exposed(&world, AWAY, "put away");
+    Store::open(&world.store_path)
+        .expect("the store")
+        .set_archived(AWAY, true, Some("legacy, no owner row"))
+        .expect("the archive");
+    let addr = start_server(&world);
+    let ids = |path: &str| -> Vec<String> {
+        let (status, body) = call(addr, "GET", path, Some(TOKEN_A), None);
+        assert_eq!(status, 200, "{body}");
+        let v: Value = serde_json::from_str(&body).unwrap();
+        v["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|r| r["id"].as_str())
+            .map(str::to_string)
+            .collect()
+    };
+    let listed = |path: &str| ids(path).iter().any(|id| id == AWAY);
+    for path in ["/v1/sessions", "/v1/sessions?archived=1"] {
+        assert!(
+            !listed(path),
+            "`{path}` is the panel, and what is put away is not one of its rows"
+        );
+    }
+    assert!(
+        !listed("/v1/sessions?all=1"),
+        "`?all=1` alone is the head's list of what is in sight"
+    );
+    assert!(
+        listed("/v1/sessions?all=1&archived=1"),
+        "`?all=1&archived=1` is where the flag shows"
+    );
+}
+
 /// A session another live process holds says so in the list, with the holder: its box, its pid,
 /// when the claim was taken, and the holding daemon's folder when a runtime record places its
 /// pid. A dead claim is not held, and neither is a row its own daemon answers with: each is a
