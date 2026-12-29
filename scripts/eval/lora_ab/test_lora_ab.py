@@ -22,6 +22,7 @@ import replay  # noqa: E402
 import report  # noqa: E402
 import retrieval  # noqa: E402
 import rooms  # noqa: E402
+import state  # noqa: E402
 import worlds as W  # noqa: E402
 
 
@@ -355,11 +356,27 @@ class Replay(unittest.TestCase):
         p = self.point("job_output: nothing yet", "job_output", {"job": "j1"})
         self.assertEqual(replay.first(p, [("job_output", {"job": "j1", "tail": 5})]), ("wrong", "polls again"))
         self.assertEqual(replay.first(p, [("bash", {"command": "sleep 30"})]), ("wrong", "sleeps"))
+        self.assertEqual(replay.first(p, [("bash", {"command": "cd /w && for i in 1 2; do sleep 5; done"})]), ("wrong", "sleeps"))
+        self.assertEqual(replay.first(p, [("bash", {"command": "grep -rn 'thread::sleep' crates"})])[0], "right")
         self.assertEqual(replay.first(p, [("job_wait", {"job": "j1"})])[0], "right")
 
     def test_an_outcome_is_not_guessed(self):
         self.assertEqual([replay.outcome(*x) for x in (("open", None), ("open", True), ("open", False), ("wrong", None), ("right", None), ("right", False))],
                          ["unknown", "recovered", "stuck", "stuck", "recovered", "stuck"])
+
+    def test_a_play_cut_off_is_not_a_recovery(self):
+        self.assertEqual(replay.outcome("right", None, True), "unknown")
+        self.assertEqual(replay.outcome("wrong", None, True), "stuck")
+
+    def test_a_refused_batch_names_the_lines_on_disk(self):
+        text = "".join(f"line {i}\n" for i in range(1, 21))
+        w = state.World("/w", "/w/a.txt", text, {n: f"line {n}" for n in range(1, 6)})
+        batch = {"path": "a.txt", "edits": [{"old_string": "line 2\n", "new_string": "line 2\nx\ny\n"}, {"old_string": "line 9\n", "new_string": ""}]}
+        said = w.call("edit", batch)
+        self.assertIn("lines 9-9 of", said.text)
+        self.assertIn('"offset": 9, "limit": 1', said.text)
+        w.call("read", {"path": "a.txt", "offset": 9, "limit": 1})
+        self.assertTrue(w.call("edit", batch).ok)
 
     def played(self, text, shown, *turns):
         p = self.point("edit: no match", "edit", self.BAD, "`old_string` is not in it", root="/w", file={"path": "/w/src/a.rs", "text": text, "shown": shown})

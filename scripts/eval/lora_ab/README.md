@@ -109,6 +109,10 @@ timeouts and broken boxes are left out; one ordinary call in 60 is a control.
 - An edit is played for up to 4 turns and stops where a reply would need what the transcript does not show.
 - Any other kind is judged on its first turn: the board, the processes and the notes are not in a transcript.
 - The session and the arm get the same judge: `recovered`, `stuck` or `unknown`.
+- An edit whose play was cut off is `unknown`, however well it began: an arm that reads wide runs out of known lines
+  sooner, and must not gain by it.
+- After a change of the simulator or the judge, `rescore_replay.py` plays the stored turns again. It keeps the samples
+  that would have seen the same replies and drops the others, for the driver to take again.
 - Points where the session got stuck are picked for that, so any model does better than the session
   there. Read the difference between two arms, not between an arm and the session.
 

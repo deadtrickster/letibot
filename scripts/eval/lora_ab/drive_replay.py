@@ -100,7 +100,7 @@ def sample(door, p, arm, n, cap, end=float("inf")):
     started, seed = time.monotonic(), zlib.crc32(f"{p['id']}/{n}".encode())
     verdict, detail, done, stop, new, usages = play(p, lambda messages, i: turn(door, p, arm, messages, seed + i, cap, end))
     return {"kind": "replay", "arm": arm["name"], "id": p["id"], "sample": n, "fault": p["kind"], "from": p["family"], "session": zlib.crc32(p["session"].encode()), "real": p["real"], "real_detail": p["real_detail"],
-            "outcome": replay.outcome(verdict, done), "first": verdict, "reason": detail, "stop": stop, "turns": len(usages), "prompt_tokens": usages[0]["prompt_tokens"], "cached_tokens": (usages[0].get("prompt_tokens_details") or {}).get("cached_tokens"),
+            "outcome": replay.outcome(verdict, done, stop == "state unknown"), "first": verdict, "reason": detail, "stop": stop, "turns": len(usages), "prompt_tokens": usages[0]["prompt_tokens"], "cached_tokens": (usages[0].get("prompt_tokens_details") or {}).get("cached_tokens"),
             "prompt_per_second": round(usages[0]["timings"].get("prompt_per_second") or 0), "completion_tokens": sum(u["completion_tokens"] for u in usages), "resent": door.resent(), "seconds": round(time.monotonic() - started, 1), "transcript": new}
 
 
@@ -119,7 +119,7 @@ def main():
     p.add_argument("--shortest", action="store_true", help="shortest prefixes first, not rounds over the kinds")
     p.add_argument("--real", default="", choices=("", "stuck", "recovered"), help="only points where the session ended so")
     p.add_argument("--block", type=int, default=16, help="points an arm takes before the other arm has them")
-    p.add_argument("--until", help="HH:MM, the next one: no model turn starts later")
+    p.add_argument("--until", help="HH:MM, past already if less than 12 h ago: no model turn starts later")
     p.add_argument("--cells", type=int, default=10**9, help="tokens the points in flight may hold together, answers included")
     p.add_argument("--concurrency", type=int, default=1)
     p.add_argument("--max-tokens", type=int, default=8192)
@@ -140,7 +140,7 @@ def main():
     if a.until:
         now = datetime.datetime.now()
         at = now.replace(hour=int(a.until[:2]), minute=int(a.until[3:]), second=0)
-        end = (at if at > now else at + datetime.timedelta(days=1)).timestamp()
+        end = (at if at > now - datetime.timedelta(hours=12) else at + datetime.timedelta(days=1)).timestamp()
     arms = []
     for spec in a.arm or ["base"]:
         name, _, body = spec.partition("=")
@@ -189,7 +189,7 @@ def main():
                 j.result()
     if count["late"]:
         print(f"{count['late']} samples not taken: {'three errors in a row' if count['row'] >= 3 else a.until}", file=sys.stderr)
-    sys.exit(1 if count["bad"] else 0)
+    sys.exit(1 if count["bad"] or count["late"] else 0)
 
 
 if __name__ == "__main__":

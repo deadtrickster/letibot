@@ -214,6 +214,8 @@ class World:
             return fail("`edits` is empty", "give at least one step, or call `edit` with `old_string` and `new_string`.")
         disk = text = self.files[rel]
         shown, refused, count, first_at = dict(self.shown.get(rel, {})), [], 0, None
+        # Where each line of the buffer stands on disk, 0 for a line a step wrote: a refusal names the disk.
+        disk_of = list(range(1, len(disk.splitlines()) + 1))
         for n, st in enumerate(steps, 1):
             old, new = st.get("old_string"), st.get("new_string")
             anchor = st.get("insert_before") or st.get("insert_after")
@@ -244,12 +246,15 @@ class World:
                 first_at = lo if first_at is None else first_at
                 bad = self.uncovered(rel, lines, lo, hi, shown)
                 if any(bad):
-                    refused.append((n, bad))
+                    on_disk = tuple([disk_of[k - 1] for k in part if disk_of[k - 1]] for part in bad)
+                    span = [d for d in disk_of[lo - 1:hi] if d]
+                    refused.append((n, on_disk if any(on_disk) else bad, (lo, hi), (span[0], span[-1]) if span else (lo, hi)))
                     break
             after = text.replace(needle, new)
             count += hits
             shown = self.reseat(shown, text, after)
-            f, _, last = span_of(text, after)
+            f, last_b, last = span_of(text, after)
+            disk_of = disk_of[:f - 1] + [0] * (last - f + 1) + disk_of[last_b:]
             al = after.splitlines()
             shown.update({k: al[k - 1] for k in range(max(1, f - CONTEXT), min(last + CONTEXT, len(al)) + 1)})
             text = after
@@ -286,13 +291,16 @@ class World:
             if hit:
                 body += ("a search answer showed those lines once, and what is there now is not what that answer showed. ")
             return fail(self.why(path, *bad), body + (been + " " if been else "") + call(bad) + ". Nothing was written.")
-        what = ("lines this session has not been shown" if any(b[0] for _, b in refused)
+        what = ("lines this session has not been shown" if any(b[0] for _, b, *_ in refused)
                 else "lines that changed since this session was shown them")
-        names = " and ".join(str(n) for n, _ in refused)
+        names = " and ".join(str(n) for n, *_ in refused)
         body = ("A batch is all-or-nothing: no step is applied unless every one of them is allowed. Each refused step's "
                 "lines stand as they are on disk now; `read` each range, then try the batch again.")
-        for n, bad in refused:
-            body += f"\n\nstep {n} of {total} is refused: {self.why(path, *bad)}. {call(bad)}"
+        for n, bad, inside, named in refused:
+            body += f"\n\nstep {n} of {total} is refused: {self.why(path, *bad)}. {call([named])}"
+            if inside != named:
+                body += (f" ({inside[0]}-{inside[1]} is the numbering inside this batch; {named[0]}-{named[1]} is the file on disk, "
+                         "which is what `read` is aimed at)")
         return fail(f"steps {names} of {total} replace {what}", body + (f"\n\n{been}" if been else "") + "\n\nNothing was written.")
 
     def no_match(self, path, text, needle, n, total, batch):

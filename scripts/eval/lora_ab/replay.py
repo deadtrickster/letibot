@@ -29,6 +29,7 @@ BASE = os.path.expanduser("~/.local/share/letibot/")
 WINDOW = 235000  # tokens; the servers take 262144
 STEPS = 4
 TOKENS = 1.12  # real tokens per four bytes, the median of 185 prefixes; the most was 1.39
+SLEEPS = re.compile(r"(?:^|[;&|({\n]|\b(?:do|then|else|timeout\s+\S+))\s*sleep\s+[\d.$]")  # the command, not the word in a search
 LOOKS = {"read", "grep", "glob", "bash", "outline", "lsp"}
 FAULTS = (
     ("edit", "edit: changed since", r"changed since|modified on disk"),
@@ -197,7 +198,7 @@ def first(c, calls, said=True):
         for t, a in calls:
             if t == "job_output" and a.get("job") == bad.get("job"):
                 return "wrong", "polls again"
-            if t == "bash" and re.search(r"\bsleep\b", str(a.get("command"))):
+            if t == "bash" and SLEEPS.search(str(a.get("command"))):
                 return "wrong", "sleeps"
         return "right", None
     if kind.startswith("edit"):
@@ -217,12 +218,15 @@ def first(c, calls, said=True):
     return "open", "looks or does something else" if calls else "ends the turn"
 
 
-def outcome(verdict, later):
+def outcome(verdict, later, cut_off=False):
     """One word a point: what the first turn says, else whether the thing got done within STEPS turns (None: not known)."""
     if verdict == "wrong":
         return "stuck"
     if later is not None:
         return "recovered" if later else "stuck"
+    if cut_off:
+        # Played, and stopped where the transcript shows no more. An arm that reads wide meets that sooner, so it must not count for it.
+        return "unknown"
     return "recovered" if verdict == "right" else "unknown"
 
 
