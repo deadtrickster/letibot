@@ -426,6 +426,13 @@ because sshd runs it with no login shell at all.
 `hosts {probe: true}` reports the mise version and `mise ls --current` in the host's root **instead of** *cargo
 on PATH* - on a host with mise that question has no meaning - and falls back to `PATH` without it.
 
+The same round trip counts the host's **firecode taps** (`/sys/class/net/fccode*`, and which of them carry a
+guest) and reports them as a `vm slots:` line: `8, 6 free`, `8, none free - 8 hold a guest`, or `none - no tap
+was ever made here`. That is the fact a start needs before it commits to a two-minute boot, and the placement
+service carries it into the snapshot as `vm_free` (the same read, without ssh, for this box: `crates/tools/src/firecode/taps.rs`).
+A machine with no `/sys/class/net` - a Mac - answers no tap line, and **silence is not zero taps**: an unread
+fact moves nothing and refuses nothing.
+
 ## The build cache: one compile cache and one cargo home per machine
 
 A session placed on a host gets a private `$HOME` there, so `cargo` finds no `~/.cargo/config.toml` of the

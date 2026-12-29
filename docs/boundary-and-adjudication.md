@@ -1223,10 +1223,16 @@ default = "vm"      # vm (the default) or host
   start is refused by name at the open, because reporting `host` would say a placement nobody
   chose.
 - **A machine that cannot start a VM runs the seat here, with one warning.** `firecode` absent,
-  `firecode doctor` failing, no `/dev/kvm`: the session still starts, on the host, and the reason
-  is one `seat_host` row - not an error and not a card, because a package that refuses to start is
-  a package somebody switches off. A daemon already holding the folder decides for a start that
-  asked for nothing, so joining one is never refused over this default.
+  `firecode doctor` failing, no `/dev/kvm`, or **every firecode tap held** - the box's `fccode*`
+  interfaces with carrier, which counts a guest that died without giving its tap back: the session
+  still starts, on the host, and the reason is one `seat_host` row - not an error and not a card,
+  because a package that refuses to start is a package somebody switches off. The tap count is read
+  off `/sys/class/net` and firecode's own run records (`crates/tools/src/firecode/taps.rs`) before
+  anything is booted, so a start that would queue for minutes and die in `firecode up` never starts.
+  A start that ASKED for the VM is not moved in silence: it is refused, naming who holds the taps,
+  with `vm: false` as the way out. A daemon already holding the folder decides for a start that
+  asked for nothing, so joining one is never refused over this default - a session joining a VM
+  that is already up needs no tap of its own.
 - **The way back is `host`**: a VM seat carries one tool that runs ONE command on this machine,
   under a host seat's own adjudication - `automode` is that point, so the card that a host seat
   would raise is raised. That is how "help me set up ssh" or a shell profile keeps working from
