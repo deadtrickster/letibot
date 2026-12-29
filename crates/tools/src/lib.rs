@@ -217,9 +217,16 @@ pub fn with_session_tools(
         builtins::skill::SkillTool::new(skills.clone()).with_seat(skill_seat),
     ))?;
     reg.register(Box::new(builtins::lsp::LspTool::new(lsp)))?;
+    // Both task doors ask the box's own taps whether a `where: firecode` child has a slot, so a
+    // box whose every tap carries a guest moves the child to the parent's boundary instead of
+    // starting a boot that waits minutes to die in `firecode up`. A registry built by hand keeps
+    // `None` - no facts, no move - which is what keeps those tests box-independent.
+    let vm_taps: std::sync::Arc<dyn builtins::task::VmCapacity> =
+        std::sync::Arc::new(firecode::taps::Here);
     reg.register(Box::new(
         builtins::task::TaskTool::new(task_runner.clone())
             .with_skills(skills.clone())
+            .with_capacity(vm_taps.clone())
             .with_roles(reach.roles.clone()),
     ))?;
     // `task_result` is seated with `task` and never without it: a handle that nothing can
@@ -246,6 +253,7 @@ pub fn with_session_tools(
     reg.register(Box::new(
         builtins::task::TaskStartTool::new(task_runner)
             .with_skills(skills)
+            .with_capacity(vm_taps)
             .with_roles(reach.roles),
     ))?;
     // The merge queue, read: what a repository's queue runs before landing and what its

@@ -15,6 +15,12 @@ use crate::runtime::{Invocation, InvokeCtx, Tool};
 pub use crate::schema::Downgrade;
 use crate::schema::{Access, ToolSchema};
 
+/// What a `where: firecode` call asks before it commits to a boot: does this box have a free VM
+/// slot NOW. This is [`crate::firecode::taps::Source`], named for the question the tool asks it,
+/// so a caller hands in a count rather than reading `/sys/class/net` from inside a spawn: the
+/// daemon passes [`crate::firecode::taps::Here`], a test passes the `Capacity` it built.
+pub use crate::firecode::taps::Source as VmCapacity;
+
 /// Where a subagent runs.
 /// Not `Copy`: a placement may carry a host name, and a name is a `String`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -63,19 +69,43 @@ fn placement_seam(placement: &Placement) -> String {
     }
 }
 
+/// What `where` asked and what this box can honour.
+struct Where {
+    placement: Placement,
+    /// Somebody SAID `where`. `false` is the default placement, which nobody chose and a spawn
+    /// may then let `[seat] default` answer.
+    asked: bool,
+    /// The child was moved off what the caller asked for, and this is the sentence that says so.
+    /// One cause today: `where: firecode` on a box whose every tap is held, where the boot would
+    /// wait minutes to die in `firecode up` instead of working here now.
+    moved: Option<String>,
+}
+
 /// The `where` argument, refused when it cannot be honoured here: nothing is spawned and the
 /// refusal names `host` as the way on. `firecode` is the CLI to look for when the caller names
 /// one; the hosts are passed in so a test can say which file, and so are the provider doors, which
 /// a refusal reads for the reason [`provider_not_a_host`] gives.
+///
+/// A VM on THIS box is asked one thing more: whether a tap is free for it. A box with a firecode
+/// that cannot take a guest is not a reason to stop the work, so the child moves to the parent's
+/// boundary and the answer says which fact moved it - see [`no_free_vm`]. The taps of another
+/// machine are that machine's business and are never read from here.
 #[allow(clippy::result_large_err)] // Invocation is the failed row the caller shows; boxing it reshapes the tool API
 fn placement_arg(
     args: &serde_json::Value,
     firecode: Option<&std::path::Path>,
     hosts: &crate::remote::Hosts,
     providers: &[String],
-) -> Result<(Placement, bool), Invocation> {
+    capacity: Option<&dyn VmCapacity>,
+) -> Result<Where, Invocation> {
     let placement = match args.get("where").and_then(|v| v.as_str()) {
-        None => return Ok((Placement::Host, false)),
+        None => {
+            return Ok(Where {
+                placement: Placement::Host,
+                asked: false,
+                moved: None,
+            });
+        }
         Some(w) => Placement::parse(w).map_err(|e| {
             Invocation::failed(
                 "`where` was not understood",
@@ -99,6 +129,18 @@ fn placement_arg(
             ),
         ));
     }
+    // The CLI is there; the question is whether it has room NOW.
+    if placement == Placement::Firecode
+        && let Some(said) = no_free_vm(capacity)
+    {
+        return Ok(Where {
+            placement: Placement::Host,
+            // Still `asked`: a spawn that sees an unasked placement applies `[seat] default`,
+            // which here is `vm`, and boots the VM this one just declined.
+            asked: true,
+            moved: Some(said),
+        });
+    }
     if let Some(name) = placement.host()
         && hosts.get(name).is_none()
     {
@@ -116,7 +158,29 @@ fn placement_arg(
             ),
         ));
     }
-    Ok((placement, true))
+    Ok(Where {
+        placement,
+        asked: true,
+        moved: None,
+    })
+}
+
+/// The sentence naming a firecode shortage on this box, or `None` when a tap is free or nothing
+/// answers. Only a SHORTAGE moves a start: a box with no tap at all is not out of capacity, it is
+/// a firecode that cannot take guests, and that is firecode's own refusal to explain rather than
+/// a fact to route around. No facts never moves anything - a wrong refusal stops work a boot
+/// would have finished.
+fn no_free_vm(capacity: Option<&dyn VmCapacity>) -> Option<String> {
+    let c = VmCapacity::capacity(capacity?)?;
+    if !c.full() {
+        return None;
+    }
+    let mut said = format!("no free firecode tap on this box: {}", c.busy_line());
+    let holders = c.holders();
+    if !holders.is_empty() {
+        said = format!("{said}; held by {}", holders.join("; "));
+    }
+    Some(said)
 }
 
 /// The refusal plus one sentence when the word names a provider door: `where: host:NAME` and
@@ -148,11 +212,14 @@ fn provider_not_a_host<'a>(word: &str, providers: &'a [String]) -> Option<&'a St
 
 /// The `verify` argument: an acceptance check firecode runs after a VM-placed child finishes
 /// ([`TaskSpec::vm_verify`]). Refused off a VM, where nothing would run it - taking it silently
-/// would leave the caller believing in a gate that does not exist.
+/// would leave the caller believing in a gate that does not exist. `moved` is the sentence naming
+/// why the child is not in the VM it asked for, when this box moved it: the advice "add
+/// `where: firecode`" is advice the caller already took.
 #[allow(clippy::result_large_err)] // Invocation is the failed row the caller shows; boxing it reshapes the tool API
 fn verify_arg(
     args: &serde_json::Value,
     placement: &Placement,
+    moved: Option<&str>,
 ) -> Result<Option<String>, Invocation> {
     let Some(v) = args
         .get("verify")
@@ -163,12 +230,25 @@ fn verify_arg(
         return Ok(None);
     };
     if *placement != Placement::Firecode {
-        return Err(Invocation::failed(
-            "`verify` needs `where: firecode`",
-            "the check is run by firecode, after the child finishes and before its VM stops; \
-             a child on the host has no VM to run it in. Nothing was spawned. Add `where: \
-             firecode`, or leave `verify` out and check the child's work yourself.",
-        ));
+        let (head, hint) = match moved {
+            Some(said) => (
+                "`verify` needs a VM, and this box has none for this child",
+                format!(
+                    "the check is run by firecode, after the child finishes and before its VM \
+                     stops, and this child has no VM to run it in: {said}. Nothing was spawned. \
+                     Leave `verify` out and check the child's work yourself, or start again when \
+                     a tap is free."
+                ),
+            ),
+            None => (
+                "`verify` needs `where: firecode`",
+                "the check is run by firecode, after the child finishes and before its VM stops; \
+                 a child on the host has no VM to run it in. Nothing was spawned. Add `where: \
+                 firecode`, or leave `verify` out and check the child's work yourself."
+                    .to_string(),
+            ),
+        };
+        return Err(Invocation::failed(head, hint));
     }
     if let Some(why) = verify_placeholder(v, &a_program_here) {
         return Err(Invocation::failed(
@@ -1757,6 +1837,11 @@ pub struct TaskTool {
     /// The provider doors a refusal names when the caller typed one where a host belongs - see
     /// [`TaskTool::with_providers`]. `None` is [`crate::providers::names`], the operator's file.
     providers: Option<Vec<String>>,
+    /// The box's VM slots a `where: firecode` call is asked about - see
+    /// [`TaskTool::with_capacity`]. `None` is no facts, which moves nothing: a registry built by
+    /// hand boots as it always did instead of reading `/sys/class/net` on the machine the test
+    /// runs on. The daemon passes the real taps.
+    capacity: Option<Arc<dyn VmCapacity>>,
     /// The skills corpus a call's `skills` names are checked against. `None` in a registry a
     /// test built by hand: a call that names one is then refused rather than spawned with a
     /// list nothing could vouch for.
@@ -1774,6 +1859,7 @@ impl TaskTool {
             firecode_bin: None,
             hosts: None,
             providers: None,
+            capacity: None,
             skills: None,
             roles: Vec::new(),
         }
@@ -1795,6 +1881,14 @@ impl TaskTool {
     /// Check `where: firecode` against `bin` rather than the host's `$FIRECODE_BIN`/PATH.
     pub fn with_firecode_bin(mut self, bin: impl Into<std::path::PathBuf>) -> Self {
         self.firecode_bin = Some(bin.into());
+        self
+    }
+
+    /// Ask `capacity` whether this box has a free VM tap before a `where: firecode` child commits
+    /// to a boot. Production passes [`crate::firecode::taps::Here`]; a test passes the count it
+    /// wants, so the placement is decided on a stated answer and not on the box.
+    pub fn with_capacity(mut self, capacity: Arc<dyn VmCapacity>) -> Self {
+        self.capacity = Some(capacity);
         self
     }
 
@@ -1973,16 +2067,22 @@ impl Tool for TaskTool {
                 }
             },
         };
-        let (placement, placement_asked) = match placement_arg(
+        let asked_where = match placement_arg(
             args,
             self.firecode_bin.as_deref(),
             &hosts_of(&self.hosts),
             &providers_of(&self.providers),
+            self.capacity.as_deref(),
         ) {
-            Ok(p) => p,
+            Ok(w) => w,
             Err(refused) => return refused,
         };
-        let vm_verify = match verify_arg(args, &placement) {
+        let placement = asked_where.placement;
+        let placement_asked = asked_where.asked;
+        // Why the child is not where the caller asked for it, when it is not. Said in the answer
+        // below: a parent that is not told goes on believing the work runs in a VM.
+        let moved_off = asked_where.moved;
+        let vm_verify = match verify_arg(args, &placement, moved_off.as_deref()) {
             Ok(v) => v,
             Err(refused) => return refused,
         };
@@ -1996,8 +2096,15 @@ impl Tool for TaskTool {
         if vm_repo.is_some() && placement != Placement::Firecode {
             return Invocation::failed(
                 "`repo` names the repository a VM copies, and this child is not placed in one",
-                "add `where: firecode`, or drop `repo` — a child on the host works in your own \
-                 tree, and `task_start` takes `repo` for a worktree.",
+                match &moved_off {
+                    Some(said) => format!(
+                        "this box moved the child off the VM it asked for: {said}. Nothing was \
+                         spawned. Drop `repo`, or start again when a tap is free."
+                    ),
+                    None => "add `where: firecode`, or drop `repo` — a child on the host works \
+                             in your own tree, and `task_start` takes `repo` for a worktree."
+                        .to_string(),
+                },
             );
         }
         // When the child's answer reaches the model - refused by name before anything
@@ -2183,6 +2290,12 @@ impl Tool for TaskTool {
             Some(said) => format!("\n\n{said}"),
             None => String::new(),
         };
+        // And the same for a placement this box moved: the child is not in the VM its parent
+        // briefed it for, and the sentence names the fact that moved it.
+        let off_vm = match &moved_off {
+            Some(said) => format!("  placement: {said}, so the child runs on this box.\n"),
+            None => String::new(),
+        };
         // A child in a tree of its own sees that tree only, so a brief that points it at a sibling's
         // artifacts is refused reads the parent never hears about.
         let child_root = match &placed {
@@ -2206,7 +2319,7 @@ impl Tool for TaskTool {
             ),
             format!(
                 // Running and unwaited is the envelope's; the `task_result` call is `next`'s.
-                "started subagent `{label}` as `{}`.\n  subtask: {}\n{place}\n{}",
+                "started subagent `{label}` as `{}`.\n  subtask: {}\n{place}{off_vm}\n{}",
                 match &spec.model {
                     // The model is named when the child was given one - a spawn that
                     // prints only the role would leave the reader to guess which model is
@@ -2434,6 +2547,9 @@ pub struct TaskStartTool {
     hosts: Option<crate::remote::Hosts>,
     /// The provider doors a refusal names - see [`TaskTool::with_providers`].
     providers: Option<Vec<String>>,
+    /// The box's VM slots a `where: firecode` call is asked about - see
+    /// [`TaskTool::with_capacity`]; `None` is no facts, which moves nothing.
+    capacity: Option<Arc<dyn VmCapacity>>,
     /// The skills corpus a call's `skills` names are checked against - see
     /// [`TaskTool::with_skills`].
     skills: Option<Arc<crate::builtins::skill::SkillRegistry>>,
@@ -2448,6 +2564,7 @@ impl TaskStartTool {
             firecode_bin: None,
             hosts: None,
             providers: None,
+            capacity: None,
             skills: None,
             roles: Vec::new(),
         }
@@ -2462,6 +2579,13 @@ impl TaskStartTool {
     /// Check `where: firecode` against `bin` rather than the host's `$FIRECODE_BIN`/PATH.
     pub fn with_firecode_bin(mut self, bin: impl Into<std::path::PathBuf>) -> Self {
         self.firecode_bin = Some(bin.into());
+        self
+    }
+
+    /// Ask `capacity` whether this box has a free VM tap before a `where: firecode` child commits
+    /// to a boot - see [`TaskTool::with_capacity`].
+    pub fn with_capacity(mut self, capacity: Arc<dyn VmCapacity>) -> Self {
+        self.capacity = Some(capacity);
         self
     }
 
@@ -2565,16 +2689,21 @@ impl Tool for TaskStartTool {
         };
         // Checked before the worktree is arranged: a refusal here leaves nothing behind.
         let firecode = self.firecode_bin.as_deref();
-        let (placement, placement_asked) = match placement_arg(
+        let asked_where = match placement_arg(
             args,
             firecode,
             &hosts_of(&self.hosts),
             &providers_of(&self.providers),
+            self.capacity.as_deref(),
         ) {
-            Ok(p) => p,
+            Ok(w) => w,
             Err(refused) => return refused,
         };
-        let vm_verify = match verify_arg(args, &placement) {
+        let placement = asked_where.placement;
+        let placement_asked = asked_where.asked;
+        // The child moved off the VM it asked for, and the fact that moved it, said in the answer.
+        let moved_off = asked_where.moved;
+        let vm_verify = match verify_arg(args, &placement, moved_off.as_deref()) {
             Ok(v) => v,
             Err(refused) => return refused,
         };
@@ -2837,6 +2966,12 @@ impl Tool for TaskStartTool {
             true => String::new(),
             false => placement_seam(&spec.placement),
         };
+        // The child is not in the VM its caller asked for, and the answer says which fact moved
+        // it - the worktree lines above say where it is instead.
+        let off_vm = match &moved_off {
+            Some(said) => format!("  placement: {said}, so the child runs on this box.\n"),
+            None => String::new(),
+        };
         // The build here is not the gate's build, when a cargo config above the tree says so:
         // said in the answer as well as in the brief, because it is the parent who reads this.
         let build_line = match handle.placement.main_tree {
@@ -2864,9 +2999,10 @@ impl Tool for TaskStartTool {
             ),
             format!(
                 "started subagent `{}` as `{}` in {}.\n  subtask: {}\n  path: {}\n  \
-                 branch: {}\n  base: {}\n{seam_line}{build_line}\nThe branch is the deliverable and \
-                 is NOT pushed; it is to be landed by a merge queue. {} A child in the wrong \
-                 PLACE is corrected with `task_message`, not killed: killing is for wrong work.",
+                 branch: {}\n  base: {}\n{off_vm}{seam_line}{build_line}\nThe branch is the \
+                 deliverable and is NOT pushed; it is to be landed by a merge queue. {} A child \
+                 in the wrong PLACE is corrected with `task_message`, not killed: killing is for \
+                 wrong work.",
                 label,
                 match &spec.model {
                     Some(m) => format!("{m} (as a {})", spec.role),

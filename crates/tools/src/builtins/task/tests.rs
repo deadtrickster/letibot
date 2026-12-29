@@ -4025,3 +4025,258 @@ fn the_interrupts_id_names_the_act_and_carries_an_ancestors_handle() {
         "ancestor-a1b2c3d4"
     );
 }
+
+// ---------------------------------------------------------------------------
+// `where: firecode` asks the box whether a tap is free before the child commits to a boot.
+// ---------------------------------------------------------------------------
+
+/// The box's VM taps, as the test states them. `None` is a box that answers nothing about itself,
+/// which is what a registry built without `with_capacity` holds and what the real reader answers
+/// beside a firecode it cannot resolve.
+struct Taps(Option<crate::firecode::taps::Capacity>);
+
+impl crate::firecode::taps::Source for Taps {
+    fn capacity(&self) -> Option<crate::firecode::taps::Capacity> {
+        self.0.clone()
+    }
+}
+
+/// A box with `n` taps, `busy` of them held. The holders are left out: who holds a slot is another
+/// sentence, and `busy` counts the taps that carry a guest, whichever measure is higher.
+fn box_with(n: usize, busy: usize) -> crate::firecode::taps::Capacity {
+    let taps: Vec<String> = (1..=n).map(|i| format!("fccode{i}")).collect();
+    let held: Vec<String> = taps.iter().take(busy).cloned().collect();
+    crate::firecode::taps::Capacity {
+        taps,
+        held: held.clone(),
+        live: busy,
+        carrier: held,
+        vms: Vec::new(),
+    }
+}
+
+/// Records each spawn's spec, so a placement is read back rather than inferred from prose.
+#[derive(Default)]
+struct Spawned(std::sync::Mutex<Vec<TaskSpec>>);
+
+impl TaskRunner for Spawned {
+    fn start(&self, _prompt: &str, spec: &TaskSpec) -> Result<String, String> {
+        let mut g = self.0.lock().unwrap();
+        g.push(spec.clone());
+        Ok(format!("sub-{}", g.len()))
+    }
+    fn collect(&self, _handle: &str, _timeout: std::time::Duration) -> TaskStatus {
+        TaskStatus::Unknown
+    }
+    fn started(&self) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+/// One `task` call against a box whose taps are `capacity`, with a firecode CLI present, handing
+/// back what was spawned (nothing, when the call was refused) and what the answer said.
+fn task_on(
+    capacity: Option<crate::firecode::taps::Capacity>,
+    args: &str,
+) -> (Vec<TaskSpec>, String) {
+    use crate::runtime::{Registry, ToolRuntime};
+    use letibot_transcript::ToolCall;
+
+    let d = crate::backend::tempdir::TempDir::new();
+    let stub = d.path().join("firecode");
+    crate::testing::write_stub(&stub, "#!/bin/sh\n");
+    let spawned = Arc::new(Spawned::default());
+    let mut tool = TaskTool::new(spawned.clone()).with_firecode_bin(&stub);
+    if let Some(c) = capacity {
+        tool = tool.with_capacity(Arc::new(Taps(Some(c))));
+    }
+    let mut reg = Registry::new();
+    reg.register(Box::new(tool)).unwrap();
+    let backend = crate::backend::HostBackend::new(d.path()).unwrap();
+    let rt = ToolRuntime::new(reg, Box::new(backend));
+    let said = rt.invoke(
+        "t1",
+        &ToolCall {
+            id: "c0".into(),
+            name: "task".into(),
+            arguments: args.into(),
+        },
+        &mut crate::NullToolSink,
+    );
+    (spawned.0.lock().unwrap().clone(), said.render())
+}
+
+/// Every tap held: the child runs in the parent's boundary and the answer names the shortage. The
+/// boot would wait minutes for a slot and die in `firecode up`; the work here does not. The spec
+/// keeps `placement_asked`, because a spawn that reads an unasked placement applies
+/// `[seat] default` - `vm` unless the file says otherwise - and would boot the VM just declined.
+#[test]
+fn a_vm_child_with_no_free_tap_runs_on_the_box_and_says_which_fact_moved_it() {
+    let (spawned, said) = task_on(
+        Some(box_with(8, 8)),
+        r#"{"prompt": "do the work", "where": "firecode"}"#,
+    );
+    assert_eq!(spawned.len(), 1, "the work still started: {said}");
+    assert_eq!(spawned[0].placement, Placement::Host, "{said}");
+    assert!(spawned[0].placement_asked, "{said}");
+    assert!(
+        said.contains("no free firecode tap on this box"),
+        "the parent is told why its VM is a host child: {said}"
+    );
+    assert!(
+        said.contains("8 of 8"),
+        "with the box's own numbers: {said}"
+    );
+}
+
+/// A tap free: the caller gets the VM it asked for and the answer says nothing about a move.
+#[test]
+fn a_free_tap_keeps_the_vm_the_caller_asked_for() {
+    let (spawned, said) = task_on(
+        Some(box_with(8, 2)),
+        r#"{"prompt": "do the work", "where": "firecode"}"#,
+    );
+    assert_eq!(spawned.len(), 1);
+    assert_eq!(spawned[0].placement, Placement::Firecode, "{said}");
+    assert!(
+        !said.contains("placement:"),
+        "nothing moved, so nothing is said about a move: {said}"
+    );
+}
+
+/// A box that answers nothing about its taps moves nothing and refuses nothing: no facts is a
+/// reason to boot as before, not a reason to stop work. A box with no tap at all is the same case
+/// for this door - firecode itself says "none, gone after a reboot", and nothing frees one by
+/// waiting. A registry built without `with_capacity` is the first case.
+#[test]
+fn a_box_that_answers_nothing_about_its_taps_moves_nothing() {
+    for capacity in [None, Some(box_with(0, 0))] {
+        let (spawned, said) = task_on(
+            capacity.clone(),
+            r#"{"prompt": "do the work", "where": "firecode"}"#,
+        );
+        assert_eq!(spawned.len(), 1, "{said}");
+        assert_eq!(spawned[0].placement, Placement::Firecode, "{said}");
+        assert!(!said.contains("placement:"), "{said}");
+    }
+}
+
+/// `verify` is run by firecode and this child has no VM. The advice "add `where: firecode`" is
+/// advice the caller already took, so the refusal names the shortage instead - and still refuses,
+/// rather than spawning a child whose gate silently does not exist.
+#[test]
+fn a_verify_on_a_moved_child_names_the_shortage_not_the_advice_already_taken() {
+    let (spawned, said) = task_on(
+        Some(box_with(8, 8)),
+        r#"{"prompt": "do the work", "where": "firecode", "verify": "cargo test --workspace"}"#,
+    );
+    assert!(
+        spawned.is_empty(),
+        "nothing spawns for a gate nothing can run: {said}"
+    );
+    assert!(
+        said.contains("no free firecode tap on this box"),
+        "the shortage is what is missing here: {said}"
+    );
+    assert!(
+        !said.contains("Add `where: firecode`"),
+        "that is advice the caller took: {said}"
+    );
+    // And the unmoved case keeps the advice it always gave.
+    let (_, said) = task_on(
+        None,
+        r#"{"prompt": "do the work", "verify": "cargo test --workspace"}"#,
+    );
+    assert!(said.contains("Add `where: firecode`"), "{said}");
+}
+
+/// `task_start` asks the same question before it arranges anything, and its answer says the child
+/// runs on this box: a worktree cut for a guest that cannot boot is a tree nobody works in.
+#[test]
+fn task_start_moves_off_a_full_box_and_says_which_fact_moved_it() {
+    use crate::runtime::{Registry, ToolRuntime};
+    use letibot_transcript::ToolCall;
+
+    /// The runner arranges the tree and records the spec it was given.
+    #[derive(Default)]
+    struct PlacedAt {
+        specs: std::sync::Mutex<Vec<TaskSpec>>,
+        tree: std::sync::Mutex<Option<std::path::PathBuf>>,
+    }
+
+    impl TaskRunner for PlacedAt {
+        fn start(&self, _p: &str, spec: &TaskSpec) -> Result<String, String> {
+            self.specs.lock().unwrap().push(spec.clone());
+            Ok("sub-1".into())
+        }
+        fn collect(&self, _h: &str, _t: std::time::Duration) -> TaskStatus {
+            TaskStatus::Unknown
+        }
+        fn start_worktree(
+            &self,
+            _p: &str,
+            spec: &TaskSpec,
+            _w: &WorktreeSpec,
+        ) -> Result<WorktreeHandle, String> {
+            self.specs.lock().unwrap().push(spec.clone());
+            let path = self
+                .tree
+                .lock()
+                .unwrap()
+                .clone()
+                .expect("the test named the tree")
+                .display()
+                .to_string();
+            Ok(WorktreeHandle {
+                handle: "sub-1".into(),
+                placement: WorktreePlacement {
+                    path,
+                    branch: "agent/full-box".into(),
+                    base_sha: "deadbeef".into(),
+                    main_tree: false,
+                },
+            })
+        }
+    }
+
+    let d = crate::backend::tempdir::TempDir::new();
+    let stub = d.path().join("firecode");
+    crate::testing::write_stub(&stub, "#!/bin/sh\n");
+    let tree = d.path().join("wt");
+    std::fs::create_dir_all(&tree).unwrap();
+    let placed = Arc::new(PlacedAt {
+        specs: std::sync::Mutex::new(Vec::new()),
+        tree: std::sync::Mutex::new(Some(tree)),
+    });
+    let mut reg = Registry::new();
+    reg.register(Box::new(
+        TaskStartTool::new(placed.clone())
+            .with_firecode_bin(&stub)
+            .with_capacity(Arc::new(Taps(Some(box_with(8, 8))))),
+    ))
+    .unwrap();
+    let backend = crate::backend::HostBackend::new(d.path()).unwrap();
+    let rt = ToolRuntime::new(reg, Box::new(backend));
+    let said = rt
+        .invoke(
+            "t1",
+            &ToolCall {
+                id: "c0".into(),
+                name: "task_start".into(),
+                arguments: r#"{"prompt": "do the work", "slug": "full-box", "where": "firecode"}"#
+                    .into(),
+            },
+            &mut crate::NullToolSink,
+        )
+        .render();
+
+    let specs = placed.specs.lock().unwrap().clone();
+    assert_eq!(specs.len(), 1, "the child started, on the box: {said}");
+    assert_eq!(specs[0].placement, Placement::Host, "{said}");
+    assert!(
+        said.contains("no free firecode tap on this box"),
+        "and the parent reads why: {said}"
+    );
+    // The VM's seam line is not there: the child's work is the tree, not a copy in a guest.
+    assert!(!said.contains("seam:"), "{said}");
+}

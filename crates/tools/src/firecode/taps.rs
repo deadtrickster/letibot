@@ -129,6 +129,23 @@ pub fn here() -> Option<Capacity> {
     capacity(Path::new("/sys/class/net"), &runs, Path::new("/proc"))
 }
 
+/// Where a caller reads the box's VM capacity, so a start is decided on a stated answer and not
+/// on whatever `/sys/class/net` holds on the machine the test runs on. Production hands in
+/// [`Here`]; a test hands in a `Capacity` it built itself.
+pub trait Source: Send + Sync {
+    /// `None` is no facts, and no facts moves nothing and refuses nothing.
+    fn capacity(&self) -> Option<Capacity>;
+}
+
+/// The box this runs on. The production [`Source`], and the one place a start asks [`here`].
+pub struct Here;
+
+impl Source for Here {
+    fn capacity(&self) -> Option<Capacity> {
+        here()
+    }
+}
+
 /// The same facts for the three directories a test names. `None` when the taps cannot be listed
 /// or firecode's `runs/` is not there: half a picture refuses nothing.
 pub fn capacity(net_dir: &Path, runs_dir: &Path, proc_dir: &Path) -> Option<Capacity> {
