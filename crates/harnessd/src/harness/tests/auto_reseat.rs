@@ -367,7 +367,7 @@ fn pin_rows(h: &Harness) -> usize {
 }
 
 #[test]
-fn a_changed_skill_pin_is_not_sent_until_the_rebuild() {
+fn a_changed_skill_pin_is_said_once_and_the_first_turn_stays() {
     let dir = Scratch::new("auto-reseat-pin");
     let mut h = repinned(&dir, QUEUE);
     let was = h.prefix.clone();
