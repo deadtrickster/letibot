@@ -38,7 +38,7 @@ not for one session (`docs/remote-control.md:657-660`).
 | `POST /v1/rooms/read` `{"marks":{…}}` | the same, after each given mark moved forward (never back) | `rooms_marks_route`, `Marks::advance` |
 | `GET /v1/rooms/who` | `{"you","seats":[{"name","id","seat_id","kind","connected","project","label","doing","box","project_name"}]}`, the room's `who`; `project` is the room key, `project_name` the project (`GET /v1/projects`) | `Rooms::who`, `seat_row` |
 | `GET /v1/rooms/announcements` | `{"announcements":[{"room","seq","by","ms","author","ts","text"}]}`, every pinned `announce`, newest pin first | `Rooms::announcements`, `announcements_of` |
-| `GET /v1/rooms/{room}/messages?since=&last=&thread=` | `{"messages":[…],"last_seq"}`, oldest first | `rooms-read.json` (`head_api.rs:3021`, `rooms.rs:115-141`) |
+| `GET /v1/rooms/{room}/messages?since=&last=&thread=&before=` | `{"messages":[…],"last_seq"}`, oldest first | `rooms-read.json` (`head_api.rs:3021`, `rooms.rs:115-141`) |
 | `POST /v1/rooms/{room}/messages` `{"text","to"?,"thread"?,"kind"?}` | `201 {"seq":<the line's seq>}` | `rooms-post-201.json` (`head_api.rs:3022`, `rooms.rs:144-174`) |
 | `GET /v1/rooms/events` | an SSE stream, one `message` event per line said in the operator's rooms, `data` being one row of the shape above with its `room` and `say`, keepalive every 15 s | `head_api.rs:3784-3787` |
 

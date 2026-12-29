@@ -4985,8 +4985,9 @@ fn add_walls(server: &Server, seats: &mut Value) {
     }
 }
 
-/// `GET /v1/rooms/{room}/messages?since=&last=&thread=` (owner-only): the room's lines, oldest
-/// first. A read in the room's own rule: it moves no cursor and marks nothing seen.
+/// `GET /v1/rooms/{room}/messages?since=&last=&thread=&before=` (owner-only): the room's lines,
+/// oldest first; `before` pages back under a seq. A read in the room's own rule: it moves no cursor
+/// and marks nothing seen.
 fn rooms_read_route(stream: &mut TcpStream, server: &Server, room: &str, path_and_query: &str) {
     let since = match query_number(path_and_query, "since") {
         Ok(since) => since.unwrap_or(0),
@@ -5000,7 +5001,11 @@ fn rooms_read_route(stream: &mut TcpStream, server: &Server, room: &str, path_an
         Ok(thread) => thread,
         Err(why) => return api_error(stream, 400, "invalid_query", &why),
     };
-    match server.rooms.read(room, since, last, thread) {
+    let before = match query_number(path_and_query, "before") {
+        Ok(before) => before,
+        Err(why) => return api_error(stream, 400, "invalid_query", &why),
+    };
+    match server.rooms.read(room, since, last, thread, before) {
         Ok(history) => reply::json(stream, 200, None, &history),
         Err(why) => room_error(stream, &why),
     }
