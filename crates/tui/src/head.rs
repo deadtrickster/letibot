@@ -1142,8 +1142,8 @@ fn live(
                 if let Some(session) = app.take_restart_handover() {
                     // Raw mode and the alternate screen belong to the terminal, and the process that
                     // set them is the one about to be replaced: it hands the terminal back first. The
-                    // pane's context too — an `exec` runs no destructors, and a tint left open would
-                    // outlive this head into the one it becomes.
+                    // pane's context too - an `exec` runs no destructors, and a tint with no `end=`
+                    // outlives this head into the one it becomes.
                     pane_ctx.close();
                     drop(focus.take());
                     drop(term.take());
@@ -1656,15 +1656,15 @@ impl Drop for FocusReporting {
 }
 
 /// The OSC 3008 context (UAPI.15) of the `!term` shell this head is drawing, so a terminal that
-/// follows contexts — Ghostty, kitty, wezterm — tints the tab while a remote shell, a container or
-/// a VM has the screen. One per head, synced once a tick: it opens when a pane the person is
+/// follows contexts - Ghostty, kitty, wezterm - tints the tab while a remote shell, a container
+/// or a VM has the screen. One per head, synced once a tick: it opens when a pane the person is
 /// actually looking at arrives, closes when that pane ends or the operator leaves it with
 /// `ctrl-\`, and closes on the way out too, because Ghostty keeps the context stack across a reset
 /// and a tint with no `end=` outlives the head that opened it.
 #[derive(Default)]
 struct PaneContext {
     /// The pane whose context is open: the daemon's number, the type it opened as, and the session
-    /// it is in — the number with the session is the whole id. Rebuilt rather than stored, so the
+    /// it is in - the number with the session is the whole id. Rebuilt rather than stored, so the
     /// same bytes close what opened. The type is part of it because a number can come back holding
     /// another program, and a `remote` colour over a container lies about where the shell is.
     open: Option<(u32, &'static str, String)>,
@@ -1755,11 +1755,15 @@ mod pane_context_tests {
             for _ in 0..9 {
                 ctx.sync(&mut emit, "s-1", Some(("remote", 2)));
             }
-            assert_eq!(
-                out,
-                ["\x1b]3008;start=letibot-s-1-p2;type=remote;comm=letibot-tui\x1b\\"]
-            );
+        }
+        assert_eq!(
+            out,
+            ["\x1b]3008;start=letibot-s-1-p2;type=remote;comm=letibot-tui\x1b\\"],
+            "one start, and the nine ticks that change nothing say nothing"
+        );
+        {
             // `ctrl-\`: the screen no longer has the pane, so the tint goes and nothing opens.
+            let mut emit = |b: &[u8]| out.push(text(b));
             ctx.sync(&mut emit, "s-1", None);
             ctx.sync(&mut emit, "s-1", None);
         }
@@ -1807,8 +1811,8 @@ mod pane_context_tests {
         );
     }
 
-    /// ctrl-s switches the session this head serves. The `end=` names the id that was opened — the
-    /// old session's — and the start the new one, or a context nobody owns stays open.
+    /// ctrl-s switches the session this head serves. The `end=` names the id that was opened, the
+    /// old session's, and the start the new one, or a context nobody owns stays open.
     #[test]
     fn a_switched_session_closes_under_the_old_id() {
         let mut ctx = PaneContext::default();
