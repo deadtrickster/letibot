@@ -81,8 +81,7 @@
 //!
 //! The ACCEPTED key set is the reference's, not this file's: `[queue]` takes every key
 //! `letibot --config-reference leticode.toml` lists for it, whether or not this reader reads it,
-//! and a key that is not listed there is refused by name. A reader carrying its own list of one
-//! shared table is what stopped a queue on `serve` (2026-12-29).
+//! and a key that is not listed there is refused by name. One table has one key set.
 
 use std::path::{Path, PathBuf};
 
@@ -439,12 +438,10 @@ fn not_a_key(path: &str, key: &str) -> String {
 }
 
 /// The accepted key set of `[queue]` and of every table under it, read from the reference rather
-/// than from a list kept beside this reader. One table had two readers each with its own list, and
-/// the day one of them learned a key the other had not (`serve`, 2026-12-29) a correct, documented
-/// `leticode.toml` refused and no reviewer of that project could start. A key the reference lists
-/// and this reader does not read is accepted and left for the reader that owns it, exactly as the
-/// census's three always were; a key the reference does not list is still refused by name, so a
-/// typo costs the operator a sentence rather than a silently ignored setting.
+/// than from a list kept beside this reader. A key the reference lists and this reader does not
+/// read is accepted and left for the reader that owns it, as the census's three always were. A key
+/// the reference does not list is refused by name, so a typo costs the operator a sentence rather
+/// than a silently ignored setting. Two readers with two lists refuse a documented file.
 fn keys_are_documented(path: &str, table: &toml::Value) -> Result<(), String> {
     // Not a table is a value, and `try_into` says what it found in the file's own words.
     let Some(items) = table.as_table() else {
@@ -1404,12 +1401,11 @@ mod reference_tests {
         }
     }
 
-    /// A `[queue]` carrying every key the reference documents (and every key of
-    /// `[queue.claude]`), read by EVERY reader of that table: the queue's own and the model's.
-    /// This is the failure of 2026-12-29 — a documented, valid `serve` one reader had never heard
-    /// of, which refused the whole table and stopped the project's reviewer from starting. The
-    /// document is built from the reference rather than typed out, so it says what the reference
-    /// says today and what it says the day a key is added.
+    /// A `[queue]` with every key the reference documents, plus `[queue.claude]`, read by EVERY
+    /// reader of that table: the queue's own and the model's. A documented key one reader has never
+    /// heard of refuses the whole table, and the project's reviewer cannot start. The document is
+    /// built from the reference rather than typed out, so it says what the reference says the day a
+    /// key is added.
     #[test]
     fn the_documented_queue_table_loads_in_every_reader() {
         let mut doc = String::new();
