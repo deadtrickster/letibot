@@ -423,6 +423,14 @@ pub struct Sessions<'a> {
     /// (`Config::idle_exit_after`). Armed by the FIRST look rather than by the open, and `None` for
     /// ever when the daemon never exits on its own. See [`Sessions::idle_exit_due`].
     idle_exit_at: Option<Instant>,
+    /// The last session this daemon was started for is closed, so the idle window is not worth
+    /// waiting out: the daemon goes at the first moment nothing holds it. Armed by
+    /// [`Sessions::close`] for a daemon started for a package rather than for a repository's
+    /// queue, and spent by [`Sessions::idle_exit_due`].
+    leave_when_quiet: bool,
+    /// Why the last [`Sessions::idle_exit_due`] said yes, when it was this and not the window that
+    /// ran out: the sentence for the daemon's log and its start record. Reset by every look.
+    exit_said: Option<&'static str>,
     /// The last instant this worker saw the daemon busy - a head attached, a turn, a job. The
     /// idle window counts from the later of this and the newest event, because a head that
     /// detaches may say nothing
@@ -868,6 +876,8 @@ impl<'a> Sessions<'a> {
             // below - the store, the harness, the layers - is work, and a window counting it is a
             // window a loaded box has spent before that look ever comes.
             idle_exit_at: None,
+            leave_when_quiet: false,
+            exit_said: None,
             busy_seen: Instant::now(),
             idle_held: None,
             reexec_held: None,
@@ -1247,6 +1257,10 @@ impl<'a> Sessions<'a> {
             // is the harness's, and a court's harness is here. Due at once, like the daemon's.
             room_at: Some(Instant::now()),
             idle_exit_at: None,
+            // A court is never the one that leaves: the daemon's worker decides that, and a court
+            // arming the exit would be a second answer to *is this daemon done*.
+            leave_when_quiet: false,
+            exit_said: None,
             busy_seen: Instant::now(),
             idle_held: None,
             reexec_held: None,
@@ -4110,6 +4124,11 @@ impl<'a> Sessions<'a> {
             }
             // A court that answered is the close; one whose thread was gone, or inside a turn, still
             // closed the session here, and says so rather than claiming where the work went.
+            // Only the one that ANSWERED arms the exit: a court that did not is inside a turn, and
+            // a daemon that leaves now takes that turn down with it.
+            if closed.is_some() {
+                self.arm_exit_when_quiet();
+            }
             return close_report(
                 match closed {
                     Some(said) => Some(said.unwrap_or_default()),
@@ -4159,7 +4178,49 @@ impl<'a> Sessions<'a> {
         // instances and the panes it drew would be held for every session ever opened.
         self.plugins.remove(session_id);
         self.registry.remove(session_id);
+        self.arm_exit_when_quiet();
         close_report(held.as_ref().map(|_| said.unwrap_or_default()), panes)
+    }
+
+    /// Whether this worker holds no session of its own: nothing in `open`, no court, and every
+    /// registry id either the review queue's or an owner row whose compute is gone.
+    ///
+    /// A court that has not answered is held against leaving rather than skipped: the session on
+    /// that thread is still running, and a daemon that exits takes its turn down with it. A
+    /// registry id with no row is held against it for the same reason - it may be a session in the
+    /// middle of opening, which is the one moment it has no compute row yet.
+    fn holds_no_session(&self) -> bool {
+        if !self.open.is_empty() || !self.courts.is_empty() {
+            return false;
+        }
+        let gone = self.owners_with_no_compute();
+        self.registry
+            .ids()
+            .iter()
+            .all(|id| id == &self.gatekeeper || gone.contains(id))
+    }
+
+    /// Note that the last session this daemon was started for has closed, so the idle window is
+    /// not worth waiting out - see [`Sessions::leave_when_quiet`]. The look is armed at once
+    /// rather than left to the window's deadline, which is what an hour of quiet would otherwise
+    /// be: the daemon holds its binary open, and the next `leticode_start` joins this one instead
+    /// of starting the build that has since been installed.
+    ///
+    /// Only a daemon a package owns does this. A daemon that serves the repository's queues is the
+    /// box's rather than one session's: every seat reaches that work through it, and a seat
+    /// closing its own session must not take the queue, its gatekeeper and its leases down with
+    /// it. A daemon with no idle window is left alone for the same reason the idle exit leaves it:
+    /// somebody started it to stay up.
+    fn arm_exit_when_quiet(&mut self) {
+        if self.leave_when_quiet
+            || self.base.idle_exit_after.is_none()
+            || self.base.serve_queues
+            || !self.holds_no_session()
+        {
+            return;
+        }
+        self.leave_when_quiet = true;
+        self.idle_exit_at = Some(Instant::now());
     }
 
     /// Arm the park clock for the subagents this worker holds, a window from now - called at
@@ -4346,6 +4407,12 @@ impl<'a> Sessions<'a> {
         self.idle_exit_at
     }
 
+    /// Why the last [`Sessions::idle_exit_due`] said yes, when it was not the window running out:
+    /// the sentence for the daemon's log. `None` on a window exit and on every look that said no.
+    pub fn exit_said(&self) -> Option<&'static str> {
+        self.exit_said
+    }
+
     /// Whether the daemon has been idle for its whole window - and so should exit - spending
     /// the deadline as [`Sessions::reviews_due`] does. `false` before the deadline, and `false`
     /// with the clock re-armed whenever something still holds it
@@ -4355,6 +4422,7 @@ impl<'a> Sessions<'a> {
             return false;
         };
         let now = Instant::now();
+        self.exit_said = None;
         // Read on every pass, so the settings row a head reads is no older than the last pass;
         // only a look at the deadline counts it as busy.
         let held = self.idle_exit_refusal();
@@ -4366,6 +4434,19 @@ impl<'a> Sessions<'a> {
             self.idle_held = held.clone();
         }
         self.registry.set_idle_hold(held.clone());
+        // The last session this daemon was started for is closed, so the window is not waited out:
+        // an hour of quiet is an hour the daemon holds its binary open, and a new build cannot
+        // take its place because the next start joins this one. The first look with nothing in it
+        // ends the daemon; one with something in it re-arms a short look instead of the window.
+        if self.leave_when_quiet {
+            if held.is_none() && self.holds_no_session() {
+                self.exit_said = Some("its last session closed and nothing holds it");
+                return true;
+            }
+            self.busy_seen = now;
+            self.idle_exit_at = Some(now + IDLE_EXIT_RECHECK.min(window / 4));
+            return false;
+        }
         match self.idle_exit_at {
             // The first look ARMS the window and counts as finding the daemon busy, which is the
             // truth of it: this call is the first moment anyone has said there is nothing to do.
