@@ -396,20 +396,31 @@ pub(crate) fn pane_context_end(id: &str) -> Vec<u8> {
     format!("\x1b]3008;end={}\x1b\\", context_id_text(id)).into_bytes()
 }
 
-/// An id as UAPI.15 reads one: printable bytes, at most 64, `;` and the backslash written as the
-/// spec spells them. The ids this head builds are `letibot-<session>-p<pane>` and need none of
+/// An id as UAPI.15 reads one: printable characters, at most 64, `;` and the backslash written as
+/// the spec spells them. The ids this head builds are `letibot-<session>-p<pane>` and need none of
 /// this; it is the guard for a session id that is not what this build expects.
 fn context_id_text(id: &str) -> String {
-    id.chars()
-        .filter(|&c| c == ' ' || c.is_ascii_graphic())
-        // Backslash first: escaping the semicolon writes backslashes, and a second pass over
-        // those would turn `\x3b` into `\\x3b`.
-        .collect::<String>()
-        .replace('\\', "\\x5c")
-        .replace(';', "\\x3b")
-        .chars()
-        .take(64)
-        .collect()
+    // The limit counts the characters the terminal sees, and one escape is four of them: an escape
+    // goes in whole or not at all, or the id ends on the bare backslash the escaping prevents.
+    const LIMIT: usize = 64;
+    let mut out = String::new();
+    let mut left = LIMIT;
+    for c in id.chars().filter(|&c| c == ' ' || c.is_ascii_graphic()) {
+        let (escape, width) = match c {
+            '\\' => ("\\x5c", 4),
+            ';' => ("\\x3b", 4),
+            _ => ("", 1),
+        };
+        if width > left {
+            break;
+        }
+        left -= width;
+        out.push_str(escape);
+        if escape.is_empty() {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// What this head believes about the session's pane, as a three-state rather than an `Option`:
@@ -555,10 +566,20 @@ mod context_tests {
 
     #[test]
     fn an_id_is_printable_short_and_escaped_the_specs_way() {
-        // Backslash escapes before semicolon, or the semicolon's own escape is escaped twice.
+        // The two specials are written out, and neither escaping touches the other's backslash.
         assert_eq!(context_id_text("a;b\\cd"), "a\\x3bb\\x5ccd");
         assert_eq!(context_id_text("a\u{0}\u{1b}b"), "ab");
         assert_eq!(context_id_text(&"x".repeat(200)).len(), 64);
+        // The 64 counts the characters the terminal sees: an escape that does not fit whole is
+        // left out whole, so a cut id never ends on a bare backslash.
+        assert_eq!(
+            context_id_text(&format!("{};", "x".repeat(60))),
+            format!("{}\\x3b", "x".repeat(60))
+        );
+        assert_eq!(
+            context_id_text(&format!("{};rest", "x".repeat(62))),
+            "x".repeat(62)
+        );
         // The id this head builds passes through whole: the same text opens and closes the context.
         let built = "letibot-s-1798403764321887976-p3";
         assert_eq!(context_id_text(built), built);
