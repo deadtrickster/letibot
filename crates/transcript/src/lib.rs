@@ -51,6 +51,11 @@ pub mod stored;
 /// same id, and `tools` mounts it, so none of the three can own it. See the module.
 pub mod tool_labels;
 
+/// Every enum a stored row carries, read so a word this build has never seen is a plain row and
+/// not a failed load: the row's `type`, its speaker, its offer kind, its outcome and the rest.
+/// One place, because a rollback must not be able to make a session unopenable. See the module.
+pub mod tolerant;
+
 /// The internal boundary between the shared prefix (tiers 1 and 2) and the session-volatile
 /// block (tier 3) when both travel in one request string. Never model-visible: every consumer
 /// splits on it and sends the two sides as separate system turns.
@@ -74,6 +79,10 @@ pub enum CallOrigin {
     /// `verdict_by` (`human:dead`, `human:leticl`), so the row and its own adjudication name
     /// the actor the same way.
     Operator { who: String },
+    /// Someone this build has no word for ran it. Never written on purpose: a stored row whose
+    /// origin names a variant newer than this build reads as this, so the card is labelled
+    /// somebody's call and never the operator's authorisation.
+    Unknown,
 }
 
 /// Who a `User` row's words came from: the operator typed it, or this session appended
@@ -183,6 +192,10 @@ pub enum OfferKind {
     Recall,
     /// A shadow's record: what a second model was shown, what it answered, and what the checks said.
     Shadow,
+    /// A kind this build has no word for. Never written on purpose: an offer row whose `kind` is a
+    /// newer build's is read as this, so the line is drawn without a lead word rather than under
+    /// somebody else's, and its title and body still reach the operator.
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -196,18 +209,21 @@ pub enum OfferKind {
 pub enum TranscriptItem {
     System {
         text: String,
+        #[serde(deserialize_with = "tolerant::system_origin")]
         origin: SystemOrigin,
     },
     User {
+        #[serde(deserialize_with = "tolerant::user_parts")]
         parts: Vec<UserPart>,
         /// Who these words came from. Everything this session appends is a `User` item -
         /// steering, a salvage notice, a job settlement - so without this a head draws a
         /// job's completion exactly as it draws the person typing.
-        #[serde(default)]
+        #[serde(default, deserialize_with = "tolerant::speaker")]
         speaker: Speaker,
     },
     Reasoning {
         text: String,
+        #[serde(deserialize_with = "tolerant::reasoning_field")]
         field: ReasoningField,
         /// The operator stopped this thought, or it ran out of room. Not the same claim as
         /// `Assistant::truncated`, which marks an answer that was cut: a draft is the one
@@ -228,6 +244,7 @@ pub enum TranscriptItem {
     ToolResult {
         call_id: String,
         name: String,
+        #[serde(deserialize_with = "tolerant::tool_outcome")]
         outcome: ToolOutcome,
         payload: String,
         /// Both sides of every file this call changed, bounded to what differs, for the two-panel
@@ -243,7 +260,7 @@ pub enum TranscriptItem {
         /// Who asked for this call. A head labels a tool card from the nearest preceding
         /// assistant call, which cannot see a call nobody proposed, so an operator-run call
         /// would be drawn as the model's. `None` is a call the model proposed.
-        #[serde(default)]
+        #[serde(default, deserialize_with = "tolerant::call_origin")]
         origin: Option<CallOrigin>,
         /// Bytes this call read that are not text, stored inline so a prompt rebuilt from the
         /// row still carries the picture: one that reached the model once and not the next
@@ -279,6 +296,7 @@ pub enum TranscriptItem {
     /// [`NoticeKind::Offer`]. Display-only: every renderer skips
     /// it, so it adds no tokens and no request item, and heads draw it in place from the record.
     Offer {
+        #[serde(deserialize_with = "tolerant::offer_kind")]
         kind: OfferKind,
         /// The headline line a head draws.
         title: String,
@@ -292,6 +310,7 @@ pub enum TranscriptItem {
         segment_id: String,
         label: String,
         kind: String,
+        #[serde(deserialize_with = "tolerant::segment_edge")]
         edge: SegmentEdge,
     },
 }
@@ -591,6 +610,7 @@ pub enum ToolOutcome {
         /// How long it ran in the foreground before it went to the background.
         /// The number that makes a promotion legible rather than mysterious.
         ran_for_ms: u64,
+        #[serde(deserialize_with = "tolerant::backgrounding")]
         how: Backgrounding,
         /// The call that gets its output, ready to make. "Errors carry the fix",
         /// applied to something that is not an error.

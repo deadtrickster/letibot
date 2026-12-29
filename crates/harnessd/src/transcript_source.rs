@@ -210,10 +210,11 @@ impl TranscriptSource for StoreTranscripts {
                 // Parsing is deferred until the cheap predicates have run: a
                 // conversation is tens of thousands of rows and serde is the
                 // expensive part of this loop.
-                let Ok(item) = serde_json::from_str::<TranscriptItem>(&item_json) else {
-                    // A row this build cannot parse is a row written by another build, not a corrupt one.
-                    // Skipped rather than failing the search, because one unreadable row should not hide the
-                    // twenty thousand readable ones around it.
+                let Ok(item) = letibot_transcript::tolerant::row_from_json(&item_json) else {
+                    // Not even a word to fall back on: a torn row. Skipped rather than failing the
+                    // search, because one unreadable row should not hide the twenty thousand
+                    // readable ones around it. A row of a newer build's kind reads as a plain
+                    // notice holding its own words, so it is still findable here.
                     continue;
                 };
                 let tool = tool_name(&item);

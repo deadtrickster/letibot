@@ -25,6 +25,9 @@ pub(crate) fn offer_card(kind: OfferKind, title: &str) -> Card {
         OfferKind::Recall => "recall offered",
         // The row's own `shadow · ` label says it; the line goes on from there.
         OfferKind::Shadow => "",
+        // A kind this build has no word for is drawn as the plain line the row kept, with no lead
+        // word claimed for it.
+        OfferKind::Unknown => "offered",
     };
     let head = title.lines().next().unwrap_or("").trim();
     let head = match kind {

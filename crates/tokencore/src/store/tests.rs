@@ -1,6 +1,9 @@
 use super::*;
 use crate::ledger::{TokenLedger, hash_tokens};
-use letibot_transcript::{ReasoningField, SystemOrigin};
+use letibot_transcript::blob::{AltBy, BlobState};
+use letibot_transcript::{
+    Backgrounding, CallOrigin, OfferKind, ReasoningField, SegmentEdge, SystemOrigin, ToolOutcome,
+};
 
 fn store() -> Store {
     Store::open_in_memory().unwrap()
@@ -810,6 +813,314 @@ fn a_transcript_with_a_notice_of_an_unknown_kind_still_loads() {
             text: "it rains".into(),
             facts: None,
         }
+    );
+}
+
+/// One row written straight into the store as JSON - what a newer build leaves behind, since this
+/// one has no variant to write an unknown word with - appended to an ordinary session of one row.
+/// What the tests below assert is therefore the LOAD of a session that holds one such row and
+/// nothing else; the row is the second item, the first being the row this build wrote itself.
+fn one_stored_row(json: &str) -> LoadedTranscript {
+    let s = store();
+    let (tr, _) = seeded(&s);
+    let mut ledger = TokenLedger::new(&tr, &[1, 2, 3, 4]).unwrap();
+    let row = ledger.append("it", &[1]).unwrap().clone();
+    s.append_item(
+        &tr,
+        0,
+        &TranscriptItem::Notice {
+            kind: letibot_transcript::NoticeKind::Monitor,
+            text: "this build wrote it".into(),
+            facts: None,
+        },
+        &row,
+        &[1],
+    )
+    .unwrap();
+    // Appended, not rewritten: the store refuses an UPDATE, and this is what a newer build's write
+    // looks like from here - a row whose JSON this build has no variant for.
+    s.conn()
+        .execute(
+            "INSERT INTO transcript_item
+                 (transcript_id, seq, item_id, kind, item_json, tok_offset, tok_len, h_k, tokens, created_at)
+             SELECT transcript_id, 1, 'it-newer', 'notice', ?1, tok_offset + tok_len, tok_len, h_k, tokens, created_at
+               FROM transcript_item WHERE item_id = 'it'",
+            [json],
+        )
+        .unwrap();
+    s.load_transcript(&tr)
+        .expect("a session holding a word this build has never seen still opens")
+}
+
+/// A rollback past a new row kind still opens the session, and the row keeps its own words as a
+/// plain notice with the stored row beside them.
+#[test]
+fn a_stored_session_holding_an_unknown_row_type_still_opens() {
+    let back = one_stored_row(r#"{"type":"plan_update","plan_id":"p-3","text":"ship it"}"#);
+    assert_eq!(
+        back.items[1].0,
+        TranscriptItem::Notice {
+            kind: letibot_transcript::NoticeKind::Unknown,
+            text: "ship it".into(),
+            facts: Some(serde_json::json!({
+                "type": "plan_update",
+                "plan_id": "p-3",
+                "text": "ship it"
+            })),
+        }
+    );
+}
+
+/// A speaker this build has no word for is nobody's authority, and the row keeps its words.
+#[test]
+fn a_stored_session_holding_an_unknown_speaker_still_opens() {
+    let back = one_stored_row(
+        r#"{"type":"user","parts":[{"kind":"text","text":"a word"}],"speaker":"child"}"#,
+    );
+    assert_eq!(
+        back.items[1].0,
+        TranscriptItem::User {
+            parts: vec![letibot_transcript::UserPart::Text {
+                text: "a word".into()
+            }],
+            speaker: letibot_transcript::Speaker::Agent,
+        }
+    );
+}
+
+/// A system row of an unknown origin is a later change, not the opening prompt.
+#[test]
+fn a_stored_session_holding_an_unknown_system_origin_still_opens() {
+    let back = one_stored_row(r#"{"type":"system","text":"the box moved","origin":"rolled"}"#);
+    assert_eq!(
+        back.items[1].0,
+        TranscriptItem::System {
+            text: "the box moved".into(),
+            origin: SystemOrigin::Update,
+        }
+    );
+}
+
+/// A thought whose wire field this build cannot name rides inline, with its text.
+#[test]
+fn a_stored_session_holding_an_unknown_reasoning_field_still_opens() {
+    let back = one_stored_row(
+        r#"{"type":"reasoning","text":"a thought","field":{"sealed_inline":{"sig":"x"}}}"#,
+    );
+    assert_eq!(
+        back.items[1].0,
+        TranscriptItem::Reasoning {
+            text: "a thought".into(),
+            field: ReasoningField::Inline,
+            truncated: false,
+        }
+    );
+}
+
+/// A call whose ending this build cannot name claims no success, and keeps its result text.
+#[test]
+fn a_stored_session_holding_an_unknown_tool_outcome_still_opens() {
+    let back = one_stored_row(
+        r#"{"type":"tool_result","call_id":"c1","name":"bash","outcome":{"outcome":"aborted","code":7},"payload":"the output"}"#,
+    );
+    let TranscriptItem::ToolResult {
+        outcome, payload, ..
+    } = &back.items[1].0
+    else {
+        panic!("the row keeps its kind: {:?}", back.items[1].0);
+    };
+    assert_eq!(
+        outcome,
+        &ToolOutcome::Failed {
+            reason: "unknown outcome `aborted` written by a newer build".into(),
+        }
+    );
+    assert_eq!(payload, "the output");
+}
+
+/// A promotion this build has no word for is the runtime's doing.
+#[test]
+fn a_stored_session_holding_an_unknown_backgrounding_still_opens() {
+    let back = one_stored_row(
+        r#"{"type":"tool_result","call_id":"c1","name":"bash","outcome":{"outcome":"backgrounded","handle":"j1","ran_for_ms":5,"how":{"how":"dragged","by":"dead"},"next":"job_output"},"payload":""}"#,
+    );
+    let TranscriptItem::ToolResult { outcome, .. } = &back.items[1].0 else {
+        panic!("the row keeps its kind: {:?}", back.items[1].0);
+    };
+    assert_eq!(
+        outcome,
+        &ToolOutcome::Backgrounded {
+            handle: "j1".into(),
+            ran_for_ms: 5,
+            how: Backgrounding::Promoted,
+            next: "job_output".into(),
+        }
+    );
+}
+
+/// An origin this build cannot name is somebody's call and not the operator's act.
+#[test]
+fn a_stored_session_holding_an_unknown_call_origin_still_opens() {
+    let back = one_stored_row(
+        r#"{"type":"tool_result","call_id":"c1","name":"bash","outcome":"ok","payload":"","origin":{"machine":{"id":"m-1"}}}"#,
+    );
+    let TranscriptItem::ToolResult { origin, .. } = &back.items[1].0 else {
+        panic!("the row keeps its kind: {:?}", back.items[1].0);
+    };
+    assert_eq!(origin, &Some(CallOrigin::Unknown));
+}
+
+/// An offer of a kind this build cannot name keeps its headline and its body.
+#[test]
+fn a_stored_session_holding_an_unknown_offer_kind_still_opens() {
+    let back =
+        one_stored_row(r#"{"type":"offer","kind":"commit","title":"a commit","body":"changed"}"#);
+    assert_eq!(
+        back.items[1].0,
+        TranscriptItem::Offer {
+            kind: OfferKind::Unknown,
+            title: "a commit".into(),
+            body: "changed".into(),
+        }
+    );
+}
+
+/// An edge word this build cannot name closes the segment; the mark keeps its label.
+#[test]
+fn a_stored_session_holding_an_unknown_segment_edge_still_opens() {
+    let back = one_stored_row(
+        r#"{"type":"segment_mark","segment_id":"s1","label":"turn 3","kind":"turn","edge":"boundary"}"#,
+    );
+    let TranscriptItem::SegmentMark { edge, label, .. } = &back.items[1].0 else {
+        panic!("the row keeps its kind: {:?}", back.items[1].0);
+    };
+    assert_eq!(edge, &SegmentEdge::Close);
+    assert_eq!(label, "turn 3");
+}
+
+/// A message part this build cannot read keeps its own words; the part before it is as written.
+#[test]
+fn a_stored_session_holding_an_unknown_message_part_still_opens() {
+    let back = one_stored_row(
+        r#"{"type":"user","speaker":"operator","parts":[{"kind":"text","text":"look"},{"kind":"hologram","frames":["a"]}]}"#,
+    );
+    assert_eq!(
+        back.items[1].0,
+        TranscriptItem::User {
+            parts: vec![
+                letibot_transcript::UserPart::Text {
+                    text: "look".into()
+                },
+                letibot_transcript::UserPart::Text {
+                    text: "[hologram]".into()
+                },
+            ],
+            speaker: letibot_transcript::Speaker::Operator,
+        }
+    );
+}
+
+/// A blob in a state this build cannot name does not claim its bytes are on this box.
+#[test]
+fn a_stored_session_holding_an_unknown_blob_state_still_opens() {
+    let back = one_stored_row(
+        r#"{"type":"tool_result","call_id":"c1","name":"read","outcome":"ok","payload":"","blobs":[{"id":"ab","kind":"image","mime":"image/png","bytes":2,"state":"archived_to_deneb"}]}"#,
+    );
+    let TranscriptItem::ToolResult { blobs, .. } = &back.items[1].0 else {
+        panic!("the row keeps its kind: {:?}", back.items[1].0);
+    };
+    assert_eq!(blobs.len(), 1);
+    assert_eq!(blobs[0].state, Some(BlobState::Gone));
+    assert_eq!(blobs[0].id, "ab");
+}
+
+/// A caption this build cannot attribute is the harness's own, not the producer's.
+#[test]
+fn a_stored_session_holding_an_unknown_alt_author_still_opens() {
+    let back = one_stored_row(
+        r#"{"type":"tool_result","call_id":"c1","name":"read","outcome":"ok","payload":"","blobs":[{"id":"ab","kind":"image","mime":"image/png","bytes":2,"alt":"a chart","alt_by":"poster"}]}"#,
+    );
+    let TranscriptItem::ToolResult { blobs, .. } = &back.items[1].0 else {
+        panic!("the row keeps its kind: {:?}", back.items[1].0);
+    };
+    assert_eq!(blobs[0].alt_by, Some(AltBy::Summary));
+    assert_eq!(blobs[0].alt, "a chart");
+}
+
+/// A session holding every unknown word at once - the shape of a store a newer release wrote and
+/// this one opens after a rollback - loads in one pass, and every row kept its words.
+#[test]
+fn a_stored_session_holding_every_unknown_word_at_once_still_opens() {
+    let s = store();
+    let (tr, _) = seeded(&s);
+    let mut ledger = TokenLedger::new(&tr, &[1, 2, 3, 4]).unwrap();
+    let rows = [
+        r#"{"type":"plan_update","text":"ship it"}"#,
+        r#"{"type":"user","parts":[{"kind":"text","text":"a word"}],"speaker":"child"}"#,
+        r#"{"type":"system","text":"moved","origin":"rolled"}"#,
+        r#"{"type":"reasoning","text":"a thought","field":"sealed_inline"}"#,
+        r#"{"type":"tool_result","call_id":"c1","name":"bash","outcome":{"outcome":"aborted"},"payload":"out"}"#,
+        r#"{"type":"offer","kind":"commit","title":"a commit","body":"changed"}"#,
+        r#"{"type":"segment_mark","segment_id":"s1","label":"turn 3","kind":"turn","edge":"boundary"}"#,
+    ];
+    let first = ledger.append("it-first", &[7]).unwrap().clone();
+    s.append_item(
+        &tr,
+        0,
+        &TranscriptItem::Notice {
+            kind: letibot_transcript::NoticeKind::Monitor,
+            text: "this build wrote it".into(),
+            facts: None,
+        },
+        &first,
+        &[7],
+    )
+    .unwrap();
+    for (at, json) in rows.iter().enumerate() {
+        // Appended the way a newer build appends: each row continues the one before it, which is
+        // what the store's own append triggers hold every writer to.
+        s.conn()
+            .execute(
+                "INSERT INTO transcript_item
+                     (transcript_id, seq, item_id, kind, item_json, tok_offset, tok_len, h_k, tokens, created_at)
+                 SELECT transcript_id, ?2, ?3, 'notice', ?1, tok_offset + tok_len, tok_len, h_k, tokens, created_at
+                   FROM transcript_item WHERE transcript_id = ?4 AND seq = ?5",
+                params![json, at as u32 + 1, format!("it-{at}"), tr.as_str(), at as u32],
+            )
+            .unwrap();
+    }
+    let back = s.load_transcript(&tr).expect("it opens");
+    assert_eq!(back.items.len(), rows.len() + 1);
+    let words: Vec<String> = back.items[1..]
+        .iter()
+        .map(|(item, _, _)| match item {
+            TranscriptItem::Notice { text, .. } => text.clone(),
+            TranscriptItem::User { parts, .. } => parts
+                .iter()
+                .map(|p| match p {
+                    letibot_transcript::UserPart::Text { text } => text.clone(),
+                    _ => String::new(),
+                })
+                .collect(),
+            TranscriptItem::System { text, .. } => text.clone(),
+            TranscriptItem::Reasoning { text, .. } => text.clone(),
+            TranscriptItem::ToolResult { payload, .. } => payload.clone(),
+            TranscriptItem::Offer { title, .. } => title.clone(),
+            TranscriptItem::SegmentMark { label, .. } => label.clone(),
+            TranscriptItem::Assistant { text, .. } => text.clone(),
+        })
+        .collect();
+    assert_eq!(
+        words,
+        vec![
+            "ship it",
+            "a word",
+            "moved",
+            "a thought",
+            "out",
+            "a commit",
+            "turn 3"
+        ]
     );
 }
 
