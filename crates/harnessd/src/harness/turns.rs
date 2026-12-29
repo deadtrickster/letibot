@@ -6,6 +6,8 @@ use crate::harness::error::Worktree;
 use letibot_plugin::notice::Facts;
 use letibot_tokencore::store::{Watch, WatchGuard, watch_busy_waits};
 use letibot_tools::events::{ToolEvent, ToolEventSink};
+use letibot_transcript::OfferKind;
+use letibot_transcript::offer::Offered;
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -6167,6 +6169,23 @@ impl Harness {
             .iter()
             .rposition(|i| matches!(i, TranscriptItem::Assistant { .. }))
             .map_or(0, |at| at + 1);
+        for l in &mut lines {
+            if let (Some(o), TranscriptItem::Notice { text, .. }) = (Offered::of(l), &*l) {
+                let body = match o.offer {
+                    OfferKind::Skill => self.skills.load(&o.target),
+                    OfferKind::Note => crate::standing_notes::Reader::new(
+                        &*self.runtime.backend,
+                        &self.cfg.workspace,
+                    )
+                    .with_notes(self.cfg.project_notes())
+                    .read(std::path::Path::new(&o.target)),
+                    _ => None,
+                };
+                if let Some(body) = body {
+                    *l = o.with_body(&body).row(text.clone());
+                }
+            }
+        }
         lines.retain(|l| !self.session.items[unanswered..].contains(l));
         self.append_offer_rows(&mut lines)
     }

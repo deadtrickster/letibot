@@ -34,6 +34,7 @@ pub mod call_markup;
 
 /// What a waiting session is owed, typed: the seat, the session list and the bridge all read one
 /// shape, and the room and the session log cannot see each other.
+pub mod offer;
 pub mod pending;
 
 /// A row's reference to bytes in the box's blob store.
@@ -151,14 +152,31 @@ impl Speaker {
 pub enum NoticeKind {
     /// A monitor fired, expired or was retired: the condition somebody asked to be told about.
     Monitor,
+    /// A skill, note, todo, commit or past turn offered to the model; `facts` is an
+    /// [`offer::Offered`].
+    Offer,
 }
 
-/// What an [`TranscriptItem::Offer`] offered.
+impl NoticeKind {
+    /// The wire's word, which every door spells the same.
+    pub fn word(self) -> &'static str {
+        match self {
+            NoticeKind::Monitor => "monitor",
+            NoticeKind::Offer => "offer",
+        }
+    }
+}
+
+/// What an [`TranscriptItem::Offer`] or an [`offer::Offered`] offered. `Todo`, `Done` and `Recall`
+/// ride in `facts` only: a head older than them cannot decode an `Offer` row that names one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OfferKind {
     Skill,
     Note,
+    Todo,
+    Done,
+    Recall,
     /// A shadow's record: what a second model was shown, what it answered, and what the checks said.
     Shadow,
 }
@@ -253,7 +271,8 @@ pub enum TranscriptItem {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         facts: Option<serde_json::Value>,
     },
-    /// What the model was offered in a round, for the operator. Display-only: every renderer skips
+    /// A record for the operator: a shadow's, or an offer in a transcript written before
+    /// [`NoticeKind::Offer`]. Display-only: every renderer skips
     /// it, so it adds no tokens and no request item, and heads draw it in place from the record.
     Offer {
         kind: OfferKind,

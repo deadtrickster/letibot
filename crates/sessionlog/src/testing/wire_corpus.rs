@@ -122,6 +122,22 @@ fn before_attach(hub: &Hub) {
         body_bytes: 0,
     });
     hub.publish(SessionEvent::TranscriptAppended {
+        item_id: "o1".into(),
+        kind: "notice".into(),
+        ledger_head: "beef".into(),
+        item: Some(Box::new(
+            letibot_transcript::offer::Offered {
+                offer: letibot_transcript::OfferKind::Skill,
+                target: "rust-skills".into(),
+                title: "skill offered: rust-skills (0.41)".into(),
+                score: 0.41,
+                body: "Run clippy.".into(),
+            }
+            .row("[skill offer] `rust-skills` looks relevant".into()),
+        )),
+        body_bytes: 0,
+    });
+    hub.publish(SessionEvent::TranscriptAppended {
         item_id: "u4".into(),
         kind: "user".into(),
         ledger_head: "beef".into(),

@@ -303,6 +303,7 @@ impl App {
                 raw: false,
                 targets: &targets,
                 command: command.as_deref(),
+                offer_mark: crate::ui::transcript::offer_card::mark_at(items, i),
                 asked: &asked,
                 // And no clause naming a call's whole text: both doors onto it - the click pass and
                 // `alt-t` - read THIS head's conversation rows, so a clause here would promise a way

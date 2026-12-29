@@ -9,7 +9,8 @@ use letibot_tools::similarity::{Evidence, Seen};
 
 use letibot_tokencore::store::{TodoBy, TodoItem};
 use letibot_tools::builtins::skill::SkillRegistry;
-use letibot_transcript::{Speaker, ToolCall, TranscriptItem, UserPart};
+use letibot_transcript::offer::Offered;
+use letibot_transcript::{OfferKind, Speaker, ToolCall, TranscriptItem, UserPart};
 
 use letibot_embeddings::Tier;
 
@@ -70,46 +71,53 @@ pub struct Offer {
 }
 
 impl Offer {
+    /// What the row says of itself to a head.
+    fn offered(&self) -> Offered {
+        Offered {
+            offer: OfferKind::Skill,
+            target: self.name.clone(),
+            title: match &self.pick {
+                Some((quote, shadow)) => format!(
+                    "skill offered: {} (picked by shadow {shadow} for {quote:?})",
+                    self.name
+                ),
+                None => format!("skill offered: {} ({:.2})", self.name, self.score),
+            },
+            score: self.score,
+            body: String::new(),
+        }
+    }
+
     /// The line the model is given. The harness files it as a row before the request goes, so the
     /// next round's body still begins with it.
     pub fn tail(&self) -> TranscriptItem {
         if let Some((quote, _)) = &self.pick {
-            return TranscriptItem::User {
-                speaker: Speaker::Agent,
-                parts: vec![UserPart::Text {
-                    text: format!(
-                        "[skill offer] `{}` looks \
+            return self.offered().row(format!(
+                "[skill offer] `{}` looks \
                          relevant to what you are doing now: this session's shadow reviewer \
                          picked it for {quote:?}. Its body is not in this prompt. If it is worth \
                          the context, load it - `skill` action=\"load\", name=\"{}\". This \
                          is the harness's own line, not the operator's.",
-                        self.name, self.name
-                    ),
-                }],
-            };
+                self.name, self.name
+            ));
         }
-        TranscriptItem::User {
-            speaker: Speaker::Agent,
-            parts: vec![UserPart::Text {
-                text: format!(
-                    "[skill offer] `{}` looks \
+        self.offered().row(format!(
+            "[skill offer] `{}` looks \
                      relevant to what you are doing now (similarity {:.2} of 1.00, {}). Its body \
                      is not in this prompt. If it is worth the context, load it - `skill` \
                      action=\"load\", name=\"{}\". This \
                      is the harness's own line, not the operator's.",
-                    self.name,
-                    self.score,
-                    match (self.by, self.blended) {
-                        (By::Prompt | By::Shadow, _) =>
-                            "lexical over the skill's keywords, which the operator's own prompt named",
-                        (By::Subject, true) => "lexical over its frontmatter, and its meaning",
-                        (By::Subject, false) =>
-                            "lexical over its frontmatter: description, when-to-use and keywords",
-                    },
-                    self.name
-                ),
-            }],
-        }
+            self.name,
+            self.score,
+            match (self.by, self.blended) {
+                (By::Prompt | By::Shadow, _) =>
+                    "lexical over the skill's keywords, which the operator's own prompt named",
+                (By::Subject, true) => "lexical over its frontmatter, and its meaning",
+                (By::Subject, false) =>
+                    "lexical over its frontmatter: description, when-to-use and keywords",
+            },
+            self.name
+        ))
     }
 }
 
@@ -740,18 +748,7 @@ fn tool_calls_of(item: &TranscriptItem) -> Option<&[ToolCall]> {
     }
 }
 
-/// The skill a tool call would put into the conversation: a `skill` load's `name`. Deliberately
-/// narrow, and for the notes' reason - a `find` that named it was a search, not a use.
-pub fn loaded_of(call: &ToolCall) -> Option<String> {
-    if call.name != "skill" {
-        return None;
-    }
-    let args: serde_json::Value = serde_json::from_str(&call.arguments).ok()?;
-    match args.get("action").and_then(|v| v.as_str()) {
-        Some("load") => args.get("name").and_then(|v| v.as_str()).map(String::from),
-        _ => None,
-    }
-}
+pub use letibot_transcript::offer::loaded_of;
 
 /// Seconds since the unix epoch. No date library for one field of one log line.
 fn now_secs() -> u64 {

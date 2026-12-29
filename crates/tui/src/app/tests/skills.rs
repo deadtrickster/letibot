@@ -446,3 +446,82 @@ fn a_skill_loaded_mid_turn_shows_as_queued_until_its_row_lands() {
     assert!(!s.contains("queued: pane-screenshot"), "{s}");
     assert!(a.pending_prompts.is_empty());
 }
+
+/// The row a round's offer is stored as, with its card in the metadata.
+fn stored_offer() -> letibot_transcript::TranscriptItem {
+    letibot_transcript::offer::Offered {
+        offer: letibot_transcript::OfferKind::Skill,
+        target: "rust-skills".into(),
+        title: "skill offered: rust-skills (0.41)".into(),
+        score: 0.41,
+        body: "Step one: run clippy.\nStep two: fmt.".into(),
+    }
+    .row("[skill offer] `rust-skills` looks relevant to what you are doing now.".into())
+}
+
+/// The row that takes the offer up.
+fn the_load() -> letibot_transcript::TranscriptItem {
+    letibot_transcript::TranscriptItem::Assistant {
+        text: "the answer".into(),
+        tool_calls: vec![letibot_transcript::ToolCall {
+            id: "c1".into(),
+            name: "skill".into(),
+            arguments: r#"{"action":"load","name":"rust-skills"}"#.into(),
+        }],
+        truncated: false,
+    }
+}
+
+/// The stored line is drawn as its card at both widths: one row, marked once a later row loads the
+/// skill, with the words the model was sent and the skill's body one click away.
+#[test]
+fn a_stored_offer_row_is_drawn_as_its_card_and_opens_its_body() {
+    use super::redcard::rows_with;
+    for w in [80, 200] {
+        let hub = Hub::new("s");
+        hub.append_row("s#t1:0", "k", "00", &stored_offer());
+        hub.append_row("s#t1:1", "k", "00", &the_load());
+        let mut a = app();
+        a.apply(hello("s", vec![brief("s", "one", false)], hub.snapshot()));
+        let screen = a.screen(w, 30);
+        let drawn = screen.join("\n");
+        let line = "skill offered: rust-skills (0.41) · loaded · click for details";
+        assert_eq!(rows_with(&screen, line).len(), 1, "{w}: {drawn}");
+        assert!(!drawn.contains("[skill offer]"), "{w}: {drawn}");
+        assert!(!drawn.contains("Step one"), "{w}: {drawn}");
+        let y = screen.iter().position(|l| l.contains(line)).unwrap();
+        a.key(Key::Click { x: 10, y: y as u16 });
+        let whole = popup_text(&mut a);
+        assert!(
+            holds(&whole, "looks relevant to what you are doing now."),
+            "{whole}"
+        );
+        assert!(holds(&whole, "Step one: run clippy."), "{whole}");
+    }
+}
+
+/// The mark follows the call: a card already drawn says `loaded` when the load lands below it.
+#[test]
+fn a_drawn_offer_card_is_marked_when_the_load_lands() {
+    use super::redcard::rows_with;
+    let hub = Hub::new("s");
+    hub.append_row("s#t1:0", "k", "00", &stored_offer());
+    for n in 1..4 {
+        let said = letibot_transcript::TranscriptItem::Assistant {
+            text: format!("round {n}"),
+            tool_calls: Vec::new(),
+            truncated: false,
+        };
+        hub.append_row(&format!("s#t1:{n}"), "k", "00", &said);
+    }
+    hub.append_row("s#t1:4", "k", "00", &the_load());
+    let mut snap = hub.snapshot();
+    snap.items[4].item = None;
+    let mut a = app();
+    a.apply(hello("s", vec![brief("s", "one", false)], snap));
+    let bare = "rust-skills (0.41) · click for details";
+    assert_eq!(rows_with(&a.screen(100, 30), bare).len(), 1);
+    a.record_item("s#t1:4", the_load());
+    let marked = "rust-skills (0.41) · loaded · click for details";
+    assert_eq!(rows_with(&a.screen(100, 30), marked).len(), 1);
+}

@@ -3,13 +3,13 @@
 
 use std::borrow::Cow;
 
-use letibot_transcript::{Speaker, TranscriptItem, UserPart};
+use letibot_transcript::{NoticeKind, Speaker, TranscriptItem, UserPart};
 
 use crate::event::{Envelope, FinishReason, SessionEvent, Timings, TodoBy, TodoEntry, Usage};
 use crate::protocol::{
     BLOB_MEDIA_SINCE, CHAT_HEAD_SINCE, COMPACTION_PREFILL_SINCE, DOOR_QUEUE_SINCE,
     FIRST_BYTE_SINCE, FOLD_PROMPT_SIZE_SINCE, HEAD_VISIBILITY_SINCE, MODE_CONFIRM_SEAT_SINCE,
-    MODE_WITHDRAW_SINCE, OPEN_SECRETS_SINCE, OPERATOR_SHELL_INTERRUPT_SINCE,
+    MODE_WITHDRAW_SINCE, OFFER_NOTICE_SINCE, OPEN_SECRETS_SINCE, OPERATOR_SHELL_INTERRUPT_SINCE,
     OPERATOR_SHELL_STARTED_SINCE, QUEUE_PROMPT_SINCE, QUEUE_READ_SINCE, RESEAT_AT_COMPACTION_SINCE,
     ROOM_MARKS_SINCE, SEARCH_SINCE, SELECTION_SINCE, SUMMARY_TAIL_SINCE, TURN_ENDED_SINCE,
     USAGE_POLL_SINCE,
@@ -35,6 +35,12 @@ pub const TODO_BY_PEER_SINCE: u32 = 77;
 pub const OLD_HEAD_INLINE_MAX: u64 = 64 * 1024 * 1024;
 
 pub const SINCE: &[Since] = &[
+    Since {
+        version: OFFER_NOTICE_SINCE,
+        what: "`NoticeKind::Offer` on a notice row: a head below it is sent the same words as the \
+               harness's own `User` row, without the card",
+        translated: true,
+    },
     Since {
         version: ROOM_MARKS_SINCE,
         what: "`ServerFrame::RoomChatMarkMoved`: a pin or a reaction that moved on a line the \
@@ -287,7 +293,28 @@ pub(crate) fn todos_for(head: u32, todos: &mut [TodoEntry]) {
     }
 }
 
+fn offer_row(item: &TranscriptItem) -> bool {
+    matches!(
+        item,
+        TranscriptItem::Notice {
+            kind: NoticeKind::Offer,
+            ..
+        }
+    )
+}
+
 fn item_for(head: u32, item: &mut TranscriptItem) {
+    if head < OFFER_NOTICE_SINCE
+        && offer_row(item)
+        && let TranscriptItem::Notice { text, .. } = item
+    {
+        *item = TranscriptItem::User {
+            parts: vec![UserPart::Text {
+                text: std::mem::take(text),
+            }],
+            speaker: Speaker::Agent,
+        };
+    }
     if head < BLOB_MEDIA_SINCE && letibot_transcript::blob::names_blob_bytes(item) {
         inline_blobs(item);
     }
@@ -349,6 +376,7 @@ fn needs_rewrite(head: u32, event: &SessionEvent) -> bool {
         | SessionEvent::TranscriptContent { item: i, .. } => {
             (head < SPEAKER_PEER_SINCE && peer_item(i))
                 || (head < BLOB_MEDIA_SINCE && letibot_transcript::blob::names_blob_bytes(i))
+                || (head < OFFER_NOTICE_SINCE && offer_row(i))
         }
         SessionEvent::TodosUpdated { todos } => {
             head < TODO_BY_PEER_SINCE && todos.iter().any(|t| matches!(t.by, TodoBy::Peer(_)))
@@ -556,6 +584,39 @@ mod tests {
         };
         assert!(matches!(&parts[0], UserPart::Text { .. }), "{parts:?}");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_older_head_is_sent_an_offer_as_the_harness_s_line() {
+        let offer = letibot_transcript::offer::Offered {
+            offer: letibot_transcript::OfferKind::Skill,
+            target: "x".into(),
+            title: "skill offered: x (0.40)".into(),
+            score: 0.4,
+            body: "body".into(),
+        }
+        .row("[skill offer] `x`".into());
+        let mut old = offer.clone();
+        item_for(OFFER_NOTICE_SINCE - 1, &mut old);
+        assert_eq!(
+            old,
+            TranscriptItem::User {
+                parts: vec![UserPart::Text {
+                    text: "[skill offer] `x`".into()
+                }],
+                speaker: Speaker::Agent,
+            }
+        );
+        let mut new = offer.clone();
+        item_for(OFFER_NOTICE_SINCE, &mut new);
+        assert_eq!(new, offer);
+        assert!(needs_rewrite(
+            OFFER_NOTICE_SINCE - 1,
+            &SessionEvent::TranscriptContent {
+                item_id: "o1".into(),
+                item: Box::new(offer),
+            }
+        ));
     }
 
     /// The events an older head is sent live carry the same translation as its snapshot.

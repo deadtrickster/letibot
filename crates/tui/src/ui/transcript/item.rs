@@ -88,6 +88,8 @@ pub(crate) struct ItemCtx<'a> {
     /// The command this row's bash call ran (`tool_result::command_run`), which alone decides
     /// whether its output is drawn as code. `None` draws it plain.
     pub(crate) command: Option<&'a str>,
+    /// The take-up's word when this row is an offer the model took (`offer_card::mark_at`).
+    pub(crate) offer_mark: Option<&'static str>,
     /// The rows this row's call asked for, when the call did not succeed and its arguments carried
     /// a list of them. Read off the round's assistant row by `tool_result::rows_asked`, because a
     /// result row says how a call ended and never what was written into it. Empty for every
@@ -236,6 +238,15 @@ pub(crate) fn item_lines(it: &SnapshotItem, ctx: &ItemCtx<'_>) -> (RowClass, Vec
     match item {
         TranscriptItem::System { text, origin } => {
             (RowClass::Other, system_row_lines(text, *origin, it.ts, cfg))
+        }
+        // An offer line is the model's, and the operator reads it as its card.
+        TranscriptItem::Notice { .. }
+            if let Some(o) = letibot_transcript::offer::Offered::of(item) =>
+        {
+            use crate::ui::transcript::offer_card::{marked, offer_card};
+            let line = offer_card(o.offer, &marked(&o.title, ctx.offer_mark))
+                .cut(session_text_cols(it.ts, cfg));
+            (RowClass::Other, session_card_block(&[line], it.ts, cfg))
         }
         // A delivery is drawn exactly where the session's own voice has always been drawn - one
         // line a notice, never the operator's block - because the ROW is the harness's, not theirs.

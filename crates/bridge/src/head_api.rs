@@ -6901,6 +6901,10 @@ const ASKED_OPTIONS_MARK: &str = "\noptions offered:";
 /// than this has no id on the rows above the scan.
 const HISTORY_TURN_SCAN: u32 = 512;
 
+/// How many rows past a page are read: the answer to a question that is its last row, and the call
+/// that took up an offer near its end.
+const HISTORY_AFTER: u32 = 32;
+
 /// `GET /v1/sessions/{model}/history`: the page of an existing conversation a chat replays into its
 /// own transcript, so opening a session that has already talked does not open an empty one.
 fn history_route(stream: &mut TcpStream, server: &Server, model: &str, path_and_query: &str) {
@@ -6970,9 +6974,7 @@ fn history_page(
         .rows_json_from(
             &transcript,
             start - scan,
-            // A question as the last row of a page needs the row after it to say what was answered,
-            // so one row beyond the page is read for that.
-            (end - (start - scan)) + u32::from(end < total),
+            (end - (start - scan)) + (total - end).min(HISTORY_AFTER),
         )
         .map_err(store_error)?;
     Ok(json!({
@@ -7127,7 +7129,8 @@ pub(crate) fn history_items_of(
         let mut entry =
             json!({"seq": seq, "role": role, "text": text, "ts": ts, "turn_id": turns.turn});
         if role == "notice" {
-            notice_facts(&mut entry, &text, item.as_ref());
+            let later = parsed[i + 1..].iter().filter_map(|(_, item)| item.as_ref());
+            notice_facts(&mut entry, &text, item.as_ref(), later);
         }
         if woke {
             entry["wake"] = json!(true);
@@ -7157,7 +7160,7 @@ fn live_row(
     let text = row_text(&row);
     let mut entry = json!({"seq": seq, "role": role, "text": text, "ts": ts, "turn_id": turn});
     if role == "notice" {
-        notice_facts(&mut entry, &text, Some(item));
+        notice_facts(&mut entry, &text, Some(item), []);
     }
     if wake {
         entry["wake"] = json!(true);
@@ -7167,12 +7170,39 @@ fn live_row(
 
 /// What a notice item is, as keys beside its `text`: `of` always, and `messages` when the row
 /// carries room messages. Additive: a client that reads only `text` draws what it always drew.
-fn notice_facts(entry: &mut Value, text: &str, item: Option<&TranscriptItem>) {
+/// `later` is the rows after it, which say whether an offer was taken up.
+fn notice_facts<'a>(
+    entry: &mut Value,
+    text: &str,
+    item: Option<&TranscriptItem>,
+    later: impl IntoIterator<Item = &'a TranscriptItem>,
+) {
     entry["of"] = json!(notice_sort(text, item));
+    if let Some(card) = item.and_then(|i| offer_json(i, later)) {
+        entry["offer"] = card;
+    }
     let messages = room_messages(text);
     if !messages.is_empty() {
         entry["messages"] = Value::Array(messages);
     }
+}
+
+/// An offer row's card: what was offered, the headline, the body a click opens, and `mark` - the
+/// take-up's word, `null` until the model loads or reads it.
+fn offer_json<'a>(
+    item: &TranscriptItem,
+    later: impl IntoIterator<Item = &'a TranscriptItem>,
+) -> Option<Value> {
+    let o = letibot_transcript::offer::Offered::of(item)?;
+    let mark = o.mark(later);
+    Some(json!({
+        "kind": o.offer,
+        "target": o.target,
+        "title": o.title,
+        "score": o.score,
+        "body": o.body,
+        "mark": mark,
+    }))
 }
 
 /// The notice's sort: the stored kind when the row has one, else the shape its text opens with -
@@ -7182,10 +7212,7 @@ fn notice_sort(text: &str, item: Option<&TranscriptItem>) -> String {
     use letibot_plugin::card::readers;
     match item {
         Some(TranscriptItem::Notice { kind, .. }) => {
-            return match kind {
-                letibot_transcript::NoticeKind::Monitor => "monitor",
-            }
-            .to_string();
+            return kind.word().to_string();
         }
         Some(TranscriptItem::User {
             speaker: letibot_transcript::Speaker::Peer { .. },
@@ -9153,9 +9180,7 @@ fn child_row_json(
         }),
         TranscriptItem::Notice { kind, text, .. } => json!({
             "kind": "notice",
-            "of": match kind {
-                letibot_transcript::NoticeKind::Monitor => "monitor",
-            },
+            "of": kind.word(),
             "text": bound_chars(text, CHILD_TEXT_LIMIT).0,
         }),
         TranscriptItem::Reasoning { text, .. } if reasoning => json!({
@@ -9211,6 +9236,14 @@ fn child_row_json(
         }
         _ => return None,
     };
+    let later = snap.items.iter().skip(i as usize + 1);
+    if let Some(card) = item
+        .item
+        .as_ref()
+        .and_then(|it| offer_json(it, later.filter_map(|l| l.item.as_ref())))
+    {
+        row["offer"] = card;
+    }
     row["i"] = json!(i);
     // Zero is *no clock on this row*, the same rule `rows::row` follows: a wall clock of 1970 is a
     // lie a chat would draw as a time.
@@ -11547,6 +11580,50 @@ mod tests {
             text: text.into(),
             facts: None,
         }
+    }
+
+    /// An offer's stored row carries its card over the history and the live row, and the metadata
+    /// is beside `text`, never in it.
+    #[test]
+    fn an_offer_row_carries_its_card_and_the_take_up_mark() {
+        let line = "[skill offer] `rust-skills` looks relevant to what you are doing now.";
+        let offer = letibot_transcript::offer::Offered {
+            offer: letibot_transcript::OfferKind::Skill,
+            target: "rust-skills".into(),
+            title: "skill offered: rust-skills (0.41)".into(),
+            score: 0.41,
+            body: "Run clippy.".into(),
+        }
+        .row(line.into());
+        let load = TranscriptItem::Assistant {
+            text: String::new(),
+            tool_calls: vec![ToolCall {
+                id: "c1".into(),
+                name: "skill".into(),
+                arguments: r#"{"action":"load","name":"rust-skills"}"#.into(),
+            }],
+            truncated: false,
+        };
+        let card = |mark: Value| {
+            json!({"kind": "skill", "target": "rust-skills",
+                "title": "skill offered: rust-skills (0.41)", "score": 0.41,
+                "body": "Run clippy.", "mark": mark})
+        };
+
+        let before = stored(std::slice::from_ref(&offer));
+        let items = history_items("t", &before, 0, before.len());
+        assert_eq!(items[0]["role"], "notice");
+        assert_eq!(items[0]["of"], "offer");
+        assert_eq!(items[0]["text"], line);
+        assert_eq!(items[0]["offer"], card(Value::Null));
+
+        let after = stored(&[offer.clone(), load]);
+        let items = history_items("t", &after, 0, after.len());
+        assert_eq!(items[0]["offer"], card(json!("loaded")));
+
+        let live = live_row("t.0", &offer, 5, None, false).expect("a live row");
+        assert_eq!(live["of"], "offer");
+        assert_eq!(live["offer"], card(Value::Null));
     }
 
     const ROOM: &str = "#12 [project] from dead (say) to all\n\nthe gate is green";

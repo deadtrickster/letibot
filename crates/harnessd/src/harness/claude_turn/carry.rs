@@ -155,9 +155,7 @@ fn lines(items: &[TranscriptItem]) -> Vec<String> {
                 if !text.is_empty() {
                     out.push(format!(
                         "notice ({}): {}",
-                        match kind {
-                            NoticeKind::Monitor => "monitor",
-                        },
+                        kind.word(),
                         one_line(text, ROW_CHARS)
                     ));
                 }

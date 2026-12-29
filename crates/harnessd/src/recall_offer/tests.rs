@@ -74,15 +74,8 @@ fn call(name: &str, arguments: &str) -> ToolCall {
 /// The line the model is handed, as text.
 fn text_of(item: &TranscriptItem) -> String {
     match item {
-        TranscriptItem::User { parts, .. } => parts
-            .iter()
-            .filter_map(|p| match p {
-                UserPart::Text { text } => Some(text.as_str()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join(" "),
-        other => panic!("a user-side row, not {other:?}"),
+        TranscriptItem::Notice { text, .. } => text.clone(),
+        other => panic!("an offer row, not {other:?}"),
     }
 }
 

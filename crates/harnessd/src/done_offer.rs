@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 
 use letibot_embeddings::Tier;
 use letibot_tools::similarity::Corpus;
-use letibot_transcript::{Speaker, TranscriptItem, UserPart};
+use letibot_transcript::offer::Offered;
+use letibot_transcript::{OfferKind, TranscriptItem};
 
 /// The score a record must reach to be offered, this caller's own floor.
 /// Above one shared word: *stop and check* costs a round and a wrong one costs the line its reader.
@@ -40,21 +41,27 @@ impl Offer {
         format!("{}{}", if self.commit { "c:" } else { "s:" }, self.label)
     }
 
+    /// What the row says of itself to a head.
+    fn offered(&self) -> Offered {
+        Offered {
+            offer: OfferKind::Done,
+            target: self.label.clone(),
+            title: format!("done offered: {} ({:.2})", self.label, self.score),
+            score: self.score,
+            body: String::new(),
+        }
+    }
+
     /// The line the model is given, filed as a row before the request goes: it names the record and
     /// the one command that settles it.
     pub fn tail(&self) -> TranscriptItem {
         let check = format!("`git show {}` says what it changed", self.label);
-        TranscriptItem::User {
-            speaker: Speaker::Agent,
-            parts: vec![UserPart::Text {
-                text: format!(
-                    "[done offer] this brief looks \
+        self.offered().row(format!(
+            "[done offer] this brief looks \
                      like `{}` already did this (similarity {:.2} of 1.00) - check before \
                      starting: {check}. This is the harness's own line, not the operator's.",
-                    self.label, self.score
-                ),
-            }],
-        }
+            self.label, self.score
+        ))
     }
 }
 

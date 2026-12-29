@@ -403,6 +403,7 @@ impl App {
                         raw,
                         targets: &targets,
                         command: command.as_deref(),
+                        offer_mark: crate::ui::transcript::offer_card::mark_at(&self.items, k),
                         asked: &asked,
                         call_brief: call_brief.as_ref(),
                         answered: &answered,

@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use crate::offer_evidence::{self, DECLINE_ROUNDS, Declined, Declines, Pending};
 use letibot_tools::similarity::{self, Evidence};
 
-use letibot_transcript::{Speaker, ToolCall, TranscriptItem, UserPart};
+use letibot_transcript::offer::Offered;
+use letibot_transcript::{OfferKind, Speaker, ToolCall, TranscriptItem, UserPart};
 
 use crate::standing_notes;
 use letibot_embeddings::Tier;
@@ -40,20 +41,33 @@ pub struct Offer {
 }
 
 impl Offer {
+    /// What the row says of itself to a head.
+    fn offered(&self) -> Offered {
+        Offered {
+            offer: OfferKind::Note,
+            target: self.path.display().to_string(),
+            title: format!(
+                "note offered: {} ({:.2})",
+                self.path
+                    .file_name()
+                    .unwrap_or(self.path.as_os_str())
+                    .to_string_lossy(),
+                self.score
+            ),
+            score: self.score,
+            body: String::new(),
+        }
+    }
+
     /// The line the model is given. The harness files it as a row before the request goes, so the
     /// next round's body still begins with it.
     pub fn tail(&self) -> TranscriptItem {
-        TranscriptItem::User {
-            speaker: Speaker::Agent,
-            parts: vec![UserPart::Text {
-                text: format!(
-                    "[note offer] `{}` may be relevant to what you are doing now, and it \
+        self.offered().row(format!(
+            "[note offer] `{}` may be relevant to what you are doing now, and it \
                      is not in this prompt. Read it — `read` that path, or `notes` \
                      action=\"read\". This is the harness's own line, not the operator's.",
-                    self.path.display(),
-                ),
-            }],
-        }
+            self.path.display(),
+        ))
     }
 }
 
@@ -436,42 +450,7 @@ pub fn written_of(call: &ToolCall) -> Option<PathBuf> {
     }
 }
 
-/// The note a tool call would put into the conversation - `read`'s `path`, or a `notes` read's
-/// `path`/`name`. Deliberately narrow: `grep`, `search` and `glob` can mention a note without
-/// opening it, and counting those would make the ratio measure interest rather than use.
-pub fn read_of(call: &ToolCall) -> Option<PathBuf> {
-    let args: serde_json::Value = serde_json::from_str(&call.arguments).ok()?;
-    match call.name.as_str() {
-        "read" => args.get("path").and_then(|v| v.as_str()).map(PathBuf::from),
-        "notes" => {
-            if args.get("action").and_then(|v| v.as_str()) != Some("read") {
-                return None;
-            }
-            args.get("path")
-                .or_else(|| args.get("name"))
-                .and_then(|v| v.as_str())
-                .map(PathBuf::from)
-        }
-        _ => None,
-    }
-}
-
-/// Whether two spellings name the same note: the path a call carries may be absolute
-/// workspace-relative, or a bare name, so the comparison is by trailing components. Two notes with
-/// the same file name in two sources are *not the same note* when both paths are absolute.
-pub fn same_note(a: &Path, b: &Path) -> bool {
-    if a == b {
-        return true;
-    }
-    if a.is_absolute() && b.is_absolute() {
-        return false;
-    }
-    // `.md` optional on either side: the `notes` tool takes a bare stem and the offer names the
-    // file, so `the-offer-and-the-tail` and `/notes/proj/the-offer-and-the-tail.md` are one.
-    let norm = |p: &Path| p.display().to_string().trim_end_matches(".md").to_string();
-    let (a, b) = (norm(a), norm(b));
-    a == b || a.ends_with(&format!("/{b}")) || b.ends_with(&format!("/{a}"))
-}
+pub use letibot_transcript::offer::{read_of, same_note};
 
 /// Seconds since the unix epoch. No date library for one field of one log line.
 fn now_secs() -> u64 {

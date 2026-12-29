@@ -470,6 +470,7 @@ fn the_offer_is_one_row_of_the_record() {
                     })
                     .collect::<String>(),
             ),
+            letibot_transcript::TranscriptItem::Notice { text, .. } => Some(text.clone()),
             _ => None,
         })
         .collect();
