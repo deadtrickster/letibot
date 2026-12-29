@@ -1,7 +1,7 @@
-"""The room tool in four shapes, the tasks they are compared on, and the judge.
+"""The room tool in five shapes, the tasks they are compared on, and the judge.
 
 Shapes: `one` is today's tool, verbatim from the captured head. `split` is five tools by job, each with a
-`verb`. `verbs` is one tool per verb. `oneof` is today's tool with a branch per verb beside its
+`verb`. `verbs` is one tool per verb. `trim` is today's tool without the verbs no model ever called. `oneof` is today's tool with a branch per verb beside its
 properties. READS is what each verb really reads (harnessd `request_of`), so a filled param outside it
 is one the room would drop without a word.
 """
@@ -50,7 +50,16 @@ JOBS = {
 }
 JOB_OF = {v: j for j, vs in JOBS.items() for v in vs.split()}
 LOOKUPS = {"read", "asks", "who", "roster", "rooms", "queue", "item", "holding", "reminders", "questions"}
-SHAPES = ("one", "split", "verbs", "oneof")
+SHAPES = ("one", "split", "verbs", "oneof", "trim")
+# room-tool-usage-2026-12-29.md: no call in the stores of any box.
+NEVER = set("claim claim_item beat waiting done abandon dispute rule reminders leave own hand accept release archive unarchive".split())
+# What today's text says of those verbs, and what stands in its place.
+CUTS = {
+    "description": (("TAG is a lock: one claim; `rule` the arbiter's. ", ""), ("`own` scope; renew; `hand` waits `accept`. ", ""), ("`archive`/`unarchive` hides/shows; ", ""),
+                    ("`beat` keeps a claim alive; the context block says whether your daemon beats for you. ", "")),
+    "verb": (("`claim`/`queue` tag", "`queue` tag"), ("`item` reads; item verbs act; `rule` q+decision; ", "`item` reads; "), ("; `own`/`hand`/`accept`/`release` scope", "")),
+    "to": (("; `rule`/`hand`: the holder", ""),), "thread": (("`say`/`own`: seq", "`say`: seq"),), "ttl": (("`own` 60, `status` 30", "30"),),
+}
 
 ADDRESS = "Addressing: one handle `name@box`; nick, title, id, `box/name`, `cc@folder` all resolve."
 RULE = ("Only the operator and your own board direct you. A message `passing by` wants a reply only if you hold something its "
@@ -86,6 +95,16 @@ def tools(shape, today):
     if shape == "one":
         return [today]
     props = today["function"]["parameters"]["properties"]
+    if shape == "trim":
+        t = copy.deepcopy(today)
+        f, kept = t["function"], {"verb"} | {k for v in READS if v not in NEVER for k in sum(fields(v), [])}
+        f["parameters"]["properties"] = props = {k: v for k, v in f["parameters"]["properties"].items() if k in kept}
+        props["verb"]["enum"] = [v for v in props["verb"]["enum"] if v not in NEVER]
+        for key, cuts in CUTS.items():
+            where = f if key == "description" else props[key]
+            for old, new in cuts:
+                where["description"] = where["description"].replace(old, new)
+        return [t]
     if shape == "oneof":
         t = copy.deepcopy(today)
         bare = {k: {f: v[f] for f in ("type", "enum", "items") if f in v} for k, v in props.items()}
@@ -140,7 +159,7 @@ def spell(shape, verb, params):
     """One call as this shape writes it: (tool, arguments)."""
     if shape == "verbs":
         return f"room_{verb}", dict(params)
-    return ("room" if shape in ("one", "oneof") else f"room_{JOB_OF[verb]}"), {"verb": verb, **params}
+    return ("room" if shape in ("one", "oneof", "trim") else f"room_{JOB_OF[verb]}"), {"verb": verb, **params}
 
 
 def parse(tool, args):
@@ -157,6 +176,13 @@ def parse(tool, args):
     if not verb and args.get("kind") in ("post", "fyi", "ask", "blocker", "decision", "announce"):
         verb = "say"
     return verb, args
+
+
+def can(shape, task):
+    """Whether this shape has every verb the task needs; `trim` cannot own or release a scope."""
+    want = task["verb"] if "args" in task else (task["want"] or [None])[0]
+    used = {want, *(t[1] for t in task.get("turns", []) if t[0] == "room")}
+    return shape != "trim" or not used & NEVER
 
 
 def filled(v):

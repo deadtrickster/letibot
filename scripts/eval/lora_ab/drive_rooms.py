@@ -60,6 +60,8 @@ def sample(head, model, shape, task, system, n, cap):
             calls.append((c["function"]["name"], None))
     real = "args" in task
     outcome, detail = (rooms.judge_real if real else rooms.judge)(task, calls)
+    if shape == "trim" and (gone := next((v for v, _ in filter(None, (rooms.parse(*c) for c in calls)) if v in rooms.NEVER), None)):
+        outcome, detail = "unknown verb", gone
     if choice.get("finish_reason") == "length":
         outcome, detail = "hit the token cap", None
     return {"kind": "room_real" if real else "room_schema", "arm": f"{model['name']}/{shape}", "model": model["name"], "shape": shape, "id": task["id"],
@@ -125,7 +127,7 @@ def main():
             if a.cost_only:
                 continue
             # One shape at a time inside a round: the tools stand early in the prompt, so a change of shape costs a full prefill.
-            todo = [(s, t, n) for n in range(a.samples) for s in (a.shape or rooms.SHAPES) for t in tasks if (f"{m['name']}/{s}", t["id"], n) not in done]
+            todo = [(s, t, n) for n in range(a.samples) for s in (a.shape or rooms.SHAPES) for t in tasks if rooms.can(s, t) and (f"{m['name']}/{s}", t["id"], n) not in done]
             if a.points:
                 # Long prefixes of their own: the samples of one stand together and share its prefill.
                 todo = [x for t in sorted(tasks, key=lambda t: t["tokens"]) for x in todo if x[1] is t]

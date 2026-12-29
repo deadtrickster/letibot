@@ -51,6 +51,7 @@ turn only, no tool is played.
 | `split` | five tools by job; a flat schema can require only what every verb of the job needs, so mostly `verb` |
 | `verbs` | one tool per verb, each with its own `required` |
 | `oneof` | today's tool plus a `oneOf` branch per verb |
+| `trim` | today's tool without the 16 verbs no model ever called, their params and their words; it skips the four tasks about owning a scope |
 
 `rooms.py` holds the shapes, the tasks and the judge. `READS` there says which params each verb reads;
 it follows `request_of` in `crates/harnessd/src/room/link.rs` and has to move with it.
