@@ -140,7 +140,7 @@ fn a_picture_above_the_live_area_stays_placed_while_a_turn_streams() {
             a.apply(ServerFrame::Event(env(1, testing::turn_started("t1"))));
             a.apply(ServerFrame::Event(env(
                 2,
-                testing::appended("late", "assistant"),
+                testing::appended("late", "user"),
             )));
             shell_row(&mut a, 3, "shot", "tool_result", picture(300, 100));
             for i in 0..50 {
@@ -308,9 +308,14 @@ fn a_picture_freed_for_room_is_sent_again_when_it_is_shown() {
     term.frame(&mut a, size);
     fill(&mut a, 10, 60);
     term.frame(&mut a, size);
-    shell_row(&mut a, 300, "two", "tool_result", picture(9000, 3000));
+    let mut two = picture(9000, 3000);
+    if let TranscriptItem::ToolResult { call_id, .. } = &mut two {
+        *call_id = "c1".into();
+    }
+    shell_row(&mut a, 300, "two", "tool_result", two);
     let screen = term.frame(&mut a, size);
-    assert_eq!(term.assert_draws(&screen, "the second"), 1);
+    let shown = term.assert_draws(&screen, "the second");
+    assert_eq!(shown, 1, "{screen:#?}");
     assert_eq!(term.held.len(), 1, "both are held, past the bound");
 
     fill(&mut a, 400, 60);
