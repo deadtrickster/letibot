@@ -230,7 +230,7 @@ fn room_schema(beat: &str) -> ToolSchema {
                 "kind": {
                     "type": "string",
                     "enum": ["post", "fyi", "ask", "blocker", "decision", "announce"],
-                    "description": "`say`: `ask` needs `to`; a `blocker` rings the operator and your lead, not the room."
+                    "description": "`ask` needs `to`; `blocker` rings operator + lead."
                 }
             },
             "required": ["verb"]
