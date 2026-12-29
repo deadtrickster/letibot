@@ -7147,7 +7147,9 @@ fn a_prompt_another_head_sends_rides_the_stream_as_a_user_row() {
         .split_once("\r\n\r\n")
         .expect("the headers, then the stream");
 
-    let rows = sse_rows(streamed);
+    // The round's own offers are rows too, and not what this asks about.
+    let mut rows = sse_rows(streamed);
+    rows.retain(|r| r["of"] != "offer");
     assert_eq!(
         rows.len(),
         1,
@@ -10385,7 +10387,7 @@ fn a_history_row_carries_the_turn_that_opened_it() {
     assert_eq!(
         items
             .iter()
-            .filter(|i| i["turn_id"].as_str() == Some(second_turn))
+            .filter(|i| i["turn_id"].as_str() == Some(second_turn) && i["of"] != "offer")
             .count(),
         2,
         "the second chat is its prompt and its reply: {items:#?}"
