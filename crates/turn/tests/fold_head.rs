@@ -465,6 +465,40 @@ fn a_record_sent_back_for_its_gaps_stands_when_the_second_ask_only_thinks() {
     );
 }
 
+/// A real fold's second pass, shortened: the whole record in the thought after a first pass that
+/// kept nothing. It was read as no record, and a third pass was asked for one.
+const SECOND_PASS: &str = "\
+## Objective
+- One fix, one package: the harnessd tests in `stop_ends_the_daemon` fail on a loaded box.
+
+## Important Details
+- Operator leans to fixing the product, not the bound: \"a daemon that stays up 150 s after its last session for no reason is a real cost\".
+
+## Work State
+### Completed
+- Read the rule and both tests; established the ack-before-close timing.
+
+### Active
+- Test file change not yet written: wait for `harnessd: session s-only` before `close_session`.
+
+### Blocked
+- The exact symptom (\"still up with nothing in it\") has NOT been reproduced at load 25 or 46-70.
+
+## Next Move
+1. Finish the three remaining sessions.rs edits.
+2. `sh scripts/check-fmt.sh origin/main`, then push the branch only.
+
+## Relevant Files
+- crates/harnessd/src/cli.rs \u{2014} boot order: `registry.create_under` 1702-1709, socket bind 1715.
+- spill/{push-build.sh,repro-loop.sh} \u{2014} the build and the load loops.";
+
+#[test]
+fn a_second_pass_that_answers_in_its_thought_is_a_record() {
+    let door = RecordingDoor::answering(&[(PONDERED, ""), (SECOND_PASS, ""), (PONDERED, "")]);
+    let out = summarise(&door).0.expect("the second pass is the record");
+    assert_eq!(out.summary, SECOND_PASS);
+}
+
 #[test]
 fn a_fuller_second_record_still_replaces_the_first() {
     let fuller = format!("{THIN}\n- crates/turn/src/file_1.rs: read");
