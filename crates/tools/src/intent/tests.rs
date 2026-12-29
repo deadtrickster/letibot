@@ -622,6 +622,82 @@ fn a_git_global_option_does_not_hide_the_subcommand() {
     );
 }
 
+/// The read-only git verbs are the session looking at its own repository, and the write form of
+/// the SAME verb is not. Three defects sat on this line. `git remote -v` was `Network`, which is
+/// the word that ends `ownership::admits` and sent a whole status-report compound to the guard
+/// model (the deslop run of 2026-12-28). `git_subcommand` answers ONE word, so `git reflog expire`
+/// read as `reflog` - a read, admitted even at `always-ask` - while the write arm's `reflog-expire`
+/// row could never match. And a listing FLAG was read as the verb for the subcommands whose verb is
+/// a WORD: `git worktree add -v <dir>` creates a tree, and `git branch --list -D x` deletes one.
+#[test]
+fn a_read_only_git_verb_reads_and_the_write_form_of_it_does_not() {
+    for cmd in [
+        // The verbs the report named, in the shapes a session actually spells them.
+        "git status --short",
+        "git log --oneline -5",
+        "git diff --stat",
+        "git show HEAD",
+        "git rev-parse HEAD",
+        "git ls-files",
+        "git cat-file -p HEAD",
+        "git describe --tags",
+        "git merge-base HEAD main",
+        "git for-each-ref",
+        "git branch",
+        "git branch --list 'pk/*'",
+        "git branch -a",
+        "git branch -r",
+        "git branch --show-current",
+        "git branch --contains HEAD",
+        // A reflog READ carries flags: the verb is the first word, and `-20` is not one.
+        "git reflog",
+        "git reflog -20 --date=iso",
+        "git reflog show -5",
+        "git worktree list",
+        "git worktree list --porcelain",
+        // The remote LISTING reads `.git/config`. `show` is not in this list: it reads the
+        // remote's refs, over the wire.
+        "git remote",
+        "git remote -v",
+        "git remote get-url origin",
+        // The config reads the shipped list already preapproves.
+        "git config --get user.email",
+        "git config --list",
+    ] {
+        assert!(b(cmd).reads_only(), "{cmd} :: {:?}", b(cmd).intents);
+    }
+
+    for cmd in [
+        // The same verbs' write forms. The second word decides a `reflog`, and the first word
+        // decides a `worktree` whatever flags sit beside it.
+        "git reflog expire --expire=now --all",
+        "git reflog delete 'HEAD@{0}'",
+        "git worktree add /tmp/wt",
+        "git worktree add -v /tmp/wt -b topic HEAD",
+        "git worktree remove /tmp/wt",
+        "git worktree prune",
+        "git branch --list -D foo",
+        "git branch -a -d foo",
+        "git branch -m a b",
+        "git stash drop",
+        "git remote add o https://example.com/x",
+        "git remote set-url origin https://example.com/y",
+        "git config user.email me@example.com",
+    ] {
+        let x = b(cmd);
+        assert!(
+            !x.reads_only(),
+            "`{cmd}` is judged a read, so every point admits it with nobody asked: {:?}",
+            x.intents
+        );
+        assert!(
+            x.intents.contains(&Intent::WriteFile) || x.intents.contains(&Intent::Network),
+            "`{cmd}` carries neither a write nor the network: {:?}",
+            x.intents
+        );
+    }
+}
+
 /// The nested layout's own command stays inside the project, which pins three defects at
 /// once: the subcommand word is a verb and not an operand, a stage carries its own intents
 /// rather than the line's union, and a relative path resolves against the literal `cd`.

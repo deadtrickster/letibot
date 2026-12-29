@@ -530,3 +530,58 @@ fn a_signal_to_a_process_outside_the_call_is_admitted_by_the_screen_too() {
         );
     }
 }
+
+/// The status report a session writes for itself: its own reflog, its worktrees, its remotes and
+/// its log, chained and piped. Every line of it reads the repository, and the whole of it asked -
+/// the card the deslop run of 2026-12-28 died on, which sat 300 s with no head attached while the
+/// scheduler's run had already failed. `git remote -v` was the blocker: it reads `.git/config`, and
+/// read as `Network` it is the one intent that ends `ownership::admits`, so the screen refused the
+/// line and a guard model was asked about a `git log`.
+#[test]
+fn a_read_only_git_status_report_is_the_sessions() {
+    let command = "git reflog -20 --date=iso && echo --- && git worktree list | head -20 \
+                   && echo --- && git remote -v && echo --- && git log --oneline -1 origin/main 2>&1 \
+                   && git log --oneline -3 main 2>&1";
+    assert_eq!(
+        automode(command).unwrap_or_else(|why| panic!("{command}: {why}")),
+        "worktree"
+    );
+    // And each line on its own: the compound asks only because one stage does.
+    for command in [
+        "git reflog -20 --date=iso",
+        "git worktree list",
+        "git remote -v",
+        "git log --oneline -1 origin/main",
+    ] {
+        let landed = automode(command).unwrap_or_else(|why| panic!("{command}: {why}"));
+        assert_eq!(landed, "worktree", "{command}");
+    }
+}
+
+/// The pair that keeps the last test honest, at the one point where the difference shows. A read is
+/// admitted at `always-ask` by the point itself, so a WRITE that reads as a read is admitted there
+/// too — no adjudicator, no card. That is what `git reflog expire` was. The write forms still
+/// reach somebody.
+#[test]
+fn the_write_form_of_a_read_only_git_verb_asks_where_the_read_does_not() {
+    for command in ["git reflog -20 --date=iso", "git worktree list"] {
+        assert!(
+            at(command, crate::mode::Mode::ALWAYS_ASK).is_ok(),
+            "{command} is a read, and `{}` admits a read: {:?}",
+            crate::mode::Mode::ALWAYS_ASK.name,
+            at(command, crate::mode::Mode::ALWAYS_ASK)
+        );
+    }
+    for command in [
+        "git reflog expire --expire=now --all",
+        "git reflog delete 'HEAD@{0}'",
+        "git worktree remove /build/other/wt",
+        "git branch --list -D foo",
+    ] {
+        assert!(
+            at(command, crate::mode::Mode::ALWAYS_ASK).is_err(),
+            "{command} throws something away and was admitted with nobody asked: {:?}",
+            at(command, crate::mode::Mode::ALWAYS_ASK)
+        );
+    }
+}
