@@ -20,15 +20,18 @@ verify = ["same-code", "{worktree}", "{base}"]   # optional; exit 0 passes
 missed = "once"                   # once (default) | skip
 overlap = "skip"                  # skip is the only value built
 deadline = "4h"                   # default 1h
-owner = "cc@letibot"              # who gets the failure fyi; default operator
+owner = "cc@letibot"              # who gets the failure fyi and a card's ask; default operator
 ```
 
 - `command`: the argv runs in the project's folder on each `box` in turn, the hub when none is
   named, over the ssh reach `hosts.toml` declares. A box with no folder in the row runs in `~`.
 - `prompt`: a new session in the project's hub folder through the leticode start chain, its tools on
   `box` when named, in its own worktree and branch when `package` is set; or the prompt is queued
-  into the named `session`. The run waits until the session needs attention. An ask is a failure
-  (the fyi says what it asks), as is a failed turn or a stuck provider. `model` and `mode` default
+  into the named `session`. The run waits until the session needs attention. A card the session
+  stops on is asked of the row's `owner` — a room ask, or a blocker in the host room when the room
+  cannot hold one — and the run waits for it: only the run's deadline ends it over an open card,
+  and the result names the ask that went unanswered. A failed turn or a stuck provider is a
+  failure. `model` and `mode` default
   to the project row's; `model = "claude[/model]"` runs the session on Claude Code, on the hub.
 - A `session` is named by title inside the project, or by its id (`s-…`) when it is another
   project's. The row is then the operator's word for that prompt: it is delivered as the schedule's
