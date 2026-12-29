@@ -122,7 +122,6 @@ fn config(dir: &Scratch, line: &str) -> Config {
     cfg.dialect = crate::Dialect::Qwen;
     cfg.session_id = "s-frozen".into();
     cfg.vocab_gguf = None;
-    cfg.seat = crate::config::Seat::Coder;
     cfg.seat_overlay = Some(crate::config::SeatOverlay {
         own_late: Some(format!("The session's own line is {line}.")),
         ..Default::default()
