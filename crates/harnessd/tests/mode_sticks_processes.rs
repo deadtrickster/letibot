@@ -2,7 +2,7 @@
 //! re-exec builds, and a daemon that opens the session beside its own first one. The paths inside
 //! one process are `mode_sticks.rs`'s.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
@@ -66,7 +66,11 @@ impl Home {
         std::fs::write(
             dir.join(".config/letibot/providers.toml"),
             format!(
-                "[deepseek]\nkey = \"sk-test\"\nurl = \"http://127.0.0.1:{port}/v1/chat/completions\"\n"
+                "[deepseek]\nkey = \"sk-test\"\nurl = \"http://127.0.0.1:{port}/v1/chat/completions\"\n\
+                 [default]\nprovider = \"deepseek\"\n\
+                 [provider.capped]\nprotocol = \"chat-completions\"\nkey = \"sk-test\"\n\
+                 url = \"http://127.0.0.1:{port}/v1/chat/completions\"\nmodel = \"m-capped\"\n\
+                 max_concurrent = 1\n"
             ),
         )
         .expect("providers.toml");
@@ -145,6 +149,10 @@ impl Drop for Home {
 
 /// The mode the daemon says the session is at, and the confirmation cards the asking head saw.
 fn mode_of(socket: &Path) -> (String, usize) {
+    setting_of(socket, "mode")
+}
+
+fn setting_of(socket: &Path, key: &str) -> (String, usize) {
     let deadline = Instant::now() + PATIENCE;
     let mut cards = 0;
     while Instant::now() < deadline {
@@ -166,7 +174,7 @@ fn mode_of(socket: &Path) -> (String, usize) {
             match rx.recv_timeout(Duration::from_millis(200)) {
                 Ok(Inbound::Frame(ServerFrame::ModeConfirm { .. })) => cards += 1,
                 Ok(Inbound::Frame(ServerFrame::Settings { rows, .. })) => {
-                    if let Some(row) = rows.into_iter().find(|r| r.key == "mode") {
+                    if let Some(row) = rows.into_iter().find(|r| r.key == key) {
                         let _ = head.detach();
                         return (row.value, cards);
                     }
@@ -176,7 +184,7 @@ fn mode_of(socket: &Path) -> (String, usize) {
         }
         let _ = head.detach();
     }
-    panic!("the daemon never said the session's mode");
+    panic!("the daemon never said the session's {key}");
 }
 
 /// Both start kinds over one path: `next` ends the first daemon and answers the next one's flags.
@@ -253,8 +261,8 @@ fn over_a_reopen_beside_another_session() {
 }
 
 /// A model that takes every request and never answers, so a turn on it stays in flight. The count
-/// is the requests it has taken.
-fn a_silent_door() -> (u16, Arc<AtomicUsize>) {
+/// is the requests it has taken; `busy` is what it says of its one seat.
+fn a_silent_door(busy: bool) -> (u16, Arc<AtomicUsize>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("an ephemeral port");
     let port = listener.local_addr().expect("its address").port();
     let taken = Arc::new(AtomicUsize::new(0));
@@ -265,7 +273,15 @@ fn a_silent_door() -> (u16, Arc<AtomicUsize>) {
             let count = count.clone();
             std::thread::spawn(move || {
                 let (line, body) = read_request(conn.try_clone().expect("clone the socket"));
-                if is_probe(&line, &body) {
+                if line.starts_with("GET /slots ") {
+                    let said = format!("{{\"slots\":[{{\"id\":0,\"is_processing\":{busy}}}]}}");
+                    let _ = write!(
+                        conn,
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                         Content-Length: {}\r\nConnection: close\r\n\r\n{said}",
+                        said.len()
+                    );
+                } else if is_probe(&line, &body) {
                     let _ = answer_probe(conn);
                 } else if line.starts_with("GET ") {
                     let _ = write_props(conn);
@@ -339,7 +355,7 @@ fn mid_turn_row(
         } else {
             "PersonFlag"
         };
-        let (port, taken) = a_silent_door();
+        let (port, taken) = a_silent_door(false);
         let home = Home::with_door(port);
         let mut first = home.args(ALLOW_ALL, seat);
         first.extend(["--session".into(), SESSION.into()]);
@@ -407,5 +423,98 @@ fn over_an_update_mid_turn_and_a_seats_attach() {
     mid_turn_row("update mid-turn, seat attaches", |_, daemon, first, _| {
         daemon.term();
         reexec::argv(&first, SESSION, &[], "v0+aa").expect("a daemon's command line")
+    });
+}
+
+/// The door a session was started on, by the flag its first daemon had. An attach names no model,
+/// so the reopen reads it off the session's row, whether or not that door has a seat free.
+fn model_row(path: &str, next: impl Fn(&Home, Daemon, Vec<String>, Option<&str>) -> Vec<String>) {
+    const MODEL: &str = "capped/m-capped";
+    let mut lost = Vec::new();
+    for busy in [false, true] {
+        for seat in [None, Some(SEAT)] {
+            let who = if seat.is_some() {
+                "Package"
+            } else {
+                "PersonFlag"
+            };
+            let door = if busy { "full" } else { "free" };
+            let (port, _) = a_silent_door(busy);
+            let home = Home::with_door(port);
+            let mut first = without_a_model(home.args(ALLOW_ALL, seat));
+            first.extend(
+                [
+                    "--provider",
+                    "capped",
+                    "--model",
+                    "m-capped",
+                    "--session",
+                    SESSION,
+                ]
+                .map(String::from),
+            );
+            let daemon = home.up(&first);
+            let on = |home: &Home| {
+                let mut now = String::new();
+                wait_until(ASK_PATIENCE, || {
+                    now = setting_of(&home.socket(), "model").0;
+                    now.contains(MODEL)
+                });
+                now
+            };
+            let began = on(&home);
+            assert!(began.contains(MODEL), "{who} started on `{began}`");
+            let args = next(&home, daemon, first, seat);
+            let _daemon = home.up(&args);
+            let now = on(&home);
+            let green = now.contains(MODEL);
+            eprintln!(
+                "MATRIX | {path}, door {door} | {who} | model | {}",
+                if green { "green" } else { "RED" }
+            );
+            if !green {
+                lost.push(format!("{who}, door {door}: came back on `{now}`"));
+            }
+        }
+    }
+    assert!(lost.is_empty(), "{path}:\n  {}", lost.join("\n  "));
+}
+
+/// The flags of an attach, which names no provider.
+fn without_a_model(mut args: Vec<String>) -> Vec<String> {
+    let at = args
+        .iter()
+        .position(|a| a == "--provider")
+        .expect("the flag");
+    args.drain(at..at + 2);
+    args
+}
+
+#[test]
+fn the_model_is_kept_over_a_stop_and_an_attach() {
+    model_row("SIGTERM, seat attaches", |home, daemon, _, seat| {
+        daemon.term();
+        without_a_model(reopened(home, seat))
+    });
+}
+
+#[test]
+fn the_model_is_kept_over_a_kill_9_and_an_attach() {
+    model_row("kill -9, seat attaches", |home, daemon, _, seat| {
+        daemon.kill9();
+        without_a_model(reopened(home, seat))
+    });
+}
+
+/// The updated daemon comes up by its re-exec's command line, stops, and the seat attaches.
+#[test]
+fn the_model_is_kept_over_an_update_and_an_attach() {
+    model_row("update, seat attaches", |home, daemon, first, seat| {
+        daemon.term();
+        let args = reexec::argv(&first, SESSION, &[], "v0+aa").expect("a daemon's command line");
+        let updated = home.up(&args);
+        let _ = mode_of(&home.socket());
+        updated.term();
+        without_a_model(reopened(home, seat))
     });
 }
