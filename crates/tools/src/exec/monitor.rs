@@ -2190,10 +2190,7 @@ mod tests {
         let bin = dir.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         let stub = bin.join("only-here");
-        std::fs::write(&stub, "#!/bin/sh\nexit 3\n").unwrap();
-        let mut perms = std::fs::metadata(&stub).unwrap().permissions();
-        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
-        std::fs::set_permissions(&stub, perms).unwrap();
+        crate::testing::write_stub(&stub, "#!/bin/sh\nexit 3\n");
         let ms = Arc::new(Monitors::new());
         let env = vec![("PATH".to_string(), bin.display().to_string())];
         let cond = CommandCondition::any_in(vec!["only-here".into()], Some(env));

@@ -128,7 +128,10 @@ fn copy_restamped(from: &Path, to: &Path, stamp: Option<&str>) {
         );
     }
     let mut src = std::fs::File::open(from).expect("the built daemon");
-    let mut dst = std::fs::File::create(to).expect("the copy");
+    // Streamed to the install's temp name and renamed in at the end: the target name appears whole
+    // and executable, never as a gigabyte of half-written binary some fork could exec.
+    let tmp = letibot_tools::testing::exec_temp_name(to);
+    let mut dst = std::fs::File::create(&tmp).expect("the copy");
     let mut carry: Vec<u8> = Vec::new();
     let mut buf = vec![0u8; 1 << 22];
     let mut swapped = 0;
@@ -157,7 +160,11 @@ fn copy_restamped(from: &Path, to: &Path, stamp: Option<&str>) {
         assert!(swapped > 0, "the daemon carries its build record");
     }
     use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(to, std::fs::Permissions::from_mode(0o755)).unwrap();
+    dst.sync_all().expect("the copy is on the file");
+    dst.set_permissions(std::fs::Permissions::from_mode(0o755))
+        .expect("its mode");
+    drop(dst);
+    letibot_tools::testing::rename_exec(&tmp, to);
 }
 
 /// Another build's stamp, the same length as this one's.

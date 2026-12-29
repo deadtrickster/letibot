@@ -435,9 +435,9 @@ fn a_review_runs_the_panel_and_its_verdict_becomes_one_review_draft() {
 // ===== a headless Claude reviewer as one member =====
 
 /// A stub `claude`: it appends its arguments to `argv.txt` in the tree it was started in and then
-/// prints the result object the headless docs give.
+/// prints the result object the headless docs give. Installed by `write_exec`, since its run leaves
+/// `argv.txt` behind and a probe of it would be the first record.
 fn a_claude_stub(dir: &TempDir, structured: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let path = dir.0.join("claude");
     let script = format!(
         "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\" >> argv.txt; done\n\
@@ -445,10 +445,7 @@ fn a_claude_stub(dir: &TempDir, structured: &str) -> PathBuf {
          \"result\":\"I read the change.\",\"session_id\":\"cc-1\",\
          \"structured_output\":{structured}}}'\n"
     );
-    std::fs::write(&path, script).expect("the stub is written");
-    let mut perms = std::fs::metadata(&path).expect("the stub").permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(&path, perms).expect("the stub is executable");
+    letibot_tools::testing::write_exec(&path, script.as_bytes());
     path
 }
 
@@ -498,18 +495,13 @@ fn a_claude_run_is_one_member_of_the_panel() {
 /// panel refuses with it - never a pass on an empty answer.
 #[test]
 fn a_claude_run_without_a_verdict_refuses_the_panel() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = TempDir::new("claude-prose");
     let binary = dir.0.join("claude");
-    std::fs::write(
+    letibot_tools::testing::write_stub(
         &binary,
         "#!/bin/sh\necho '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\
          \"result\":\"Looks good to me!\",\"session_id\":\"cc-2\"}'\n",
-    )
-    .expect("the stub is written");
-    let mut perms = std::fs::metadata(&binary).expect("the stub").permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(&binary, perms).expect("the stub is executable");
+    );
 
     let runs = Arc::new(claude::Runs::new());
     let claude = Claude::new(runs, claude::Settings::new(binary));

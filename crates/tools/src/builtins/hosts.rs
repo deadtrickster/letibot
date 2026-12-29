@@ -808,7 +808,6 @@ mod tests {
     /// cores - and no result text carries markdown emphasis.
     #[test]
     fn the_probe_first_line_is_plain_and_names_the_host() {
-        use std::os::unix::fs::PermissionsExt;
         let (file, paths) = fixture(
             "probe-first-line",
             "[host.lubuntu3]\nhostname = \"lubuntu3.invalid\"\nuser = \"dead\"\nmise = false\n",
@@ -816,15 +815,13 @@ mod tests {
             &["lubuntu3"],
         );
         let fake = file.parent().expect("a directory").join("fake-ssh");
-        std::fs::write(
+        crate::testing::write_exec(
             &fake,
             "#!/bin/sh\nprintf 'uname=lubuntu3.h.khaprov.com\\ncores=32\\nload=0.10 0.20 0.30\\n\
              mem_total_kb=65793512\\nmem_avail_kb=40265318\\ndisk_path=/home/dead\\n\
-             disk_free_kb=214748364\\ngit=/usr/bin/git\\n'\n",
-        )
-        .expect("the fake ssh");
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755))
-            .expect("an executable fake ssh");
+             disk_free_kb=214748364\\ngit=/usr/bin/git\\n'\n"
+                .as_bytes(),
+        );
         let tool = HostsTool::new()
             .with_file(&file)
             .with_paths(paths)

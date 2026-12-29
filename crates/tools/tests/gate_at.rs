@@ -2,7 +2,6 @@
 //! `## Merge gate` is a handful of stand-in steps and whose `cargo` is a script on `PATH`. The
 //! verdict is the steps' exit status and the scratch's leak check, never a count of `ok` lines.
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -19,8 +18,7 @@ fn scratch(tag: &str) -> PathBuf {
 
 fn write_exe(path: &Path, body: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, body).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    letibot_tools::testing::write_exec(path, body.as_bytes());
 }
 
 fn git(dir: &Path, args: &[&str]) {

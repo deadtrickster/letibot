@@ -1233,14 +1233,15 @@ fn firecode_boots_a_vm_from_the_wide_seat_and_the_tight_seat_cannot() {
 
 // ------------------------------------------- `[boundary] firecode_only`, for real
 
-/// A stand-in for a JavaScript runtime that leaves a mark when it runs.
+/// A stand-in for a JavaScript runtime that leaves a mark when it runs. No probe run: the mark is
+/// what the test counts.
 fn fake_runtime(dir: &Path, name: &str, mark: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(dir).expect("a tools directory");
     let p = dir.join(name);
-    std::fs::write(&p, format!("#!/bin/sh\necho ran >> '{}'\n", mark.display()))
-        .expect("a fake runtime");
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).expect("executable");
+    letibot_tools::testing::write_exec(
+        &p,
+        format!("#!/bin/sh\necho ran >> '{}'\n", mark.display()).as_bytes(),
+    );
     p
 }
 

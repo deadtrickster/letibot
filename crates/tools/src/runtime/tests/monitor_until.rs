@@ -158,12 +158,7 @@ fn runtime() -> (ToolRuntime, Arc<Monitors>) {
     // The remote check the report used, answering "the file is not there" at once. An
     // executable the test writes itself: the seat's `edit`/`write` drop the mode to 644.
     let ssh = bin.join("ssh");
-    std::fs::write(&ssh, "#!/bin/sh\nexit 1\n").unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::testing::write_stub(&ssh, "#!/bin/sh\nexit 1\n");
     let path = format!(
         "{}:{}",
         bin.display(),

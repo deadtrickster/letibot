@@ -1640,7 +1640,6 @@ mod tests {
         std::path::PathBuf,
         std::path::PathBuf,
     ) {
-        use std::os::unix::fs::PermissionsExt;
         let root =
             std::env::temp_dir().join(format!("letibot-launcher-{}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -1648,9 +1647,10 @@ mod tests {
         let target = root.join("target");
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::create_dir_all(&target).unwrap();
+        // Each of these is exec'd by `launcher_speaks_restart`, which is the code under test, so the
+        // stubs are installed execable before the call rather than raced with it.
         let script = |path: &std::path::Path, body: &str| {
-            std::fs::write(path, body).unwrap();
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            letibot_tools::testing::write_stub(path, body);
         };
         let launcher = bin.join("letibot");
         script(

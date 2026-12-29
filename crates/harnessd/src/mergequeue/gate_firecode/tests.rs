@@ -1,4 +1,3 @@
-use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::AtomicBool;
 
 use super::*;
@@ -36,7 +35,9 @@ impl Fixture {
     /// arm reads the flags by name, so a new stamp on the line does not move `--project` off `$3`.
     fn fake_firecode(&self) -> PathBuf {
         let p = self.dir.join("firecode");
-        std::fs::write(
+        // `write_exec` and not `write_stub`: the record is what the test asserts, and a probe run
+        // would be a line in it that no call made.
+        letibot_tools::testing::write_exec(
             &p,
             format!(
                 "#!/bin/sh\necho \"$@\" >> '{}'\ncase \"$1\" in\n\
@@ -46,10 +47,9 @@ impl Fixture {
                  done; cd \"$dir\" && exec sh -c \"$last\" ;;\n\
                  *) exit 0 ;;\nesac\n",
                 self.record().display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            )
+            .as_bytes(),
+        );
         p
     }
 }

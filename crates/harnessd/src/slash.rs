@@ -2895,12 +2895,7 @@ mod tests {
             std::env::temp_dir().join(format!("letibot-claude-listing-{}", std::process::id()));
         std::fs::create_dir_all(&bin).unwrap();
         let fake = bin.join("claude");
-        std::fs::write(&fake, "#!/bin/sh\nexit 1\n").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        letibot_tools::testing::write_stub(&fake, "#!/bin/sh\nexit 1\n");
         let path = std::env::var_os("PATH").unwrap_or_default();
         let dirs = std::iter::once(bin.clone()).chain(std::env::split_paths(&path));
         env.set("PATH", std::env::join_paths(dirs).expect("a PATH"));
