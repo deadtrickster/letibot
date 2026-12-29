@@ -279,7 +279,7 @@ impl Tasks {
                         .filter(|p| !p.is_empty())
                         .map(str::to_string);
                     let row = row.clone();
-                    file_untold(&mut g, row.clone());
+                    g.file_untold(row.clone());
                     Some(News::Settled(row))
                 }
                 _ => None,
