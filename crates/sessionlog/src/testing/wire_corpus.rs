@@ -47,6 +47,8 @@ fn peer_todo(content: &str) -> TodoEntry {
         by: TodoBy::Peer("cc@rano".into()),
         when: None,
         needs: Vec::new(),
+        priority: None,
+        raised_by: None,
     }
 }
 

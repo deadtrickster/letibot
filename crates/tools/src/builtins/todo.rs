@@ -769,6 +769,8 @@ impl TodoBoard {
                     // Its edges are the parent's to write: a plan handed to a child carries the
                     // order too, which is why a child's board has a DAG at all.
                     needs: needs.clone(),
+                    priority: None,
+                    raised_by: None,
                 });
                 changed += 1;
             }
@@ -815,6 +817,8 @@ impl TodoBoard {
                         by: by.clone(),
                         when: None,
                         needs: Vec::new(),
+                        priority: None,
+                        raised_by: None,
                     });
                     changed += 1;
                 }
@@ -1483,6 +1487,8 @@ fn upsert_into(half: &mut Vec<TodoItem>, rows: &[(String, TodoStatus, Vec<TodoNe
                 // But its EDGES are the model's to write, and the whole list is the whole of
                 // what it is saying about them: a row restated is restated, edges included.
                 needs: needs.clone(),
+                priority: None,
+                raised_by: None,
             });
             changed += 1;
         }

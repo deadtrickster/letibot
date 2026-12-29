@@ -648,6 +648,8 @@ impl Seat {
                 by: letibot_tokencore::store::TodoBy::Operator,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             });
             self.board.set_operator(mine);
             self.persisted(json!({}));
@@ -1464,6 +1466,8 @@ mod tests {
             by: TodoBy::Model,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         }
     }
 
@@ -1640,6 +1644,8 @@ mod tests {
             by: letibot_sessionlog::event::TodoBy::Model,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         }
     }
 

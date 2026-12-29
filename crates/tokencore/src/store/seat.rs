@@ -223,6 +223,8 @@ mod tests {
             needs: vec![TodoNeed::Child {
                 id: "s-package".into(),
             }],
+            priority: None,
+            raised_by: None,
         }
     }
 

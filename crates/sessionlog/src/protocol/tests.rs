@@ -176,11 +176,17 @@ fn every_frame_is_accounted_for_at_this_version() {
     let _ = event;
     let _ = server;
     assert_eq!(
-        PROTOCOL_VERSION, 99,
-        "the match above was last reconciled with the frame list at 99. 99 added \
-             `NoticeKind::Offer`, the stored line a round offered the model, with its card in \
-             `facts`: a version-98 head cannot decode the kind, so it is sent the words as the \
-             harness's own row. 98 added \
+        PROTOCOL_VERSION, 100,
+        "the match above was last reconciled with the frame list at 100. 100 changed no frame and \
+             added no variant: a board row may carry `priority` - 0 urgent, 3 low, absent the \
+             ordinary row - and `raised_by`, the seat that raised it on a board that is not its \
+             own. Additive on both halves and left out of the bytes when unset, so a version-99 head \
+             parses a plain board exactly as it did, drops both keys on a row that carries them, and \
+             draws the board in the order it drew it before, and a version-99 daemon keeps the row it \
+             is sent with them. The number moves because a row that carries the words is a row whose \
+             bytes changed. 99 added `NoticeKind::Offer`, the stored line a round offered the model, \
+             with its card in `facts`: a version-98 head cannot decode the kind, so it is sent the \
+             words as the harness's own row. 98 added \
              `ServerFrame::RoomChatMarkMoved`: a pin or a reaction that moved on a line the \
              operator's room view draws, pushed to the heads that chat so the line's marks \
              change in place instead of at the next poll. A version-97 head cannot decode it, \
@@ -974,6 +980,8 @@ fn a_todos_frame_round_trips_with_its_statuses() {
                 by: crate::event::TodoBy::Model,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             },
             crate::event::TodoEntry {
                 content: "render the pane".into(),
@@ -981,6 +989,8 @@ fn a_todos_frame_round_trips_with_its_statuses() {
                 by: crate::event::TodoBy::Model,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             },
             // The fourth word, which a head has to read back to draw the state: the row the
             // operator set aside.
@@ -992,6 +1002,8 @@ fn a_todos_frame_round_trips_with_its_statuses() {
                     handle: "j121".into(),
                 }),
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             },
             // And the fifth: the row the operator struck off. Here for the postponed row's
             // reason, and because the row KEEPS ITS PLACE in the list.
@@ -1001,6 +1013,8 @@ fn a_todos_frame_round_trips_with_its_statuses() {
                 by: crate::event::TodoBy::Operator,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             },
         ],
     };
@@ -1028,6 +1042,8 @@ fn a_parents_row_carries_the_authors_own_string_on_the_wire() {
                 by: crate::event::TodoBy::Model,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             },
             crate::event::TodoEntry {
                 content: "told by the parent".into(),
@@ -1035,6 +1051,8 @@ fn a_parents_row_carries_the_authors_own_string_on_the_wire() {
                 by: crate::event::TodoBy::parent_of("s-1789462738453908838"),
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             },
         ],
     };
@@ -1075,6 +1093,8 @@ fn a_todo_condition_is_tagged_on_the_wire_and_survives_the_round_trip() {
                     handle: "j2070".into(),
                 },
             ],
+            priority: None,
+            raised_by: None,
         }],
     };
     let json = serde_json::to_string(&f).unwrap();
@@ -1142,6 +1162,8 @@ fn an_old_heads_todos_frame_drops_the_seats_it_does_not_know() {
             by: crate::event::TodoBy::Model,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         }],
         seats: vec![crate::event::SeatBoard {
             seat: "cc@proj".into(),
@@ -1153,6 +1175,8 @@ fn an_old_heads_todos_frame_drops_the_seats_it_does_not_know() {
                 needs: vec![crate::event::TodoNeed::Child {
                     id: "s-1789462738453908838".into(),
                 }],
+                priority: None,
+                raised_by: None,
             }],
         }],
     };

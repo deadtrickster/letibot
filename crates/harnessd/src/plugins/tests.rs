@@ -5348,6 +5348,8 @@ fn a_plan() -> (
         by,
         when: None,
         needs: Vec::new(),
+        priority: None,
+        raised_by: None,
     };
     let board = vec![
         row("land the release", TodoStatus::Pending, TodoBy::Operator),

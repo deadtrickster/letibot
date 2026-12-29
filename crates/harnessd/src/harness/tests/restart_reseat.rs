@@ -223,6 +223,8 @@ fn leave_a_restart(dir: &Scratch, id: &str) {
                 by: TodoBy::Model,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             }],
         )
         .expect("the plan the stop left");

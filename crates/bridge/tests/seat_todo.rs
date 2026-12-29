@@ -689,6 +689,8 @@ fn a_board_left_under_the_handle_is_moved_to_the_id_and_survives_a_new_handle() 
                 by: letibot_tokencore::store::TodoBy::Model,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             }],
         )
         .expect("the old board");
@@ -828,6 +830,8 @@ fn a_sessions_row(
                 by: letibot_tokencore::store::TodoBy::Model,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             }],
         )
         .expect("the session's board");

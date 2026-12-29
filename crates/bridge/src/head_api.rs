@@ -9473,6 +9473,8 @@ fn add_operator_row(
         by: TodoBy::Operator,
         when: None,
         needs: Vec::new(),
+        priority: None,
+        raised_by: None,
     });
     write_board(live, items)
 }

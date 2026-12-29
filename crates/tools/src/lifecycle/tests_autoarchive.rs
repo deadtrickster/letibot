@@ -615,6 +615,8 @@ fn put_ask(store: &Store, id: &str, question: &str) {
                     question: question.into(),
                     options: Vec::new(),
                 }],
+                priority: None,
+                raised_by: None,
             }],
         )
         .expect("the board");

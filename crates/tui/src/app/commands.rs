@@ -1416,6 +1416,8 @@ impl App {
             by: letibot_sessionlog::event::TodoBy::Operator,
             when: None,
             needs: Vec::new(),
+            priority: None,
+            raised_by: None,
         });
         self.say(&format!("added to your list — {} row(s)", mine.len()));
         if let Some(why) = broke {

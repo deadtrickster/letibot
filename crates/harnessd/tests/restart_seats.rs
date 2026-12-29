@@ -205,6 +205,8 @@ fn seed(path: &Path, parts: &Parts, session_id: &str) {
                     handle: HANDLE.into(),
                 }),
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             }],
         )
         .expect("putting the board");

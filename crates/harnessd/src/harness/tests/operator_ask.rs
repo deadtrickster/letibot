@@ -20,6 +20,8 @@ fn board() -> Arc<TodoBoard> {
             question: QUESTION.into(),
             options: vec!["postgres".into(), "sqlite".into()],
         }],
+        priority: None,
+        raised_by: None,
     }]))
 }
 

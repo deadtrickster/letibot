@@ -709,6 +709,8 @@ fn todos() -> (App, Expect) {
         by,
         when: None,
         needs: Vec::new(),
+        priority: None,
+        raised_by: None,
     };
     a.apply(ServerFrame::Event(env(
         1,

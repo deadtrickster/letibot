@@ -1319,7 +1319,30 @@ pub struct TodoItem {
     /// the row BLOCKED and is SAID to be, because a silent edge makes the graph a lie.
     #[serde(default)]
     pub needs: Vec<TodoNeed>,
+    /// How much the row matters: [`TODO_PRIORITY_URGENT`] is the top, [`TODO_PRIORITY_LOW`] the
+    /// bottom, and `None` is the ordinary row. `serde(default)` for the same reason `by` is: the
+    /// list is one JSON blob per board, so a row written before this key exists needs no migration.
+    /// It reads back as the plain row it always was, and a board written by a build that knows the
+    /// key survives a downgrade with the word kept in the blob and unread. Unset is skipped on the
+    /// way out, so a board of ordinary rows is the same blob, byte for byte, as the one every build
+    /// before this wrote and read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u8>,
+    /// The SEAT that raised this row on a board which is not its own (`cc@rano`). `by` says
+    /// operator, model, queue or a peer, which on a shared seat board does not say WHICH seat
+    /// asked for the work; this is that word, and `None` - left out of the blob - is the board's
+    /// own author.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raised_by: Option<String>,
 }
+
+/// The top of the priority scale, and the wire's copy in `sessionlog::event`: the two crates keep
+/// one each for the reason `TODO_ROW_MAX_BYTES` does, and a row must read the same on both sides.
+pub const TODO_PRIORITY_URGENT: u8 = 0;
+
+/// The bottom of the scale. The bound a value is refused at is the `todo` tool's to say; the store
+/// keeps what it was given, so a newer writer's number is not a reason to drop the row.
+pub const TODO_PRIORITY_LOW: u8 = 3;
 
 /// What a row waits on: one entry of [`TodoItem::needs`], one edge of the plan's DAG. A tagged
 /// kind like [`TodoCondition`], for its reason: an edge nobody can evaluate must never read as

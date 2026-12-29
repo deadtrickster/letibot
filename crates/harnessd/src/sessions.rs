@@ -5614,6 +5614,10 @@ impl<'a> Sessions<'a> {
                                 }
                             })
                             .collect(),
+                        // The head's half is the source of truth for these rows, so the two words
+                        // cross with it and a push keeps what the board already said.
+                        priority: e.priority,
+                        raised_by: e.raised_by.clone(),
                     })
                     .collect();
                 // The head is the source of truth for its own rows, so its list REPLACES that half.

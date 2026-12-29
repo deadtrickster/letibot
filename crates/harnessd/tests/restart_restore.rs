@@ -2540,6 +2540,8 @@ fn a_restored_session_with_an_open_todo_row_is_woken_and_its_turn_carries_the_re
                 by: TodoBy::Model,
                 when: None,
                 needs: Vec::new(),
+                priority: None,
+                raised_by: None,
             }],
         )
         .unwrap();
