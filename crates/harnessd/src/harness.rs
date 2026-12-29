@@ -331,6 +331,10 @@ pub struct Harness {
     /// Tier 3 of the prompt in force: session-volatile lines placed after the shared prefix and
     /// the tool schemas. Kept beside `prefix` rather than in it so the stable-prefix id is shared.
     late_system: String,
+    /// What the model has been told of the files and lines behind `late_system`.
+    late_told: late_pin::Told,
+    /// The late tier's lines that come from no file, as this process composes them.
+    late_lines: Vec<String>,
     /// The store's content address for [`Harness::prefix`]. Empty when there is no
     /// store, and never read in that case - compaction is refused before the id
     /// would be used.
@@ -3588,6 +3592,7 @@ pub use intents::{Delivery, MessagePayload, one_row, separator};
 pub(crate) mod comeback;
 mod job_window;
 mod jobs;
+mod late_pin;
 pub(crate) mod limit;
 mod limit_hook;
 pub use limit_hook::QuestionSlot;

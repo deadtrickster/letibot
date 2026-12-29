@@ -1,7 +1,13 @@
 # Notes
 
-Standing notes are markdown files the harness reads into the system prompt and re-reads after
-every compaction. Sessions write them with the `notes` tool. They are not kept in the project tree.
+Standing notes are markdown files the harness reads into the first turn's context and re-reads
+after every compaction. Sessions write them with the `notes` tool. They are not kept in the project
+tree.
+
+The context a conversation was first sent is stored with it and never rewritten, a daemon restart
+included: a changed byte there re-prefills everything after it. A note or an instruction file that
+changes later is named in the latest turn (`new note: a.md`, `note removed: a.md`,
+`instruction file changed: AGENTS.md`), once.
 
 ## Where they live
 
