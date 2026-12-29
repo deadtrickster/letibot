@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::process::ChildStdin;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use letibot_sessionlog::protocol::JobEntry;
 use letibot_tokencore::store::JobRecord;
@@ -77,6 +77,11 @@ impl TaskRow {
 
     pub fn running(&self) -> bool {
         self.elapsed_ms.is_none()
+    }
+
+    /// The process that ran it: a turn of that one has heard what its stream said.
+    pub fn process(&self) -> u64 {
+        self.process
     }
 
     pub fn elapsed_ms(&self) -> u64 {
@@ -163,6 +168,8 @@ struct Inner {
     rows: Vec<TaskRow>,
     /// Foreground tasks, which are no job unless Claude Code moves them to the background.
     foreground: HashMap<String, TaskRow>,
+    /// Ended tasks the model has not been told about: see [`Tasks::untold`].
+    untold: Vec<TaskRow>,
     calls: Vec<Call>,
     agents: Agents,
     stdin: Option<Stdin>,
@@ -271,7 +278,10 @@ impl Tasks {
                         .as_str()
                         .filter(|p| !p.is_empty())
                         .map(str::to_string);
-                    Some(News::Settled(row.clone()))
+                    let row = row.clone();
+                    g.untold.retain(|r| r.id != row.id);
+                    g.untold.push(row.clone());
+                    Some(News::Settled(row))
                 }
                 _ => None,
             },
@@ -279,7 +289,8 @@ impl Tasks {
         }
     }
 
-    /// Process `process` ended: what it still ran ended with it, and nothing will report it.
+    /// Process `process` ended: what it still ran ended with it, and nothing will report it. The
+    /// model is told by the wake, because the process that would have told it is gone.
     pub fn process_ended(&self, process: u64) {
         let gone: Vec<TaskRow> = self
             .lock()
@@ -292,6 +303,7 @@ impl Tasks {
             })
             .collect();
         for row in gone {
+            self.mark_untold(row.clone());
             self.say(&News::Settled(row));
         }
         let agents = self.lock().agents.process_ended(process);
@@ -337,6 +349,38 @@ impl Tasks {
             told(news);
         }
     }
+
+    /// The endings filed here, oldest first.
+    pub fn untold(&self) -> Vec<TaskRow> {
+        self.lock().untold.clone()
+    }
+
+    /// Whether an ending is owed to the model: the wake's door, beside the unread lines.
+    pub fn has_untold(&self) -> bool {
+        !self.lock().untold.is_empty()
+    }
+
+    /// Take every filed ending: the wake says them once, in one turn.
+    pub fn take_untold(&self) -> Vec<TaskRow> {
+        std::mem::take(&mut self.lock().untold)
+    }
+
+    /// A turn opened on `process`. Claude Code's conversation holds every notification its own
+    /// process wrote, so a turn of that process has heard them; an ending from a process that has
+    /// since died is in no conversation, and stays owed.
+    pub fn clear_untold(&self, process: u64) {
+        self.lock().untold.retain(|r| r.process != process);
+    }
+
+    /// File an ending. Marked before the news is said, so a wake the ring brings round cannot
+    /// arrive first and find nothing to say.
+    fn mark_untold(&self, row: TaskRow) {
+        let mut g = self.lock();
+        g.untold.retain(|r| r.id != row.id);
+        g.untold.push(row);
+        let over = g.untold.len().saturating_sub(ENDED_KEPT);
+        g.untold.drain(..over);
+    }
 }
 
 impl Inner {
@@ -375,6 +419,60 @@ impl Inner {
         let at = self.calls.iter().position(|c| c.id == id)?;
         Some(self.calls.remove(at))
     }
+}
+
+/// The noun and verb one settled task is told under. The kinds are Claude Code's own; an unknown
+/// one is a background task, which is true of every one of them.
+fn settled_words(kind: &str) -> (&'static str, &'static str) {
+    match kind {
+        "shell" => ("a background command you started in Claude Code", "ended"),
+        "monitor" => ("a monitor you started in Claude Code", "ended"),
+        "subagent" => ("a subagent you started in Claude Code", "finished"),
+        "workflow" => ("a workflow you started in Claude Code", "ended"),
+        _ => ("a background task you started in Claude Code", "ended"),
+    }
+}
+
+/// The endings the model was never told about, as the sentence its wake hands it: the shape a
+/// native job's notice has — `[job]`, the id, the state, how long, what it ran, where its output
+/// is — and never the output itself, which is one read away.
+pub fn settled_notice(rows: &[TaskRow]) -> String {
+    let mut s = String::from("[job] ");
+    match rows.len() {
+        1 => {
+            let (noun, verb) = settled_words(&rows[0].kind);
+            s.push_str(&format!("{noun} has {verb}:\n"));
+        }
+        n => s.push_str(&format!(
+            "{n} background tasks you started in Claude Code have ended:\n"
+        )),
+    }
+    for r in rows {
+        s.push_str(&format!(
+            "  - `{}` {} after {} — {}\n",
+            r.id,
+            r.state,
+            crate::restart::span(Duration::from_millis(r.elapsed_ms())),
+            r.what(),
+        ));
+        if let Some(p) = &r.output {
+            s.push_str(&format!("    output: {p}\n"));
+        }
+    }
+    // The two endings that read alike and mean different things: one left a file, the other left
+    // a command nobody can point at.
+    if rows
+        .iter()
+        .any(|r| r.state == PROCESS_ENDED && r.output.is_none())
+    {
+        s.push_str(
+            "The process that ran it is gone, so nothing names its output; the command may still \
+             be running, and `ps` for it is how to find out.",
+        );
+    } else {
+        s.push_str("Output: `BashOutput` with the id above, or the file named.");
+    }
+    s
 }
 
 fn stop_task_line(ask: u64, id: &str) -> String {

@@ -819,8 +819,11 @@ impl Harness {
             return Ok(None);
         }
         // Claude Code runs its own monitors and jobs: what wakes this session is Claude Code
-        // speaking between turns.
-        if self.cfg.engine == crate::claude_engine::Engine::Claude && self.claude_has_unread() {
+        // speaking between turns - or a background task of its own whose ending no turn of its ever
+        // carried, which no line of Claude Code's will ring for.
+        if self.cfg.engine == crate::claude_engine::Engine::Claude
+            && (self.claude_has_unread() || self.claude_has_untold())
+        {
             return self.claude_wake();
         }
         // A "when to switch?" answered after the last turn ended: nothing is in flight, so it is

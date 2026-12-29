@@ -55,6 +55,7 @@ pub(crate) fn task_table(
         .or_default()
         .clone();
     let (at, hub) = (cfg.store_at(), Arc::downgrade(hub));
+    let bell = registry.bell().clone();
     let children = ChildSessions {
         session: session.clone(),
         workspace: cfg.workspace.display().to_string(),
@@ -95,6 +96,9 @@ pub(crate) fn task_table(
                 elapsed_ms: row.elapsed_ms(),
                 edits: Vec::new(),
             });
+            // An ending whose notification died with its process has no line of Claude Code's own
+            // to ring the wake: this is the ring, and the wake is what tells the model.
+            bell.ring_wake(&session);
         }
     }));
     tasks
@@ -149,6 +153,10 @@ fn observe_spend(session: &str, total_usd: f64) -> (u64, u64) {
 const POLL: Duration = Duration::from_millis(100);
 /// How long a wake waits for Claude Code to begin a turn of its own before it says there was none.
 const WAKE_PATIENCE: Duration = Duration::from_secs(3);
+/// How long a wake waits for Claude Code's own turn for a notification it wrote itself. Measured at
+/// 1-5 s (2026-12-28): a notice of ours sent inside that window tells the model the same ending a
+/// second time.
+const NOTIFICATION_PATIENCE: Duration = Duration::from_secs(10);
 /// How long after a `result` Claude Code may take to say it is idle or to run on. Past it, a
 /// background agent keeps it from idle, and the turn does not wait for that.
 const IDLE_PATIENCE: Duration = Duration::from_millis(500);
@@ -460,7 +468,7 @@ impl Harness {
         }
         sent.extend(context);
         let line = user_message_with(&sent, &words, &pictures);
-        let out = self.claude_drive(Some(line));
+        let out = self.claude_drive(Some(line), WAKE_PATIENCE);
         // Paid for once the bytes went, which a turn the API dropped has done too. A turn that
         // failed before writing owes it still, and the next turn carries it.
         if carry.is_some() && matches!(out, Ok(_) | Err(HarnessError::LimitParked { .. })) {
@@ -588,7 +596,57 @@ impl Harness {
     /// The wake under this engine: Claude Code spoke while no turn was open (a background agent
     /// finished, a monitor fired, a wakeup came due), so its turn is drawn as one of ours.
     pub(crate) fn claude_wake(&mut self) -> Result<Option<Reply>, HarnessError> {
-        self.claude_drive(None)
+        // What Claude Code says of its own accord first: a turn it opens for a notification is its
+        // own telling, and the clear at that turn's end records that its model has heard it. Its
+        // own process gets the wait a notification takes; an ending from a process that is gone is
+        // in no conversation of Claude Code's, so nothing is waited for.
+        let owed = self.claude_tasks.untold();
+        let live = self.claude_live_process();
+        let patience = if owed.iter().any(|r| Some(r.process()) == live) {
+            NOTIFICATION_PATIENCE
+        } else {
+            Duration::ZERO
+        };
+        if let Some(reply) = self.claude_drive(None, patience)? {
+            return Ok(Some(reply));
+        }
+        // Nothing of its own: an ending no turn of Claude Code's ever carried - the notification
+        // arrived with no turn open, or died with the process that ran it - is this wake's to say.
+        let rows = self.claude_tasks.take_untold();
+        if rows.is_empty() {
+            return Ok(None);
+        }
+        let notice = crate::claude_engine::tasks::settled_notice(&rows);
+        self.claude_say_notice(&notice)?;
+        self.claude_drive(
+            Some(crate::claude_engine::user_message(&[], &notice)),
+            WAKE_PATIENCE,
+        )
+    }
+
+    /// The process this session holds now, if any: a turn of it has heard what its stream said.
+    fn claude_live_process(&self) -> Option<u64> {
+        procs()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&self.cfg.session_id)
+            .map(|p| p.process)
+    }
+
+    /// The notice as a row of the session's own, ahead of Claude Code's answer to it: a head reads
+    /// why the turn opened, and the trail holds the ending beside the job it names.
+    fn claude_say_notice(&mut self, notice: &str) -> Result<(), HarnessError> {
+        let row = TranscriptItem::User {
+            speaker: letibot_transcript::Speaker::Agent,
+            parts: vec![letibot_transcript::UserPart::Text {
+                text: notice.to_string(),
+            }],
+        };
+        let mut sink = CapturingSink::new(self.hub.clone());
+        let rows = std::slice::from_ref(&row);
+        self.session.append_items(&self.engine, rows, &mut sink)?;
+        self.reconcile(&mut sink, rows);
+        self.persist()
     }
 
     /// Whether Claude Code wrote something between turns: a wake without it is letibot's own (a
@@ -599,6 +657,12 @@ impl Harness {
             .unwrap_or_else(|e| e.into_inner())
             .get(&self.cfg.session_id)
             .is_some_and(Proc::has_unread)
+    }
+
+    /// Whether one of this session's background tasks ended and no turn has told the model: the
+    /// other door into the claude wake, beside [`Harness::claude_has_unread`].
+    pub(crate) fn claude_has_untold(&self) -> bool {
+        self.claude_tasks.has_untold()
     }
 
     fn claude_launch(&self) -> Result<Launch, HarnessError> {
@@ -758,9 +822,14 @@ impl Harness {
     }
 
     /// One turn: write `line` when there is one, then draw Claude Code's turn until it is idle.
-    fn claude_drive(&mut self, line: Option<String>) -> Result<Option<Reply>, HarnessError> {
+    /// `patience` is how long a wake waits for Claude Code to open a turn of its own.
+    fn claude_drive(
+        &mut self,
+        line: Option<String>,
+        patience: Duration,
+    ) -> Result<Option<Reply>, HarnessError> {
         let mut proc = self.claude_take()?;
-        let out = self.claude_drive_with(&mut proc, line);
+        let out = self.claude_drive_with(&mut proc, line, patience);
         proc.set_in_turn(false);
         if proc.usable() {
             procs()
@@ -775,6 +844,7 @@ impl Harness {
         &mut self,
         proc: &mut Proc,
         line: Option<String>,
+        patience: Duration,
     ) -> Result<Option<Reply>, HarnessError> {
         proc.set_in_turn(true);
         let woken = line.is_none();
@@ -903,7 +973,7 @@ impl Harness {
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => {
-                    if !opened && began.elapsed() >= WAKE_PATIENCE {
+                    if !opened && began.elapsed() >= patience {
                         return Ok(None);
                     }
                     self.claude_answers(proc, &answers, &mut open, sink, &mut stopped);
@@ -955,6 +1025,11 @@ impl Harness {
             }
         };
         drop(cards);
+        // A turn of this process means Claude Code's own conversation holds what its stream said:
+        // the endings it filed are no longer owed. One from a process that is gone still is.
+        if opened {
+            self.claude_tasks.clear_untold(proc.process);
+        }
         // A call with no result by the turn's end is not left drawn as running.
         for call_id in drawn.running.drain() {
             self.hub.publish(tool_finished(
