@@ -179,8 +179,10 @@ pub fn entries() -> Vec<Entry> {
     listed()
 }
 
-/// [`entries`] whatever this box has.
-fn listed() -> Vec<Entry> {
+/// [`entries`] whatever this box has: the rows themselves, with no `PATH` read behind them. A
+/// caller that has decided the engine is there - or wants its listing pinned, as a test does -
+/// takes this and answers availability for itself.
+pub fn listed() -> Vec<Entry> {
     let mut out = vec![Entry {
         name: "claude".into(),
         label: CLAUDE_CODE.into(),
