@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Play each arm from the cut points of replay.py and compare it with what the session did.
+
+    drive_replay.py --points DIR/points.jsonl --out results.jsonl [--provider qwen4 | --url URL --model ID] [--samples 2] [--stuck-samples 2] [--arm base]
+                    [--arm 'adapter={"lora":[{"id":0,"scale":1.0}]}'] [--kind SUBSTR] [--limit N] [--concurrency 1]
+
+An edit is played for up to 4 turns over the file the transcript shows, and stops where a reply would need
+what the transcript does not show. Any other kind is judged on its first turn. The samples of one point
+are taken in a row, so they share the prefill of its long prefix, and the arms take a point side by side.
+"""
+import argparse
+import collections
+import concurrent.futures
+import json
+import os
+import sys
+import threading
+import time
+import zlib
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import drive  # noqa: E402
+import replay  # noqa: E402
+import state  # noqa: E402
+
+
+def turn(door, p, arm, messages, seed, cap):
+    r = door.chat(drive.request({"model": door.model, "tools": p["tools"], "priority": "background", "max_tokens": cap}, p, arm, messages, seed, cap))
+    choice = r["choices"][0]
+    msg = {k: v for k, v in choice["message"].items() if k in ("role", "content", "reasoning_content", "tool_calls") and v is not None}
+    msg.setdefault("content", None)
+    calls = [(c["id"], c["function"]["name"], state.arguments(c["function"]["arguments"])) for c in msg.get("tool_calls") or []]
+    return msg, calls, choice.get("finish_reason") == "length", r["usage"]
+
+
+def play(p, ask):
+    """(verdict, detail, done, stop, new messages, usages) of one sample; `ask(messages, n)` is a model turn."""
+    messages, new, usages, verdict, detail, tried = list(p["messages"]), [], [], None, None, False
+    world = None
+    if p.get("file"):
+        f = p["file"]
+        world = state.World(p["root"], f["path"], f["text"], {int(n): t for n, t in f["shown"].items()})
+    for n in range(replay.STEPS):
+        msg, calls, cut, usage = ask(messages, n)
+        usages.append(usage)
+        messages.append(msg)
+        new.append(msg)
+        if cut:
+            return (verdict or "wrong"), (detail if verdict else "hits the token cap"), False if verdict else None, "token cap", new, usages
+        if n == 0:
+            verdict, detail = replay.first(p, [c[1:] for c in calls], bool(msg["content"]))
+            if verdict == "wrong" or not world:
+                return verdict, detail, None, "first turn", new, usages
+        if not calls:
+            return verdict, detail, False if tried else None, "ended", new, usages
+        lost = False
+        for i, tool, args in calls:
+            reply = world.call(tool, args)
+            lost |= world.unknown
+            if tool in ("edit", "write") and not world.unknown:
+                tried = True
+                if reply.ok:
+                    return verdict, detail, True, "done", new, usages
+            res = {"role": "tool", "tool_call_id": i, "content": reply.text}
+            messages.append(res)
+            new.append(res)
+        if lost:
+            return verdict, detail, None, "state unknown", new, usages
+    return verdict, detail, False if tried else None, "steps", new, usages
+
+
+def sample(door, p, arm, n, cap):
+    started, seed = time.monotonic(), zlib.crc32(f"{p['id']}/{n}".encode())
+    verdict, detail, done, stop, new, usages = play(p, lambda messages, i: turn(door, p, arm, messages, seed + i, cap))
+    return {"kind": "replay", "arm": arm["name"], "id": p["id"], "sample": n, "fault": p["kind"], "from": p["family"], "real": p["real"], "real_detail": p["real_detail"],
+            "outcome": replay.outcome(verdict, done), "first": verdict, "reason": detail, "stop": stop, "turns": len(usages), "prompt_tokens": usages[0]["prompt_tokens"],
+            "completion_tokens": sum(u["completion_tokens"] for u in usages), "seconds": round(time.monotonic() - started, 1), "transcript": new}
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--points", required=True)
+    p.add_argument("--out", required=True)
+    p.add_argument("--provider", default="qwen4")
+    p.add_argument("--arm", action="append")
+    p.add_argument("--samples", type=int, default=2)
+    p.add_argument("--stuck-samples", type=int, help="the same where the session got stuck")
+    p.add_argument("--url", help="a test server's chat endpoint, in place of --provider; no key is sent")
+    p.add_argument("--model", default="qwen4-35b-a3b", help="with --url")
+    p.add_argument("--kind", default="")
+    p.add_argument("--limit", type=int, help="this many points, drawn evenly over kind, source model and real outcome")
+    p.add_argument("--concurrency", type=int, default=1)
+    p.add_argument("--max-tokens", type=int, default=8192)
+    p.add_argument("--timeout", type=int, default=1800)
+    a = p.parse_args()
+    if not 1 <= a.concurrency <= drive.MAX_CONCURRENCY:
+        p.error(f"--concurrency is 1 to {drive.MAX_CONCURRENCY}: the servers also carry production")
+    with open(a.points) as f:
+        cases = [c for c in map(json.loads, f) if a.kind in c["kind"]]
+    seen = collections.Counter()
+    for c in cases:
+        cell = (c["kind"], c["family"], c["real"])
+        seen[cell] += 1
+        c["nth"] = seen[cell]
+    # In rounds over the cells, so a run stopped early still covers all of them.
+    cases = sorted(cases, key=lambda c: (c["nth"], c["kind"], c["family"], c["real"]))[:a.limit]
+    arms = []
+    for spec in a.arm or ["base"]:
+        name, _, body = spec.partition("=")
+        arms.append({"name": name, "body": json.loads(body) if body else {}})
+    door = drive.Door(a.provider, a.timeout, a.url, a.model)
+    if any(x["body"] for x in arms):
+        small = min(cases, key=lambda c: len(json.dumps(c["messages"])))
+        drive.check_switch(door, {"model": door.model, "tools": small["tools"], "priority": "background"}, small, arms)
+    done = set()
+    if os.path.exists(a.out):
+        with open(a.out) as f:
+            done = {(r["arm"], r["id"], r["sample"]) for r in map(json.loads, f) if "outcome" in r}
+    many = lambda c: a.stuck_samples if c["real"] == "stuck" and a.stuck_samples else a.samples
+    todo = [(arm, c, [n for n in range(many(c)) if (arm["name"], c["id"], n) not in done]) for c in cases for arm in arms]
+    total, lock, count = sum(len(ns) for _, _, ns in todo), threading.Lock(), collections.Counter()
+
+    def job(arm, c, ns):
+        for n in ns:
+            try:
+                r = sample(door, c, arm, n, a.max_tokens)
+                line = f"{r['outcome']}, {r['reason'] or '-'}, {r['stop']} ({r['turns']} turns, {r['prompt_tokens']} tokens, {r['seconds']} s)"
+            except Exception as e:  # a lost sample is a row of its own and is taken again on a re-run
+                r = {"kind": "replay", "arm": arm["name"], "id": c["id"], "sample": n, "error": f"{type(e).__name__}: {e}"}
+                line = r["error"]
+            with lock:
+                count["done"] += 1
+                count["bad"] += "error" in r
+                out.write(json.dumps(r, ensure_ascii=False) + "\n")
+                out.flush()
+                print(f"[{count['done']}/{total}] {arm['name']} {c['kind']} from {c['family']}, session {c['real']}, {c['id']} #{n}: {line}", file=sys.stderr, flush=True)
+
+    with open(a.out, "a") as out, concurrent.futures.ThreadPoolExecutor(a.concurrency) as pool:
+        for j in [pool.submit(job, *x) for x in todo if x[2]]:
+            j.result()
+    sys.exit(1 if count["bad"] else 0)
+
+
+if __name__ == "__main__":
+    main()

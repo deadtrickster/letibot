@@ -29,11 +29,16 @@ MAX_CONCURRENCY = 2
 
 
 class Door:
-    def __init__(self, name, timeout):
+    def __init__(self, name, timeout, url=None, model=None):
+        """A door from providers.toml, or with `url` a test server that needs no key and is given none."""
+        self.timeout, self._key = timeout, None
+        if url:
+            self.url, self.model, self.root = url, model, url.split("/v1/")[0]
+            return
         base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
         with open(os.path.join(base, "letibot", "providers.toml"), "rb") as f:
             p = tomllib.load(f)["provider"][name]
-        self.url, self.model, self._key, self.timeout = p["url"], p["model"], p.get("key"), timeout
+        self.url, self.model, self._key = p["url"], p["model"], p.get("key")
         self.root = self.url.split("/v1/")[0]
 
     def ask(self, url, body=None):
@@ -123,7 +128,8 @@ def gap(a, b):
 
 def check_switch(door, head, case, arms):
     """An arm with its own body must move the model, and the plain arm must be the same afterwards."""
-    special = [x for x in arms if x["body"]]
+    plain = arms[0] if len(arms) > 1 else {"name": "base", "body": {}}
+    special = [x for x in arms if x["body"] and x is not plain]
     loaded = None
     for arm in special:
         if "lora" in arm["body"]:
@@ -132,7 +138,6 @@ def check_switch(door, head, case, arms):
             missing = [x["id"] for x in arm["body"]["lora"] if x["id"] not in have]
             if missing:
                 raise SystemExit(f"arm {arm['name']}: the server has no adapter {missing}; it lists {sorted(have)}")
-        plain = {"name": "base", "body": {}}
         one, two, three = (first_token(door, head, case, x) for x in (plain, arm, plain))
         moved, back = gap(one, two), gap(one, three)
         print(f"switch check {arm['name']}: moved {moved:.4f}, base before/after {back:.4f}", file=sys.stderr)

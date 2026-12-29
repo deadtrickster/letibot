@@ -3,7 +3,7 @@
 
     report.py RESULTS.jsonl [...] [--out report.md] [--failures failures.md]
 
-RESULTS may mix the files of drive.py, drive_rooms.py, probe_schema.py and drive_retrieval.py; each kind has its section.
+RESULTS may mix the files of drive.py, drive_rooms.py, probe_schema.py, drive_retrieval.py and drive_replay.py; each kind has its section.
 
 An interval on one arm is Wilson's 95% over samples. With two arms the difference is bootstrapped over
 prefixes (samples of one prefix are not independent), pairing the arms on the prefixes both ran.
@@ -182,21 +182,48 @@ def render_retrieval(rows, errors):
     return "\n".join(out) + "\n"
 
 
-def render_real(rows, errors):
-    """The next turn at real refusals: hard points, where the session itself went wrong, apart from the others."""
+def excerpt(r, most=160):
+    """The call a stuck sample made, cut short: these are lines of private sessions."""
+    calls = [c["function"] for m in r["transcript"] for c in m.get("tool_calls") or []]
+    text = f"{calls[-1]['name']} {calls[-1]['arguments']}" if calls else "no call"
+    text = " ".join(text.split()).replace("`", "'").replace("|", "/")
+    return f"`{text[:most]}{'...' if len(text) > most else ''}`"
+
+
+def render_replay(rows, errors):
+    """Each arm from real cut points, against what the session itself did from there."""
     arms = list(dict.fromkeys(r["arm"] for r in rows))
-    out = ["# Real refusals, replayed", "", f"{len(rows)} samples at {len({r['id'] for r in rows})} points of real sessions; {len(errors)} lost to errors and in no rate below. "
-           "At a hard point the session's own next turn was wrong by the same judge; a control point went right.", ""]
-    split = [(f, h) for f in dict.fromkeys(r["fault"] for r in rows) for h in (True, False)]
-    of = lambda f, h: [r for r in rows if r["fault"] == f and r["hard"] == h]
+    out = ["# Real sessions, replayed", "", f"{len(rows)} samples at {len({r['id'] for r in rows})} cut points of real sessions; {len(errors)} lost to errors and in no rate below. "
+           "The session and the arm are judged alike. The points where the session got stuck were picked for that, so any model does better than the session there; "
+           "what tells two arms apart is the difference between them.", ""]
+    known = [r for r in rows if "unknown" not in (r["real"], r["outcome"])]
+    ok = lambda r: r["outcome"] == "recovered"
     two = len(arms) == 2
-    body = []
-    for name, x in [(f"{f}, {'hard' if h else 'control'}", of(f, h)) for f, h in split] + [("all hard", [r for r in rows if r["hard"]]), ("all control", [r for r in rows if not r["hard"]])]:
-        if x:
-            body.append([name, len({r["id"] for r in x}), *(rate([r for r in x if r["arm"] == a]) for a in arms), *([points(paired(x, *arms))] if two else [])])
-    out += table(["refusal", "points", *arms, *([f"{arms[1]} - {arms[0]}, points"] if two else [])], body)
-    bad = collections.Counter((r["fault"], r["outcome"], r["arm"]) for r in rows if not good(r))
-    out += ["## What went wrong", "", *table(["refusal", "outcome", *arms], [[f, o, *(bad[f, o, a] for a in arms)] for f, o in sorted({k[:2] for k in bad})])]
+
+    def against(key, name):
+        body = []
+        for v in [*sorted({r[key] for r in rows}), None]:
+            here = lambda x: [r for r in x if v is None or r[key] == v]
+            for a in arms:
+                x = [r for r in here(known) if r["arm"] == a]
+                was, fine = [r for r in x if r["real"] == "stuck"], [r for r in x if r["real"] == "recovered"]
+                body.append([v or "all", a, len({r["id"] for r in here(rows) if r["arm"] == a}), rate(was, ok), rate(fine, lambda r: not ok(r)),
+                             sum(ok(r) == (r["real"] == "recovered") for r in x), sum(r["arm"] == a for r in here(rows)) - len(x)])
+        return table([name, "arm", "points", "recovered where the session got stuck", "broke where the session did not", "same outcome", "cannot tell"], body)
+
+    out += ["## Per kind", "", *against("fault", "kind"), "## Per source model of the prefix", "", *against("from", "source model")]
+    if two:
+        out += [f"## {arms[1]} - {arms[0]}, points", "", *table(["kind", "recovered where the session got stuck", "recovered where the session did"], [
+            [k or "all", *(points(paired([r for r in known if r["real"] == was and k in (None, r["fault"])], *arms, hit=ok)) for was in ("stuck", "recovered"))]
+            for k in [*sorted({r["fault"] for r in known}), None]])]
+    bad = collections.Counter((r["fault"], r["reason"] or "-", r["arm"]) for r in rows if r["outcome"] == "stuck")
+    out += ["## How the stuck ones began", "", *table(["kind", "first turn", *arms], [[k, w, *(bad[k, w, a] for a in arms)] for k, w in sorted({k[:2] for k in bad})])]
+    seen, body = set(), []
+    for r in rows:
+        if r["outcome"] == "stuck" and (r["fault"], r["arm"]) not in seen:
+            seen.add((r["fault"], r["arm"]))
+            body.append([r["fault"], r["arm"], r["reason"] or "-", excerpt(r)])
+    out += ["## One stuck call per kind, cut short", "", *table(["kind", "arm", "first turn", "last call"], sorted(body))]
     out += [f"Lost: {r['arm']} {r['id']} #{r['sample']}: {r['error']}" for r in errors]
     return "\n".join(out) + "\n"
 
@@ -223,11 +250,11 @@ def main():
     rows, errors, costs, probes = load(a.results)
     if not rows:
         raise SystemExit("no finished sample")
-    parts = {"ab": ([], []), "room_schema": ([], []), "retrieval": ([], []), "real": ([], [])}
+    parts = {"ab": ([], []), "room_schema": ([], []), "retrieval": ([], []), "replay": ([], [])}
     for i, x in enumerate((rows, errors)):
         for r in x:
             parts[r["kind"] if r["kind"] in parts else "ab"][i].append(r)
-    show = {"ab": render, "room_schema": lambda *x: render_rooms(*x, costs, probes), "retrieval": render_retrieval, "real": render_real}
+    show = {"ab": render, "room_schema": lambda *x: render_rooms(*x, costs, probes), "retrieval": render_retrieval, "replay": render_replay}
     text = "\n".join(show[k](*x) for k, x in parts.items() if x[0])
     if a.out:
         with open(a.out, "w") as f:
@@ -237,7 +264,7 @@ def main():
     if a.failures:
         with open(a.failures, "w") as f:
             f.write("# Every failed sample\n\n")
-            f.writelines(transcript(r) for r in rows if not good(r))
+            f.writelines(transcript(r) for r in rows if not good(r) and r["kind"] != "replay")  # replayed prefixes are private
 
 
 if __name__ == "__main__":
