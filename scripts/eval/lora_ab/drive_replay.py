@@ -2,7 +2,7 @@
 """Play each arm from the cut points of replay.py and compare it with what the session did.
 
     drive_replay.py --points DIR/points.jsonl --out results.jsonl [--provider qwen4 | --url URL --model ID] [--samples 2] [--stuck-samples 2] [--arm base]
-                    [--arm 'adapter={"lora":[{"id":0,"scale":1.0}]}'] [--kind SUBSTR] [--real stuck] [--limit N] [--block 16] [--until HH:MM] [--concurrency 1]
+                    [--arm 'adapter={"lora":[{"id":0,"scale":1.0}]}'] [--kind SUBSTR] [--real stuck] [--limit N] [--block 16] [--until HH:MM] [--cells N] [--concurrency 1]
 
 An edit is played for up to 4 turns over the file the transcript shows, and stops where a reply would need
 what the transcript does not show. Any other kind is judged on its first turn. The samples of one point
@@ -13,6 +13,7 @@ so a run stopped by --until has both arms on nearly the same points.
 import argparse
 import collections
 import concurrent.futures
+import contextlib
 import datetime
 import itertools
 import json
@@ -75,6 +76,25 @@ def play(p, ask):
     return verdict, detail, False if tried else None, "steps", new, usages
 
 
+class Room:
+    """Keeps the prefixes in flight within the server's shared pool; one alone always goes."""
+
+    def __init__(self, cells):
+        self.cells, self.held, self.cond = cells, [], threading.Condition()
+
+    @contextlib.contextmanager
+    def take(self, n):
+        with self.cond:
+            self.cond.wait_for(lambda: not self.held or sum(self.held) + n <= self.cells)
+            self.held.append(n)
+        try:
+            yield
+        finally:
+            with self.cond:
+                self.held.remove(n)
+                self.cond.notify_all()
+
+
 def sample(door, p, arm, n, cap, end=float("inf")):
     started, seed = time.monotonic(), zlib.crc32(f"{p['id']}/{n}".encode())
     verdict, detail, done, stop, new, usages = play(p, lambda messages, i: turn(door, p, arm, messages, seed + i, cap, end))
@@ -99,6 +119,7 @@ def main():
     p.add_argument("--real", default="", choices=("", "stuck", "recovered"), help="only points where the session ended so")
     p.add_argument("--block", type=int, default=16, help="points an arm takes before the other arm has them")
     p.add_argument("--until", help="HH:MM, the next one: no model turn starts later")
+    p.add_argument("--cells", type=int, default=10**9, help="tokens the points in flight may hold together, answers included")
     p.add_argument("--concurrency", type=int, default=1)
     p.add_argument("--max-tokens", type=int, default=8192)
     p.add_argument("--timeout", type=int, default=1800)
@@ -136,7 +157,13 @@ def main():
     todo = [(arm, c, [n for n in range(many(c)) if (arm["name"], c["id"], n) not in done]) for block in blocks for arm in arms for c in block]
     total, lock, count = sum(len(ns) for _, _, ns in todo), threading.Lock(), collections.Counter()
 
+    room = Room(a.cells)
+
     def job(arm, c, ns):
+        with room.take(c["tokens"] + a.max_tokens):
+            play_all(arm, c, ns)
+
+    def play_all(arm, c, ns):
         for n in ns:
             if time.time() >= end:
                 count["late"] += 1

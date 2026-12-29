@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """python3 -I test_lora_ab.py: the simulator, the classifier and the report, with no server."""
 import collections
+import concurrent.futures
 import json
 import os
 import sys
+import threading
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -312,6 +315,23 @@ class Replay(unittest.TestCase):
         self.assertEqual(self.played(text, {}, [("bash", {"command": "make"})]), ("open", "does something else", None, "state unknown"))
         # Nobody saw line 3, so a read of it cannot be answered.
         self.assertEqual(self.played("fn f() {\n    let x = 3;\n\x003\n", {}, [("read", {"path": "src/a.rs"})])[3], "state unknown")
+
+    def test_long_prefixes_do_not_share_the_pool(self):
+        room, most, now, lock = drive_replay.Room(100), [0], [0], threading.Lock()
+
+        def hold(n):
+            with room.take(n):
+                with lock:
+                    now[0] += n
+                    most[0] = max(most[0], now[0])
+                time.sleep(0.01)
+                with lock:
+                    now[0] -= n
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            list(pool.map(hold, [60, 60, 40, 50, 50, 90]))
+        self.assertLessEqual(most[0], 100)
+        with room.take(500):
+            self.assertEqual(room.held, [500])
 
     def test_rows_become_the_messages_the_provider_sends(self):
         call = {"id": "a", "name": "read", "arguments": "{}"}
