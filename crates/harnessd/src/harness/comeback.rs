@@ -288,15 +288,15 @@ fn nothing_usable(e: &letibot_turn::HttpError) -> bool {
 }
 
 /// The door a summary turn runs against. Its round is not the turn loop's, so it waits its server
-/// out here, by the same probe and the same budget.
+/// out here, by the same probe, the same backoff and the same budget a round does.
 pub(crate) struct SummaryDoor<'a> {
     pub(crate) answerer: &'a letibot_turn::compaction::Answerer<'a>,
     pub(crate) hub: &'a std::sync::Arc<letibot_sessionlog::hub::Hub>,
     pub(crate) provider: Option<&'a dyn letibot_backend::MessagesBackend>,
     pub(crate) cfg: &'a crate::config::Config,
+    /// What this summary has waited for a door of ours, across every cut of it. The restart window
+    /// is the bound on the resends, and every cut advances it by at least its first wait.
     waited: std::cell::Cell<Duration>,
-    /// Bounded like a round's: a summary the server dies on every time is not sent for ever.
-    resends: std::cell::Cell<u32>,
 }
 
 impl<'a> SummaryDoor<'a> {
@@ -312,22 +312,34 @@ impl<'a> SummaryDoor<'a> {
             provider,
             cfg,
             waited: Default::default(),
-            resends: Default::default(),
         }
     }
 
-    /// Wait for a server of ours that is out. `true` when it answers again and the summary may be
-    /// asked once more; `false` for any other failure, a spent budget, a stop or a closed session.
+    /// Wait for a server of ours that went away under the summary. `true` when it answers again and
+    /// the summary goes out once more; `false` for any other failure, a window spent on the door, a
+    /// stop or a closed session.
+    ///
+    /// The rule is the round's, from the restart arm of [`super::turns`]: a cut is sent again
+    /// however often it comes, because a count of them says nothing about the record - the door in
+    /// front of a pool restarts, drains and loses boxes - and what one costs is the conversation's
+    /// whole record, not an answer. The restart window is the bound, and every cut advances it.
     pub(crate) fn came_back(&self, e: &letibot_turn::HttpError) -> bool {
-        if !is_our_door(self.provider, self.cfg)
-            || self.cfg.http_retries == 0
-            || self.resends.get() >= super::turns::MID_REQUEST_RESENDS
-            || !nothing_usable(e)
-            || door_answers(self.provider, self.cfg)
-        {
+        if !is_our_door(self.provider, self.cfg) || self.cfg.http_retries == 0 {
+            return false;
+        }
+        // `spoke` is not a fact this door can see: the failure reaches it whole, not the stream it
+        // came from. The flag only ADDS the mid-answer classes; a refused connect and a reset
+        // before the first byte are the door being out, which the clause beside it covers.
+        let ours_went_away = super::turns::restarting_door(e, true)
+            || (nothing_usable(e) && !door_answers(self.provider, self.cfg));
+        if !ours_went_away {
             return false;
         }
         let budget = self.cfg.self_door_restart_budget;
+        let left = budget.saturating_sub(self.waited.get());
+        if left.is_zero() {
+            return false;
+        }
         let host = self
             .provider
             .map_or_else(|| self.cfg.endpoint.authority(), |p| p.authority());
@@ -339,18 +351,25 @@ impl<'a> SummaryDoor<'a> {
                 crate::restart::span(budget)
             ),
         );
+        // A cut cost the door no work, so the next send waits the ladder's first step and whatever
+        // the door asked for, exactly as a cut costs a round. The probe below decides when it goes
+        // out: a box that is back is used at once, a box that is down is sent nothing.
+        let asked = match e {
+            letibot_turn::HttpError::Status {
+                retry_after: Some(s),
+                ..
+            } => Duration::from_secs(*s),
+            _ => Duration::ZERO,
+        };
+        let rung = letibot_http::retry::Policy::new(self.cfg.http_retries)
+            .after(e, 0)
+            .unwrap_or(letibot_http::retry::self_door_probe(0));
+        let mut gap = rung.max(asked).min(left);
         let mut probe = 0;
-        while self.waited.get() < budget {
-            let gap = letibot_http::retry::self_door_probe(probe).min(budget - self.waited.get());
-            probe += 1;
-            let until = std::time::Instant::now() + gap;
-            while std::time::Instant::now() < until {
-                if self.hub.is_closed() || self.hub.has_queued_interrupt() {
-                    return false;
-                }
-                std::thread::sleep(Duration::from_millis(50));
+        loop {
+            if !self.wait_it_out(gap) {
+                return false;
             }
-            self.waited.set(self.waited.get() + gap);
             if door_answers(self.provider, self.cfg) {
                 self.hub.warn(
                     "self_door_back",
@@ -358,11 +377,29 @@ impl<'a> SummaryDoor<'a> {
                         "the model server at {host} answers again; the summary is asked again."
                     ),
                 );
-                self.resends.set(self.resends.get() + 1);
                 return true;
             }
+            let left = budget.saturating_sub(self.waited.get());
+            if left.is_zero() {
+                return false;
+            }
+            probe += 1;
+            gap = letibot_http::retry::self_door_probe(probe).min(left);
         }
-        false
+    }
+
+    /// Sleep `gap` of the wait in 50 ms slices, so a stop key and a closing session are felt at
+    /// once. `false` when one of them ended it; `true` when the time passed, which is window spent.
+    fn wait_it_out(&self, gap: Duration) -> bool {
+        let until = std::time::Instant::now() + gap;
+        while std::time::Instant::now() < until {
+            if self.hub.is_closed() || self.hub.has_queued_interrupt() {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        self.waited.set(self.waited.get() + gap);
+        true
     }
 }
 

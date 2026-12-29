@@ -21,12 +21,6 @@ pub const SELF_DOOR_ENDPOINT_WAITS: usize = 3;
 /// failing, not for an empty port, and waiting them out is a prompt that hangs silently.
 pub const UNREACHABLE_ATTEMPTS: u32 = 3;
 
-/// How many times a SUMMARY turn whose door went away under it is asked again once the door
-/// answers its probe. A round has no such bound: a cut is always sent again (see the restart arm
-/// of the round's failure handling). A summary is a call the turn makes for itself, and one the
-/// same door dies on every time is not asked for ever.
-pub const MID_REQUEST_RESENDS: u32 = 4;
-
 /// The waits before the second and the last try: three calls over five seconds.
 pub const UNREACHABLE_WAITS: [std::time::Duration; 2] = [
     std::time::Duration::from_secs(1),
@@ -7188,8 +7182,9 @@ fn refused_connection(e: &letibot_turn::HttpError) -> bool {
 /// A failure a restarting self-hosted door produces: a refused connection, a reset before
 /// the first byte, the `503` of a server still loading, or a request the server closed mid-way (an
 /// in-band `PeerClosed`, a stream that broke after it began). Every one of them is waited out and
-/// sent again; the restart window is the bound, and its end is a park.
-fn restarting_door(e: &letibot_turn::HttpError, spoke: bool) -> bool {
+/// sent again, by the round and by the summary turn alike (see [`super::comeback::SummaryDoor`]);
+/// the restart window is the bound, and the round's end of it is a park.
+pub(crate) fn restarting_door(e: &letibot_turn::HttpError, spoke: bool) -> bool {
     if refused_connection(e) || closed_mid_request(e, spoke) {
         return true;
     }
