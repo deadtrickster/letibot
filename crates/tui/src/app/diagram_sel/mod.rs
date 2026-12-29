@@ -801,6 +801,7 @@ impl App {
                 | Key::FocusOut
                 | Key::Visibility { .. }
                 | Key::Background { .. }
+                | Key::Notice { .. }
         );
         if reading {
             return ControlFlow::Continue(());

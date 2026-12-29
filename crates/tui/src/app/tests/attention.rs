@@ -274,6 +274,259 @@ fn progress_follows_the_turn_and_notifications_go_to_an_absent_reader() {
     assert_eq!(b.take_notification(), None);
 }
 
+// ──────────────────── the desktop notice, and what its answer may do ────────────────────
+
+/// The notice a card sends names THAT card, by the id that goes on the wire, and its one button
+/// brings it forward and answers nothing.
+///
+/// A toast cannot carry an answer, and the button says so: its body is a truncated summary, a
+/// newer call may have replaced the one it was sent for while the toast still shows, and kitty
+/// reports a button number plus our own id and nothing else. A button labelled `Allow` that
+/// allowed the wrong call would be worse than no button at all.
+#[test]
+fn a_notice_names_its_card_and_its_button_only_brings_that_card_forward() {
+    let mut a = app();
+    a.set_features(rano::term::Features::ALL);
+    assert_eq!(a.take_notice(), None, "the first look is a baseline");
+    a.key(Key::FocusOut);
+    a.apply(ServerFrame::Event(env(
+        1,
+        testing::requested("r1", "run cargo test"),
+    )));
+    let n = a.take_notice().expect("a card for somebody who is away");
+    assert_eq!(n.title, a.window_title(), "the seat, as the tab names it");
+    assert!(
+        n.body.contains("permission needed") && n.body.contains("run cargo test"),
+        "{}",
+        n.body
+    );
+    assert_eq!(
+        n.buttons,
+        vec!["Open".to_string()],
+        "one button, and the only word true of every press"
+    );
+    assert!(n.report, "a named card is worth a reply");
+    assert!(
+        n.when_unfocused,
+        "and the terminal keeps the toast back while this window is the one shown"
+    );
+    let id = n.wire_id().expect("the id that went on the wire");
+    assert!(id.starts_with("lbc-"), "{id}");
+
+    // The press, on the card put away - which is the case a notice is sent for, since the person
+    // is not looking. Esc hands the keys back to the composer, and the second one puts the card
+    // away with nothing sent.
+    a.key(Key::Esc);
+    a.key(Key::Esc);
+    assert!(a.open.is_empty(), "the fixture: the card is off the screen");
+    assert!(
+        a.away.iter().any(|x| x.decision.req_id == "r1"),
+        "and still waiting there"
+    );
+    a.queued.clear();
+    a.key(Key::Notice {
+        id: id.clone(),
+        kind: rano::term::NoticeKind::Button(1),
+    });
+    assert_eq!(
+        a.open.first().map(|d| d.req_id.as_str()),
+        Some("r1"),
+        "the card the notice was sent for, and not whichever is next"
+    );
+    assert!(a.card_focus, "the keys come with it");
+    assert!(
+        a.queued.is_empty(),
+        "a press on a toast answers nothing: {:?}",
+        a.queued
+    );
+
+    // An answer naming an id this head never sent is nothing at all - not the front card, and not
+    // an answer to it.
+    a.key(Key::Notice {
+        id: "lbc-nothing".into(),
+        kind: rano::term::NoticeKind::Activated,
+    });
+    assert_eq!(a.open.first().map(|d| d.req_id.as_str()), Some("r1"));
+    assert!(a.queued.is_empty(), "{:?}", a.queued);
+}
+
+/// A toast whose ask has been answered has nothing left to ask: the head takes it off the desktop
+/// on the tick that notices the answer. Left up, its button opens a card with nothing to answer,
+/// and the person presses it once to find that out.
+#[test]
+fn a_settled_ask_takes_its_toast_off_the_desktop() {
+    let mut a = app();
+    a.set_features(rano::term::Features::ALL);
+    a.take_notice();
+    a.key(Key::FocusOut);
+    a.apply(ServerFrame::Event(env(
+        1,
+        testing::requested("r1", "run cargo test"),
+    )));
+    let n = a.take_notice().expect("notified while away");
+    let id = n.wire_id().expect("an id to take back");
+    assert_eq!(
+        a.take_notice_dismissals(),
+        Vec::<String>::new(),
+        "the ask still stands"
+    );
+
+    a.apply(ServerFrame::Event(env(2, testing::answered("r1", "allow"))));
+    // The tick that looks is the tick that closes: the head writes only what a look took.
+    a.take_notice();
+    assert_eq!(
+        a.take_notice_dismissals(),
+        vec![id],
+        "the toast goes with the question"
+    );
+    assert!(
+        a.take_notice_dismissals().is_empty(),
+        "said once, not every tick"
+    );
+}
+
+/// The notices that only TELL - a turn ended, a child answered, a prompt went stale - run out:
+/// six is more than a person reads, and the rest are one sentence on another part of the desk.
+#[test]
+fn the_notices_that_only_tell_run_out_and_come_back_on_the_clock() {
+    const T0: u64 = 1_788_984_000_000;
+    let mut a = app();
+    a.set_features(rano::term::Features::ALL);
+    a.clock(T0);
+    assert_eq!(a.take_notice(), None, "the first look is a baseline");
+    a.key(Key::FocusOut);
+
+    let mut told = 0;
+    for i in 0..NOTICE_TOKENS as u64 + 2 {
+        let id = format!("t{i}");
+        a.apply(ServerFrame::Event(env(
+            i * 10 + 1,
+            testing::turn_started(&id),
+        )));
+        assert_eq!(a.take_notice(), None, "work starting needs nobody");
+        a.apply(ServerFrame::Event(env(
+            i * 10 + 2,
+            testing::turn_finished(&id),
+        )));
+        if a.take_notice().is_some() {
+            told += 1;
+        }
+    }
+    assert_eq!(told as u32, NOTICE_TOKENS, "six toasts, then quiet");
+
+    // One comes back with the token the clock refills, and no more than that.
+    a.clock(T0 + NOTICE_REFILL_MS);
+    a.apply(ServerFrame::Event(env(900, testing::turn_started("t9"))));
+    assert_eq!(a.take_notice(), None, "starting still needs nobody");
+    a.apply(ServerFrame::Event(env(901, testing::turn_finished("t9"))));
+    assert!(a.take_notice().is_some(), "one token came back");
+    a.apply(ServerFrame::Event(env(902, testing::turn_started("t10"))));
+    a.apply(ServerFrame::Event(env(903, testing::turn_finished("t10"))));
+    assert_eq!(a.take_notice(), None, "and only one");
+}
+
+/// An ask is never dropped and never spaced, whatever the bucket says: it is the case the whole
+/// feature is for, and a head may be asked twice in the same breath - the board's row, then the
+/// card that opens for it. The bucket is for the notices that only tell.
+#[test]
+fn an_ask_never_waits_on_the_bucket() {
+    const T0: u64 = 1_788_984_000_000;
+    let mut a = app();
+    a.session_id = "s1".into();
+    a.set_features(rano::term::Features::ALL);
+    a.clock(T0);
+    a.take_notice();
+    a.key(Key::FocusOut);
+    // Spend the tell-only bucket first, so nothing is left to spend on an ask.
+    for i in 0..NOTICE_TOKENS as u64 {
+        a.apply(ServerFrame::Event(env(
+            i + 1,
+            testing::turn_started(&format!("t{i}")),
+        )));
+        a.take_notice();
+        a.apply(ServerFrame::Event(env(
+            i + 50,
+            testing::turn_finished(&format!("t{i}")),
+        )));
+        assert!(a.take_notice().is_some(), "told on token {i}");
+    }
+    assert!(
+        a.notice_tokens == 0,
+        "the bucket is empty: {}",
+        a.notice_tokens
+    );
+
+    asks_setting(&mut a, "1 — \"which db?\" on `deploy`");
+    board(&mut a, vec![asking("deploy", "which db?")]);
+    let n = a
+        .take_notice()
+        .expect("a row waiting on an absent operator");
+    assert!(n.body.contains("which db?"), "{}", n.body);
+    assert!(
+        n.wire_id().is_some_and(|id| id.starts_with("lbb-")),
+        "the row's own door: alt-a's"
+    );
+    assert_eq!(n.buttons, vec!["Open".to_string()]);
+    a.key(Key::AltA);
+    let n = a.take_notice().expect("and its card, in the same breath");
+    assert!(n.body.contains("a todo row asks you"), "{}", n.body);
+}
+
+/// Under tmux the pane is the only thing that can say it is not the one being shown: the
+/// multiplexer keeps `?1004` and mode 2033 for itself, so a head behind another window has no
+/// focus report at all. The pane's answer is what a notice's gate reads there - and it is asked
+/// only while something waits on the person, since the answer costs a process.
+#[test]
+fn a_pane_behind_another_notifies_where_no_focus_report_reaches_it() {
+    let in_tmux = rano::term::Features {
+        tmux: true,
+        notify: true,
+        ..rano::term::Features::ALL
+    };
+    let mut a = app();
+    a.set_features(in_tmux);
+    a.take_notice();
+    a.apply(ServerFrame::Event(env(
+        1,
+        testing::requested("r1", "run cargo test"),
+    )));
+    assert_eq!(
+        a.take_notice(),
+        None,
+        "the pane said at startup that it is the one shown"
+    );
+    a.set_pane_hidden(Some(true));
+    let n = a
+        .take_notice()
+        .expect("a pane behind another is not looked at");
+    assert!(n.body.contains("permission needed"), "{}", n.body);
+    assert!(
+        !n.when_unfocused,
+        "and the terminal's own suppression is off: under tmux the WINDOW can be focused while \
+         this pane sits behind another, which is the case the pane check exists for"
+    );
+
+    // One question per `PANE_ASK_MS`, and only while something waits.
+    assert!(a.pane_state_due(), "nothing asked yet");
+    assert!(!a.pane_state_due(), "not again on the next tick");
+    a.clock(PANE_ASK_MS);
+    assert!(a.pane_state_due(), "and again once the bound passes");
+
+    let mut quiet = app();
+    quiet.set_features(in_tmux);
+    assert!(
+        !quiet.wants_pane_state(),
+        "a pane that asks nothing has no notice to spend a process on"
+    );
+    let mut plain = app();
+    plain.set_features(rano::term::Features::ALL);
+    plain.apply(ServerFrame::Event(env(1, testing::requested("r1", "x"))));
+    assert!(
+        !plain.wants_pane_state(),
+        "outside a tmux there is no pane to ask"
+    );
+}
+
 // ──────────────────── the resident line a question draws ────────────────────
 //
 // A question's life is the ROW's: the `asks` row is the durable half, and the board is the truth.

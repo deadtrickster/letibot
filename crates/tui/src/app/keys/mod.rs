@@ -97,6 +97,13 @@ impl App {
                 }
                 return None;
             }
+            // The answer about one of this head's desktop notices: it brings the card the id names
+            // forward and answers nothing, and it is not a keystroke — it must not dismiss a
+            // notice, end a recall or reach a pane. See `App::notice_arrived`.
+            Key::Notice { id, kind } => {
+                self.notice_arrived(&id, kind);
+                return None;
+            }
             // The pointer's own reports - hover, and the press, drag and release a selection
             // is made of - before anything a keystroke does: moving the mouse must not dismiss
             // a notice. A release with no drag is a click, and goes on as one. See `app::pointer`.
@@ -994,6 +1001,13 @@ pub enum Key {
     Background {
         light: bool,
     },
+    /// The terminal's answer about one of this head's desktop notices (OSC 99): which one, by the
+    /// `i=` it was sent with, and what the person did to it. Not a press of a key: it names a card
+    /// rather than a character, and the composer must never see it. See [`App::notice_arrived`].
+    Notice {
+        id: String,
+        kind: rano::term::NoticeKind,
+    },
     /// A bracketed paste, arriving whole.
     Paste(String),
     Enter,
@@ -1242,7 +1256,8 @@ impl Key {
             | Key::FocusIn
             | Key::FocusOut
             | Key::Visibility { .. }
-            | Key::Background { .. } => {
+            | Key::Background { .. }
+            | Key::Notice { .. } => {
                 return None;
             }
         })
