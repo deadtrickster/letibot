@@ -9,7 +9,7 @@ use std::time::Duration;
 const PROMPT: &str = "make latex beamer slides for the offsite talk presentation";
 
 /// Two rounds that read a file, the second slow enough for the during verdict to land, then an
-/// answer. Every request's tail is kept.
+/// answer. What every request carries after the model's last words is kept.
 struct Reads {
     tails: Arc<Mutex<Vec<String>>>,
 }
@@ -34,7 +34,12 @@ impl letibot_backend::MessagesBackend for Reads {
     ) -> Result<letibot_backend::Completion, letibot_backend::BackendError> {
         let round = {
             let mut t = self.tails.lock().unwrap();
-            t.push(format!("{:?}", req.tail));
+            let new = req
+                .items
+                .iter()
+                .rposition(|i| matches!(i, letibot_transcript::TranscriptItem::Assistant { .. }))
+                .map_or(0, |at| at + 1);
+            t.push(format!("{:?}", &req.items[new..]));
             t.len()
         };
         if round == 2 {

@@ -123,7 +123,6 @@ pub mod note_accept;
 pub mod notes_offer;
 pub mod notes_scope;
 pub mod offer_evidence;
-pub mod offer_rows;
 pub mod operator_ask;
 pub mod oracle;
 // rano's PDF renderers, registered with `letibot-transcript`: a document is bytes on a row, so

@@ -123,8 +123,8 @@ fn a_back_reference_is_answered_with_the_call_and_where_the_turn_was() {
     // 1_760_000_000_000 ms is that day, and the hint names the day and not a delta.
     assert!(text.contains("2025-10-09"), "{text}");
     assert!(
-        text.contains("gone from the next one"),
-        "it says it is this round's: {text}"
+        !text.contains("gone from the next one"),
+        "the line stays in the conversation: {text}"
     );
 }
 

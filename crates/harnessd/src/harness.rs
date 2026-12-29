@@ -238,7 +238,6 @@ pub(crate) fn settle_if_in_force(
 pub(crate) struct RetryRequest {
     pub system: String,
     pub tools_json: Vec<String>,
-    pub tail: Vec<TranscriptItem>,
     pub thinking: Option<bool>,
     pub turn_id: Option<String>,
 }

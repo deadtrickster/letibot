@@ -213,16 +213,15 @@ A skill is offered when either score reaches 0.18. At most two are offered per r
 the higher of the two, and a skill whose body is already in the conversation is not offered at all.
 An offer nobody took may be earned once more by a **new** operator prompt that names it - asking
 again is evidence, the same words on the next round are not - and an offer that was loaded is
-never made again. The offer is a line at the tail of the request, never a row in the session log,
-so it is composed for one round and gone from the next. It says the score, which score it was, and
+never made again. The offer is filed as one row before the request goes and stays in the
+conversation: a line sent once and then dropped would change the prefix the server holds, and the
+next round would re-prefill everything. It says the score, which score it was, and
 the one verb that loads the body:
 
 ```text
-[skill offer - the harness's own line, not the operator's] `latex-presentation` looks relevant to
-what you are doing now (similarity 0.42 of 1.00, lexical over its frontmatter: description,
+[skill offer] `latex-presentation` looks relevant to what you are doing now (similarity 0.42 of 1.00, lexical over its frontmatter: description,
 when-to-use and keywords). Its body is not in this prompt. If it is worth the context, load it -
-`skill` action="load", name="latex-presentation". This line is composed for this round and is gone
-from the next one; the skill, once loaded, is not.
+`skill` action="load", name="latex-presentation". This is the harness's own line, not the operator's.
 ```
 
 Nothing has to be switched on. The score is lexical over the skill's whole frontmatter, so a subject
