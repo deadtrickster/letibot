@@ -441,14 +441,15 @@ fn a_door_with_no_eta_route_is_asked_once_and_never_again() {
 }
 
 /// A door that puts the estimate on the queued comment it already sends is never asked: nothing is
-/// polled, and the number arrives with every restatement of the place.
+/// polled, and the number arrives with every restatement of the place. The spelling is the server's
+/// own (`server-context.cpp`, s9).
 #[test]
 fn a_door_that_says_the_estimate_on_its_queued_line_is_never_asked() {
     let d = door(
         ADMITTED,
         vec![
             Step::Frozen {
-                line: ": queued 3/9 eta 12000",
+                line: ": queued 3/9 eta_ms=12000",
                 times: 20,
                 every: 100,
             },
@@ -469,6 +470,44 @@ fn a_door_that_says_the_estimate_on_its_queued_line_is_never_asked() {
     assert!(
         e.iter().skip(1).all(|e| *e == Some(12_000)),
         "and every comment the estimate: {e:?}"
+    );
+}
+
+/// `-1` is the door's word for "I have no estimate", so its comment is not an answer: the fallback
+/// ask stays on, and the number it brings is what reaches the head. A minus one never does.
+#[test]
+fn a_door_that_says_minus_one_on_its_line_is_still_asked_for_its_estimate() {
+    let d = door(
+        ADMITTED,
+        vec![
+            Step::Frozen {
+                line: ": queued 3/9 eta_ms=-1",
+                times: 40,
+                every: 100,
+            },
+            Step::Line(": seated"),
+        ],
+        ANSWER,
+    );
+    let said = Said::default();
+    let (done, _) = round(&provider(&d.url, &said).with_self_hosted(true));
+    assert_eq!(
+        done.expect("a door that guesses nothing is still a queue"),
+        "hello"
+    );
+    assert!(
+        !d.eta_asks().is_empty(),
+        "a comment that says nothing does not switch the ask off: {:?}",
+        d.eta_asks()
+    );
+    let e = etas(&said);
+    assert!(
+        e.iter().any(|e| *e == Some(12_000)),
+        "the asked number reached the head: {e:?}"
+    );
+    assert!(
+        e.iter().all(|e| e.is_none() || *e == Some(12_000)),
+        "a door's minus one is never a wait: {e:?}"
     );
 }
 

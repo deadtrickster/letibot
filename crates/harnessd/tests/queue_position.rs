@@ -107,7 +107,9 @@ fn play(s: &mut TcpStream, act: Act) {
         }
         Act::MovingWithEta => {
             for p in (1..=8).rev() {
-                say(&format!(": queued {p}/8 eta {}", p * 1_000));
+                // The server's own spelling, `-1` being its word for "no estimate for this line".
+                let eta = if p == 8 { -1 } else { i64::from(p) * 1_000 };
+                say(&format!(": queued {p}/8 eta_ms={eta}"));
                 std::thread::sleep(Duration::from_millis(400));
             }
         }
@@ -332,6 +334,18 @@ fn a_queue_is_waited_out_moving_or_still_and_a_cut_one_is_sent_again() {
             }
         )),
         "and moves with the line: {:?}",
+        rec.places
+    );
+    assert!(
+        rec.places.iter().any(|p| matches!(
+            p,
+            DoorPlace::Queued {
+                position: 8,
+                eta_ms: None,
+                ..
+            }
+        )),
+        "-1 is the door saying it knows nothing, not a wait of minus one ms: {:?}",
         rec.places
     );
 
