@@ -670,6 +670,13 @@ impl Harness {
         let Some(door) = self.rolling_door() else {
             return false;
         };
+        // A piece this box cannot send is not a piece: on a door whose key the box itself has
+        // filled, the request would wait inside its own seat gate behind the sessions' rounds,
+        // where a turn's preemption cannot reach it. The next pause asks again.
+        if !self.rolling_seat_free() {
+            self.rolling.reask = job.reask.is_some().then_some(job);
+            return false;
+        }
         {
             let mut busy = busy_doors().lock().unwrap_or_else(|e| e.into_inner());
             if !busy.insert(job.door.clone()) {
@@ -691,6 +698,21 @@ impl Harness {
         });
         self.rolling.running = Some(Running { job, cancel, slot });
         true
+    }
+
+    /// Whether this box still has room under its door's `max_concurrent` for a background piece.
+    /// The request gate inside the door (`letibot_provider::seats::take`) is the hard bound and
+    /// counts the piece once it posts; this only keeps a piece from queueing invisibly inside its
+    /// own request while a turn waits for the same seat, where the preemption a turn raises
+    /// cannot reach it. A door that states no key, and the daemon's own server, are always free.
+    fn rolling_seat_free(&self) -> bool {
+        let Some(pc) = self.cfg.provider.clone() else {
+            return true;
+        };
+        let Some((url, limit)) = self.seat_limit_of(&pc) else {
+            return true;
+        };
+        letibot_provider::seats::held(&url) < limit
     }
 
     /// Take in a piece that finished in the background.

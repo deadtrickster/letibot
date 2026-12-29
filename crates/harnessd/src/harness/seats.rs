@@ -44,7 +44,10 @@ pub(crate) enum SeatWait {
 impl Harness {
     /// The seat limit `pc`'s door states and the address to ask for it. `None` when the door states
     /// no limit — today's behaviour — or has no http address the server could be asked at.
-    fn seat_limit_of(&self, pc: &crate::config::ProviderConfig) -> Option<(String, usize)> {
+    pub(crate) fn seat_limit_of(
+        &self,
+        pc: &crate::config::ProviderConfig,
+    ) -> Option<(String, usize)> {
         let file = self.cfg.providers_file.as_deref();
         let limit = letibot_provider::registry::max_concurrent(&pc.name, file)?;
         // The door's own address, from the same file the limit came from: two doors behind one
@@ -77,10 +80,22 @@ impl Harness {
     fn full_reading(&self, pc: &crate::config::ProviderConfig) -> Option<(usize, usize)> {
         let (url, limit) = self.seat_limit_of(pc)?;
         let reading = self.seat_reading(&url, &pc.name, limit);
-        reading
-            .full_at(limit)
-            .then(|| reading.numbers(limit))
-            .flatten()
+        let (taken, capacity) = self.seat_taken(&url, reading, limit);
+        (taken >= capacity).then_some((taken, capacity))
+    }
+
+    /// The seat count with THIS BOX folded in: the server's reading is the fleet's and up to two
+    /// seconds stale, and `max_concurrent` is a promise about this box — the requests the box
+    /// itself is holding are the one part of the count a cached reading cannot make disappear.
+    /// The larger of the two is what a refusal, a wait line and the overrun rule are read with;
+    /// the request gate inside the door (`letibot_provider::seats::take`) is the hard bound.
+    fn seat_taken(&self, url: &str, reading: Reading, limit: usize) -> (usize, usize) {
+        let capacity = reading.capacity_at(limit).unwrap_or(limit);
+        let taken = reading
+            .taken()
+            .unwrap_or(0)
+            .max(letibot_provider::seats::held(url));
+        (taken, capacity)
     }
 
     /// Why a MOVE onto `pc` would land on a full door, if it would. The door this session is already
@@ -121,8 +136,11 @@ impl Harness {
     }
 
     /// The round's own wait, asked just before it goes out, on the door this session is on now. A
-    /// seat is the SERVER's to hand out: this box's own count of its sessions would miss every
-    /// other host driving the same machine, which is the whole reason the key exists.
+    /// seat is the SERVER's to hand out: this box is rarely its only driver, which is the whole
+    /// reason the key exists. But the key's promise is about THIS box, so the box's own open
+    /// requests are folded into every number below — a door full of this daemon's own work is
+    /// full for it, whatever the reading says, and the overrun arm never sends past the box's
+    /// own cap.
     pub(crate) fn wait_for_a_seat(&mut self) -> Result<SeatWait, HarnessError> {
         let Some(pc) = self.cfg.provider.clone() else {
             // The daemon's own server: this box is its only driver, and its queue is `queue_wait`.
@@ -133,15 +151,18 @@ impl Harness {
         };
         let door = pc.name.clone();
         let first = self.seat_reading(&url, &door, limit);
-        if !first.full_at(limit) {
+        let (busy, capacity) = self.seat_taken(&url, first, limit);
+        if busy < capacity {
             return Ok(SeatWait::Free);
         }
-        let (busy, capacity) = first.numbers(limit).unwrap_or((limit, limit));
         self.hub.warn(
             "model_seat_wait",
             format!("waiting for a seat on `{door}` ({busy}/{capacity} busy)"),
         );
         let until = Instant::now() + WAIT_BOUND;
+        // Whether the "the full door is this box's own work" line has been said: the wait past
+        // the bound is one sentence, not one per beat.
+        let mut said_box = false;
         loop {
             match self.wait_through_retry(PROBE_BEAT) {
                 // The stop is the news and the round was never sent: the caller does the whole
@@ -161,20 +182,42 @@ impl Harness {
                 Waited::Out => {}
             }
             let reading = self.seat_reading(&url, &door, limit);
-            if !reading.full_at(limit) {
+            let (busy, capacity) = self.seat_taken(&url, reading, limit);
+            if busy < capacity {
                 return Ok(SeatWait::Free);
             }
             if Instant::now() >= until {
-                let (busy, capacity) = reading.numbers(limit).unwrap_or((limit, limit));
-                self.hub.warn(
-                    "model_seat_overrun",
-                    format!(
-                        "no seat freed on `{door}` in {} and all {capacity} are still working: the \
-                         round is sent anyway and queues inside the server ({busy}/{capacity} busy)",
-                        human_secs(WAIT_BOUND.as_millis() as u64)
-                    ),
-                );
-                return Ok(SeatWait::Overran);
+                if letibot_provider::seats::held(&url) >= capacity {
+                    // The full door is THIS box: all `capacity` seats its key allows are requests
+                    // this daemon is still holding, and sending now is the overrun this wait
+                    // exists to prevent — the request gate inside the door would wait anyway, and
+                    // a round sent blind would only be the seventh line in the server's queue
+                    // with a promise already broken. The held requests carry their own deadlines,
+                    // so this wait ends with the slowest of them.
+                    if !said_box {
+                        said_box = true;
+                        self.hub.warn(
+                            "model_seat_wait",
+                            format!(
+                                "`{door}` is full of this box's own work: all {capacity} seats \
+                                 its key allows are requests this daemon is still holding. The \
+                                 round waits for one to come back rather than overrun its own \
+                                 cap; nothing is sent blind.",
+                            ),
+                        );
+                    }
+                } else {
+                    self.hub.warn(
+                        "model_seat_overrun",
+                        format!(
+                            "no seat freed on `{door}` in {} and all {capacity} are still working: \
+                             the round is sent anyway and queues inside the server \
+                             ({busy}/{capacity} busy)",
+                            human_secs(WAIT_BOUND.as_millis() as u64)
+                        ),
+                    );
+                    return Ok(SeatWait::Overran);
+                }
             }
         }
     }
