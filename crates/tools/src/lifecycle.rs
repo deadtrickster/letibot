@@ -522,9 +522,7 @@ pub fn item_refusal(
     if carried >= PACKAGE_ITEM_CAP {
         return Some(ItemRefusal::Full { carried });
     }
-    let Some(first) = first_item_ms else {
-        return None;
-    };
+    let first = first_item_ms?;
     let since = now_ms.saturating_sub(first);
     (since >= PACKAGE_ITEM_WINDOW_MS).then_some(ItemRefusal::PastWindow { since_ms: since })
 }
