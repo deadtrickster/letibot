@@ -2,16 +2,18 @@
 """Play each arm from the cut points of replay.py and compare it with what the session did.
 
     drive_replay.py --points DIR/points.jsonl --out results.jsonl [--provider qwen4 | --url URL --model ID] [--samples 2] [--stuck-samples 2] [--arm base]
-                    [--arm 'adapter={"lora":[{"id":0,"scale":1.0}]}'] [--kind SUBSTR] [--limit N] [--concurrency 1]
+                    [--arm 'adapter={"lora":[{"id":0,"scale":1.0}]}'] [--kind SUBSTR] [--real stuck] [--limit N] [--block 16] [--until HH:MM] [--concurrency 1]
 
 An edit is played for up to 4 turns over the file the transcript shows, and stops where a reply would need
 what the transcript does not show. Any other kind is judged on its first turn. The samples of one point
 are taken in a row, so they share the prefill of its long prefix. Arms never run at the same time: the
-server cannot batch two adapter scales, and a switch clears its cache.
+server cannot batch two adapter scales, and a switch clears its cache. They take turns in blocks of points,
+so a run stopped by --until has both arms on nearly the same points.
 """
 import argparse
 import collections
 import concurrent.futures
+import datetime
 import itertools
 import json
 import os
@@ -26,13 +28,15 @@ import replay  # noqa: E402
 import state  # noqa: E402
 
 
-def turn(door, p, arm, messages, seed, cap):
+def turn(door, p, arm, messages, seed, cap, end):
+    if time.time() >= end:
+        raise TimeoutError("--until is over")
     r = door.chat(drive.request({"model": door.model, "tools": p["tools"], "priority": "background", "max_tokens": cap}, p, arm, messages, seed, cap))
     choice = r["choices"][0]
     msg = {k: v for k, v in choice["message"].items() if k in ("role", "content", "reasoning_content", "tool_calls") and v is not None}
     msg.setdefault("content", None)
     calls = [(c["id"], c["function"]["name"], state.arguments(c["function"]["arguments"])) for c in msg.get("tool_calls") or []]
-    return msg, calls, choice.get("finish_reason") == "length", r["usage"]
+    return msg, calls, choice.get("finish_reason") == "length", {**r["usage"], "timings": r.get("timings") or {}}
 
 
 def play(p, ask):
@@ -71,12 +75,12 @@ def play(p, ask):
     return verdict, detail, False if tried else None, "steps", new, usages
 
 
-def sample(door, p, arm, n, cap):
+def sample(door, p, arm, n, cap, end=float("inf")):
     started, seed = time.monotonic(), zlib.crc32(f"{p['id']}/{n}".encode())
-    verdict, detail, done, stop, new, usages = play(p, lambda messages, i: turn(door, p, arm, messages, seed + i, cap))
+    verdict, detail, done, stop, new, usages = play(p, lambda messages, i: turn(door, p, arm, messages, seed + i, cap, end))
     return {"kind": "replay", "arm": arm["name"], "id": p["id"], "sample": n, "fault": p["kind"], "from": p["family"], "real": p["real"], "real_detail": p["real_detail"],
             "outcome": replay.outcome(verdict, done), "first": verdict, "reason": detail, "stop": stop, "turns": len(usages), "prompt_tokens": usages[0]["prompt_tokens"], "cached_tokens": (usages[0].get("prompt_tokens_details") or {}).get("cached_tokens"),
-            "completion_tokens": sum(u["completion_tokens"] for u in usages), "seconds": round(time.monotonic() - started, 1), "transcript": new}
+            "prompt_per_second": round(usages[0]["timings"].get("prompt_per_second") or 0), "completion_tokens": sum(u["completion_tokens"] for u in usages), "seconds": round(time.monotonic() - started, 1), "transcript": new}
 
 
 def main():
@@ -91,6 +95,10 @@ def main():
     p.add_argument("--model", default="qwen4-35b-a3b", help="with --url")
     p.add_argument("--kind", default="")
     p.add_argument("--limit", type=int, help="this many points, drawn evenly over kind, source model and real outcome")
+    p.add_argument("--shortest", action="store_true", help="shortest prefixes first, not rounds over the kinds")
+    p.add_argument("--real", default="", choices=("", "stuck", "recovered"), help="only points where the session ended so")
+    p.add_argument("--block", type=int, default=16, help="points an arm takes before the other arm has them")
+    p.add_argument("--until", help="HH:MM, the next one: no model turn starts later")
     p.add_argument("--concurrency", type=int, default=1)
     p.add_argument("--max-tokens", type=int, default=8192)
     p.add_argument("--timeout", type=int, default=1800)
@@ -98,14 +106,19 @@ def main():
     if not 1 <= a.concurrency <= drive.MAX_CONCURRENCY:
         p.error(f"--concurrency is 1 to {drive.MAX_CONCURRENCY}: the servers also carry production")
     with open(a.points) as f:
-        cases = [c for c in map(json.loads, f) if a.kind in c["kind"]]
+        cases = [c for c in map(json.loads, f) if a.kind in c["kind"] and a.real in c["real"]]
     seen = collections.Counter()
     for c in sorted(cases, key=lambda c: c["tokens"]):
         cell = (c["kind"], c["family"], c["real"])
         seen[cell] += 1
         c["nth"] = seen[cell]
     # The rare stuck points first, then rounds over the cells, short prefixes first: a run stopped early still covers all of them.
-    cases = sorted(cases, key=lambda c: (c["real"] != "stuck", c["nth"], c["kind"], c["family"], c["real"]))[:a.limit]
+    cases = sorted(cases, key=lambda c: (c["real"] != "stuck", c["tokens"]) if a.shortest else (c["real"] != "stuck", c["nth"], c["kind"], c["family"], c["real"]))[:a.limit]
+    end = float("inf")
+    if a.until:
+        now = datetime.datetime.now()
+        at = now.replace(hour=int(a.until[:2]), minute=int(a.until[3:]), second=0)
+        end = (at if at > now else at + datetime.timedelta(days=1)).timestamp()
     arms = []
     for spec in a.arm or ["base"]:
         name, _, body = spec.partition("=")
@@ -118,15 +131,19 @@ def main():
     if os.path.exists(a.out):
         with open(a.out) as f:
             done = {(r["arm"], r["id"], r["sample"]) for r in map(json.loads, f) if "outcome" in r}
+    blocks = [g[i:i + a.block] for stuck in (True, False) for g in [[c for c in cases if (c["real"] == "stuck") == stuck]] for i in range(0, len(g), a.block)]
     many = lambda c: a.stuck_samples if c["real"] == "stuck" and a.stuck_samples else a.samples
-    todo = [(arm, c, [n for n in range(many(c)) if (arm["name"], c["id"], n) not in done]) for stuck in (True, False) for arm in arms for c in cases if (c["real"] == "stuck") == stuck]
+    todo = [(arm, c, [n for n in range(many(c)) if (arm["name"], c["id"], n) not in done]) for block in blocks for arm in arms for c in block]
     total, lock, count = sum(len(ns) for _, _, ns in todo), threading.Lock(), collections.Counter()
 
     def job(arm, c, ns):
         for n in ns:
+            if time.time() >= end:
+                count["late"] += 1
+                continue
             try:
-                r = sample(door, c, arm, n, a.max_tokens)
-                line = f"{r['outcome']}, {r['reason'] or '-'}, {r['stop']} ({r['turns']} turns, {r['prompt_tokens']} tokens, {r['cached_tokens']} cached, {r['seconds']} s)"
+                r = sample(door, c, arm, n, a.max_tokens, end)
+                line = f"{r['outcome']}, {r['reason'] or '-'}, {r['stop']} ({r['turns']} turns, {r['prompt_tokens']} tokens, {r['cached_tokens']} cached, {r['prompt_per_second']}/s, {r['seconds']} s)"
             except Exception as e:  # a lost sample is a row of its own and is taken again on a re-run
                 r = {"kind": "replay", "arm": arm["name"], "id": c["id"], "sample": n, "error": f"{type(e).__name__}: {e}"}
                 line = r["error"]
@@ -138,9 +155,11 @@ def main():
                 print(f"[{count['done']}/{total}] {arm['name']} {c['kind']} from {c['family']}, session {c['real']}, {c['id']} #{n}: {line}", file=sys.stderr, flush=True)
 
     with open(a.out, "a") as out, concurrent.futures.ThreadPoolExecutor(a.concurrency) as pool:
-        for _, block in itertools.groupby((x for x in todo if x[2]), key=lambda x: (x[1]["real"] == "stuck", x[0]["name"])):
+        for _, block in itertools.groupby((x for x in todo if x[2]), key=lambda x: x[0]["name"]):
             for j in [pool.submit(job, *x) for x in block]:
                 j.result()
+    if count["late"]:
+        print(f"{count['late']} samples not taken before {a.until}", file=sys.stderr)
     sys.exit(1 if count["bad"] else 0)
 
 
