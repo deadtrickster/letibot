@@ -490,6 +490,21 @@ pub fn reach(m: &letibot_room::Message, names_you: bool) -> letibot_room::chat::
     m.reach(names_you)
 }
 
+/// Does any ref on this line point at work that is MINE: one of my board's rows, or my package?
+///
+/// A `todo` ref carries its owner in the id - `<session>/<row>` as the daemon writes it, `<seat>#<row>`
+/// as a head files one - so the owner's name is inside the ref, and a package's branch and worktree
+/// folder name the package itself. This is the second half of what rings a PACKAGE: the first is the
+/// room saying the line NAMES it. A package is one piece of work in a room of siblings, and a line
+/// said to the room is not said to it - four of them spent a turn each saying "not mine" to one
+/// digest (#10065, #10067, #10068, #10071), which is what this is here to stop.
+pub fn points_at_own(m: &letibot_room::Message, own: &[String]) -> bool {
+    m.refs.iter().any(|r| {
+        own.iter()
+            .any(|o| !o.is_empty() && r.id.contains(o.as_str()))
+    })
+}
+
 /// How many bytes of a passing or room-wide message's text a wake carries. `room read` has the
 /// whole.
 pub const CHAT_TEXT_MAX: usize = 600;

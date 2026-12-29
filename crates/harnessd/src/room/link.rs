@@ -17,6 +17,24 @@ use crate::plugins::room_feed::{RestartView, RoomFeed, RoomSnapshot};
 /// it runs on its own thread, so a wedged coordinator never holds the daemon's idle pass.
 pub const PANE_READ_EVERY_MS: u64 = 1_000;
 
+/// What names this session as the owner of what a room line points at: its own id, which is the
+/// owner half of every `todo` ref (`<session>/<row>` from the daemon, `<seat>#<row>` from a head),
+/// and - once the daemon has said where it works - its package's branch and worktree folder.
+fn its_own_names(
+    session: &str,
+    seat: &Arc<Mutex<Option<Arc<super::seat::SeatCell>>>>,
+) -> Vec<String> {
+    let mut own = vec![session.to_string()];
+    own.extend(
+        seat.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|s| s.own_names())
+            .unwrap_or_default(),
+    );
+    own
+}
+
 /// What a session's `room` tool talks through: empty until a connection exists, filled when one is
 /// made, so a coordinator that starts after the session still reaches it.
 #[derive(Default)]
@@ -359,10 +377,10 @@ impl SessionRoom {
             let plain = letibot_room::tag_of_session(&key, session).is_none() && !arbiter;
             let judge = Arc::clone(&seat);
             client.on_chat(Arc::new(move |m: &letibot_room::Message, names: bool| {
+                let is_package = package.lock().unwrap_or_else(|e| e.into_inner()).is_some();
                 // A package has no host-room seat, so a line said there is not its to read,
                 // answer or hold: a mention it cannot reply to would cost a turn for nothing.
-                let package_drops_it = m.room == letibot_room::chat::HOST_ROOM
-                    && package.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+                let package_drops_it = m.room == letibot_room::chat::HOST_ROOM && is_package;
                 if package_drops_it {
                     if !wake::seen_meanwhile(&me, m.seq) {
                         ack_taken(&me, m.seq);
@@ -396,12 +414,24 @@ impl SessionRoom {
                         false => {
                             reach != letibot_room::chat::Reach::Passing
                                 || m.kind == letibot_room::Seat::System
-                                || judge
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .as_ref()
-                                    .and_then(|s| s.overlaps(&m.text))
-                                    .unwrap_or(true)
+                                || match is_package {
+                                    // A PACKAGE is one piece of work in a room of siblings, and it
+                                    // has no owned scope and no file of its own to judge a passing
+                                    // line by: the judge's `None` rang it for every line the room
+                                    // said. Only a ref pointing at its own rows or at its own
+                                    // package pulls it into a turn; the rest it reads with the next
+                                    // turn it opens for a reason of its own.
+                                    true => {
+                                        !m.refs.is_empty()
+                                            && wake::points_at_own(m, &its_own_names(&me, &judge))
+                                    }
+                                    false => judge
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .as_ref()
+                                        .and_then(|s| s.overlaps(&m.text))
+                                        .unwrap_or(true),
+                                }
                         }
                     };
                     wake::push_chat_in(
