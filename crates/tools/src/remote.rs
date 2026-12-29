@@ -3392,6 +3392,13 @@ pub struct Facts {
     /// `confined (bubblewrap 0.11.1 ...)`, or the measured refusal. `None` means nothing has asked in
     /// this process, which is said rather than guessed either way.
     pub confine: Option<String>,
+    /// The firecode taps the host has made - its VM slots. `None` when the machine has no
+    /// `/sys/class/net` to read, which is not the same answer as `Some(0)`: a Linux box that made
+    /// no tap says zero, and nothing frees one by waiting.
+    pub vm_taps: Option<u64>,
+    /// The taps with carrier: a guest on them, or one that died and never gave the tap back.
+    /// This is what firecode counts when it says a slot is taken.
+    pub vm_carrier: Option<u64>,
     /// What this host's ssh calls have been doing, as [`crate::rpc::report`] renders it - the last few
     /// and the slowest. Empty when nothing in this process has called the host yet.
     pub calls: String,
@@ -3429,6 +3436,19 @@ if [ -n "$m" ]; then
   export MISE_OFFLINE=1
   echo "mise=$("$m" --version 2>/dev/null | head -1)"
   echo "mise_tools=$("$m" -C "$r" ls --current 2>/dev/null | awk 'NF {{printf "%s%s %s", sep, $1, $2; sep="; "}}')"
+fi
+# **The VM slots, for a start that has to choose host or guest.** Carrier is what firecode counts
+# as a taken slot, and a guest that died keeps it. A machine with no `/sys/class/net` says nothing
+# at all: silence is not zero taps.
+if [ -d /sys/class/net ]; then
+  n=0; c=0
+  for t in /sys/class/net/fccode*; do
+    [ -d "$t" ] || continue
+    n=$((n+1))
+    [ "$(cat "$t/carrier" 2>/dev/null)" = 1 ] && c=$((c+1))
+  done
+  echo "vm_taps=$n"
+  echo "vm_carrier=$c"
 fi
 "#,
         root = quote(root)
@@ -4226,6 +4246,8 @@ pub fn facts_of(said: &str) -> Facts {
                     .collect()
             }
             "bwrap" => f.bwrap = (!value.is_empty()).then(|| value.to_string()),
+            "vm_taps" => f.vm_taps = number(),
+            "vm_carrier" => f.vm_carrier = number(),
             _ => {}
         }
     }

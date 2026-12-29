@@ -688,13 +688,22 @@ fn placed(
 ) -> Placed {
     let host = host_name(snap, s);
     // 8: seat-default - an interactive seat stays on the host; a headless one takes a VM only
-    // where firecode is known ready there, else `[seat] default` decides at the start.
-    let ready = match s {
-        Spot::Host(h) => h.vm_ready,
-        Spot::Here => snap.host(&snap.local).and_then(|h| h.vm_ready),
+    // where firecode is known ready there AND a tap is free for this guest, else `[seat] default`
+    // decides at the start.
+    let (ready, free) = match s {
+        Spot::Host(h) => (h.vm_ready, h.vm_free),
+        // This box's own VM facts are its `HostState` too, when `hosts.toml` names this machine.
+        Spot::Here => match snap.host(&snap.local) {
+            Some(h) => (h.vm_ready, h.vm_free),
+            None => (None, None),
+        },
     };
     let vm = match req.seat {
         crate::ladder::Seat::Interactive => Some(false),
+        // Known-full is answered as the plain host rather than left unknown: `[seat] default`
+        // would say `vm`, and the boot would wait minutes for a tap that is not coming. Unknown
+        // taps refuse nothing.
+        crate::ladder::Seat::Headless if free == Some(0) => Some(false),
         crate::ladder::Seat::Headless => ready.filter(|r| *r),
     };
     let seats = snap.seats(&d.pool);
@@ -708,6 +717,19 @@ fn placed(
             None => format!("{}, ", h.name),
         },
         Spot::Here => String::new(),
+    };
+    // The one fact that moved a headless seat out of the VM it would otherwise have taken is
+    // worth a clause: a reader who asked for a VM wants to know which box ran out of what. The
+    // box with no tap at all is told apart from the one that is merely full - waiting frees a
+    // held tap and never one that was never made. A seat with a head was never going to a VM, so
+    // it is owed no such clause.
+    let tap_words = match req.seat {
+        crate::ladder::Seat::Interactive => "",
+        crate::ladder::Seat::Headless => match (ready, free) {
+            (Some(false), _) => ", no firecode tap on that box, so the tools run on the box itself",
+            (_, Some(0)) => ", no free firecode tap, so the tools run on the box itself",
+            _ => "",
+        },
     };
     let candidates = if candidates.is_empty() {
         vec![Candidate {
@@ -725,7 +747,7 @@ fn placed(
         vm,
         rule,
         decided_by: by,
-        why: format!("{}: {host_words}{door_words}", rule.name()),
+        why: format!("{}: {host_words}{door_words}{tap_words}", rule.name()),
         candidates,
         cargo_jobs,
         ladder_pick: None,

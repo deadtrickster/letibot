@@ -13,7 +13,7 @@ use serde_json::json;
 
 use super::*;
 use crate::placement_service::readers::tests::FakeFleet;
-use crate::placement_service::readers::{Counts, Declared, Fleet, LiveDaemon};
+use crate::placement_service::readers::{Counts, Declared, Fleet, LiveDaemon, Probed};
 
 fn start_call(requester: &str, needs: serde_json::Value) -> Call {
     Call::Start {
@@ -42,7 +42,7 @@ impl Fleet for Lone {
     fn hosts(&self) -> (Hosts, PathBuf) {
         (Hosts::default(), PathBuf::from("hosts.toml"))
     }
-    fn probe(&self, host: &Host) -> Result<(u64, String), String> {
+    fn probe(&self, host: &Host) -> Probed {
         self.0.probe(host)
     }
     fn daemons(&self) -> Vec<LiveDaemon> {

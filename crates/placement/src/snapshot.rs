@@ -100,8 +100,15 @@ pub struct HostState {
     pub gate_held: bool,
     /// Sessions placed there recently.
     pub placed: usize,
-    /// `firecode doctor` ready there.
+    /// A firecode guest could boot there: the box has made at least one `fccode*` tap, which is
+    /// what a boot needs and what firecode's own refusal counts. `Some(false)` is the box with no
+    /// tap at all - never made, or gone after a reboot - where nothing frees a slot by waiting.
     pub vm_ready: Option<bool>,
+    /// Taps free for a new guest there now: the taps nothing holds with carrier. `None` when the
+    /// box was never read. `Some(0)` is the fact that a box with room for a guest at all still
+    /// has none for THIS one - a live VM holds its tap, and one that died keeps its carrier - and
+    /// a start that boots anyway waits minutes to die in `firecode up`.
+    pub vm_free: Option<usize>,
 }
 
 impl HostState {
