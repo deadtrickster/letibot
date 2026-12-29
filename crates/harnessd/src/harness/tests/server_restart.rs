@@ -171,10 +171,65 @@ fn cut_it(s: &mut TcpStream, cut: Cut) {
     std::thread::sleep(Duration::from_millis(100));
 }
 
+/// How many ports these fake doors walk through, and where they start: under the ephemeral range
+/// (`ip_local_port_range`), so the kernel never hands one of these numbers to another process.
+const PORT_SPAN: u16 = 2_048;
+
+/// Where the band starts. A box without the file (macOS) is taken at the Linux default: its
+/// allocator starts higher still, at 49152.
+fn port_base() -> u16 {
+    let low = std::fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range")
+        .ok()
+        .and_then(|s| {
+            s.split_whitespace()
+                .next()
+                .and_then(|w| w.parse::<u16>().ok())
+        })
+        .unwrap_or(32_768);
+    low.saturating_sub(PORT_SPAN + 1).max(1_024)
+}
+
+/// How long a door that is away waits for its own port back before it calls that a failure. A box
+/// still holding the number is a run killed mid-outage, and that clears by itself.
+const REBIND_WAIT: Duration = Duration::from_secs(10);
+
+/// Where this process starts its sweep of the band. A door holds its port for the life of the test,
+/// so every process on the box works through the same pool; starting them at different points keeps
+/// one that starts late from walking over a number another let go a moment ago.
+fn sweep_start() -> u32 {
+    std::process::id() % PORT_SPAN as u32
+}
+
+/// A port for one fake door, bound here and owned by that door for its whole life.
+///
+/// Not `bind(0)`: a door that goes away hands its number back to the ephemeral pool, and on a box
+/// running other checks at once something kept it there - the recorded red is `the port rebinds:
+/// AddrInUse` on the door thread, after which the cut never reaches the door (`0 sends, not 1`).
+/// Below the pool the number is never handed to anybody, so the door comes back where the session
+/// was pointed. The bind here is what says the number is free, and the socket is handed over rather
+/// than dropped so nothing takes it in the gap between asking and serving.
+fn reserved_door() -> (u16, TcpListener) {
+    static NEXT: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
+    let low = port_base();
+    let mut next = NEXT.lock().unwrap_or_else(|e| e.into_inner());
+    let mut at = next.unwrap_or_else(sweep_start);
+    let mut last = None;
+    for _ in 0..PORT_SPAN {
+        let port = low + (at % PORT_SPAN as u32) as u16;
+        at += 1;
+        *next = Some(at);
+        match TcpListener::bind(("127.0.0.1", port)) {
+            Ok(l) => return (port, l),
+            Err(e) => last = Some(e),
+        }
+    }
+    panic!("no free port in {low}..{}: {last:?}", low + PORT_SPAN);
+}
+
 /// A server that goes away `times` times, `down` each.
 fn server(cut: Cut, times: usize, down: Duration) -> Server {
-    let mut listener = Some(TcpListener::bind("127.0.0.1:0").expect("an ephemeral port"));
-    let port = listener.as_ref().unwrap().local_addr().unwrap().port();
+    let (port, bound) = reserved_door();
+    let mut listener = Some(bound);
     let asked = Arc::new(AtomicUsize::new(0));
     let seen = asked.clone();
     let summaries = Arc::new(AtomicUsize::new(0));
@@ -185,7 +240,7 @@ fn server(cut: Cut, times: usize, down: Duration) -> Server {
     let mut away_from_the_first = cut == Cut::Refused;
     if cut == Cut::Refused {
         left = 0;
-        listener = None;
+        drop(listener.take());
     }
     std::thread::spawn(move || {
         loop {
@@ -196,7 +251,19 @@ fn server(cut: Cut, times: usize, down: Duration) -> Server {
                         let _ = begun.recv();
                     }
                     std::thread::sleep(down);
-                    TcpListener::bind(("127.0.0.1", port)).expect("the port rebinds")
+                    // The port is one the kernel never hands out, so this is the same door's own
+                    // number come back; whoever holds it is another listener, and that is what the
+                    // wait is for.
+                    let until = Instant::now() + REBIND_WAIT;
+                    loop {
+                        match TcpListener::bind(("127.0.0.1", port)) {
+                            Ok(l) => break l,
+                            Err(_) if Instant::now() < until => {
+                                std::thread::sleep(Duration::from_millis(25));
+                            }
+                            Err(e) => panic!("the port {port} rebinds: {e}"),
+                        }
+                    }
                 }
             };
             for s in up.incoming() {
@@ -237,6 +304,10 @@ fn server(cut: Cut, times: usize, down: Duration) -> Server {
                     break;
                 }
             }
+            // Away: the listener goes here, and the port with it. The number is one the kernel never
+            // hands out, so the outage still refuses the round, and the rebind above waits out
+            // anyone who took the number in the meantime.
+            drop(up);
         }
     });
     Server {
