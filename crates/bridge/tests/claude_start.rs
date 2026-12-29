@@ -41,15 +41,11 @@ fn a_start_on_claude_runs_its_brief_on_claude_code_here() {
     let bin = std::env::temp_dir().join(format!("claude-start-bin-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&bin);
     std::fs::create_dir_all(&bin).expect("the fake's directory");
-    std::fs::copy(FAKE, bin.join("claude")).expect("the fake claude");
-    // The room waiter Claude Code's session runs: held, so no real room is joined.
+    letibot_tools::testing::copy_exec(&bin.join("claude"), std::path::Path::new(FAKE));
+    // The room waiter Claude Code's session runs: held, so no real room is joined. Installed by
+    // `write_exec`, since a probe run of it would wait the six hundred seconds itself.
     let waiter = bin.join("letibot-mcp");
-    std::fs::write(&waiter, "#!/bin/sh\nexec sleep 600\n").expect("the waiter stub");
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&waiter, std::fs::Permissions::from_mode(0o755))
-            .expect("the stub runs");
-    }
+    letibot_tools::testing::write_exec(&waiter, b"#!/bin/sh\nexec sleep 600\n");
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut dirs = vec![bin.clone()];
     dirs.extend(std::env::split_paths(&path));

@@ -51,14 +51,11 @@ fn a_head_talks_to_a_claude_session_like_any_other() {
     let bin = std::env::temp_dir().join(format!("claude-head-bin-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&bin);
     std::fs::create_dir_all(&bin).expect("the fake's directory");
-    std::fs::copy(FAKE, bin.join("claude")).expect("the fake claude");
+    letibot_tools::testing::copy_exec(&bin.join("claude"), std::path::Path::new(FAKE));
     let waiter = bin.join("letibot-mcp");
-    std::fs::write(&waiter, "#!/bin/sh\nexec sleep 600\n").expect("the waiter stub");
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&waiter, std::fs::Permissions::from_mode(0o755))
-            .expect("the stub runs");
-    }
+    // `write_exec` and not `write_stub`: the waiter never returns, so a probe of it would be the
+    // test's own six hundred seconds.
+    letibot_tools::testing::write_exec(&waiter, b"#!/bin/sh\nexec sleep 600\n");
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut dirs = vec![bin.clone()];
     dirs.extend(std::env::split_paths(&path));

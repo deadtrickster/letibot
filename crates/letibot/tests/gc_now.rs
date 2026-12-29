@@ -137,16 +137,11 @@ impl Fixture {
     fn firecracker(&self) -> Reaped {
         let script = self.at("bin/firecracker");
         let body = "#!/bin/sh\n[ \"$1\" = \"--id\" ] || exit 0\ntrap '' TERM\nwhile :; do sleep 0.2; done\n";
-        std::fs::write(&script, body).expect("the stand-in");
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
-                .expect("its mode");
-        }
-        let child = std::process::Command::new(&script)
-            .args(["--id", self.run.as_str()])
-            .spawn()
-            .expect("the stand-in firecracker starts");
+        letibot_tools::testing::write_exec(&script, body.as_bytes());
+        let child = letibot_tools::testing::spawn_exec(
+            std::process::Command::new(&script).args(["--id", self.run.as_str()]),
+        )
+        .expect("the stand-in firecracker starts");
         let began = Instant::now();
         // Named on the process table before the fixture goes on: a loaded box takes seconds to
         // schedule the stand-in, and the deadline is only the one that says it never ran.
@@ -163,9 +158,9 @@ impl Fixture {
     /// firecode's CLI, whose `down` does nothing: the ladder under it is what takes the VM.
     fn firecode_cli(&self) {
         let bin = self.at("bin/firecode");
-        std::fs::write(&bin, "#!/bin/sh\nexit 0\n").expect("the stub");
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).expect("its mode");
+        // `write_stub`, because the verb under test is what runs this one: the install proves it
+        // executable before `letibot gc` reaches for it.
+        letibot_tools::testing::write_stub(&bin, "#!/bin/sh\nexit 0\n");
         // `held::runs_dir` reads `<bin>/../../runs`, so the CLI's own directory is the checkout.
         std::fs::create_dir_all(self.at("bin")).unwrap();
     }
@@ -396,12 +391,9 @@ fn the_plan_names_the_unit_table_and_only_letibots_failed_units_are_reset() {
         resets.display()
     );
     let at = f.at("bin/systemctl");
-    std::fs::write(&at, fake).expect("the manager");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755)).expect("executable");
-    }
+    // `write_stub`: the verb under test is the one that runs this manager, and a bare run only
+    // prints the units.
+    letibot_tools::testing::write_stub(&at, &fake);
 
     let (ok, out, err) = f.run(&["gc"]);
     assert!(ok, "`letibot gc` failed:\n{err}");

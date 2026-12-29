@@ -30,6 +30,10 @@ regex = "1.13"
 [dev-dependencies]
 # A test's `letibot-dash` runs without the session's `LETIBOT_*` doors.
 letibot-testenv.workspace = true
+# **The fixture that writes an executable needs `write_exec`**, the one place in this tree that
+# closes the `ETXTBSY` window a written-then-exec'd file has (`crates/tools/src/testing.rs`). The
+# feature is asked for HERE, on the dev dependency, because a dash binary has no use for a fixture.
+letibot-tools = { workspace = true, features = ["testing"] }
 
 [[bin]]
 name = "letibot-dash"

@@ -126,7 +126,7 @@ fn a_rebuilt_binary_is_stale_until_restarted() {
     let dir = std::env::temp_dir().join(format!("letibot-mcp-stale-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let bin = dir.join("srv");
-    std::fs::copy(fake_bin(), &bin).unwrap();
+    letibot_tools::testing::copy_exec(&bin, std::path::Path::new(&fake_bin()));
     let cat = Catalog::start(&[spec("srv", bin.to_str().unwrap(), &[])]);
     assert!(cat.stale().is_empty());
     // The stamp is the file's mtime, so the copy about to be made must be stamped later than the
@@ -139,7 +139,7 @@ fn a_rebuilt_binary_is_stale_until_restarted() {
     });
     // A new file at the path, as an install does: the running process keeps the old inode.
     let next = dir.join("srv.new");
-    std::fs::copy(fake_bin(), &next).unwrap();
+    letibot_tools::testing::copy_exec(&next, std::path::Path::new(&fake_bin()));
     std::fs::rename(&next, &bin).unwrap();
     assert_eq!(cat.stale(), ["srv"]);
     cat.restart("srv", "binary updated").unwrap();
@@ -159,21 +159,10 @@ fn a_reload_retries_a_server_that_failed() {
         "{:?}",
         cat.status()
     );
-    std::fs::copy(fake_bin(), &bin).unwrap();
-    // A file just written can be busy for exec while another test's fork still holds it, so try
-    // again rather than sleep a fixed time and hope.
-    let mut changes = cat.reconcile(&specs, Vec::new());
-    wait_until("the server to be retried and start", || {
-        if !changes[0]
-            .failed
-            .as_deref()
-            .is_some_and(|w| w.contains("busy"))
-        {
-            return true;
-        }
-        changes = cat.reconcile(&specs, Vec::new());
-        false
-    });
+    letibot_tools::testing::copy_exec(&bin, std::path::Path::new(&fake_bin()));
+    // The install closed its descriptor before the name appeared, so this is not the file a
+    // sibling test's fork could find busy: one reconcile starts it, with no retry for `ETXTBSY`.
+    let changes = cat.reconcile(&specs, Vec::new());
     assert_eq!(changes[0].to_string(), "late restarted (retried)");
     assert_eq!(cat.status()[0].state, State::Running);
 }

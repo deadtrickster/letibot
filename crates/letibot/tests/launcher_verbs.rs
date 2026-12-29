@@ -50,7 +50,7 @@ impl Fixture {
         }
         std::fs::write(dir.join("verbs"), list.join("\n") + "\n").expect("the list");
         let multi = bin.join("letibot-multi");
-        std::fs::write(
+        letibot_tools::testing::write_exec(
             &multi,
             format!(
                 "#!/bin/sh\n\
@@ -63,23 +63,20 @@ impl Fixture {
                  printf 'letibot-multi'; printf ' %s' \"$@\"; printf '\\n'\n",
                 dir.join("verbs").display(),
                 env!("CARGO_BIN_EXE_letibot-multi"),
-            ),
-        )
-        .expect("the multicall stub");
+            )
+            .as_bytes(),
+        );
         let calls = dir.join("calls");
-        std::fs::write(
-            bin.join("harnessd"),
+        // Both stubs answer by echoing their argv, so neither is safe to probe on a bare run:
+        // `write_exec` installs them whole and the launcher is the first to run either.
+        letibot_tools::testing::write_exec(
+            &bin.join("harnessd"),
             format!(
                 "#!/bin/sh\nprintf 'harnessd %s\\n' \"$*\" >> '{}'\nprintf 'harnessd'; printf ' %s' \"$@\"; printf '\\n'\n",
                 calls.display()
-            ),
-        )
-        .expect("the daemon stub");
-        for f in ["letibot-multi", "harnessd"] {
-            use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(bin.join(f), std::fs::Permissions::from_mode(0o755))
-                .expect("executable");
-        }
+            )
+            .as_bytes(),
+        );
         Fixture { dir, calls }
     }
 
