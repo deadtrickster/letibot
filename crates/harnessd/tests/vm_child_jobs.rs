@@ -230,8 +230,10 @@ fn until(
 }
 
 /// What these tests need of the box beyond a vocabulary: a process-lifetime tree, because both a
-/// `leticode` session's wide seat and a VM's own host scope one. A box without it says so and
-/// skips rather than failing - see the operator's rule in `AGENTS.md`.
+/// `leticode` session's wide seat and a VM's own host scope one; and a firecode tap free for the
+/// child, because a `where: firecode` spawn that finds every tap held now runs on the host and
+/// there is no guest left to measure. A box without either says so and skips rather than failing -
+/// see the operator's rule in `AGENTS.md`.
 fn apparatus() -> Option<()> {
     let has_tree = letibot_tools::host_tree().is_ok();
     let has_tree = letibot_tokencore::apparatus::present(
@@ -239,7 +241,14 @@ fn apparatus() -> Option<()> {
         has_tree,
     )
     .is_some();
-    has_tree.then_some(())
+    // The fake firecode holds no tap, so this is the BOX's capacity and not the fixture's, and
+    // a box that answers nothing about its taps is not full: no facts move nothing.
+    let room = match letibot_tools::firecode::taps::here() {
+        Some(c) => !c.full(),
+        None => true,
+    };
+    let room = letibot_tokencore::apparatus::present("a free firecode tap", room).is_some();
+    (has_tree && room).then_some(())
 }
 
 // ---------------------------------------------------------------------------
