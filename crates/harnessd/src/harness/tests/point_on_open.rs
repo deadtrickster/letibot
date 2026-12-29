@@ -29,7 +29,7 @@ impl Drop for Scratch {
     }
 }
 
-/// A decider for a root session's open: a root seats `flowy`, and a gate with nobody behind it
+/// A decider for a root session's open: a root may seat a gated tool, and a gate with nobody behind it
 /// refuses to open a session at all. This one answers `deny` and is never asked by these tests.
 struct Person;
 

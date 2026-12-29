@@ -178,8 +178,7 @@ impl Fixture {
 #[test]
 fn the_listing_hides_the_skills_this_seat_cannot_use_and_keeps_the_rest() {
     let f = fixture();
-    // The `flowy` DOOR is seated on every root session, and it is not a capability: nothing is
-    // behind it, so a skill that needs the seat is hidden even though the tool name is here.
+    // The `flowy` tool is retired, so no seat has the capability a skill names by it.
     let facts = f
         .sessions
         .harness_of(&f.id)
@@ -189,8 +188,8 @@ fn the_listing_hides_the_skills_this_seat_cannot_use_and_keeps_the_rest() {
         .clone()
         .expect("the seat's facts are recorded at open");
     assert!(
-        facts.tools.contains("flowy"),
-        "this is the interesting case: the tool name is on the seat and the seat is still not one"
+        !facts.tools.contains("flowy"),
+        "a retired tool is on no seat"
     );
     let names = f.listed();
     assert!(
@@ -222,7 +221,9 @@ fn a_load_refuses_the_reason_and_not_only_the_name() {
         "the load is refused: {said}"
     );
     assert!(
-        said.contains("requires `flowy`, which this seat does not have"),
+        said.contains(
+            "requires `flowy`, which this seat does not have: the tool is retired and no seat has it"
+        ),
         "the refusal carries the reason: {said}"
     );
     assert!(

@@ -71,7 +71,7 @@ impl PlanMode {
 /// The tools that stay seated in plan mode whatever their declared access: the plan, not
 /// the work. The order is the order they are appended in, and it is part of the stable
 /// prefix, so it is written down once here.
-pub const PLAN_MODE_TOOLS: &[&str] = &["write_plan", "say", "exit_plan_mode"];
+pub const PLAN_MODE_TOOLS: &[&str] = &["write_plan", "exit_plan_mode"];
 
 /// The role to seat for the next turn: the base role's read and session tools plus
 /// [`PLAN_MODE_TOOLS`], with everything that can change the tree, run a command or reach the
@@ -142,8 +142,8 @@ impl PlanGate {
             format!(
                 "this session is in plan mode, so `{}` ({} access) is not seated and \
                  nothing ran. Plan mode was entered by call {}{}. What IS seated: \
-                 `write_plan`, to write the plan itself, and `say`, to discuss it \
-                 with the fleet — plan mode is no writes to the WORK, not no writes. \
+                 `write_plan`, to write the plan itself — plan mode is no writes to \
+                 the WORK, not no writes. \
                  When the plan is done, `exit_plan_mode` with it; that call is \
                  adjudicated, and it is the only way back to the work.",
                 call.name,

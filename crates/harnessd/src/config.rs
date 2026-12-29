@@ -72,7 +72,7 @@ pub enum Seat {
     /// `read_spill`. Read-only backend, no gate traffic. The default.
     #[default]
     Orchestrator,
-    /// The plan mode: read, search, the intent list, and the two things that make a plan a plan - `write_plan` (scoped to plan documents by taking a *name*, not a path) and `say`. Needs
+    /// The plan mode: read, search, the intent list, and `write_plan` (scoped to plan documents by taking a *name*, not a path). Needs
     /// a writable backend and an adjudicator.
     Planner,
     /// The `researcher` with the web instead of `search_corpus`. Four of its
@@ -4160,8 +4160,8 @@ impl Config {
             out.push(Disclosure::off(
                 "plan mode",
                 "NO HANDOVER",
-                "this session is in plan mode and can record a plan (`write_plan`) and \
-                 talk to the fabric (`say`). `exit_plan_mode` commits the plan to the \
+                "this session is in plan mode and can record a plan (`write_plan`). \
+                 `exit_plan_mode` commits the plan to the \
                  intent list; it does NOT seat `write` and `edit`, because a role's \
                  tool list is stable-prefix bytes and re-seating mid-session is a full \
                  cold re-prefill of the conversation. Open a `--role coder` session \
@@ -4187,7 +4187,7 @@ impl Config {
             &wiring.adjudicator,
             wiring.backend_writable,
             // The classes travel, rather than a bool that means "write". The gate is reachable from
-            // any class that is not unattended, so a bool would call a planner (`say`) unattended.
+            // any class that is not unattended, so a bool would call a network-only seat unattended.
             &gated_classes(wiring),
             wiring.denials_surfaced,
         );
@@ -4426,40 +4426,20 @@ impl Config {
                 ),
             ));
         }
-        // The room. Whether anybody said anywhere reaches this session, and as what. The seat's
-        // own line - listening, stalled, stopped - is printed by the daemon from the seat, not from
-        // here, because a config cannot know whether a listener is actually attached.
-        match (&self.flowy, wiring.seated.iter().any(|t| t == "flowy")) {
-            (None, true) => out.push(Disclosure::off(
+        // What a held seat still does with the `flowy` tool retired. No seat asked for is no line.
+        // Whether its listener is attached is the seat's own line, printed by the daemon.
+        match (&self.flowy, &self.parent_session_id) {
+            (None, _) => {}
+            (Some(_), None) => out.push(Disclosure::on(
                 "flowy",
-                "NO SEAT",
-                "the `flowy` tool is seated as a door and nothing is behind it: no room is \
-                 heard, nothing is said. `/flowy login` in the head attaches a seat to the \
-                 running daemon; --flowy at start does the same.",
+                "a message for the seat, and a change on its board, arrives as a firing of the \
+                 `flowy` monitor. The `flowy` tool is retired, so this session cannot answer \
+                 through it; `room` is how it speaks to other sessions.",
             )),
-            (None, false) => out.push(Disclosure::off(
-                "flowy",
-                "OFF",
-                "no seat and no `flowy` tool: a subagent, or a role with no spare seat.",
-            )),
-            (Some(_), true) => out.push(Disclosure::on(
-                "flowy",
-                "a message for the seat — AND a change on its board — arrives as a \
-                 firing of the `flowy` monitor; the two are one stream and one \
-                 watcher, so a row assigned to you wakes this session exactly as \
-                 something said to you does. The board is sampled beside each inbox \
-                 poll and delivered on its EDGES: a line when a row arrives in one of \
-                 your buckets and one when a bucket empties, silence while the level \
-                 holds. `flowy nag` reads the level itself at any time. The `flowy` \
-                 tool sets attention per room, subscribes to rows and threads, and \
-                 speaks as the seat.",
-            )),
-            (Some(_), false) => out.push(Disclosure::off(
+            (Some(_), Some(_)) => out.push(Disclosure::off(
                 "flowy",
                 "NOT SEATED",
-                "--flowy was given, but this session has no `flowy` tool: a subagent \
-                 (which hears the room through its parent, by design), or a role with \
-                 no spare seat (runner). Nothing said on the fabric reaches it directly.",
+                "a subagent hears the seat through its parent. The `flowy` tool is retired.",
             )),
         }
         out

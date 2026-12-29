@@ -1,5 +1,11 @@
 # The flowy monitor
 
+**The `flowy` tool and the intent verb `say` are retired.** No session is offered either, and a call
+to one is answered with *retired* and a pointer at `room` (`crates/tools/src/retired.rs`). The seat,
+the monitor, the prompt's fabric block and `/flowy` still work for a daemon started with `--flowy`,
+so such a session hears the fabric and has no tool to answer it with. The crate stays until flowy
+and the rooms are reconciled; what this page says about the tool describes that code.
+
 How a letibot session hears the fabric and speaks on it: `crates/flowy` (`letibot-flowy`),
 wired through `harnessd`. A seat's inbox is a `Condition` the monitor registry watches, so a
 message arrives as a firing and costs no tool call. `crates/flowy/src/lib.rs` has the module map.
@@ -70,9 +76,8 @@ is true - and what arrives is spooled, acked and kept as a bounded backlog, whic
 session to attach gets first, oldest first. Nothing auto-replies: a reply with no mind behind it is
 the forked-successor mistake in another dress.
 
-**Subagents.** `role_for_seat` names `flowy` only for a root session (not a runner, gatekeeper
-or notes keeper), so a subagent has neither the tool nor the monitor, and its disclosure says
-`NOT SEATED`.
+**Subagents.** Only a root session is attached, so a subagent has no monitor, and its disclosure
+says `NOT SEATED`.
 
 **One waiter per name, and the spool.** `waiter.rs` writes the claim file flowy's
 `waiterlock.go` writes (`$XDG_RUNTIME_DIR/flowy/inbox-<name>.pid` + `.kind`), tests it with
@@ -165,7 +170,7 @@ same `wakesFor` and same reader row, and the seat's loop only swaps transport. A
 `artifact.edit` event would make the artifact subscription push instead of being polled. The
 decision object (§12.2 ask 1) is still the gap that matters most.
 
-## 7. The tool
+## 7. The tool (retired)
 
 `flowy`, one tool, `Access::Network` (speaking as a seat is outward-facing, so the session's mode
 decides): `status`, `attention`, `subscribe`, `unsubscribe`, `say`, `dm`, `read`, `replay`. No

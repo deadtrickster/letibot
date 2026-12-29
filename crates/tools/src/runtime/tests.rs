@@ -866,6 +866,36 @@ fn a_seat_with_todo_write_does_not_also_get_todo() {
     assert!(!seated.contains(&"todo".to_string()), "{seated:?}");
 }
 
+/// An old transcript may still name a retired tool: the answer says it is retired and names what
+/// this seat has instead, and never a nearest spelling.
+#[test]
+fn a_call_to_a_retired_tool_says_so_and_points_at_the_room() {
+    let bare = runtime(Access::Read);
+    let mut reg = Registry::new();
+    reg.register(Box::new(crate::builtins::room::RoomTool::new(
+        std::sync::Arc::new(crate::builtins::room::NoRoom),
+    )))
+    .unwrap();
+    let dir = crate::backend::tempdir::TempDir::new();
+    let backend = crate::backend::HostBackend::new(dir.path()).unwrap();
+    let roomed = ToolRuntime::new(reg, Box::new(backend));
+    for name in crate::retired::RETIRED {
+        for (rt, points) in [
+            (&roomed, "Use `room`"),
+            (&bare, "this seat does not hold `room`"),
+        ] {
+            let r = rt.invoke("t1", &call(name, "{}"), &mut crate::NullToolSink);
+            let ToolOutcome::Failed { reason } = &r.outcome else {
+                panic!("`{name}` ran: {r:?}");
+            };
+            assert!(reason.contains("is retired"), "{reason}");
+            assert!(reason.contains(points), "{reason}");
+            assert!(r.payload.contains(reason.as_str()), "{}", r.payload);
+            assert!(!r.payload.contains("the nearest to"), "{}", r.payload);
+        }
+    }
+}
+
 /// The room is on the two seats a person's own session runs on, and on nothing else. It was
 /// once written into a table no seat resolves, so the arbiter was woken, told to answer with
 /// a tool it did not have, and a raised item froze. The seats that must not are subagents'.

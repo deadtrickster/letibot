@@ -2895,45 +2895,43 @@ fn a_handed_back_message_comes_out_of_the_next_poll_still_the_operators() {
     );
 }
 
+/// Every seat, as a root with a fabric seat configured and as a child: neither retired tool is in
+/// its role, and the person can still be asked from the leticode seat.
 #[test]
-fn flowy_is_a_door_for_every_root_session_and_for_no_subagent() {
+fn no_seat_is_offered_a_retired_tool() {
     let mut cfg = Config::for_this_box(std::env::temp_dir());
-    cfg.seat = Seat::Leticode;
     cfg.allow_bash = true;
-    // Seat or no seat: the door is there, so `/flowy login` can fill it.
-    let without = role_for(&cfg);
-    assert!(without.tools.iter().any(|t| t == "flowy"));
-
     cfg.flowy = Some(crate::config::FlowyConfig::default());
+    for parent in [None, Some("parent".to_string())] {
+        cfg.parent_session_id = parent;
+        for seat in Seat::ALL {
+            cfg.seat = seat;
+            let role = role_for(&cfg);
+            for retired in letibot_tools::retired::RETIRED {
+                assert!(
+                    !role.tools.iter().any(|t| t == retired),
+                    "{} is offered `{retired}`: {:?}",
+                    seat.as_str(),
+                    role.tools
+                );
+            }
+            assert!(
+                role.tools.len() <= role.max_tools,
+                "{}: {} > {}",
+                seat.as_str(),
+                role.tools.len(),
+                role.max_tools
+            );
+        }
+    }
+    cfg.parent_session_id = None;
+    cfg.seat = Seat::Leticode;
     let root = role_for(&cfg);
-    assert!(root.tools.iter().any(|t| t == "flowy"));
-    // And the person can be asked: the seat carries it whether or
-    // not a room is attached, because asking is not a room's business.
     assert!(
         root.tools.iter().any(|t| t == "ask_user_question"),
         "the leticode seat cannot ask the person a question: {:?}",
         root.tools
     );
-    // The whole opencode union plus the room fits the ceiling, which moved to twenty-four when `task_message` joined the
-    // delegation trio. A tool added after this takes a seat from something or declares its own number where somebody
-    // deciding can read it.
-    assert!(
-        root.tools.len() <= root.max_tools,
-        "{} > {}",
-        root.tools.len(),
-        root.max_tools
-    );
-
-    // A subagent hears through its parent.
-    cfg.parent_session_id = Some("parent".into());
-    assert!(!role_for(&cfg).tools.iter().any(|t| t == "flowy"));
-
-    // The runner has no spare seat, and the disclosure says NOT SEATED.
-    cfg.parent_session_id = None;
-    cfg.seat = Seat::Runner;
-    let runner = role_for(&cfg);
-    assert!(!runner.tools.iter().any(|t| t == "flowy"));
-    assert!(runner.tools.len() <= runner.max_tools);
 }
 
 /// A child that ends while its own children are still on their task stops them, the edge a hold does not cover: a

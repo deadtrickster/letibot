@@ -80,6 +80,7 @@ pub mod recall;
 pub mod references;
 pub mod remote;
 pub mod result;
+pub mod retired;
 pub mod rpc;
 pub mod runtime;
 pub mod schema;

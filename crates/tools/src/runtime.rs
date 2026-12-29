@@ -1736,7 +1736,7 @@ pub mod roles {
 
     /// What a session in plan mode seats: nothing that can change the work. Plan mode is a
     /// capability boundary, so this is a role and not a flag, and `write`/`edit` are absent
-    /// from `tools_json` rather than refused at call time. It keeps `write_plan` and `say`.
+    /// from `tools_json` rather than refused at call time. It keeps `write_plan`.
     pub fn planner() -> Role {
         Role::new(
             "planner",
@@ -1747,7 +1747,6 @@ pub mod roles {
                 "todo",
                 "goal",
                 "write_plan",
-                "say",
                 "exit_plan_mode",
                 "recall",
             ],
@@ -3138,7 +3137,20 @@ impl ToolRuntime {
             let names = self.registry.names();
             let near = nearest(&call.name, &names);
             let mut payload = format!("this session has these tools: {}", names.join(", "));
-            if let Some(n) = near {
+            // A retired tool has a replacement to name, and the nearest spelling is not it.
+            let retired = crate::retired::note(
+                &call.name,
+                if self.registry.get("room").is_some() {
+                    "Use `room` to speak to other sessions: `verb` \"say\", \"ask\" or \"read\"."
+                } else {
+                    "`room` replaced it, and this seat does not hold `room`: put what you have to \
+                     say in your answer."
+                },
+            );
+            if let Some(note) = &retired {
+                payload.push_str("\n\n");
+                payload.push_str(note);
+            } else if let Some(n) = near {
                 payload.push_str(&format!("\nthe nearest to `{}` is `{n}`", call.name));
             }
             // A tool the build's fixed head announces on every seat, refused on THIS one: the
@@ -3166,7 +3178,7 @@ impl ToolRuntime {
                 payload.push_str("\n\n");
                 payload.push_str(note);
             }
-            let reason = match &operator {
+            let reason = match operator.as_ref().or(retired.as_ref()) {
                 Some(note) => note.clone(),
                 None => format!("no tool called `{}` is available here", call.name),
             };

@@ -166,19 +166,12 @@ pub(crate) fn tool_names(tools_json: &[String]) -> std::collections::BTreeSet<St
     tool_schemas(tools_json).into_keys().collect()
 }
 
-/// The capabilities a skill's `requires`/`unless` is checked against: this seat's tool names
-/// minus doors with nothing behind them. `flowy` is a door on every root session, but a skill
-/// needing `flowy` means the fabric seat, which only some sessions are given. The names are the
-/// REGISTRY's (what this seat can call), not the head's fixed schema set.
-pub(crate) fn skill_seat(cfg: &Config, names: &[String]) -> std::collections::BTreeSet<String> {
+/// The capabilities a skill's `requires`/`unless` is checked against: this seat's tool names,
+/// which are the REGISTRY's (what this seat can call), not the head's fixed schema set.
+pub(crate) fn skill_seat(names: &[String]) -> std::collections::BTreeSet<String> {
     // Lowercased, because a skill's names are: `mcp__Server__x` and `mcp__server__x` are one
     // capability, and a second spelling is a second answer.
-    let mut seat: std::collections::BTreeSet<String> =
-        names.iter().map(|t| t.to_ascii_lowercase()).collect();
-    if cfg.fabric.is_none() {
-        seat.remove("flowy");
-    }
-    seat
+    names.iter().map(|t| t.to_ascii_lowercase()).collect()
 }
 
 /// The tool schemas by name, verbatim: the same read as [`tool_names`], keeping the schema text. The
@@ -198,18 +191,14 @@ pub(crate) fn tool_schemas(tools_json: &[String]) -> std::collections::BTreeMap<
         .collect()
 }
 
-/// The head's tools JSON: the build's fixed built-in schema set plus the flowy door (its
-/// crate sits above `letibot-tools`), and then a project's own foreign tools (plugin layers and
-/// mounted MCP tools) after that stable cut, sorted by name. A seat's role and a box's flags narrow
+/// The head's tools JSON: the build's fixed built-in schema set, and then a project's own foreign
+/// tools (plugin layers and mounted MCP tools) after that stable cut, sorted by name. A seat's role and a box's flags narrow
 /// what can be CALLED, not what the head advertises; an unseated call refuses by name.
 pub(crate) fn head_tools_json(
     wiring: &crate::dialect::Wiring,
     registry: &letibot_tools::Registry,
 ) -> Vec<String> {
-    let mut schemas = letibot_tools::head::schemas();
-    let (flowy, _slot) = letibot_flowy::Flowy::unattached();
-    schemas.push(letibot_tools::runtime::Tool::head_schema(&flowy));
-    let mut out = wiring.tools_json(&schemas);
+    let mut out = wiring.tools_json(&letibot_tools::head::schemas());
     let mut foreign = registry.foreign_head_schemas();
     foreign.sort_by(|a, b| a.name.cmp(&b.name));
     out.extend(wiring.tools_json(&foreign));
@@ -3358,9 +3347,7 @@ impl Harness {
                 .register(t)
                 .map_err(|e| HarnessError::Setup(format!("registering an extra tool: {e}")))?;
         }
-        // The `flowy` door is `Sessions`' to seat, and a harness opened without it gets the door
-        // with nothing behind it: the tool says "no seat". The `harness` view is read-only and is
-        // seated for every session, a subagent included, because it is the one most likely to guess.
+        // The `harness` view is read-only and is seated for every session, a subagent included, because it is the one most likely to guess.
         let disclosure_slot: crate::facts::DisclosureSlot = Default::default();
         // The live door: what the turns go to now, seeded once the harness exists and
         // rewritten by every door that moves the model.
@@ -3455,15 +3442,6 @@ impl Harness {
                 .map_err(|e| {
                     HarnessError::Setup(format!("registering the transcript tools: {e}"))
                 })?;
-        }
-        if cfg.parent_session_id.is_none()
-            && cfg.seat != Seat::Runner
-            && registry.get("flowy").is_none()
-        {
-            let (door, _slot) = letibot_flowy::Flowy::unattached();
-            registry
-                .register(Box::new(door))
-                .map_err(|e| HarnessError::Setup(format!("registering the flowy door: {e}")))?;
         }
 
         // The role comes from the SESSION when it has one: `cfg.seat` already IS the session's role,
@@ -3585,7 +3563,7 @@ impl Harness {
         let has_exec_tools = schemas.iter().any(|s| s.access == Access::Exec);
         let has_network_tools = schemas.iter().any(|s| s.access == Access::Network);
         // The gate is reachable from any class that is not unattended, not from `write` alone: a
-        // planner with `say` and no writes still has a code path to a question, and asking only
+        // seat with `web_fetch` and no writes still has a code path to a question, and asking only
         // about writes would call that session unattended when it is not.
         let gated = has_write_tools || has_exec_tools || has_network_tools;
 
@@ -4680,7 +4658,7 @@ impl Harness {
         // This session's tools are final here, so `skill` can now tell a skill's `requires` from
         // the seat it is asked in - the same set the listing and the offer are filtered by.
         let skill_names: Vec<String> = schemas.iter().map(|s| s.name.clone()).collect();
-        seat_cell.set(skill_seat(&cfg, &skill_names));
+        seat_cell.set(skill_seat(&skill_names));
         let dialect_sha = hex32(&parts.wiring.spec().template_sha);
 
         let (
@@ -6205,7 +6183,7 @@ pub(crate) fn downgraded_ruleset(
         (Access::Exec, &["bash", "monitor", "job_kill", "lsp"]),
         (
             Access::Network,
-            &["flowy", "web_search", "web_fetch", "forge", "mcp"],
+            &["web_search", "web_fetch", "forge", "mcp"],
         ),
     ];
     let mut names: Vec<String> = Vec::new();
@@ -6478,15 +6456,6 @@ pub(crate) fn role_for_seat(seat: Seat, cfg: &Config) -> Role {
         }
         r.max_tools += letibot_plugin::command::SELF_VERBS.len();
     }
-    // The room: the `flowy` tool is registered by `Sessions` for every root session, and the role names it under the
-    // same condition, since `resolve_role` refuses a role naming a tool the session does not have. Always a door for a
-    // root, seat or no seat: without one the tool says so and names `/flowy login`.
-    if cfg.parent_session_id.is_none()
-        && !matches!(seat, Seat::Runner | Seat::Gatekeeper | Seat::NotesKeeper)
-    {
-        r.tools.push("flowy".into());
-        r.max_tools += 1;
-    }
     // `host`: the one door back to this machine from a seat whose commands run in a VM. Registered
     // only for a VM placement, so the role and the registry agree; a host seat needs no door home.
     if cfg.in_a_guest()
@@ -6500,7 +6469,7 @@ pub(crate) fn role_for_seat(seat: Seat, cfg: &Config) -> Role {
     }
     // `web_search` is seated only when something is behind it, and a subagent inherits that. Conditional because a
     // tool schema is prompt bytes, so seating it unconditionally would re-prefill every stored conversation to add a
-    // tool that refuses. A reviewer reads the references, so the gatekeeper seats the two web tools; `flowy` stays off.
+    // tool that refuses. A reviewer reads the references, so the gatekeeper seats the two web tools.
     if cfg.web_search.is_some() && !matches!(seat, Seat::Runner | Seat::NotesKeeper) {
         r.tools.push("web_search".into());
         r.max_tools += 1;

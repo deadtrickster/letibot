@@ -690,7 +690,7 @@ fn the_tools_listing_marks_what_the_prompt_has_never_heard_of() {
     );
 
     // What the prompt announces and this read-only seat does not hold is the head's own extras,
-    // and only those: the build's tools and the flowy door, each accounted for once.
+    // and only those, each accounted for once.
     let stale = said
         .lines()
         .find_map(|l| {
@@ -705,16 +705,14 @@ fn the_tools_listing_marks_what_the_prompt_has_never_heard_of() {
         "the head advertises more than a read-only seat seats: {said}"
     );
     assert!(
-        stale
-            .iter()
-            .all(|n| letibot_tools::head::is_head_tool(n) || *n == "flowy"),
+        stale.iter().all(|n| letibot_tools::head::is_head_tool(n)),
         "only the build's own tools are announced unseated: {stale:?}"
     );
     let seated = lines.iter().filter(|l| l.starts_with("  ")).count();
     assert_eq!(
         stale.len() + seated,
-        letibot_tools::head::names().len() + 1,
-        "the prompt announces the head and the flowy door, and the listing accounts for each: {said}"
+        letibot_tools::head::names().len(),
+        "the prompt announces the head, and the listing accounts for each: {said}"
     );
     assert!(
         said.contains("will be told the tool is unknown"),

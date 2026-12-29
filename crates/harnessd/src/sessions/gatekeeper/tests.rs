@@ -747,7 +747,6 @@ fn known_tools() -> std::collections::BTreeSet<String> {
         all.extend(r.tools);
     }
     for t in [
-        "flowy",
         "web_search",
         "web_fetch",
         "review_verdict",

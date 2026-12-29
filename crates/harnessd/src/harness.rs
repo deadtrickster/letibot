@@ -3197,7 +3197,7 @@ impl Harness {
     /// from - the same rows the prompt's index is composed from, read on the ask.
     fn install_skills_source(&self) {
         let skills = self.skills.clone();
-        let seat = open::skill_seat(&self.cfg, &self.runtime.registry.names());
+        let seat = open::skill_seat(&self.runtime.registry.names());
         let never: Vec<String> = self.cfg.skills_never_offer().to_vec();
         self.session_registry.set_skills_source(
             &self.cfg.session_id,
@@ -3873,7 +3873,7 @@ mod gatekeeper_reviews {
             );
         }
         assert!(
-            !role.tools.iter().any(|t| t == "flowy"),
+            !role.tools.iter().any(|t| t == "room"),
             "and not with the room: {:?}",
             role.tools
         );

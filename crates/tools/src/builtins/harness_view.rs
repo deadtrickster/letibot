@@ -256,8 +256,8 @@ mod tests {
             vec![
                 ("mode".into(), String::new(), "writes allowed".into()),
                 (
-                    "flowy".into(),
-                    "NO SEAT".into(),
+                    "fabric".into(),
+                    "OFF".into(),
                     "nothing is behind it".into(),
                 ),
             ]
@@ -359,7 +359,7 @@ mod tests {
             status.payload
         );
         assert!(
-            status.payload.contains("flowy (NO SEAT)"),
+            status.payload.contains("fabric (OFF)"),
             "{}",
             status.payload
         );

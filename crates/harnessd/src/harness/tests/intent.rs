@@ -29,7 +29,7 @@ fn a_downgrade_denies_the_seated_tools_of_its_classes_and_the_well_known_names()
         ToolSchema::new("read", "r", serde_json::json!({}), Access::Read),
         ToolSchema::new("edit", "e", serde_json::json!({}), Access::Write),
         ToolSchema::new("bash", "b", serde_json::json!({}), Access::Exec),
-        ToolSchema::new("flowy", "f", serde_json::json!({}), Access::Network),
+        ToolSchema::new("web_search", "f", serde_json::json!({}), Access::Network),
         ToolSchema::new("odd_writer", "o", serde_json::json!({}), Access::Write),
     ];
     let parent = vec![Rule::new("edit", "*", Action::Allow)];
@@ -48,7 +48,7 @@ fn a_downgrade_denies_the_seated_tools_of_its_classes_and_the_well_known_names()
     // child keeps.
     assert!(denied.contains(&"notes"), "{denied:?}");
     assert!(
-        !denied.contains(&"read") && !denied.contains(&"bash") && !denied.contains(&"flowy"),
+        !denied.contains(&"read") && !denied.contains(&"bash") && !denied.contains(&"web_search"),
         "{denied:?}"
     );
     // Last rule wins: the parent's allow for `edit` is overridden.

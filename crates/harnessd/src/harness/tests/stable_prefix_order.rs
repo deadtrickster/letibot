@@ -418,10 +418,10 @@ fn composed_prefix(
 /// The one head: the build's fixed system text and its fixed tool schema set.
 fn fixed_head() -> (String, Vec<String>) {
     let wiring = crate::dialect::Dialect::Qwen.wiring(None);
-    let mut schemas = letibot_tools::head::schemas();
-    let (flowy, _slot) = letibot_flowy::Flowy::unattached();
-    schemas.push(letibot_tools::runtime::Tool::head_schema(&flowy));
-    (crate::config::head_system(), wiring.tools_json(&schemas))
+    (
+        crate::config::head_system(),
+        wiring.tools_json(&letibot_tools::head::schemas()),
+    )
 }
 
 fn rendered(prefix: &letibot_dialect::StablePrefix) -> String {
