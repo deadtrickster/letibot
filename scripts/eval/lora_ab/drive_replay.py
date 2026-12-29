@@ -78,7 +78,7 @@ def play(p, ask):
 def sample(door, p, arm, n, cap, end=float("inf")):
     started, seed = time.monotonic(), zlib.crc32(f"{p['id']}/{n}".encode())
     verdict, detail, done, stop, new, usages = play(p, lambda messages, i: turn(door, p, arm, messages, seed + i, cap, end))
-    return {"kind": "replay", "arm": arm["name"], "id": p["id"], "sample": n, "fault": p["kind"], "from": p["family"], "real": p["real"], "real_detail": p["real_detail"],
+    return {"kind": "replay", "arm": arm["name"], "id": p["id"], "sample": n, "fault": p["kind"], "from": p["family"], "session": zlib.crc32(p["session"].encode()), "real": p["real"], "real_detail": p["real_detail"],
             "outcome": replay.outcome(verdict, done), "first": verdict, "reason": detail, "stop": stop, "turns": len(usages), "prompt_tokens": usages[0]["prompt_tokens"], "cached_tokens": (usages[0].get("prompt_tokens_details") or {}).get("cached_tokens"),
             "prompt_per_second": round(usages[0]["timings"].get("prompt_per_second") or 0), "completion_tokens": sum(u["completion_tokens"] for u in usages), "seconds": round(time.monotonic() - started, 1), "transcript": new}
 
@@ -113,7 +113,7 @@ def main():
         seen[cell] += 1
         c["nth"] = seen[cell]
     # The rare stuck points first, then rounds over the cells, short prefixes first: a run stopped early still covers all of them.
-    cases = sorted(cases, key=lambda c: (c["real"] != "stuck", c["tokens"]) if a.shortest else (c["real"] != "stuck", c["nth"], c["kind"], c["family"], c["real"]))[:a.limit]
+    cases = sorted(cases, key=lambda c: (c["real"] != "stuck", c.get("round", 0), c["tokens"]) if a.shortest else (c["real"] != "stuck", c["nth"], c["kind"], c["family"], c["real"]))[:a.limit]
     end = float("inf")
     if a.until:
         now = datetime.datetime.now()

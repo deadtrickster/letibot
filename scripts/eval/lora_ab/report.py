@@ -43,11 +43,11 @@ def rate(rows, hit=good):
 
 
 def paired(rows, a, b, draws=4000, hit=good):
-    """Difference b - a in the rate of `hit`, resampling whole prefixes."""
+    """Difference b - a in the rate of `hit`, resampling whole prefixes, or whole sessions where a row names one."""
     by = collections.defaultdict(lambda: {a: [], b: []})
     for r in rows:
         if r["arm"] in (a, b):
-            by[r["id"]][r["arm"]].append(bool(hit(r)))
+            by[r.get("session") or r["id"]][r["arm"]].append(bool(hit(r)))
     d = [sum(v[b]) / len(v[b]) - sum(v[a]) / len(v[a]) for v in by.values() if v[a] and v[b]]
     if not d:
         return None
@@ -220,7 +220,7 @@ def render_replay(rows, errors):
     arms = list(dict.fromkeys(r["arm"] for r in rows))
     out = ["# Real sessions, replayed", "", f"{len(rows)} samples at {len({r['id'] for r in rows})} cut points of real sessions; {len(errors)} lost to errors and in no rate below. "
            "The session and the arm are judged alike. The points where the session got stuck were picked for that, so any model does better than the session there; "
-           "what tells two arms apart is the difference between them.", ""]
+           "what tells two arms apart is the difference between them, whose interval resamples whole sessions.", ""]
     known = [r for r in rows if "unknown" not in (r["real"], r["outcome"])]
     ok = lambda r: r["outcome"] == "recovered"
     two = len(arms) == 2
