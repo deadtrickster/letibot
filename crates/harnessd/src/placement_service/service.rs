@@ -319,6 +319,7 @@ impl Inner {
     pub(crate) fn handle(&self, c: Call) -> Answer {
         match c {
             Call::Start {
+                worktree,
                 needs,
                 requester,
                 seat,
@@ -337,6 +338,7 @@ impl Inner {
                     requester,
                     seat,
                     sticky,
+                    seat_default: seat_default_of(&worktree),
                     ..Request::default()
                 };
                 self.start(req)
@@ -528,6 +530,9 @@ impl Inner {
             requester,
             sticky: current.clone(),
             moving: Some(session.to_string()),
+            // `[seat] default` is a fact about a WORKTREE and a move names only a session, so
+            // the crate's default stands - which is the key's own default, not a guess about
+            // the file. A move that must know better carries the word on the call.
             ..Request::default()
         };
         let a = self.start(req);
@@ -634,6 +639,17 @@ impl Inner {
         }
         self.wake.notify_all();
         events
+    }
+}
+
+/// `[seat] default` for a start's worktree, in the ladder's words: rule 8 takes a warm VM slot
+/// only for a seat whose file wants a guest. The same reader the bridge and a spawn use, so the
+/// service and the start it answers cannot disagree about what the file says. An unreadable file
+/// is not said twice from here - the start itself says it once, and the key's default stands.
+fn seat_default_of(worktree: &str) -> letibot_placement::SeatDefault {
+    match crate::seat_default::default_for(Path::new(worktree), true).0 {
+        crate::seat_default::SeatDefault::Vm => letibot_placement::SeatDefault::Vm,
+        crate::seat_default::SeatDefault::Host => letibot_placement::SeatDefault::Host,
     }
 }
 
