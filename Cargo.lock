@@ -2772,7 +2772,7 @@ dependencies = [
 [[package]]
 name = "rano"
 version = "0.11.0"
-source = "git+https://github.com/deadtrickster/rano?rev=ef5af824c5997f6b979333a7e73da7ede1d7f61a#ef5af824c5997f6b979333a7e73da7ede1d7f61a"
+source = "git+https://github.com/deadtrickster/rano?rev=ea0e292b8d18fd9b9a325bba71fb8e5fb72cbc59#ea0e292b8d18fd9b9a325bba71fb8e5fb72cbc59"
 dependencies = [
  "cc",
  "flate2",
