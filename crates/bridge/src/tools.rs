@@ -1240,6 +1240,33 @@ impl Bridge {
             because.map(letibot_room::PromptBasis::Operator),
             &crate::rooms::handle(),
             delivery,
+            false,
+        )
+    }
+
+    /// [`Bridge::send_because`] where the line hands the package a NEW ITEM: work of its own, not a
+    /// word about the work it is already carrying. Only a declared item is counted against
+    /// [`letibot_tools::lifecycle::PACKAGE_ITEM_CAP`] and the window that opens with the first, and
+    /// the brief that opened the package is item one.
+    ///
+    /// The caller says it and the bridge never guesses. A follow-up - an answer to the package's own
+    /// ask, "rebase onto main", "the check is green", "fix fmt" - is a manager talking while the
+    /// package works, and counting those would shut the manager out of its own conversation after
+    /// three lines, which is the opposite of what a bound on WORK is for.
+    pub fn send_item(
+        &self,
+        session: &str,
+        text: &str,
+        because: Option<u64>,
+        delivery: PromptDelivery,
+    ) -> Result<Value, String> {
+        self.send_as(
+            session,
+            text,
+            because.map(letibot_room::PromptBasis::Operator),
+            &crate::rooms::handle(),
+            delivery,
+            true,
         )
     }
 
@@ -1276,12 +1303,18 @@ impl Bridge {
             Some(letibot_room::PromptBasis::Schedule(word.clone())),
             &word,
             delivery,
+            // A schedule row is the operator's word, not a manager handing over work: it carries no
+            // item, whatever its `prompt:` field says.
+            false,
         )
     }
 
     /// [`Bridge::send_because`] with the consent and the author spelled out. The author is what the
     /// session's transcript files the line under, and the consent is what the room decides with -
     /// the two are separate because a schedule's name is both and a bridge's handle is neither.
+    ///
+    /// `item` says whether the line hands the package NEW work: see [`Bridge::send_item`] and
+    /// [`Bridge::refuses_an_item`].
     fn send_as(
         &self,
         session: &str,
@@ -1289,6 +1322,7 @@ impl Bridge {
         because: Option<letibot_room::PromptBasis>,
         from: &str,
         delivery: PromptDelivery,
+        item: bool,
     ) -> Result<Value, String> {
         if text.trim().is_empty() {
             return Err("`text` is empty: an empty prompt starts no turn".into());
@@ -1300,10 +1334,12 @@ impl Bridge {
             SendLine::Refuse => return Err(SLASH_NOT_HERE.into()),
             SendLine::Run(line) => return self.run_command(session, line),
         }
-        // A package's own bounds, judged at the door every item of a package's comes through: three
-        // items, and two hours from the first. Said back as a refusal with a way out, because the
-        // alternative is a branch that quietly becomes a queue.
-        if let Some(refusal) = self.refuses_an_item(session, because.as_ref(), delivery) {
+        // A package's own bounds, judged at the door a NEW ITEM comes through: three items, and two
+        // hours from the first. Said back as a refusal with a way out, because the alternative is a
+        // branch that quietly becomes a queue. A line that declares no item is not judged here: it
+        // is a word about work the package already carries. This sits BEFORE the reopen below, so a
+        // package at its cap is refused rather than reopened and loaded with a fourth item.
+        if let Some(refusal) = self.refuses_an_item(session, because.as_ref(), delivery, item) {
             return Err(refusal.words());
         }
         let h = match self.head(session) {
@@ -1318,9 +1354,12 @@ impl Bridge {
             },
         };
         h.prompt_on(text, delivery)?;
-        // Carried. Only a package this bridge opened has an entry to count in; every other session
-        // is none of this ledger's business.
-        self.packages.took_item(session);
+        // Carried. Only a declared item fills the package: a follow-up is the manager's word about
+        // work already counted. And only a package this bridge opened has an entry to count in; every
+        // other session is none of this ledger's business.
+        if item {
+            self.packages.took_item(session);
+        }
         Ok(json!({
             "queued": true,
             "session": session,
@@ -1328,17 +1367,21 @@ impl Bridge {
         }))
     }
 
-    /// Whether this prompt is one more ITEM of a package this bridge opened, and whether that package
-    /// has room for it - [`letibot_tools::lifecycle::PACKAGE_ITEM_CAP`] items and
-    /// [`letibot_tools::lifecycle::PACKAGE_ITEM_WINDOW_MS`] from its first, because a package is one
-    /// branch one person can hold in their head, and a fourth item is different work wearing the old
-    /// item's branch.
+    /// Whether a line handing the package NEW work (`item: true` at `leticode_send`) is one item too
+    /// many: [`letibot_tools::lifecycle::PACKAGE_ITEM_CAP`] items and
+    /// [`letibot_tools::lifecycle::PACKAGE_ITEM_WINDOW_MS`] from the first, because a package is one
+    /// branch one person can hold in their head and a fourth item is different work wearing the old
+    /// item's branch. The brief that opened the package is item one.
     ///
-    /// Two prompts are not items, and neither is ever refused here:
-    /// - a STEER into a turn already running, which is a word inside an item already carried;
-    /// - a prompt a PERSON authored - one carrying an operator's message seq as its basis, or a
-    ///   schedule row, which is the operator's own word. A manager that has filled its package says
-    ///   so to the operator; it does not turn the operator away at the door.
+    /// A line that does not declare an item is never refused here and never counted. A follow-up -
+    /// an answer to the package's ask, "rebase onto main", "the check is green", "fix fmt" - is a
+    /// manager talking while the package works, and three of those say nothing about how much work
+    /// the branch carries.
+    ///
+    /// Two declared items are still let through, because refusing them would be the bridge turning
+    /// away a person rather than a manager loading a package:
+    /// - one whose basis is a person's word - an operator's message seq, or a schedule row;
+    /// - a STEER into a turn already running, which lands inside an item already carried.
     ///
     /// A session this bridge did not open has no entry in the ledger and is capped by nothing here.
     fn refuses_an_item(
@@ -1346,7 +1389,11 @@ impl Bridge {
         session: &str,
         because: Option<&letibot_room::PromptBasis>,
         delivery: PromptDelivery,
+        item: bool,
     ) -> Option<ItemRefusal> {
+        if !item {
+            return None;
+        }
         if because.is_some() {
             return None;
         }
@@ -2999,6 +3046,7 @@ pub fn list() -> Value {
                     "session": { "type": "string", "description": "The id `leticode_start` answered, or the session's name (the `/rename` title or its slug) in this folder. Another folder's session by id." },
                     "text": { "type": "string", "description": "What to say to the session. A line starting with `/models` is RUN as the daemon's verb and its answer comes back; another verb the daemon knows (`/gate`, `/queue`, `/note`) is refused, being a person's own command at a head. A line that only starts with a path (`/home/dead/x is broken`) is an ordinary prompt." },
                     "queue": { "type": "boolean", "description": "Omitted, the line steers: a running turn takes it at its next step boundary. True, it waits for that turn to end and opens a turn of its own. Nothing changes when no turn is running." },
+                    "item": { "type": "boolean", "description": "True: this line hands the package a NEW PIECE OF WORK of its own. Omitted or false, it is a word about the work the package already carries - an answer to its ask, \"rebase onto main\", \"the check is green\", \"fix fmt\" - and it is neither counted nor refused for the package's age. A package carries three items and two hours from its first (the brief that opened it is item one); a declared item past either bound is refused with the reason and the way out." },
                     "because": { "type": "integer", "description": "The seq of the operator's message this acts on: needed for a session of another project that this bridge does not hold. A `schedule:` name is NOT accepted here - only the process a schedule started may stand on one." }
                 },
                 "required": ["session", "text"]
@@ -3641,16 +3689,23 @@ pub fn call(bridge: &Bridge, name: &str, args: &Value) -> Result<Value, String> 
             let watch_only = arg_bool(args, "watch_only", true)?;
             bridge.attach(&worktree, &session, watch_only)
         }
-        "leticode_send" => bridge.send_because(
-            &session_arg(bridge, args)?,
-            &arg_str(args, "text")?,
-            because_arg(args)?,
-            if arg_bool(args, "queue", false)? {
+        "leticode_send" => {
+            let session = session_arg(bridge, args)?;
+            let text = arg_str(args, "text")?;
+            let because = because_arg(args)?;
+            let delivery = if arg_bool(args, "queue", false)? {
                 PromptDelivery::Queue
             } else {
                 PromptDelivery::Steer
-            },
-        ),
+            };
+            // `item` decides which of the two doors the line goes through: a package's bound is
+            // judged only on a line that declares itself new work.
+            if arg_bool(args, "item", false)? {
+                bridge.send_item(&session, &text, because, delivery)
+            } else {
+                bridge.send_because(&session, &text, because, delivery)
+            }
+        }
         "leticode_todo" => bridge.todo(
             &session_arg(bridge, args)?,
             args.get("rows").ok_or("`rows` is required")?,
@@ -4725,6 +4780,65 @@ mod tests {
         assert!(e.contains("runs only `/models`"), "{e}");
         assert!(e.contains("leticode_model"), "it points at the door: {e}");
         assert!(!e.contains("s-1"), "the session was never looked up: {e}");
+    }
+
+    /// A package's bound is on its WORK, not on the manager's talk about that work. Four follow-ups
+    /// go through and fill nothing; the brief plus two declared items fill the package; the fourth
+    /// declared item is what is refused. Counting a follow-up is the bug this row exists to keep out:
+    /// three lines of coordinator traffic - a rebase ask, a green check, a fmt fix - would otherwise
+    /// shut a manager out of the package it is running.
+    #[test]
+    fn a_follow_up_fills_nothing_and_only_a_declared_item_is_refused() {
+        let b = Bridge::new();
+        b.packages.opened("s-1", None);
+        for line in [
+            "rebase onto origin/main",
+            "the check is green",
+            "fix fmt before the landing",
+            "tell me the tip",
+        ] {
+            assert!(
+                b.refuses_an_item("s-1", None, PromptDelivery::Queue, false)
+                    .is_none(),
+                "a follow-up is not an item and is never refused: {line}"
+            );
+        }
+        assert_eq!(
+            b.packages.peek("s-1").map(|e| e.items),
+            Some(1),
+            "four follow-ups carried nothing: the brief is still the only item"
+        );
+        for n in 2..=3 {
+            assert!(
+                b.refuses_an_item("s-1", None, PromptDelivery::Queue, true)
+                    .is_none(),
+                "item {n} is within the cap and is taken"
+            );
+            b.packages.took_item("s-1");
+        }
+        let e = b
+            .refuses_an_item("s-1", None, PromptDelivery::Queue, true)
+            .expect("a fourth item is one piece of work too many");
+        assert!(matches!(e, ItemRefusal::Full { carried: 3 }), "{e:?}");
+        assert!(e.words().contains("this one carries 3"), "{}", e.words());
+        // A PERSON's word is not turned away at a full package's door, declared or not: a manager
+        // that has filled its package says so to the operator instead of refusing the operator.
+        assert!(
+            b.refuses_an_item(
+                "s-1",
+                Some(&letibot_room::PromptBasis::Operator(7)),
+                PromptDelivery::Queue,
+                true,
+            )
+            .is_none(),
+            "the operator's message is not what the cap is for"
+        );
+        // And a session this bridge did not open has no entry to be full of, item or no item.
+        assert!(
+            b.refuses_an_item("s-other", None, PromptDelivery::Queue, true)
+                .is_none(),
+            "a session the bridge did not open is capped by nothing here"
+        );
     }
 
     /// Which lines are commands. `/models` runs - alone it is the listing, which asks nothing; every

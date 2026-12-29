@@ -127,12 +127,15 @@ a turn for it when the current one ends. Correcting a child is this, not stoppin
 names the other lane: the line waits for the running turn to end and opens a turn of its own, which
 is what "do that after this" means. A session of another project is prompted through its own daemon
 with a dm's consent: it needs `because`, the seq of the operator's message you are acting on.
-**A package carries three items and two hours.** The brief that opened it is item one, and the third
-prompt is the last one it takes: a fourth, or any item handed to it more than two hours past its
-first, is refused with the reason and the move that works - land what it has, or start the next piece
-as a package of its own. Two lines are never an item and are never refused: a steer into a turn
-already running is a word inside an item already carried, and a prompt a PERSON authored (one
-carrying an operator's message seq, or a schedule row) is not this seat's to turn away. A session
+**A package carries three items and two hours, and an ITEM is one the caller declares.** A line of
+`leticode_send` is new work for the package only when it says `item: true`. The brief that opened it is
+item one, the third declared item is the last it takes, and a fourth - or any item handed over more than
+two hours past its first - is refused with the reason and the move that works: land what it has, or
+start the next piece as a package of its own. A line that declares no item is a word about work the
+package already carries: an answer to its ask, "rebase onto main", "the check is green", "fix fmt".
+Those are taken in any number and fill nothing, because a manager that lost its voice after three lines
+would be bound by conversation and not by work. Two declared items are still let through: a steer into a
+turn already running, and one a PERSON authored (an operator's message seq, or a schedule row). A session
 this bridge did not open is capped by nothing here.
 **A silent package earns one row, not a nag.** A package of this bridge's that takes no turn and
 makes no push for three hours puts one row on THIS seat's own board, waiting on the operator's answer,
