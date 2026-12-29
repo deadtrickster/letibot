@@ -1349,13 +1349,26 @@ fn complete_record(
             let line = lines[i];
             let prose = !line.starts_with([' ', '\t']) && !is_list_line(line);
             let after_a_gap = lines[i - 1].trim().is_empty();
-            if heading_name(line).is_some() || (!line.trim().is_empty() && after_a_gap && prose) {
+            if heading_name(line).is_some()
+                || is_closing_tag(line)
+                || (!line.trim().is_empty() && after_a_gap && prose)
+            {
                 end = i;
                 break;
             }
         }
     }
     Some(lines[..end].join("\n").trim_end().to_string())
+}
+
+/// `</parameter>`, `</output>`: the end of a wrapper darwin never opened, not a line of the record.
+fn is_closing_tag(line: &str) -> bool {
+    line.trim()
+        .strip_prefix("</")
+        .and_then(|rest| rest.strip_suffix('>'))
+        .is_some_and(|name| {
+            !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
 }
 
 fn is_list_line(line: &str) -> bool {
@@ -1391,6 +1404,8 @@ mod a_record_written_in_the_thought {
         for after in [
             "\n\nThat covers it. Now write it out.",
             "\n## Check\n- all there",
+            "\n</parameter>\n</function>\n</tool_call>",
+            "\n</output>",
         ] {
             let thought = format!("I need the sections. Let me draft.\n\n{RECORD}{after}");
             assert_eq!(taken(&thought).as_deref(), Some(RECORD), "{after}");
