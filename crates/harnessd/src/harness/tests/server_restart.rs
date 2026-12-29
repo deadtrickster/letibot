@@ -590,22 +590,59 @@ fn a_round_cut_twice_is_asked_a_third_time() {
     assert_eq!(count(&h, "self_door_waiting"), 1, "one outage, one row");
 }
 
-/// A server that closes on this prompt however often it is asked is not crashed for ever.
+/// Six restarts of a pool of boxes under ONE round (s-1798471882691964717, 2026-12-28: seven
+/// cuts in 80 minutes, each one a server restart, a router drain or a box stop). Every cut is the
+/// door's and none of them is a count to run out of: the round goes out again after each, and the
+/// turn answers.
 #[test]
-fn a_prompt_the_server_dies_on_every_time_is_not_sent_for_ever() {
-    let srv = server(Cut::MidStream, usize::MAX, Duration::from_millis(50));
-    let own = own_box("restart-poison", srv.port);
-    let mut h = open(config(&own, "s-poison"));
+fn a_round_cut_seven_times_is_sent_an_eighth_time_and_answers() {
+    let srv = server(Cut::MidStream, 7, Duration::from_millis(300));
+    let own = own_box("restart-seven", srv.port);
+    let mut h = open(config(&own, "s-seven"));
     let out = run_turn(&mut h, &mut Bare, TurnDoor::Prompt, |h| {
         h.submit_operator(ASK).map(Some)
     })
     .expect("a turn runs");
-    assert!(matches!(out, Err(HarnessError::Endpoint { .. })), "{out:?}");
-    assert!(h.limit_park().is_none(), "nothing sends it again by itself");
-    let sends = srv.asked.load(Ordering::SeqCst);
     assert!(
-        sends <= super::super::turns::MID_REQUEST_RESENDS as usize + 2,
-        "{sends}"
+        matches!(&out, Ok(r) if r.text.contains(ANSWER)),
+        "seven cuts ended the turn: {out:?}"
+    );
+    assert_eq!(
+        srv.asked.load(Ordering::SeqCst),
+        8,
+        "seven cuts, eight sends"
+    );
+    assert_eq!(count(&h, "self_door_waiting"), 1, "one outage, one row");
+    assert_eq!(failed(&h.hub), Vec::<String>::new());
+}
+
+/// A door that cuts this prompt every time is not cut for ever either: what stops the resends is
+/// the restart window, and the end of that window is a PARK the session takes up again, never a
+/// failed turn.
+#[test]
+fn a_prompt_the_server_dies_on_every_time_is_parked_past_the_window_and_not_failed() {
+    let srv = server(Cut::MidStream, usize::MAX, Duration::from_millis(50));
+    let own = own_box("restart-poison", srv.port);
+    let mut cfg = config(&own, "s-poison");
+    cfg.self_door_restart_budget = Duration::from_secs(5);
+    let mut h = open(cfg);
+    let out = run_turn(&mut h, &mut Bare, TurnDoor::Prompt, |h| {
+        h.submit_operator(ASK).map(Some)
+    })
+    .expect("a turn runs");
+    assert!(
+        matches!(out, Err(HarnessError::LimitParked { .. })),
+        "{out:?}"
+    );
+    assert!(
+        h.limit_park().is_some(),
+        "a window spent on our own door parks the turn; it does not fail it"
+    );
+    assert_eq!(count(&h, "turn_failed"), 0);
+    // One send per second of the window: the four the old bound stopped at, and more.
+    assert!(
+        srv.asked.load(Ordering::SeqCst) > 4,
+        "a count of cuts, not the window, ended the turn"
     );
 }
 
