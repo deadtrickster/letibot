@@ -10,7 +10,8 @@ use letibot_transcript::{ToolCall, call_markup};
 use serde_json::{Value, json};
 
 use crate::beat::{
-    BEAT, Progress, error_text, lines_off_thread, off_thread, silence_bound, silent_body_unless,
+    BEAT, Progress, dead_connection, error_text, lines_off_thread, off_thread, silence_bound,
+    silent_body_unless,
 };
 use crate::keys::Credentials;
 use crate::presets::{Preset, ThinkingOff};
@@ -27,6 +28,15 @@ pub const DEFAULT_ANSWER_TIMEOUT: Duration = Duration::from_secs(600);
 /// [`DEFAULT_FIRST_BYTE`]: a door we host may take minutes to answer the first time and still be
 /// dead a minute into its answer.
 pub const DEFAULT_STREAM_SILENCE: Duration = Duration::from_secs(60);
+
+/// How long a door that is known to put bytes on the stream while it has no answer yet may go
+/// without one at all. Its own number, and shorter than [`DEFAULT_STREAM_SILENCE`] because it asks
+/// a different thing: not "is this answer stalled" but "is this still a connection". A door that
+/// streams its prefill puts a byte on the wire about once a decode batch, so minutes without one
+/// is a connection that died with no FIN and no RST - and the box behind it may still answer
+/// `/health` all day. A door never heard speaking before its answer is not bound by this at all:
+/// see [`crate::liveness`].
+pub const DEFAULT_DEAD_CONNECTION: Duration = Duration::from_secs(30);
 
 /// Request-JSON bytes per token of prompt, for sizing a cold prefill: a chat body is close to its
 /// text, and the whole prompt is the COLD case - a warm prefix only answers sooner.
@@ -58,6 +68,9 @@ pub struct OpenAiProvider {
     /// The gap an OPEN stream may go quiet for - a third deadline, not the first byte's: on a door
     /// we host the wait for a first byte is minutes and a stalled answer is a minute.
     stream_silence: Duration,
+    /// How long a connection this door is known to keep talking on may go with no byte at all:
+    /// [`DEFAULT_DEAD_CONNECTION`] unless a caller says otherwise.
+    dead_connection: Duration,
     /// Ask the provider to think out loud, where it has a switch for it.
     pub thinking: bool,
     /// `temperature` and friends, passed through verbatim.
@@ -175,6 +188,7 @@ impl OpenAiProvider {
             first_byte: DEFAULT_FIRST_BYTE,
             answer: DEFAULT_ANSWER_TIMEOUT,
             stream_silence: DEFAULT_STREAM_SILENCE,
+            dead_connection: DEFAULT_DEAD_CONNECTION,
             thinking: false,
             sampling: json!({}),
             notes: None,
@@ -410,6 +424,14 @@ impl OpenAiProvider {
     /// we host needs for a cold prefill - must not widen the patience for a stalled answer.
     pub fn with_stream_silence(mut self, silence: Duration) -> Self {
         self.stream_silence = silence;
+        self
+    }
+
+    /// How long a connection this door has been heard talking on may go with no byte at all before
+    /// it is called dead. The bound is asked only where [`crate::liveness`] says the door speaks
+    /// while it works, so a door that is silent by nature keeps its own long deadlines.
+    pub fn with_dead_connection(mut self, dead: Duration) -> Self {
+        self.dead_connection = dead;
         self
     }
 
@@ -1297,7 +1319,13 @@ impl OpenAiProvider {
         }
         let sent = payload.to_string();
         let vitals = self.self_hosted.then(|| Vitals::new(&self.url, head));
-        off_thread(on_delta, vitals, move || {
+        // The wait for the head carries the dead-connection bound only on a door this process has
+        // heard put bytes on the stream while it had no answer: such a door cannot go silent here
+        // and still be a live connection. Read now, because nothing arrives during this phase to be
+        // heard; the stream's own half re-reads it as its bytes come in.
+        let dead = (self.self_hosted && crate::liveness::speaks_while_working(&self.authority()))
+            .then_some(self.dead_connection);
+        off_thread(on_delta, vitals, dead, move || {
             let mut retried = 0u32;
             loop {
                 let mut posted = agent
@@ -1647,6 +1675,10 @@ impl OpenAiProvider {
         // An OPEN stream's own silence bound, not the first byte's: the wait for a first byte on a
         // door we host is minutes, and a stream that stopped mid-answer is dead in a minute.
         let silence = silence_bound(self.stream_silence, self.answer);
+        // The dead-connection bound for this stream. Whether the door is one that puts bytes on the
+        // stream while it has no answer is asked at each beat rather than here: the frame that says
+        // so can be this round's own, and it is the byte that makes the next silence mean something.
+        let dead = self.self_hosted.then_some(self.dead_connection);
         let mut queue = Queue::start(self, &headers, silence);
         let lines = lines_off_thread(silent_body_unless(
             resp.into_body().into_reader(),
@@ -1667,6 +1699,13 @@ impl OpenAiProvider {
         // is counted from it, since the door may keep restating the seat.
         let mut last_said = Instant::now();
         let mut progress = Progress::new(self.answer);
+        // The last byte the door sent, of any kind: the answer's, a progress frame's, a comment its
+        // queue wrote. On a door known to talk while it works, a gap here is a connection that died
+        // with no FIN and no RST, and nothing else in this round will ever say so.
+        let mut last_byte = Instant::now();
+        // Whether an answer has begun. Before it the door's own progress is what its silence means;
+        // after it the stream's silence bound is the judge, and this bound stands aside.
+        let mut answered = false;
         loop {
             let now = Instant::now();
             if (queue.wait.waiting() || self.self_hosted) && queue.vitals.gone(now) {
@@ -1710,10 +1749,26 @@ impl OpenAiProvider {
                         aborted = true;
                         break;
                     }
+                    // A door that talks while it works cannot go `dead_connection` without a byte and
+                    // still be a connection: the far end of a dead one sends no FIN and no RST, so
+                    // this gap is the only thing that will ever say it. Told as lost, which is the
+                    // ending a self door's turn is sent again on. Not while the door says the request
+                    // is still in its queue - that silence is the door's own, and its health is what
+                    // tells about it - and not once the answer began, which the silence bound judges.
+                    if let Some(after) = dead
+                        && !answered
+                        && !queue.wait.waiting()
+                        && last_byte.elapsed() >= after
+                        && crate::liveness::speaks_while_working(&queue.host)
+                    {
+                        queue.outcome = "lost";
+                        return Err(dead_connection(after));
+                    }
                     continue;
                 }
             };
             queue.vitals.heard();
+            last_byte = Instant::now();
             let line = match line {
                 Ok(line) => line,
                 // A restarted door or router cuts every queued stream at once.
@@ -1726,6 +1781,8 @@ impl OpenAiProvider {
                 }
             };
             if let Some(seen) = crate::queue_position::comment(&line) {
+                // A comment on the stream while the door has no answer: it talks while it works.
+                crate::liveness::heard_while_working(&queue.host);
                 queue.observe(seen);
                 // A door in its queue restates the place on a beat of its own, which can be faster
                 // than BEAT, so this is the only ask there is for the whole wait. Skipped, a `now`
@@ -1805,6 +1862,12 @@ impl OpenAiProvider {
                 deltas.push(Delta::Usage { generated: n });
             }
             let spoke = deltas.iter().any(|d| !matches!(d, Delta::Progress { .. }));
+            // The door's own prefill progress on the stream: from this byte on, its silence is read
+            // as a fact about the connection rather than about the model.
+            if chunk.get("prompt_progress").is_some_and(|p| !p.is_null()) {
+                crate::liveness::heard_while_working(&queue.host);
+            }
+            answered |= spoke;
             for d in deltas {
                 if on_delta(&d) == StreamFlow::Stop {
                     aborted = true;

@@ -118,12 +118,18 @@ pub(crate) fn error_text(body: ureq::Body, silence: Duration) -> String {
 /// Run a blocking exchange on a thread of its own and wait for it in beats, saying
 /// [`Delta::Idle`] at each: a `Stop` leaves the thread to finish on its own and answers `Aborted`.
 /// A door whose `vitals` say it is gone is given up the same way, as a lost connection.
+///
+/// `dead` bounds the wait for a door that is known to put bytes on the stream while it has no
+/// answer yet ([`crate::liveness`]): silence past it is a connection that died without closing.
+/// `None` is the old wait, bounded only by the agent's own timeouts.
 pub(crate) fn off_thread<T: Send + 'static>(
     on_delta: &mut dyn FnMut(&Delta) -> StreamFlow,
     mut vitals: Option<crate::vitals::Vitals>,
+    dead: Option<Duration>,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, BackendError> {
     let (tx, rx) = std::sync::mpsc::channel();
+    let began = Instant::now();
     std::thread::spawn(move || {
         let _ = tx.send(work());
     });
@@ -143,6 +149,15 @@ pub(crate) fn off_thread<T: Send + 'static>(
                         Some(crate::queue_position::LOST_KIND),
                     ));
                 }
+                // Asked after the health, which has the better story when the box itself is gone:
+                // this one is for a door that answers `/health` and went silent on THIS connection.
+                // The waiting thread is left as an `Aborted` leaves its own: the agent's deadlines
+                // end it, and the socket closes with it.
+                if let Some(after) = dead
+                    && began.elapsed() >= after
+                {
+                    return Err(dead_connection(after));
+                }
             }
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                 return Err(BackendError::unreachable(
@@ -152,6 +167,19 @@ pub(crate) fn off_thread<T: Send + 'static>(
             }
         }
     }
+}
+
+/// The ending of a connection that took the request and then said nothing at all. `is_lost` is the
+/// part the harness reads, and it is what sends the turn out again on a self door.
+pub(crate) fn dead_connection(after: Duration) -> BackendError {
+    BackendError::unreachable(
+        format!(
+            "the connection went dead: the door took the request and nothing at all came back for \
+             {}s",
+            after.as_secs()
+        ),
+        Some(crate::queue_position::LOST_KIND),
+    )
 }
 
 /// The body's lines, read on a thread of its own: `None` at the end. Once the receiver is gone the
