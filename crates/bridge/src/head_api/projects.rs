@@ -28,6 +28,8 @@ struct RawDef {
     #[serde(default)]
     folders: BTreeMap<String, String>,
     #[serde(default)]
+    repos: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
     prefer: Vec<String>,
     default_box: Option<String>,
     model: Option<String>,
@@ -37,7 +39,7 @@ struct RawDef {
     members: Vec<String>,
 }
 
-/// One folder of a registered project on one box.
+/// One repository of a registered project on one box.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Folder {
     pub box_: String,
@@ -47,7 +49,8 @@ pub struct Folder {
     pub key: String,
 }
 
-/// A registry row, its folders resolved and ordered best box first.
+/// A registry row, its folders resolved and ordered best box first; a box's repositories are
+/// together, its first one first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Def {
     pub name: String,
@@ -88,6 +91,32 @@ pub fn expand(path: &str, home: &str) -> String {
     }
 }
 
+/// Every repository of a row by box, its first one first and none twice. An empty list or a blank
+/// path in `repos` is refused.
+fn repos_by_box(
+    folders: &BTreeMap<String, String>,
+    repos: &BTreeMap<String, Vec<String>>,
+    home: &str,
+) -> Result<BTreeMap<String, Vec<String>>, String> {
+    if let Some((b, _)) = repos
+        .iter()
+        .find(|(_, l)| l.is_empty() || l.iter().any(|p| p.trim().is_empty()))
+    {
+        return Err(format!("`repos.{b}` must be a list of paths"));
+    }
+    let mut out = BTreeMap::new();
+    for (b, first) in letibot_harnessd::scheduler::config::first_folders(folders, repos) {
+        let mut seen = BTreeSet::new();
+        let listed: Vec<String> = std::iter::once(&first)
+            .chain(repos.get(&b).into_iter().flatten())
+            .filter(|p| seen.insert(expand(p, home)))
+            .cloned()
+            .collect();
+        out.insert(b, listed);
+    }
+    Ok(out)
+}
+
 /// Parse a registry. Boxes are ordered `prefer` first, then `default_box`, then by name.
 pub fn parse(text: &str, home: &str) -> Result<Vec<Def>, String> {
     let raw: RawFile = toml::from_str(text).map_err(|e| e.to_string())?;
@@ -97,11 +126,13 @@ pub fn parse(text: &str, home: &str) -> Result<Vec<Def>, String> {
         if name.is_empty() || name.contains('/') || name.chars().any(char::is_control) {
             return Err(format!("project name {name:?}: one path segment, no `/`"));
         }
-        if d.folders.is_empty() {
+        let repos = repos_by_box(&d.folders, &d.repos, home)
+            .map_err(|why| format!("project `{name}`: {why}"))?;
+        if repos.is_empty() {
             return Err(format!("project `{name}` names no folder"));
         }
         for b in d.prefer.iter().chain(d.default_box.iter()) {
-            if !d.folders.contains_key(b) {
+            if !repos.contains_key(b) {
                 return Err(format!(
                     "project `{name}` prefers box `{b}` but has no folder there"
                 ));
@@ -112,21 +143,21 @@ pub fn parse(text: &str, home: &str) -> Result<Vec<Def>, String> {
             .prefer
             .iter()
             .chain(d.default_box.iter())
-            .chain(d.folders.keys())
+            .chain(repos.keys())
         {
             if !order.contains(b) {
                 order.push(b.clone());
             }
         }
         let folders = order
-            .into_iter()
-            .map(|b| {
-                let written = d.folders[&b].clone();
-                let abs = expand(&written, home);
+            .iter()
+            .flat_map(|b| repos[b].iter().map(move |written| (b, written)))
+            .map(|(b, written)| {
+                let abs = expand(written, home);
                 Folder {
                     key: letibot_room::project_key(&abs),
-                    box_: b,
-                    written,
+                    box_: b.clone(),
+                    written: written.clone(),
                     abs,
                 }
             })
@@ -313,7 +344,8 @@ impl Projector {
                 if Path::new(&f.abs).parent() == Some(Path::new(ws)) {
                     match found {
                         Some((other, _)) if other.name != d.name => return None,
-                        _ => found = Some((d, f)),
+                        Some(_) => {}
+                        None => found = Some((d, f)),
                     }
                 }
             }
@@ -429,8 +461,12 @@ impl Projector {
         (pick.len() == 1).then(|| pick[0])
     }
 
-    fn of_label(&self, d: &Def, box_: &str, key: Option<String>) -> Hit {
-        let f = d.folders.iter().find(|f| f.box_ == box_);
+    /// The project's repository called `label` on the box, else its first one there.
+    fn of_label(&self, d: &Def, box_: &str, label: &str, key: Option<String>) -> Hit {
+        let on_box = || d.folders.iter().filter(|f| f.box_ == box_);
+        let f = on_box()
+            .find(|f| label_of(&f.abs, &self.home) == label)
+            .or_else(|| on_box().next());
         Hit {
             name: d.name.clone(),
             registered: true,
@@ -476,7 +512,7 @@ impl Projector {
         let label = label?;
         let key = (!key.is_empty()).then(|| key.to_string());
         Some(match self.by_label(&box_, &label) {
-            Some(d) => self.of_label(d, &box_, key),
+            Some(d) => self.of_label(d, &box_, &label, key),
             None => self.auto(label, &box_, None, key),
         })
     }
@@ -525,22 +561,41 @@ impl Bucket {
         }
     }
 
-    /// `[{box, folder, key, rank}]`, best candidate first.
+    /// `[{box, folder, path, key, rank, repos}]`, best candidate first: one entry a box, its first
+    /// repository in the entry and all of them in `repos`.
     fn boxes(&self) -> Vec<Value> {
+        let repo = |folder: Value, path: Value, key: Value| json!({"folder": folder, "path": path, "key": key});
+        let mut by_box: Vec<(&str, Vec<Value>)> = Vec::new();
         match &self.def {
-            Some(d) => d
-                .folders
-                .iter()
-                .enumerate()
-                .map(|(i, f)| json!({"box": f.box_, "folder": f.written, "path": f.abs, "key": f.key, "rank": i}))
-                .collect(),
-            None => self
-                .seen
-                .iter()
-                .enumerate()
-                .map(|(i, (b, (folder, key)))| json!({"box": b, "folder": folder, "path": folder, "key": key, "rank": i}))
-                .collect(),
+            Some(d) => {
+                for f in &d.folders {
+                    let one = repo(json!(f.written), json!(f.abs), json!(f.key));
+                    match by_box.last_mut().filter(|(b, _)| *b == f.box_) {
+                        Some((_, repos)) => repos.push(one),
+                        None => by_box.push((&f.box_, vec![one])),
+                    }
+                }
+            }
+            None => {
+                for (b, (folder, key)) in &self.seen {
+                    by_box.push((b, vec![repo(json!(folder), json!(folder), json!(key))]));
+                }
+            }
         }
+        by_box
+            .into_iter()
+            .enumerate()
+            .map(|(i, (b, repos))| {
+                json!({
+                    "box": b,
+                    "folder": repos[0]["folder"],
+                    "path": repos[0]["path"],
+                    "key": repos[0]["key"],
+                    "rank": i,
+                    "repos": repos,
+                })
+            })
+            .collect()
     }
 
     fn row(&self, name: &str) -> Value {
@@ -555,9 +610,21 @@ impl Bucket {
                 )
             })
             .collect();
+        let repos: serde_json::Map<String, Value> = boxes
+            .iter()
+            .filter(|b| !b["folder"].is_null())
+            .map(|b| {
+                let written = repos_of(b).map(|r| r["folder"].clone()).collect();
+                (
+                    b["box"].as_str().unwrap_or("").to_string(),
+                    Value::Array(written),
+                )
+            })
+            .collect();
         let keys: BTreeSet<String> = boxes
             .iter()
-            .filter_map(|b| b["key"].as_str().map(str::to_string))
+            .flat_map(repos_of)
+            .filter_map(|r| r["key"].as_str().map(str::to_string))
             .collect();
         let prefer: Vec<Value> = match &self.def {
             Some(_) => boxes.iter().map(|b| b["box"].clone()).collect(),
@@ -587,8 +654,14 @@ impl Bucket {
             "open_cards": self.sessions.iter().map(|s| s["open_cards"].as_u64().unwrap_or(0)).sum::<u64>(),
             "open_rows": open_rows,
             "last_activity_ms": (self.last_activity_ms > 0).then_some(self.last_activity_ms),
+            "repos": repos,
         })
     }
+}
+
+/// The repositories of one `boxes` entry.
+fn repos_of(entry: &Value) -> impl Iterator<Item = &Value> {
+    entry["repos"].as_array().into_iter().flatten()
 }
 
 struct Gathered {
@@ -768,10 +841,10 @@ fn one_body(
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|x| {
-            x["key"]
-                .as_str()
-                .map(|k| json!({"room": format!("project/{k}"), "box": x["box"]}))
+        .flat_map(|x| repos_of(x).map(move |r| (&x["box"], &r["key"])))
+        .filter_map(|(b, key)| {
+            key.as_str()
+                .map(|k| json!({"room": format!("project/{k}"), "box": b}))
         })
         .collect();
     row["sessions"] = Value::Array(b.sessions.clone());
@@ -786,6 +859,7 @@ fn one_body(
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NewRow {
     pub folders: BTreeMap<String, String>,
+    pub repos: BTreeMap<String, Vec<String>>,
     pub prefer: Vec<String>,
     pub model: Option<String>,
     pub mode: Option<String>,
@@ -812,11 +886,13 @@ pub fn valid_name(name: &str) -> Result<(), String> {
 }
 
 /// `text` with `[project.NAME]` appended. Everything already in the file - comments, `[scheduler]`,
-/// schedule rows - is kept as written.
+/// schedule rows - is kept as written. `folders` gets each box's first repository, so a reader
+/// that knows only `folders` finds one; `repos` lists the boxes that have more.
 pub fn with_row(text: &str, name: &str, row: &NewRow, home: &str) -> Result<String, AddError> {
     use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, value};
     valid_name(name).map_err(AddError::Invalid)?;
-    if row.folders.is_empty() {
+    let repos = repos_by_box(&row.folders, &row.repos, home).map_err(AddError::Invalid)?;
+    if repos.is_empty() {
         return Err(AddError::Invalid(format!(
             "project `{name}` names no folder"
         )));
@@ -840,10 +916,18 @@ pub fn with_row(text: &str, name: &str, row: &NewRow, home: &str) -> Result<Stri
     }
     let mut t = Table::new();
     let mut folders = InlineTable::new();
-    for (b, p) in &row.folders {
-        folders.insert(b, p.as_str().into());
+    let mut several = InlineTable::new();
+    for (b, listed) in &repos {
+        folders.insert(b, listed[0].as_str().into());
+        if listed.len() > 1 {
+            let listed: Array = listed.iter().map(String::as_str).collect();
+            several.insert(b, listed.into());
+        }
     }
     t["folders"] = value(folders);
+    if !several.is_empty() {
+        t["repos"] = value(several);
+    }
     if !row.prefer.is_empty() {
         t["prefer"] = value(row.prefer.iter().map(String::as_str).collect::<Array>());
     }
@@ -907,15 +991,38 @@ pub fn add_row(path: &Path, name: &str, row: &NewRow, home: &str) -> Result<(), 
 fn new_row(body: &[u8]) -> Result<NewRow, String> {
     let v: Value =
         serde_json::from_slice(body).map_err(|e| format!("the body is not JSON: {e}"))?;
-    let folders = v["folders"]
-        .as_object()
-        .ok_or("`folders` is required: {\"box\": \"path\"}")?
+    let none = serde_json::Map::new();
+    let table = |k: &str, shape: &str| match &v[k] {
+        Value::Null => Ok(&none),
+        Value::Object(o) => Ok(o),
+        _ => Err(format!("`{k}` must be {shape}")),
+    };
+    if v["folders"].is_null() && v["repos"].is_null() {
+        return Err(
+            "`folders` or `repos` is required: {\"box\": \"path\"} or {\"box\": [\"path\"]}".into(),
+        );
+    }
+    let path = |p: &Value| {
+        p.as_str()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(str::to_string)
+    };
+    let folders = table("folders", "{\"box\": \"path\"}")?
         .iter()
-        .map(|(b, p)| match p.as_str().map(str::trim) {
-            Some(p) if !p.is_empty() && !b.trim().is_empty() => {
-                Ok((b.trim().to_string(), p.to_string()))
-            }
+        .map(|(b, p)| match path(p) {
+            Some(p) if !b.trim().is_empty() => Ok((b.trim().to_string(), p)),
             _ => Err(format!("`folders.{b}` must be a path")),
+        })
+        .collect::<Result<BTreeMap<_, _>, _>>()?;
+    let repos = table("repos", "{\"box\": [\"path\"]}")?
+        .iter()
+        .map(|(b, l)| {
+            l.as_array()
+                .filter(|l| !l.is_empty() && !b.trim().is_empty())
+                .and_then(|l| l.iter().map(path).collect::<Option<Vec<_>>>())
+                .map(|l| (b.trim().to_string(), l))
+                .ok_or_else(|| format!("`repos.{b}` must be a list of paths"))
         })
         .collect::<Result<BTreeMap<_, _>, _>>()?;
     let prefer = match &v["prefer"] {
@@ -937,6 +1044,7 @@ fn new_row(body: &[u8]) -> Result<NewRow, String> {
     };
     Ok(NewRow {
         folders,
+        repos,
         prefer,
         model: text("model")?,
         mode: text("mode")?,
@@ -944,7 +1052,7 @@ fn new_row(body: &[u8]) -> Result<NewRow, String> {
     })
 }
 
-/// `PUT /v1/projects/{name}` (owner-only): a new registry row. Each folder must be a directory on
+/// `PUT /v1/projects/{name}` (owner-only): a new registry row. Each repository must be a directory on
 /// its box, asked there; the row is written as the box spelled it back.
 pub fn put_route(stream: &mut TcpStream, server: &Server, name: &str, body: &[u8]) {
     let Some(path) = server.projects_file.clone() else {
@@ -975,8 +1083,12 @@ pub fn put_route(stream: &mut TcpStream, server: &Server, name: &str, body: &[u8
         );
     }
     let here = projector.here().to_string();
-    let mut folders = BTreeMap::new();
-    for (box_, folder) in &row.folders {
+    let mut repos: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let listed = row
+        .repos
+        .iter()
+        .flat_map(|(b, l)| l.iter().map(move |f| (b, f)));
+    for (box_, folder) in row.folders.iter().chain(listed) {
         let c = match super::folder_check::check(server, &here, box_, folder) {
             Ok(c) => c,
             Err(e) => return e.refuse(stream),
@@ -989,9 +1101,10 @@ pub fn put_route(stream: &mut TcpStream, server: &Server, name: &str, body: &[u8
                 &super::folder_check::missing(folder, &c),
             );
         }
-        folders.insert(c.box_.clone(), folder.clone());
+        repos.entry(c.box_).or_default().push(folder.clone());
     }
-    row.folders = folders;
+    row.folders = BTreeMap::new();
+    row.repos = repos;
     row.prefer = row
         .prefer
         .iter()
