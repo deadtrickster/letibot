@@ -3570,7 +3570,10 @@ impl Harness {
         // there, its children follow that mode, and an engine's own tools are judged at it.
         let carries_gate = gated
             || (cfg.parent_session_id.is_none()
-                && !matches!(cfg.seat, Seat::Runner | Seat::Gatekeeper | Seat::NotesKeeper));
+                && !matches!(
+                    cfg.seat,
+                    Seat::Runner | Seat::Gatekeeper | Seat::NotesKeeper
+                ));
 
         // The refusal that has to come before the banner: a seat that can reach the gate with
         // nobody behind it would start, print, and refuse every call with `not_run` one turn later.
