@@ -495,7 +495,7 @@ fn format_facts(host: &Host, f: &Facts) -> String {
     }
     format!(
         "\n`{}` ({})  REACHABLE{}\n  cores:    {}\n  load:     {}\n  memory:   {} available of {}\n  \
-         disk:     {}\n  tools:    {}\n{}{}{}",
+         disk:     {}\n  tools:    {}\n{}{}{}{}",
         host.name,
         host.destination(),
         if f.uname.is_empty() {
@@ -518,6 +518,7 @@ fn format_facts(host: &Host, f: &Facts) -> String {
         free,
         tools,
         spare_line(host, f),
+        vm_slots_line(f),
         extra,
         // Rule 7, where a person reads it: what this host's calls have been doing lately.
         f.calls,
@@ -541,6 +542,25 @@ fn spare_line(host: &Host, f: &Facts) -> String {
         f.cores,
         one_load(&f.load)
     )
+}
+
+/// The VM slots a start could boot there: how many taps the box made and how many a guest is
+/// holding. Said only when the box answered - a machine with no `/sys/class/net` (a Mac) says
+/// nothing about taps, and "unknown" there reads as a shortage to a model choosing a guest host.
+fn vm_slots_line(f: &Facts) -> String {
+    let Some(taps) = f.vm_taps else {
+        return String::new();
+    };
+    let busy = f.vm_carrier.unwrap_or(0);
+    let free = taps.saturating_sub(busy);
+    let slots = if taps == 0 {
+        "none — no tap was ever made here, or they are gone after a reboot".to_string()
+    } else if free == 0 {
+        format!("{taps}, none free — {busy} hold a guest")
+    } else {
+        format!("{taps}, {free} free")
+    };
+    format!("  vm slots: {slots}\n")
 }
 
 /// The first of the three load numbers, as the host printed it - the one a placement is about.
@@ -865,6 +885,33 @@ mod tests {
         let bare = crate::remote::facts_of("uname=spark\ncores=16\n");
         assert_eq!(bare.vm_taps, None, "no /sys/class/net, no answer");
         assert_eq!(bare.vm_carrier, None);
+    }
+
+    /// And the line a model reads when it picks a guest host: the count, the shortage, the box
+    /// with no tap at all - and silence from a machine that has no `/sys/class/net` to answer.
+    #[test]
+    fn the_probe_says_the_vm_slots_in_words_a_placement_acts_on() {
+        let full = crate::remote::facts_of("uname=lab1x1\ncores=32\nvm_taps=8\nvm_carrier=8\n");
+        let said = format_facts(&host("lab1x1"), &full);
+        assert!(
+            said.contains("vm slots: 8, none free — 8 hold a guest"),
+            "{said}"
+        );
+        let room = crate::remote::facts_of("uname=lab1x2\ncores=32\nvm_taps=8\nvm_carrier=2\n");
+        assert!(
+            format_facts(&host("lab1x2"), &room).contains("vm slots: 8, 6 free"),
+            "a free tap is said as room"
+        );
+        let none = crate::remote::facts_of("uname=xmg\ncores=8\nvm_taps=0\nvm_carrier=0\n");
+        assert!(
+            format_facts(&host("xmg"), &none).contains("vm slots: none"),
+            "no tap is not a shortage a wait fixes"
+        );
+        let mac = crate::remote::facts_of("uname=spark\ncores=10\n");
+        assert!(
+            !format_facts(&host("spark"), &mac).contains("vm slots"),
+            "a box that answered nothing about taps is not told as one with none: {mac:?}"
+        );
     }
 
     /// A host with mise reports the version and what it pins, and a host without falls back
