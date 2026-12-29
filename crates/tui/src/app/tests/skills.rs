@@ -559,3 +559,17 @@ fn a_long_offer_keeps_its_mark_on_a_narrow_screen() {
         screen.join("\n")
     );
 }
+
+/// A notice of a kind this build has no word for is drawn as its words, not dropped.
+#[test]
+fn a_notice_of_an_unknown_kind_is_drawn_plain() {
+    let row = r#"{"type":"notice","kind":"weather","text":"it rains in the lab"}"#;
+    let hub = Hub::new("s");
+    hub.append_row("s#t1:0", "k", "00", &serde_json::from_str(row).unwrap());
+    let mut a = app();
+    a.apply(hello("s", vec![brief("s", "one", false)], hub.snapshot()));
+    for w in [80, 200] {
+        let drawn = a.screen(w, 30).join("\n");
+        assert!(drawn.contains("it rains in the lab"), "{w}: {drawn}");
+    }
+}

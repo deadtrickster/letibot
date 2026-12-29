@@ -145,8 +145,8 @@ impl Speaker {
     }
 }
 
-/// What a [`TranscriptItem::Notice`] is about. A closed set rather than a string so a head that
-/// draws one cannot be handed a word it has never seen and draw nothing.
+/// What a [`TranscriptItem::Notice`] is about. A word a newer build wrote reads as `Unknown`, so a
+/// session outlives a rollback: its text still reaches the model and the heads draw a plain notice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NoticeKind {
@@ -155,6 +155,9 @@ pub enum NoticeKind {
     /// A skill, note, todo, commit or past turn offered to the model; `facts` is an
     /// [`offer::Offered`].
     Offer,
+    /// A kind this build has no word for. Never written on purpose; the row's `facts` stay.
+    #[serde(other)]
+    Unknown,
 }
 
 impl NoticeKind {
@@ -163,6 +166,7 @@ impl NoticeKind {
         match self {
             NoticeKind::Monitor => "monitor",
             NoticeKind::Offer => "offer",
+            NoticeKind::Unknown => "unknown",
         }
     }
 }
@@ -1195,6 +1199,28 @@ mod tests {
                 TranscriptItem::Offer { .. } | TranscriptItem::SegmentMark { .. }
             );
             assert_eq!(reaches, expected, "{item:?}");
+        }
+    }
+
+    #[test]
+    fn a_notice_of_a_kind_this_build_does_not_know_is_a_plain_notice() {
+        let newer = r#"{"type":"notice","kind":"weather","text":"it rains","facts":{"kind":"weather","mm":3}}"#;
+        let row: TranscriptItem = serde_json::from_str(newer).expect("a newer kind decodes");
+        let plain = TranscriptItem::Notice {
+            kind: NoticeKind::Unknown,
+            text: "it rains".into(),
+            facts: Some(serde_json::json!({"kind": "weather", "mm": 3})),
+        };
+        assert_eq!(row, plain);
+        assert!(row.reaches_model());
+        assert_eq!(offer::Offered::of(&row), None);
+        let again = serde_json::to_string(&row).unwrap();
+        assert_eq!(
+            serde_json::from_str::<TranscriptItem>(&again).unwrap(),
+            plain
+        );
+        for kind in [NoticeKind::Monitor, NoticeKind::Offer, NoticeKind::Unknown] {
+            assert_eq!(serde_json::to_value(kind).unwrap(), kind.word());
         }
     }
 }
