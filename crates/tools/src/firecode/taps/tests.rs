@@ -60,8 +60,12 @@ fn the_taps_a_host_has_are_the_fccode_interfaces() {
     );
     // Typed as the function's own `Vec<String>`: `Option<Vec<_>>` has no cross-type comparison,
     // so a literal of `&str` is a type error rather than the same list.
-    let want: Vec<String> = vec!["fccode1".into(), "fccode2".into(), "fccode14".into()];
-    assert_eq!(taps(&root), Some(want), "`fccode*` only, in sort order");
+    let want: Vec<String> = vec!["fccode1".into(), "fccode14".into(), "fccode2".into()];
+    assert_eq!(
+        taps(&root),
+        Some(want),
+        "`fccode*` only, in name order (`14` sorts between `1` and `2`)"
+    );
     assert_eq!(taps(&root.join("gone")), None);
 }
 
