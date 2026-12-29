@@ -7190,10 +7190,29 @@ so the ceiling and the hub's byte bound were blind to the largest rows a session
 `memwatch: grew <term> +<bytes> · …` (biggest first, per session), and three growth readings in a
 row with nothing in the census accounting for them raise `MEMORY CREEP` in the log and a
 `memory_creep` warning on every session. That is the line the 47-hour daemon's log never had.
+- **2026-12-29: the creep the watch could not account for is the C allocator, and it now says the
+number and cleans it up.** 483 `memory_creep` warnings in six hours on 12-28, and every one of them
+said "nothing it can account for". What the memory was (`free` returns only the TOP of a heap - 256
+MiB touched and the top half freed came straight back to 130 MiB - so a hole in the MIDDLE stays,
+and a heap that ends up empty is not released until somebody walks it; every thread that contends
+for malloc gets an arena of its own, growing in 64 MiB heaps, so a daemon with sixty threads holds
+dozens). The shared daemon: 2.3 GiB resident against a 200 MiB live heap. A 24-thread C control:
+1.5 GiB with 0.77 GiB over its live set. `memwatch` reads `RssAnon` beside `VmRSS` now, carries the
+term `stranded` (resident minus live heap) in the `grew` line and the census and in `mem.sample`
+(`rss_anon_mib`, `stranded_mib`), and the `memory_creep` text says how much of the resident the
+allocator does not count live. It also does something about it: `bound_malloc` at daemon start sets
+`M_ARENA_MAX` (`LETIBOT_MALLOC_ARENA_MAX`, cores up to 16) and a pinned `M_MMAP_THRESHOLD`
+(`LETIBOT_MALLOC_MMAP_THRESHOLD`, 4 MiB - glibc raises its own to 32 MiB, and a pinned one keeps a
+multi-megabyte buffer in an mmap that `free` does return; `0` on either leaves glibc's value), and
+every tick calls `malloc_trim(0)` once the gap passes 64 MiB (`memwatch::reclaim`), saying `TRIM`
+at `warn` above 256 MiB given back and at `debug` below it. Measured on lab2x1 (glibc 2.43): 192 MiB
+stranded by a middle free and 191 MiB back from the trim, and the same 192 MiB back with eight
+threads each holding its own arena (`tests/stranded_memory.rs`).
 
 **What is still unexplained:** the incident's own 113 GB. Nothing measured here produces it, and the
 one route that was never exercised is the LOCAL model (`/completion`, token ids, no GGUF on this
-box). The watch now names the term that grows, so the next daemon to do it says which.
+box). The watch now names the term that grows and the stranded total, and trims what a trim can
+reach, so the next daemon to do it says which and gives back what it can.
 
 ---
 

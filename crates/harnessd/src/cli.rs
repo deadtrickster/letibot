@@ -1581,6 +1581,9 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
     // One registry, seeded with the session named on the command line. A head can make more
     // over the socket
     say_memory_caps();
+    // Before the daemon spawns a thread: glibc gives each one that contends for malloc a 64 MiB
+    // arena of its own, and the pages it frees there stay resident against a flat live heap.
+    crate::memwatch::bound_malloc();
     crate::instruments::start_writer(&cfg);
     // The placement log reads its salt once, here, and never again - and says the one line
     // that says whether it is writing at all.
