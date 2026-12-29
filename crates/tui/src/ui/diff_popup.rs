@@ -3,7 +3,7 @@
 
 use crate::app::diff_popup::{PictureView, PopupBody};
 use crate::app::*;
-use crate::ui::render::path_span;
+use crate::ui::render::{path_span, path_span_at};
 use crate::ui::rows::row;
 use rano::render::{Line, Span, Style};
 use rano::style::Role;
@@ -147,13 +147,16 @@ impl App {
         }
         // The file's path, as a link the terminal opens (OSC 8) where it speaks it: this edge names
         // the file the change is in, and a printed path that cannot be clicked is the report this
-        // answers. With no links the span is the same span, in the register it was drawn in.
+        // answers. The link carries the line the change is at, so what opens is the change and not
+        // the top of the file. With no links the span is the same span, in the register it was
+        // drawn in.
         let (title, keys) = match &what {
             PopupBody::Change(file) => (
                 Line::new(vec![
-                    path_span(
+                    path_span_at(
                         self.cfg.links.as_deref(),
                         &file.path,
+                        file.line,
                         Style::of(Role::Strong),
                     ),
                     Span::raw(format!(" · the change at line {}", file.line)),

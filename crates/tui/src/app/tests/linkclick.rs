@@ -292,3 +292,26 @@ fn a_url_with_a_port_is_not_read_as_a_path_and_line() {
         "{frame:#?}"
     );
 }
+
+/// The change popup's path is a link AT the line the change is at. The label stays the bare path
+/// - the edge already says which line in prose - and the URL carries `PATH:LINE`, which is what
+/// the reader's handler runs and what a click in this head reads back into the editor pane.
+#[test]
+fn a_changes_path_links_the_line_the_change_is_at() {
+    let mut a = replied("nothing to see");
+    a.open_diff_popup(&FileRef {
+        path: "src/main.rs".into(),
+        line: 42,
+        change: None,
+    });
+    let frame = a.screen(100, 20);
+    let hit = link_hit(&a, "/src/main.rs:42");
+    assert_eq!(
+        cells_under(&frame, &hit),
+        "src/main.rs",
+        "the label is the path; the line rides on the URL"
+    );
+    let url = a.link_targets[hit.stops[0].1].clone();
+    assert!(url.starts_with("rano://"), "the frame's URL: {url:?}");
+    assert!(url.ends_with("/src/main.rs:42"), "{url}");
+}
