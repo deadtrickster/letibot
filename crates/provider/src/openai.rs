@@ -34,8 +34,8 @@ pub const DEFAULT_STREAM_SILENCE: Duration = Duration::from_secs(60);
 /// a different thing: not "is this answer stalled" but "is this still a connection". A door that
 /// streams its prefill puts a byte on the wire about once a decode batch, so minutes without one
 /// is a connection that died with no FIN and no RST - and the box behind it may still answer
-/// `/health` all day. A door never heard speaking before its answer is not bound by this at all:
-/// see [`crate::liveness`].
+/// `/health` all day. A queued request is silent by design, so it is bound only on a door heard
+/// restating its place. A door never heard speaking is not bound at all: see [`crate::liveness`].
 pub const DEFAULT_DEAD_CONNECTION: Duration = Duration::from_secs(30);
 
 /// Request-JSON bytes per token of prompt, for sizing a cold prefill: a chat body is close to its
@@ -1749,20 +1749,27 @@ impl OpenAiProvider {
                         aborted = true;
                         break;
                     }
-                    // A door that talks while it works cannot go `dead_connection` without a byte and
-                    // still be a connection: the far end of a dead one sends no FIN and no RST, so
-                    // this gap is the only thing that will ever say it. Told as lost, which is the
-                    // ending a self door's turn is sent again on. Not while the door says the request
-                    // is still in its queue - that silence is the door's own, and its health is what
-                    // tells about it - and not once the answer began, which the silence bound judges.
+                    // The gap that says a connection died with no FIN and no RST. Which fact
+                    // applies is where the request stands: queued, only a door heard RESTATING its
+                    // place owes this stream a byte, and its sentence names the queue; out of it, any
+                    // door heard talking with no answer owes one. Neither asks once the answer began.
                     if let Some(after) = dead
                         && !answered
-                        && !queue.wait.waiting()
                         && last_byte.elapsed() >= after
-                        && crate::liveness::speaks_while_working(&queue.host)
                     {
-                        queue.outcome = "lost";
-                        return Err(dead_connection(after));
+                        if queue.wait.waiting() {
+                            if !crate::liveness::restates_its_place(&queue.host) {
+                                continue;
+                            }
+                            return Err(queue.lost(&format!(
+                                "nothing at all came back for {}s",
+                                after.as_secs()
+                            )));
+                        }
+                        if crate::liveness::speaks_while_working(&queue.host) {
+                            queue.outcome = "lost";
+                            return Err(dead_connection(after));
+                        }
                     }
                     continue;
                 }
@@ -1781,8 +1788,14 @@ impl OpenAiProvider {
                 }
             };
             if let Some(seen) = crate::queue_position::comment(&line) {
-                // A comment on the stream while the door has no answer: it talks while it works.
+                // A comment on the stream while the door has no answer: it talks while it works. And
+                // a place said a SECOND time is a heartbeat of its own. Asked before `observe`, which
+                // is what makes the first comment of a wait not one.
+                let restated = queue.wait.waiting();
                 crate::liveness::heard_while_working(&queue.host);
+                if restated {
+                    crate::liveness::heard_restating_its_place(&queue.host);
+                }
                 queue.observe(seen);
                 // A door in its queue restates the place on a beat of its own, which can be faster
                 // than BEAT, so this is the only ask there is for the whole wait. Skipped, a `now`
