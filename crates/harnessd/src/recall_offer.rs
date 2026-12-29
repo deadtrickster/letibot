@@ -120,14 +120,19 @@ pub struct Offer {
 impl Offer {
     /// What the row says of itself to a head.
     fn offered(&self) -> Offered {
+        let terms = self.matched.join(", ");
+        // With no unit found the terms are all there is, and nothing was scored.
+        let (target, title) = match self.unit.is_empty() {
+            true => (terms.clone(), format!("recall offered: {terms}")),
+            false => (
+                self.unit.clone(),
+                format!("recall offered: {terms} ({:.2})", self.score),
+            ),
+        };
         Offered {
             offer: OfferKind::Recall,
-            target: self.unit.clone(),
-            title: format!(
-                "recall offered: {} ({:.2})",
-                self.matched.join(", "),
-                self.score
-            ),
+            target,
+            title,
             score: self.score,
             body: String::new(),
         }

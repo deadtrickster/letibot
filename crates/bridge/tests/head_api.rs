@@ -10449,16 +10449,20 @@ fn the_history_pages_back_from_the_newest_row() {
     );
 
     // A page wider than the newest rows still answers them oldest first, and says what is left.
-    let page = history(addr, &model, "?limit=3");
+    let page = history(addr, &model, "?limit=4");
     assert_eq!(page["total"], total, "{page}");
-    assert_eq!(page["before"], total - 3, "{page}");
+    assert_eq!(page["before"], total - 4, "{page}");
     let roles: Vec<&str> = page["items"]
         .as_array()
         .expect("items")
         .iter()
         .map(|i| i["role"].as_str().unwrap_or_default())
         .collect();
-    assert_eq!(roles, ["assistant", "user", "assistant"], "{page}");
+    assert_eq!(
+        roles,
+        ["assistant", "user", "notice", "assistant"],
+        "{page}"
+    );
     assert_golden(
         "history-page.json",
         &reply(200, &normalise(&page.to_string(), &volatile(&world))),
