@@ -65,12 +65,12 @@ impl App {
         if let ControlFlow::Break(r) = self.key_diagram(&k) {
             return r;
         }
-        // The terminal talking about itself, not the person: focus and the background
-        // colour. Recorded, and the focus half is said to the daemon as well - they must not
-        // dismiss a notice, end a recall or reach a pane the way a keystroke does.
+        // The terminal talking about itself, not the person: focus, the surface report and the
+        // background colour. Recorded, and the two visibility ones said to the daemon as well -
+        // they must not dismiss a notice, end a recall or reach a pane the way a keystroke does.
         match k {
             Key::FocusIn | Key::FocusOut => {
-                self.focused = matches!(k, Key::FocusIn);
+                self.focused = Some(matches!(k, Key::FocusIn));
                 // Which of the box's server queues this session's next model request joins is
                 // decided by whether a person is looking at it, so the word belongs to the daemon
                 // and not only to the head's own notifications. It is the combined answer, not
