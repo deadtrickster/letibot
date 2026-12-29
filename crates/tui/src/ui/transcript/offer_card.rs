@@ -1,13 +1,15 @@
-//! A skill or standing note offered to the model, drawn as ONE faint line with its body one click
-//! away. It is a display-only transcript row (`TranscriptItem::Offer`), so every head draws it in
-//! place from the record and no renderer sends it to the model.
+//! A skill, note, todo, commit or past turn offered to the model, drawn as ONE faint line with its
+//! body one click away. The row is the line the model was sent (`NoticeKind::Offer`) and the card is
+//! its metadata; `TranscriptItem::Offer` is a shadow's record, or an offer in an older transcript.
 //!
 //! ```text
 //! skill offered: rust-skills (0.41) · loaded · click for details
 //! note offered: build.md (0.33) · click for details
 //! ```
 
+use letibot_sessionlog::view::SnapshotItem;
 use letibot_transcript::OfferKind;
+use letibot_transcript::offer::Offered;
 use rano::style::Role;
 
 use crate::ui::transcript::line_cards::{CLICK, Card};
@@ -17,6 +19,9 @@ pub(crate) fn offer_card(kind: OfferKind, title: &str) -> Card {
     let lead = match kind {
         OfferKind::Skill => "skill offered",
         OfferKind::Note => "note offered",
+        OfferKind::Todo => "todo offered",
+        OfferKind::Done => "done offered",
+        OfferKind::Recall => "recall offered",
         // The row's own `shadow · ` label says it; the line goes on from there.
         OfferKind::Shadow => "",
     };
@@ -32,4 +37,18 @@ pub(crate) fn offer_card(kind: OfferKind, title: &str) -> Card {
         Role::Faint,
         head.to_string(),
     )
+}
+
+/// The take-up's word for the offer at row `k`, read off the rows after it.
+pub(crate) fn mark_at(items: &[SnapshotItem], k: usize) -> Option<&'static str> {
+    Offered::of(items.get(k)?.item.as_ref()?)?
+        .mark(items[k + 1..].iter().filter_map(|it| it.item.as_ref()))
+}
+
+/// An offer's headline with its take-up mark.
+pub(crate) fn marked(title: &str, mark: Option<&str>) -> String {
+    match mark {
+        Some(word) => format!("{title} · {word}"),
+        None => title.to_string(),
+    }
 }

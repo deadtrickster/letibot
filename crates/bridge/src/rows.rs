@@ -87,14 +87,18 @@ fn carried_row(item: &TranscriptItem, reasoning: bool) -> Option<Value> {
         }
         // A delivery, as its own kind on the wire: a bridge reader that draws the operator's
         // words differently from the session's must not have to infer which this is.
-        TranscriptItem::Notice { kind, text, .. } => json!({
-            "kind": "notice",
-            "of": match kind {
-                letibot_transcript::NoticeKind::Monitor => "monitor",
-            },
-            "text": cut(text).0,
-            "cut": cut(text).1,
-        }),
+        TranscriptItem::Notice { kind, text, .. } => {
+            let mut row = json!({
+                "kind": "notice",
+                "of": kind.word(),
+                "text": cut(text).0,
+                "cut": cut(text).1,
+            });
+            if let Some(o) = letibot_transcript::offer::Offered::of(item) {
+                row["offer"] = json!({"kind": o.offer, "target": o.target});
+            }
+            row
+        }
         TranscriptItem::Offer { kind, title, body } => json!({
             "kind": "offer",
             "of": kind,

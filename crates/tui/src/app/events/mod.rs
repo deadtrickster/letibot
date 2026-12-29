@@ -1337,6 +1337,8 @@ impl App {
         // ROUND: this is the hottest invalidation, one per transcript row, and re-rendering above it is the
         // whole session for every row in it.
         let k = self.round_head(idx).min(self.run_head(idx));
+        // An offer's card above says `loaded` once this row's call takes it up.
+        let k = self.offer_taken_by(idx).map_or(k, |offer| offer.min(k));
         self.invalidate_history_from(k);
         // The pane's accumulated prose, handed over the same way its calls are: a turn's prose is committed a
         // round at a time, so once a round's assistant row has its body the sentence is on the screen twice.
@@ -1356,6 +1358,22 @@ impl App {
         }
         // What the row marks beside the text: a reply's cited lines and a call's changed ones.
         self.marks_of_row(idx);
+    }
+
+    /// The first offer above row `idx` that one of its calls takes up.
+    fn offer_taken_by(&self, idx: usize) -> Option<usize> {
+        let Some(TranscriptItem::Assistant { tool_calls, .. }) = &self.items[idx].item else {
+            return None;
+        };
+        if tool_calls.is_empty() {
+            return None;
+        }
+        self.items[..idx].iter().position(|it| {
+            it.item
+                .as_ref()
+                .and_then(letibot_transcript::offer::Offered::of)
+                .is_some_and(|o| tool_calls.iter().any(|c| o.taken_by(c).is_some()))
+        })
     }
 }
 

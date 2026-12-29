@@ -43,16 +43,13 @@ fn a_brief_a_commit_already_did_gets_the_offer() {
     assert!(offers.compose(&a_commit(), BRIEF));
     let made = offers.tail();
     assert_eq!(made.len(), 1, "{made:?}");
-    let TranscriptItem::User { parts, speaker } = &made[0] else {
+    let TranscriptItem::Notice {
+        kind: letibot_transcript::NoticeKind::Offer,
+        text,
+        ..
+    } = &made[0]
+    else {
         panic!("an offer is a user item: {made:?}")
-    };
-    assert_eq!(
-        speaker.clone(),
-        Speaker::Agent,
-        "the harness's own line, and it says so"
-    );
-    let UserPart::Text { text } = &parts[0] else {
-        panic!("text")
     };
     assert!(
         text.contains("abc1234"),

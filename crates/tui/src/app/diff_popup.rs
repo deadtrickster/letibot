@@ -304,6 +304,10 @@ impl App {
                 })
             );
             let shadow_id = shadow.then(|| shadow_session_of(&body)).flatten();
+            let title = crate::ui::transcript::offer_card::marked(
+                &title,
+                crate::ui::transcript::offer_card::mark_at(&self.items, k),
+            );
             match shadow_id {
                 Some(id) => self.open_shadow_offer(title, body, id),
                 None => self.open_text_popup(body, (title, Role::Faint)),
@@ -1392,6 +1396,15 @@ pub(crate) fn offer_row_text(
                 body.clone()
             };
             Some((head, text))
+        }
+        // The line the model was sent, whole, and what it pointed at under it.
+        item @ letibot_transcript::TranscriptItem::Notice { text, .. } => {
+            let o = letibot_transcript::offer::Offered::of(item)?;
+            let text = match o.body.trim().is_empty() {
+                true => text.clone(),
+                false => format!("{text}\n\n{}", o.body),
+            };
+            Some((o.title, text))
         }
         _ => None,
     }

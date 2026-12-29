@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 use letibot_embeddings::{Tier, cosine};
 use letibot_tokencore::store::RecallUnit;
 use letibot_tools::similarity::{self, Corpus};
-use letibot_transcript::{Speaker, ToolCall, TranscriptItem, UserPart};
+use letibot_transcript::offer::Offered;
+use letibot_transcript::{OfferKind, Speaker, ToolCall, TranscriptItem, UserPart};
 
 /// The score a unit has to reach when nothing in the operator's words refers back. The notes'
 /// measured 0.18 and a little over it, because a unit shares more words than an abstract; the
@@ -117,6 +118,21 @@ pub struct Offer {
 }
 
 impl Offer {
+    /// What the row says of itself to a head.
+    fn offered(&self) -> Offered {
+        Offered {
+            offer: OfferKind::Recall,
+            target: self.unit.clone(),
+            title: format!(
+                "recall offered: {} ({:.2})",
+                self.matched.join(", "),
+                self.score
+            ),
+            score: self.score,
+            body: String::new(),
+        }
+    }
+
     /// The line the model is given. The harness files it as a row before the request goes, so the
     /// next round's body still begins with it.
     pub fn tail(&self) -> TranscriptItem {
@@ -138,16 +154,11 @@ impl Offer {
                 date_of(self.at_ms)
             ),
         };
-        TranscriptItem::User {
-            speaker: Speaker::Agent,
-            parts: vec![UserPart::Text {
-                text: format!(
-                    "[recall offer] this project's past \
+        self.offered().row(format!(
+            "[recall offer] this project's past \
                      turns about {terms} are not in this prompt: call {call}{source}. This \
                      is the harness's own line, not the operator's."
-                ),
-            }],
-        }
+        ))
     }
 
     /// What `digest` is asked: the person's own question when the offer has it, because that is

@@ -444,7 +444,7 @@ under the history route) - so a live row and the history row of the same transcr
 same item. `role` is `user` or `notice`:
 
 - `notice` - a room message, a `[monitor]` note, a `[meanwhile]` digest, another session's words:
-  every row history replays with `of` and, when it carries room messages, `messages`;
+  every row history replays with `of`, and `messages` or `offer` when it carries one;
 - `user` - a prompt another head sent into the running turn (a steering line from a terminal head,
   say), the row the model was sent, with no `of`.
 
@@ -867,11 +867,15 @@ oldest first:
   fence, with `settled: true` and what was answered in `note`.
 - A `notice` item also says what it is, in keys beside `text` that an older client can ignore.
   `of` is `monitor` (a monitor's firing, its `beyond the ask` note), `room` (one room message),
-  `meanwhile` (a held digest of several), `peer`, `parent`, `session`, the `[tag]` word of any other
+  `meanwhile` (a held digest of several), `offer`, `peer`, `parent`, `session`, the `[tag]` word of any other
   tagged notice (`job`, `task`, `todo check`, ...), or `other`. A row that carries room messages
   also has `messages`, one `{room, from, seq, text}` each in order: `from` is the printed handle
   (`null` for the room's own digest), `seq` the message's number in its room (not the item's `seq`),
-  and `text` the body without the room's `> ` quoting.
+  and `text` the body without the room's `> ` quoting. An `offer` row - the line a round offered the
+  model - also has `offer`: `{kind, target, title, score, body, mark}`. `kind` is `skill`, `note`,
+  `todo`, `done` or `recall`, `target` the skill's name or the note's path, `title` the card's
+  headline, `body` what a click opens, and `mark` is `loaded` or `read` once a later row took it up,
+  else `null` (an older page looks 32 rows past its end). None of it was sent to the model; `text` was. A live `row` always has `mark: null`.
 
   ```json
   {"seq": 12, "role": "notice", "text": "#41 [host] from cc@rano (session) to all, passing by\n> gate is green",
@@ -884,7 +888,7 @@ oldest first:
   `ask_user_question` tool row (the card is its rendering) and the operator's answer row (it is the
   card's `note`), plus any kind this build does not read. A permission decision is no message of its
   own either; the tool row it stopped is, with its outcome. A card's answer is read from the row
-  after it - one row beyond the page is read for that, so a card as the page's last row still says
+  after it - rows just beyond the page are read for that, so a card as the page's last row still says
   what was answered.
 - `turn_id` names the turn a row belongs to: `<transcript id>#<seq of the row that opened it>`,
   and `null` for rows before the first prompt. The operator's prompt opens a turn, and so does a

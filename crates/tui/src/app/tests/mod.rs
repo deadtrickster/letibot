@@ -566,6 +566,7 @@ fn item_rendered(
         raw: true,
         targets: &targets,
         command: None,
+        offer_mark: None,
         // One row on its own: there is no round above it to read a call's rows from.
         asked: &[],
         // Nor a call to open the whole of, for the same reason.

@@ -2,6 +2,7 @@
 //! stays, so the next round is a delta.
 
 use super::*;
+use letibot_transcript::offer::Offered;
 use letibot_transcript::{OfferKind, TranscriptItem};
 
 fn offer() -> TranscriptItem {
@@ -80,7 +81,7 @@ fn an_offer_row_adds_no_tokens_and_is_replayed_after_a_reopen() {
 fn offer_lines(h: &Harness) -> usize {
     h.items()
         .iter()
-        .filter(|i| format!("{i:?}").contains("[skill offer]"))
+        .filter(|i| Offered::of(i).is_some())
         .count()
 }
 
@@ -132,6 +133,17 @@ fn a_round_after_an_offer_is_a_delta() {
     assert_eq!(*outcomes.lock().unwrap(), ["no_state", "hit"]);
     assert_eq!(posted[1].previous.as_deref(), Some(posted[0].id.as_str()));
     assert_eq!(offer_lines(&h), 1);
+    let o = h.items().iter().find_map(Offered::of).expect("the card");
+    assert_eq!(
+        (o.offer, o.target.as_str()),
+        (OfferKind::Skill, "latex-presentation")
+    );
+    assert!(o.body.contains("one idea to a frame"), "{o:?}");
+    let sent = format!("{:?}", posted.iter().map(|p| &p.body).collect::<Vec<_>>());
+    assert!(
+        !sent.contains("one idea to a frame") && !sent.contains("skill offered:"),
+        "the card's metadata was sent to the model: {sent}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -146,12 +158,14 @@ fn an_offer_line_no_answer_followed_is_not_filed_twice() {
     cfg.vocab_gguf = None;
     let parts = Parts::load(&cfg).expect("the byte vocabulary loads");
     let mut h = Harness::open(&parts, cfg, Hub::new("s-offer-once")).expect("opens");
-    let line = TranscriptItem::User {
-        speaker: letibot_transcript::Speaker::Agent,
-        parts: vec![UserPart::Text {
-            text: "[skill offer] `rust-skills` looks relevant".into(),
-        }],
-    };
+    let line = Offered {
+        offer: OfferKind::Skill,
+        target: "rust-skills".into(),
+        title: "skill offered: rust-skills (0.41)".into(),
+        score: 0.41,
+        body: String::new(),
+    }
+    .row("[skill offer] `rust-skills` looks relevant".into());
     h.file_offer_lines(vec![line.clone()]).expect("filed");
     h.note_to_model("Your reply was all reasoning.")
         .expect("the nudge");

@@ -1266,6 +1266,9 @@ impl App {
                             raw,
                             targets: call_targets,
                             command: command.as_deref(),
+                            offer_mark: crate::ui::transcript::offer_card::mark_at(
+                                items, *hist_upto,
+                            ),
                             asked: &asked,
                             call_brief: call_brief.as_ref(),
                             answered: &answered,

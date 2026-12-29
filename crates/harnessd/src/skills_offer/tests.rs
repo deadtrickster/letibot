@@ -156,11 +156,8 @@ fn a_subject_in_none_of_the_skills_words_is_offered_by_the_second_tier() {
     );
     let made = offers.tail();
     let said = match &made[0] {
-        TranscriptItem::User { parts, .. } => match &parts[0] {
-            UserPart::Text { text } => text.clone(),
-            other => panic!("a text part, not {other:?}"),
-        },
-        other => panic!("a user-side item, not {other:?}"),
+        TranscriptItem::Notice { text, .. } => text.clone(),
+        other => panic!("an offer row, not {other:?}"),
     };
     assert!(said.contains("latex-presentation"), "{said}");
     assert!(said.contains("its meaning"), "{said}");
@@ -179,16 +176,13 @@ fn a_prompt_about_slides_composes_the_offer_of_the_slides_skill() {
     ));
     let made = offers.tail();
     assert_eq!(made.len(), 1, "{made:?}");
-    let TranscriptItem::User { parts, speaker } = &made[0] else {
+    let TranscriptItem::Notice {
+        kind: letibot_transcript::NoticeKind::Offer,
+        text,
+        ..
+    } = &made[0]
+    else {
         panic!("an offer is a user item: {made:?}")
-    };
-    assert_eq!(
-        speaker.clone(),
-        Speaker::Agent,
-        "the harness's own line, and it says so"
-    );
-    let UserPart::Text { text } = &parts[0] else {
-        panic!("text")
     };
     assert!(text.contains("latex-presentation"), "{text}");
     assert!(text.contains("action=\"load\""), "{text}");
@@ -843,13 +837,10 @@ fn the_log_says_which_score_earned_the_offer() {
 /// The one line this round's request carries, as the model reads it.
 fn tail_text(offers: &Offers) -> String {
     let tail = offers.tail();
-    let Some(TranscriptItem::User { parts, .. }) = tail.first() else {
-        panic!("an offer is a user item: {tail:?}")
+    let Some(TranscriptItem::Notice { text, .. }) = tail.first() else {
+        panic!("an offer is a notice row: {tail:?}")
     };
-    match &parts[0] {
-        UserPart::Text { text } => text.clone(),
-        other => panic!("a text part, not {other:?}"),
-    }
+    text.clone()
 }
 
 /// The latex fixture's subject, as an operator would ask for it.

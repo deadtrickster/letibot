@@ -76,16 +76,13 @@ fn a_brief_that_is_an_open_row_gets_the_offer() {
     assert!(offers.compose(&rows, BRIEF));
     let made = offers.tail();
     assert_eq!(made.len(), 1, "{made:?}");
-    let TranscriptItem::User { parts, speaker } = &made[0] else {
+    let TranscriptItem::Notice {
+        kind: letibot_transcript::NoticeKind::Offer,
+        text,
+        ..
+    } = &made[0]
+    else {
         panic!("an offer is a user item: {made:?}")
-    };
-    assert_eq!(
-        speaker.clone(),
-        Speaker::Agent,
-        "the harness's own line, and it says so"
-    );
-    let UserPart::Text { text } = &parts[0] else {
-        panic!("text")
     };
     assert!(text.contains(ROW), "{text}");
     assert!(text.contains("the child s-2"), "whose row it is: {text}");

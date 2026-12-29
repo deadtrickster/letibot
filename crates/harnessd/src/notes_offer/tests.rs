@@ -163,16 +163,13 @@ fn the_offer_is_one_line_in_the_harness_voice() {
 
     let tail = offers.tail();
     assert_eq!(tail.len(), 1, "one line, and one line only");
-    let TranscriptItem::User { speaker, parts } = &tail[0] else {
+    let TranscriptItem::Notice {
+        kind: letibot_transcript::NoticeKind::Offer,
+        text,
+        ..
+    } = &tail[0]
+    else {
         panic!("the tail is a user-side row: {:?}", tail[0]);
-    };
-    assert_eq!(
-        speaker.clone(),
-        Speaker::Agent,
-        "the harness's own line, never drawn as the operator's"
-    );
-    let UserPart::Text { text } = &parts[0] else {
-        panic!("a text part");
     };
     assert!(
         text.contains(&path.display().to_string()),
@@ -670,11 +667,8 @@ fn a_paraphrase_with_no_shared_word_is_offered_by_the_second_tier() {
     );
     let offered = offers.tail();
     let text = match &offered[0] {
-        TranscriptItem::User { parts, .. } => match &parts[0] {
-            UserPart::Text { text } => text.clone(),
-            other => panic!("a text part, not {other:?}"),
-        },
-        other => panic!("a user-side row, not {other:?}"),
+        TranscriptItem::Notice { text, .. } => text.clone(),
+        other => panic!("an offer row, not {other:?}"),
     };
     assert!(text.contains(&path.display().to_string()), "{text}");
     assert!(

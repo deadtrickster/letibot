@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use letibot_embeddings::Tier;
 use letibot_tokencore::store::{TodoItem, TodoStatus};
 use letibot_tools::similarity::Corpus;
-use letibot_transcript::{Speaker, TranscriptItem, UserPart};
+use letibot_transcript::offer::Offered;
+use letibot_transcript::{OfferKind, Speaker, TranscriptItem, UserPart};
 
 /// The score a row must reach to be offered, this caller's own floor.
 /// Above one shared term: a hint worth stopping for names more than a word.
@@ -46,28 +47,44 @@ pub struct Offer {
     pub score: f64,
 }
 
+/// A row's words as a card's headline holds them.
+fn short(content: &str) -> String {
+    const MAX: usize = 60;
+    let line = content.lines().next().unwrap_or_default();
+    match line.char_indices().nth(MAX) {
+        Some((cut, _)) => format!("{}…", line[..cut].trim_end()),
+        None => line.to_string(),
+    }
+}
+
 impl Offer {
     /// What a session is keyed by, so the same row is offered once however it is spelled out.
     fn key(&self) -> String {
         format!("{}\u{1f}{}", self.owner, self.content)
     }
 
+    /// What the row says of itself to a head.
+    fn offered(&self) -> Offered {
+        Offered {
+            offer: OfferKind::Todo,
+            target: self.content.clone(),
+            title: format!("todo offered: {} ({:.2})", short(&self.content), self.score),
+            score: self.score,
+            body: String::new(),
+        }
+    }
+
     /// The line the model is given. The harness files it as a row before the request goes, so the
     /// next round's body still begins with it.
     pub fn tail(&self) -> TranscriptItem {
-        TranscriptItem::User {
-            speaker: Speaker::Agent,
-            parts: vec![UserPart::Text {
-                text: format!(
-                    "[todo offer] this brief looks \
+        self.offered().row(format!(
+            "[todo offer] this brief looks \
                      like the open todo `{}`, owned by {} (similarity {:.2} of 1.00). If it is the \
                      same work, `todo_write` a row with a `needs` entry naming it, or wait on it, \
                      instead of starting it a second time. This is the harness's own line, \
                      not the operator's.",
-                    self.content, self.owner, self.score
-                ),
-            }],
-        }
+            self.content, self.owner, self.score
+        ))
     }
 }
 
