@@ -7,7 +7,7 @@ use super::*;
 /// The golden hash of the head this version ships: `system` + NUL + each tools JSON entry joined
 /// by NUL. A deliberate change to the base prompt or a tool schema updates this constant, so a
 /// stray per-session string in the head cannot pass unnoticed.
-const HEAD_SHA256_PIN: &str = "747a30a2587ac63a313aefc99c82d2eceae6d23103b9c1851b7f33e9268888d0";
+const HEAD_SHA256_PIN: &str = "0bdc2f24cd1caf3b0f8c62463393cd1e7e6eea637c99ac3842a104f3d752e1f3";
 
 struct Dir(std::path::PathBuf);
 
