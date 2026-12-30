@@ -2724,10 +2724,7 @@ pub fn tool_list() -> Vec<Value> {
         ),
         tool(
             "room_say",
-            "Say in a room or privately to a seat; `to` takes `name@box` or any form. In `host` \
-             (the box's own room) a session's line must name somebody - `@name` in the text, or \
-             `kind: announce` / `blocker` - an unaddressed one is refused there. The box's hardware \
-             and services belong to the seat `room_who` prints on that box's group: dm it.",
+            "Say in a room or privately to a seat; `to` takes `name@box` or any form.",
             json!({
                 "type": "object",
                 "properties": {
@@ -3743,7 +3740,7 @@ mod tests {
         })];
         let lines = super::who_lines(&rows, "s-a", &owners);
         assert!(
-            lines.contains(&"lab1: (GPUs + serving units owned by `lab1@lab1`)".to_string()),
+            lines.contains(&"lab1 (GPUs + serving units owned by `lab1@lab1`):".to_string()),
             "{lines:?}"
         );
         let none = super::who_lines(&[], "s-a", &[]);

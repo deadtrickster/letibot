@@ -472,7 +472,7 @@ fn the_who_sentence_draws_the_owner_on_its_box() {
     }];
     let drawn = who_sentence(&rows, "xmg1/s-a", &owners);
     assert!(
-        drawn.contains("xmg1: (GPUs + serving units owned by `lab2x1@lab2x1`)"),
+        drawn.contains("xmg1 (GPUs + serving units owned by `lab2x1@lab2x1`):"),
         "{drawn}"
     );
     // A box nobody declared an owner for keeps its bare group head: no clause, no invented name.
