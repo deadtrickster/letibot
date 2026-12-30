@@ -1054,6 +1054,7 @@ flags_table() {
 --dense                |more  |       |the Qwen 27B dense model, when the daemon STARTS
 --session -s           |more  |ID/NAME |reopen a particular session; `--session host` is the box's own agent
 --one-shot-budget       |more  |SPAN   |a one-shot's whole wall clock, its running jobs included: `6h` unless set; past it, exit 75 naming them
+--summary-json         |more  |PATH   |where a one-shot writes its summary: the session that answered, what it cost, how it ended
 --provider             |config|NAME   |`[default] provider` in ~/.config/letibot/providers.toml
 --model                |config|NAME   |`[default] model` in ~/.config/letibot/providers.toml
 --effort               |config|LEVEL  |off, low, medium, high, max: `effort = "high"` in that model's `[model._]` block, providers.toml
