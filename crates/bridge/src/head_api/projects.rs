@@ -2331,13 +2331,15 @@ repos = { lab2x1 = ["~/Projects/letibot/letibot", "~/Projects/rano/rano"] }
     }
 
     /// The keys this change adds, taken off again: what is left is the row a chat reads today.
+    /// `retain` rather than `remove`: `Map::remove` swaps the row's LAST entry into the hole, and
+    /// a reordered row is another string, which is what this compares.
     fn without_repos(mut row: Value) -> Value {
-        let o = row.as_object_mut().unwrap();
-        for key in ["repos", "id", "parent", "linked_repos", "checkouts"] {
-            o.remove(key);
-        }
+        const ADDED: [&str; 5] = ["repos", "id", "parent", "linked_repos", "checkouts"];
+        row.as_object_mut()
+            .unwrap()
+            .retain(|k, _| !ADDED.contains(&k.as_str()));
         for b in row["boxes"].as_array_mut().unwrap() {
-            b.as_object_mut().unwrap().remove("repos");
+            b.as_object_mut().unwrap().retain(|k, _| k != "repos");
         }
         row
     }
