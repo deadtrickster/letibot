@@ -10,8 +10,7 @@
 //! ```
 //!
 //! It answers what the harness decided: the sentence it would have appended, or a stop. A layer
-//! above it changes the decision; the budget and an interrupted turn are the host's rules, not this
-//! file's.
+//! above changes the decision; the budget and an interrupted turn are the host's rules.
 
 use letibot_guest_abi as abi;
 
