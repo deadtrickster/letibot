@@ -687,6 +687,41 @@ fn an_announcement_crosses_the_link_and_reaches_the_other_boxes_seat() {
     );
 }
 
+/// A Claude Code engine session is a letibot session whose session id is `claude-<uuid>` and not
+/// `s-<hex>`, and the seat the roster announces for it is `<host>/s-claude-<uuid>`. The author a
+/// line carried was the bare session id, which no box reads as a seat at all, so every line one of
+/// these seats said to another box was dropped there - no dm filed, no ask, no word back.
+#[test]
+fn a_claude_engine_session_reaches_a_seat_on_another_box() {
+    let identity = an_identity("aaaa1111bbbb");
+    let (a, b) = two_boxes("claude-engine", &identity, &identity, (true, true));
+    let engine = a.seat("claude-9f2c1a4e-7b3d-4c8a-9e1f-2d6b8a0c4e77");
+    let target = b.seat("s-b1");
+
+    engine.dm("claude-dm", "lab2/s-b1", "claude-dm: the board is yours");
+    let pushed = target.pushed(3_000);
+    let got = pushed
+        .iter()
+        .find(|m| m.text.contains("claude-dm"))
+        .unwrap_or_else(|| panic!("the far seat was pushed nothing: {pushed:?}"));
+    assert_eq!(
+        got.author, "s-claude-9f2c1a4e-7b3d-4c8a-9e1f-2d6b8a0c4e77@lab1",
+        "the author is the seat the roster announces, not the bare session id"
+    );
+
+    // The ask is the line the far box has to file to be able to answer it at all.
+    engine.ask("claude-ask", "lab2/s-b1", "which branch do I land on?");
+    let pushed = target.pushed(3_000);
+    let asked = pushed
+        .iter()
+        .find(|m| m.say_kind() == SayKind::Ask)
+        .unwrap_or_else(|| panic!("the far seat was pushed no ask: {pushed:?}"));
+    assert_eq!(
+        asked.author, "s-claude-9f2c1a4e-7b3d-4c8a-9e1f-2d6b8a0c4e77@lab1",
+        "the ask arrives from the seat that asked it"
+    );
+}
+
 /// A dm long enough to be filed as a record on the box that sent it still arrives WHOLE on the
 /// other box: a record's text stays where it was filed, so a reference to one would be a reference
 /// the far box cannot read - it printed `[record #N, N bytes: room read #N]` and the rest was gone.

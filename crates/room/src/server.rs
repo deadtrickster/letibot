@@ -8897,6 +8897,31 @@ impl Server {
                     true => me.id_held_for(&speaker.session),
                     false => seat_id,
                 };
+                // A session that sent no id is minted the one this box draws for it in the roster,
+                // `<host>/s-<session>`, HERE, before anything is filed under its name. That map is
+                // what `principal_of` reads, and `principal_of` is three things at once: the key its
+                // cursor and its asks are filed under, and the author every line of its carries over
+                // a link. A Claude Code engine session's name is `claude-<uuid>`, which the `s-`
+                // prefix rule could not derive, so its lines crossed signed with the bare session id
+                // - and a box that cannot read a seat in an author drops the line without a word.
+                let seat_id = match (seat_id.is_empty(), seat) {
+                    (true, Seat::Session) => {
+                        crate::SeatId::of_session(&me.seat_host(), &speaker.session).to_string()
+                    }
+                    _ => seat_id,
+                };
+                // The id is filed BEFORE anything is keyed by a name. `principal_of` reads this map,
+                // and what it answers is three things at once: the key the seat's cursor and its
+                // asks are filed under, and the author every line of its carries over a link - so a
+                // reconnect under another label comes back to the cursor it left, and the bound on
+                // principals is counted over the same spelling the mesh signs lines with.
+                if !seat_id.is_empty() {
+                    me.inner
+                        .ids_of
+                        .lock()
+                        .expect("the ids lock")
+                        .insert(speaker.session.clone(), seat_id.clone());
+                }
                 // A nick that is not a label is no label: the name it speaks as is drawn instead.
                 // And a label **another** live seat already answers to is dropped rather than taken:
                 // the hello is not the place to argue about a name, and its own `nick` frame is.
@@ -8959,15 +8984,8 @@ impl Server {
                 // The `Welcome` is the first queued frame and is written only once the connection
                 // is registered below: a client that has read it may say to this name at once.
                 let _ = outbox.try_send(answer.response.clone());
-                // A seat's cursor is keyed by its id, and its id is what its `Hello` said: a
-                // reconnect under another label comes back to the cursor it left.
-                if !seat_id.is_empty() {
-                    me.inner
-                        .ids_of
-                        .lock()
-                        .expect("the ids lock")
-                        .insert(speaker.session.clone(), seat_id.clone());
-                }
+                // A seat's cursor is keyed by its id - filed above, before the `Hello` was answered,
+                // so the cursor, the principal bound and the shipped author never disagree.
                 let principal = me.principal_of(&speaker.session);
                 // One chat lock for what the seat missed AND its registration for live pushes: a
                 // line said between the two would be pushed live and told again in the digest.
