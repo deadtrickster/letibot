@@ -2085,7 +2085,7 @@ fn the_host_room_refuses_a_line_that_names_nobody() {
     let other = seat(&server, "s-other", A, Seat::Session);
     let op = seat(&server, OPERATOR, "", Seat::Operator);
     let why = refused(peer.say("1", HOST_ROOM, "the build is green"));
-    assert_eq!(why, Refused::HostRoomUnaddressed);
+    assert_eq!(why, Refused::HostRoomUnaddressed { owner: None });
     assert!(why.to_string().contains("@name"), "{why}");
     server.flush_signals();
     assert_eq!(server.scorecard().counts.get("host_room_refused"), Some(&1));
@@ -2464,4 +2464,169 @@ fn the_seats_a_peer_announced_outlive_a_restart_and_are_bounded() {
         stale.peer_seats("lab2").is_none(),
         "forgotten, not just aged"
     );
+}
+
+/// The note a `Said` carries and who it woke: what the room tells the sender about a line it did
+/// not refuse.
+fn said_note(r: Response) -> (String, Vec<String>) {
+    match r {
+        Response::Said { note, woke, .. } => (note, woke),
+        other => panic!("expected the line to be said: {other:?}"),
+    }
+}
+
+fn owner(host: &str, owner: &str, owns: &str) -> letibot_room::wire::BoxOwner {
+    letibot_room::wire::BoxOwner {
+        host: host.into(),
+        owner: owner.into(),
+        owns: owns.into(),
+    }
+}
+
+/// The `who` answer carries who owns each box its rows are on: a seat asking whose GPUs these are
+/// reads it beside the box, instead of concluding from a roster of strangers that nobody owns them.
+#[test]
+fn who_names_the_owner_of_each_box_it_shows() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let here = seat(&server, "s-here", A, Seat::Session);
+    server.with_box_owners([
+        owner("lab2x1", "letibot@lab2x1", "GPUs + serving units"),
+        // A box no row is on: not answered, because the clause would be about nobody.
+        owner("xmg9", "s-there@xmg9", ""),
+    ]);
+    let boxes = match here.call(Request::Who { all: false }) {
+        Response::Who { boxes, .. } => boxes,
+        other => panic!("who: {other:?}"),
+    };
+    assert_eq!(boxes.len(), 1, "{boxes:?}");
+    assert_eq!(boxes[0].host, "lab2x1");
+    assert_eq!(
+        boxes[0].clause(),
+        "GPUs + serving units owned by `letibot@lab2x1`"
+    );
+    // A box declared twice keeps the first row: the coordinator hands in this box's `[local]` line
+    // before the `[host.X]` tables, and the box's own word about itself wins.
+    server.with_box_owners([
+        owner("lab2x1", "letibot@lab2x1", "GPUs"),
+        owner("lab2x1", "somebody@elsewhere", "everything"),
+    ]);
+    assert_eq!(
+        server.box_owner("lab2x1").expect("an owner").owns,
+        "GPUs",
+        "the first row for a box is the one kept"
+    );
+}
+
+/// The host-room refusal is where a seat most often asks about the machine, and the seat that owns
+/// the machine is usually on another box: the refusal that names it turns a dead end into a dm.
+#[test]
+fn the_host_room_refusal_names_the_seat_that_owns_the_box() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let peer = seat(&server, "s-asker", A, Seat::Session);
+    server.with_box_owners([owner("lab2x1", "letibot@lab2x1", "GPUs + serving units")]);
+    let why = refused(peer.say("1", HOST_ROOM, "who owns the GPUs on this box?"));
+    assert_eq!(
+        why,
+        Refused::HostRoomUnaddressed {
+            owner: Some(owner("lab2x1", "letibot@lab2x1", "GPUs + serving units")),
+        }
+    );
+    let said = why.to_string();
+    assert!(said.contains("@name"), "the rule is still said: {said}");
+    assert!(
+        said.contains("GPUs + serving units owned by `letibot@lab2x1`"),
+        "{said}"
+    );
+    assert!(said.contains("dm `letibot@lab2x1`"), "{said}");
+}
+
+/// A line that woke nobody is not a plain success. The note says the two things the poster cannot
+/// tell from `woke: nobody` - whether anybody will read the line at all, and whom to reach now -
+/// and names the fleet room to a seat that speaks for a person and could reach another box.
+#[test]
+fn a_line_that_woke_nobody_names_whom_to_reach() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let solo = seat(&server, "s-solo", A, Seat::Session);
+    server.with_box_owners([owner("lab2x1", "letibot@lab2x1", "GPUs + serving units")]);
+    let (note, woke) = said_note(solo.say("1", "", "the run is finished and the tree is clean"));
+    assert!(woke.is_empty(), "{woke:?}");
+    assert!(note.contains("no live seat reads"), "{note}");
+    assert!(
+        note.contains("dm them — lab2x1: GPUs + serving units owned by `letibot@lab2x1`"),
+        "{note}"
+    );
+    assert!(note.contains("`fleet`"), "{note}");
+}
+
+/// With no owner declared the note does not invent one: it says to ask the operator.
+#[test]
+fn a_line_that_woke_nobody_without_an_owner_asks_the_operator() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let solo = seat(&server, "s-lone", A, Seat::Session);
+    let (note, woke) = said_note(solo.say("1", "", "the tree is rebased on the tip"));
+    assert!(woke.is_empty(), "{woke:?}");
+    assert!(note.contains("no live seat reads"), "{note}");
+    assert!(note.contains("ask the operator"), "{note}");
+    assert!(!note.contains("owned by"), "{note}");
+}
+
+/// A note said in a room of live seats is a different truth: the line will be read, at the next
+/// turn, and nobody was woken to answer it.
+#[test]
+fn a_note_said_where_seats_are_live_says_it_is_a_note() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let a = seat(&server, "s-note-a", A, Seat::Session);
+    let b = seat(&server, "s-note-b", A, Seat::Session);
+    let (note, woke) = said_note(a.call(Request::Say {
+        id: "1".into(),
+        room: String::new(),
+        text: "the migration is done".into(),
+        to: None,
+        thread: None,
+        refs: Vec::new(),
+        attachments: Vec::new(),
+        kind: letibot_room::SayKind::Fyi,
+    }));
+    assert!(woke.is_empty(), "{woke:?}");
+    assert!(note.contains("the 1 live seat(s)"), "{note}");
+    assert!(note.contains("hold it as a note"), "{note}");
+    // The other seat takes it as a note, and the line is in the room either way.
+    assert_eq!(b.next().text, "the migration is done");
+}
+
+/// A package is not pointed at the fleet room: it is not a seat that room takes, and pointing a
+/// seat at a room that refuses it is the same lie the note exists to end. A bridge is.
+#[test]
+fn the_fleet_room_is_named_only_to_a_seat_it_would_take() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let pkg = seat(&server, "s-pkg", A, Seat::Session);
+    // The tree says who drives it: that is what makes it a package rather than a seat of its own.
+    tell(
+        &pkg,
+        vec![letibot_room::Member {
+            session: "s-pkg".into(),
+            label: "s-pkg".into(),
+            handle: "s-pkg".into(),
+            group: letibot_room::Group::Sub,
+            parent: Some("s-lead".into()),
+            starter: None,
+            depth: 1,
+            live: true,
+        }],
+    );
+    let (note, woke) = said_note(pkg.say("1", "", "the crate compiles and its tests pass"));
+    assert!(woke.is_empty(), "{woke:?}");
+    assert!(!note.contains("fleet"), "a package: {note}");
+    assert!(note.contains("no live seat reads"), "{note}");
+
+    let bridge = seat(&server, "cc@alpha", B, Seat::External);
+    let (note, woke) = said_note(bridge.say("2", "", "the build is green on this box"));
+    assert!(woke.is_empty(), "{woke:?}");
+    assert!(note.contains("`fleet`"), "a bridge: {note}");
 }

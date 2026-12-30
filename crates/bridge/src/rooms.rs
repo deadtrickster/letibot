@@ -2724,7 +2724,10 @@ pub fn tool_list() -> Vec<Value> {
         ),
         tool(
             "room_say",
-            "Say in a room or privately to a seat; `to` takes `name@box` or any form.",
+            "Say in a room or privately to a seat; `to` takes `name@box` or any form. In `host` \
+             (the box's own room) a session's line must name somebody - `@name` in the text, or \
+             `kind: announce` / `blocker` - an unaddressed one is refused there. The box's hardware \
+             and services belong to the seat `room_who` prints on that box's group: dm it.",
             json!({
                 "type": "object",
                 "properties": {
@@ -3170,7 +3173,8 @@ fn with_lines(link: &RoomLink, mut reply: Value) -> Value {
         Some("who") => {
             let you = reply["you"].as_str().unwrap_or("");
             let rows = reply["rows"].as_array().cloned().unwrap_or_default();
-            who_lines(&rows, you)
+            let owners = reply["boxes"].as_array().cloned().unwrap_or_default();
+            who_lines(&rows, you, &owners)
         }
         _ => reply["rows"]
             .as_array()
@@ -3187,8 +3191,14 @@ fn with_lines(link: &RoomLink, mut reply: Value) -> Value {
 }
 
 /// The `who` answer as lines: grouped by box, one line each `name@box · doing`, the caller's own
-/// row marked `(you)`.
-fn who_lines(rows: &[Value], you: &str) -> Vec<String> {
+/// row marked `(you)`, and each box's declared owner drawn on its group head.
+fn who_lines(rows: &[Value], you: &str, owners: &[Value]) -> Vec<String> {
+    // Read back into the room's own type: the clause is the room's wording, and a second copy of it
+    // here is a second thing that can disagree with the first.
+    let owners: Vec<letibot_room::wire::BoxOwner> = owners
+        .iter()
+        .filter_map(|row| serde_json::from_value(row.clone()).ok())
+        .collect();
     let mut order: Vec<String> = Vec::new();
     let mut by_box: std::collections::BTreeMap<String, Vec<String>> =
         std::collections::BTreeMap::new();
@@ -3227,7 +3237,14 @@ fn who_lines(rows: &[Value], you: &str) -> Vec<String> {
     }
     let mut lines = vec![format!("{} live seat(s):", rows.len())];
     for head in order {
-        lines.push(format!("{head}:"));
+        // Whose hardware and services the box runs: "who owns this box's GPUs" is a question no
+        // seat row answers, and the operator said it once in `hosts.toml`.
+        let owner = owners
+            .iter()
+            .find(|row| row.host == head)
+            .map(|row| format!(" ({})", row.clause()))
+            .unwrap_or_default();
+        lines.push(format!("{head}{owner}:"));
         lines.extend(by_box.remove(&head).unwrap_or_default());
     }
     lines
@@ -3702,14 +3719,15 @@ fn write_mark(path: &Path, instance: Option<u64>, seq: u64) {
 mod tests {
 
     /// `who` lines are grouped by box, one per live seat with its printed handle and what it is
-    /// doing, and the caller's own row is marked `(you)`.
+    /// doing, the caller's own row is marked `(you)`, and a box whose operator declared an owner
+    /// carries that owner on its group head.
     #[test]
     fn who_lines_group_by_box_and_mark_your_row() {
         let rows = vec![
             serde_json::json!({"name": "rano@lab2", "id": "lab2/s-b1", "seat_id": "lab2/s-b1", "doing": "the gate"}),
             serde_json::json!({"name": "db-fuzz@lab1", "id": "s-a", "seat_id": "lab1/s-a", "doing": ""}),
         ];
-        let lines = super::who_lines(&rows, "s-a");
+        let lines = super::who_lines(&rows, "s-a", &[]);
         assert_eq!(lines[0], "2 live seat(s):");
         assert!(
             lines.contains(&"  rano@lab2 · the gate".to_string()),
@@ -3719,7 +3737,16 @@ mod tests {
             lines.iter().any(|l| l == "  db-fuzz@lab1 (you)"),
             "{lines:?}"
         );
-        let none = super::who_lines(&[], "s-a");
+        assert!(lines.contains(&"lab1:".to_string()), "{lines:?}");
+        let owners = vec![serde_json::json!({
+            "host": "lab1", "owner": "lab1@lab1", "owns": "GPUs + serving units"
+        })];
+        let lines = super::who_lines(&rows, "s-a", &owners);
+        assert!(
+            lines.contains(&"lab1: (GPUs + serving units owned by `lab1@lab1`)".to_string()),
+            "{lines:?}"
+        );
+        let none = super::who_lines(&[], "s-a", &[]);
         assert_eq!(none, vec!["no live seats".to_string()]);
     }
 

@@ -73,6 +73,14 @@ pub struct Host {
     /// absolute path they are handed and a shared build cache can hit. Off by default: it moves
     /// every path a session's tools are given, so it is the operator's decision per machine.
     pub stable_paths: bool,
+    /// Who to ask about this machine's hardware and long-running services: `owner` in
+    /// `hosts.toml`, a seat handle `name@box`. The roster says who is live, never whose GPUs those
+    /// are — the seat that owns a box usually runs on another box — so this is the one fact about a
+    /// machine a seat cannot read off the room.
+    pub owner: Option<String>,
+    /// What that seat owns there, in the operator's words: `owns` in `hosts.toml`, e.g. `GPUs +
+    /// serving units`. Empty is the whole box, and a reader then says only who owns it.
+    pub owns: String,
 }
 
 /// Toolchains through `mise`, which is how the operator's machines are set up. `mise` is not on a
@@ -127,9 +135,12 @@ impl Host {
 /// user     = "dead"
 /// key      = "~/.config/letibot/keys/lab2x1"
 /// root     = "~/letibot-remote"
+/// owner    = "lab2x1@lab2x1"   # whose GPUs and serving units these are
+/// owns     = "GPUs + serving units"
 ///
 /// [local]
 /// never_touch = ["etcd", "pgfuzz"]
+/// owner       = "lab2x1@lab2x1"
 /// ```
 ///
 /// A missing file means no hosts, and that is not a fault: a box that places
@@ -143,12 +154,17 @@ pub struct Hosts {
     local: LocalBox,
 }
 
-/// The `[local]` table: what this box's owner keeps for themselves.
+/// The `[local]` table: what this box's owner keeps for themselves, and who owns the box.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LocalBox {
-    /// What letibot must never signal, stop or remove on this machine. One key, because it is the
-    /// only question a process-record check can ask about a box that is not a placement.
+    /// What letibot must never signal, stop or remove on this machine.
     pub never_touch: Vec<String>,
+    /// Who to ask about this box's hardware and services: `owner`, a seat handle `name@box`. A
+    /// seat working on this box asks the room about the box it is standing on, and that is a
+    /// question the live roster cannot answer — the owner is usually elsewhere.
+    pub owner: Option<String>,
+    /// What that seat owns here, in the operator's words. Empty is the whole box.
+    pub owns: String,
 }
 
 impl LocalBox {
@@ -202,7 +218,7 @@ impl Hosts {
         }
     }
 
-    /// The file's grammar, and its refusals: `[host.NAME]` tables of thirteen keys, refused by name
+    /// The file's grammar, and its refusals: `[host.NAME]` tables of fifteen keys, refused by name
     /// when unknown, stated twice, or not one line of quoted strings. Nothing beyond the grammar is
     /// validated here; whether a host may be used is asked when it is used ([`Ssh::connect`]), and
     /// whether its build wrapper, cargo home and fixed paths are really there is asked when a
@@ -247,15 +263,18 @@ impl Hosts {
         let mut local = LocalBox::default();
         for (sec, kv) in sections {
             // `[local]` is THIS box, and it is read before `[host....]` because it is not one: this
-            // section names what the machine underneath the daemon keeps for itself. One key, refused
-            // by name, because a `never_tuch` typo would leave the operator's workload unprotected.
+            // section names what the machine underneath the daemon keeps for itself, and who owns it.
+            // Every key is refused by name, because a `never_tuch` typo would leave the operator's
+            // workload unprotected and an `ower` typo would leave a seat asking strangers.
             if sec == "local" {
-                if let Some(key) = kv.keys().find(|k| k.as_str() != "never_touch") {
+                const LOCAL_KEYS: &[&str] = &["never_touch", "owner", "owns"];
+                if let Some(key) = kv.keys().find(|k| !LOCAL_KEYS.contains(&k.as_str())) {
                     return Err(format!(
-                        "`[local].{key}` is not a key this section has: never_touch. `[local]` \
-                         declares what letibot must never signal, stop or remove on the machine \
-                         the daemon runs on — nothing else about this box is a placement, so \
-                         there is nothing else to say here."
+                        "`[local].{key}` is not a key this section has: {}. `[local]` declares \
+                         what letibot must never signal, stop or remove on the machine the daemon \
+                         runs on and who owns that machine's hardware and services — nothing else \
+                         about this box is a placement, so there is nothing else to say here.",
+                        LOCAL_KEYS.join(", ")
                     ));
                 }
                 local.never_touch = match kv.get("never_touch") {
@@ -267,6 +286,14 @@ impl Hosts {
                     })?,
                     None => Vec::new(),
                 };
+                local.owner = match kv.get("owner") {
+                    Some(raw) => Some(owner_handle("local", raw)?),
+                    None => None,
+                };
+                local.owns = kv
+                    .get("owns")
+                    .map(|v| v.trim().trim_matches('"').trim().to_string())
+                    .unwrap_or_default();
                 continue;
             }
             let Some(raw_name) = sec.strip_prefix("host.") else {
@@ -381,6 +408,11 @@ impl Hosts {
                     sccache_dir: get("sccache_dir").map(str::to_string),
                     cargo_home: get("cargo_home").map(str::to_string),
                     stable_paths,
+                    owner: match kv.get("owner") {
+                        Some(raw) => Some(owner_handle(&format!("host.{name}"), raw)?),
+                        None => None,
+                    },
+                    owns: get("owns").unwrap_or("").to_string(),
                     name,
                 },
             );
@@ -414,6 +446,31 @@ impl Hosts {
 
     pub fn names(&self) -> Vec<String> {
         self.hosts.keys().cloned().collect()
+    }
+
+    /// Who owns which box's hardware and services, as the operator wrote it: `[local]` for the box
+    /// the daemon runs on — keyed by `this_box`, the half of a seat id that box is named by, which
+    /// this file cannot know — and every `[host.X]` that declares one. A box with no `owner` line is
+    /// simply absent: a reader then says "ask the operator" rather than inventing a name.
+    pub fn owners(&self, this_box: &str) -> Vec<DeclaredOwner> {
+        let mut out = Vec::new();
+        if let Some(owner) = self.local.owner.clone() {
+            out.push(DeclaredOwner {
+                host: this_box.to_string(),
+                owner,
+                owns: self.local.owns.clone(),
+            });
+        }
+        for host in self.hosts.values() {
+            if let Some(owner) = host.owner.clone() {
+                out.push(DeclaredOwner {
+                    host: host.name.clone(),
+                    owner,
+                    owns: host.owns.clone(),
+                });
+            }
+        }
+        out
     }
 
     /// Every declared host's placement root as THIS box can name it, `~/` expanded: the directories
@@ -455,12 +512,23 @@ impl Hosts {
              cargo home, shared by every session placed there so one fetch and one compile cache \
              serve them all, and not a session's own data) and `stable_paths` (`true` mounts every \
              session's checkout and build directory at the same two fixed names, so two sessions \
-             on that machine share one build cache). The machine \
-             this daemon runs on has a section of its own — `[local]` with `never_touch` — which \
-             is what a process record with no host is checked against.",
+             on that machine share one build cache), `owner` (the seat to ask about this machine's \
+             hardware and long-running services, a handle such as `lab2x1@lab2x1`) and `owns` (what \
+             that seat owns there, in the operator's words; empty is the whole box). The machine \
+             this daemon runs on has a section of its own — `[local]` with `never_touch`, `owner` \
+             and `owns` — which is what a process record with no host is checked against.",
             hosts_file().display()
         )
     }
+}
+
+/// One box's declared owner, in the shape the room is handed it in: the box as a seat id's half
+/// spells it, the seat to ask, and what that seat owns there (empty is the whole box).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeclaredOwner {
+    pub host: String,
+    pub owner: String,
+    pub owns: String,
 }
 
 /// The keys a `[host.NAME]` table may carry. Anything else is refused by name: this file decides
@@ -480,6 +548,8 @@ const HOST_KEYS: &[&str] = &[
     "sccache_dir",
     "cargo_home",
     "stable_paths",
+    "owner",
+    "owns",
 ];
 
 /// The three keys a placement reads for its builds. Named once: the note that says one was skipped,
@@ -506,6 +576,20 @@ fn path_list(raw: &str) -> Option<Vec<String>> {
         out.push(unquoted.to_string());
     }
     Some(out)
+}
+
+/// `owner` in `hosts.toml`: a seat handle, `name@box`. Refused without the `@` rather than kept as
+/// free text — the sentence this fact feeds ends in "dm `lab2x1@lab2x1`", and half a handle is a
+/// sentence nobody can send.
+fn owner_handle(section: &str, raw: &str) -> Result<String, String> {
+    let v = raw.trim().trim_matches('"').trim();
+    if v.contains('@') && !v.starts_with('@') && !v.ends_with('@') {
+        return Ok(v.to_string());
+    }
+    Err(format!(
+        "`{section}.owner` is a seat handle in quotes — `owner = \"lab2x1@lab2x1\"` — and `{raw}` \
+         is not one: the seat's name before `@`, the box after it."
+    ))
 }
 
 /// `~/x` in a key path, expanded here, because it names a file on this machine.

@@ -104,12 +104,12 @@ fn room_schema(beat: &str) -> ToolSchema {
         TOOL,
         format!(
             "The rooms. TAG is a lock: one claim; `rule` the arbiter's. `say`: `to` dm, \
-             `@name` mention (wake); `fyi` only named. Answer a dm in it. `ask` path/topic; \
-             `answer`/`decline` settle. `own` scope; renew; `hand` waits `accept`. `status` \
-             line; expires. `rooms`; `archive`/`unarchive` hides/shows; `roster` lists a \
-             room; `who` lists live seats as `name@box · doing` (`all`: stopped, \
-             gatekeepers, bridges). Addressing: one handle `name@box`; nick, title, id, \
-             `box/name`, `cc@folder` all resolve. `host`: `@name` or `kind: announce`. \
+             `@name` mention (wake); `fyi` only named. `host`: name `@name` or be \
+             `announce`/`blocker`, else refused; `who` names each box's owner. Answer a dm in it. \
+             `ask` path/topic; `answer`/`decline` settle. `own` scope; renew; `hand` waits \
+             `accept`. `status` line; expires. `rooms`; `archive`/`unarchive` hides/shows; \
+             `roster` lists a room; `who` lists live seats as `name@box · doing`. Addressing: \
+             `name@box`; nick, title, id, `box/name`, `cc@folder` all resolve. \
              {beat} {STANDING_RULE}"
         ),
         json!({
@@ -1161,6 +1161,25 @@ mod tests {
         assert!(s.description.len() <= 800, "{} bytes", s.description.len());
         assert!(params <= 2450, "{params} bytes of parameters");
         assert!(!s.description.contains('\u{2014}'), "no em dash");
+    }
+
+    /// The host room's rule is said where a seat reads before its first call, and the box's owner
+    /// is named as readable: a seat that found the rule by being refused spent a round trip in the
+    /// box's room, and one that found no owner in `who` concluded that nobody owned the box.
+    #[test]
+    fn the_description_says_what_the_host_room_takes_and_where_the_owner_is() {
+        let s = RoomTool::new(Arc::new(NoRoom)).schema();
+        assert!(
+            s.description.contains("`host`: name `@name`"),
+            "{}",
+            s.description
+        );
+        assert!(s.description.contains("else refused"), "{}", s.description);
+        assert!(
+            s.description.contains("`who` names each box's owner"),
+            "{}",
+            s.description
+        );
     }
 
     /// The ownership verbs need their scope, and a hand its receiver, before the room is asked.

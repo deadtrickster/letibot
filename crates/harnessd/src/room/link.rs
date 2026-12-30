@@ -2063,7 +2063,7 @@ fn answer_sentence(response: &Response, me: &str) -> Result<String, String> {
             )
         }
         Response::Marks { room, rows } => format!("{} marked message(s) in [{room}]", rows.len()),
-        Response::Who { rows, you } => who_sentence(rows, you),
+        Response::Who { rows, you, boxes } => who_sentence(rows, you, boxes),
         Response::Mesh {
             peering,
             boxes,
@@ -2221,7 +2221,11 @@ fn or_none(words: &[String]) -> String {
     }
 }
 
-fn who_sentence(rows: &[letibot_room::chat::Presence], you: &str) -> String {
+fn who_sentence(
+    rows: &[letibot_room::chat::Presence],
+    you: &str,
+    owners: &[letibot_room::wire::BoxOwner],
+) -> String {
     if rows.is_empty() {
         return "no live seats".to_string();
     }
@@ -2248,7 +2252,14 @@ fn who_sentence(rows: &[letibot_room::chat::Presence], you: &str) -> String {
             true => "other".to_string(),
             false => host,
         };
-        s.push_str(&format!("\n{head}:"));
+        // Whose hardware and services the box runs, where the operator wrote one down: a seat
+        // asking who owns this box's GPUs reads it beside the box instead of guessing.
+        let owner = owners
+            .iter()
+            .find(|row| row.host == host)
+            .map(|row| format!(" ({})", row.clause()))
+            .unwrap_or_default();
+        s.push_str(&format!("\n{head}{owner}:"));
         for l in lines {
             s.push('\n');
             s.push_str(&l);

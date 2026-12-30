@@ -665,6 +665,34 @@ pub struct PeeredBox {
     pub last_error: String,
 }
 
+/// Who owns one box's hardware and long-running services: the operator's `owner` line for that
+/// host in `hosts.toml`, handed to the coordinator at its start. The room neither stores nor
+/// derives it — it is the one fact the roster cannot answer, because the seat that owns a box's
+/// GPUs is usually a seat on another box.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BoxOwner {
+    /// The box as a seat id's half spells it: `xmg1`.
+    pub host: String,
+    /// The seat to ask, printed the way `room_who` prints a seat: `lab2x1@lab2x1`.
+    pub owner: String,
+    /// What that seat owns there, in the operator's words: `GPUs + serving units`. Empty is the
+    /// whole box, and a reader then says only who owns it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub owns: String,
+}
+
+impl BoxOwner {
+    /// `GPUs + serving owned by `lab2x1@lab2x1``, or `owned by `lab2x1@lab2x1`` with nothing
+    /// declared. One clause, because three readers draw it: the two `who` renderers and the note.
+    pub fn clause(&self) -> String {
+        if self.owns.is_empty() {
+            format!("owned by `{}`", self.owner)
+        } else {
+            format!("{} owned by `{}`", self.owns, self.owner)
+        }
+    }
+}
+
 impl Request {
     /// The correlation id, when the frame has one. A read has none, and neither has `hello`: a read
     /// is not a verb and cannot be acted on twice.
@@ -958,6 +986,11 @@ pub enum Response {
         rows: Vec<crate::chat::Presence>,
         #[serde(default)]
         you: String,
+        /// Who owns each box's hardware and services, for the boxes in `rows` whose operator
+        /// declared one. A reader draws it on that box's group: "who do I ask about this box's
+        /// GPUs" is a question no seat row answers.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        boxes: Vec<BoxOwner>,
     },
     /// The answer to [`Request::Mesh`]: each box this coordinator peers with, and its own beacon.
     Mesh {
