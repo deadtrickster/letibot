@@ -2366,6 +2366,21 @@ impl Harness {
                 }
             }
         }
+        // The head this turn sends, against the head the turn before sent. Whatever moved it — an
+        // allowed re-seat, a late tier re-read, a door that renders the effort word differently —
+        // this is the line that says where the bytes part, so the cost of a moved prefix is never
+        // again only a slow turn.
+        self.watch_prompt_prefix();
+        // Guidance from a build this session was not seated with, said here rather than carried
+        // onto: the conversation keeps its bytes and the fold takes the new ones. It joins the
+        // opening rows the same way the note news does, before the words that started the turn.
+        if let Some(said) = self.rules_move_news() {
+            self.trail.say(Speaker::Agent, &said, Some(Instant::now()));
+            match items.iter_mut().find(|row| is_restart_notice(row)) {
+                Some(row) => append_as_a_paragraph(row, &said),
+                None => items.insert(0, agent_said(&said)),
+            }
+        }
         // What moved under the first turn's context since it was sent: said here, before the words,
         // because the text up there is in the server's cache and is never rewritten.
         let late = self.late_news();

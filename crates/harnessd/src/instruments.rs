@@ -88,6 +88,12 @@ impl TurnMeter {
         NOW.with(|n| n.borrow_mut().insert(session.to_string(), (None, 0)));
     }
 
+    /// The resident count and window the last turn was begun with. For a site that runs at the top
+    /// of a turn, before `begin` has stamped this one: the numbers the conversation last showed.
+    pub fn last_fill(&self) -> Option<(u64, u64)> {
+        self.fill
+    }
+
     /// The wake's cause, said before the turn it causes begins ([`wake`]).
     pub fn cause(&mut self, cause: &str) {
         self.cause = Some(cause.to_string());
