@@ -218,6 +218,12 @@ fn notice_parts(
             // brief, usually: drawn as the prose it is, under the row naming who spoke
             // (see `parent_rows`).
             out.extend(lines.into_iter().map(|l| (l, None)));
+        } else if let Some(line) =
+            crate::ui::transcript::notice_card::room_card_line(&card, part, cols)
+        {
+            // The room's line, and the card holds it: this head's direction clause on the head, so
+            // a message aimed at this seat does not leave the reader to guess (see `room_card_line`).
+            out.push((line, None));
         } else {
             out.push((card.cut(cols), None));
         }

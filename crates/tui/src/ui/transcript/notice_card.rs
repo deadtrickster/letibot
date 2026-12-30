@@ -93,6 +93,7 @@ pub(crate) fn room_rows(text: &str, cols: usize, card: &Card) -> Option<Vec<Card
         return None;
     }
     let (head, body) = readers::room_chat(text)?;
+    let head = room_addressed(head, text);
     let text = trim_to(&format!("{head} · {CLICK}"), cols);
     let accent = (text.len() >= head.len()).then_some((0..head.len(), Role::Info));
     let mut out = vec![CardLine { text, accent }];
@@ -108,6 +109,39 @@ pub(crate) fn room_rows(text: &str, cols: usize, card: &Card) -> Option<Vec<Card
         }
     }
     Some(out)
+}
+
+/// The head with this head's direction clause on it: a message the room aimed at the seat reading
+/// it says `→ you`, because a row that names the author and the room still leaves the reader to
+/// work out whether it was meant for them. The clause goes after the room's name, where the card
+/// has already said who and where.
+fn room_addressed(head: String, text: &str) -> String {
+    if letibot_plugin::card::readers::room_addresses_you(text) {
+        format!("{head} → you")
+    } else {
+        head
+    }
+}
+
+/// The card's one line for a room message, with the direction clause on it (see `room_addressed`).
+/// `None` when the line is not one aimed at this seat, or is not the readers' room line the clause
+/// fits - and the caller draws the card as the reader wrote it.
+pub(crate) fn room_card_line(card: &Card, text: &str, cols: usize) -> Option<CardLine> {
+    let (head, _) = letibot_plugin::card::readers::room_chat(text)?;
+    let with = room_addressed(head.clone(), text);
+    if with == head || !card.line.starts_with(&head) {
+        return None;
+    }
+    // The accent is the head's own clause at the front of the line, and the clause goes after it.
+    Some(
+        Card {
+            line: format!("{with}{}", &card.line[head.len()..]),
+            accent: card.accent.clone(),
+            role: card.role,
+            title: card.title.clone(),
+        }
+        .cut(cols),
+    )
 }
 
 /// What a parent said to this child, and who to say named it: the tag the daemon writes for its
