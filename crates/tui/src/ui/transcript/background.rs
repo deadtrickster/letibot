@@ -74,7 +74,15 @@ pub(crate) fn note_word(it: &SnapshotItem) -> Option<&'static str> {
     // a session's message, and everything else - and the question card first, which is never
     // background.
     if letibot_plugin::card::readers::is_room_line(&text) {
-        return Some("room");
+        // A message the room aimed at THIS seat (`to dm`, `to you`, `to @you`) is the one thing a
+        // reader came back to the pane for: it is not a background update, and it ends the run the
+        // way the person's own prompt does. The room talking past the reader - `to all`, a digest -
+        // folds, as it always did.
+        return if letibot_plugin::card::readers::room_addresses_you(&text) {
+            None
+        } else {
+            Some("room")
+        };
     }
     if text.starts_with(ASKED) {
         return None;
