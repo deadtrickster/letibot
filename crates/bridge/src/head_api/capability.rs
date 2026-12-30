@@ -27,6 +27,11 @@ pub fn add_to(row: &mut Value, view: &Value) {
         Some("waiting") => row["waiting_on"] = view["on"].clone(),
         _ => {}
     }
+    // The cards the seat is sitting on, as a count and never their contents: a seat that is idle
+    // with two questions on it is idle waiting for a person, and a list says how many.
+    if let Some(cards) = view["cards"].as_array().filter(|cards| !cards.is_empty()) {
+        row["operator_cards"] = json!(cards.len());
+    }
 }
 
 /// `ctx` and `at_wall` for a local session, from the store's last measurement. Nothing is added
@@ -61,6 +66,30 @@ pub fn local_session(seat_id: &str, host: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A seat between turns with cards on it says how many, and stays what its facts said it was:
+    /// idle, not held. The cards themselves never leave its own box.
+    #[test]
+    fn a_seat_with_cards_on_it_says_how_many() {
+        let mut row = json!({});
+        add_to(
+            &mut row,
+            &json!({
+                "state": "idle",
+                "says": "idle 30s · 2 operator cards",
+                "cards": [{"kind": "approval"}, {"kind": "answer"}],
+            }),
+        );
+        assert_eq!(row["state"], "idle");
+        assert_eq!(row["can_act"], true);
+        assert_eq!(row["operator_cards"], 2);
+        let mut clear = json!({});
+        add_to(&mut clear, &json!({"state": "idle", "says": "idle 30s"}));
+        assert!(
+            clear.get("operator_cards").is_none(),
+            "no cards, no key: {clear}"
+        );
+    }
 
     #[test]
     fn a_limited_seat_cannot_act_and_says_until_when() {

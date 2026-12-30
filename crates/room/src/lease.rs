@@ -370,6 +370,13 @@ pub fn coordinator_session(host_key: &str) -> String {
     format!("s-room-{host_key}")
 }
 
+/// Whether an id is the coordinator's own (`s-room-<host key>`) or one of the agents it dials in
+/// for a tag (`s-room-<host key>-<slug>`). These are the room's infrastructure: nobody started
+/// them, and a listing of who is working hides them by default.
+pub fn is_coordinator_session(session: &str) -> bool {
+    session.starts_with("s-room-")
+}
+
 /// One tag's own agent, derived from the owner's id and the tag: `s-room-<host key>-<slug>`. The
 /// slug is an escape and not a sanitisation, so `8 gb` and `8-gb` stay two agents.
 pub fn tag_session(host_key: &str, tag: &str) -> Option<String> {
@@ -644,6 +651,23 @@ mod tests {
             "a unix socket path has a length limit: {key}"
         );
         assert_eq!(coordinator_session(&key), format!("s-room-{key}"));
+    }
+
+    /// The room's own session ids and nothing else: the coordinator's and the agents it dials in
+    /// for a tag. A listing of who is working hides these by default; a person's session does not
+    /// start with the prefix, whatever its title says.
+    #[test]
+    fn the_rooms_own_sessions_are_known_by_their_id() {
+        assert!(is_coordinator_session("s-room-lab2x1-e666427d"));
+        assert!(
+            is_coordinator_session("s-room-lab2x1-e666427d-8-gb"),
+            "a tag's agent is the room's, too"
+        );
+        assert!(!is_coordinator_session("s-1798570000000000001"));
+        assert!(
+            !is_coordinator_session("cc-2f0a"),
+            "a bridge is somebody's seat"
+        );
     }
 
     /// The table `scripts/letibot`'s `room_host_key` is pinned to as well. The launcher derives the
