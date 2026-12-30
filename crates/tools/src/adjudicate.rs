@@ -1689,6 +1689,9 @@ pub struct AdjudicatedGate {
     /// The one tool whose calls are judged at a HOST seat's point instead of this session's -
     /// `host` on a VM seat. See [`AdjudicatedGate::with_host_seat_tool`].
     host_seat_tool: Option<String>,
+    /// Whose run is whose on this box: the ledger every spawn writes and every gate reads. `None`
+    /// in a gate nobody wired - see [`Self::with_run_ledger`].
+    runs: Option<std::path::PathBuf>,
     /// Set for the one call the tool has said acts on the session's own resource -
     /// [`Gate::admit_own`], the door the runtime uses then - for the length of its decision, as
     /// `unasked` is set for its own.
@@ -1816,6 +1819,7 @@ impl AdjudicatedGate {
             corpus_sink: None,
             unasked: false,
             host_seat_tool: None,
+            runs: None,
             admissions: None,
             view: None,
             granted: crate::view::GrantedRoots::default(),
@@ -2263,6 +2267,32 @@ impl AdjudicatedGate {
     pub fn with_host_seat_tool(mut self, tool: Option<String>) -> Self {
         self.host_seat_tool = tool;
         self
+    }
+
+    /// Point this gate at the run ledger (`$(data)/check-runs.jsonl`), so a destroy or a signal
+    /// aimed at another session's run is refused with its owner named. `None` by default: a gate
+    /// nobody wired reads nothing, which is every test and every session before the record.
+    pub fn with_run_ledger(mut self, file: impl Into<std::path::PathBuf>) -> Self {
+        self.runs = Some(file.into());
+        self
+    }
+
+    /// The refusal the run record forces on this call, and the sentence that says why. `None`
+    /// when the call destroys and signals nothing - which is most of them, and the reason the
+    /// ledger file is not opened for a `git status`. See `docs/check-run-ownership.md`.
+    fn run_owner_refusal(
+        &self,
+        call: &GateCall<'_>,
+        reading: &crate::intent::Baseline,
+    ) -> Option<String> {
+        let file = self.runs.as_ref()?;
+        if !crate::runowner::is_door(call.name) {
+            return None;
+        }
+        let command = call.args.get("command").and_then(|v| v.as_str())?;
+        let threat = crate::runowner::Threat::of(command, reading)?;
+        let runs = crate::runowner::read(file, letibot_metrics::now_ms());
+        crate::runowner::hit(&runs, &self.session_id, &threat).map(|v| v.said())
     }
 
     /// Install opencode's permission ruleset (the operator's `permission` config), evaluated
@@ -4408,6 +4438,31 @@ impl Gate for AdjudicatedGate {
                 &req,
                 format!("layer A refuses `{}` outright", rule.as_str()),
             );
+            self.record(req, d, "refuse", direction.key());
+            return GateDecision::refuse_and_tell(ToolOutcome::Denied { req_id: id }, tell);
+        }
+
+        // 1c. Whose run this is. A destroy or a signal aimed at a run ANOTHER session started is
+        //     refused on the record, whatever the asking model says about it being its own: on
+        //     2026-12-30 a package asked the host door twice to `kill -9` and `rm -rf` a sibling's
+        //     check run, once labelling it "own run", and only a person reading the asks stopped
+        //     it. No mode and no standing answer reaches past this; the always-ask list below
+        //     stays the second line it always was.
+        if let Some(basis) = self.run_owner_refusal(call, &baseline) {
+            let d = AdjudicationDecision {
+                request_id: req.id.clone(),
+                outcome: DecisionOutcome::Selected {
+                    option_id: "deny_and_tell".into(),
+                },
+                by: "boundary:run-owner".into(),
+                basis: basis.clone(),
+                latency_ms: 0,
+                grant_at: None,
+            };
+            let tell = self.surface(&req, &d, "denied", breaker_state.clone());
+            self.breaker.refused(&direction, &d.by);
+            let id = req.id.clone();
+            self.advise_on_a_settled_call(&req, basis);
             self.record(req, d, "refuse", direction.key());
             return GateDecision::refuse_and_tell(ToolOutcome::Denied { req_id: id }, tell);
         }

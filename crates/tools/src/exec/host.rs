@@ -1204,6 +1204,9 @@ pub struct HostProcesses {
     /// owner is one of this host's scopes and the reaping path has to take its watchers with it.
     monitors: Arc<Monitors>,
     protected: Mutex<Vec<Protected>>,
+    /// Whose runs this host starts, and the file they are recorded in. `None` until the daemon
+    /// wires it: a host nobody wired records nothing, which is every host before the record existed.
+    run_owner: Mutex<Option<crate::runowner::Writer>>,
     /// Bytes retained per job. Beyond this the ring drops from the front and says so
     /// ([`super::jobs::OutputSlice::denominator`]).
     capture_bytes: usize,
@@ -1719,6 +1722,7 @@ impl HostProcesses {
             shims_fresh: Mutex::new(None),
             monitors: Arc::new(Monitors::new()),
             protected: Mutex::new(Vec::new()),
+            run_owner: Mutex::new(None),
             capture_bytes: DEFAULT_CAPTURE_BYTES,
             join_deadline: JOIN_DEADLINE,
             scratch: Mutex::new(None),
@@ -2287,6 +2291,26 @@ impl HostProcesses {
     /// turns the check off; the daemon sets this from `[exec] job_dead_after_seconds`.
     pub fn set_dead_after(&self, window: Option<Duration>) {
         self.liveness.set_window(window);
+    }
+
+    /// Wire the run record: the session whose runs these are, and the ledger they go in. A setter
+    /// beside [`Self::set_owner_memory_high`] because the host is shared behind an `Arc` by the
+    /// time the daemon knows which session it belongs to.
+    pub fn set_run_owner(&self, owner: impl Into<String>, file: impl Into<PathBuf>) {
+        *self.run_owner.lock().expect("run owner") = Some(crate::runowner::Writer {
+            owner: owner.into(),
+            file: file.into(),
+        });
+    }
+
+    /// Record the run this command starts, if it starts one. Called at the spawn and nowhere else:
+    /// the spawn is the one place that knows the pid and the second, and a run whose owner is
+    /// written down after the fact is a run anybody could claim.
+    fn note_run(&self, command: &str, pid: u32) {
+        let writer = self.run_owner.lock().expect("run owner").as_ref().cloned();
+        if let Some(writer) = writer {
+            writer.note(command, pid);
+        }
     }
 
     pub fn dead_after(&self) -> Option<Duration> {
@@ -3143,6 +3167,9 @@ impl ProcessHost for HostProcesses {
         // box is not a person thinking. It is the box stopping.
         self.capwatch.watch(Arc::clone(&job));
         self.jobs.lock().expect("jobs").push(job);
+        // Whose run this is, written at the spawn: a run's ownership is a fact about the process
+        // that started it, and by the time anyone asks, the pid may be recycled.
+        self.note_run(&req.command, pid);
         self.release_settled_captures(SETTLED_CAPTURE_BUDGET);
         self.release_kept_scopes();
         self.prune_finished(KEPT_FINISHED_JOBS, FINISHED_JOB_GRACE, SystemTime::now());
