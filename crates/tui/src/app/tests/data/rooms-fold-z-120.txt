@@ -1,0 +1,24 @@
+  Rooms            │ host room  1 here                                                        │ 1 here
+  ▸ host           │                                                                          │ ● op operator
+    all dms        │                                                                          │ ● s arangodb
+                   │                                                                          │   provider error 5d
+                   │                                                                          │ ● s s-room-lab2x1-0a52
+                   │                                                                          │   in turn 2m
+                   │                                                                          │ ○ s s-pkg
+                   │                                                                          │ z hides them again
+                   │                                                                         
+                   │                                                                         
+                   │                                                                         
+                   │                                                                         
+                   │                                                                         
+                   │                                                                         
+                   │                                                                         
+                   │                                                                         
+                   │                                                                         
+                   │   nothing here yet                                                      
+                   │ posting as operator · >N text replies to #N                             
+
+  ╭─ enter posts to host room as operator ───────────────────────────────────────────────────────────────────────────╮
+  │ ›                                                                                                                │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+  ↑↓ switches room · z roster: hides the hidden members · del dismisses the failed line · m on a session, opens its DM

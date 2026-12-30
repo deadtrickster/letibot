@@ -1,0 +1,24 @@
+  Rooms            │ host room  1 here                                                           │ 1 here
+  ▸ host           │                                                                             │ ● op operator
+    all dms        │                                                                             │ +3 hidden (z lists)
+                   │                                                                            
+                   │                                                                            
+                   │                                                                            
+                   │                                                                            
+                   │                                                                            
+                   │                                                                            
+                   │                                                                            
+                   │                                                                            
+                   │                                                                            
+                   │                                                                            
+                   │                                                                            
+                   │                                                                            
+                   │                                                                            
+                   │                                                                            
+                   │   nothing here yet                                                         
+                   │ posting as operator · >N text replies to #N                                
+
+  ╭─ enter posts to host room as operator ───────────────────────────────────────────────────────────────────────────╮
+  │ ›                                                                                                                │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+  ↑↓ switches room · z roster: lists the hidden members · del dismisses the failed line · m on a session, opens its DM
