@@ -1,5 +1,6 @@
 //! The gate on a declared host, so a gate can use the machines `hosts.toml` declares.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -139,9 +140,23 @@ pub fn plan_step<'a>(step: &'a str, apparatus: &Apparatus) -> Planned<'a> {
     }
 }
 
+/// `export NAME='value'` lines for a step's or a probe's environment, from `[queue] gate_env`.
+/// Names come validated from the settings reader; values are one shell-quoted word each.
+pub fn env_prelude(env: &BTreeMap<String, String>) -> String {
+    env.iter()
+        .map(|(name, value)| format!("export {name}={}\n", sq(value)))
+        .collect()
+}
+
 /// The apparatus question, as one shell script - the whole of what a host is asked before
 /// its steps run. It is an EXPERIMENT and not an inspection, which is the point
 pub fn apparatus_probe() -> String {
+    apparatus_probe_for(&BTreeMap::new())
+}
+
+/// [`apparatus_probe`] with the project's `[queue] gate_env` exported first, so the probe asks
+/// about the vocabularies and endpoint the steps will actually use.
+pub fn apparatus_probe_for(env: &BTreeMap<String, String>) -> String {
     // A marker a fixture can recognise: `crates/harnessd/tests/gate_host.rs`'s fake ssh answers on
     // it instead of running a probe about the box the test happens to run on.
     const MARK: &str = "# letibot-apparatus-probe";
@@ -154,6 +169,7 @@ pub fn apparatus_probe() -> String {
     let mut s = String::new();
     s.push_str(MARK);
     s.push('\n');
+    s.push_str(&env_prelude(env));
     s.push_str("cgroup=no\n");
     s.push_str(&format!(
         "if [ -d /sys/fs/cgroup ] && sh -c '{ASK}' 2>/dev/null; then cgroup=here\n"
@@ -410,7 +426,7 @@ pub fn run_on_host_for(
     }
     // The demand the step makes of the MACHINE is asked of the machine, once, before it runs
     // where it can be met the gate meets it (a delegated scope of its own)
-    let apparatus = remote.apparatus(steps);
+    let apparatus = remote.apparatus(steps, &ctl.gate_env);
     let mut done: Vec<Done> = Vec::with_capacity(steps.len());
     let mut wrapped = false;
     for (i, step) in steps.iter().enumerate() {
@@ -1228,13 +1244,13 @@ impl Remote {
     /// What this machine can do about the apparatus a step demands - one call, and only when a
     /// step carries the prefix, so a project whose gate demands nothing pays nothing. A probe
     /// that cannot answer changes NOTHING
-    fn apparatus(&self, steps: &[String]) -> Apparatus {
+    fn apparatus(&self, steps: &[String], env: &BTreeMap<String, String>) -> Apparatus {
         if !steps.iter().any(|s| apparatus_prefix(s).is_some()) {
             return Apparatus::default();
         }
         match self.call(
             &format!("asking {} what apparatus it has", self.name),
-            &apparatus_probe(),
+            &apparatus_probe_for(env),
             SETUP_BOUND,
         ) {
             Ok(said) => apparatus_from(&said),
@@ -1314,8 +1330,15 @@ impl Remote {
             own_scope,
         } = s;
         let files = self.files(n);
-        let launcher =
-            launcher_script_for(step, &self.tree, &self.target, &files, own_scope, subject);
+        let launcher = launcher_script_for_env(
+            step,
+            &self.tree,
+            &self.target,
+            &files,
+            own_scope,
+            subject,
+            &ctl.gate_env,
+        );
         let script = files.launcher.clone();
         if let Err(why) = self.feed(
             &format!("writing `{step}`'s launcher on {}", self.name),
@@ -1641,6 +1664,27 @@ pub fn launcher_script_for(
     own_scope: bool,
     subject: &super::gate::GateSubject,
 ) -> String {
+    launcher_script_for_env(
+        step,
+        tree,
+        target,
+        files,
+        own_scope,
+        subject,
+        &BTreeMap::new(),
+    )
+}
+
+/// [`launcher_script_for`] with the project's `[queue] gate_env` exported over the defaults.
+pub fn launcher_script_for_env(
+    step: &str,
+    tree: &str,
+    target: &str,
+    files: &Files,
+    own_scope: bool,
+    subject: &super::gate::GateSubject,
+    env: &BTreeMap<String, String>,
+) -> String {
     let Files {
         pid,
         out,
@@ -1697,6 +1741,7 @@ pub fn launcher_script_for(
     // What the run is compared against, written on the host beside this step's output: the same two
     // facts a local step is handed in its environment (`gate.rs::StepEnv`).
     let subject = subject.prelude(&format!("{out}.changed"));
+    let env = env_prelude(env);
     format!(
         "#!/bin/bash\n\
          if [ -z \"${{LETIBOT_GATE_NICED:-}}\" ]; then exec env LETIBOT_GATE_NICED=1 nice -n {GATE_STEP_NICE} bash \"$0\" \"$@\"; fi\n\
@@ -1711,7 +1756,7 @@ pub fn launcher_script_for(
          export LETIBOT_APPARATUS_REFUSALS='{out}.refused'\n\
          {runtime}\n\
          {apparatus}\n\
-         {subject}\n\
+         {env}{subject}\n\
          printf '0\\n' > '{beat}'\n\
          {watchdog} &\n\
          ( {run} ) > '{out}' 2>&1\n\

@@ -3,6 +3,7 @@
 //! the deadline, the daemon's stop, or a lost lease.
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -1104,6 +1105,8 @@ pub struct GateControl<'a> {
     /// timeout has to name the BUDGET rather than leave a reader guessing which clock ran out: a poll
     /// on a declared host is bounded by seconds, and the step is bounded by this.
     pub budget: Duration,
+    /// `[queue] gate_env`: variables every step is handed over the gate's own environment.
+    pub gate_env: BTreeMap<String, String>,
     pub stop: &'a AtomicBool,
     pub alive: &'a dyn Fn() -> bool,
 }
@@ -1127,9 +1130,16 @@ impl<'a> GateControl<'a> {
             deadline: Cell::new(Instant::now() + budget),
             armed_ms,
             budget,
+            gate_env: BTreeMap::new(),
             stop,
             alive,
         }
+    }
+
+    /// Hand every step of this run the project's `[queue] gate_env`.
+    pub fn with_gate_env(mut self, gate_env: BTreeMap<String, String>) -> Self {
+        self.gate_env = gate_env;
+        self
     }
 
     /// The first step's command is running: from now the run has its whole budget. Once a run -
@@ -1457,7 +1467,7 @@ fn run_steps(
     };
     // Asked once, as a gate host is, so a machine that cannot meet the demand says so before the
     // suite runs and not after it.
-    let apparatus = local_apparatus(steps);
+    let apparatus = local_apparatus_with_env(steps, &ctl.gate_env);
     for (i, step) in steps.iter().enumerate() {
         if super::gate_host::plan_step(step, &apparatus).blocked {
             done.push(Done {
@@ -1667,7 +1677,10 @@ pub(crate) fn clause_of(d: Duration) -> String {
 
 /// This machine's answer to [`super::gate_host::apparatus_probe`], only when a step demands
 /// apparatus. A probe that cannot answer blocks nothing.
-fn local_apparatus(steps: &[String]) -> super::gate_host::Apparatus {
+fn local_apparatus_with_env(
+    steps: &[String],
+    gate_env: &BTreeMap<String, String>,
+) -> super::gate_host::Apparatus {
     if !steps
         .iter()
         .any(|s| super::gate_host::apparatus_prefix(s).is_some())
@@ -1675,7 +1688,7 @@ fn local_apparatus(steps: &[String]) -> super::gate_host::Apparatus {
         return Default::default();
     }
     match Command::new("sh")
-        .args(["-c", &super::gate_host::apparatus_probe()])
+        .args(["-c", &super::gate_host::apparatus_probe_for(gate_env)])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -1683,6 +1696,11 @@ fn local_apparatus(steps: &[String]) -> super::gate_host::Apparatus {
         Ok(out) => super::gate_host::apparatus_from(&String::from_utf8_lossy(&out.stdout)),
         Err(_) => Default::default(),
     }
+}
+
+#[cfg(test)]
+fn local_apparatus(steps: &[String]) -> super::gate_host::Apparatus {
+    local_apparatus_with_env(steps, &BTreeMap::new())
 }
 
 /// One step, decided: the row's two words and the verdict it forces, if any.
@@ -1899,6 +1917,9 @@ fn run_step(
     if isolate {
         inner.extend(["sh", "-c", GATE_ENV_SCRIPT, "letibot-gate-env"].map(Into::into));
         inner.push(scratch.join(GATE_ENV_DIR).into());
+        for (name, value) in &ctl.gate_env {
+            inner.push(format!("{name}={value}").into());
+        }
     }
     inner.extend(["sh", "-c", command.as_str()].map(Into::into));
     let mut cmd = Command::new("sh");
@@ -1913,6 +1934,11 @@ fn run_step(
         None => cmd.args(&inner[1..]),
     };
     env.apply(&mut cmd);
+    if !isolate {
+        for (name, value) in &ctl.gate_env {
+            cmd.env(name, value);
+        }
+    }
     cmd.env(letibot_tokencore::apparatus::REFUSALS_ENV, refusals);
     no_core_dumps(&mut cmd);
     lower_priority(&mut cmd);

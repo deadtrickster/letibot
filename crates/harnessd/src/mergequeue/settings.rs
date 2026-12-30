@@ -83,11 +83,22 @@
 //! `letibot --config-reference leticode.toml` lists for it, whether or not this reader reads it,
 //! and a key that is not listed there is refused by name. One table has one key set.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use letibot_config_ref::{files::LETICODE, probe};
 
 use crate::leticode_config::LeticodeConfig;
+
+/// The environment names a project's `[queue] gate_env` may set: the apparatus a gate's steps
+/// measure against, and nothing that opens a door or moves the gate's own knobs.
+pub const GATE_ENV_NAMES: [&str; 5] = [
+    "LETIBOT_VOCAB_GGUF",
+    "LETIBOT_GLM_GGUF",
+    "LETIBOT_CALIBRATION",
+    "LETIBOT_COMPLETION_URL",
+    "LETIBOT_MODEL_ALIAS",
+];
 
 /// What a red target sets in motion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -244,6 +255,10 @@ pub struct QueueSettings {
     /// landing root - must have before a gate starts. [`GATE_MIN_FREE`] unless the project says
     /// otherwise.
     pub gate_min_free: u64,
+    /// `[queue] gate_env`: variables handed to every gate step, on this machine or the gate host,
+    /// over the gate's own environment. Only the apparatus names (`GATE_ENV_NAMES`); empty by
+    /// default, which is the environment the gate built before this key existed.
+    pub gate_env: BTreeMap<String, String>,
     /// `[queue] gate_cache_root`: where every gate's build cache lives, `<root>/<repo>-<hex>` - a
     /// directory on the box's build disk rather than under the placement. `None` keeps the
     /// placement's own `target/`, which is every gate's directory until an operator says this.
@@ -290,6 +305,7 @@ impl Default for QueueSettings {
             gate_min_free: GATE_MIN_FREE,
             gate_cache_root: None,
             gate_cache_days: GATE_CACHE_DAYS,
+            gate_env: BTreeMap::new(),
             claude: None,
             serve: Vec::new(),
             serve_subrepos: false,
@@ -355,6 +371,10 @@ struct QueueTable {
     gate_regates: Option<i64>,
     #[serde(default)]
     auto_gate: Option<bool>,
+    /// `[queue.gate_env]`: a table of NAME = "value", validated against [`GATE_ENV_NAMES`] by
+    /// [`gate_env_of`] rather than deserialised into a map, so a bad name is refused by name.
+    #[serde(default)]
+    gate_env: Option<toml::Value>,
     /// `[queue] serve`: relative paths resolve against the daemon's workspace.
     #[serde(default)]
     serve: Vec<String>,
@@ -459,6 +479,70 @@ fn keys_are_documented(path: &str, table: &toml::Value) -> Result<(), String> {
     Ok(())
 }
 
+/// `[queue.gate_env]`: the table of NAME = "value" a gate hands every step. Only the apparatus
+/// names in [`GATE_ENV_NAMES`], and a path for the three path names, an absolute one.
+fn gate_env_of(
+    value: Option<&toml::Value>,
+    path: &Path,
+) -> Result<BTreeMap<String, String>, String> {
+    let Some(value) = value else {
+        return Ok(BTreeMap::new());
+    };
+    let list = GATE_ENV_NAMES
+        .iter()
+        .map(|n| format!("`{n}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let Some(table) = value.as_table() else {
+        return Err(format!(
+            "{}: [queue.gate_env] is a table of NAME = \"value\" pairs; the names are {list}",
+            path.display()
+        ));
+    };
+    let mut out = BTreeMap::new();
+    for (name, value) in table {
+        if !GATE_ENV_NAMES.contains(&name.as_str()) {
+            return Err(format!(
+                "{}: [queue.gate_env] `{name}` is not an environment variable the gate hands a \
+                 step; the names are {list}",
+                path.display()
+            ));
+        }
+        let Some(text) = value.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+            return Err(format!(
+                "{}: [queue.gate_env] `{name}` must be a non-empty string",
+                path.display()
+            ));
+        };
+        if text.contains(['\n', '\r']) {
+            return Err(format!(
+                "{}: [queue.gate_env] `{name}` is one line, not a multi-line string",
+                path.display()
+            ));
+        }
+        if (name.ends_with("_GGUF") || name == "LETIBOT_CALIBRATION") && !text.starts_with('/') {
+            return Err(format!(
+                "{}: [queue.gate_env] `{name}` = {text:?} is a path on the gate machine and must \
+                 be absolute",
+                path.display()
+            ));
+        }
+        if name == "LETIBOT_COMPLETION_URL"
+            && !text
+                .rsplit_once(':')
+                .is_some_and(|(h, p)| !h.is_empty() && !h.contains('/') && p.parse::<u16>().is_ok())
+        {
+            return Err(format!(
+                "{}: [queue.gate_env] `LETIBOT_COMPLETION_URL` = {text:?} is HOST:PORT, with no \
+                 scheme - the live tests parse it that way",
+                path.display()
+            ));
+        }
+        out.insert(name.clone(), text.to_string());
+    }
+    Ok(out)
+}
+
 /// A queue grant's life when `[queue] grant_ttl_hours` is not set.
 pub const GRANT_TTL_HOURS: u64 = 24;
 
@@ -522,6 +606,7 @@ pub fn parse(path: &Path) -> Result<QueueSettings, String> {
     let q: QueueTable = table
         .try_into()
         .map_err(|e| format!("{}: [queue]: {e}", path.display()))?;
+    let gate_env = gate_env_of(q.gate_env.as_ref(), path)?;
     let red_target = match q.red_target.as_deref().map(str::trim) {
         None | Some("fix") => RedTarget::Fix,
         Some("raise") => RedTarget::Raise,
@@ -735,6 +820,7 @@ pub fn parse(path: &Path) -> Result<QueueSettings, String> {
             .gate_host
             .map(|h| h.trim().to_string())
             .filter(|h| !h.is_empty()),
+        gate_env,
         gate_poll,
         reviewers_at_once,
         reviewer_hosts,
@@ -1468,5 +1554,85 @@ mod reference_tests {
             assert!(probe::refuses_name(&why), "{doc}: {why}");
             let _ = std::fs::remove_dir_all(dir);
         }
+    }
+}
+
+#[cfg(test)]
+mod gate_env_tests {
+    use super::*;
+
+    fn file(text: &str) -> (PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "letibot-queue-gate-env-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("leticode.toml"), text).unwrap();
+        (dir.clone(), dir)
+    }
+
+    #[test]
+    fn gate_env_is_the_apparatus_names_only_and_refused_by_name() {
+        let (dir, repo) = file(
+            "[queue.gate_env]\nLETIBOT_VOCAB_GGUF = \"/models/qwen-00001-of-00006.gguf\"\n\
+             LETIBOT_GLM_GGUF = \"/models/glm-00001-of-00006.gguf\"\n\
+             LETIBOT_COMPLETION_URL = \"192.168.1.9:8080\"\n\
+             LETIBOT_MODEL_ALIAS = \"qwen-3.8-flash-next\"\n",
+        );
+        let s = for_repository(&repo).unwrap();
+        assert_eq!(s.gate_env.len(), 4);
+        assert_eq!(
+            s.gate_env.get("LETIBOT_COMPLETION_URL").map(String::as_str),
+            Some("192.168.1.9:8080")
+        );
+        assert!(QueueSettings::default().gate_env.is_empty());
+        for (text, want) in [
+            ("[queue]\ngate_env = { PATH = \"/bin\" }\n", "PATH"),
+            (
+                "[queue.gate_env]\nLETIBOT_VOCAB_GGUF = \"relative.gguf\"\n",
+                "LETIBOT_VOCAB_GGUF",
+            ),
+            (
+                "[queue.gate_env]\nLETIBOT_COMPLETION_URL = \"http://x:8080\"\n",
+                "LETIBOT_COMPLETION_URL",
+            ),
+            (
+                "[queue.gate_env]\nLETIBOT_MODEL_ALIAS = \"\"\n",
+                "LETIBOT_MODEL_ALIAS",
+            ),
+            (
+                "[queue.gate_env]\nLETIBOT_MODEL_ALIAS = 7\n",
+                "LETIBOT_MODEL_ALIAS",
+            ),
+            (
+                "[queue.gate_env]\nLETIBOT_COMPLETION_URL = \"a:notaport\"\n",
+                "LETIBOT_COMPLETION_URL",
+            ),
+        ] {
+            std::fs::write(dir.join("leticode.toml"), text).unwrap();
+            let e = for_repository(&repo).unwrap_err();
+            assert!(e.contains(want), "{text}: {e}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The documented `[queue.gate_env]` table loads through this reader as well as the model's.
+    #[test]
+    fn the_documented_gate_env_table_loads() {
+        let t = LETICODE.table("queue.gate_env").expect("listed");
+        let mut doc = format!("[{}]\n{}", t.path, t.needs);
+        for k in t.keys {
+            doc.push_str(&format!("{} = {}\n", k.key, k.example));
+        }
+        let (dir, repo) = file(&doc);
+        let s = parse(&dir.join("leticode.toml")).unwrap_or_else(|why| panic!("{why}\n{doc}"));
+        assert_eq!(s.gate_env.len(), 5);
+        LeticodeConfig::load(&dir.join("leticode.toml")).unwrap_or_else(|why| {
+            panic!("the model's reader refused the documented table: {why}\n{doc}")
+        });
+        let _ = std::fs::remove_dir_all(dir);
+        let _ = repo;
     }
 }

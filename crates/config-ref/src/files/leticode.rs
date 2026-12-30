@@ -432,6 +432,18 @@ pub const LETICODE: File = File {
             ],
         },
         Table {
+            path: "queue.gate_env",
+            note: "Environment variables handed to every gate step, on this machine or the gate host, on top of the gate's own environment. Only the apparatus a step measures against: the gate's doors, keys and its own variables are not settable here.",
+            needs: "",
+            keys: &[
+                k("LETIBOT_VOCAB_GGUF", "absolute path", "$HOME/models/qwen3.8-flash-next/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf", P, "the Qwen vocabulary GGUF the gate's steps load; a split model is named by its first shard", "\"/mnt/nvme8/letibot-models/qwen3.8-flash-next/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf\""),
+                k("LETIBOT_GLM_GGUF", "absolute path", "$HOME/models/glm-5.3-flash/GLM-5.3-Flash-UD-Q4_K_XL-00001-of-00006.gguf", P, "the GLM vocabulary GGUF the gate's steps load; a split model is named by its first shard", "\"/mnt/nvme8/letibot-models/glm-5.3-flash/GLM-5.3-Flash-UD-Q4_K_XL-00001-of-00006.gguf\""),
+                k("LETIBOT_CALIBRATION", "absolute path", "$HOME/.local/share/letibot/calibration", P, "the calibration directory the steps read (`context_claim_sentences.tsv`)", "\"/mnt/nvme8/letibot-models/calibration\""),
+                k("LETIBOT_COMPLETION_URL", "HOST:PORT", "127.0.0.1:8080", P, "the model server the live tests ask, as host:port with no scheme", "\"192.168.1.20:8080\""),
+                k("LETIBOT_MODEL_ALIAS", "word", "qwen-3.8-flash-next", P, "the model alias the live tests name when asking the server's /props", "\"qwen-3.8-flash-next\""),
+            ],
+        },
+        Table {
             path: "queue.claude",
             note: "Present: this project's reviewers are `claude -p` runs.",
             needs: "",

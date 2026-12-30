@@ -383,6 +383,18 @@ The merge queue reads the project file only, except the three census keys.
 | `gate_regates` | int >= 0 | 2 | project only | times a daemon taking the queue gates a red tip again on its own, each after a growing wait; then the tip waits for a person |
 | `auto_gate` | bool | false | project only | a daemon taking the queue gates the target's tip and re-gates judged tips on its own |
 
+## `[queue.gate_env]`
+
+Environment variables handed to every gate step, on this machine or the gate host, on top of the gate's own environment. Only the apparatus a step measures against: the gate's doors, keys and its own variables are not settable here.
+
+| key | type | default | level | meaning |
+|---|---|---|---|---|
+| `LETIBOT_VOCAB_GGUF` | absolute path | $HOME/models/qwen3.8-flash-next/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf | project only | the Qwen vocabulary GGUF the gate's steps load; a split model is named by its first shard |
+| `LETIBOT_GLM_GGUF` | absolute path | $HOME/models/glm-5.3-flash/GLM-5.3-Flash-UD-Q4_K_XL-00001-of-00006.gguf | project only | the GLM vocabulary GGUF the gate's steps load; a split model is named by its first shard |
+| `LETIBOT_CALIBRATION` | absolute path | $HOME/.local/share/letibot/calibration | project only | the calibration directory the steps read (`context_claim_sentences.tsv`) |
+| `LETIBOT_COMPLETION_URL` | HOST:PORT | 127.0.0.1:8080 | project only | the model server the live tests ask, as host:port with no scheme |
+| `LETIBOT_MODEL_ALIAS` | word | qwen-3.8-flash-next | project only | the model alias the live tests name when asking the server's /props |
+
 ## `[queue.claude]`
 
 Present: this project's reviewers are `claude -p` runs.
