@@ -48,8 +48,8 @@ pub fn names_a_wall_clock(body: &str) -> bool {
     wall_clock_ms(body).is_some()
 }
 
-/// `2026-11-07 21:02:27` (or with a `T` and a trailing `Z`) after `reset at`, `resets at` or
-/// `将在`, read as UTC - except a GLM refusal's, which is China time ([`crate::zai`]).
+/// A wall clock stamp (`YYYY-MM-DD HH:MM:SS`, optional `T` and trailing `Z`) after `reset at`,
+/// `resets at` or `将在`, read as UTC - except a GLM refusal's, which is China time.
 fn wall_clock_ms(body: &str) -> Option<u64> {
     let utc = naive_wall_clock_ms(body)?;
     Some(if crate::zai::is_glm(body) {
@@ -125,7 +125,7 @@ fn width(n: &str, unit: &str) -> Option<u64> {
     Some(n.saturating_mul(per))
 }
 
-/// An RFC 3339 instant as Unix millis: `2026-11-14T01:07:08.146515Z`, or with a `+hh:mm` offset.
+/// An RFC 3339 instant as Unix millis, with an optional fraction and a `+hh:mm` offset.
 /// The fraction is kept to the millisecond; a usage endpoint's reset is read with this.
 pub fn rfc3339_ms(s: &str) -> Option<u64> {
     let s = s.trim();

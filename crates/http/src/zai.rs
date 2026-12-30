@@ -42,9 +42,8 @@ pub fn limit_of(code: u16) -> Option<Limit> {
 }
 
 /// What a code MEANS, in English. Zhipu's own message for `1113` is 余额不足或无可用资源包,请充值,
-/// and a person reading a row has to be told that the answer is *top up* and not *try again*. `None`
-/// for every code this table does not carry - the limit codes above all, which the retry rule
-/// already reads and no operator acts on.
+/// and a person reading a row has to be told the answer is to top up, not to try again. `None`
+/// for every code this table does not carry - the limit codes, which the retry rule already reads.
 pub fn meaning(code: u16) -> Option<&'static str> {
     Some(match code {
         1113 => "balance exhausted / no resource package - top up",
