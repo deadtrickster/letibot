@@ -1,10 +1,6 @@
 //! A tool id's human words, once. The head-api fence and the TUI's tool row both word an id, and
-//! two tables are two answers for one call.
-//!
-//! The rules mirror the LibreChat fork's `packages/chat/src/core/parts/toolLabels.ts` — the same
-//! tables, the same humanize — so the chat and the head say one thing about one tool. The fork's
-//! first sources have no counterpart here: the wire carries no advertised title (`McpToolSpec`
-//! stores a name, a description and a schema) and no client localization catalogue.
+//! two tables are two answers for one call. The rules mirror the LibreChat fork's toolLabels.ts,
+//! so the chat and the head say one thing about one tool.
 
 /// The prefix a mounted MCP tool name carries, and the delimiter between its halves
 /// (`tools::builtins::external::mcp::mounted_name` builds the id from these two).

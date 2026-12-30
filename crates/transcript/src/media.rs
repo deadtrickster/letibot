@@ -436,10 +436,9 @@ pub fn wire_payload(data_ref: &str) -> &str {
         .unwrap_or(data_ref)
 }
 
-/// Every image in a transcript, in the order a prompt places them, ready for the wire. A
-/// server substitutes `multimodal_data` at the markers in order, so this list and the
-/// renderer's markers have to be one sequence; base64 with no prefix, as the wire wants it.
-/// A row that names a blob is read from the store here, at request time, and never stored back.
+/// Every image in a transcript, in the order a prompt places them, ready for the wire. A server
+/// substitutes `multimodal_data` at the markers in order, so this list and the renderer's markers
+/// are one sequence; a blob-named row is read from the store here, at request time.
 pub fn media_in_order(items: &[crate::TranscriptItem]) -> Vec<String> {
     let mut out = Vec::new();
     for item in items {
@@ -589,9 +588,8 @@ mod tests {
         assert_eq!((m.width, m.height), (Some(800), Some(600)));
     }
 
-    /// The vision cost is the measured one, at the sizes the server was actually asked: one
-    /// token per 1024 pixels, capped at 4096. Pinned here because the accounting defect needs
-    /// a number to be fixed with, not a paragraph.
+    /// The vision cost at the sizes the server was actually asked: one token per 1024 pixels,
+    /// capped at 4096. Pinned here so the accounting defect has a number to be fixed with.
     #[test]
     fn the_vision_cost_is_one_token_per_kilopixel_capped_at_4096() {
         let at = |w, h| {

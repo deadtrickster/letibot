@@ -1,12 +1,6 @@
-//! The PDF work this tree does not own. A row keeps a document as BYTES, so nothing here can hand a
-//! renderer a path of its own: these are the bytes-facing calls, and they own the temporary file so
-//! no caller has one to leak.
-//!
-//! The renderers are `rano::pdf`'s - page count, one page as a PNG, one page as text, the whole
-//! document as markdown, with timeouts and output caps already in it. This crate cannot depend on
-//! rano (it is the bottom of the graph), so the daemon registers it here once, and a build with
-//! nothing registered still reads a document's text through `pdftotext` on PATH: that is what a
-//! tool call or a test on a box with no daemon may assume, and nothing more.
+//! The PDF work this tree does not own: a row keeps a document as BYTES, so nothing here can
+//! hand a renderer a path of its own: these calls own the temporary file. Renderers are
+//! `rano::pdf`'s, registered once by the daemon; with none, `pdftotext` on PATH reads the text.
 
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
@@ -177,9 +171,8 @@ mod tests {
     use super::*;
 
     /// A renderer that answers from a table, so this module's own half - the temporary file, the
-    /// page cap, the fallback - is what the tests measure, on any box. Injected rather than
-    /// registered: the registration is process-wide, and two tests setting it would be two tests
-    /// measuring each other.
+    /// page cap, the fallback - is what the tests measure. Injected rather than registered: the
+    /// registration is process-wide, and two tests setting it would measure each other.
     struct Fake {
         pages: u32,
         seen: std::sync::Mutex<Vec<std::path::PathBuf>>,
