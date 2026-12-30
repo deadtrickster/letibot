@@ -72,8 +72,8 @@ pub fn project_of_room(room: &str) -> Option<&str> {
 /// box>`. Every box numbers its own ring, so only the box that numbered a line plus the number it
 /// gave it name the line on every box. The author is the LOCAL half - the seat id's session or
 /// handle without its box, which the box half already names.
-pub fn fleet_id(box: &str, author: &str, seq: u64) -> String {
-    format!("{box}#{}#{seq}", fleet_author_half(author))
+pub fn fleet_id(origin: &str, author: &str, seq: u64) -> String {
+    format!("{origin}#{}#{seq}", fleet_author_half(author))
 }
 
 /// The author half of a fleet id: a seat id without its box, any other name as written.
@@ -86,12 +86,12 @@ fn fleet_author_half(author: &str) -> String {
 /// The three parts of a fleet id: the box that numbered the line, the author's local half, and
 /// the `seq` there. `None` for anything that is not one.
 pub fn parse_fleet_id(fid: &str) -> Option<(&str, &str, u64)> {
-    let (box_, rest) = fid.split_once('#')?;
+    let (origin, rest) = fid.split_once('#')?;
     let (author, seq) = rest.rsplit_once('#')?;
-    if box_.is_empty() || author.is_empty() {
+    if origin.is_empty() || author.is_empty() {
         return None;
     }
-    Some((box_, author, seq.parse().ok()?))
+    Some((origin, author, seq.parse().ok()?))
 }
 
 /// The fleet id of a line filed under `request` by `author` in `room`, where `seq` is the number

@@ -4394,7 +4394,7 @@ impl Server {
     /// The refusal for a room the caller may not see, in the fleet's own words when it is
     /// the fleet: a package is kept out of the people's room, and the sentence says where
     /// the package IS and who started it, so the refusal routes instead of ending a turn.
-    fn room_denial(&self, name: &str, seat: Seat, project: &str, room: &str) -> crate::Refused {
+    fn room_denial(&self, name: &str, _seat: Seat, project: &str, room: &str) -> crate::Refused {
         if room == chat::FLEET_ROOM {
             let local = crate::SeatId::parse(name)
                 .map(|id| id.local().to_string())
