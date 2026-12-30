@@ -1,10 +1,6 @@
-//! The box's blob store: bytes named by their full SHA-256, one file each under
-//! `<root>/<aa>/<id>` with a JSON sidecar `<id>.json` beside it.
-//!
-//! A put writes under `tmp/` and renames into place, so a reader sees a whole blob or none. Puts
-//! take no lock (same id, same bytes); only the collector does, so two passes cannot race. A blob
-//! is deleted only when the caller says nothing references it, and its deletion leaves a tombstone
-//! a later read reports.
+//! The box's blob store: bytes named by their full SHA-256 under `<root>/<aa>/<id>`, with a JSON
+//! sidecar. A put writes under `tmp/` and renames into place, so a reader sees a whole blob or
+//! none; only the collector takes a lock, and deletion leaves a tombstone a later read reports.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
