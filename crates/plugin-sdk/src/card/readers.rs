@@ -559,6 +559,24 @@ pub fn is_room_line(text: &str) -> bool {
     room_head(text).is_some()
 }
 
+/// Whether the header addressed the seat reading it: the room writes `to dm` for a direct message,
+/// `to you` when it names the reader in `to`, and `to @you` when the reader is named by an `@` in
+/// the text. `to all`, `to @a,@b` and `, passing by` are the room talking past this seat, and a
+/// digest addresses nobody. A head uses this to keep a message aimed at itself out of the run of
+/// harness noise: the one notice a reader came for is not a background update.
+pub fn room_addresses_you(text: &str) -> bool {
+    let Some((_, _, after)) = room_head(text) else {
+        return false;
+    };
+    // The addressee is its own clause: `from x (say) to you, re #12, blocker`.
+    after.split_once(" to ").is_some_and(|(_, rest)| {
+        matches!(
+            rest.split(',').next().unwrap_or(rest).trim(),
+            "dm" | "you" | "@you"
+        )
+    })
+}
+
 /// The message a room line's RECORD pointer names: `#221 [dm] from cc@etcd-a36 (external)`, whose
 /// text ends `… [record #221, 1645 bytes: room read #221]`. `None` for a line the room carried
 /// whole, so a popup goes to the room only for a text that is a pointer and nothing else.
