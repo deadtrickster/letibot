@@ -171,6 +171,9 @@ fn the_member_column_folds_the_rows_that_are_not_chat_targets() {
     // The number on top is the number of rows under it, and what is folded says so and names the key.
     assert!(all.contains("1 here"), "{all}");
     assert!(row_with(&rows, "+3 hidden").contains("z lists"), "{all}");
+    // Pinned as drawn at the width the UI vetting is read at: the folded column and its count.
+    let fold = screen(&mut a, 120).join("\n");
+    assert_eq!(golden("rooms-fold-120.txt", fold.clone()), fold);
 
     a.key(Key::Char('z'));
     let rows = screen(&mut a, 140);
@@ -186,4 +189,7 @@ fn the_member_column_folds_the_rows_that_are_not_chat_targets() {
     );
     assert!(!all.contains("+3 hidden"), "{all}");
     assert!(all.contains("z hides them again"), "{all}");
+    // And the roster key's listing at the same width: the folded rows back, connected first.
+    let shown = screen(&mut a, 120).join("\n");
+    assert_eq!(golden("rooms-fold-z-120.txt", shown.clone()), shown);
 }
