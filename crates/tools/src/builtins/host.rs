@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use letibot_transcript::text::tail_lines;
 
-use crate::backend::Command;
+use crate::backend::{Command, HOST_RUN_BOUND, RunOutcome};
 use crate::runtime::{Invocation, InvokeCtx, Tool};
 use crate::schema::{Access, ToolSchema};
 
@@ -76,19 +76,64 @@ impl Tool for Host {
         };
         // `sh -c` and not an argv split: this is a shell line, and the parser that reads it is the
         // shell's. Nothing of this session's environment or secrets is carried across the door.
-        let run = host.run(&Command {
-            argv: vec!["sh".into(), "-c".into(), command.to_string()],
-            cwd,
-            env: Vec::new(),
-        });
+        let run = host.run_deferrable(
+            &Command {
+                argv: vec!["sh".into(), "-c".into(), command.to_string()],
+                cwd,
+                env: Vec::new(),
+            },
+            HOST_RUN_BOUND,
+        );
         let output = match run {
-            Ok(output) => output,
+            Ok(RunOutcome::Finished(output)) => output,
+            Ok(RunOutcome::Running(d)) => {
+                // The call is over and the command is not. Its bytes, its job and the file the
+                // rest goes into all belong to the session now. Dropping them while saying
+                // nothing had run is `docs/check-run-ownership.md`.
+                let so_far = String::from_utf8_lossy(&d.stdout).into_owned();
+                let (body, capped) = tail_lines(&so_far, MAX_INLINE_LINES, MAX_INLINE_BYTES);
+                let next = match &d.output_file {
+                    Some(f) => format!(
+                        "STILL RUNNING in {kept}, after {ran_for:?} of the {bound:?} this call \
+                         waits. Its output keeps going to `{f}` on the machine: read the rest with \
+                         another `host` call (`tail -60 {f}`). A command that runs this long is \
+                         better started as a background job.",
+                        kept = d.kept_in,
+                        ran_for = d.ran_for,
+                        bound = d.bound,
+                    ),
+                    None => format!(
+                        "STILL RUNNING in {kept}, after {ran_for:?} of the {bound:?} this call \
+                         waits, and this session has no scratch directory to follow it in: what is \
+                         below is every byte captured so far, and the run ends with the turn.",
+                        kept = d.kept_in,
+                        ran_for = d.ran_for,
+                        bound = d.bound,
+                    ),
+                };
+                return Invocation::backgrounded(
+                    d.job,
+                    d.ran_for,
+                    letibot_transcript::Backgrounding::Promoted,
+                    next,
+                    format!(
+                        "{body}{}",
+                        if capped {
+                            "\n\n[the output was longer than the window, keeping the TAIL]"
+                        } else {
+                            ""
+                        }
+                    ),
+                );
+            }
             Err(e) => {
                 return Invocation::failed(
                     "`host` could not run a command on this machine",
                     format!(
-                        "{e}. Nothing was run. A machine whose daemon has no process host of its \
-                         own cannot carry this door, and `bash` inside the VM is unaffected."
+                        "{e}. Nothing was run, unless the message names a job - a run that met \
+                         its bound is reported as still running, not as a failure. A machine \
+                         whose daemon has no process host of its own cannot carry this door, and \
+                         `bash` inside the VM is unaffected."
                     ),
                 );
             }

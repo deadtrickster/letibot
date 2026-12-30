@@ -224,6 +224,9 @@ mod own_resource;
 mod owned_tree;
 mod read_grant;
 mod refusal;
+/// A destroy or a signal aimed at a run another session started, refused on the record of who
+/// started what. The matching itself is in `runowner::tests`; this is the door.
+mod run_owner;
 /// The session's spill directory as an owned root too: the same door, opened on the path the
 /// backend's `scratch_dir` names, so a `write` of tool overflow there is the session's own work.
 mod session_spill;

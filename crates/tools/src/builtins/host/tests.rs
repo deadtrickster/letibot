@@ -3,7 +3,7 @@
 //! the door for it.
 
 use super::*;
-use crate::backend::{BackendError, ExecBackend, Output};
+use crate::backend::{BackendError, Deferred, ExecBackend, Output, RunOutcome};
 use crate::events::RecordingToolSink;
 use crate::runtime::{Gate, GateCall, GateDecision, Registry, ToolRuntime};
 use letibot_transcript::{ToolCall, ToolOutcome};
@@ -16,6 +16,9 @@ type Ran = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
 struct Machine {
     role: &'static str,
     ran: Ran,
+    /// `Some` when the command is still running at the bound the door waited on. The door is then
+    /// handed a run instead of an answer, and what it does with it is the test.
+    deferred: Option<Deferred>,
 }
 
 impl ExecBackend for Machine {
@@ -29,6 +32,22 @@ impl ExecBackend for Machine {
             stderr: Vec::new(),
             exit: 0,
         })
+    }
+
+    fn run_deferrable(
+        &self,
+        cmd: &Command,
+        bound: std::time::Duration,
+    ) -> Result<RunOutcome, BackendError> {
+        if let Some(d) = &self.deferred {
+            self.ran
+                .lock()
+                .unwrap()
+                .push(format!("{}/{}", self.role, cmd.argv.join(" ")));
+            return Ok(RunOutcome::Running(d.clone()));
+        }
+        let _ = bound;
+        self.run(cmd).map(RunOutcome::Finished)
     }
 
     fn read(&self, _path: &str) -> Result<Vec<u8>, BackendError> {
@@ -76,6 +95,15 @@ impl Gate for Asked {
 /// A runtime whose session runs in a guest and whose machine is the `host` door - or one whose
 /// session IS the machine, when `door` is false. Returns what ran and what was adjudicated.
 fn runtime(door: bool, answer: GateDecision) -> (ToolRuntime, Ran, Ran) {
+    build(door, answer, None)
+}
+
+/// A runtime whose machine answers the door's bound with a run that is still going.
+fn runtime_deferring(answer: GateDecision, d: Deferred) -> (ToolRuntime, Ran, Ran) {
+    build(true, answer, Some(d))
+}
+
+fn build(door: bool, answer: GateDecision, deferred: Option<Deferred>) -> (ToolRuntime, Ran, Ran) {
     let ran: Ran = Default::default();
     let asked: Ran = Default::default();
     let mut reg = Registry::new();
@@ -83,10 +111,12 @@ fn runtime(door: bool, answer: GateDecision) -> (ToolRuntime, Ran, Ran) {
     let guest = Machine {
         role: "guest",
         ran: ran.clone(),
+        deferred: None,
     };
     let machine = Machine {
         role: "machine",
         ran: ran.clone(),
+        deferred,
     };
     let host_seat: Option<std::sync::Arc<dyn ExecBackend>> =
         door.then(|| std::sync::Arc::new(machine) as std::sync::Arc<dyn ExecBackend>);
@@ -178,4 +208,126 @@ fn the_schema_names_one_command_and_requires_it() {
         s.description
     );
     assert_eq!(s.parameters["required"][0], "command");
+}
+
+/// A bound met is NOT a failure and not a lost run: the door hands over the job, the bytes it has,
+/// and the file the rest of them go to. This is the lie that started `docs/check-run-ownership.md`
+/// - an hour-long check reported as "nothing was run", its output dropped, its process reaped.
+#[test]
+fn a_command_still_running_at_the_bound_is_handed_over_with_its_output() {
+    let d = Deferred {
+        job: "j7".into(),
+        stdout: "two hours in: 41 of 60 crates compiled\n".into(),
+        output_file: Some("/scratch/j7.log".into()),
+        ran_for: std::time::Duration::from_secs(600),
+        bound: std::time::Duration::from_secs(600),
+        kept_in: "session".into(),
+    };
+    let (rt, ran, _) = runtime_deferring(GateDecision::Admit, d);
+    let mut sink = RecordingToolSink::default();
+    let r = rt.invoke(
+        "t1",
+        &call(r#"{"command":"rcheck-iso.sh /w lab1x2"}"#),
+        &mut sink,
+    );
+    match &r.outcome {
+        ToolOutcome::Backgrounded {
+            handle, how, next, ..
+        } => {
+            assert_eq!(handle, "j7", "the job is reachable by name");
+            assert_eq!(*how, letibot_transcript::Backgrounding::Promoted);
+            assert!(next.contains("STILL RUNNING"), "{next}");
+            assert!(next.contains("/scratch/j7.log"), "{next}");
+        }
+        other => panic!("a run still going was not reported as one: {other:?}"),
+    }
+    // The bytes it did produce are the answer's body, and the failure sentence is nowhere in it.
+    assert!(r.payload.contains("41 of 60 crates"), "{}", r.payload);
+    assert!(!r.payload.contains("Nothing was run"), "{}", r.payload);
+    assert_eq!(
+        *ran.lock().unwrap(),
+        vec!["machine/sh -c rcheck-iso.sh /w lab1x2".to_string()],
+        "the machine ran it once"
+    );
+}
+
+/// A session with no scratch directory to spill to is told so, and told what it has instead: every
+/// byte captured before the bound, and a run that ends with the turn.
+#[test]
+fn a_run_handed_over_without_a_file_says_there_is_none() {
+    let d = Deferred {
+        job: "j8".into(),
+        stdout: Vec::new(),
+        output_file: None,
+        ran_for: std::time::Duration::from_secs(600),
+        bound: std::time::Duration::from_secs(600),
+        kept_in: "the turn scope, which it ends with".into(),
+    };
+    let (rt, _, _) = runtime_deferring(GateDecision::Admit, d);
+    let mut sink = RecordingToolSink::default();
+    let r = rt.invoke("t1", &call(r#"{"command":"sleep 3600"}"#), &mut sink);
+    let ToolOutcome::Backgrounded { next, .. } = &r.outcome else {
+        panic!("a run still going was not reported as one: {:?}", r.outcome);
+    };
+    assert!(next.contains("no scratch directory"), "{next}");
+    assert!(next.contains("turn scope"), "{next}");
+}
+
+/// A door that truly could not start anything still says nothing ran - the sentence is kept for
+/// the case it is true of, and the one it was lying about is gone.
+#[test]
+fn a_door_that_cannot_start_anything_still_says_so() {
+    let mut reg = Registry::new();
+    reg.register(Box::new(Host)).expect("the host tool");
+    struct NoDoors;
+    impl ExecBackend for NoDoors {
+        fn run(&self, _cmd: &Command) -> Result<Output, BackendError> {
+            Err(BackendError::Unsupported(
+                "this session's backend cannot start processes",
+            ))
+        }
+        fn read(&self, _path: &str) -> Result<Vec<u8>, BackendError> {
+            Err(BackendError::Unsupported("no"))
+        }
+        fn write(&self, _path: &str, _bytes: &[u8]) -> Result<(), BackendError> {
+            Err(BackendError::Unsupported("no"))
+        }
+        fn processes_arc(&self) -> Option<std::sync::Arc<dyn crate::exec::ProcessHost>> {
+            None
+        }
+        fn workdir(&self, cwd: &str) -> Result<String, BackendError> {
+            Ok(cwd.to_string())
+        }
+        fn list(&self, _path: &str) -> Result<Vec<crate::backend::DirEntry>, BackendError> {
+            Ok(Vec::new())
+        }
+        fn stat(&self, _path: &str) -> Option<crate::backend::DirEntry> {
+            None
+        }
+        fn describe(&self) -> String {
+            "a backend with no process host".into()
+        }
+    }
+    let rt = ToolRuntime::new(
+        reg,
+        Box::new(Machine {
+            role: "guest",
+            ran: Default::default(),
+            deferred: None,
+        }),
+    )
+    .with_host_seat(Some(std::sync::Arc::new(NoDoors)))
+    .with_gate(Box::new(Asked {
+        names: Default::default(),
+        answer: GateDecision::Admit,
+    }));
+    let mut sink = RecordingToolSink::default();
+    let r = rt.invoke("t1", &call(r#"{"command":"id -un"}"#), &mut sink);
+    assert_ne!(r.outcome, ToolOutcome::Ok, "{r:?}");
+    assert!(r.payload.contains("Nothing was run"), "{}", r.payload);
+    assert!(
+        r.payload.contains("unless the message names a job"),
+        "{}",
+        r.payload
+    );
 }

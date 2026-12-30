@@ -1122,6 +1122,12 @@ impl Harness {
         let host = HostBackend::executable(&cfg.workspace)
             .and_then(|b| b.with_cwd(&cfg.workspace))
             .ok()?;
+        // A run this door starts is recorded as this session's, so the gate can refuse another
+        // seat's attempt to destroy it: `docs/check-run-ownership.md`.
+        host.set_run_owner(
+            cfg.session_id.clone(),
+            letibot_tools::runowner::ledger_file(),
+        );
         Some(std::sync::Arc::new(host) as std::sync::Arc<dyn letibot_tools::backend::ExecBackend>)
     }
 
@@ -1395,6 +1401,13 @@ impl Harness {
         // The owner's memory share, on the cgroup this session's commands join: one throttle for
         // everything the owner runs, chosen once at open so a job's cap is not the only bound.
         let backend = backend.with_owner_memory_high(crate::memory_high::owner_high());
+        // Whose runs this session's commands start, written at the spawn into the ledger every
+        // gate on this box reads. One hook, at the place a process gets its pid: a run whose
+        // owner was written down later is a run anybody could claim.
+        backend.set_run_owner(
+            cfg.session_id.clone(),
+            letibot_tools::runowner::ledger_file(),
+        );
         // The session's scratch directory and the `/tmp` a confined command gets, both under this
         // owner's root on disk. Not the runtime dir: it is RAM, and job temp dirs there can fill it for
         // every session. The runtime dir keeps sockets and records.
@@ -4129,7 +4142,11 @@ impl Harness {
                     .with_host_seat_tool(
                         cfg.in_a_guest()
                             .then(|| letibot_tools::builtins::host::HOST_TOOL.to_string()),
-                    );
+                    )
+                    // Whose run is whose, on this box: a destroy aimed at another session's
+                    // check run is refused here rather than asked, whatever the asking model
+                    // calls it. See `docs/check-run-ownership.md`.
+                    .with_run_ledger(letibot_tools::runowner::ledger_file());
                 let g = match advisor {
                     // A point whose decider is the MODEL starts supervised: `Decider::Model` is the
                     // whole content of the point, and a session that opened at automode with the

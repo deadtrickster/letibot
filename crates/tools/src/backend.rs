@@ -30,6 +30,56 @@ pub struct Output {
     pub exit: i32,
 }
 
+/// How long one synchronous run may take before the seam stops waiting for it. Six hundred
+/// seconds, the bound `HostBackend::run` has always carried, named once so an answer can say
+/// which bound it met.
+pub const HOST_RUN_BOUND: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// What a bounded run answered: the command's own answer, or the fact that it is still running.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunOutcome {
+    Finished(Output),
+    /// It met the bound and is still going. Its output so far is here, and so is the file it
+    /// keeps going to — the bytes a caller used to lose while being told nothing had run.
+    Running(Deferred),
+}
+
+/// A run that is still running when the caller stopped waiting for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Deferred {
+    pub job: String,
+    /// Every byte it had produced at the bound.
+    pub stdout: Vec<u8>,
+    /// The file its output keeps going into, when this session has a scratch directory to spill
+    /// to. `None` says the output is only what is here, and that the run ends with the turn.
+    pub output_file: Option<String>,
+    pub ran_for: std::time::Duration,
+    pub bound: std::time::Duration,
+    /// What owns its lifetime now, and for how long.
+    pub kept_in: String,
+}
+
+impl Deferred {
+    /// The sentence a caller whose signature has no room for a running job hands back. It used
+    /// to be "nothing was run", which was false in both directions.
+    pub fn said(&self) -> String {
+        match &self.output_file {
+            Some(f) => format!(
+                "`{}` did not finish inside {:?} and is still running in {}; its output so far is \
+                 what this call returned and it keeps going to `{}`. Read the rest with another \
+                 call, or stop the job by name.",
+                self.job, self.bound, self.kept_in, f
+            ),
+            None => format!(
+                "`{}` did not finish inside {:?} and is still running in {}; there is no scratch \
+                 directory to spill it to, so its output is only what was captured before the \
+                 bound.",
+                self.job, self.bound, self.kept_in
+            ),
+        }
+    }
+}
+
 /// One entry from `list`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DirEntry {
@@ -91,6 +141,18 @@ impl std::error::Error for BackendError {}
 pub trait ExecBackend: Send + Sync {
     /// `run(cmd, cwd, env) -> (stdout, stderr, exit)`.
     fn run(&self, cmd: &Command) -> Result<Output, BackendError>;
+
+    /// [`ExecBackend::run`] with the bound the caller names, and an answer that can say *still
+    /// running* and hand over the run rather than losing it. A backend whose commands are not
+    /// jobs cannot keep one and runs it to its end, which is every backend but the host's.
+    fn run_deferrable(
+        &self,
+        cmd: &Command,
+        bound: std::time::Duration,
+    ) -> Result<RunOutcome, BackendError> {
+        let _ = bound;
+        self.run(cmd).map(RunOutcome::Finished)
+    }
 
     /// The boundary this backend's commands run inside, when it has one: the view and the
     /// egress that were measured, not the ones that were asked for. By value, because a grant
@@ -458,6 +520,131 @@ fn seat_env_with_door_note(mut env: Vec<(String, String)>, tight: bool) -> Vec<(
 }
 
 impl HostBackend {
+    /// The one place this backend starts a command: `run` is it with the default bound, the
+    /// `host` door is it with its own.
+    ///
+    /// At the bound the job is PROMOTED to the session scope rather than left for the turn to
+    /// reap, and the answer carries the bytes it has. A check run that takes an hour is what this
+    /// seam exists for; killing it at ten minutes while saying "nothing was run" is the story in
+    /// `docs/check-run-ownership.md`.
+    fn run_bounded(
+        &self,
+        cmd: &Command,
+        bound: std::time::Duration,
+    ) -> Result<RunOutcome, BackendError> {
+        let Some(host) = &self.processes else {
+            // Unchanged for every backend that did not ask to be executable, and
+            // unchanged in what it says: the boundary is still not here.
+            return Err(BackendError::Unsupported(
+                "this session's backend cannot start processes, so nothing was run. Opening \
+                 a session on a backend that does is a decision about the session, and such \
+                 a session also gets a confinement boundary the run happens inside",
+            ));
+        };
+        use crate::exec::{ProcessHost, ScopeKind, SpawnRequest, Waited};
+        // argv, not a shell string: `Command` is argv by contract and turning it
+        // back into one here would be inventing a quoting policy.
+        let joined = cmd
+            .argv
+            .iter()
+            .map(|a| shell_quote(a))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let cwd = self.workdir(&cmd.cwd)?;
+        let id = host
+            .spawn(&SpawnRequest {
+                command: joined,
+                // The backend's own smoke run, named by nobody.
+                slug: None,
+                cwd,
+                scope: ScopeKind::Turn,
+                scope_name: None,
+                background: false,
+                env: cmd.env.clone(),
+                // No terminal: this is the synchronous seam a built-in reaches the world
+                // through, and its reader is a tool that wants bytes.
+                tty: false,
+                memory: None,
+                env_trailer: false,
+            })
+            .map_err(|e| BackendError::Io(e.to_string()))?;
+        let waited = host
+            .wait_job(&id, bound)
+            .map_err(|e| BackendError::Io(e.to_string()))?;
+        let out = host
+            .output(&id, 0, usize::MAX)
+            .map_err(|e| BackendError::Io(e.to_string()))?;
+        match waited {
+            Waited::Deadline { took, .. } => {
+                // The command may have ended in the moment between the bound and here. Ask the
+                // job rather than assume, or a run that finished at the bound is reported as one
+                // still running.
+                let still_running = host
+                    .job(&id)
+                    .is_some_and(|v| matches!(v.state, crate::exec::JobState::Running));
+                if !still_running {
+                    let out = host
+                        .output(&id, 0, usize::MAX)
+                        .map_err(|e| BackendError::Io(e.to_string()))?;
+                    let exit = match host.job(&id).map(|v| v.state) {
+                        Some(crate::exec::JobState::Exited { code }) => code,
+                        _ => -1,
+                    };
+                    return Ok(RunOutcome::Finished(Output {
+                        stdout: out.bytes,
+                        stderr: Vec::new(),
+                        exit,
+                    }));
+                }
+                let promotion = host
+                    .promote(
+                        &id,
+                        ScopeKind::Session,
+                        None,
+                        letibot_transcript::Backgrounding::Promoted,
+                    )
+                    .ok();
+                let (output_file, kept_in) = match &promotion {
+                    Some(p) => (
+                        p.output_file.as_ref().map(|f| f.path.clone()),
+                        format!("{}", p.to),
+                    ),
+                    None => (None, "the turn scope, which it ends with".to_string()),
+                };
+                Ok(RunOutcome::Running(Deferred {
+                    job: id.0.clone(),
+                    stdout: out.bytes,
+                    output_file,
+                    ran_for: took,
+                    bound,
+                    kept_in,
+                }))
+            }
+            Waited::Happened {
+                state: Some(crate::exec::JobState::Exited { code }),
+                ..
+            } => Ok(RunOutcome::Finished(Output {
+                stdout: out.bytes,
+                stderr: Vec::new(),
+                exit: code,
+            })),
+            // A signal, a kill or no state at all: -1, as every other answer here has said.
+            _ => Ok(RunOutcome::Finished(Output {
+                stdout: out.bytes,
+                stderr: Vec::new(),
+                exit: -1,
+            })),
+        }
+    }
+
+    /// Wire the run record into this backend's process host, so a run this session starts is
+    /// written down as its own. See [`crate::runowner`].
+    pub fn set_run_owner(&self, owner: impl Into<String>, file: impl Into<PathBuf>) {
+        if let Some(host) = &self.processes {
+            host.set_run_owner(owner, file);
+        }
+    }
+
     /// A read-only backend. `write` refuses.
     pub fn new(root: impl AsRef<Path>) -> Result<Self, BackendError> {
         let root = root
@@ -992,67 +1179,20 @@ impl ExecBackend for HostBackend {
     /// through the job machinery: a `Command` that bypassed [`crate::exec`] would be a process
     /// with no scope to reap it and no capture to read afterwards.
     fn run(&self, cmd: &Command) -> Result<Output, BackendError> {
-        let Some(host) = &self.processes else {
-            // Unchanged for every backend that did not ask to be executable, and
-            // unchanged in what it says: the boundary is still not here.
-            return Err(BackendError::Unsupported(
-                "this session's backend cannot start processes, so nothing was run. Opening \
-                 a session on a backend that does is a decision about the session, and such \
-                 a session also gets a confinement boundary the run happens inside",
-            ));
-        };
-        use crate::exec::{ProcessHost, ScopeKind, SpawnRequest, Waited};
-        // argv, not a shell string: `Command` is argv by contract and turning it
-        // back into one here would be inventing a quoting policy.
-        let joined = cmd
-            .argv
-            .iter()
-            .map(|a| shell_quote(a))
-            .collect::<Vec<_>>()
-            .join(" ");
-        let cwd = self.workdir(&cmd.cwd)?;
-        let id = host
-            .spawn(&SpawnRequest {
-                command: joined,
-                // The backend's own smoke run, named by nobody.
-                slug: None,
-                cwd,
-                scope: ScopeKind::Turn,
-                scope_name: None,
-                background: false,
-                env: cmd.env.clone(),
-                // No terminal: this is the synchronous seam a built-in reaches the world
-                // through, and its reader is a tool that wants bytes.
-                tty: false,
-                memory: None,
-                env_trailer: false,
-            })
-            .map_err(|e| BackendError::Io(e.to_string()))?;
-        let waited = host
-            .wait_job(&id, std::time::Duration::from_secs(600))
-            .map_err(|e| BackendError::Io(e.to_string()))?;
-        let out = host
-            .output(&id, 0, usize::MAX)
-            .map_err(|e| BackendError::Io(e.to_string()))?;
-        let exit = match waited {
-            Waited::Happened {
-                state: Some(crate::exec::JobState::Exited { code }),
-                ..
-            } => code,
-            // A deadline is NOT an exit code and is not dressed as one.
-            Waited::Deadline { .. } => {
-                return Err(BackendError::Io(format!(
-                    "`{id}` did not finish inside 600s and is still running; \
-                     it is in the turn scope and will be reaped with it"
-                )));
-            }
-            _ => -1,
-        };
-        Ok(Output {
-            stdout: out.bytes,
-            stderr: Vec::new(),
-            exit,
-        })
+        match self.run_bounded(cmd, HOST_RUN_BOUND)? {
+            RunOutcome::Finished(out) => Ok(out),
+            // A caller whose signature has no room for "still running" is told that, and where
+            // the bytes are. It used to be told nothing had run.
+            RunOutcome::Running(d) => Err(BackendError::Io(d.said())),
+        }
+    }
+
+    fn run_deferrable(
+        &self,
+        cmd: &Command,
+        bound: std::time::Duration,
+    ) -> Result<RunOutcome, BackendError> {
+        self.run_bounded(cmd, bound)
     }
 
     fn read(&self, path: &str) -> Result<Vec<u8>, BackendError> {
