@@ -179,9 +179,8 @@ mod tests {
 
     #[test]
     fn user_defined_tokens_resolve_even_though_is_control_is_false_for_them() {
-        // Measured: Qwen marks <|im_start|> CONTROL (attr 8) but <think> and
-        // <tool_call> USER_DEFINED (attr 16). A check written against
-        // llama_vocab_is_control would reject half of a correct dialect.
+        // Qwen marks <|im_start|> CONTROL (attr 8) but <think> and
+        // (attr 16), so a check on llama_vocab_is_control would reject half a dialect.
         let Some(v) = vocab() else { return };
         for literal in ["<think>", "</think>", "<tool_call>", "</tool_call>"] {
             let id = v
