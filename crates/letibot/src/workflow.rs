@@ -7,18 +7,21 @@ use std::process::ExitCode;
 
 use letibot_workflow_host::board::StoreBoard;
 use letibot_workflow_host::driver::{End, ProcessRunner, drive};
-use letibot_workflow_host::grant::FILE;
+use letibot_workflow_host::grant::{FILE, Manifest};
 use letibot_workflow_host::journal::Ended;
 use letibot_workflow_host::progress::FileProgress;
 use letibot_workflow_host::run::{New, Run, State, list};
 use letibot_workflow_host::{root_in, step};
 
 const USAGE: &str = "\
-letibot workflow run [--manifest FILE] MODULE [ARGS...]
+letibot workflow run [--manifest FILE] MODULE|NAME [ARGS...]
                               run a workflow; its result is printed as JSON on stdout
 letibot workflow resume RUN   take up a run whose process is gone
 letibot workflow ls [--json]  every run on this box, newest first
-  MODULE is a .wasm file. What it may run is `[grant]` in `workflow.toml` beside it, or in FILE.
+letibot workflow install DIR  put a built workflow where its NAME finds it
+  MODULE is a .wasm file. NAME is a folder holding NAME.wasm and workflow.toml, looked for in
+  $LETIBOT_WORKFLOWS, in ./plugins/workflows, and in the box's library. What a workflow may run is
+  `[grant]` in `workflow.toml` beside it, or in FILE.
   Exit: 0 done, 1 failed, 2 not run, 3 stopped without an end (see `ls`).";
 
 pub fn run(args: &[String]) -> ExitCode {
@@ -33,6 +36,7 @@ pub fn run(args: &[String]) -> ExitCode {
         ["resume", id] => root().and_then(|root| go(Run::open(&root, id)?)),
         ["ls"] => ls(false),
         ["ls", "--json"] => ls(true),
+        ["install", dir] => install(Path::new(dir)),
         ["exec", dir] => step::exec(Path::new(dir)).map(|()| ExitCode::SUCCESS),
         _ => Err(format!("not understood\n{USAGE}")),
     };
@@ -61,9 +65,9 @@ fn root() -> Result<PathBuf, String> {
 }
 
 fn start(module: &str, manifest: Option<&str>, args: &[&str]) -> Result<ExitCode, String> {
-    let module = Path::new(module);
-    let bytes = std::fs::read(module).map_err(|e| format!("{}: {e}", module.display()))?;
-    let manifest = manifest.map_or_else(|| module.with_file_name(FILE), PathBuf::from);
+    let (module, beside) = locate(module)?;
+    let bytes = std::fs::read(&module).map_err(|e| format!("{}: {e}", module.display()))?;
+    let manifest = manifest.map_or_else(|| beside.join(FILE), PathBuf::from);
     let text = std::fs::read_to_string(&manifest).map_err(|e| {
         format!(
             "{}: {e}. A workflow runs under a manifest: put {FILE} beside the module, or name one \
@@ -84,6 +88,89 @@ fn start(module: &str, manifest: Option<&str>, args: &[&str]) -> Result<ExitCode
         },
     )?;
     go(run)
+}
+
+/// Where a workflow is: a file is the module and its manifest belongs beside it; a NAME is a folder
+/// with the module in it, in `$LETIBOT_WORKFLOWS`, in the checkout's `plugins/workflows`, or in the
+/// box's library. A named folder without a built module says so: building is not this verb's job,
+/// and running the wrong bytes is worse than running none.
+fn locate(asked: &str) -> Result<(PathBuf, PathBuf), String> {
+    let path = Path::new(asked);
+    if path.is_file() {
+        let beside = path
+            .parent()
+            .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+        return Ok((path.to_path_buf(), beside));
+    }
+    if asked.contains('/') {
+        return Err(format!("{}: no such module", path.display()));
+    }
+    let library = library()?;
+    let mut places: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = std::env::var_os("LETIBOT_WORKFLOWS").filter(|d| !d.is_empty()) {
+        places.push(PathBuf::from(dir).join(asked));
+    }
+    places.push(PathBuf::from("plugins/workflows").join(asked));
+    places.push(library.join(asked));
+    for dir in &places {
+        if !dir.is_dir() {
+            continue;
+        }
+        return match module_in(dir, asked) {
+            Some(module) => Ok((module, dir.clone())),
+            None => Err(format!(
+                "{} has no built module: build it into {} first",
+                dir.display(),
+                dir.join(format!("{asked}.wasm")).display()
+            )),
+        };
+    }
+    Err(format!(
+        "no workflow `{asked}`: not a file, and no folder of that name in $LETIBOT_WORKFLOWS, \
+         ./plugins/workflows or {}",
+        library.display()
+    ))
+}
+
+/// The module of a named workflow: `NAME.wasm`, then the same name with `_` for the `-` a crate's
+/// name cannot hold, then `module.wasm` when the folder keeps that name.
+fn module_in(dir: &Path, name: &str) -> Option<PathBuf> {
+    [
+        format!("{name}.wasm"),
+        name.replace('-', "_"),
+        "module.wasm".into(),
+    ]
+    .iter()
+    .map(|f| dir.join(f))
+    .find(|p| p.is_file())
+}
+
+/// The box's library of workflows: where `install` puts one so its name finds it from anywhere.
+fn library() -> Result<PathBuf, String> {
+    Ok(store_dir()?.join("workflows").join("library"))
+}
+
+/// Put a built workflow in the library under the name its own manifest gives it: the module and
+/// `workflow.toml`, and nothing else. The bytes are built elsewhere, by whoever has a toolchain.
+fn install(from: &Path) -> Result<ExitCode, String> {
+    let text = std::fs::read_to_string(from.join(FILE))
+        .map_err(|e| format!("{}: {e}", from.join(FILE).display()))?;
+    let manifest = Manifest::parse(&text)?;
+    let module = module_in(from, &manifest.name).ok_or_else(|| {
+        format!(
+            "{} has no built module for `{}`: build it first",
+            from.display(),
+            manifest.name
+        )
+    })?;
+    let into = library()?.join(&manifest.name);
+    std::fs::create_dir_all(&into).map_err(|e| format!("{}: {e}", into.display()))?;
+    let wasm = into.join(format!("{}.wasm", manifest.name));
+    std::fs::copy(&module, &wasm).map_err(|e| format!("{}: {e}", wasm.display()))?;
+    std::fs::write(into.join(FILE), &text)
+        .map_err(|e| format!("{}: {e}", into.join(FILE).display()))?;
+    println!("{} -> {}", wasm.display(), manifest.purpose);
+    Ok(ExitCode::SUCCESS)
 }
 
 fn go(mut run: Run) -> Result<ExitCode, String> {

@@ -164,6 +164,69 @@ fn a_failing_step_fails_the_run_and_a_run_without_a_manifest_does_not_start() {
     );
 }
 
+/// A workflow named rather than pointed at: `install` puts the module and its manifest in the box's
+/// library, and `run NAME` finds them with no path in sight.
+#[test]
+fn a_workflow_is_installed_once_and_then_runs_by_its_name() {
+    let b = Box_::new("wf-e2e-name");
+    b.git(&["init", "-q"]);
+    b.git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+    // What a person with a toolchain leaves behind: the built module, and the manifest that names it.
+    let src = b.home.path().join("built");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::copy(module(), src.join("repo-facts.wasm")).unwrap();
+    std::fs::copy(example().join("workflow.toml"), src.join("workflow.toml")).unwrap();
+
+    let in_ = b
+        .store()
+        .join("workflows/library/repo-facts/repo-facts.wasm");
+    let out = b.workflow(&["install", &src.display().to_string()]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(in_.is_file(), "{}", text(&out.stdout));
+    assert!(
+        b.store()
+            .join("workflows/library/repo-facts/workflow.toml")
+            .is_file(),
+        "the grant travels with the module"
+    );
+
+    let by_name = b.workflow(&["run", "repo-facts"]);
+    assert!(by_name.status.success(), "{}", text(&by_name.stderr));
+    let facts: serde_json::Value = serde_json::from_slice(&by_name.stdout).expect("a JSON result");
+    assert_eq!(facts["commits"], serde_json::json!(1));
+
+    // A name nothing holds is refused as a name, with the places it looked.
+    let none = b.workflow(&["run", "no-such-workflow"]);
+    assert_eq!(none.status.code(), Some(2), "{}", text(&none.stderr));
+    assert!(
+        text(&none.stderr).contains("no workflow `no-such-workflow`"),
+        "{}",
+        text(&none.stderr)
+    );
+
+    // A folder with a manifest and no built module says which is missing, rather than running.
+    let unbuilt = b.home.path().join("workflows").join("unbuilt");
+    std::fs::create_dir_all(&unbuilt).unwrap();
+    std::fs::write(
+        unbuilt.join("workflow.toml"),
+        "name = \"unbuilt\"\n[grant]\nexec = []\n",
+    )
+    .unwrap();
+    let missing = b
+        .command(env!("CARGO_BIN_EXE_letibot-multi"))
+        .arg("workflow")
+        .args(["run", "unbuilt"])
+        .env("LETIBOT_WORKFLOWS", unbuilt.parent().unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(2), "{}", text(&missing.stderr));
+    assert!(
+        text(&missing.stderr).contains("no built module"),
+        "{}",
+        text(&missing.stderr)
+    );
+}
+
 /// The driver killed with a step running: the step finishes on its own, and `resume` reads its
 /// result instead of running it again.
 #[test]
@@ -231,4 +294,43 @@ fn a_killed_driver_loses_no_step_and_repeats_none() {
     for step in ["rev-parse", "rev-list", "status"] {
         assert_eq!(called(step), 1, "`{step}` ran once");
     }
+}
+
+/// The workflow that ships is not the example, and nothing else builds it: this is where it is
+/// checked that its source compiles for the module's target. Its `Cargo.lock` is not committed, so
+/// the resolution happens offline against this box's cache.
+#[test]
+fn the_shipped_workflow_builds_for_the_modules_target() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/workflows/branch-triage");
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("branch-triage");
+    let out = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+        .current_dir(&dir)
+        .args([
+            "build",
+            "--offline",
+            "--release",
+            "--target",
+            "wasm32-unknown-unknown",
+        ])
+        .arg("--target-dir")
+        .arg(&target)
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("RUSTFLAGS")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env_remove("MAKEFLAGS")
+        .env_remove("CARGO_MAKEFLAGS")
+        .output()
+        .expect("cargo runs");
+    assert!(
+        out.status.success(),
+        "{} did not build: {}",
+        dir.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        target
+            .join("wasm32-unknown-unknown/release/branch_triage.wasm")
+            .is_file(),
+        "the module the name `branch-triage` finds"
+    );
 }
