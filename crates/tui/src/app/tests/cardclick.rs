@@ -176,14 +176,14 @@ fn a_drag_across_two_cards_selects_text_and_toggles_nothing() {
     });
     let screen = a.screen(120, 40);
     let (x0, y0) = find(&screen, "WORD-0");
-    let (x1, y1) = find(&screen, "ROW-1-B");
-    a.key(Key::Press { x: x0 + 1, y: y0 });
-    a.key(Key::Drag { x: x1 + 1, y: y1 });
-    a.key(Key::Release { x: x1 + 1, y: y1 });
+    let (x1, y1) = find(&screen, "WORD-1");
+    a.key(Key::Press { x: x0, y: y0 });
+    a.key(Key::Drag { x: x1 + 10, y: y1 });
+    a.key(Key::Release { x: x1 + 10, y: y1 });
     assert!(a.selection.is_some(), "the drag selected nothing");
     let copied = a.clipboard_out.clone().unwrap_or_default();
     assert!(
-        copied.contains("WORD-0") && copied.contains("ROW-1-B"),
+        copied.contains("WORD-0") && copied.contains("WORD-1"),
         "the copied text is not the rows dragged over: {copied:?}"
     );
     let after = a.screen(120, 40).join("\n");
