@@ -9,7 +9,7 @@ use super::{Result, Store, StoreError};
 /// The three tables, in the shared file: a project spans folders, so no one folder's file could
 /// hold it.
 pub const PROJECTS_SQL: &str = r#"
--- **One project** (schema 85). `id` is the identity a rename leaves alone, and the old
+-- **One project** (schema 86). `id` is the identity a rename leaves alone, and the old
 -- `projects.toml` row key for a row imported from it; `name` is what a person edits; `parent`
 -- nests projects, NULL at the top.
 CREATE TABLE IF NOT EXISTS project (
@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS project (
 );
 CREATE INDEX IF NOT EXISTS project_by_parent ON project (parent);
 
--- **A repository a project holds** (schema 85): keyed by the canonical remote URL, so one
+-- **A repository a project holds** (schema 86): keyed by the canonical remote URL, so one
 -- repository linked by two projects is two rows and one set of checkouts.
 CREATE TABLE IF NOT EXISTS project_repo (
     project    TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS project_repo (
 );
 CREATE INDEX IF NOT EXISTS project_repo_by_remote ON project_repo (remote_url);
 
--- **One discovered checkout** (schema 85): a repository at a path on a box, learned from a session
+-- **One discovered checkout** (schema 86): a repository at a path on a box, learned from a session
 -- worktree's git remote. `seen_ms` moves each time a session is seen there; the row is the fact,
 -- not a snapshot.
 CREATE TABLE IF NOT EXISTS repo_checkout (
@@ -615,7 +615,7 @@ mod tests {
     fn an_import_leaves_a_row_the_store_already_has() {
         let s = Store::open_in_memory().unwrap();
         assert!(s.import_project("demo", "demo", 1).unwrap());
-        assert!(s.import_project("demo", "demo", 2).unwrap() == false);
+        assert!(!s.import_project("demo", "demo", 2).unwrap());
         s.rename_project("demo", "renamed", 3).unwrap();
         // The next import of the toml row must not put the old name back.
         assert!(!s.import_project("demo", "demo", 4).unwrap());
@@ -624,7 +624,7 @@ mod tests {
         assert_eq!(p.created_ms, 1);
     }
 
-    /// A store written before schema 85 reads as no projects, and a fresh one carries the three
+    /// A store written before schema 86 reads as no projects, and a fresh one carries the three
     /// tables in the shared file only.
     #[test]
     fn the_tables_live_in_the_shared_file_and_a_store_without_them_reads_empty() {
