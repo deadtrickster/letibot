@@ -447,6 +447,11 @@ mod tests {
             endpoint_of(None, "127.0.0.1:8080").authority(),
             "127.0.0.1:8080"
         );
+        // The qwen4 door's /props model_path, matched by the alias its run names.
+        assert!(matches(
+            "/home/dead/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+            "qwen4-35b-a3b"
+        ));
     }
 
     /// The media marker is read out of a `/props` body, and its absence is an answer: a server
