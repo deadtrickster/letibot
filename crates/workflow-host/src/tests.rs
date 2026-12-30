@@ -11,13 +11,18 @@ use letibot_plugins::Module;
 use letibot_testenv::TempDir;
 use letibot_tokencore::store::{Store, TodoNeed, TodoStatus};
 use letibot_workflow::guest::{Command, Ctx, Error, answer};
-use letibot_workflow::{ErrorKind, Outcome, Scheduled, Step, StepError};
+use letibot_workflow::{
+    CommandResult, ErrorKind, Outcome, Scheduled, SessionResult, Step, StepError,
+};
+use serde_json::json;
 
 use crate::board::{Board, FINISHED_KEPT, StoreBoard, merge, rows};
 use crate::driver::{End, Runner, drive};
 use crate::grant::Manifest;
 use crate::journal::{Entry, Journal, Record};
+use crate::progress::picture;
 use crate::run::{New, Run, State, list};
+use crate::schema::check;
 use crate::step::{self, Seen};
 use crate::{Proc, write_json};
 
@@ -85,7 +90,15 @@ fn create(root: &Path) -> Run {
 }
 
 fn go(run: &mut Run, module: &dyn Module, runner: &mut Threads) -> End {
-    drive(run, module, runner, &NoBoard, &mut |_| {}).expect("the journal is writable")
+    drive(
+        run,
+        module,
+        runner,
+        &NoBoard,
+        &crate::progress::NoProgress,
+        &mut |_| {},
+    )
+    .expect("the journal is writable")
 }
 
 fn sh(script: &str) -> Command {
@@ -118,10 +131,9 @@ const GONE: Proc = Proc {
 fn died_after_dispatch(root: &Path, step: &Scheduled, leave: impl FnOnce(&Path)) -> String {
     let mut run = create(root);
     run.record(Entry::Scheduled(step.clone())).unwrap();
-    let Step::Command(command) = step.step.clone();
     let spec = step::Spec {
         key: step.key.clone(),
-        command,
+        step: step.step.clone(),
         folder: root.display().to_string(),
     };
     let dir = run.step_dir(0, 1);
@@ -563,6 +575,7 @@ fn a_run_reaches_the_boxs_store_beside_the_other_runs() {
             &guest(mark),
             &mut Threads::default(),
             &board,
+            &crate::progress::NoProgress,
             &mut |line| assert!(!line.contains("board"), "{line}"),
         );
         assert_eq!(end, Ok(End::Done("out".into())));
@@ -570,4 +583,264 @@ fn a_run_reaches_the_boxs_store_beside_the_other_runs() {
     let drawn = store.seat_todos("box1/workflows").unwrap();
     assert_eq!(drawn.len(), 4, "{drawn:?}");
     assert!(drawn.iter().all(|r| r.status == TodoStatus::Completed));
+}
+
+fn session(prompt: &str) -> Step {
+    Step::Session(letibot_workflow::SessionSpec {
+        prompt: prompt.into(),
+        schema: None,
+        model: None,
+        cwd: None,
+        deadline_s: 60,
+    })
+}
+
+fn named(mut step: Step, model: &str) -> Step {
+    if let Step::Session(s) = &mut step {
+        s.model = Some(model.into());
+    }
+    step
+}
+
+#[test]
+fn a_session_needs_the_grant_and_only_a_model_the_grant_names() {
+    // No `[grant] session` at all: no session runs, whatever else the manifest says.
+    let none = Manifest::parse(MANIFEST).unwrap();
+    let why = none.grant.refusal(&session("read the branch")).unwrap();
+    assert!(why.contains("[grant] session"), "{why}");
+
+    // Present and empty: the box's own default may answer, and a named model may not.
+    let default = Manifest::parse("name = \"t\"\n[grant]\nsession = []\n").unwrap();
+    assert_eq!(default.grant.refusal(&session("read the branch")), None);
+    let why = default
+        .grant
+        .refusal(&named(session("read the branch"), "glm"))
+        .unwrap();
+    assert!(why.contains("glm") && why.contains("default"), "{why}");
+
+    // A model the grant names answers.
+    let allowed = Manifest::parse("name = \"t\"\n[grant]\nsession = [\"glm\"]\n").unwrap();
+    assert_eq!(allowed.grant.refusal(&named(session("read"), "glm")), None);
+    // A brief is not optional, and neither is the clock.
+    let blank = Manifest::parse("name = \"t\"\n[grant]\nsession = [\"glm\"]\n").unwrap();
+    assert!(
+        blank
+            .grant
+            .refusal(&session("  "))
+            .unwrap()
+            .contains("brief")
+    );
+    let forever = {
+        let mut s = session("read");
+        if let Step::Session(s) = &mut s {
+            s.deadline_s = 0;
+        }
+        s
+    };
+    assert!(
+        blank
+            .grant
+            .refusal(&forever)
+            .unwrap()
+            .contains("deadline_s")
+    );
+}
+
+#[test]
+fn a_progress_file_is_one_file_name_in_the_runs_own_folder() {
+    let ok = Manifest::parse("name = \"t\"\n[grant]\nprogress = \"progress.json\"\n").unwrap();
+    assert_eq!(ok.grant.progress.as_deref(), Some("progress.json"));
+    for name in ["", "../progress.json", "a/b.json", "a b.json"] {
+        let why =
+            Manifest::parse(&format!("name = \"t\"\n[grant]\nprogress = {name:?}\n")).unwrap_err();
+        assert!(why.contains("progress"), "{name:?}: {why}");
+    }
+}
+
+#[test]
+fn a_picture_says_where_each_node_of_the_run_stands() {
+    let triage = Scheduled {
+        key: "triage".into(),
+        label: "triage".into(),
+        after: vec![],
+        step: named(session("read the branch"), "glm"),
+    };
+    let state = state_with(
+        "wf-t-1",
+        vec![
+            Entry::Scheduled(asked("build", "true", false)),
+            Entry::Dispatched {
+                key: "build".into(),
+                attempt: 1,
+            },
+            Entry::Scheduled(triage),
+            Entry::Outcome {
+                key: "build".into(),
+                outcome: Outcome::Command(CommandResult {
+                    exit: 0,
+                    stdout: String::new(),
+                    truncated: false,
+                    stderr_tail: String::new(),
+                    elapsed_ms: 12,
+                }),
+            },
+            Entry::Outcome {
+                key: "triage".into(),
+                outcome: Outcome::Session(SessionResult {
+                    session: "s-17".into(),
+                    model: "glm".into(),
+                    answer: json!({"verdict": "keep"}),
+                    elapsed_ms: 4200,
+                }),
+            },
+        ],
+    );
+    let doc = picture(&state, "lab1x2");
+    assert_eq!(doc["run"], json!("wf-t-1"));
+    assert_eq!(doc["box"], json!("lab1x2"));
+    assert_eq!(doc["state"], json!("running"));
+    assert!(doc.get("why").is_none(), "{doc}");
+    let nodes = doc["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 2, "{doc}");
+    assert_eq!(nodes[0]["kind"], json!("command"));
+    assert_eq!(nodes[0]["state"], json!("done"));
+    assert_eq!(nodes[0]["last_line"], json!("exit 0 after 12 ms"));
+    // The record's own time, not the moment the picture was drawn.
+    assert_eq!(nodes[0]["updated_ms"], json!(4));
+    assert_eq!(nodes[1]["kind"], json!("session"));
+    assert_eq!(nodes[1]["state"], json!("done"));
+    assert_eq!(nodes[1]["session"], json!("s-17"));
+    assert_eq!(nodes[1]["model"], json!("glm"));
+    assert_eq!(nodes[1]["last_line"], json!(r#"{"verdict":"keep"}"#));
+    assert_eq!(nodes[1]["updated_ms"], json!(5));
+}
+
+#[test]
+fn a_picture_of_a_run_that_has_not_ended_says_so_and_a_parked_one_says_why() {
+    let doc = picture(&state_with("wf-open", vec![]), "box");
+    assert_eq!(doc["state"], json!("running"));
+    let doc = picture(
+        &state_with(
+            "wf-parked",
+            vec![Entry::Parked {
+                why: "no door".into(),
+            }],
+        ),
+        "box",
+    );
+    assert_eq!(doc["state"], json!("parked"));
+    assert_eq!(doc["why"], json!("no door"));
+    let doc = picture(
+        &state_with(
+            "wf-failed",
+            vec![Entry::Ended(crate::journal::Ended::Failed {
+                why: "the module said no".into(),
+            })],
+        ),
+        "box",
+    );
+    assert_eq!(doc["state"], json!("failed"));
+    assert_eq!(doc["why"], json!("the module said no"));
+
+    // A step that was asked for and never dispatched is queued, not running.
+    let doc = picture(
+        &state_with(
+            "wf-queued",
+            vec![Entry::Scheduled(asked("m", "true", false))],
+        ),
+        "box",
+    );
+    assert_eq!(doc["nodes"][0]["state"], json!("queued"));
+    let doc = picture(
+        &state_with(
+            "wf-running",
+            vec![
+                Entry::Scheduled(asked("m", "true", false)),
+                Entry::Dispatched {
+                    key: "m".into(),
+                    attempt: 1,
+                },
+            ],
+        ),
+        "box",
+    );
+    assert_eq!(doc["nodes"][0]["state"], json!("running"));
+    // An error is a failed node, with its words.
+    let doc = picture(
+        &state_with(
+            "wf-error",
+            vec![
+                Entry::Scheduled(session_asked("triage")),
+                Entry::Outcome {
+                    key: "triage".into(),
+                    outcome: Outcome::Error(StepError {
+                        error: ErrorKind::BadAnswer,
+                        why: "the answer is not JSON".into(),
+                    }),
+                },
+            ],
+        ),
+        "box",
+    );
+    assert_eq!(doc["nodes"][0]["state"], json!("failed"));
+    assert_eq!(
+        doc["nodes"][0]["last_line"],
+        json!("answered the wrong shape: the answer is not JSON")
+    );
+}
+
+fn session_asked(key: &str) -> Scheduled {
+    Scheduled {
+        key: key.into(),
+        label: key.into(),
+        after: vec![],
+        step: session(key),
+    }
+}
+
+#[test]
+fn an_answer_is_checked_against_the_shape_the_step_asked_for() {
+    let schema = json!({
+        "type": "object",
+        "required": ["verdict"],
+        "properties": {
+            "verdict": { "type": "string", "enum": ["keep", "drop"] },
+            "note": { "type": ["string", "null"] },
+        },
+    });
+    assert!(check(&json!({"verdict": "keep"}), &schema).is_ok());
+    assert!(check(&json!({"verdict": "keep", "note": null}), &schema).is_ok());
+    let why = check(&json!({"verdict": "maybe"}), &schema).unwrap_err();
+    assert!(
+        why.contains("the answer.verdict") && why.contains("allows"),
+        "{why}"
+    );
+    let why = check(&json!({"note": "x"}), &schema).unwrap_err();
+    assert!(
+        why.contains("the answer.verdict") && why.contains("missing"),
+        "{why}"
+    );
+
+    // A list of the same shape, with the element's path in the message.
+    let list = json!({
+        "type": "array",
+        "items": { "type": "object", "required": ["id"], "properties": { "id": { "type": "integer" } } },
+    });
+    assert!(check(&json!([{"id": 1}, {"id": 2}]), &list).is_ok());
+    let why = check(&json!([{"id": 1}, {"id": "x"}]), &list).unwrap_err();
+    assert!(why.contains("the answer[1].id"), "{why}");
+
+    // A keyword this host does not check refuses the schema instead of being skipped past.
+    let why = check(&json!({}), &json!({"anyOf": [{ "type": "object" }]})).unwrap_err();
+    assert!(why.contains("anyOf"), "{why}");
+    // `description` is documentation, and is allowed anywhere.
+    assert!(
+        check(
+            &json!("x"),
+            &json!({"type": "string", "description": "a word"})
+        )
+        .is_ok()
+    );
+    // A type name that is not one is a typo, and a typo that always passes is the worst kind.
+    assert!(check(&json!(1), &json!({"type": "int"})).is_err());
 }

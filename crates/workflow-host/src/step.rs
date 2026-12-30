@@ -1,16 +1,21 @@
 //! One step in a process of its own, so it ends properly when the driver does not live to see it.
 //! Its directory is the whole conversation: `spec.json` in, `claim.json` when a runner has taken
-//! it, `command.json` for the command's process, `result.json` when it ended.
+//! it, `command.json` for the process it started, `result.json` when it ended. A command's output
+//! is `stdout` and `stderr`; a session's answer is `answer`, its own id and cost in `summary.json`.
 
+use std::ffi::OsString;
 use std::fs::File;
 use std::io::{ErrorKind as Io, Read, Seek, SeekFrom};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-use letibot_workflow::{CommandResult, CommandSpec, ErrorKind, Outcome, StepError};
+use letibot_workflow::{
+    CommandResult, CommandSpec, ErrorKind, Outcome, SessionResult, SessionSpec, Step, StepError,
+};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::{Proc, read_json, write_atomic, write_json};
 
@@ -21,10 +26,11 @@ const STDERR_TAIL: u64 = 4 * 1024;
 const KILL_GRACE: Duration = Duration::from_secs(3);
 const POLL: Duration = Duration::from_millis(20);
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Spec {
     pub key: String,
-    pub command: CommandSpec,
+    pub step: Step,
+    /// The run's folder, which is where the step's own work happens.
     pub folder: String,
 }
 
@@ -94,8 +100,14 @@ fn claim(dir: &Path) -> Result<bool, String> {
 }
 
 fn run(dir: &Path, spec: &Spec) -> Result<Outcome, (ErrorKind, String)> {
+    match &spec.step {
+        Step::Command(c) => command(dir, spec, c),
+        Step::Session(s) => session(dir, spec, s),
+    }
+}
+
+fn command(dir: &Path, spec: &Spec, c: &CommandSpec) -> Result<Outcome, (ErrorKind, String)> {
     let failed = |why: String| (ErrorKind::Failed, why);
-    let c = &spec.command;
     let folder = PathBuf::from(&spec.folder).join(c.cwd.as_deref().unwrap_or(""));
     if !folder.is_dir() {
         return Err(failed(format!("no folder {}", folder.display())));
@@ -120,42 +132,174 @@ fn run(dir: &Path, spec: &Spec) -> Result<Outcome, (ErrorKind, String)> {
         .map_err(|e| failed(format!("starting `{program}`: {e}")))?;
     let process = Proc::of(child.id());
     let _ = serde_json::to_vec(&process).map(|b| write_atomic(&dir.join("command.json"), &b));
-    let deadline = Duration::from_secs(c.deadline_s.into());
+    match wait_out(&mut child, process.pid, started, c.deadline_s) {
+        Ended::Done(status) => {
+            let (stdout, truncated) = head(&dir.join("stdout"));
+            Ok(Outcome::Command(CommandResult {
+                exit: exit_of(&status),
+                stdout,
+                truncated,
+                stderr_tail: tail(&dir.join("stderr")),
+                elapsed_ms: started.elapsed().as_millis() as u64,
+            }))
+        }
+        Ended::TimedOut => Err((
+            ErrorKind::Deadline,
+            format!("`{}` ran for {} s", c.argv.join(" "), c.deadline_s),
+        )),
+        Ended::Unknown(e) => Err((ErrorKind::UnknownOutcome, format!("waiting for it: {e}"))),
+    }
+}
+
+/// Start a session and wait for its final answer, through the launcher's one-shot: the launcher is
+/// what knows this box's socket, store and providers, and `--prompt` ends when the answer is in.
+/// The answer is `answer` in the step's folder and the session's own id is in `summary.json`, so
+/// the step can be read after the fact and a lost step can be traced to the session it opened.
+fn session(dir: &Path, spec: &Spec, s: &SessionSpec) -> Result<Outcome, (ErrorKind, String)> {
+    let failed = |why: String| (ErrorKind::Failed, why);
+    let folder = PathBuf::from(&spec.folder).join(s.cwd.as_deref().unwrap_or(""));
+    if !folder.is_dir() {
+        return Err(failed(format!("no folder {}", folder.display())));
+    }
+    // `LETIBOT_LAUNCHER` names the program for a test that must not start a real session.
+    let launcher = std::env::var_os("LETIBOT_LAUNCHER")
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| OsString::from("letibot"));
+    let summary = dir.join("summary.json");
+    let mut args: Vec<OsString> = Vec::new();
+    if let Some(model) = &s.model {
+        args.push(OsString::from("--model"));
+        args.push(OsString::from(model));
+    }
+    args.push(OsString::from("--summary-json"));
+    args.push(summary.clone());
+    // The brief is the positional argument after `--`: nothing of it is read as a flag of ours.
+    args.push(OsString::from("--"));
+    args.push(OsString::from(&s.prompt));
+    let output = |name: &str| {
+        let path = dir.join(name);
+        File::create(&path).map_err(|e| failed(format!("{}: {e}", path.display())))
+    };
+    let started = Instant::now();
+    let mut child = Command::new(&launcher)
+        .args(&args)
+        .current_dir(&folder)
+        .stdin(Stdio::null())
+        .stdout(output("answer")?)
+        .stderr(output("stderr")?)
+        .process_group(0)
+        .spawn()
+        .map_err(|e| {
+            failed(format!(
+                "starting the session with `{}`: {e}",
+                launcher.display()
+            ))
+        })?;
+    let process = Proc::of(child.id());
+    let _ = serde_json::to_vec(&process).map(|b| write_atomic(&dir.join("command.json"), &b));
+    let status = match wait_out(&mut child, process.pid, started, s.deadline_s) {
+        Ended::Done(status) => status,
+        Ended::TimedOut => {
+            return Err((
+                ErrorKind::Deadline,
+                format!("the session ran for {} s", s.deadline_s),
+            ));
+        }
+        Ended::Unknown(e) => {
+            return Err((ErrorKind::UnknownOutcome, format!("waiting for it: {e}")));
+        }
+    };
+    let code = exit_of(&status);
+    if code != 0 {
+        // The launcher's one-shot says what went wrong on stderr; its tail is already capped.
+        return Err(failed(format!(
+            "the session exited {code}: {}",
+            tail(&dir.join("stderr")).trim()
+        )));
+    }
+    let (text, truncated) = head(&dir.join("answer"));
+    let answer: Value = serde_json::from_str(text.trim()).map_err(|e| {
+        (
+            ErrorKind::BadAnswer,
+            format!(
+                "the answer is not JSON{hint} ({e}): {}",
+                text.trim(),
+                hint = if truncated {
+                    ", and it was cut at the output limit"
+                } else {
+                    ""
+                }
+            ),
+        )
+    })?;
+    if let Some(schema) = &s.schema {
+        crate::schema::check(&answer, schema).map_err(|why| (ErrorKind::BadAnswer, why))?;
+    }
+    let session = read_json::<Value>(&summary)
+        .ok()
+        .and_then(|summary| {
+            summary
+                .get("session")
+                .and_then(Value::as_str)
+                .map(String::from)
+        })
+        .unwrap_or_default();
+    Ok(Outcome::Session(SessionResult {
+        session,
+        // What the step asked for. Empty means the box's own default, which the step cannot name
+        // from here: the summary does not carry it.
+        model: s.model.clone().unwrap_or_default(),
+        answer,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+    }))
+}
+
+/// How waiting for a step's process ended.
+enum Ended {
+    Done(ExitStatus),
+    /// Its time ran out and its whole group was killed.
+    TimedOut,
+    /// The wait itself failed, which says nothing about whether the step ran.
+    Unknown(String),
+}
+
+/// Wait for the child to exit, killing its whole process group when its time is up. The group is
+/// the child's own pid: `process_group(0)` made it the leader.
+fn wait_out(child: &mut Child, group: u32, started: Instant, deadline_s: u64) -> Ended {
+    let deadline = Duration::from_secs(deadline_s.into());
     let mut signalled: Option<Instant> = None;
     let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break status,
+            Ok(Some(status)) => break Ok(status),
             Ok(None) => {}
-            Err(e) => return Err((ErrorKind::UnknownOutcome, format!("waiting for it: {e}"))),
+            Err(e) => break Err(e),
         }
         match signalled {
             None if started.elapsed() >= deadline => {
-                signal(process.pid, libc::SIGTERM);
+                signal(group, libc::SIGTERM);
                 signalled = Some(Instant::now());
             }
-            Some(at) if at.elapsed() >= KILL_GRACE => signal(process.pid, libc::SIGKILL),
+            Some(at) if at.elapsed() >= KILL_GRACE => signal(group, libc::SIGKILL),
             _ => {}
         }
         std::thread::sleep(POLL);
     };
     if signalled.is_some() {
         // What it left in its group goes too; the group's leader is already reaped.
-        signal(process.pid, libc::SIGKILL);
-        return Err((
-            ErrorKind::Deadline,
-            format!("`{}` ran for {} s", c.argv.join(" "), c.deadline_s),
-        ));
+        signal(group, libc::SIGKILL);
+        return Ended::TimedOut;
     }
-    let (stdout, truncated) = head(&dir.join("stdout"));
-    Ok(Outcome::Command(CommandResult {
-        exit: status
-            .code()
-            .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)),
-        stdout,
-        truncated,
-        stderr_tail: tail(&dir.join("stderr")),
-        elapsed_ms: started.elapsed().as_millis() as u64,
-    }))
+    match status {
+        Ok(status) => Ended::Done(status),
+        Err(e) => Ended::Unknown(e.to_string()),
+    }
+}
+
+/// The exit code, or 128 plus the signal that ended it.
+fn exit_of(status: &ExitStatus) -> i32 {
+    status
+        .code()
+        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
 }
 
 fn signal(group: u32, sig: libc::c_int) {
