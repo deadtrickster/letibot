@@ -1747,7 +1747,7 @@ impl OpenAiProvider {
                 progress.moved();
                 // And while it stands there the door is asked how much longer the wait runs, so the
                 // head can say more than a position: one ask at a time, no fresher than ETA_ASK.
-                if let Some(ms) = queue.estimate.tick(&self.url) {
+                if let Some(ms) = queue.estimate.tick(&self.url, queue.restated) {
                     queue.tell_eta(ms);
                 }
             }
@@ -1813,6 +1813,9 @@ impl OpenAiProvider {
                     crate::liveness::heard_restating_its_place(&queue.host);
                 }
                 queue.observe(seen);
+                // The door has now spoken about its queue in a line of its own: if it carries the
+                // estimate there, `observe` has already switched the ask off.
+                queue.restated = true;
                 // A door in its queue restates the place on a beat of its own, which can be faster
                 // than BEAT, so this is the only ask there is for the whole wait. Skipped, a `now`
                 // model switch lands when the door seats the request instead of leaving the line.
@@ -2016,6 +2019,9 @@ struct Queue<'a> {
     /// Set while the request waits for a seat: the body's silence bound is lifted.
     held: std::sync::Arc<std::sync::atomic::AtomicBool>,
     vitals: Vitals,
+    /// The door has restated its place in a line of its own. The admission header is not one: a
+    /// door that carries the estimate says it there, and is not asked for what it already tells.
+    restated: bool,
     /// The door's own estimate of the wait, asked while the request stands in the line.
     estimate: Estimate,
 }
@@ -2065,6 +2071,9 @@ struct Estimate {
     off: bool,
     in_flight: Option<std::sync::mpsc::Receiver<Est>>,
     next: Instant,
+    /// When the wait began. The door is given one `ETA_ASK` to put the number on the line it
+    /// already sends before it is asked for one separately.
+    since: Instant,
 }
 
 impl Estimate {
@@ -2075,11 +2084,13 @@ impl Estimate {
             off: !self_hosted,
             in_flight: None,
             next: Instant::now(),
+            since: Instant::now(),
         }
     }
 
-    /// One beat of the wait. `Some(ms)` when an answer arrived that the head has not read yet.
-    fn tick(&mut self, url: &str) -> Option<u64> {
+    /// One beat of the wait, with whether the door has restated its place in a line of its own.
+    /// `Some(ms)` when an answer arrived that the head has not read yet.
+    fn tick(&mut self, url: &str, restated: bool) -> Option<u64> {
         use std::sync::mpsc::{TryRecvError, channel};
         if self.off {
             return None;
@@ -2102,6 +2113,13 @@ impl Estimate {
             }
         }
         if Instant::now() < self.next {
+            return None;
+        }
+        // The line the door sends for its place is the cheap answer, and it comes on a beat of its
+        // own: a door that carries the number there says so within the first second, and asking it
+        // before that is a connect thrown away. A door that admits by header and then says nothing
+        // of its queue is still asked - nothing else will ever say the number.
+        if !restated && self.since.elapsed() < crate::queue_position::ETA_ASK {
             return None;
         }
         let at = authority_of(url);
@@ -2184,6 +2202,7 @@ impl<'a> Queue<'a> {
             outcome: "failed",
             held: Default::default(),
             vitals: Vitals::new(&p.url, silence),
+            restated: false,
             estimate: Estimate::new(p.self_hosted, qp::prompt_tokens(payload_bytes)),
         };
         if let Some(seen) = qp::from_headers(get(qp::POSITION_HEADER), get(qp::DEPTH_HEADER)) {
