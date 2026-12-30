@@ -186,9 +186,9 @@ fn quote_removal_happens_before_the_decision_which_is_the_whole_point() {
 
 #[test]
 fn a_double_quoted_part_is_the_bytes_bash_makes_of_it() {
-    // Measured with `set --`: inside `"…"` a backslash goes before `$`, a backquote, `"` and
-    // itself, a backslash-newline is a line continuation, every other backslash stays, and a
-    // `$` with nothing to expand is a dollar.
+    // Inside `"…"` a backslash goes before `$`, a backquote, `"` and itself, a backslash-newline
+    // is a line continuation, every other backslash stays, and a `$` with nothing to expand is a
+    // dollar.
     let x = n(r#"rm -rf "/w/$"{a,b}"#);
     assert_eq!(
         x.stages[0].argv[1..].to_vec(),
@@ -369,9 +369,9 @@ fn a_quoted_heredoc_is_literal_and_an_unquoted_one_is_not() {
 
 #[test]
 fn a_here_document_body_a_sibling_swallowed_is_read_from_the_text() {
-    // Measured: a redirect or a pipeline between the delimiter and the body leaves
-    // `heredoc_body` empty and the body's own text inside that sibling, so an empty body is
-    // "not in this node" - and an empty body is a script nobody read, admitted as no code.
+    // A redirect or a pipeline between the delimiter and the body leaves `heredoc_body` empty and
+    // the body's own text inside that sibling, so an empty body is "not in this node" - and an
+    // empty body is a script nobody read, admitted as no code.
     for src in [
         "cat <<'EOF' > /w/f\n\\x\nEOF",
         "cat <<'EOF' | sh\n\\x\nEOF",
@@ -749,9 +749,9 @@ fn a_brace_the_shell_leaves_alone_stays_one_literal_word() {
     );
     // A quoted `{` is not a brace: measured, `echo x'{'a,b'}'` prints ONE word `x{a,b}`.
     assert_eq!(argv("echo x'{'a,b'}'"), ["x{a,b}"]);
-    // A quoted ALTERNATIVE inside unquoted braces is still an expansion (measured:
-    // `echo {a,'b'}` is two words), which this refuses rather than expands - an
-    // alternative holding a quote is a word whose bytes this does not model.
+    // A quoted ALTERNATIVE inside unquoted braces is still an expansion (`echo {a,'b'}` is two
+    // words), which this refuses rather than expands - an alternative holding a quote is a word
+    // whose bytes this does not model.
     assert!(!n("echo {a,'b'}").is_resolved());
 }
 

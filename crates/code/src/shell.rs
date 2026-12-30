@@ -1,9 +1,6 @@
 //! Layer 2 of `docs/boundary-and-adjudication.md`: normalise a shell command through the grammar,
-//! and name what it cannot resolve. A construct the grammar cannot resolve is an [`Unresolved`],
-//! never safe: [`Normalised::is_resolved`] is the one predicate a gate reads. Program meaning is
-//! policy and lives in `letibot_tools::intent`; this crate knows only source text.
-//!
-//! # Reading the output
+//! and name what it cannot resolve. An [`Unresolved`] is never safe; [`Normalised::is_resolved`]
+//! is the one predicate a gate reads, and program meaning lives in `letibot_tools::intent`.
 //!
 //! ```
 //! use letibot_code::shell;
@@ -2037,8 +2034,8 @@ fn brace_words(node: &Node, source: &str) -> Option<Vec<Word>> {
     }
     let mut out = Vec::new();
     for w in expand_braces(&text)? {
-        // An empty alternative makes no word: measured, `echo {a,,b}` is two arguments,
-        // `echo {a,}` one, and `echo {,}` none at all.
+        // An empty alternative makes no word: `echo {a,,b}` is two arguments, `echo {a,}` one,
+        // and `echo {,}` none at all.
         if w.is_empty() {
             continue;
         }
@@ -2252,15 +2249,15 @@ fn brace_range(inner: &str) -> Brace {
     if parts.next().is_some() {
         return Brace::Literal;
     }
-    // Bash takes the MAGNITUDE of the step and the direction from the endpoints: measured,
+    // Bash takes the MAGNITUDE of the step and the direction from the endpoints:
     // `{1..3..-1}` is `1 2 3` and `{a..e..-1}` is `a b c d e`.
     let step = step.unsigned_abs().max(1);
     let (Ok(a), Ok(b)) = (lo.parse::<i64>(), hi.parse::<i64>()) else {
         return char_range(lo, hi, step);
     };
-    // The padding is bash's, and it counts the sign. Measured: `{-01..3}` is `-01 000 001
-    // 002 003` - the width is the wider endpoint INCLUDING its minus sign - while `{8..10}`
-    // is `8 9 10` and `{001..3}` is `001 002 003`.
+    // The padding is bash's, and it counts the sign: `{-01..3}` is `-01 000 001 002 003`,
+    // the width is the wider endpoint INCLUDING its minus sign, while `{8..10}` is `8 9 10`
+    // and `{001..3}` is `001 002 003`.
     let width = lo.len().max(hi.len());
     let leading_zero = |s: &str| {
         let d = s.trim_start_matches('-');
@@ -2295,7 +2292,7 @@ fn brace_range(inner: &str) -> Brace {
 }
 
 /// `{a..e}`, `{a..e..2}`: both endpoints ONE character, and bash walks the code points
-/// between them. `{1..a}` is not a range - measured, bash leaves it literal.
+/// between them. `{1..a}` is not a range - bash leaves it literal.
 fn char_range(lo: &str, hi: &str, step: u64) -> Brace {
     let (mut a, mut b) = (
         lo.chars().collect::<Vec<_>>(),
