@@ -1340,11 +1340,17 @@ impl App {
                     bg_run.is_some_and(|run| background_open.contains(&items[run.start].item_id));
                 let (class, rows) = match bg_run {
                     Some(run) if run.start == *hist_upto => {
+                        // The line is stamped with the NEWEST row of the run, not its first: the
+                        // fold stands for everything it hides, and a run that swallowed a monitor
+                        // an hour after its first reseat reads as an hour stale on the only line
+                        // the reader sees.
+                        let newest = items[run.start..run.end]
+                            .iter()
+                            .map(|it| it.ts)
+                            .max()
+                            .unwrap_or_else(|| items[run.start].ts);
                         let mut rows = vec![crate::ui::transcript::background::line(
-                            run,
-                            bg_open,
-                            items[run.start].ts,
-                            &row_cfg,
+                            run, bg_open, newest, &row_cfg,
                         )];
                         if bg_open {
                             rows.extend(body);
