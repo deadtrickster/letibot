@@ -405,21 +405,36 @@ fn an_archive_step_that_fails_leaves_the_tree_and_marks_the_holding_stuck() {
     let now = now_ms();
     let owner = owner(&store, &places, "s-5", &repo, OwnerState::Settling, now);
     let made = make_worktree(&places, &owner.id, &repo, "hard", &repo).expect("the worktree");
-    // The refs live in the main checkout's `.git`, so a read-only `.git` is an archive that cannot
-    // be written - which is exactly the failure the design says is `stuck`, not a delete.
-    let gitdir = repo.join(".git");
-    let mut perms = std::fs::metadata(&gitdir).unwrap().permissions();
+    // The refs live in the main checkout's `.git/refs`, so a read-only `.git` and `refs` is an
+    // archive that cannot be written - which is exactly the failure the design says is `stuck`,
+    // not a delete. `.git` alone is not enough: `update-ref` creates its directories under `refs`.
     use std::os::unix::fs::PermissionsExt;
+    let gitdir = repo.join(".git");
+    let refs = gitdir.join("refs");
+    let mut perms = std::fs::metadata(&gitdir).unwrap().permissions();
     perms.set_mode(0o555);
     std::fs::set_permissions(&gitdir, perms).unwrap();
+    let mut refs_perms = std::fs::metadata(&refs).unwrap().permissions();
+    refs_perms.set_mode(0o555);
+    std::fs::set_permissions(&refs, refs_perms).unwrap();
 
-    let pass = lifecycle_pass(
+    let _first = lifecycle_pass(
         &store,
         &places,
         &Ops::here("test"),
         Some(&owner.id),
         now + 1000,
     );
+    let pass = lifecycle_pass(
+        &store,
+        &places,
+        &Ops::here("test"),
+        Some(&owner.id),
+        now + 1001,
+    );
+    refs_perms = std::fs::metadata(&refs).unwrap().permissions();
+    refs_perms.set_mode(0o755);
+    std::fs::set_permissions(&refs, refs_perms).unwrap();
     perms = std::fs::metadata(&gitdir).unwrap().permissions();
     perms.set_mode(0o755);
     std::fs::set_permissions(&gitdir, perms).unwrap();
@@ -441,9 +456,9 @@ fn an_archive_step_that_fails_leaves_the_tree_and_marks_the_holding_stuck() {
     let stuck = pass
         .acts
         .iter()
-        .filter(|a| a.act == letibot_tokencore::store::ReapAct::Stuck)
+        .filter(|a| a.act == letibot_tokencore::store::ReapAct::Stuck && a.kind == WORKTREE)
         .count();
-    assert_eq!(stuck, 1, "one line about it, once: {pass:?}");
+    assert_eq!(stuck, 1, "one line about the tree, once: {pass:?}");
     // And the plan keeps it, in those words.
     let plan = plan(&store, &places, Some(&owner.id), now + 2000).expect("the plan");
     let line = plan.owners[0]
