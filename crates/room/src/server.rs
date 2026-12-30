@@ -55,10 +55,6 @@ const PARKED_MARK_MS: u64 = 10 * 60_000;
 /// How often a manager-held listener's accept loop looks at the stop flag.
 const ACCEPT_TICK_MS: libc::c_int = 200;
 
-/// The one room the linked boxes' interactive seats all read (`docs/fleet-room.md`). A seat is
-/// pointed at it only when that room would take the seat - see [`Server::speaks_for_a_person`].
-const FLEET_ROOM: &str = "fleet";
-
 /// The longest the clock thread sleeps without looking at the stop flag: `stop` joins it, so a
 /// stop is answered in a slice of the sweep's period rather than at the end of one.
 const CLOCK_SLICE_MS: u64 = 50;
@@ -7543,7 +7539,7 @@ impl Server {
         // would take: pointing a package at a room that refuses it is the same lie this note exists
         // to end.
         let fleet = match self.speaks_for_a_person(name, seat) {
-            true => format!(" To reach seats on other boxes, say it in `{FLEET_ROOM}`."),
+            true => format!(" To reach seats on other boxes, say it in `{room}`.", room = chat::FLEET_ROOM),
             false => String::new(),
         };
         Some(format!("{head}. {reach}{fleet}"))
@@ -7569,8 +7565,8 @@ impl Server {
     }
 
     /// Is this a seat the fleet room takes - a bridge, or a top-level session nobody started? The
-    /// same membership rule the fleet room is built on (`docs/fleet-room.md`), read here for one
-    /// question: may this seat be pointed at it.
+    /// same membership rule the fleet room is built on, read here for one question: may this seat
+    /// be pointed at it.
     fn speaks_for_a_person(&self, name: &str, seat: Seat) -> bool {
         match seat {
             Seat::External => true,
