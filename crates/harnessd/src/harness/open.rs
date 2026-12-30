@@ -2413,6 +2413,13 @@ impl Harness {
         letibot_tools::lifecycle::register(store, &places, &owner)
     }
 
+    /// The close this harness was opened out of, and the owner row's word for why it happened:
+    /// `Some` when a stop had closed the session before this open. `Sessions` reads it to keep a
+    /// closed session from being put to work; `restore_after_restart` reads it to restore nothing.
+    pub fn closed_by_a_stop(&self) -> Option<&str> {
+        self.closed_by_a_stop.as_deref()
+    }
+
     pub fn open_with_registry(
         parts: &Parts,
         mut cfg: Config,
@@ -2470,6 +2477,14 @@ impl Harness {
             false => parts.tree_shadow.clone(),
         };
         Self::say_the_embedder(&hub, &cfg);
+        // Whether a stop closed this session before this open. This is the only moment the fact is
+        // readable: `record_owner` below writes the row back to `live` and keeps only its close
+        // timestamps. Carried on the harness for `restore_after_restart`, which does nothing for a
+        // session whose work a close ended - see `crate::restart::closed_by_a_stop`.
+        let closed_by_a_stop = match &store {
+            Some(s) => crate::restart::closed_by_a_stop(s, &cfg.session_id),
+            None => None,
+        };
         // The owner row and its root, before anything this session creates: a row with no resource is
         // harmless, a resource with no row is a leak. A store that refuses leaves a note rather than
         // failing the open.
@@ -4985,6 +5000,7 @@ impl Harness {
             // `crate::writer`. Dropped with the harness, which is what gives the session back to
             // whoever opens it next; never read, and named `_` because of that.
             _writer: writer,
+            closed_by_a_stop,
             deliverable: None,
             // no prompt yet: the first `TurnStarted` after a prompt stamps it
             turn_began_ms: None,

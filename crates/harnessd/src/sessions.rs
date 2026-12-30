@@ -974,6 +974,7 @@ impl<'a> Sessions<'a> {
         harness.set_bang_state(bang);
         // And what the last daemon left running comes back with it, or is reminded. Before the
         // ring below, so the wake it causes carries the `[restart]` notice. See `crate::restart`.
+        let closed_by_a_stop = harness.closed_by_a_stop().is_some();
         harness.restore_after_restart();
         harness.resolve_ended_waits();
         sessions.open.insert(id.clone(), harness);
@@ -982,8 +983,12 @@ impl<'a> Sessions<'a> {
         sessions.rearm_todo_nag(&id);
         // And the same rule one line down, because THIS is the session a restart restores. A
         // `--continue` comes back to a board, a queue and a set of job handles that the process
-        // before it left behind
-        sessions.put_a_restored_session_to_work(&id);
+        // before it left behind. A session a stop CLOSED is the exception: nothing was restored
+        // and it owes no work of the gone daemon's, so a wake here would be a stopped session
+        // starting a turn of its own. The person's prompt still reaches it.
+        if !closed_by_a_stop {
+            sessions.put_a_restored_session_to_work(&id);
+        }
         // And the plugin layers this session has, found last so nothing above it waits for a
         // wasm compile: a session with no layers costs three `read_dir`s on directories that do
         // not exist.
@@ -2704,12 +2709,18 @@ impl<'a> Sessions<'a> {
             // What a daemon that is gone left running is brought back, or reminded, as the
             // session is opened - before the ring below, so the wake carries the `[restart]`
             // notice. See `crate::restart`.
+            let closed_by_a_stop = h.closed_by_a_stop().is_some();
             h.restore_after_restart();
             h.resolve_ended_waits();
             self.open.insert(session_id.to_string(), h);
             self.declare_flowy_monitor(session_id, cond);
-            // A SESSION THAT HAS JUST BEEN BUILT IS PUT TO WORK, WHICH ARMING IS NOT.
-            self.put_a_restored_session_to_work(session_id);
+            // A SESSION THAT HAS JUST BEEN BUILT IS PUT TO WORK, WHICH ARMING IS NOT - except one
+            // that comes back out of a close. A stop ended what it was running, so this wake would
+            // be a stopped session taking a turn, in this daemon, over the worktree a live session
+            // already holds. The person's own prompt still opens a turn for it.
+            if !closed_by_a_stop {
+                self.put_a_restored_session_to_work(session_id);
+            }
             self.open_plugins(session_id, crate::plugins::Inherited::none());
         }
         Ok(self.open.get_mut(session_id).expect("just inserted"))

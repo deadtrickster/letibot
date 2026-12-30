@@ -249,6 +249,12 @@ pub struct Harness {
     /// because the claim is a LIFETIME and not a permission check: it is what a second process's open is
     /// refused by. `None` with no store, and for a session whose live copy is elsewhere.
     _writer: Option<crate::writer::Claim>,
+    /// The close this session was opened out of, when a stop closed it before this open: the
+    /// owner row's word for why. Read at the open, because [`crate::restart::closed_by_a_stop`]
+    /// is only true until the open writes the row back to `live` - and it is what tells a restart
+    /// that this session's records were settled by a stop rather than interrupted by a dying
+    /// daemon, so nothing of the gone one's is brought back for it.
+    closed_by_a_stop: Option<String>,
     /// The daemon's mode rows, written by [`Harness::move_mode`] (a root's, which is the
     /// project's too) and [`Harness::move_session_point`] (a seat's, which is the session's
     /// alone) and nothing else.
