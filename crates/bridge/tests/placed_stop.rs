@@ -19,9 +19,26 @@ use letibot_tools::exec::Egress;
 use letibot_tools::remote::{Host, Mise, Paths, SshBackend, SshSpec};
 use serde_json::json;
 
-/// The session id, whose last eight characters name the checkout and the branch.
-const SESSION: &str = "s-01abcdef";
-const SHORT: &str = "01abcdef";
+/// This run's session id, whose last eight characters name the checkout and the branch, and that
+/// short id. Both belong to this process: the host is this machine, and its liveness check reads
+/// every `/proc/*/environ` for `LETIBOT_SESSION=<this id>`, so a fixture id shared with another run
+/// going on at the same time names that run's marked command as this session's and holds the sweep.
+fn session_ids() -> (String, String) {
+    let n = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tail = format!("{:x}{:x}", std::process::id(), n);
+    let short: String = tail
+        .chars()
+        .rev()
+        .take(8)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    (format!("s-{tail}"), short)
+}
 
 struct TempDir(PathBuf);
 
@@ -64,6 +81,7 @@ fn git(repo: &Path, args: &[&str]) -> String {
 
 #[test]
 fn a_stop_of_a_placed_session_reports_the_daemons_settle_and_no_stale_pid() {
+    let (session, short) = session_ids();
     let dir = TempDir::new("placed-stop");
     let root = dir.path().to_path_buf();
     std::fs::create_dir_all(root.join("bin")).expect("bin");
@@ -136,7 +154,7 @@ fn a_stop_of_a_placed_session_reports_the_daemons_settle_and_no_stale_pid() {
     // The daemon's registry and its socket, with the placement record a real daemon writes.
     let registry = Registry::new();
     registry
-        .create(SESSION, "", SessionWiring::default())
+        .create(&session, "", SessionWiring::default())
         .expect("a fresh registry takes the session");
     let _server = serve_registry(registry.clone(), &socket).expect("the socket binds");
     letibot_sessionlog::placement::write(&socket, "host:fake").expect("the placement record");
@@ -154,7 +172,7 @@ fn a_stop_of_a_placed_session_reports_the_daemons_settle_and_no_stale_pid() {
     };
     let spec = SshSpec {
         host: host.clone(),
-        name: SESSION.into(),
+        name: session.clone(),
         source: repo.clone(),
         writable: true,
         exec: true,
@@ -172,7 +190,7 @@ fn a_stop_of_a_placed_session_reports_the_daemons_settle_and_no_stale_pid() {
         askpass: None,
     };
     let backend = SshBackend::place(&spec).expect("the placement is arranged");
-    let worktree = remote_home.join("letibot-remote/the-repo").join(SHORT);
+    let worktree = remote_home.join("letibot-remote/the-repo").join(&short);
     assert!(worktree.is_dir(), "the checkout is on the host");
 
     // The worker: it serves the close the stop rings and settles the placement, held at its own
@@ -180,11 +198,12 @@ fn a_stop_of_a_placed_session_reports_the_daemons_settle_and_no_stale_pid() {
     let (under_way_tx, under_way_rx) = std::sync::mpsc::channel::<()>();
     let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
     let worker_registry = registry.clone();
+    let worker_session = session.clone();
     let worker = std::thread::spawn(move || {
         loop {
             match worker_registry.next_work_until(Some(Instant::now() + Duration::from_millis(100)))
             {
-                WorkOrIdle::Work(Work::Close(id, _)) if id == SESSION => {
+                WorkOrIdle::Work(Work::Close(id, _)) if id == worker_session => {
                     // The settle's own ssh steps carry the session's mark on that machine. Held here
                     // until the test lets it go, a racing collect reads that pid as the session still
                     // running there - which is the report this test exists to keep out of the answer.
@@ -192,7 +211,7 @@ fn a_stop_of_a_placed_session_reports_the_daemons_settle_and_no_stale_pid() {
                         .arg("30")
                         .env(
                             "LETIBOT_SESSION",
-                            format!("{SESSION}-{}-1", std::process::id()),
+                            format!("{worker_session}-{}-1", std::process::id()),
                         )
                         .spawn()
                         .expect("a process carrying the session's mark");
@@ -218,7 +237,7 @@ fn a_stop_of_a_placed_session_reports_the_daemons_settle_and_no_stale_pid() {
         "leticode_attach",
         &json!({
             "worktree": repo.display().to_string(),
-            "session": SESSION,
+            "session": session.as_str(),
             "watch_only": false,
         }),
     )
@@ -232,8 +251,12 @@ fn a_stop_of_a_placed_session_reports_the_daemons_settle_and_no_stale_pid() {
         let _ = release_tx.send(());
     });
 
-    let stopped =
-        tools::call(&bridge, "leticode_stop", &json!({ "session": SESSION })).expect("the stop");
+    let stopped = tools::call(
+        &bridge,
+        "leticode_stop",
+        &json!({ "session": session.as_str() }),
+    )
+    .expect("the stop");
     let _ = worker.join();
     assert_eq!(stopped["stopped"], json!(true), "{stopped}");
     assert_eq!(stopped["closed"], json!(true), "{stopped}");
@@ -249,7 +272,7 @@ fn a_stop_of_a_placed_session_reports_the_daemons_settle_and_no_stale_pid() {
     );
     assert_eq!(
         stopped["branch"],
-        json!(format!("remote/fake/{SHORT}")),
+        json!(format!("remote/fake/{short}")),
         "the answer names the branch the work comes home on: {stopped}"
     );
     let said = stopped["branch_said"].as_str().unwrap_or_default();
@@ -262,7 +285,7 @@ fn a_stop_of_a_placed_session_reports_the_daemons_settle_and_no_stale_pid() {
         "the settle's own marked step was read as a process of the session: {said}"
     );
     assert_eq!(
-        git(&repo, &["rev-parse", &format!("remote/fake/{SHORT}")]).trim(),
+        git(&repo, &["rev-parse", &format!("remote/fake/{short}")]).trim(),
         git(&repo, &["rev-parse", "main"]).trim(),
         "the branch is in the local repository at the placement's commit: {said}"
     );
