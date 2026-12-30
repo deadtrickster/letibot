@@ -9,8 +9,8 @@ use letibot_turn::resume::RestoreError;
 use letibot_turn::{Session, resume};
 
 /// The operator's store, read in place through a read-only view, never copied: a copy of a
-/// database a daemon is checkpointing is not a snapshot of it, and a 5 GB store copied once per
-/// test filled a tmpfs. `LiveView` attaches `mode=ro` and copies one transcript per load.
+/// database a daemon is checkpointing is not a snapshot of it. `LiveView` attaches `mode=ro` and
+/// copies one transcript per load.
 fn real_store() -> Option<LiveView> {
     // Opt in, and asked for separately from the apparatus - see the module doc. A run that
     // insists on its apparatus is insisting about the CODE's prerequisites; it cannot insist

@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 /// The per-sequence recurrent state: fixed, independent of length, and the reason a short prompt
-/// is not cheap. Measured for Qwen3.8-Flash-Next, whose 36 linear/recurrent blocks hold it.
+/// is not cheap - a model with linear/recurrent blocks holds it per sequence.
 pub const RECURRENT_BYTES: u64 = 111 * 1024 * 1024;
 
 /// The attention half. `docs/qwen-attention.md` measures ~24 KiB per token.

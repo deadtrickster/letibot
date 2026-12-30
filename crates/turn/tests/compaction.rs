@@ -270,7 +270,7 @@ fn a_summary_turn_that_calls_tools_surfaces_them() {
 }
 
 /// A refused summary is taken back the same way a failed fold is, and the WITNESS with it: it names
-/// a prompt and a generation the ledger no longer holds, so a restored conversation that kept it
+/// a prompt and a generation the ledger does not hold, so a restored conversation that kept it
 /// reports the rollback as a divergence on its next turn.
 #[test]
 fn a_refused_summary_is_taken_back_with_the_witness_it_left() {
@@ -373,10 +373,9 @@ fn a_summary_turn_that_never_says_anything_exhausts_the_salvage_and_fails_the_co
     };
     let _lock = serial();
 
-    // All budget spent thinking; `finish_reason: length`, no content. The lead closes the
-    // block, so the model opens one of its own before it thinks - the shape a thinking model
-    // had on the operator's box. The same frames every time: a model that truncates once
-    // usually truncates again, which is the reason the budget exists.
+    // All budget spent thinking; `finish_reason: length`, no content. The lead closes the block,
+    // so the model opens one of its own before it thinks. The same frames every time: a model that
+    // truncates once usually truncates again, which is the reason the budget exists.
     let mut frames = vec![Frame::Progress {
         total: 30,
         processed: 30,

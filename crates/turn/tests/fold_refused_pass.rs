@@ -1,10 +1,6 @@
-//! A rolling fold's pass of one exchange, refused by the door for length. The pass has no smaller
-//! plan, so before the fix the refusal ended the fold; planned again under the door's own numbers
-//! it is a smaller request where more of its bodies stand as stubs, and that request lands. Where
-//! the re-plan is the request just refused, the fold ends with the numbers instead of asking again.
-//!
-//! On the byte vocabulary, where a ledger unit is a byte and the door counts the request's own, so
-//! the arithmetic below is the one the fold makes.
+//! A rolling fold's pass of one exchange, refused by the door for length: planned again under the
+//! door's own numbers it is a smaller request and lands; where the re-plan is the request just
+//! refused, the fold ends with the numbers instead of asking again. On the byte vocabulary.
 
 mod support {
     pub mod chatml;
@@ -78,9 +74,8 @@ struct Ask {
 }
 
 /// A door with a window, counting a request in its own bytes: prompt and cap together over the
-/// window is refused with the two numbers. `refusals` names the windows to refuse with, in order,
-/// while any last; then the door's own window decides. An answered request gets the record of the
-/// quarter tags its prompt carried.
+/// window is refused with the two numbers. `refusals` names the windows to refuse with, in order;
+/// an answered request gets the record of the quarter tags its prompt carried.
 struct Door {
     window: u64,
     refusals: Mutex<VecDeque<u64>>,
@@ -262,10 +257,9 @@ fn user(text: &str) -> TranscriptItem {
     }
 }
 
-/// One exchange - a call for eleven reads, six of them large and five of them under the first
-/// plan's ceiling, its row carrying `text` bytes of its own - followed by a line that closes the
-/// history. The exchange alone is larger than the room the fold believes it has, so it goes as one
-/// pass; the call's own text is no body to clip, so a large one stays in every plan of the pass.
+/// One exchange - a call for eleven reads, six large and five under the first plan's ceiling, its
+/// row carrying `text` bytes of its own - followed by a line that closes the history. The exchange
+/// alone is larger than the room the fold believes it has, so it goes as one pass.
 fn history(text: usize) -> Vec<TranscriptItem> {
     let ids: Vec<String> = (0..11).map(|n| format!("c{n}")).collect();
     let mut items = vec![calling(&ids, text)];
@@ -354,9 +348,8 @@ const WINDOW: u64 = 80_000;
 const BELIEVED: u64 = 200_000;
 
 /// Refused once, the pass is planned again under the door's numbers: the window it named leaves a
-/// smaller room, the smaller ceiling stands the five reads that survived the first clip as stubs
-/// too, and THAT request the door answers. The passes before it are kept and the history is read
-/// once each.
+/// smaller room, the smaller ceiling stands the five surviving reads as stubs too, and THAT request
+/// the door answers. The passes before it are kept and the history is read once each.
 #[test]
 fn a_refused_pass_of_one_exchange_is_planned_again_under_the_doors_numbers_and_lands() {
     let items = history(0);

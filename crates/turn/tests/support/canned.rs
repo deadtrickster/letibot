@@ -69,8 +69,7 @@ pub struct Canned {
 }
 
 /// What the server answers ONE request with: the SSE frames of a turn, or an HTTP error status
-/// carrying a body verbatim. The status half exists for the refusals a provider answers an
-/// over-long prompt with, and the body is kept exactly as measured.
+/// carrying a body verbatim - the refusals a provider answers an over-long prompt with.
 pub enum Reply {
     Frames(Vec<Frame>),
     Status { code: u16, body: String },

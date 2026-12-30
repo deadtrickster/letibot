@@ -76,8 +76,8 @@ pub enum PrefixCheck {
         shortfall: u64,
     },
     /// The invariant was violated. Turn N+1's prompt does not begin with turn
-    /// N's prompt plus what the model generated. This is the 612 GB failure with
-    /// the lid off, and it is the only verdict here that is a defect in us.
+    /// N's prompt plus what the model generated - the one verdict here that is
+    /// a defect in us.
     Violated { detail: String },
     /// The check did not run. Carries the backend's own sentence saying so.
     Skipped { reason: String },
@@ -245,8 +245,8 @@ mod tests {
         assert!(c.warning().is_none());
     }
 
-    /// The measured case on this box: identical prompts, and the server still
-    /// reuses less. The verdict must say the invariant held.
+    /// Identical prompts, and the server still reuses less: the verdict must say
+    /// the invariant held.
     #[test]
     fn a_checkpoint_bounded_reuse_is_a_shortfall_and_not_a_divergence() {
         let w = PrefixWitness::record(&[1, 2, 3, 4, 5], &[6, 7]);
@@ -292,8 +292,8 @@ mod tests {
         assert_eq!(w.covered_hash, hash_tokens(&[1, 2, 3, 4, 5]));
     }
 
-    /// The witness is the LEDGER a turn left, and the tail a round carried is not in it: hashed over
-    /// the prompt, one offer made the next ordinary turn read as the 612 GB failure with the lid off.
+    /// The witness is the LEDGER a turn left, and the tail a round carried is not in it: hashed
+    /// over the prompt, the next ordinary turn would read as a divergence.
     #[test]
     fn the_witness_is_the_ledger_and_leaves_the_rounds_tail_out() {
         // The prompt that went out: the ledger's head, then the tail, then the generation prompt.

@@ -132,10 +132,8 @@ impl MessagesBackend for Echo {
 }
 
 /// A provider that answers like a door with a window: a request whose prompt plus the `max_tokens`
-/// it is handed would not fit is REFUSED, which is what a metered provider does and what a local
-/// server approximates by cutting the record short at `n_ctx`. Its own answer is the quarter tags
-/// its prompt carried - a few tokens, well inside any cap - so a pass that fits lands whole and a
-/// pass that does not is a fold that fails.
+/// it is handed would not fit is REFUSED. Its answer is the quarter tags its prompt carried, so a
+/// pass that fits lands whole and a pass that does not is a fold that fails.
 struct Budgeted {
     window: u64,
     seen: Mutex<Vec<(u64, u32)>>,
@@ -459,10 +457,8 @@ fn fold_with<B: MessagesBackend>(
 }
 
 /// The window is the whole room one pass has: the record carried in front of it, the slice it
-/// reads, the ask that closes it, and the `max_tokens` its own record is written in. A pass that is
-/// sent the window and a cap on top of it is refused by a metered door and cut short by a local
-/// one, so a history of more than three windows could not be folded at all - and every history
-/// longer than two windows reaches this path, because that is where the two-half plan runs out.
+/// reads, the ask that closes it, and the `max_tokens` its own record is written in. A pass sent
+/// the window plus a cap is refused or cut short, so every history past two windows needs it.
 #[test]
 fn every_pass_of_a_fold_over_three_windows_fits_the_window_it_is_sent_in() {
     let _lock = serial();
@@ -556,9 +552,8 @@ fn the_two_half_plan_reads_two_windows_of_a_four_window_history() {
     );
 }
 
-/// A history of four windows: every quarter's text reaches a summary, and the two middle quarters
-/// are the ones the two-half plan dropped. The summary checked is the fold's own - the record the
-/// last pass wrote, which is what the new conversation will hold.
+/// A history of four windows: every quarter's text reaches a summary. The summary checked is the
+/// fold's own - the record the last pass wrote, which is what the new conversation will hold.
 #[test]
 fn a_four_window_history_reaches_a_summary_in_every_quarter() {
     let _lock = serial();
@@ -744,8 +739,7 @@ fn tool_quarters(window: u64) -> Vec<TranscriptItem> {
 
 /// A tool call and the results it asked for are one message to a model: a provider repairs a seam
 /// through them by dropping the orphan result and filling the unanswered call, so a result body
-/// left at the front of a pass is read by NEITHER pass. The plan cuts at seams, and the request each
-/// pass is sent is where that is checked - the plan's own arithmetic cannot be wrong alone.
+/// left at the front of a pass is read by NEITHER pass. The plan cuts at seams.
 #[test]
 fn no_pass_is_sent_a_result_whose_call_is_behind_it() {
     let _lock = serial();

@@ -1,5 +1,5 @@
-//! The resumable render state `Session` carries: what a series of appends costs, and what a token
-//! that no longer describes the transcript does. A byte vocabulary, so this needs no GGUF.
+//! The resumable render state `Session` carries: what a series of appends costs, and what a stale
+//! token does. A byte vocabulary, so this needs no GGUF.
 
 mod support {
     pub mod chatml;
@@ -219,8 +219,8 @@ fn one_batch_and_many_appends_build_the_same_prompt() {
 }
 
 /// A fold rolls items back, and the token taken before the rollback describes a transcript that is
-/// no longer this one. Trusting it would leave a turn open that the replay closes, so the length it
-/// was taken at is checked and a mismatch replays.
+/// gone. Trusting it would leave a turn open that the replay closes, so the length it was taken at
+/// is checked and a mismatch replays.
 #[test]
 fn a_token_taken_before_a_rollback_is_not_trusted() {
     let renderer = ChatMlRenderer::default();

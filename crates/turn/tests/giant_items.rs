@@ -41,8 +41,8 @@ fn a_history(seed: u64, window: u64) -> Vec<TranscriptItem> {
     let mut rng = Rng(seed | 1);
     let mut items = Vec::new();
     for i in 0..(8 + rng.below(24)) {
-        // One in four is a giant: up to a hundred windows wide, the measured case being 16 MB of a
-        // 1M window. The rest are ordinary rows that together may also outgrow the window.
+        // One in four is a giant: up to a hundred windows wide. The rest are ordinary rows that
+        // together may also outgrow the window.
         let size = match rng.below(4) {
             0 => window as usize * (1 + rng.below(100) as usize),
             _ => 400 + rng.below(window / 2) as usize,

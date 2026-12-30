@@ -22,8 +22,7 @@ pub enum DeltaTarget {
 
 /// A fold's prompt in the MODEL's own tokens, and how the daemon came by the number. The ledger's
 /// `prompt_tokens` is the box's count; on a door that renders through another tokenizer it is
-/// several times what the model was sent, so the two must not arrive looking alike — and only the
-/// daemon knows which of them it is holding.
+/// several times what the model was sent, so the two must not arrive looking alike.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromptSize {
     /// What the provider reported as the prompt tokens of the half's round: its own count.
@@ -41,7 +40,7 @@ pub enum TurnEvent {
         ledger_head: String,
         /// The WHOLE turn's start in Unix ms, not this round's: a `TurnStarted` fires once per
         /// round, so a head timing from the event restarts its clock every round. `None` means
-        /// nobody measured it, which a head draws as *started before this head attached*.
+        /// nobody measured it, which a head draws as started before it attached.
         began_ms: Option<u64>,
     },
     /// Nothing surveyed reads this one. It is what makes a long prefill visible,
@@ -110,9 +109,8 @@ pub enum TurnEvent {
         /// without a conversion nobody named.
         prompt_tokens: u64,
         /// The SAME prompt in the MODEL's tokens: what the provider reported for this half's round
-        /// once it reported, else the ledger count through the pair the session measured. `None`
-        /// when neither is known — and a head then shows `prompt_tokens` with its unit NAMED,
-        /// never as a bare `tok`, which is the other unit's name.
+        /// once it reported, else the ledger count through the session's measured pair. `None` when
+        /// neither is known, and a head then names its unit rather than a bare `tok`.
         model_prompt: Option<PromptSize>,
         /// The server's last prefill frame for the half, in the SERVER's tokens: a head's fraction
         /// and rate are read off it, never against `prompt_tokens`, which is another count. `None`
@@ -125,9 +123,8 @@ pub enum TurnEvent {
         /// for both would be a lie about one of them.
         unit: &'static str,
         /// The END of what the half has written so far, bounded to
-        /// [`SUMMARY_TAIL_CHARS`](crate::compaction::SUMMARY_TAIL_CHARS): the answer to *written
-        /// where*, which was a number with nowhere to look. Bounded here rather than at the head,
-        /// because the event fans out to every attached head on every publish.
+        /// [`SUMMARY_TAIL_CHARS`](crate::compaction::SUMMARY_TAIL_CHARS): the answer to where the
+        /// writing has got to. Bounded here because the event fans out to every attached head.
         tail: String,
     },
 }

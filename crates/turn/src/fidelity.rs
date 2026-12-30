@@ -595,8 +595,8 @@ mod tests {
         assert_eq!(facts.decisions.len(), 7, "{:?}", facts.decisions);
     }
 
-    /// The measured case, as a number: a record naming three files out of forty-seven has failed,
-    /// and the gate can say so without a model.
+    /// A record naming three files out of forty-seven has failed, and the gate can say so without a
+    /// model.
     #[test]
     fn a_record_naming_three_of_forty_seven_files_has_failed() {
         let facts = Facts::of(&a_long_conversation());

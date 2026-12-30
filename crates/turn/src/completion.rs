@@ -36,10 +36,7 @@ pub struct CompletionRequest {
     pub stream: bool,
     /// The conversation this request belongs to, for a router in front of several instances of the
     /// same weights: the id is the SESSION's, so the instance holding this prompt's prefix answers
-    /// every turn of it - across a restart, a compaction and a reseat, which a per-request or
-    /// per-connection name would not survive. The same field name a chat-completions door carries,
-    /// so one router rule reads both shapes. Absent when no session is behind the request (the fit
-    /// probe), and llama.cpp ignores a field it does not know.
+    /// every turn of it. The same field name a chat-completions door carries; absent for a probe.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prompt_cache_key: Option<String>,
     #[serde(flatten)]

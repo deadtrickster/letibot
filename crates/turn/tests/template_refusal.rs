@@ -1,12 +1,6 @@
 //! A door whose own chat template refuses a system message after the conversation has started,
-//! driven through the REAL chat-completions client: the summary turn's instruction is a
-//! `TranscriptItem::System`, the daemon appends it rather than rewriting message 0, and whether it
-//! may go as a `{"role": "system"}` turn is the DOOR's fact.
-//!
-//! The stub is llama-server with Qwen's template: it raises `500 Jinja Exception: System message
-//! must be at the beginning` when any message but the first is a `system` turn, and
-//! answers a summary otherwise. What is asserted is the ROLES the door received, not the code path
-//! that decided them.
+//! driven through the REAL chat-completions client: whether the summary instruction may go as a
+//! `{"role": "system"}` turn is the DOOR's fact, and what is asserted is the roles it received.
 
 mod support {
     pub mod canned;
@@ -287,10 +281,9 @@ fn a_door_with(
     preset
 }
 
-/// The door as the daemon builds it: `build_provider`'s three facts that matter here are the
-/// preset, `hosting = "self"` and whatever `mid_system` the file said (nothing, in these tests),
-/// and the notes sink is where a fact the door learns reaches a person.
-/// The `providers.toml` the door was written to, for the one read that happens by name.
+/// The door as the daemon builds it: `build_provider`'s preset, `hosting = "self"` and whatever
+/// `mid_system` the file said (none here); the notes sink is where a fact the door learns reaches
+/// a person. The `providers.toml` the door was written to, for the one read that happens by name.
 fn door_file(preset: &letibot_provider::Preset) -> std::path::PathBuf {
     std::env::temp_dir()
         .join(format!(
@@ -428,10 +421,9 @@ fn idle() -> Canned {
 // The tests
 // ---------------------------------------------------------------------------
 
-/// (a) The door the report was on: a self-hosted chat-completions door whose `/props` reports a
+/// The door the report was on: a self-hosted chat-completions door whose `/props` reports a
 /// template that raises on a later system message. It resolves to `as_user` from the template
-/// alone - no refusal needed - and the summary turn lands, with exactly ONE system message in the
-/// request, at the head.
+/// alone, and the summary turn lands with exactly ONE system message in the request, at the head.
 #[test]
 fn a_qwen_template_door_resolves_to_as_user_and_the_summary_lands() {
     if skip_without_apparatus() {
@@ -562,9 +554,8 @@ fn an_openai_shaped_door_keeps_a_system_turn_mid_conversation() {
     assert_eq!(roles.last().map(String::as_str), Some("user"), "{roles:?}");
 }
 
-/// The brief's third case: a request that IS refused is refused in ONE call, and the failure
-/// carries the server's own sentence. Six calls in 32 s on a render that cannot change is the
-/// defect, and the ladder is at its standard length here - the policy, not the test, refuses.
+/// A request that IS refused is refused in ONE call, and the failure carries the server's own
+/// sentence. The ladder is at its standard length here - the policy, not the test, refuses.
 #[test]
 fn a_template_refusal_costs_one_request_and_keeps_the_servers_words() {
     if skip_without_apparatus() {
