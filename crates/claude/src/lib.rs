@@ -430,9 +430,8 @@ impl Source {
         Ok(self.tree(id)?.root.cwd.unwrap_or_default())
     }
 
-    /// Read the transcript, line by line, in the order it was written. One callback
-    /// per event, so the caller can publish as it goes and keep the screen live - a
-    /// function that returned a `Vec` would have read 116 MB before drawing anything.
+    /// Read the transcript, line by line, in the order it was written. One callback per event, so
+    /// the caller can publish as it goes and keep the screen live instead of buffering the file.
     pub fn read(&self, id: &str, sink: &mut dyn FnMut(Event)) -> Result<Report> {
         let path = self.find(id)?;
         let tree = self.tree(id)?;
@@ -1635,8 +1634,8 @@ pub fn parse_ts(s: &str) -> Option<u64> {
     let h = num(11, 13)?;
     let mi = num(14, 16)?;
     let sec = num(17, 19)?;
-    // A field outside its range is not a time: `2026-10-07T25:00:00Z` is what a mangled
-    // line looks like, and turning it into the next day would be inventing an hour.
+    // A field outside its range is not a time: `25:00:00` is what a mangled line looks like,
+    // and turning it into the next day would be inventing an hour.
     if !(1..=12).contains(&mo)
         || !(1..=31).contains(&d)
         || !(0..=23).contains(&h)
