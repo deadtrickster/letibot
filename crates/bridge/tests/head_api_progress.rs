@@ -845,7 +845,7 @@ fn the_seat_row_carries_the_doors_estimate_of_the_wait() {
     let p = wait_progress(addr, &model, "the door's queue", |p| p["phase"] == "seat");
     assert!(p.get("eta_ms").is_none(), "nothing was invented: {p}");
     hub.publish(said::door_place(3, 9, Some(100_000)));
-    let p = wait_progress(addr, &model, "the door's estimate", |p| {
+    let _ = wait_progress(addr, &model, "the door's estimate", |p| {
         p["phase"] == "seat" && p["eta_ms"] == 100_000
     });
     hub.publish(said::door_place(2, 9, Some(45_000)));
