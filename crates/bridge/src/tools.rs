@@ -3528,7 +3528,7 @@ pub fn list() -> Value {
         ),
         tool(
             "leticode_stop",
-            "Interrupt the turn, close the session here and detach; waits for the settle. The scratch is kept, and the answer says where and until when.",
+            "Interrupt the turn, close the session here and detach; waits for the settle.",
             json!({
                 "type": "object",
                 "properties": {
