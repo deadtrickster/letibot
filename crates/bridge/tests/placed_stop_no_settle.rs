@@ -12,9 +12,26 @@ use letibot_tools::exec::Egress;
 use letibot_tools::remote::{Host, Mise, Paths, SshBackend, SshSpec};
 use serde_json::json;
 
-/// The session id, whose last eight characters name the checkout and the branch.
-const SESSION: &str = "s-01abcdef";
-const SHORT: &str = "01abcdef";
+/// This run's session id, whose last eight characters name the checkout and the branch, and that
+/// short id. Both belong to this process: the host is this machine, and its liveness check reads
+/// every `/proc/*/environ` for `LETIBOT_SESSION=<this id>`, so a fixture id shared with another run
+/// going on at the same time names that run's marked command as this session's and holds the sweep.
+fn session_ids() -> (String, String) {
+    let n = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tail = format!("{:x}{:x}", std::process::id(), n);
+    let short: String = tail
+        .chars()
+        .rev()
+        .take(8)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    (format!("s-{tail}"), short)
+}
 
 struct TempDir(PathBuf);
 
@@ -57,6 +74,7 @@ fn git(repo: &Path, args: &[&str]) -> String {
 
 #[test]
 fn a_stop_of_a_placement_no_daemon_settled_still_collects_the_branch() {
+    let (session, short) = session_ids();
     let dir = TempDir::new("placed-no-settle");
     let root = dir.path().to_path_buf();
     std::fs::create_dir_all(root.join("bin")).expect("bin");
@@ -126,7 +144,7 @@ fn a_stop_of_a_placement_no_daemon_settled_still_collects_the_branch() {
     // so the placement is never settled and no settle record is ever left.
     let registry = Registry::new();
     registry
-        .create(SESSION, "", SessionWiring::default())
+        .create(&session, "", SessionWiring::default())
         .expect("a fresh registry takes the session");
     let _server = serve_registry(registry.clone(), &socket).expect("the socket binds");
     letibot_sessionlog::placement::write(&socket, "host:fake").expect("the placement record");
@@ -143,7 +161,7 @@ fn a_stop_of_a_placement_no_daemon_settled_still_collects_the_branch() {
     };
     let spec = SshSpec {
         host,
-        name: SESSION.into(),
+        name: session.clone(),
         source: repo.clone(),
         writable: true,
         exec: true,
@@ -163,7 +181,7 @@ fn a_stop_of_a_placement_no_daemon_settled_still_collects_the_branch() {
     // The placement is arranged and then simply let go: the daemon that would have settled it is
     // gone with its worker.
     let backend = SshBackend::place(&spec).expect("the placement is arranged");
-    let worktree = remote_home.join("letibot-remote/the-repo").join(SHORT);
+    let worktree = remote_home.join("letibot-remote/the-repo").join(&short);
     assert!(worktree.is_dir(), "the checkout is on the host");
     drop(backend);
 
@@ -173,14 +191,18 @@ fn a_stop_of_a_placement_no_daemon_settled_still_collects_the_branch() {
         "leticode_attach",
         &json!({
             "worktree": repo.display().to_string(),
-            "session": SESSION,
+            "session": session.as_str(),
             "watch_only": false,
         }),
     )
     .expect("the bridge joins the session");
 
-    let stopped =
-        tools::call(&bridge, "leticode_stop", &json!({ "session": SESSION })).expect("the stop");
+    let stopped = tools::call(
+        &bridge,
+        "leticode_stop",
+        &json!({ "session": session.as_str() }),
+    )
+    .expect("the stop");
     assert_eq!(stopped["stopped"], json!(true), "{stopped}");
     assert_eq!(
         stopped["daemon_settled"],
@@ -194,7 +216,7 @@ fn a_stop_of_a_placement_no_daemon_settled_still_collects_the_branch() {
     );
     assert_eq!(
         stopped["branch"],
-        json!(format!("remote/fake/{SHORT}")),
+        json!(format!("remote/fake/{short}")),
         "{stopped}"
     );
     let said = stopped["branch_said"].as_str().unwrap_or_default();
@@ -207,7 +229,7 @@ fn a_stop_of_a_placement_no_daemon_settled_still_collects_the_branch() {
         "nothing of the session was left running on the host: {said}"
     );
     assert_eq!(
-        git(&repo, &["rev-parse", &format!("remote/fake/{SHORT}")]).trim(),
+        git(&repo, &["rev-parse", &format!("remote/fake/{short}")]).trim(),
         git(&repo, &["rev-parse", "main"]).trim(),
         "the branch is in the local repository at the placement's commit: {said}"
     );
