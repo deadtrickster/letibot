@@ -237,9 +237,12 @@ fn a_host_step_gets_its_own_runtime_dir_with_the_manager_socket_and_no_session_b
         run_beat: run.join("beat").display().to_string(),
         tick: Tick::new(Duration::from_millis(200), 10),
     };
-    let step = "printf 'xdg=%s\\ndbus=%s\\nlink=%s\\n' \"$XDG_RUNTIME_DIR\" \
-                \"${DBUS_SESSION_BUS_ADDRESS-unset}\" \
-                \"$([ -S \"$XDG_RUNTIME_DIR/systemd/private\" ] && echo yes || echo no)\"";
+    let vocab = tmp.join("vocab.gguf");
+    std::fs::write(&vocab, "x").expect("a vocab file");
+    let step = "printf 'xdg=%s\\ntmp=%s\\ndbus=%s\\nlink=%s\\nvocab=%s\\n' \"$XDG_RUNTIME_DIR\" \
+                \"$TMPDIR\" \"${DBUS_SESSION_BUS_ADDRESS-unset}\" \
+                \"$([ -S \"$XDG_RUNTIME_DIR/systemd/private\" ] && echo yes || echo no)\" \
+                \"${LETIBOT_VOCAB_GGUF-unset}\"";
     let script = launcher_script(
         step,
         tree.to_str().expect("utf-8"),
@@ -252,10 +255,11 @@ fn a_host_step_gets_its_own_runtime_dir_with_the_manager_socket_and_no_session_b
         .arg(&f.launcher)
         .env_remove("LETIBOT_GATE_NICED")
         .env("HOME", root.join("home"))
-        .env("TMPDIR", &tmp)
+        .env("TMPDIR", "/home/dead/fuzz-build/a-long-host-tmp")
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("XDG_RUNTIME_DIR", &real_run)
         .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/operator/bus")
+        .env("LETIBOT_VOCAB_GGUF", &vocab)
         .stdin(std::process::Stdio::null())
         .output()
         .expect("the launcher runs");
@@ -268,8 +272,13 @@ fn a_host_step_gets_its_own_runtime_dir_with_the_manager_socket_and_no_session_b
     };
     let xdg = field("xdg=");
     assert!(
-        xdg.starts_with(tmp.to_str().expect("utf-8")),
-        "the step's runtime dir is its own, under the step's TMPDIR: {said}"
+        xdg.starts_with("/tmp/g."),
+        "the step's runtime dir is its own, under /tmp: {said}"
+    );
+    assert_eq!(
+        field("tmp="),
+        "/tmp",
+        "TMPDIR is short, whatever the login shell's was: {said}"
     );
     assert_eq!(
         field("link="),
@@ -280,6 +289,12 @@ fn a_host_step_gets_its_own_runtime_dir_with_the_manager_socket_and_no_session_b
         field("dbus="),
         "unset",
         "the session bus carries the keyring and is not the step's: {said}"
+    );
+    // The caller's apparatus value wins over the box's default path, as `gate-env.sh` has it.
+    assert_eq!(
+        field("vocab="),
+        vocab.to_str().expect("utf-8"),
+        "the caller's LETIBOT_VOCAB_GGUF is the one the step sees: {said}"
     );
     // The step's runtime dir is gone once it ends: no socket of a finished gate is left behind.
     assert!(
@@ -329,18 +344,18 @@ fn a_step_is_met_blocked_or_wrapped_by_what_the_machine_has() {
     let step = "LETIBOT_REQUIRE_APPARATUS=1 cargo test --workspace";
     let bare = "cargo build --release --bins";
     // Everything present, no scope needed: byte for byte the project's own step.
-    let fine = apparatus_from("cgroup=here\nbwrap=yes\n");
+    let fine = apparatus_from("cgroup=here\nbwrap=yes\nmanager=yes\n");
     assert_eq!(plan_step(step, &fine).command, step);
     assert!(!plan_step(step, &fine).blocked);
     assert!(!plan_step(step, &fine).own_scope);
     // No cgroup of its own, but a delegated scope gives one: the demand is MET.
-    let scope = apparatus_from("cgroup=own-scope\nbwrap=yes\n");
+    let scope = apparatus_from("cgroup=own-scope\nbwrap=yes\nmanager=yes\n");
     let p = plan_step(step, &scope);
     assert_eq!(p.command, step);
     assert!(!p.blocked);
     assert!(p.own_scope);
     // Neither: the step is blocked, never run with the demand taken off.
-    let none = apparatus_from("cgroup=no\nbwrap=yes\n");
+    let none = apparatus_from("cgroup=no\nbwrap=yes\nmanager=yes\n");
     let p = plan_step(step, &none);
     assert_eq!(p.command, step);
     assert!(p.blocked);
@@ -348,21 +363,25 @@ fn a_step_is_met_blocked_or_wrapped_by_what_the_machine_has() {
     assert_eq!(none.missing, vec![CGROUP_APPARATUS.to_string()]);
     // A machine with no boundary blocks it whatever its cgroups do - and a step that demands
     // nothing is never wrapped or blocked.
-    let no_bwrap = apparatus_from("cgroup=own-scope\nbwrap=no\n");
+    let no_bwrap = apparatus_from("cgroup=own-scope\nbwrap=no\nmanager=yes\n");
     assert_eq!(no_bwrap.missing, vec![BWRAP_APPARATUS.to_string()]);
     assert!(plan_step(step, &no_bwrap).blocked);
     assert!(!plan_step(step, &no_bwrap).own_scope);
+    // A box with no user manager blocks the demand too, by name rather than as a test failure.
+    let no_manager = apparatus_from("cgroup=here\nbwrap=yes\nmanager=no\n");
+    assert_eq!(no_manager.missing, vec![USER_MANAGER_APPARATUS.to_string()]);
+    assert!(plan_step(step, &no_manager).blocked);
     assert_eq!(plan_step(bare, &scope).command, bare);
     assert!(!plan_step(bare, &scope).own_scope);
     assert!(!plan_step(bare, &none).blocked);
     // A probe that answered nothing at all is absent, not present: the safe reading.
-    assert_eq!(apparatus_from("").missing.len(), 2);
+    assert_eq!(apparatus_from("").missing.len(), 3);
 }
 
 /// Wrapping is said on the row, and only when it happened.
 #[test]
 fn the_row_says_a_step_was_wrapped_and_nothing_otherwise() {
-    let scope = apparatus_from("cgroup=own-scope\nbwrap=yes\n");
+    let scope = apparatus_from("cgroup=own-scope\nbwrap=yes\nmanager=yes\n");
     assert_eq!(scope.evidence("lab", false), None);
     let line = scope.evidence("lab", true).expect("a line");
     assert!(line.contains("delegated scope of its own"), "{line}");
@@ -394,11 +413,17 @@ fn the_probe_makes_a_directory_and_tries_a_delegated_scope_before_it_says_no() {
     );
     assert!(script.contains("cgroup=own-scope"), "{script}");
     assert!(script.contains("command -v bwrap"), "{script}");
+    // The user manager is an experiment too: `systemd-run --user` answers or it does not.
+    assert!(
+        script.contains("systemd-run --user --scope --quiet -- true"),
+        "{script}"
+    );
+    assert!(script.contains("manager=yes"), "{script}");
     // One line per fact, so the reader of a host's answer is not counting positions.
     assert!(
-        script
-            .trim_end()
-            .ends_with("printf 'cgroup=%s\\nbwrap=%s\\n' \"$cgroup\" \"$bwrap\""),
+        script.trim_end().ends_with(
+            "printf 'cgroup=%s\\nbwrap=%s\\nmanager=%s\\n' \"$cgroup\" \"$bwrap\" \"$manager\""
+        ),
         "{script}"
     );
 }

@@ -49,12 +49,16 @@ const SSH_TROUBLE: i32 = 255;
 /// `LETIBOT_REQUIRE_APPARATUS`, read by `letibot_tokencore::apparatus::required`.
 pub const APPARATUS_ENV: &str = "LETIBOT_REQUIRE_APPARATUS";
 
-/// The two things a `LETIBOT_REQUIRE_APPARATUS` step can demand that a MACHINE either has or has not
+/// The things a `LETIBOT_REQUIRE_APPARATUS` step can demand that a MACHINE either has or has not,
 /// in the words the tree's own tests use (`crates/tools/tests/confine.rs`).
 pub const CGROUP_APPARATUS: &str =
     "a cgroup v2 subtree this user may write (the process-lifetime tree)";
 pub const BWRAP_APPARATUS: &str =
     "a usable confinement boundary (bwrap, an unprivileged user namespace, a cgroup v2 subtree)";
+/// The user manager a test reaches through `$XDG_RUNTIME_DIR/systemd/private` (or
+/// `systemctl --user`): a box with no manager fails every such test with a sentence about the bus.
+pub const USER_MANAGER_APPARATUS: &str =
+    "a systemd user manager (the user scope bus at $XDG_RUNTIME_DIR/systemd/private)";
 
 /// What a machine can do about the apparatus a step DEMANDS - asked once per gate, and only
 /// when a step carries the prefix.
@@ -157,7 +161,11 @@ pub fn apparatus_probe() -> String {
     ));
     s.push_str("fi\n");
     s.push_str("bwrap=no; command -v bwrap >/dev/null 2>&1 && bwrap=yes\n");
-    s.push_str("printf 'cgroup=%s\\nbwrap=%s\\n' \"$cgroup\" \"$bwrap\"");
+    s.push_str(
+        "manager=no; if systemd-run --user --scope --quiet -- true >/dev/null 2>&1; then \
+         manager=yes; fi\n",
+    );
+    s.push_str("printf 'cgroup=%s\\nbwrap=%s\\nmanager=%s\\n' \"$cgroup\" \"$bwrap\" \"$manager\"");
     s
 }
 
@@ -239,6 +247,9 @@ pub fn apparatus_from(said: &str) -> Apparatus {
     let mut missing = Vec::new();
     if field("bwrap=").as_deref() != Some("yes") {
         missing.push(BWRAP_APPARATUS.to_string());
+    }
+    if field("manager=").as_deref() != Some("yes") {
+        missing.push(USER_MANAGER_APPARATUS.to_string());
     }
     let own_scope = match cgroup.as_str() {
         "here" => false,
@@ -1625,8 +1636,26 @@ pub fn launcher_script_for(
            LETIBOT_VOCAB_GGUF=\"$real/models/qwen3.8-flash-next/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf\" \\
            LETIBOT_GLM_GGUF=\"$real/models/glm-5.3-flash/GLM-5.3-Flash-UD-Q4_K_XL-00001-of-00006.gguf\" \\
            LETIBOT_CALIBRATION=\"$real/.local/share/letibot/calibration\"; do \\
-           n=${a%%=*}; v=${a#*=}; [ -e \"$v\" ] && export \"$n=$v\"; done; \\
-         unset real a n v";
+           n=${a%%=*}; v=${a#*=}; cur=${!n:-}; [ -z \"$cur\" ] || v=$cur; \\
+           [ -e \"$v\" ] && export \"$n=$v\"; done; \\
+         unset real a n v cur";
+    // The step's runtime dir, as `scripts/gate-env.sh` gives a local step: its own short directory,
+    // with the host's user manager socket linked in, so the manager is reachable and the
+    // operator's own sockets in the real runtime dir are not. No session bus - it carries the keyring.
+    // TMPDIR is `/tmp` because tests derive AF_UNIX socket names from it and the login shell's can
+    // be long enough to push the daemon's `-peer.sock` past `sun_path` (the same reason rcheck
+    // gives bridge tests `/tmp`).
+    let runtime = "export TMPDIR=/tmp; \
+         rt=$(mktemp -d \"$TMPDIR/g.XXXXXX\") || exit 96; \
+         chmod 700 \"$rt\" || exit 96; \
+         trap 'rm -rf \"$rt\"' EXIT; \
+         real_run=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}; \
+         if [ -S \"$real_run/systemd/private\" ]; then \
+           mkdir -p \"$rt/systemd\" && ln -sf \"$real_run/systemd/private\" \"$rt/systemd/private\"; \
+         fi; \
+         export XDG_RUNTIME_DIR=\"$rt\"; \
+         unset DBUS_SESSION_BUS_ADDRESS; \
+         unset real_run";
     // What the run is compared against, written on the host beside this step's output: the same two
     // facts a local step is handed in its environment (`gate.rs::StepEnv`).
     let subject = subject.prelude(&format!("{out}.changed"));
@@ -1642,6 +1671,7 @@ pub fn launcher_script_for(
          export RUST_TEST_THREADS=\"${{RUST_TEST_THREADS:-{GATE_DEFAULT_JOBS}}}\"\n\
          rm -f '{out}.refused'\n\
          export LETIBOT_APPARATUS_REFUSALS='{out}.refused'\n\
+         {runtime}\n\
          {apparatus}\n\
          {subject}\n\
          printf '0\\n' > '{beat}'\n\
