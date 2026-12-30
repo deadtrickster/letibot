@@ -206,8 +206,8 @@ mod tests {
         assert_eq!(said.crossings(&[w("5h", 0.85, Some(next))], &th).len(), 1);
     }
 
-    /// rano's 19:05: the old daemon said 5h at 100% for a reset; the new one reads that row back
-    /// and a reading of the same window, seconds off, says nothing. The next window still does.
+    /// A stored notice is not said again for its window: the row read back, and a reading of the
+    /// same window seconds off, says nothing. The next window still does.
     #[test]
     fn a_stored_notice_is_not_said_again_for_its_window() {
         let th = Thresholds::default();

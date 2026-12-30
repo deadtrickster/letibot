@@ -212,9 +212,8 @@ fn an_unknown_section_is_no_door_and_a_new_door_still_names_its_wire() {
     assert!(why.contains("[provider.unbuilt] protocol"), "{why}");
 }
 
-/// A new door takes the four facts a request needs. A key this build does not read is no longer
-/// one of the things that refuses it - see
-/// `an_unknown_key_in_a_known_section_is_ignored_and_said_once`.
+/// A new door takes the four facts a request needs; an unread key is no longer one of the things
+/// that refuses it - see `an_unknown_key_in_a_known_section_is_ignored_and_said_once`.
 #[test]
 fn a_new_door_is_built_from_its_entry_and_its_listed_keys() {
     let f = file(
@@ -564,9 +563,8 @@ fn hosting_self_marks_a_door_the_operator_runs() {
 }
 
 /// `mid_system` is the door's answer to whether a system message after the first may go as a
-/// `system` turn. An entry that says so wins over the protocol's default; an entry that says
-/// nothing leaves the default in force; and both a word this build does not know and `native` on a
-/// wire with no place to put the role are refused by name.
+/// `system` turn: an entry that says so wins over the protocol's default, one that says nothing
+/// leaves it in force, and an unknown word or `native` on a wire with no such role is refused.
 #[test]
 fn mid_system_is_stated_refused_or_left_to_the_protocol() {
     let f = file(
@@ -666,9 +664,8 @@ fn max_concurrent_is_stated_or_refused_naming_the_key() {
 }
 
 /// `max_images` is the door's own word about the pictures one request to it carries, and it belongs
-/// to the door: an edited file is a DIFFERENT interned preset, not the stale one. A door that says
-/// nothing carries no count here - the number a self-hosted server refuses above is applied where
-/// the request is built (`budget::picture_budget`), because it is a default and not this file's word.
+/// to the door: an edited file is a DIFFERENT interned preset. A door that says nothing carries no
+/// count here - a self-hosted server's own count is a default, not this file's word.
 #[test]
 fn a_doors_max_images_lands_on_the_door_and_an_edit_is_a_different_door() {
     let f = file(

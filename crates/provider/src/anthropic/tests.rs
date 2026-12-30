@@ -1279,10 +1279,9 @@ fn stop_after(after: std::time::Duration) -> Arc<std::sync::atomic::AtomicBool> 
     stop
 }
 
-/// The POST is where a door that is holding the request for a slot sits, and `ureq` blocks there:
-/// without the beat nothing in this process runs between sending the body and the first byte, so the
-/// interrupt lands at the deadline instead of at the next tick. Red at the base, where the round dies
-/// at the two-second first-byte deadline having never been asked whether to stop.
+/// The POST is where a door holding the request for a slot sits, and `ureq` blocks there: without
+/// the beat nothing runs between sending the body and the first byte, so the interrupt lands at
+/// the deadline instead of the next tick.
 #[test]
 fn an_interrupt_during_a_silent_post_is_heard_at_the_beat_not_at_the_deadline() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

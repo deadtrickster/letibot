@@ -1,9 +1,8 @@
 //! Which of a replica's queues a request joins: llama-server's `X-Llama-Priority` header.
 
 /// The class a request claims from a fleet of one model's replicas: `interactive` while a person
-/// is waiting on the answer, `batch` for work nobody is watching. A request with no header at all
-/// counts as `interactive` on the server, which is why a side call must say `batch` rather than say
-/// nothing.
+/// is waiting on the answer, `batch` for work nobody is watching. A request with no header counts
+/// as `interactive` on the server, which is why a side call must say `batch`, never nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Priority {
     Interactive,

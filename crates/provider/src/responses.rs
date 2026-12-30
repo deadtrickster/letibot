@@ -333,11 +333,8 @@ struct Input {
 }
 
 /// The `instructions` string and the `input` array, from the transcript. `instructions` is a
-/// top-level field, so the prompt has no place it can be pushed out of: it goes on every turn, and
-/// only a leading `System` row whose origin says it IS the prompt (`Bootstrap` — a resumed or
-/// imported transcript's message 0) replaces it. A fork's note leads the new transcript and is an
-/// `Update`, so it stays an item of `input`: that is the byte-stability the prefix cache is keyed
-/// on, not an exception to it. See [`crate::mid_system::leads_with_the_prompt`].
+/// top-level field, so the prompt goes on every turn, and only a leading `System` row whose origin
+/// says it IS the prompt (`Bootstrap`) replaces it; a fork's `Update` note stays an input item.
 fn input_items(
     req: &TurnRequest<'_>,
     senses: crate::messages::Senses<'_>,

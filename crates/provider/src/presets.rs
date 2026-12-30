@@ -55,13 +55,9 @@ pub struct Preset {
     pub usage_url: Option<&'static str>,
     /// How this door's request body differs from plain chat completions.
     pub compat: Compat,
-    /// How many pictures one request may carry, when a door has a limit of its own. `NONE` - no
-    /// cap - on every preset here, because no vendor documents one: the Mac seat's `glm-5.4`
-    /// session was refused `1210 "Invalid API parameter"` at 51 pictures and ~5.8 MB after ~50
-    /// were accepted, which is an observation and not a limit anybody published. A count here comes
-    /// from a `[provider.NAME] max_images` in the door file; the operator's `[provider] max_images`
-    /// and the count a self-hosted server refuses above are applied where the request is built, by
-    /// [`crate::budget::picture_budget`].
+    /// How many pictures one request may carry, when a door has a limit of its own: `NONE` on every
+    /// preset here: no vendor documents one. A count comes from `[provider.NAME] max_images`
+    /// in the door file; the operator's cap and a server's refusal apply where the body is built.
     pub budget: crate::budget::Budget,
 }
 
@@ -144,8 +140,7 @@ pub enum ThinkingOff {
     Object,
     /// A chat-template kwarg, sent as `{"chat_template_kwargs": {"<key>": false}}`. That is the
     /// switch a server rendering the model's own jinja template reads: llama.cpp merges the body's
-    /// `chat_template_kwargs` into the template's own (`tools/server/server-common.cpp:1325-1338`)
-    /// and reads `enable_thinking` out of them.
+    /// `chat_template_kwargs` into the template's own and reads `enable_thinking` out of them.
     TemplateKwarg(&'static str),
     /// No word this tree can say turns this door's thinking off: nothing is sent, and a turn that
     /// must not think has to buy its reasoning out of the same output budget.
@@ -160,13 +155,9 @@ pub const DEFAULT_THINKING_OFF_KWARG: &str = "enable_thinking";
 /// after the template is rendered, so it is not part of the prompt.
 pub const REASONING_BUDGET_FIELD: &str = "reasoning_budget_tokens";
 
-/// Effort spent as a per-request token budget instead of a word the template reads.
-///
-/// Some self-hosted doors print the level in their own system block ("Reasoning effort is set to
-/// X"), which makes the level part of the prompt: every `/effort` re-prefills the conversation and
-/// the cache is cold on each switch. On such a door the level goes as
-/// [`REASONING_BUDGET_FIELD`], which the server applies after rendering, so the prompt bytes are
-/// identical at every level and switching effort costs nothing.
+/// Effort spent as a per-request token budget instead of a word the template reads: some
+/// self-hosted doors print the level in their own system block, which makes it part of the prompt
+/// and re-prefills the conversation on every switch. The field applies after rendering instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EffortBudget {
     /// Tokens per level, indexed by `Effort as usize` ([`Effort::ALL`]). `None` sends no field at
@@ -178,10 +169,9 @@ pub struct EffortBudget {
 }
 
 impl EffortBudget {
-    /// `off` is 0 — measured: the door reasons not at all and still answers correctly — and `low`
-    /// and `medium` are a short scratch pad. `high` and `max` send nothing: a cap invented below
-    /// the door's own head would silently degrade the level the operator asked for, and the field
-    /// being absent is exactly what those levels already render as.
+    /// `off` is 0 (the door reasons not at all and still answers correctly), `low` and `medium` a
+    /// short scratch pad. `high` and `max` send nothing: a cap below the door's own head would
+    /// silently degrade the level the operator asked for, which absent already renders as.
     pub const DEFAULT: EffortBudget = EffortBudget {
         tokens: [Some(0), Some(1024), Some(4096), None, None],
         pinned: None,
@@ -247,10 +237,9 @@ impl Compat {
         pdf_beside_images: true,
     };
 
-    /// Whether this round's request echoes past reasoning. The echo is the door's rule, read with
-    /// the two facts the request already has: whether it carries tools, and whether it thinks. A
-    /// door that requires the field while it thinks is not willing to drop the thought it HAS, so
-    /// its echo follows the round and not only the tools.
+    /// Whether this round's request echoes past reasoning: the door's rule read with whether it
+    /// carries tools and whether it thinks. A door that requires the field while thinking will not
+    /// drop a thought it has, so its echo follows the round and not only the tools.
     pub fn echoes_reasoning(&self, carries_tools: bool, thinking: bool) -> bool {
         match self.reasoning_echo {
             ReasoningEcho::Tools => {
@@ -673,14 +662,9 @@ pub const ALL: &[&Preset] = &[
 ];
 
 impl Preset {
-    /// The account behind this door: the host it calls (port included) and the variable its key
-    /// is read from. Every preset that routes to one account gives the same string - `deepseek`
-    /// and `deepseek-anthropic`, `glm-coding` and `glm-anthropic` - and two accounts give two: one
-    /// key on two hosts (`glm` on bigmodel.cn, `glm-coding` on z.ai) bills apart. This is what a
-    /// `402` is about (the daemon's fallback rules the whole account out), and the door's NAME is
-    /// not: two doors may share an account, and the account outlives a rename. The one over-grouping
-    /// is `glm` with `glm-coding-cn` - one key and host, two wallets - and a success on either
-    /// lets both back in.
+    /// The account behind this door: the host it calls (port included) and the variable its key is
+    /// read from. Two doors may share one account, and a rename outlives it; `glm` with
+    /// `glm-coding-cn` is the one over-grouping - one key and host, two wallets.
     pub fn account(&self) -> String {
         let after_scheme = self
             .url
@@ -690,19 +674,16 @@ impl Preset {
         format!("{host}#{}", self.key_env)
     }
 
-    /// The family a door belongs to: `glm` for `glm`, `glm-coding`, `glm-coding-cn` and
-    /// `glm-anthropic`; `kimi` for the three of that name; the door's own name for the vendors that
-    /// sell one. The first `-` segment of the name, which is the word an operator says when they
-    /// mean the vendor rather than a bill (`start review children on glm`), and the word a door that
-    /// cannot pay is replaced by - see [`Preset::family_doors`].
+    /// The family a door belongs to: the first `-` segment of its name, the word an operator says
+    /// meaning the vendor rather than a bill (`start review children on glm`), and the word a door
+    /// that cannot pay is replaced by - see [`Preset::family_doors`].
     pub fn family(&self) -> &'static str {
         self.name.split('-').next().unwrap_or(self.name)
     }
 
-    /// Every door of this one's family, in [`ALL`]'s order - which is the order a shared catalogue's
-    /// row is reached in, so a `glm` that cannot pay is replaced by `glm-coding` and not by the
-    /// mainland coding plan. `self` is in the list: what a caller wants is the OTHERS, and naming
-    /// them that way would be a second rule about `self`.
+    /// Every door of this one's family, in [`ALL`]'s order - the order a shared catalogue's row is
+    /// reached in. `self` is in the list: what a caller wants is the OTHERS, and naming them that
+    /// way would be a second rule about `self`.
     pub fn family_doors(&self) -> Vec<&'static Preset> {
         ALL.iter()
             .copied()
@@ -900,10 +881,9 @@ impl Prices {
 mod tests {
     use super::*;
 
-    /// A picture cap is the OPERATOR's to set: no built-in door in this tree caps one, because no
-    /// vendor documents a limit. A preset that started capping would silently drop a session's
-    /// pictures. The one default that exists - the count a `hosting = "self"` server refuses above -
-    /// is applied to a request by `budget::picture_budget`, never baked into a preset.
+    /// A picture cap is the OPERATOR's to set: no built-in door caps one, because no vendor
+    /// documents a limit. A preset that started capping would silently drop a session's pictures;
+    /// the count a `hosting = "self"` server refuses above is applied by `budget::picture_budget`.
     #[test]
     fn no_door_caps_pictures_by_default() {
         for preset in ALL {
@@ -1141,13 +1121,9 @@ mod tests {
         assert!(why.unwrap().contains("no effort switch"));
     }
 
-    /// The account behind a door is the host it calls and the variable its key comes from: every
-    /// preset that routes to one account gives the same string, and two accounts on one host - or
-    /// one key on two hosts - give two. This is what a `402` is about, and what a fallback rules
-    /// out whole.
-    ///
-    /// Known over-grouping: `glm` and `glm-coding-cn` share host and key, so a `402` on one rules
-    /// the other out until a call on either succeeds.
+    /// The account behind a door is the host it calls and the variable its key comes from: one
+    /// account gives one string, and two accounts on one host - or one key on two hosts - give two.
+    /// `glm` and `glm-coding-cn` share host and key, so a `402` on one rules the other out.
     #[test]
     fn an_account_is_the_host_and_the_key_not_the_door() {
         assert_eq!(DEEPSEEK.account(), DEEPSEEK_ANTHROPIC.account());

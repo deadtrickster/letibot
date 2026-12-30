@@ -300,10 +300,9 @@ impl AnthropicProvider {
         // `ANTHROPIC_AUTH_TOKEN` is a bearer token: a proxy reached by base URL reads that header.
         let bearer = (self.creds.from == "$ANTHROPIC_AUTH_TOKEN")
             .then(|| format!("Bearer {}", self.creds.key));
-        // The post goes on a thread of its own and this one waits in beats - see [`crate::beat`]. A
-        // door that is holding the request for a slot answers in minutes, and a round that sat in
-        // `send` heard nothing at all in between: no interrupt, no `/models --abort now`, no line
-        // typed while the person waited.
+        // The post goes on its own thread and this one waits in beats - see [`crate::beat`]: a door
+        // holding the request for a slot answers in minutes, and a round sitting in `send` hears no
+        // interrupt, no abort, no line typed while the person waited.
         let (agent, url, key, sent) = (
             self.agent.clone(),
             self.url.clone(),
@@ -396,10 +395,9 @@ impl AnthropicProvider {
                 retry_after,
             });
         }
-        // The lines come off a thread of their own for the same reason as the post: a door that has
-        // sent its headers and is thinking sends no line at all, and the beat is the only place the
-        // round can hear a stop while that goes on. An open stream has its own silence bound,
-        // which is not the wait for the first byte's.
+        // The lines come off a thread of their own for the same reason: a door that has sent headers
+        // and is thinking sends no line, so the beat is the only place a stop can be heard. An open
+        // stream has its own silence bound, not the wait for the first byte's.
         let lines = lines_off_thread(silent_body(
             resp.into_body().into_reader(),
             silence_bound(self.stream_silence, self.answer),
@@ -436,7 +434,7 @@ impl AnthropicProvider {
             let event: Value = serde_json::from_str(data)
                 .map_err(|e| BackendError::Malformed(format!("{e} in event {data}")))?;
             // The headers carried a 200 before this byte, so an `error` event is the only place a
-            // mid-stream refusal can arrive; dropped, it left a half answer standing.
+            // mid-stream refusal can arrive.
             if let Some(refusal) = in_band_refusal(&event, retry_after) {
                 return Err(refusal);
             }
@@ -668,10 +666,8 @@ impl MessagesBackend for AnthropicProvider {
             else {
                 return outcome;
             };
-            // One retry each, never a ladder: a second refusal is the answer. All are 400s, so
-            // nothing of an answer has been read and the same bytes may go again.
-            // A refused DOCUMENT first: the model may be fine with everything else and take no PDF,
-            // and the retry sends the same file's extracted text instead.
+            // One retry each, never a ladder: a second refusal is the answer. A refused DOCUMENT
+            // goes first: the model may take no PDF, and the retry sends the file's extracted text.
             if !tried_without_documents
                 && senses.takes_pdfs()
                 && crate::messages::carries_documents(req.items.iter().chain(req.tail.iter()))

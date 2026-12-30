@@ -26,8 +26,7 @@
 //! thinking_off = "none"           # none | object | chat_template_kwargs.<key>
 //! ```
 //!
-//! A door is a `&'static Preset`, as the clients take it. One built from config is interned: the
-//! same entry read twice is the same preset, so re-reading the file leaks nothing new.
+//! A door is a `&'static Preset`, as the clients take it; one built from config is interned.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -100,10 +99,9 @@ const PROTOCOLS: &[(&str, Protocol)] = &[
     ("genai", Protocol::GenAi),
 ];
 
-/// Who is reading `providers.toml`. A fleet runs several builds at once and a daemon runs for days,
-/// so a file a NEWER build wrote has to stay readable by an older one. What this build has never
-/// heard of is therefore not a refusal for a running daemon; the
-/// refusal stays where a person checks the file on purpose.
+/// Who is reading `providers.toml`: a fleet runs several builds at once and a daemon for days, so a
+/// file a NEWER build wrote must stay readable by an older one. What this build has never heard of
+/// is therefore not a refusal for a running daemon; a check on purpose still refuses it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reading {
     /// The daemon's own read: an unknown key in a known `[provider.<name>]` is said once per
@@ -155,9 +153,8 @@ struct Entry {
     /// after the first may go as a `system` turn. `None` is the protocol's own default.
     mid_system: Option<crate::mid_system::MidSystem>,
     /// `tail_share`, in per-mille: how much of its window a fold's verbatim tail may take on this
-    /// door. `None` is this build's answer for the door's kind - a third of the own server's on a
-    /// door the operator runs (`letibot_turn::SELF_HOSTED_TAIL_PER_MILLE`), because the fold's new
-    /// base is prefilled cold and that prefill is their seconds.
+    /// door. `None` is this build's answer for the door's kind, because the fold's new base is
+    /// prefilled cold and that prefill is the operator's seconds.
     tail_share: Option<u64>,
     /// `max_concurrent`: how many rounds this box lets run on the door at once. `None` is today's
     /// behaviour — send whenever the round is ready. The busy count is the SERVER's (`/slots`), so
@@ -357,11 +354,9 @@ impl Registry {
         &self.said
     }
 
-    /// Every entry this word names, by its own name or by one of its aliases.
-    ///
-    /// More than one is a REAL answer and not a list to pick from: taking the first in file order
-    /// would send a shared alias to a server nobody chose. Every reader of a word goes through
-    /// this, so no one of them can be the one that guesses.
+    /// Every entry this word names, by its own name or by one of its aliases. More than one is a
+    /// REAL answer, not a list to pick from: taking the first in file order would send a shared
+    /// alias to a server nobody chose. Every reader of a word goes through this.
     fn answering(&self, want: &str) -> Vec<&Entry> {
         self.entries
             .iter()
@@ -387,9 +382,8 @@ impl Registry {
     }
 
     /// The door a name or alias calls: an entry first, then a built-in's own aliases. A word TWO
-    /// entries answer is refused with both, naming each entry's model - the word did not choose,
-    /// and choosing for it is how a spawn reached the wrong server. An unknown name lists every
-    /// door there is.
+    /// entries answer is refused with both, naming each entry's model, and an unknown name lists
+    /// every door there is.
     pub fn find(&self, name: &str) -> Result<&'static Preset, String> {
         let want = name.trim().to_ascii_lowercase();
         let answering = self.answering(&want);
@@ -489,9 +483,8 @@ impl Registry {
     }
 
     /// `max_concurrent` as this entry stated it: how many rounds this box lets run on `name` at
-    /// once. `None` when the file said nothing, which is today's behaviour - send when the round is
-    /// ready. The number is a cap on this box's sending, judged against the seats the SERVER lists,
-    /// so it counts a seat a session on another host is holding.
+    /// once. `None` when the file said nothing - send when the round is ready. The number caps this
+    /// box's sending against the seats the SERVER lists, so another host's seat counts too.
     pub fn max_concurrent(&self, name: &str) -> Option<usize> {
         let want = name.trim();
         self.entries
@@ -632,20 +625,16 @@ pub fn all(file: Option<&Path>) -> Vec<&'static Preset> {
     Registry::read(file).doors()
 }
 
-/// Why `file` cannot be read as doors, or `None` when it can: the parser's sentence for a file that
-/// will not parse, every refused entry for one that does. A reader keeping its last good answer asks
-/// this first - [`Registry::read`] folds a file that will not parse into the built-ins, unsaid.
-/// A key this build has never heard of is not one of its answers: the daemon reads the file and
-/// ignores the key; [`check`] is the door that refuses it.
+/// Why `file` cannot be read as doors, or `None` when it can: the parser's sentence for a file
+/// will not parse, every refused entry for one that does. A key this build has never heard of is
+/// not one of its answers; [`check`] is the door that refuses it.
 pub fn refused(file: Option<&Path>) -> Option<String> {
     refused_and_ignored(file).0
 }
 
-/// Both halves of a running daemon's read, in the ONE read that answers them: why the file cannot be
-/// read at all, and the keys it sets that this build does not read and this process has not said yet
-/// (`refused` is the first half alone, for a reader with nowhere to put the second). The second half
-/// is what a session reports on its own warning row, and it is fresh-only so the row is one per key
-/// rather than one per edit of the file.
+/// Both halves of a running daemon's read, in the ONE read that answers them: why the file
+/// cannot be read at all, and the keys it sets that this build does not read and this process
+/// has not said yet. The second half is fresh-only, so a session's warning row is one per key.
 pub fn refused_and_ignored(file: Option<&Path>) -> (Option<String>, Vec<String>) {
     if let Err(why) = crate::keys::provider_sections(file) {
         return (Some(why), Vec::new());
@@ -675,9 +664,8 @@ pub fn check_with(file: Option<&Path>, env: &dyn Fn(&str) -> Option<String>) -> 
 }
 
 /// Every key of a `[provider.<name>]` section in an already-parsed file that this build does not
-/// read, in the refusal's own words and naming the entry. `keys::validate_text` asks this: a whole
-/// file's bytes are judged there, and that is the door `config propose` holds a proposed
-/// `providers.toml` to.
+/// read, naming the entry. `keys::validate_text` asks this: the door `config propose` holds a
+/// proposed `providers.toml` to.
 pub(crate) fn unread_in(sections: &BTreeMap<String, BTreeMap<String, String>>) -> Vec<String> {
     let mut out = Vec::new();
     for (sec, kv) in sections {
@@ -715,9 +703,8 @@ struct Spec {
     /// [`ThinkingOff`] in the file's own words: `none`, `object`, or `chat_template_kwargs.<key>`.
     thinking_off: String,
     /// The most pictures one request to this door carries, as its entry stated them with
-    /// `max_images`. `None` is the file saying nothing, which is not the same as no cap: a door the
-    /// operator hosts has a number of its own, applied where the request is built
-    /// ([`crate::budget::picture_budget`]). Owned, so an edited cap is a DIFFERENT interned door.
+    /// `max_images`. `None` is the file saying nothing, not no cap: a door the operator hosts has a
+    /// number of its own. Owned, so an edited cap is a DIFFERENT interned door.
     images: Option<usize>,
 }
 
@@ -845,12 +832,9 @@ fn stated_keep_warm(kv: &BTreeMap<String, String>) -> Option<bool> {
     }
 }
 
-/// One `[provider.<name>]` entry over `base` (a built-in or env door), or a door of its own.
-///
-/// A key this build does not read is refused by name under `Reading::Check` and pushed to
-/// `warnings` under `Reading::Runtime`: the file a newer build writes must stay readable by
-/// an older daemon. A key this build DOES read with a value it cannot read is refused either way -
-/// half-honouring an instruction the door cannot carry is worse than saying so.
+/// One `[provider.<name>]` entry over `base` (a built-in or env door), or a door of its own. An
+/// unread key is refused by name under `Reading::Check` and pushed to `warnings` under
+/// `Reading::Runtime`: a newer build's file must stay readable by an older daemon.
 fn build(
     file: &Path,
     name: &str,
@@ -1054,9 +1038,8 @@ fn build(
         Some(w) => return Err(at("keep_warm", format!("`{w}` is not `true` or `false`"))),
     }
     // `mid_system` says whether a system message after the first may go as a `system` turn. Both
-    // halves are refused by name: a word this build does not know, and `native` on a wire that has
-    // nowhere to put the role - a file that says `native` over a messages door is an instruction
-    // this build would have to ignore, which is worse than refusing it here.
+    // halves are refused by name: a word this build does not know, and `native` on a wire with no
+    // place for the role - ignoring that instruction is worse than refusing it here.
     match kv.get("mid_system").map(|m| m.trim()) {
         None => {}
         Some(w) => match crate::mid_system::MidSystem::parse(w) {
@@ -1136,10 +1119,9 @@ fn quirks(
         levels.dedup();
         s.effort = Some((field.unwrap_or(old_field), levels));
     }
-    // On a door whose template prints the level in its own system block, the level is spent
-    // as a per-request token budget instead of a word the template reads, so `/effort` never
-    // re-prefills. Naming a budget or a pinned level means a budget door whether or not `effort`
-    // said so; `effort = "level"` saying otherwise is a contradiction, refused not half-honoured.
+    // On a door whose template prints the level in its own system block, the level is spent as a
+    // per-request token budget instead of a word the template reads: `/effort` never re-prefills.
+    // Naming a budget or a pinned level means a budget door; `effort = "level"` contradicts it.
     let mut budget = s.compat.effort_budget;
     let mut level_word = false;
     match kv.get("effort").map(|v| v.trim().trim_matches('"')) {
@@ -1263,17 +1245,14 @@ fn quirks(
         Some(t) => {
             s.thinking_off = checked_thinking_off(t).map_err(|why| at("thinking_off", why))?
         }
-        // An entry that names the field thinking is switched ON by is an entry saying that the same
-        // field takes `disabled` - that is what it got before this key existed, and one that says
-        // only `thinking` keeps working.
+        // An entry that names the field thinking is switched ON by says that the same field takes
+        // `disabled`; one that says only `thinking` keeps working.
         None if kv.contains_key("thinking") && s.thinking_off == "none" => {
             s.thinking_off = "object".to_string();
         }
-        // A door the operator hosts, with no vendor field, is a server rendering the model's own
-        // template: the switch it reads is the template's kwarg, and `enable_thinking` is the one a
-        // Qwen-family template acts on. A door that says `thinking_off = "none"`, or is metered,
-        // keeps saying nothing - and so does a budget door, whose word for not thinking is a budget
-        // of 0: installing the kwarg there is what made the switch cost a re-prefill.
+        // A door the operator hosts, with no vendor field, renders the model's own template: the
+        // switch it reads is the template's kwarg, `enable_thinking`. A door that says
+        // `thinking_off = "none"`, or is metered, keeps saying nothing, and so does a budget door.
         None if hosting_self(kv)
             && s.thinking_field.is_none()
             && s.compat.effort_budget.is_none()

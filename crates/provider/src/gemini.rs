@@ -844,11 +844,8 @@ fn one_part(p: &Value) -> String {
 }
 
 /// `systemInstruction`: the caller's system string, and a leading System item joined to it ONLY
-/// when that item is the prompt (`Bootstrap`) rather than a note the harness wrote at the head of a
-/// new transcript — see [`crate::mid_system::leads_with_the_prompt`]. Gemini has one instruction
-/// field and no system ROLE, so a system item that is not the prompt becomes a user turn instead,
-/// here or mid-history — see [`contents`]. A note joined here would move the head of every request
-/// after a fork onto text only that session has, losing the shared prefix cache.
+/// when that item is the prompt ([`crate::mid_system::leads_with_the_prompt`]). Gemini has one
+/// instruction field and no system ROLE, so a note becomes a user turn; joining it loses the cache.
 fn system_instruction(req: &TurnRequest<'_>) -> Option<Value> {
     let mut said = String::new();
     let (shared, _) = letibot_transcript::split_late_system(req.system);

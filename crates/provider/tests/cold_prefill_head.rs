@@ -1,10 +1,5 @@
-//! A cold prefill on a door we host: slow, and not dead.
-//!
-//! `timeout_recv_response` is what expires on a server that is still reading its prompt: with SSE,
-//! nothing at all goes out — headers included — until there is a first token to send. Sixty seconds
-//! of that on a metered door means it is not answering. On a door the operator hosts it means the
-//! prompt is big: 92k tokens at the ~1.4k tok/s the box measured is 65 s before the head arrives,
-//! and expiring on it re-posts the prompt, so the server starts that work again from nothing.
+//! A cold prefill on a door we host: slow, and not dead. With SSE nothing goes out until the first
+//! token, so expiring on a big prompt re-posts it and the server restarts that work.
 
 use std::io::Write;
 use std::net::TcpListener;

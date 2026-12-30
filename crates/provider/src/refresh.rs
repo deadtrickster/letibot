@@ -1,12 +1,6 @@
-//! Keeping the catalogue's cache fresh without a person running a script.
-//!
-//! One GET of models.dev, trimmed to the providers the presets name, written atomically where
-//! [`crate::catalogue::cache_path`] reads it. A conditional GET makes a refresh of an unchanged
-//! catalogue one 304 and no write at all: models.dev sends an ETag, and the value is kept in a
-//! sidecar beside the cache so a restart does not fetch the body again.
-//!
-//! Every failure leaves the file that is there alone and answers with a sentence. Nothing here
-//! decides whether to refresh or how often - that is the daemon's - and nothing here blocks.
+//! Keeping the catalogue's cache fresh without a person running a script: one conditional GET of
+//! models.dev, trimmed to the presets' providers, written atomically where the cache is read. A
+//! failure leaves the file that is there alone and answers with a sentence; nothing here blocks.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -18,7 +12,7 @@ pub const URL: &str = "https://models.dev/api.json";
 /// stops a redirected or broken answer from filling a disk.
 pub const MAX_BYTES: u64 = 16 << 20;
 
-/// How long the whole request may take. A catalogue nobody could fetch in 30 s is not worth a
+/// How long the whole request may take: a catalogue nobody could fetch within it is not worth a
 /// turn's wait, and there is always tomorrow.
 pub const TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -273,7 +267,7 @@ fn read_sidecar(path: &Path) -> Option<Conditional> {
     (c.etag.is_some() || c.last_modified.is_some()).then_some(c)
 }
 
-/// The one GET this box makes: ureq, a 30 s budget, no redirect followed, and a body read
+/// The one GET this box makes: ureq, the global budget, no redirect followed, and a body read
 /// through a cap. Public so `letibot catalogue refresh` drives [`refresh_at`] with the real
 /// network rather than a second fetch that could drift from this one.
 pub fn fetch_live(condition: &Conditional) -> Result<Answer, String> {

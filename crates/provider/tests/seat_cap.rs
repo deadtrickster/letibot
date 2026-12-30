@@ -1,8 +1,6 @@
 //! The box's own seat count: what one daemon holds on one door, bounded by that door's
 //! `max_concurrent` whatever the server's reading says or is two seconds from saying. This is
-//! the half the fleet's gauges cannot carry — the requests THIS process has open — and the
-//! reason one daemon came to show `7/4 busy` on a four-seat door: six senders checked a cached
-//! reading that said three of four, and all six posted.
+//! the requests THIS process has open, which the fleet's gauges cannot carry.
 
 use std::io::Write;
 use std::net::TcpListener;
@@ -21,10 +19,9 @@ const ANSWER: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"it says hi\"
 data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n\
 data: [DONE]\n\n";
 
-/// A stand-in llama: an idle `/slots`, no `parallel_max` to say, and a
-/// `/v1/chat/completions` answered after `hold` — counting every request it takes at once and
-/// every request that reached it at all. A request the daemon holds at its gate never shows up
-/// in `posts`, which is the half of the test below that matters.
+/// A stand-in llama: an idle `/slots`, no `parallel_max` to say, and a `/v1/chat/completions`
+/// answered after `hold` - counting every request it takes at once and every one that reached it
+/// at all. A request the daemon holds at its gate never shows up in `posts`.
 fn llama(hold: Duration) -> (String, Arc<AtomicUsize>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!(
@@ -159,9 +156,8 @@ fn a_door_without_a_limit_counts_nothing() {
 }
 
 /// The completion is the unit of the seat: while the box holds its last seat on the door, a
-/// request that would overrun the cap does not reach the wire at all — and goes the moment the
-/// seat returns. This is the chunk summary, the fold pass and the resend: every one of them
-/// posts through `complete`, so every one of them is bounded.
+/// request that would overrun the cap does not reach the wire at all, and goes the moment the seat
+/// returns. The chunk summary, the fold pass and the resend all post through `complete`.
 #[test]
 fn a_request_waits_for_its_seat_before_it_touches_the_wire() {
     let (url, posts) = llama(Duration::from_millis(10));

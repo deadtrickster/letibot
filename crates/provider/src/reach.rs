@@ -73,15 +73,14 @@ pub fn up_all(urls: &[String]) -> Vec<bool> {
     })
 }
 
-/// How long a health probe's connect and read may take: a door on this box answers in a
-/// millisecond, and one that is down must not hold a turn's wait for minutes.
+/// How long a health probe's connect and read may take: a door on this box answers at once, and
+/// one that is down must not hold a turn's wait for minutes.
 const PROBE_CONNECT: Duration = Duration::from_millis(800);
 const PROBE_READ: Duration = Duration::from_secs(2);
 
 /// Whether a door answers a cheap health probe right now: `/health` when the server has one
-/// (llama.cpp answers 200 when ready and 503 while it loads), else `/v1/models` for an
-/// OpenAI-shaped door that 404s `/health`. A scheme this tree's HTTP client cannot speak falls
-/// back to a TCP connect.
+/// (llama.cpp answers 200 when ready and 503 while it loads), else `/v1/models` for a door that
+/// 404s `/health`. A scheme this tree's HTTP client cannot speak falls back to a TCP connect.
 pub fn answers_now(url: &str) -> bool {
     if !url.starts_with("http://") {
         return up(url);

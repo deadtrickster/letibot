@@ -25,9 +25,8 @@ const REST: &str = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"
      data: [DONE]\n\n";
 
 /// A chat-completions door on loopback that answers with `HEAD` and then stops: `hold` keeps the
-/// socket open in silence, `false` closes it under the reader. The declared `Content-Length`
-/// covers the whole answer in both cases, so the silent door is one that stopped sending and not
-/// one that finished.
+/// socket open in silence, `false` closes it under the reader. `Content-Length` covers the whole
+/// answer either way, so a silent door stopped sending rather than finished.
 fn door(hold: bool) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").expect("an ephemeral port");
     let url = format!(
@@ -57,10 +56,9 @@ fn door(hold: bool) -> String {
     url
 }
 
-/// The door's silence on an open stream given 600 ms and the stream's whole budget ten times that:
-/// a round that ends at the first is the bound working, and one that ends at the second is the bug.
-/// The gap is its own number, not the wait for the first byte's - which is the other half of what
-/// this file pins.
+/// The door's silence on an open stream given a short silence bound and a whole-stream budget ten
+/// times it: a round that ends at the first is the bound working, one that ends at the second is
+/// the bug. The silence gap is its own number, not the wait for the first byte.
 fn provider(url: &str) -> OpenAiProvider {
     OpenAiProvider::new(
         &presets::DEEPSEEK,
@@ -119,9 +117,8 @@ fn a_door_that_goes_quiet_mid_stream_ends_the_round_at_its_silence_deadline() {
         "a door that stopped sending is unreachable, not a refusal: {err:?}"
     );
     // The kind is the whole instrument downstream: `Policy::trouble` reads a `timeout` off it, and
-    // a `ErrorKind::Other` is no trouble at all to the ladder or to a seat waiting on one. ureq
-    // flattens its own `Error::Timeout` into `io::Error::other` on a body read, so this only holds
-    // if the reader names the deadline itself.
+    // `ErrorKind::Other` is no trouble at all to the ladder. ureq flattens its own timeout into
+    // `io::Error::other` on a body read, so this holds if the reader names the deadline itself.
     assert!(
         err.timed_out(),
         "the silence deadline must survive as a deadline: {err:?}"

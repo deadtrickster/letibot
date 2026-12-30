@@ -5,10 +5,9 @@
 use letibot_transcript::{TranscriptItem, UserPart};
 use serde_json::{Value, json};
 
-/// What a request carries for a tool result's payload. A body inside its tool's stored cap is
-/// sent exactly as it is; one over it is sent as the bounded form - a head and a tail around a seam
-/// naming where the whole of it is - so an old store's giant row is never the prompt the model gets
-/// cut from. One rule for every protocol, because the cap belongs to the row and not to the door.
+/// What a request carries for a tool result's payload. A body inside its tool's stored cap is sent
+/// exactly as it is; one over it is sent as the bounded form - a head and a tail around a seam
+/// naming where the whole of it is - so an old store's giant row is never the model's prompt.
 pub(crate) fn sent_payload<'a>(name: &str, payload: &'a str) -> std::borrow::Cow<'a, str> {
     let cap = letibot_transcript::stored::cap_for(name);
     if payload.len() <= cap {
@@ -61,8 +60,7 @@ pub struct Senses<'a> {
     pub eyes: Eyes<'a>,
     /// `Some(why)` when a PDF part is sent as its EXTRACTED TEXT instead of as a document: the
     /// catalogue lists no `pdf` input for this model, a provider refused one, or this door cannot
-    /// carry a file part beside a picture. `None` is the catalogue's yes, and nothing else is.
-    /// Deterministic, like [`Eyes::why_not`], because it is prompt prefix too.
+    /// carry a file part beside a picture. Deterministic, like [`Eyes::why_not`], as prompt prefix.
     pub pdf_why: Option<&'a str>,
 }
 
@@ -96,12 +94,8 @@ impl<'a> Senses<'a> {
 const REFUSAL_SAID_MAX: usize = 200;
 
 /// What one door may carry for one model, read from the catalogue in ONE place: four protocols
-/// deciding it four ways is four chances to send a part a door refuses, and the refusal costs every
-/// later turn of the conversation.
-///
-/// Pictures follow [`Eyes`]; a PDF needs the catalogue to list `pdf` and no provider to have refused
-/// one, and `carries_picture` is what keeps this door's own rule about mixing the two (Z.ai's GLM
-/// sends file parts OR image parts, never both).
+/// deciding it four ways is four chances to send a part a door refuses. Pictures follow [`Eyes`];
+/// a PDF needs the catalogue's `pdf`, no refusal, and a door that carries both (`carries_picture`).
 pub fn senses_for<'a>(
     catalogue: &crate::catalogue::Catalogue,
     preset: &crate::presets::Preset,
@@ -210,10 +204,8 @@ pub fn pictures<'a>(items: impl IntoIterator<Item = &'a TranscriptItem>) -> Vec<
 }
 
 /// The pictures a request must not send, beyond what this session has already learned. A retry is
-/// one caller, and it is a parameter rather than a record because a retry that also fails proves
-/// nothing about the pictures; the caller commits the marks once it answers. The other caller is a
-/// request that CANNOT carry media at all — the prompt-cache probe — and its reason is the
-/// request's own sentence rather than a provider's refusal.
+/// a parameter rather than a record, because a retry that also fails proves nothing; the caller
+/// commits the marks once it answers. The other is the prompt-cache probe, with its own sentence.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Withheld<'a> {
     /// `(picture_key, the words the placeholder carries)` for pictures this request is trying
@@ -296,10 +288,8 @@ pub fn known_text_only(provider: &str, model: &str) -> bool {
 }
 
 /// Record that `provider/model` takes at most this many pictures, so this session sends it no more
-/// than that from now on. Two kinds of evidence: a halved retry the door ANSWERED (an ordinary turn
-/// that happens to carry two pictures is no evidence about the third), or a refusal that NAMED its
-/// cap - [`picture_cap_refusal`], where the door's own words are the number. `true` when the number
-/// is new, which is what makes the notice once.
+/// than that from now on. Evidence is a halved retry the door ANSWERED, or a refusal that NAMED
+/// its cap ([`picture_cap_refusal`]). `true` when the number is new, which makes the notice once.
 pub fn mark_picture_cap(provider: &str, model: &str, pictures: u32) -> bool {
     let key = text_only_key(provider, model);
     crate::marks::update(|m| m.mark_cap(&key, pictures)).unwrap_or(false)
@@ -438,10 +428,8 @@ pub(crate) fn document_said(nth: usize, mime: &str, data_ref: &str, why: &str) -
 }
 
 /// A PDF as PICTURES, for a model that sees but takes no document: the same bytes it refused as a
-/// file are what it can read page by page. The header says how many pages the document has and how
-/// many of them are here, because a silent ten of forty would read as the whole thing. The parts are
-/// the protocol's own (an `image_url`, an `inlineData`, an `input_image`), so only the references
-/// and the sentence come from here.
+/// file are what it can read page by page. The header says how many pages it has and how many are
+/// here; the parts are the protocol's own, so only the references and the sentence come from here.
 pub(crate) fn document_pictures(
     nth: usize,
     mime: &str,
@@ -471,10 +459,9 @@ pub(crate) fn document_pictures(
     Some((said, refs))
 }
 
-/// Whether a document a door cannot take should go as page PICTURES instead of as its text.
-/// The model must SEE, and the reason the file is not sent must be the door rather than the model's
-/// own refusal of documents: a model that refused a PDF outright is one whose pictures of it would
-/// earn the same 400 again.
+/// Whether a document a door cannot take should go as page PICTURES instead of as its text. The
+/// model must SEE, and the reason the file is not sent must be the door rather than the model's own
+/// refusal of documents: a model that refused a PDF would earn the same 400 from its pictures.
 pub(crate) fn document_as_pictures(senses: Senses<'_>) -> bool {
     senses.eyes.takes_images()
         && senses
@@ -536,10 +523,8 @@ fn size_said(bytes: usize) -> String {
 }
 
 /// A refusal that NAMES the number of pictures one request may hold: llama-server's
-/// `--vision-max-images` answer, `a request may hold at most 50 images (--vision-max-images); it has
-/// 51`. That number is the door's own word, worth more than the generic refusal's halving, so it is
-/// read out here - but only from a body that names both a count and what the count is of, so a
-/// refusal about tokens, messages or tool calls is not mistaken for one.
+/// `--vision-max-images` answer, `a request may hold at most 50 images`. That number beats the
+/// generic refusal's halving, but only from a body that names both the count and what it counts.
 pub fn picture_cap_refusal(body: &str) -> Option<u32> {
     let low = body.to_lowercase();
     let at = low.find("at most")?;
@@ -584,8 +569,7 @@ pub fn sent_pictures<'a>(
 
 /// The pictures a chat-completions request carries, in the order the walk meets them: a user part's
 /// image, and a tool result's media unless it is a DOCUMENT (whose own fate is `document_said`).
-/// Not [`pictures`], which counts a tool result's document as a picture - that is the question a
-/// refusal retry asks, and it is a different one.
+/// Not [`pictures`], which counts a tool result's document as a picture - a different question.
 fn carried_pictures<'a>(items: impl IntoIterator<Item = &'a TranscriptItem>) -> Vec<&'a str> {
     let mut out = Vec::new();
     for item in items {
@@ -631,16 +615,13 @@ fn budget_drop<'a>(kept: &[bool], said: Option<&'a str>, at: &mut usize) -> Opti
 }
 
 /// The key a tool call's arguments travel under when the stored text is not a JSON object.
-/// llama-server parses every past `tool_calls[].function.arguments` and answers 500 for the whole
-/// request when one does not, and its template wants an object rather than a bare string;
-/// `_raw` is what the server side keys the same case by, so both sides say one thing.
+/// llama-server answers 500 for a request whose past `tool_calls[].function.arguments` does not
+/// parse, and its template wants an object; `_raw` is what the server side keys the same case by.
 pub(crate) const RAW_ARGS_KEY: &str = "_raw";
 
 /// A stored tool call's arguments as the object to send: the parsed object when the text is one,
 /// and the original text under [`RAW_ARGS_KEY`] when it is not, so a malformed call neither kills
-/// the request nor vanishes from the model's own history. Nothing to keep says no arguments.
-/// Deterministic — the same stored text always gives the same bytes — because these bytes are the
-/// prompt prefix. The transcript itself is never rewritten.
+/// the request nor vanishes from the history. Deterministic, as these bytes are the prompt prefix.
 pub(crate) fn wire_arguments(arguments: &str) -> Value {
     match serde_json::from_str::<Value>(arguments) {
         Ok(v @ Value::Object(_)) => v,
@@ -670,10 +651,8 @@ pub fn late_context(late: &str) -> String {
 }
 
 /// The `messages` array. `system` is prepended when non-empty and no `System` item leads the
-/// transcript. `echo_reasoning` is this harness's own choice about how much to send: the caller
-/// computes it, because the caller knows whether `tools` is about to go. `mid_system` is the
-/// DOOR's fact - whether a system message after the first may go as a `system` role at all
-/// ([`crate::mid_system::MidSystem`]).
+/// transcript. `echo_reasoning` is the caller's choice of how much thinking to send; `mid_system`
+/// is the DOOR's fact - whether a system message after the first may go as a `system` role at all.
 pub fn convert(
     system: &str,
     mid_system: crate::mid_system::MidSystem,
@@ -696,8 +675,7 @@ pub fn convert(
 
 /// The same conversion, with items the request carries and the transcript does not
 /// (`TurnRequest::tail`). The tail goes through the SAME walk, because a tail with its own
-/// converter could disagree with the transcript's, and it goes last as an unrefused shape.
-/// `budget` is how many pictures this door will carry: the newest that fit, the rest named.
+/// converter could disagree with it; `budget` is how many pictures this door will carry.
 #[allow(clippy::too_many_arguments)] // every one of these is a fact about ONE request, and a struct
 // to hold them would be a struct nobody names twice.
 pub fn convert_with_tail(
@@ -723,10 +701,8 @@ pub fn convert_with_tail(
     let mut at_picture = 0usize;
     let mut out = Vec::with_capacity(items.len() + tail.len() + 1);
     // The head of the request is the prefix's own bytes, and they are there on EVERY turn. A
-    // leading `System` row displaces the prompt only when its origin says it is the prompt: a
-    // fork's note is row 1 of the new transcript and is an `Update`, and taking it for the prompt
-    // sent the harness's instructions out of every later request while moving the head onto
-    // session-specific text — `mid_system::leads_with_the_prompt`, which is why it exists.
+    // leading `System` row displaces the prompt only when its origin says it is the prompt; a fork's
+    // note is row 1 and an `Update`, so it must not take the harness's instructions out of the head.
     let (shared, late) = letibot_transcript::split_late_system(system);
     if !shared.trim().is_empty() && !crate::mid_system::leads_with_the_prompt(items) {
         out.push(json!({"role": "system", "content": shared}));
@@ -756,13 +732,8 @@ pub fn convert_with_tail(
     for item in items.iter().chain(tail.iter()) {
         match item {
             // A `system` role is legal at the head of the array on every door, and past the head
-            // only where the door says so. A server that renders the conversation with the model's
-            // own chat template - llama-server with Qwen's, whose `raise_exception` refuses any
-            // system message but the first - answers a later one with a 500 that no retry can
-            // lift, so on such a door the words go as the harness's own in a user turn: the shape
-            // the anthropic and gemini doors already give them. `out.is_empty()` is the rule
-            // itself, not a position guess - an item that rendered nothing above this one still
-            // leaves the head free.
+            // only where the door says so: llama-server with Qwen's template answers a later one with
+            // a 500 no retry lifts, so there it goes as a user turn. `out.is_empty()` is the rule.
             TranscriptItem::System { text, .. } if out.is_empty() => {
                 out.push(json!({"role": "system", "content": text}));
             }
@@ -798,9 +769,8 @@ pub fn convert_with_tail(
                         } => {
                             images += 1;
                             // A picture that will not be sent is NAMED instead, with the reason
-                            // [`picture_fate`] gives: the model takes text only, the bytes are not
-                            // an image, this request's budget kept only the newest, or a provider
-                            // refused these bytes.
+                            // [`picture_fate`] gives: text-only model, bytes that are not an image,
+                            // a budget that kept only the newest, or a provider's refusal.
                             let dropped =
                                 budget_drop(&kept, budget_said.as_deref(), &mut at_picture);
                             match picture_fate(data_ref, senses.eyes, withheld, dropped) {
@@ -819,9 +789,8 @@ pub fn convert_with_tail(
                             }
                         }
                         // A document is a `file` part where the door takes one (Z.ai's shape for
-                        // GLM, which is the chat-completions file part). A door that takes no file
-                        // gets the pages as PICTURES when the model sees, and its text otherwise:
-                        // the whole point of a fallback is that the model still reads what is in it.
+                        // GLM). A door that takes no file gets the pages as PICTURES when the model
+                        // sees, and its text otherwise, so the model still reads what is in it.
                         UserPart::Document {
                             media_type,
                             data_ref,

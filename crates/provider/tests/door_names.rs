@@ -1,9 +1,6 @@
-//! What a door name MEANS when this box has two doors that answer to one word, and when the
-//! model half of a name is not one the door serves.
-//!
-//! Two doors with the same alias must not resolve to the first in file order, and a model half
-//! the door does not serve must not reach it as a `404`. Both halves are answered before anything
-//! is sent.
+//! What a door name MEANS when two doors answer to one word, and when the model half of a name is
+//! not one the door serves. Neither may resolve by file order or reach the door as a `404`: both
+//! halves are answered before anything is sent.
 
 use letibot_provider::catalogue::Catalogue;
 use letibot_provider::name;

@@ -1,13 +1,12 @@
 //! What a provider refused, kept verbatim: the status, the response's headers and every byte of its
-//! body. The message a refusal is projected to (`BackendError::Refused.body`) is the part of the body
-//! a person reads, and it is exactly what loses the diagnosis: GLM's `1210` names no field, so the
-//! answer to "which parameter" is only in the bytes it came with.
+//! body. The message a refusal is projected to is the part a person reads, and it loses the
+//! diagnosis: GLM's `1210` names no field, so "which parameter" is only in the bytes it came with.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// The most of a refusal's body one record keeps. A provider that answers a 5 MB conversation with a
-/// page of prose is far under this; one that echoes the request back is cut, and the record says how
-/// much it cut, so a truncated copy is never read as the whole answer.
+/// The most of a refusal's body one record keeps. A provider that answers with a page of prose is
+/// far under this; one that echoes the request back is cut, and the record says how much it cut, so
+/// a truncated copy is never read as the whole answer.
 pub const MAX_BODY: usize = 1024 * 1024;
 
 /// One refusal as the wire gave it. `headers` are the RESPONSE's and never the request's: this record
@@ -21,8 +20,8 @@ pub struct Refusal {
     pub headers: Vec<(String, String)>,
     /// The body verbatim, cut at [`MAX_BODY`].
     pub body: String,
-    /// How many bytes the body was before the cut, so `body.len() < body_bytes` is a silent absence
-    /// no longer: the record says how much of the answer is here.
+    /// How many bytes the body was before the cut, so `body.len() < body_bytes` says how much is
+    /// here rather than leaving a silent absence.
     pub body_bytes: usize,
     /// The refused request's length. A limit on size is read against what was actually sent.
     pub request_bytes: usize,

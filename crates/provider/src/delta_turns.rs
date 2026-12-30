@@ -1,7 +1,6 @@
 //! Stateful delta turns on a door we host: the request names the previous response and carries
-//! only the messages after it, and the server prefills only that tail from the state it kept.
-//! The contract is the server's `docs/delta-turns.md` (llama.cpp fork); every wire name lives in
-//! this module so a change to the draft is a change here. Design: `docs/delta-turns.md`.
+//! only the messages after it, and the server prefills only that tail from kept state. The contract
+//! is the server's `docs/delta-turns.md` (llama.cpp fork); every wire name lives in this module.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -552,10 +551,9 @@ pub fn enabled(props_url: &str, ask: impl FnOnce() -> Option<Value>) -> bool {
     {
         return *on;
     }
-    // Only an ANSWER is cached. A probe that reached nobody - the door is restarting, which is
-    // exactly when a round is about to be sent again - says nothing about what the door does with
-    // `previous_response_id`, and caching it as "no deltas here" for `PROPS_TTL` makes the first
-    // resend of a conversation the server still holds go out whole.
+    // Only an ANSWER is cached. A probe that reached nobody - the door is restarting, exactly when a
+    // round is about to be sent again - says nothing about what the door does with
+    // `previous_response_id`, so caching "no deltas here" would send the resend out whole.
     let Some(props) = ask() else {
         return false;
     };
@@ -620,9 +618,8 @@ mod tests {
     use super::*;
 
     /// A `/props` that answered NOTHING is not an answer about the door. Caching it as "no deltas
-    /// here" for `PROPS_TTL` is exactly the wrong fact at the wrong moment: the probe fails when
-    /// the door is down, and the round that goes out next - the resend after the restart - then
-    /// sends the whole conversation to a server that kept its state and answers a tail.
+    /// here" for `PROPS_TTL` is the wrong fact at the wrong moment: the probe fails when the door is
+    /// down, and the next resend sends the whole conversation to a server that kept its state.
     #[test]
     fn a_props_probe_that_answered_nothing_is_not_an_answer() {
         let url = "http://props-no-answer.invalid/props";
