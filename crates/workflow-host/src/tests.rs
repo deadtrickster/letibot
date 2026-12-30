@@ -844,3 +844,57 @@ fn an_answer_is_checked_against_the_shape_the_step_asked_for() {
     // A type name that is not one is a typo, and a typo that always passes is the worst kind.
     assert!(check(&json!(1), &json!({"type": "int"})).is_err());
 }
+
+#[test]
+fn a_schema_that_points_at_its_own_definitions_is_checked_through_the_point() {
+    // The branch ledger writes its review shape this way: a `$ref` to the verdict list in the same
+    // document, and `additionalProperties: false` so a field nobody declared is not quietly taken.
+    let doc = json!({
+        "$defs": {
+            "verdict": { "enum": ["landed", "superseded", "keep", "salvage", "drop"] },
+            "review": {
+                "type": "object",
+                "required": ["verdict", "reason", "evidence"],
+                "properties": {
+                    "verdict": { "$ref": "#/$defs/verdict" },
+                    "reason": { "type": "string" },
+                    "evidence": { "type": "string" },
+                },
+                "additionalProperties": false,
+            },
+        },
+    });
+    let review = &doc["$defs"]["review"];
+    assert!(
+        check(
+            &json!({"verdict": "landed", "reason": "it is on main", "evidence": "git log -1 1a2b3c4"}),
+            review
+        )
+        .is_ok()
+    );
+    let why = check(
+        &json!({"verdict": "merged", "reason": "x", "evidence": "y"}),
+        review,
+    )
+    .unwrap_err();
+    assert!(
+        why.contains("the answer.verdict") && why.contains("not one of"),
+        "{why}"
+    );
+    // A field the schema does not declare is refused, not ignored: `confidence` would otherwise
+    // travel into the ledger as a review field nobody defined.
+    let why = check(
+        &json!({"verdict": "keep", "reason": "x", "evidence": "y", "confidence": 0.9}),
+        review,
+    )
+    .unwrap_err();
+    assert!(why.contains("the answer.confidence"), "{why}");
+
+    // A `$ref` to nothing in the document is the schema's own fault, and is said as that rather
+    // than passing a value that was never described.
+    let why = check(&json!(1), &json!({"$ref": "#/$defs/nope"})).unwrap_err();
+    assert!(why.contains("names nothing"), "{why}");
+    // A `$ref` to another file would mean fetching, which this host does not do inside a check.
+    let why = check(&json!(1), &json!({"$ref": "other.schema.json#/x"})).unwrap_err();
+    assert!(why.contains("names nothing"), "{why}");
+}
