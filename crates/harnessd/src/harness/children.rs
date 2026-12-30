@@ -1815,6 +1815,12 @@ pub(crate) fn serve_child_with(
             park_at = Some(now_after + window);
             continue;
         }
+        // A posted daemon job: work for the thread, nothing for this child's model. It is not
+        // activity - the park clock measures what was asked of the child, not what the daemon
+        // looked at - and a child has no job queue, so the loop keeps its deadline.
+        if matches!(work, OwnWork::Job) {
+            continue;
+        }
         // Anything else is activity, and the park clock starts over from it.
         park_at = park_after.map(|d| std::time::Instant::now() + d);
         // `asking` is who sent it and which of their requests it answers: the mode door needs
@@ -1875,6 +1881,8 @@ pub(crate) fn serve_child_with(
                 }
                 continue;
             }
+            // Taken by the guard above: a nudge is not activity and carries no command.
+            OwnWork::Job => continue,
             OwnWork::Command(cmd) => {
                 let voice = Voice::of_command(&cmd, Some(hub));
                 (

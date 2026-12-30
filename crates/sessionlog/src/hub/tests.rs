@@ -593,6 +593,100 @@ fn a_wake_handed_to_the_own_reader_is_taken_there_and_rings_nothing() {
     assert!(matches!(hub.take_own_work(), OwnWork::Closed));
 }
 
+/// A daemon job posted for the session's own thread is taken as a JOB and not as a wake: it owes
+/// the reader a look at its queue and the model nothing. A wake was the door this used, and every
+/// posted job - a head asking what the idle exit would say, the pane publisher's five-second
+/// round - opened a turn with nothing in it and was metered as a delivery that delivered nothing.
+#[test]
+fn a_posted_job_is_taken_as_a_job_and_not_as_a_wake() {
+    let hub = Hub::new("s-job");
+    assert!(hub.nudge_its_own_reader(), "a live hub takes the nudge");
+    assert!(
+        !hub.work_pending(),
+        "a job on the daemon's queue is not work the model owes"
+    );
+    assert!(
+        matches!(hub.take_own_work(), OwnWork::Job),
+        "the thread that owns the session is told to look at its queue"
+    );
+    // Taken once, like the wake: a second read finds nothing and the reader's own clock stands.
+    assert!(
+        matches!(
+            hub.take_own_work_until(Some(std::time::Instant::now())),
+            OwnWork::TimedOut
+        ),
+        "the job is taken, not kept"
+    );
+
+    // A wake outranks a job and a job is not lost behind it: the turn door is never spent on
+    // bookkeeping, and bookkeeping posted before a settlement still arrives after it.
+    assert!(hub.nudge_its_own_reader());
+    assert!(hub.wake_its_own_reader());
+    assert!(
+        matches!(hub.take_own_work(), OwnWork::Wake),
+        "a real wake is taken first"
+    );
+    assert!(
+        matches!(hub.take_own_work(), OwnWork::Job),
+        "and the nudge posted under it is still there"
+    );
+
+    // A closed hub has nobody to nudge - the same `false` the wake gives, because the settlement
+    // behind a job was handed up a level when this session stopped.
+    hub.close();
+    assert!(
+        !hub.nudge_its_own_reader(),
+        "a closed hub has nobody to nudge"
+    );
+    assert!(matches!(hub.take_own_work(), OwnWork::Closed));
+}
+
+/// The nudge's whole job is to release a reader parked with no deadline, since the daemon that
+/// posted the work waits on its answer. `notify_all` outside the lock is what makes that true, and
+/// a flag set under the lock with no ring would leave the asker waiting for nothing.
+#[test]
+fn a_nudge_releases_a_reader_parked_with_no_deadline() {
+    let hub = Hub::new("s-nudge-parked");
+    let parked = hub.clone();
+    let reader = std::thread::spawn(move || matches!(parked.take_own_work(), OwnWork::Job));
+    // The reader parks before the nudge is sent; a nudge that arrived first is taken as it stands,
+    // so this only orders the test, not the door.
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(hub.nudge_its_own_reader());
+    assert!(
+        reader.join().unwrap_or(false),
+        "the parked reader came back with the job, and with nothing else"
+    );
+}
+
+/// A job leaves the published activity alone: it is the daemon looking at a file, not a turn owed,
+/// so a head must not show `delivery` for it.
+#[test]
+fn a_nudge_does_not_publish_a_delivery() {
+    let hub = Hub::new("s-nudge-quiet");
+    hub.set_activity_source(Arc::new(|h: &Hub| {
+        let w = if h.work_pending() {
+            vec![crate::activity::Waiting::Delivery]
+        } else {
+            Vec::new()
+        };
+        crate::activity::Activity::of(w)
+    }));
+    assert!(hub.activity().waiting_on().is_empty());
+    let before = hub.retained().len();
+    assert!(hub.nudge_its_own_reader());
+    assert!(
+        hub.activity().waiting_on().is_empty(),
+        "a posted job owes nothing: {:?}",
+        hub.activity()
+    );
+    assert_eq!(
+        hub.retained().len(),
+        before,
+        "and the log gained no activity churn for it"
+    );
+}
+
 #[test]
 fn a_command_is_handed_to_its_own_reader_once() {
     let hub = Hub::new("s-own");
