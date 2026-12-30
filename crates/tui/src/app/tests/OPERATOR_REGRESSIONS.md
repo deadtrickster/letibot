@@ -1,0 +1,11 @@
+# Operator regressions
+
+One line per test that exists because a person saw the head do something it should not: the date
+they saw it, what they saw, the test that holds the behaviour now, and the commit that let it
+through. Another package may be adding rows to this file at the same time — whoever lands second
+appends, and a row is never duplicated.
+
+| seen       | what the operator saw                                                                                                                                                                | test                                                                                                             | broke it                                                                                                                        |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-30 | a `read` of a markdown file whose window started inside a fenced block drew its `¶` preview card as raw markdown — headings, prose and lists all inside one code block, fence markers included (`artifactd/README.md`, read `20 115`) | `app::tests::mdpreview::a_read_starting_on_a_fences_closing_line_draws_the_document_as_markdown`                   | nothing in the recent window: `4459ff07e` (12-02), the card's own commit, already lexed the slice from its top; `fea836477` (12-18) only changed that block's last row from `(still writing…)` to `└─` |
+| 2026-12-30 | the same read, opened on the card: the preview popup showed the same raw markdown instead of the rendered document                                                                   | `app::tests::mdpreview::a_card_opened_on_a_read_that_started_mid_fence_shows_the_document_as_markdown`             | as above — the popup renders the same body the card does                                                                          |
