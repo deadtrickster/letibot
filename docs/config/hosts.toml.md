@@ -27,6 +27,8 @@ NAME is what --host and `host:NAME` take. Unknown keys and a key stated twice fa
 | `sccache_dir` | path | unset | the cache a confined session's view may write for that wrapper |
 | `cargo_home` | path | unset | that machine's cargo home, shared by every session placed there so one fetch and one compile cache serve them all; unset means each session keeps its own |
 | `stable_paths` | bool | false | mount every session's checkout and build directory at the same fixed names, so two sessions there share a build cache |
+| `owner` | string | unset | the seat to ask about this box's hardware and services, as `name@box`; `room_who` draws it on the box's group and the host-room refusal names it |
+| `owns` | string | unset | what that seat speaks for here, in the operator's words |
 
 ## `[local]`
 
@@ -35,3 +37,5 @@ The machine the daemon runs on.
 | key | type | default | meaning |
 |---|---|---|---|
 | `never_touch` | list of names | [] | processes, compose projects and containers letibot never stops here |
+| `owner` | string | unset | the seat to ask about this box's hardware and services, as `name@box`; `room_who` draws it on the box's group and the host-room refusal names it |
+| `owns` | string | unset | what that seat speaks for here, in the operator's words |

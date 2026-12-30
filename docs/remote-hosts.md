@@ -33,17 +33,26 @@ rustc_wrapper = "~/.cargo/bin/sccache-rustc"    # cargo's RUSTC_WRAPPER there: t
 sccache_dir  = "~/.cache/sccache"               # the cache it writes, bound read-write in the view
 cargo_home   = "~/.cargo"                       # the registry and git db every session there shares
 stable_paths = true                            # one fixed name for every session's tree, for a shared cache
+owner        = "lab2x1@lab2x1"                 # the seat to ask about this box's hardware and services
+owns         = "GPUs + serving units"          # what that seat speaks for here, in the operator's words
 
 [local]                                        # THIS box, and not a placement
 never_touch = ["etcd", "pgfuzz"]
+owner       = "lab2x1@lab2x1"                  # who owns the box the daemon runs on
 ```
 
-Thirteen keys, and an unknown one is **refused by name** rather than ignored: a typo places a session on a
+Fifteen keys, and an unknown one is **refused by name** rather than ignored: a typo places a session on a
 machine nobody named, or points ssh at a key nobody meant. `reserve` is a whole number of cores and
 anything else is refused rather than defaulted - a `reserve = "two"` read as zero is a scheduler that
 believes a busy machine is empty. `flags` and `never_touch` use the `path` grammar (quoted strings on one
 line) and are refused when half a list parses. `stable_paths` is `true` or `false` and nothing else;
 [fixed paths](#fixed-paths-so-two-sessions-can-share-a-build-cache-stable_paths) says what it does.
+
+`owner` is a seat handle - `name@box` - and a half one is refused, because the sentence it feeds ends in a
+dm to that name. `owns` says what that seat speaks for here; empty is the whole box. The room reads both:
+`room_who` draws them on its box's group, and the host room's refusal of an unaddressed line names that
+seat as the one to dm (docs/room.md). Nothing is guessed: a box with no `owner` line has no owner as far as
+the room is concerned, and a seat asking about it is told to ask the operator.
 
 `path` is the one list: directories in front of `PATH` for every command the session runs there - its
 calls, its jobs, and the `git-upload-pack` its branch comes back through. A login shell does not always have

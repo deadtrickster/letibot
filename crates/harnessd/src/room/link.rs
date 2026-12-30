@@ -2248,10 +2248,6 @@ fn who_sentence(
     }
     let mut s = format!("{} live seat(s):", rows.len());
     for (host, lines) in boxes {
-        let head = match host.is_empty() {
-            true => "other".to_string(),
-            false => host,
-        };
         // Whose hardware and services the box runs, where the operator wrote one down: a seat
         // asking who owns this box's GPUs reads it beside the box instead of guessing.
         let owner = owners
@@ -2259,6 +2255,10 @@ fn who_sentence(
             .find(|row| row.host == host)
             .map(|row| format!(" ({})", row.clause()))
             .unwrap_or_default();
+        let head = match host.is_empty() {
+            true => "other".to_string(),
+            false => host,
+        };
         s.push_str(&format!("\n{head}{owner}:"));
         for l in lines {
             s.push('\n');
