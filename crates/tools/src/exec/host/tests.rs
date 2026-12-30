@@ -2413,6 +2413,54 @@ fn a_process_a_job_backgrounded_dies_with_the_job_where_no_cgroup_exists() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The settled state is the job's last act: when `wait_job` returns, nothing the job started is
+/// left to wait for. The leftover here ignores SIGTERM (`trap '' TERM`, inherited across `exec`),
+/// so it outlives the ask's grace and only the reap's `killpg` ends it. That is what makes the
+/// order of the reap and the state visible to a reader.
+#[cfg(unix)]
+#[test]
+fn a_job_that_settled_leaves_no_member_of_its_group_behind() {
+    let root = std::env::temp_dir().join(format!("letibot-job-settle-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let tree = super::super::scope::ProcessGroups::probe_under(&root.join("scopes"))
+        .expect("the process-group tree, the macOS one");
+    let h = HostProcesses::with_tree(&root, Box::new(tree));
+    h.set_scratch_dir(root.join("scratch"));
+    let id = h
+        .spawn(&SpawnRequest {
+            // As in [`a_process_a_job_backgrounded_dies_with_the_job_where_no_cgroup_exists`]: the
+            // `exec` so the leader ends at all, and the silence so the wrapper reaches its EOF.
+            command: "trap '' TERM; sleep 300 >/dev/null 2>&1 & exec echo done".into(),
+            slug: None,
+            cwd: "/".into(),
+            scope: ScopeKind::Session,
+            scope_name: None,
+            background: true,
+            env: vec![],
+            tty: false,
+            memory: None,
+            env_trailer: false,
+        })
+        .expect("a run starts");
+    let view = h.job(&id).expect("the row");
+    let gid = view.pid;
+    h.wait_job(&id, Duration::from_secs(20))
+        .expect("the job settles");
+    assert_eq!(
+        h.job(&id).expect("the row").state,
+        JobState::Exited { code: 0 },
+        "the command succeeded; what happens after that is the question"
+    );
+    // No grace, no wait: the reap is part of settling, so at the moment the state stops saying
+    // `Running` the group is already empty.
+    assert!(
+        super::super::procs::members_of_groups(&[gid]).is_empty(),
+        "the job reported it was over with a member of its group still alive: {:?}",
+        super::super::procs::members_of_groups(&[gid])
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Closing the session reaps every group it owns, even with one detached background job spared
 /// for the next restart: a group any other job left behind must not outlive the session.
 ///

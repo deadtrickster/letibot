@@ -2075,25 +2075,23 @@ fn pg_recorded_at(dir: &Path, out: &mut Vec<u32>) {
     members_at(dir, out);
 }
 
-/// The live processes in the groups a scope recorded, and the forgetting half: a recorded group
-/// found empty is struck from its file, so its number is not held after the kernel is free to hand
-/// it to somebody else.
+/// The live processes in the groups a scope recorded, forgetting a group only when its number has
+/// been REUSED. A walk that lists no member proves nothing: it can miss a live one with no read
+/// error at all, and a struck id is a group nothing ever kills again.
 #[cfg(unix)]
 fn pg_members_at(dir: &Path, out: &mut Vec<u32>) {
     if let Ok(s) = std::fs::read_to_string(dir.join("cgroup.procs")) {
         let recorded: Vec<u32> = s.lines().filter_map(|l| l.trim().parse().ok()).collect();
-        let live = super::procs::members_of_groups(&recorded);
-        let groups: Vec<u32> = live.iter().filter_map(|p| super::procs::pgid(*p)).collect();
         let kept: Vec<u32> = recorded
             .iter()
             .copied()
-            .filter(|g| groups.contains(g))
+            .filter(|g| !group_number_reused(*g))
             .collect();
         if kept.len() != recorded.len() {
             let body: String = kept.iter().map(|g| format!("{g}\n")).collect();
             let _ = std::fs::write(dir.join("cgroup.procs"), body);
         }
-        out.extend(live);
+        out.extend(super::procs::members_of_groups(&kept));
     }
     if let Ok(rd) = std::fs::read_dir(dir) {
         for e in rd.flatten() {
@@ -2122,6 +2120,33 @@ fn still_ours(group: u32, observed: &[Reaped]) -> bool {
         .into_iter()
         .filter_map(|p| super::procs::comm(p).map(|comm| (p, comm)))
         .any(|(pid, comm)| observed.iter().any(|o| o.pid == pid && o.comm == comm))
+}
+
+/// Whether a recorded group number has gone to somebody else. The kernel holds a group's number
+/// while any member of the group lives, so a live process holding it that is not in that group is
+/// the reuse.
+#[cfg(unix)]
+fn group_number_reused(group: u32) -> bool {
+    matches!(super::procs::pgid(group), Some(pg) if pg != group)
+}
+
+/// Whether a recorded group number is this scope's to signal. `still_ours` while the walk names
+/// anybody in it; when it names nobody, the number decides, since one no process holds has not been
+/// reused and the group under it is the one this scope recorded, whether the walk saw it or not.
+#[cfg(unix)]
+fn ours_to_kill(group: u32, observed: &[Reaped]) -> bool {
+    // `killpg(0)` is this process's own group, `killpg(1)` every process this user may signal, and
+    // a number over `pid_t`'s ceiling arrives as a negative one.
+    if group <= 1 || i32::try_from(group).is_err() {
+        return false;
+    }
+    if observed
+        .iter()
+        .any(|o| super::procs::pgid(o.pid) == Some(group))
+    {
+        return still_ours(group, observed);
+    }
+    super::procs::pgid(group).is_none()
 }
 
 #[cfg(unix)]
@@ -2256,15 +2281,16 @@ impl ScopeTree for ProcessGroups {
         // Repeated, because a member can fork between one `killpg` and its exit; the child is in
         // the same group and the next pass reaches it.
         let deadline = Instant::now() + Duration::from_secs(5);
-        // `pg_members` FIRST: it strikes a recorded group the kernel no longer shows a member for,
-        // and a group id whose group has gone is a number the kernel may hand to somebody else.
+        // `pg_members` FIRST: it strikes a recorded group whose number has been reused, so a
+        // stranger's group is never in the list below.
         let _ = pg_members(&scope.path);
         let mut groups = Vec::new();
         pg_recorded_at(&scope.path, &mut groups);
         loop {
             for g in &groups {
-                // And again, per pass: a group that has died since the read is not ours to signal.
-                if !still_ours(*g, &observed) {
+                // And again, per pass: a group whose number somebody else holds now is not ours
+                // to signal, and one the walk cannot see still is.
+                if !ours_to_kill(*g, &observed) {
                     continue;
                 }
                 unsafe { libc::killpg(*g as libc::pid_t, libc::SIGKILL) };
@@ -2886,6 +2912,64 @@ mod tests {
                 .is_some_and(|n| n.contains("setsid")),
             "the record has to say what a group kill cannot reach: {reaping:?}"
         );
+    }
+
+    /// A recorded group whose number no process holds is still the scope's to kill, so a walk that
+    /// lists no member in it must not strike the id: the walk is not proof of emptiness, and a
+    /// struck group is one nothing ever kills. A number a live process in another group DOES hold
+    /// is the reuse, and is struck.
+    #[cfg(unix)]
+    #[test]
+    fn a_recorded_group_is_struck_only_when_its_number_is_somebody_elses() {
+        let parent = std::env::temp_dir().join(format!("letibot-pg-strike-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&parent);
+        let t = ProcessGroups::probe_under(&parent).expect("a tree");
+        let scope = t
+            .open(ScopeKind::Session, "stale-group", None)
+            .expect("a scope");
+        let file = scope.path.join("cgroup.procs");
+
+        // A number the kernel handed out and took back: the group is gone and the number is not yet
+        // anybody's, which is the one reading that says so - `pgid` of it answers `None`.
+        let mut gone = std::process::Command::new("/bin/sh")
+            .args(["-c", "exit 0"])
+            .spawn()
+            .expect("a child");
+        let free = gone.id();
+        gone.wait().expect("the child is reaped");
+        std::fs::write(&file, format!("{free}\n")).expect("a recorded group");
+        assert!(
+            t.members(&scope).unwrap().is_empty(),
+            "the group has no member, so nothing is listed"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            format!("{free}\n"),
+            "a walk that listed no member struck the id, and the id is what a later reap kills by: \
+             a struck group is a leftover nobody will ever kill"
+        );
+
+        // The half the strike exists for: a number a live process holds that is NOT in that group
+        // (this child inherited its parent's group) is a reuse, and holding it would put a
+        // stranger's group in the kill path.
+        let mut other = std::process::Command::new("/bin/sh")
+            .args(["-c", "sleep 60"])
+            .spawn()
+            .expect("a child in our group");
+        let reused = other.id();
+        std::fs::write(&file, format!("{reused}\n")).expect("a recorded group");
+        assert!(
+            t.members(&scope).unwrap().is_empty(),
+            "the child leads no group of its own, so it is not a member of the recorded one"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "",
+            "a number a live process in another group holds is reused, and must not stay recorded"
+        );
+        let _ = other.kill();
+        let _ = other.wait();
+        let _ = std::fs::remove_dir_all(&parent);
     }
 
     /// A scope's process count is the kernel's three files. `max` in `pids.max` is uncapped, not
