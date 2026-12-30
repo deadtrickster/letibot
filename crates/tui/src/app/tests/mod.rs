@@ -1604,6 +1604,7 @@ mod retry_status;
 mod retryrow;
 mod reviewcard;
 mod roomrecord;
+mod roomrows;
 mod rooms;
 mod rooms_compose;
 mod rooms_nav;
