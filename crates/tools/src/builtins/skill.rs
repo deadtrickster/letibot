@@ -701,6 +701,11 @@ impl SkillRegistry {
                 "system-decomposition",
                 include_str!("../../../../skills/system-decomposition/SKILL.md"),
             ),
+            // How our web pages look and how a page is checked: tokens, rules, the check recipe.
+            (
+                "web-ui-look",
+                include_str!("../../../../skills/web-ui-look/SKILL.md"),
+            ),
         ]
         .into_iter()
         .filter_map(|(what, text)| {
