@@ -128,6 +128,7 @@ impl App {
         if self.payload_sel.as_deref() != Some(LIVE_RUN) && self.payload_sel.as_deref() != Some(run)
         {
             self.run_tools = Fold::Folded;
+            self.tool_folds.clear();
         }
         // The panel's address and its offset are one act - see [`App::open_payload_window`],
         // which is also what `ctrl-v` opens with.
@@ -145,6 +146,7 @@ impl App {
         }
         self.lift = None;
         self.run_tools = Fold::Folded;
+        self.tool_folds.clear();
         if panel {
             self.payload_sel = None;
             self.payload_page = 0;
@@ -152,15 +154,58 @@ impl App {
         self.invalidate_history();
     }
 
-    /// Open or fold the rows of the open run, and only those: the one writer behind `/t` and a click
-    /// on the run, so neither can reach the transcript-wide fold. A no-op when no run is up.
+    /// Open or fold the rows of the open run, and only those: the one writer behind `/t`, so it
+    /// cannot reach the transcript-wide fold. A no-op when no run is up.
     pub(crate) fn flip_run_tools(&mut self) -> bool {
         if !self.run_is_open() {
             return false;
         }
         self.run_tools = self.run_tools.flip();
+        self.tool_folds.clear();
         self.invalidate_history();
         true
+    }
+
+    /// Flip one card's own tool fold in the open run: a click on its header. The run's base fold
+    /// and every other card stay as they are.
+    pub(crate) fn flip_card_tools(&mut self, id: &str) -> bool {
+        if !self.run_is_open() {
+            return false;
+        }
+        let current = self.tool_folds.get(id).copied().unwrap_or(self.run_tools);
+        let next = current.flip();
+        if next == self.run_tools {
+            self.tool_folds.remove(id);
+        } else {
+            self.tool_folds.insert(id.to_string(), next);
+        }
+        self.invalidate_history();
+        true
+    }
+
+    /// The tool card whose header is the row at terminal row `y`, in the open run - the one row of
+    /// a card a click toggles. Its body rows are left to selection, and a row that is no card has
+    /// no header either. Read off the last frame's spans and the marker's own rows.
+    pub(crate) fn run_card_header_at(&self, y: u16) -> Option<String> {
+        let id = self.item_at(y)?;
+        let it = self.items.iter().find(|it| it.item_id == id)?;
+        if !matches!(
+            it.item.as_ref(),
+            Some(letibot_transcript::TranscriptItem::ToolResult { .. })
+        ) {
+            return None;
+        }
+        let line = self.line_at(y)?;
+        let sp = self.span_for(id)?;
+        let offset = line.checked_sub(sp.at)?;
+        // An open run's marker is drawn as the first line of the run's first row's span: when that
+        // first line is a marker the card's header is the line under it.
+        let marker_first = self.marker_rows.iter().any(|m| {
+            self.marker_screen(m)
+                .is_some_and(|(r, _, _)| r + offset == usize::from(y))
+        });
+        let header = sp.at + usize::from(marker_first);
+        (line == header).then(|| id.to_string())
     }
 
     /// The pointer's `ctrl-v`: open the payload window on the row drawn at terminal row `y`, or close

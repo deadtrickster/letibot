@@ -1097,6 +1097,7 @@ impl App {
             visibility,
             lift,
             run_tools,
+            tool_folds,
             background,
             background_open,
             dismissed,
@@ -1271,7 +1272,14 @@ impl App {
                             } else {
                                 think
                             },
-                            tools: if open_run { *run_tools } else { tool },
+                            tools: if open_run {
+                                tool_folds
+                                    .get(&items[*hist_upto].item_id)
+                                    .copied()
+                                    .unwrap_or(*run_tools)
+                            } else {
+                                tool
+                            },
                             raw,
                             targets: call_targets,
                             command: command.as_deref(),

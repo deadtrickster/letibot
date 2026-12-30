@@ -139,9 +139,13 @@ pub struct App {
     /// or [`runclick::LIVE_RUN`]; `None` is the whole run. One field, so no door can lift a run
     /// with no panel able to close it. [`App::lifted`] reads it and `runclick` writes it.
     pub(crate) lift: Option<visibility::Show>,
-    /// The open run's own tool-row fold, thrown by `/t` and a click on the run while it is up. The
-    /// transcript-wide [`App::tools`] stays untouched; closing the run puts this back.
+    /// The open run's own tool-row fold, thrown by `/t`; a click on one card's header flips that
+    /// card's own fold in [`App::tool_folds`] instead. The transcript-wide [`App::tools`] stays
+    /// untouched; closing the run puts this back.
     pub(crate) run_tools: Fold,
+    /// Per-card tool folds inside the open run, by item id: a click on a card's header flips its
+    /// own card and leaves [`App::run_tools`] and the other cards alone.
+    pub(crate) tool_folds: std::collections::HashMap<String, Fold>,
     /// The background runs of the transcript as this frame finds them (`app::background`): the
     /// stretches of harness notices between two turns, built once a frame for the walks, the click
     /// tables and the cache's check.
@@ -1156,6 +1160,10 @@ pub struct App {
     pub(crate) drag: pointer::Drag,
     /// The cells a drag selected, press to pointer: drawn reversed, copied on release.
     pub(crate) selection: Option<((u16, u16), (u16, u16))>,
+    /// The last click and how many ran together at its cell, for word and line selection.
+    pub(crate) click_run: Option<pointer::ClickRun>,
+    /// A press landed while a selection was drawn: its release clears the selection, not a click.
+    pub(crate) press_had_selection: bool,
     /// The pointer shape the terminal should switch to, when it changed (the hand or not).
     pub(crate) pointer_hand: Option<bool>,
     /// The view is held because a selection began, not because the person pressed ctrl-p, so
@@ -1721,6 +1729,7 @@ impl App {
             marker_rows: Vec::new(),
             lift: None,
             run_tools: Fold::Folded,
+            tool_folds: std::collections::HashMap::new(),
             background: Default::default(),
             background_open: Default::default(),
             background_drawn: Vec::new(),
@@ -2051,6 +2060,8 @@ impl App {
             hovered: None,
             drag: Default::default(),
             selection: None,
+            click_run: None,
+            press_had_selection: false,
             pointer_hand: None,
             selection_held: false,
             pane_scroll: 0,

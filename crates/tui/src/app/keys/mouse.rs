@@ -164,8 +164,8 @@ impl App {
         // cannot.
         if target == Target::Conversation {
             match self.conversation_act(&hit, y) {
-                Some(crate::app::pointer::ConvAct::Run) => {
-                    self.flip_run_tools();
+                Some(crate::app::pointer::ConvAct::Card(id)) => {
+                    self.flip_card_tools(&id);
                     return ControlFlow::Break(None);
                 }
                 Some(crate::app::pointer::ConvAct::Row(_)) if self.toggle_row_window(y) => {

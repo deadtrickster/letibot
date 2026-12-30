@@ -41,7 +41,7 @@ fn open_run_of_cards() -> App {
             }),
         },
     )));
-    for (i, _) in calls.iter().enumerate() {
+    for i in 0..calls.len() {
         let id = format!("s.{}", i + 1);
         a.apply(ServerFrame::Event(env(
             (i as u64) * 2 + 3,
@@ -101,6 +101,30 @@ fn click_lines(a: &mut App, x: u16, y: u16, count: u32) {
     }
 }
 
+/// The frames the 12-30 report was judged by: `LETIBOT_SHOTS_DIR=/path cargo test -p letibot-tui
+/// --lib cardclick_shots -- --ignored` writes one file per scene per size. Ignored by default: it
+/// asserts nothing, and a gate that ran it would pass a test that proved nothing.
+#[test]
+#[ignore]
+fn cardclick_shots() {
+    let Some(dir) = std::env::var_os("LETIBOT_SHOTS_DIR").map(std::path::PathBuf::from) else {
+        return;
+    };
+    let (w, h) = (120usize, 40usize);
+    let mut a = open_run_of_cards();
+    a.cfg.color = true;
+    let frame = a.screen(w, h).join("\n");
+    std::fs::write(dir.join(format!("cardclick-unfolded-{w}x{h}.ansi")), frame).expect("the frame");
+    let screen = a.screen(w, h);
+    click_text(&mut a, &screen, "one.txt");
+    let frame = a.screen(w, h).join("\n");
+    std::fs::write(
+        dir.join(format!("cardclick-one-expanded-{w}x{h}.ansi")),
+        frame,
+    )
+    .expect("the frame");
+}
+
 #[test]
 fn a_click_on_one_cards_header_expands_only_that_card() {
     let mut a = open_run_of_cards();
@@ -126,6 +150,10 @@ fn a_second_click_on_the_header_folds_the_card_again() {
     assert!(
         screen.join("\n").contains("ROW-1-D"),
         "the premise: the card expanded"
+    );
+    assert!(
+        !screen.join("\n").contains("ROW-0-D") && !screen.join("\n").contains("ROW-2-D"),
+        "the first click expanded another card"
     );
     click_text(&mut a, &screen, "two.txt");
     let after = a.screen(120, 40).join("\n");
