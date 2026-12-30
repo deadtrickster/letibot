@@ -311,6 +311,52 @@ fn without_preamble(
     {
         return None;
     }
+    // Whether anything the card exists to show is under the fold at all, measured the same way from
+    // the other end: the excerpt's common tail comes off both sides and the diff is drawn again, so
+    // that list is the diff up to and including its last changed row. A card whose window already
+    // holds every changed row keeps its context — the preamble buys rows for the change, and a
+    // change that is all on the card needs no more of them.
+    let tail = before
+        .lines()
+        .rev()
+        .zip(after.lines().rev())
+        .take_while(|(a, b)| a == b)
+        .count()
+        .min(before.lines().count().saturating_sub(1))
+        .min(after.lines().count().saturating_sub(1));
+    let upto = edit_rows(
+        path,
+        &off_back(before, tail),
+        &off_back(after, tail),
+        e.before_start,
+        e.after_start,
+        width,
+        cfg,
+        diff_split,
+        max_rows,
+    );
+    if upto.len() < 3 || upto.len() > full.len() {
+        return None;
+    }
+    // The same rows from the top on, hunk headers excepted: cutting the tail rewrites the last
+    // header's counts, and a gutter of a different width moves every column, which is what this
+    // comparison is here to catch. The two lists start the same way — only the back of the excerpt
+    // moved — so they are read from the same row.
+    if upto[2..]
+        .iter()
+        .zip(full[2..].iter())
+        .any(|(u, f)| !is_hunk_header(u) && !is_hunk_header(f) && u.plain() != f.plain())
+    {
+        return None;
+    }
+    if upto.len() <= change_at {
+        // The cut came back before the change: this is not the same diff with its tail off.
+        return None;
+    }
+    if upto.len().saturating_sub(off) <= budget {
+        // The window holds the last changed row already. The context costs nothing.
+        return None;
+    }
     // How much of the change the window holds now, and how much it would hold with the context gone,
     // and with the hunk header gone too. The name line is at the front of the list and the header
     // behind it, so those are the rows — less the one the widget drops — that stand between the top
@@ -336,6 +382,13 @@ fn without_preamble(
 /// A `@@ -a,b +c,d @@` line: one faint row, the marker first, in either view.
 fn is_hunk_header(l: &rano::render::Line) -> bool {
     l.plain().starts_with("@@")
+}
+
+/// The text with its last `n` lines off — the mirror of taking the common head off the front, for
+/// the measurement that asks where the last change is drawn.
+fn off_back(text: &str, n: usize) -> String {
+    let keep = text.lines().count().saturating_sub(n);
+    text.lines().take(keep).collect::<Vec<_>>().join("\n")
 }
 
 /// One excerpt's diff rows, from the strings the renderer is handed rather than from the excerpt:

@@ -21,10 +21,11 @@ rows; what changed is which rows it hands the fold. When the fold cuts the chang
 takes the leading context off the front — every row of it in the window is a row of change pushed
 out of it — and the hunk header with it only on a card with a row or two left for its diff.
 Nothing else moves: the same line rendering, the same wrap, the same seam, and the same card byte
-for byte when it does not fold, when the change opens the excerpt, or when the measurement of the
-preamble does not line up. Because the seam is the row's own words, it counts the rows of the list
-the card was handed, so the preamble is not in its `+N`; on this note the eight rows then hold the
-whole edit and the row stops saying `+N` at all, with `/t` still bringing the context back.
+for byte when it does not fold, when the change opens the excerpt, when the window already holds
+the diff's last changed row, or when the measurement of the preamble does not line up. Because the
+seam is the row's own words, it counts the rows of the list the card was handed, so the preamble is
+not in its `+N`; on this note the eight rows then hold the whole edit and the row stops saying `+N`
+at all, with `/t` still bringing the context back.
 
 Tests: `crates/tui/src/app/tests/diffpreamble.rs`
 
@@ -36,6 +37,9 @@ Tests: `crates/tui/src/app/tests/diffpreamble.rs`
 - `a_card_with_room_is_the_card_it_was` — a diff that fits the window is handed over unchanged.
 - `a_change_that_opens_the_excerpt_keeps_its_card` — a long diff with nothing in front of its
   first change has no preamble to take off, and folds exactly as it did.
+- `a_card_that_holds_its_last_change_keeps_its_context` — a card that folds but already holds the
+  diff's last changed row keeps its context. The preamble buys rows for the change; a change that
+  is all on the card needs no more of them, and the context is what says where the change happened.
 - `a_multi_hunk_edit_opens_on_its_first_change_and_keeps_the_later_hunks` — a three-hunk code
   edit: the first hunk's context goes, the later hunks stay in the list, the seam is the row's own
   `+N diff rows · /t unfolds it`.
@@ -43,4 +47,4 @@ Tests: `crates/tui/src/app/tests/diffpreamble.rs`
   on a card too short for the header's row to be worth it.
 - `the_permission_card_shows_the_change_behind_a_wrapped_preamble` — the same rule at the twelve
   rows of a permission card, and alt-d still opens the whole diff with its preamble back.
-- `write_the_diff_card_frames` (ignored) — the frames of both scenes as ANSI, for the vetting page.
+- `write_the_diff_card_frames` (ignored) — the frames of these scenes as ANSI, for the vetting page.

@@ -6,8 +6,8 @@
 //!
 //! The card's answer is the preamble: it goes, first, and nothing else does. Every row that
 //! survives is a row the card drew before, byte for byte — the same rendering, the same wrap, the
-//! same seam — and a card that does not fold, or whose first hunk opens on the change, is the card
-//! it was.
+//! same seam — and a card that does not fold, or whose first hunk opens on the change, or whose
+//! window already holds its last changed row, is the card it was.
 
 use super::*;
 use crate::ui::transcript::call::{DIFF_MAX_ROWS, SETTLED_DIFF_ROWS};
@@ -57,6 +57,25 @@ fn one_small_change() -> ToolEditExcerpt {
         "fn a() {\n    old_call();\n}",
         "fn a() {\n    new_call();\n}",
     )
+}
+
+/// One changed line in the middle of a window, with three context lines on each side and two of
+/// them long enough to wrap: the card folds, because the diff is longer than eight rows, but every
+/// changed row is already inside the window.
+fn one_line_changed_with_the_change_already_on_the_card() -> ToolEditExcerpt {
+    let before = concat!(
+        "        let (tx, rx) = tokio::sync::oneshot::channel();\n",
+        "        // A waiter that never answers is dropped at the sweep, not here: the sweep owns\n",
+        "        // every timer in this room, and it runs once a minute.\n",
+        "        const PENDING_TTL: Duration = Duration::from_secs(300);\n",
+        "        rx.await.map_err(|_| Error::Dropped)?\n",
+        "    }\n",
+        "\n",
+        "    fn sweep(&mut self, now: Instant) -> usize {\n",
+        "        let mut dropped = 0;\n",
+    );
+    let after = before.replace("from_secs(300)", "from_secs(900)");
+    excerpt("crates/room/src/server.rs", 204, before, &after)
 }
 
 /// An excerpt whose two sides are the whole file's window, as the tools write one.
@@ -224,6 +243,42 @@ fn a_card_with_room_is_the_card_it_was() {
                 plain(&folded_rows(&e, width, split)),
                 plain(&whole_rows(&e, width, split)),
                 "a card with room was rewritten at {width} columns, split={split}"
+            );
+        }
+    }
+}
+
+/// A card that folds but already holds its LAST changed row keeps its context: the preamble buys
+/// rows for the change, and a change that is wholly on the card needs no more of them. The context
+/// is what says where the change happened, and it is not taken for nothing. Red while the rule was
+/// only "the card folds": that card gave up four rows of context to show one row further down.
+#[test]
+fn a_card_that_holds_its_last_change_keeps_its_context() {
+    let e = one_line_changed_with_the_change_already_on_the_card();
+    for width in [80usize, 120] {
+        for split in [true, false] {
+            let all = whole_rows(&e, width, split);
+            assert!(
+                all.len() > SETTLED_DIFF_ROWS,
+                "this fixture is meant to fold: {} rows",
+                all.len()
+            );
+            let last_change = all
+                .iter()
+                .rposition(|l| {
+                    let t = l.plain();
+                    t.contains("from_secs(300)") || t.contains("from_secs(900)")
+                })
+                .expect("the changed rows are in the diff at all");
+            assert!(
+                last_change < SETTLED_DIFF_ROWS,
+                "the fixture no longer holds its last change inside the window: row {last_change}\n{}",
+                plain(&all)
+            );
+            assert_eq!(
+                plain(&folded_rows(&e, width, split)),
+                plain(&all),
+                "a card that already shows its change lost its context anyway at {width} columns, split={split}"
             );
         }
     }
