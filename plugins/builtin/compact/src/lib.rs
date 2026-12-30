@@ -10,9 +10,7 @@
 //! {"sections":[…], "pin":["agents_md","row:1"], "after":"continue"}
 //! ```
 //!
-//! The same eight sections the harness always asked for, in order, plus two pins to carry verbatim:
-//! the project's `AGENTS.md`, then the rows still open. A pin past the budget is cut and said by
-//! the host.
+//! Eight sections in order, plus two pins to carry verbatim: `AGENTS.md`, then open rows.
 
 use letibot_guest_abi as abi;
 
