@@ -316,8 +316,7 @@ impl Fold {
                     // restated without a number keeps the one we have, rather than blinking.
                     d.eta_ms = match place.as_ref() {
                         Some(letibot_sessionlog::DoorPlace::Queued {
-                            eta_ms: Some(ms),
-                            ..
+                            eta_ms: Some(ms), ..
                         }) => Some(*ms),
                         Some(letibot_sessionlog::DoorPlace::Queued { .. }) => d.eta_ms,
                         // Restoring or seated: there is no wait left to estimate.

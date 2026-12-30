@@ -57,8 +57,9 @@ struct Door {
     /// Whether the door has the route at all. `false` answers 404, which is how a door that has
     /// never learned this endpoint says so.
     has_eta: Arc<AtomicBool>,
-    /// The estimate the route answers with, in ms.
-    eta_ms: Arc<Mutex<u64>>,
+    /// What the route answers with, in ms, until it moves: `eta_moves_after_the_second_ask` is how
+    /// a test moves it.
+    eta_next: Arc<Mutex<u64>>,
 }
 
 /// One `GET /sched/eta`: the path it carried (query included) and ms since the first ask.
@@ -85,8 +86,11 @@ fn door(headers: &'static str, script: Vec<Step>, tail: &'static [Step]) -> Door
     let asks = eta_asks.clone();
     let has_eta = Arc::new(AtomicBool::new(true));
     let gate = has_eta.clone();
-    let eta_ms = Arc::new(Mutex::new(12_000_u64));
-    let eta = eta_ms.clone();
+    // The number the route answers with, and what it moves to: a door nobody moved answers every
+    // ask the same.
+    let eta = Arc::new(Mutex::new(12_000_u64));
+    let eta_next: Arc<Mutex<u64>> = Arc::new(Mutex::new(12_000_u64));
+    let next = eta_next.clone();
     let since = std::time::Instant::now();
     std::thread::spawn(move || {
         for conn in listener.incoming() {
@@ -107,10 +111,18 @@ fn door(headers: &'static str, script: Vec<Step>, tail: &'static [Step]) -> Door
                 continue;
             }
             if req.path().starts_with("/sched/eta") {
-                asks.lock().unwrap().push(EtaAsk {
-                    at_ms: since.elapsed().as_millis() as u64,
-                    path: req.path().to_string(),
-                });
+                let n = {
+                    let mut a = asks.lock().unwrap();
+                    a.push(EtaAsk {
+                        at_ms: since.elapsed().as_millis() as u64,
+                        path: req.path().to_string(),
+                    });
+                    a.len()
+                };
+                // A door whose estimate has moved answers the next ask with the new number.
+                if n >= 2 {
+                    *eta.lock().unwrap() = *next.lock().unwrap();
+                }
                 let ms = *eta.lock().unwrap();
                 let body = match gate.load(Ordering::SeqCst) {
                     true => format!(
@@ -181,7 +193,7 @@ fn door(headers: &'static str, script: Vec<Step>, tail: &'static [Step]) -> Door
         healthy,
         eta_asks,
         has_eta,
-        eta_ms,
+        eta_next,
     }
 }
 
@@ -195,6 +207,12 @@ impl Door {
     /// Every ask the door saw, in order.
     fn eta_asks(&self) -> Vec<EtaAsk> {
         self.eta_asks.lock().unwrap().clone()
+    }
+
+    /// The door's own estimate moves to `ms` between its second and third ask: the number a head
+    /// must be told twice, because it changed.
+    fn eta_moves_after_the_second_ask(&self, ms: u64) {
+        *self.eta_next.lock().unwrap() = ms;
     }
 }
 
@@ -375,7 +393,10 @@ fn the_door_is_asked_how_long_the_wait_runs_while_the_request_stands_in_its_line
     );
     let said = Said::default();
     let (done, took) = round(&provider(&d.url, &said).with_self_hosted(true));
-    assert_eq!(done.expect("a wait with an estimate is still a wait"), "hello");
+    assert_eq!(
+        done.expect("a wait with an estimate is still a wait"),
+        "hello"
+    );
     assert!(took >= Duration::from_secs(6), "{took:?}");
     assert_eq!(d.requests.load(Ordering::SeqCst), 1, "never sent again");
     let asks = d.eta_asks();
@@ -391,7 +412,7 @@ fn the_door_is_asked_how_long_the_wait_runs_while_the_request_stands_in_its_line
     assert!(asks.len() <= 4, "{asks:?} in {took:?}");
     let e = etas(&said);
     assert!(
-        e.iter().any(|e| *e == Some(12_000)),
+        e.contains(&Some(12_000)),
         "the door's number reached the head: {e:?}"
     );
     assert!(
@@ -502,13 +523,46 @@ fn a_door_that_says_minus_one_on_its_line_is_still_asked_for_its_estimate() {
     );
     let e = etas(&said);
     assert!(
-        e.iter().any(|e| *e == Some(12_000)),
+        e.contains(&Some(12_000)),
         "the asked number reached the head: {e:?}"
     );
     assert!(
         e.iter().all(|e| e.is_none() || *e == Some(12_000)),
         "a door's minus one is never a wait: {e:?}"
     );
+}
+
+/// The door's own number moving while the request stands in the line is a fact twice told: one ask
+/// per `ETA_ASK`, and the head hears the first number and the moved one.
+#[test]
+fn the_doors_estimate_moving_while_the_request_waits_is_told_again() {
+    let d = door(
+        ADMITTED,
+        vec![
+            Step::Frozen {
+                line: ": queued 3/9",
+                times: 50,
+                every: 100,
+            },
+            Step::Line(": seated"),
+        ],
+        ANSWER,
+    );
+    d.eta_moves_after_the_second_ask(45_000);
+    let said = Said::default();
+    let (done, _) = round(&provider(&d.url, &said).with_self_hosted(true));
+    assert_eq!(
+        done.expect("a wait whose estimate moves is still a wait"),
+        "hello"
+    );
+    let asks = d.eta_asks();
+    assert!(asks.len() >= 2, "the ask runs on its own beat: {asks:?}");
+    let e = etas(&said);
+    assert!(
+        e.contains(&Some(12_000)),
+        "the first number reached the head: {e:?}"
+    );
+    assert!(e.contains(&Some(45_000)), "and so did the moved one: {e:?}");
 }
 
 /// A door that is in its queue says so constantly, and the caller is still asked whether to stop.
