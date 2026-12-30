@@ -39,11 +39,9 @@ pub fn describe(f: &File, path: &str) -> Option<(&'static Table, &'static Key)> 
     None
 }
 
-/// Every file that has this key path, in the reference's own order.
-///
-/// A key the reference lists as `<tool>` or `<name>` accepts any name at all, so asking what
-/// `answer_reads` does must not be answered with `permission.json`'s `<tool>`: a key the operator
-/// names is found by [`search`], and a path landing on one has told this function nothing.
+/// Every file that has this key path, in the reference's own order. A key the reference lists as
+/// `<tool>` or `<name>` accepts any name, so a path landing on one tells this function nothing:
+/// the operator's key is found by [`search`].
 pub fn hits(path: &str) -> Vec<Hit> {
     let mut out = Vec::new();
     for f in ALL {
