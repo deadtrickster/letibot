@@ -233,19 +233,19 @@ owner       = "lab2x1@lab2x1"
 
     // A half handle is refused, by name: the sentence this feeds ends in a dm to that name, and
     // half a name is a sentence nobody can send.
-    let why = Hosts::parse("[host.xmg1]\nowner = \"lab2x1\"\n")
-        .err()
-        .expect("refused");
+    let Err(why) = Hosts::parse("[host.xmg1]\nowner = \"lab2x1\"\n") else {
+        panic!("a half handle is refused");
+    };
     assert!(why.contains("host.xmg1.owner"), "{why}");
     assert!(why.contains("lab2x1@lab2x1"), "{why}");
-    let why = Hosts::parse("[local]\nowner = \"letibot\"\n")
-        .err()
-        .expect("refused");
+    let Err(why) = Hosts::parse("[local]\nowner = \"letibot\"\n") else {
+        panic!("a half handle is refused");
+    };
     assert!(why.contains("[local].owner"), "{why}");
     // A key `[local]` has not got is refused by name, as a `[host.X]` one is.
-    let why = Hosts::parse("[local]\nowners = \"x\"\n")
-        .err()
-        .expect("refused");
+    let Err(why) = Hosts::parse("[local]\nowners = \"x\"\n") else {
+        panic!("a key `[local]` has not got is refused");
+    };
     assert!(why.contains("[local].owners"), "{why}");
     assert!(why.contains("never_touch"), "{why}");
 }
