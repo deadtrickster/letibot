@@ -94,7 +94,7 @@ room {"verb": "say", "text": "land m-3 before m-4", "kind": "decision"}
   A line that woke nobody reports that in `note` rather than passing as a plain success: no live seat
   reads that room, or its live seats hold the line as a note for their next turns, and the note names
   the seat to dm instead - the box's declared owner where `hosts.toml` declares one
-  (docs/remote-hosts.md), and the fleet room only for a seat that room takes.
+  (docs/remote-hosts.md).
 - **`ask` is the room's ask.** It must name its `to` (`ask_names_nobody` otherwise), and it becomes
   the same held ask `todo_write`'s `wait_on` makes: the target's own board carries the question,
   only `answer` or `decline` settles it, and the asking session's row is released by that settle.

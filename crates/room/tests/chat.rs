@@ -2543,8 +2543,7 @@ fn the_host_room_refusal_names_the_seat_that_owns_the_box() {
 }
 
 /// A line that woke nobody is not a plain success. The note says the two things the poster cannot
-/// tell from `woke: nobody` - whether anybody will read the line at all, and whom to reach now -
-/// and names the fleet room to a seat that speaks for a person and could reach another box.
+/// tell from `woke: nobody` - whether anybody will read the line at all, and whom to reach now.
 #[test]
 fn a_line_that_woke_nobody_names_whom_to_reach() {
     let dir = Scratch::new();
@@ -2558,7 +2557,7 @@ fn a_line_that_woke_nobody_names_whom_to_reach() {
         note.contains("dm them — lab2x1: GPUs + serving units owned by `letibot@lab2x1`"),
         "{note}"
     );
-    assert!(note.contains("`fleet`"), "{note}");
+    assert!(!note.contains("fleet"), "{note}");
 }
 
 /// With no owner declared the note does not invent one: it says to ask the operator.
@@ -2572,6 +2571,7 @@ fn a_line_that_woke_nobody_without_an_owner_asks_the_operator() {
     assert!(note.contains("no live seat reads"), "{note}");
     assert!(note.contains("ask the operator"), "{note}");
     assert!(!note.contains("owned by"), "{note}");
+    assert!(!note.contains("fleet"), "{note}");
 }
 
 /// A note said in a room of live seats is a different truth: the line will be read, at the next
@@ -2597,36 +2597,4 @@ fn a_note_said_where_seats_are_live_says_it_is_a_note() {
     assert!(note.contains("hold it as a note"), "{note}");
     // The other seat takes it as a note, and the line is in the room either way.
     assert_eq!(b.next().0.text, "the migration is done");
-}
-
-/// A package is not pointed at the fleet room: it is not a seat that room takes, and pointing a
-/// seat at a room that refuses it is the same lie the note exists to end. A bridge is.
-#[test]
-fn the_fleet_room_is_named_only_to_a_seat_it_would_take() {
-    let dir = Scratch::new();
-    let server = coordinator(&dir);
-    let pkg = seat(&server, "s-pkg", A, Seat::Session);
-    // The tree says who drives it: that is what makes it a package rather than a seat of its own.
-    tell(
-        &pkg,
-        vec![letibot_room::Member {
-            session: "s-pkg".into(),
-            label: "s-pkg".into(),
-            handle: "s-pkg".into(),
-            group: letibot_room::Group::Sub,
-            parent: Some("s-lead".into()),
-            starter: None,
-            depth: 1,
-            live: true,
-        }],
-    );
-    let (note, woke) = said_note(pkg.say("1", "", "the crate compiles and its tests pass"));
-    assert!(woke.is_empty(), "{woke:?}");
-    assert!(!note.contains("fleet"), "a package: {note}");
-    assert!(note.contains("no live seat reads"), "{note}");
-
-    let bridge = seat(&server, "cc@alpha", B, Seat::External);
-    let (note, woke) = said_note(bridge.say("2", "", "the build is green on this box"));
-    assert!(woke.is_empty(), "{woke:?}");
-    assert!(note.contains("`fleet`"), "a bridge: {note}");
 }

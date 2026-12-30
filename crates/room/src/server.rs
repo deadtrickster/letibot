@@ -7269,7 +7269,7 @@ impl Server {
             // twice with different advice is the line a reader trusts less.
             if let Response::Said { woke, note, .. } = &mut said
                 && chat::mentions(&text).is_empty()
-                && let Some(reach) = self.reach_note(name, seat, &room, woke)
+                && let Some(reach) = self.reach_note(name, &room, woke)
             {
                 *note = match note.is_empty() {
                     true => reach,
@@ -7355,7 +7355,7 @@ impl Server {
     /// `announce` was said in holds it as a note each reader takes at their next turn. Either way
     /// the poster is told whom to reach instead, since a seat speaks to a room because it wants an
     /// answer. `None` when the line woke somebody.
-    fn reach_note(&self, name: &str, seat: Seat, room: &str, woke: &[String]) -> Option<String> {
+    fn reach_note(&self, name: &str, room: &str, woke: &[String]) -> Option<String> {
         if !woke.is_empty() {
             return None;
         }
@@ -7382,17 +7382,7 @@ impl Server {
                 chat::OPERATOR
             ),
         };
-        // The fleet room is the one room a seat on another box reads. It is named only to a seat it
-        // would take: pointing a package at a room that refuses it is the same lie this note exists
-        // to end.
-        let fleet = match self.speaks_for_a_person(name, seat) {
-            true => format!(
-                " To reach seats on other boxes, say it in `{room}`.",
-                room = chat::FLEET_ROOM
-            ),
-            false => String::new(),
-        };
-        Some(format!("{head}. {reach}{fleet}"))
+        Some(format!("{head}. {reach}"))
     }
 
     /// How many seats this box holds a connection for that would see a line said in `room`, the
@@ -7412,23 +7402,6 @@ impl Server {
                         .unwrap_or(true)
             })
             .count()
-    }
-
-    /// Is this a seat the fleet room takes - a bridge, or a top-level session nobody started? The
-    /// same membership rule the fleet room is built on, read here for one question: may this seat
-    /// be pointed at it.
-    fn speaks_for_a_person(&self, name: &str, seat: Seat) -> bool {
-        match seat {
-            Seat::External => true,
-            Seat::Session => self
-                .inner
-                .chat
-                .lock()
-                .expect("the chat lock")
-                .driver_of(name)
-                .is_none(),
-            _ => false,
-        }
     }
 
     /// This project's ownership claims, live or ended: the caller reads which of them are live.
