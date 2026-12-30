@@ -99,7 +99,8 @@ impl Tool for HostsTool {
              user@hostname, root), whether its key and host key are in place (no connection) and \
              what the operator said about sharing it: `reserve` (cores held back), \
              `flags` (`heavy`, `tmpfs`), `never_touch` (names letibot must never signal, stop or \
-             remove) and `stable_paths` (one fixed name per tree: a shared cache). \
+             remove), `owner` (the seat to ask about that box's hardware and services) and \
+             `stable_paths` (one fixed name per tree: a shared cache). \
              `probe: true`: one bounded connection per host, in parallel, and the \
              live facts — cores, load, the SPARE cores (`cores − load − reserve`), memory, disk, \
              `git`, the mise version and its pins — or the refusal. `names` narrows either answer. \
@@ -253,7 +254,8 @@ fn listing(file: &std::path::Path, hosts: &[Host], paths: &Paths) -> String {
         // reaching it - and the build cache, which is a fact of the FILE too: no connection is
         // made, and whether the wrapper is really there is the placement's question.
         out.push_str(&format!(
-            "  reserve:  {}\n  flags:    {}\n  never:    {}\n  paths:    {}\n  build:    {}\n",
+            "  reserve:  {}\n  flags:    {}\n  never:    {}\n  owner:    {}\n  paths:    {}\n  \
+             build:    {}\n",
             if host.reserve == 0 {
                 "none held back for the owner".to_string()
             } else {
@@ -272,6 +274,13 @@ fn listing(file: &std::path::Path, hosts: &[Host], paths: &Paths) -> String {
                     "letibot will never signal, stop or remove: {}",
                     host.never_touch.join(", ")
                 )
+            },
+            // Whose hardware and long-running services this machine is: the seat a caller asks
+            // about a GPU or a serving unit, instead of announcing into the box's own room.
+            match (&host.owner, host.owns.is_empty()) {
+                (None, _) => "none declared - ask the operator".to_string(),
+                (Some(o), true) => format!("`{o}` owns this machine"),
+                (Some(o), false) => format!("`{o}` owns {}", host.owns),
             },
             // The one key about the build rather than the machine: it decides whether two sessions
             // there can share compiled objects, so a host chosen for a build says it here.

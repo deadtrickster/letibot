@@ -392,7 +392,7 @@ fn who_lists_live_seats_only_and_all_adds_the_hidden_ones() {
     let _ = &rano;
     let _ = bridge;
     let live = match me.call(Request::Who { all: false }) {
-        Response::Who { rows, you } => {
+        Response::Who { rows, you, .. } => {
             assert_eq!(you, "s-dbfuzz");
             rows
         }

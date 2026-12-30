@@ -447,6 +447,41 @@ fn a_said_result_names_who_was_woken() {
     );
 }
 
+/// The `who` sentence draws a box's declared owner on its group: "who owns this box's GPUs and
+/// serving units" is a question no seat row answers, and a seat that finds nothing there concludes
+/// nobody owns them.
+#[test]
+fn the_who_sentence_draws_the_owner_on_its_box() {
+    let row = |seat_id: &str, name: &str| letibot_room::chat::Presence {
+        name: name.into(),
+        id: seat_id.into(),
+        seat_id: seat_id.into(),
+        kind: letibot_room::Seat::Session,
+        connected: true,
+        project: String::new(),
+        label: String::new(),
+        seat: None,
+        doing: String::new(),
+        watches: Vec::new(),
+    };
+    let rows = [row("xmg1/s-a", "s-a@xmg1"), row("lab2x1/s-b", "s-b@lab2x1")];
+    let owners = [letibot_room::wire::BoxOwner {
+        host: "xmg1".into(),
+        owner: "lab2x1@lab2x1".into(),
+        owns: "GPUs + serving units".into(),
+    }];
+    let drawn = who_sentence(&rows, "xmg1/s-a", &owners);
+    assert!(
+        drawn.contains("xmg1: (GPUs + serving units owned by `lab2x1@lab2x1`)"),
+        "{drawn}"
+    );
+    // A box nobody declared an owner for keeps its bare group head: no clause, no invented name.
+    assert!(drawn.contains("\nlab2x1:"), "{drawn}");
+    let bare = who_sentence(&rows, "xmg1/s-a", &[]);
+    assert!(bare.contains("xmg1:"), "{bare}");
+    assert!(!bare.contains("owned by"), "{bare}");
+}
+
 /// A say that posted while an `@mention` reached nobody says so loudly, with the nearest name.
 #[test]
 fn a_said_result_names_a_missed_mention_and_its_nearest() {

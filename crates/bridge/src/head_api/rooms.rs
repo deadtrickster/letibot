@@ -151,12 +151,14 @@ impl Rooms {
         Ok(json!({ "rooms": out }))
     }
 
-    /// The live seats on every linked box, as the room's `who` prints them (`name` is `name@box`).
+    /// The live seats on every linked box, as the room's `who` prints them (`name` is `name@box`),
+    /// with who owns each box's hardware and services where the operator declared one.
     pub fn who(&self) -> Result<Value, RoomError> {
         match self.ask(&Request::Who { all: false })? {
-            Response::Who { rows, you } => Ok(json!({
+            Response::Who { rows, you, boxes } => Ok(json!({
                 "you": you,
                 "seats": rows.iter().map(seat_row).collect::<Vec<Value>>(),
+                "boxes": boxes,
             })),
             other => Err(wrong_answer("who", &other)),
         }
@@ -499,10 +501,13 @@ impl Rooms {
             .retain(|(stream, _)| *stream != id);
     }
 
-    /// The coordinator's discovery read, every seat across the boxes it knows.
+    /// The coordinator's discovery read, every seat across the boxes it knows, and the declared
+    /// owner of each box that has one.
     pub fn who_rows(&self, all: bool) -> Result<Value, RoomError> {
         match self.ask(&Request::Who { all })? {
-            Response::Who { rows, you } => Ok(json!({ "rows": rows, "you": you })),
+            Response::Who { rows, you, boxes } => {
+                Ok(json!({ "rows": rows, "you": you, "boxes": boxes }))
+            }
             other => Err(wrong_answer("the who list", &other)),
         }
     }

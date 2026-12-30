@@ -263,8 +263,13 @@ pub enum Refused {
         seq: u64,
     },
     /// A line in the box-wide host room that names nobody: that room carries announcements and
-    /// mentions, and talk between two sessions belongs in their project room or a dm.
-    HostRoomUnaddressed,
+    /// mentions, and talk between two sessions belongs in their project room or a dm. `owner` is
+    /// who owns this box's hardware and services when the operator declared one — the seat a line
+    /// about the machine itself is for, which is the question this refusal most often precedes.
+    HostRoomUnaddressed {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        owner: Option<crate::wire::BoxOwner>,
+    },
     /// An announcement that runs to more than one line. An announcement is one line, refusably.
     AnnounceNotOneLine,
     /// A post past the sender's budget for this room: a token bucket, and the sentence names its
@@ -617,12 +622,26 @@ impl fmt::Display for Refused {
                 "not posted, and this is the room's etiquette rather than an error: this repeats \
                  #{seq} almost word for word - say only what is new, or point at #{seq}"
             ),
-            Refused::HostRoomUnaddressed => write!(
-                f,
-                "not posted, and this is the room's etiquette rather than an error: `host` carries \
-                 announcements and mentions - name who it is for with `@name`, dm them, or send it \
-                 as `kind: announce`"
-            ),
+            Refused::HostRoomUnaddressed { owner } => {
+                write!(
+                    f,
+                    "not posted, and this is the room's etiquette rather than an error: `host` \
+                     carries announcements and mentions - name who it is for with `@name`, dm them, \
+                     or send it as `kind: announce`"
+                )?;
+                // The line this refusal stops is most often one about the machine, and the seat
+                // that owns the machine sits on another box: naming whom to dm is the whole fix.
+                if let Some(owner) = owner {
+                    write!(
+                        f,
+                        ". About this box ({host}): {clause} - dm `{who}`",
+                        host = owner.host,
+                        clause = owner.clause(),
+                        who = owner.owner,
+                    )?;
+                }
+                Ok(())
+            }
             Refused::AnnounceNotOneLine => write!(
                 f,
                 "not posted, and this is the room's etiquette rather than an error: an announcement \

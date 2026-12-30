@@ -236,6 +236,19 @@ impl Coordinator {
         // a box without one is a coordinator that goes on being exactly what it was, and a fixture
         // is not on the LAN whatever the cookie says. Both answer `None` without a word.
         super::peering::start(&server, warn, lan);
+        // Who owns which box's hardware and long-running services. The one fact about a machine the
+        // live roster cannot answer — the seat that owns a box's GPUs usually runs on another box —
+        // and the room reads no config of its own, so the file that already describes the boxes
+        // hands it in here: this box from `[local]`, every other from its `[host.X]` table.
+        let hosts = letibot_tools::remote::Hosts::load();
+        let here = server.seat_host();
+        server.with_box_owners(hosts.owners(&here).into_iter().map(|row| {
+            letibot_room::wire::BoxOwner {
+                host: row.host,
+                owner: row.owner,
+                owns: row.owns,
+            }
+        }));
         // How long a gone session's ask may stand before the operator is asked to restart it. Read
         // from the box's environment, so a test can make the grace seconds while the shipped box
         // runs five minutes with no config file to keep in step with the constant.

@@ -190,6 +190,66 @@ fn a_wrong_host_is_told_which_ones_are_there() {
     assert!(none.contains("no `[host."), "{none}");
 }
 
+/// Who owns a box is read where the box is described: `[host.X].owner` for a machine reached over
+/// ssh, `[local] owner` for the box the daemon runs on — keyed by the box name the caller is asked
+/// for, which this file cannot know — and `owns` for what that seat owns there.
+#[test]
+fn the_owner_of_a_box_is_read_and_a_half_handle_is_refused() {
+    let h = Hosts::parse(
+        r#"
+[host.xmg1]
+hostname = "xmg1"
+owner    = "lab2x1@lab2x1"
+owns     = "GPUs + serving units"
+
+[host.lab1x2]
+hostname = "lab1x2"
+
+[local]
+never_touch = ["etcd"]
+owner       = "lab2x1@lab2x1"
+"#,
+    )
+    .expect("it parses");
+    let owners = h.owners("lab2x1");
+    assert_eq!(
+        owners,
+        vec![
+            // `[local]` first: it is the box the reader stands on, and the first row wins.
+            DeclaredOwner {
+                host: "lab2x1".into(),
+                owner: "lab2x1@lab2x1".into(),
+                owns: String::new(),
+            },
+            DeclaredOwner {
+                host: "xmg1".into(),
+                owner: "lab2x1@lab2x1".into(),
+                owns: "GPUs + serving units".into(),
+            },
+        ]
+    );
+    // A box with no `owner` line is absent rather than guessed at.
+    assert!(owners.iter().all(|o| o.host != "lab1x2"), "{owners:?}");
+
+    // A half handle is refused, by name: the sentence this feeds ends in a dm to that name, and
+    // half a name is a sentence nobody can send.
+    let why = Hosts::parse("[host.xmg1]\nowner = \"lab2x1\"\n")
+        .err()
+        .expect("refused");
+    assert!(why.contains("host.xmg1.owner"), "{why}");
+    assert!(why.contains("lab2x1@lab2x1"), "{why}");
+    let why = Hosts::parse("[local]\nowner = \"letibot\"\n")
+        .err()
+        .expect("refused");
+    assert!(why.contains("[local].owner"), "{why}");
+    // A key `[local]` has not got is refused by name, as a `[host.X]` one is.
+    let why = Hosts::parse("[local]\nowners = \"x\"\n")
+        .err()
+        .expect("refused");
+    assert!(why.contains("[local].owners"), "{why}");
+    assert!(why.contains("never_touch"), "{why}");
+}
+
 #[test]
 fn a_branch_name_is_eight_safe_characters() {
     assert_eq!(short_branch_id("s-17ab93cd-ef01-2345"), "ef012345");

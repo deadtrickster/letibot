@@ -39,7 +39,7 @@ use crate::item::Speaker;
 use crate::lease::{CoordinatorLease, LEASE_BEAT_EVERY_MS};
 use crate::peer::{Introductions, Peer, PeerEvent, PeerFrame, SeatProfile};
 use crate::room::{Event, Room};
-use crate::wire::{Answer, PromptBasis, ROOM_PROTOCOL_VERSION, Request, Response};
+use crate::wire::{Answer, BoxOwner, PromptBasis, ROOM_PROTOCOL_VERSION, Request, Response};
 
 /// How often the clock runs by default: five seconds, eighteen passes per lease, so a claim whose
 /// beat stopped is taken back promptly and a beat that is one pass late is not mistaken for death.
@@ -54,6 +54,10 @@ const PARKED_MARK_MS: u64 = 10 * 60_000;
 
 /// How often a manager-held listener's accept loop looks at the stop flag.
 const ACCEPT_TICK_MS: libc::c_int = 200;
+
+/// The one room the linked boxes' interactive seats all read (`docs/fleet-room.md`). A seat is
+/// pointed at it only when that room would take the seat - see [`Server::speaks_for_a_person`].
+const FLEET_ROOM: &str = "fleet";
 
 /// The longest the clock thread sleeps without looking at the stop flag: `stop` joins it, so a
 /// stop is answered in a slice of the sweep's period rather than at the end of one.
@@ -356,6 +360,11 @@ struct Inner {
     /// This box's half of every seat id it hands out, pinned in the data directory by
     /// [`crate::id::seat_host`] - or what a test set. An id is minted nowhere else.
     seat_host: Mutex<String>,
+    /// Who owns which box's hardware and services, by host: the operator's `owner` lines in
+    /// `hosts.toml`, handed in by the coordinator at its start ([`Server::with_box_owners`]). This
+    /// crate reads no configuration file, so the fact arrives rather than being looked up, and a
+    /// box with no entry is a box whose owner nobody declared - said as "ask the operator".
+    box_owners: Mutex<BTreeMap<String, BoxOwner>>,
     /// The seat id behind each name that has connected, by that name: what [`Server::principal_of`]
     /// answers for a bridge, whose id nothing in the room could derive. Bounded like the cursors.
     ids_of: Mutex<BTreeMap<String, String>>,
@@ -616,6 +625,7 @@ impl Server {
                 seat_host: Mutex::new(crate::id::seat_host(
                     path.parent().unwrap_or(std::path::Path::new(".")),
                 )),
+                box_owners: Mutex::new(BTreeMap::new()),
                 meaning: Mutex::new(None),
                 schedules: Mutex::new(None),
                 bursts: Mutex::new(BTreeMap::new()),
@@ -4559,6 +4569,56 @@ impl Server {
         self
     }
 
+    /// Say who owns which box's hardware and services. The coordinator's start calls this with the
+    /// `owner` lines of the operator's `hosts.toml`: this crate reads no configuration file, so the
+    /// fact is handed in rather than looked up. Rows whose host or owner is empty are dropped - a
+    /// fact about no box is a fact about none of them - and a later call replaces the whole set.
+    /// The first row for a box wins: the coordinator hands in this box's `[local]` line before the
+    /// `[host.X]` tables, and the box's own declaration is the one to keep.
+    pub fn with_box_owners(&self, rows: impl IntoIterator<Item = BoxOwner>) -> &Self {
+        let mut set: BTreeMap<String, BoxOwner> = BTreeMap::new();
+        for row in rows {
+            if row.host.is_empty() || row.owner.is_empty() {
+                continue;
+            }
+            set.entry(row.host.clone()).or_insert(row);
+        }
+        *self.inner.box_owners.lock().expect("the box owners lock") = set;
+        self
+    }
+
+    /// The seat that owns `host`'s hardware and services, as the operator declared it. `None` is a
+    /// box nobody declared an owner for, which the readers say as "ask the operator".
+    pub fn box_owner(&self, host: &str) -> Option<BoxOwner> {
+        self.inner
+            .box_owners
+            .lock()
+            .expect("the box owners lock")
+            .get(host)
+            .cloned()
+    }
+
+    /// The declared owners of the boxes the `who` rows are on, in host order: a reader draws one
+    /// clause on each box's group. Only boxes with a row are answered, so a box nobody is sitting on
+    /// does not appear.
+    fn box_owners_of(&self, rows: &[chat::Presence]) -> Vec<BoxOwner> {
+        let owners = self.inner.box_owners.lock().expect("the box owners lock");
+        if owners.is_empty() {
+            return Vec::new();
+        }
+        let mut hosts: BTreeSet<String> = BTreeSet::new();
+        for row in rows {
+            if let Some(id) = crate::SeatId::parse(&row.seat_id) {
+                hosts.insert(id.host().to_string());
+            }
+        }
+        hosts
+            .iter()
+            .filter_map(|h| owners.get(h))
+            .cloned()
+            .collect()
+    }
+
     /// The seat id a name is a connection of: what the roster draws beside it. `None` for a name
     /// no connection speaks as - a member with no connection is minted one by [`Server::live_nicks`].
     pub fn seat_of(&self, name: &str) -> Option<String> {
@@ -6128,10 +6188,15 @@ impl Server {
                 rows: self.queue_seats(),
                 room: chat::SEATS.to_string(),
             },
-            Request::Who { all } => Response::Who {
-                rows: self.who_rows(*all, name),
-                you: name.to_string(),
-            },
+            Request::Who { all } => {
+                let rows = self.who_rows(*all, name);
+                let boxes = self.box_owners_of(&rows);
+                Response::Who {
+                    rows,
+                    you: name.to_string(),
+                    boxes,
+                }
+            }
             Request::Mesh => match self.peer() {
                 Some(peer) => {
                     let state = peer.beacon_state();
@@ -7317,7 +7382,12 @@ impl Server {
                 && chat::mentions(&text).is_empty()
             {
                 self.note_count(crate::signal::Count::HostRoomRefused);
-                return refuse(crate::Refused::HostRoomUnaddressed);
+                // The line this refusal stops is most often one about the machine, and the seat
+                // that owns the machine is on another box: the refusal that names it turns a dead
+                // end into a dm.
+                return refuse(crate::Refused::HostRoomUnaddressed {
+                    owner: self.box_owner(&self.seat_host()),
+                });
             }
             // A project room's line that points at nothing is the leak to measure, not to refuse.
             // The kind's own ref names no row, so it does not make a line point at something.
@@ -7348,6 +7418,17 @@ impl Server {
                 && let Response::Said { note, .. } = &mut said
             {
                 *note = nudge;
+            }
+            // A line that woke nobody is not a plain success: the poster asked the room because it
+            // wanted an answer, and `woke: nobody` on its own does not say whether anybody will ever
+            // read the line or whom to reach instead.
+            if let Response::Said { woke, note, .. } = &mut said
+                && let Some(reach) = self.reach_note(name, seat, &room, woke)
+            {
+                *note = match note.is_empty() {
+                    true => reach,
+                    false => format!("{note} {reach}"),
+                };
             }
             Self::with_missed(said, missed)
         }
@@ -7420,6 +7501,85 @@ impl Server {
             ));
         }
         None
+    }
+
+    /// What a line that woke nobody is told back, so a `Said` is never a plain success when it
+    /// reached nobody. Two truths, because there are two cases: a room with no live seat at all
+    /// holds the line for whoever next opens it, and a room of live seats that an `fyi` or an
+    /// `announce` was said in holds it as a note each reader takes at their next turn. Either way
+    /// the poster is told whom to reach instead, since a seat speaks to a room because it wants an
+    /// answer. `None` when the line woke somebody.
+    fn reach_note(&self, name: &str, seat: Seat, room: &str, woke: &[String]) -> Option<String> {
+        if !woke.is_empty() {
+            return None;
+        }
+        let live = self.live_readers(name, room);
+        let head = if live == 0 {
+            format!(
+                "no live seat reads `[{room}]`: the line is filed and read only when a seat opens \
+                 that room"
+            )
+        } else {
+            format!(
+                "the {live} live seat(s) in `[{room}]` hold it as a note for their next turns; \
+                 nobody was woken to answer it"
+            )
+        };
+        let reach = match self.box_owner(&self.seat_host()) {
+            Some(owner) => format!(
+                "To reach somebody now, dm them — {}: {}.",
+                owner.host,
+                owner.clause()
+            ),
+            None => format!(
+                "To reach somebody now, dm them, or ask the operator (`to: \"{}\"`).",
+                chat::OPERATOR
+            ),
+        };
+        // The fleet room is the one room a seat on another box reads. It is named only to a seat it
+        // would take: pointing a package at a room that refuses it is the same lie this note exists
+        // to end.
+        let fleet = match self.speaks_for_a_person(name, seat) {
+            true => format!(" To reach seats on other boxes, say it in `{FLEET_ROOM}`."),
+            false => String::new(),
+        };
+        Some(format!("{head}. {reach}{fleet}"))
+    }
+
+    /// How many seats this box holds a connection for that would see a line said in `room`, the
+    /// author excluded: the difference between a room nobody is in and a room that reads the line
+    /// without being woken for it. Only this box's seats count: a line in `host` is this box's, and
+    /// a seat on another box never reads it.
+    fn live_readers(&self, author: &str, room: &str) -> usize {
+        let host = self.seat_host();
+        self.roster_of(room)
+            .iter()
+            .filter(|p| {
+                p.connected
+                    && p.name != author
+                    && p.id != author
+                    && crate::SeatId::parse(&p.seat_id)
+                        .map(|id| id.host() == host)
+                        .unwrap_or(true)
+            })
+            .count()
+    }
+
+    /// Is this a seat the fleet room takes - a bridge, or a top-level session nobody started? The
+    /// same membership rule the fleet room is built on (`docs/fleet-room.md`), read here for one
+    /// question: may this seat be pointed at it.
+    fn speaks_for_a_person(&self, name: &str, seat: Seat) -> bool {
+        match seat {
+            Seat::External => true,
+            Seat::Session => self
+                .inner
+                .chat
+                .lock()
+                .expect("the chat lock")
+                .driver_of(name)
+                .is_none(),
+            _ => false,
+        }
     }
 
     /// This project's ownership claims, live or ended: the caller reads which of them are live.
