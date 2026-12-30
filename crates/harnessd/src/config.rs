@@ -1214,7 +1214,11 @@ pub fn default_section(name: &str, f: &SeatFacts) -> Option<String> {
                 "Your scratch directory is `{path}`. Put working files there — a generated \
                  script, a fetched page, intermediate output — rather than in the workspace or a \
                  directory you make under /tmp. Creating, writing and deleting inside it need no \
-                 permission."
+                 permission. It is TEMPORARY: a stop or a close keeps it for a while (`[gc] \
+                 scratch_keep`, a week by default) and then a pass removes it, so anything you must \
+                 keep — results, screenshots, metrics, logs — goes to a durable folder you name in \
+                 your report (a project folder, an artifact, a path the operator gave you), never \
+                 here."
             )),
             _ => None,
         },

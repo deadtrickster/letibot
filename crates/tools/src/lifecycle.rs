@@ -320,6 +320,93 @@ fn made(d: &Path) -> PathBuf {
 /// Where [`session_dirs`] puts a session's spill, relative to its owner root.
 pub const SPILL_REL: &str = "tmp/spill";
 
+/// The one cache that is not rebuilt: the owner's `tmp/`, with its `tmp/spill` inside. A build
+/// target is gone and `cargo` makes it again; a screenshot, a metrics file or a triage page a
+/// package wrote into its scratch has no second copy. On 2026-12-30 a stop of a finished audit
+/// package took 194 screenshots and its metrics with the scratch, and only what the package had
+/// already published survived.
+pub const SCRATCH_KIND: &str = "tmp";
+
+/// `[gc] scratch_keep`: how long a closed owner's scratch is kept before a pass removes it.
+/// Seven days is a person's working week: long enough that a finding raised on Monday still has
+/// its evidence on Friday, short enough that the box's scratch stays a rounding error next to its
+/// build targets (measured on lab2x1 on 2026-12-30: a week's roots hold ~100 MiB).
+pub const SCRATCH_KEEP_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+/// The scratch directory of one owner, whether or not it is on disk: `<owner root>/tmp`.
+pub fn scratch_dir(places: &Places, owner: &str) -> PathBuf {
+    places.owner_root(owner).join(SCRATCH_KIND)
+}
+
+/// Until when one owner's scratch is kept, in unix ms: [`SCRATCH_KEEP_MS`] (or `[gc] scratch_keep`)
+/// past the moment its compute went. `None` while the owner's compute is standing: a live owner's
+/// scratch is in use, not kept. An owner closed with no stamp on the close is judged from `now_ms`,
+/// so a missing timestamp buys the full keep rather than spending the evidence.
+pub fn scratch_kept_until(owner: &OwnerRow, keep_ms: i64, now_ms: i64) -> Option<i64> {
+    if !owner.state.compute_gone() {
+        return None;
+    }
+    Some(
+        owner
+            .closed_at()
+            .unwrap_or(now_ms)
+            .saturating_add(keep_ms.max(0)),
+    )
+}
+
+/// The sentence a stop, a close and a plan give for one kept scratch: where it is, and until when.
+/// Said with the path in it because the whole point is that a person can go and look.
+pub fn kept_scratch_said(path: &Path, until_ms: i64, now_ms: i64) -> String {
+    if now_ms >= until_ms {
+        return format!(
+            "{} is past its scratch keep and goes at the next pass",
+            path.display()
+        );
+    }
+    format!(
+        "{} is kept until {} ({})",
+        path.display(),
+        stamp_of(until_ms),
+        human_millis(until_ms.saturating_sub(now_ms) as u64),
+    )
+}
+
+/// What a door that just closed `owner` answers about its scratch: where it is on this box, and
+/// the instant a pass may remove it. The path comes first, because the whole point of the answer is
+/// that a person can go and look. `None` when there is no scratch directory for that owner here —
+/// a session placed on another host wrote its scratch there, and that host's sweep keeps it by the
+/// same `[gc] scratch_keep`.
+///
+/// The close is what starts the keep. A stop answers while its own close may still be settling, so
+/// a row that carries no stamp is stamped with `now_ms`: the same two facts
+/// [`scratch_kept_until`] judges the plan and the pass by, not a second rule about them.
+pub fn kept_scratch(
+    store: &letibot_tokencore::store::Store,
+    places: &Places,
+    owner: &str,
+    now_ms: i64,
+) -> Option<(PathBuf, i64)> {
+    let dir = scratch_dir(places, owner);
+    if !dir.is_dir() {
+        return None;
+    }
+    let closed = store
+        .owner(owner)
+        .ok()
+        .flatten()
+        .and_then(|row| row.closed_at())
+        .unwrap_or(now_ms);
+    Some((dir, closed.saturating_add(places.settings.scratch_keep())))
+}
+
+/// [`kept_scratch`] with this box's own places and owner store, for the doors that carry neither:
+/// `leticode_stop`'s answer and the harness's close.
+pub fn kept_scratch_here(owner: &str, now_ms: i64) -> Option<(PathBuf, i64)> {
+    let places = Places::here();
+    let store = letibot_tokencore::store::Store::open_reader(&crate::remote::box_store()).ok()?;
+    kept_scratch(&store, &places, owner, now_ms)
+}
+
 /// What a child of `owner` is named with: a subagent of `s-1` is `s-1-sub-<n>`.
 pub fn child_prefix(owner: &str) -> String {
     format!("{owner}-sub-")

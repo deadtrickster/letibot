@@ -2032,6 +2032,24 @@ impl Bridge {
                 collect,
             );
         }
+        // Where the scratch is, and until when. A stop took the scratch dir with the session until
+        // 2026-12-30, when a finished audit package lost 194 screenshots and their metrics this
+        // way; the answer names the kept directory so the caller reads it instead of re-running
+        // the work. A session placed on another host wrote its scratch there - no directory here.
+        if let Some((dir, until)) =
+            letibot_tools::lifecycle::kept_scratch_here(session, letibot_tools::lifecycle::now_ms())
+        {
+            answer["scratch"] = json!({
+                "path": dir.display().to_string(),
+                "kept_until_ms": until,
+                "said": format!(
+                    "kept at {} until {}; what you must keep goes to a durable folder you name in \
+                     your report, not here",
+                    dir.display(),
+                    letibot_tools::lifecycle::stamp_of(until),
+                ),
+            });
+        }
         Ok(answer)
     }
 
@@ -3510,7 +3528,8 @@ pub fn list() -> Value {
         ),
         tool(
             "leticode_stop",
-            "Interrupt the turn, close the session here and detach; waits for the settle.",
+            "Interrupt the turn, close the session here and detach; waits for the settle. Its "
+                "scratch is kept, and the answer names where and until when.",
             json!({
                 "type": "object",
                 "properties": {

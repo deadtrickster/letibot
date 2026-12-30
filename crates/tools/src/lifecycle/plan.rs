@@ -12,7 +12,10 @@ use letibot_tokencore::store::{
 };
 
 use super::autoarchive::Here;
-use super::{Found, Places, discover_all, human_bytes, human_millis, unowned};
+use super::{
+    Found, Places, SCRATCH_KIND, discover_all, human_bytes, human_millis, kept_scratch_said,
+    scratch_kept_until, unowned,
+};
 use crate::exec::scope::ScopeUse;
 
 /// How long a closed owner's work is kept once the queue proved it landed (`docs/lifecycle.md`
@@ -967,6 +970,35 @@ pub fn judge(
                     "its owner is `{}`: compute ends at close, and the session can be reopened",
                     owner.state.word()
                 )),
+                HoldingClass::Cache if h.kind == SCRATCH_KIND => {
+                    // The scratch is the one cache with nothing to rebuild it: the screenshot, the
+                    // metrics file, the triage page a package wrote. It goes `[gc] scratch_keep`
+                    // after the close rather than at it, and the row says where it is while it
+                    // waits, so a person told only `reap at` can still go and look.
+                    let keep = places.settings.scratch_keep();
+                    match scratch_kept_until(owner, keep, now_ms) {
+                        Some(until) if now_ms < until => Verdict::At(
+                            until,
+                            format!(
+                                "its owner is `{}`: a scratch holds what the owner wrote, not what \
+                                 a build rebuilds, so {} — `letibot hold {}` keeps it longer",
+                                owner.state.word(),
+                                kept_scratch_said(Path::new(&h.handle), until, now_ms),
+                                owner.id
+                            ),
+                        ),
+                        Some(until) => Verdict::Now(format!(
+                            "its scratch keep of {} is over: {} has stood since {} and nothing \
+                             claimed it",
+                            human_millis(keep as u64),
+                            h.handle,
+                            stamp_of(owner.closed_at().unwrap_or(until - keep))
+                        )),
+                        None => Verdict::Keep(
+                            "its owner's compute has not gone: the scratch is in use".into(),
+                        ),
+                    }
+                }
                 HoldingClass::Cache => Verdict::Now(format!(
                     "its owner is `{}`: a cache is rebuilt, never kept past the owner",
                     owner.state.word()
@@ -1181,7 +1213,8 @@ mod tests {
         }
     }
 
-    /// A closed owner's compute and caches go now; its work waits out its grace; its records stay.
+    /// A closed owner's compute and caches go now; its scratch waits `[gc] scratch_keep`, said with
+    /// the path it waits at; its work waits out its grace; its records stay.
     #[test]
     fn a_closed_owner_loses_compute_and_caches_but_never_records() {
         let o = owner(OwnerState::Closed);
@@ -1202,6 +1235,35 @@ mod tests {
                 &holding(HoldingClass::Cache, "target"),
                 &p,
                 2_000_000,
+                None
+            ),
+            Verdict::Now(_)
+        ));
+        // The scratch is the cache nothing rebuilds. Until its keep is over the row says where it
+        // is, so a person told only `reap at` can still go and look at the screenshots.
+        match &judge(
+            &o,
+            &holding(HoldingClass::Cache, SCRATCH_KIND),
+            &p,
+            2_000_000,
+            None,
+        ) {
+            Verdict::At(at, why) => {
+                assert_eq!(*at, 1_000_000 + crate::lifecycle::SCRATCH_KEEP_MS);
+                assert!(
+                    why.contains("/w/tmp") && why.contains("is kept until"),
+                    "the plan names the kept scratch: {why}"
+                );
+            }
+            other => panic!("a closed owner's scratch should wait its keep: {other:?}"),
+        }
+        // And past the keep it goes, because nothing claimed it.
+        assert!(matches!(
+            judge(
+                &o,
+                &holding(HoldingClass::Cache, SCRATCH_KIND),
+                &p,
+                1_000_000 + crate::lifecycle::SCRATCH_KEEP_MS + 1,
                 None
             ),
             Verdict::Now(_)
