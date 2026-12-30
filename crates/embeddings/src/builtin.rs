@@ -29,7 +29,7 @@ pub struct Source {
     pub file: &'static str,
     pub sha256: String,
     /// What the file weighs, when the pin knows: the sentence before a fetch says how much is
-    /// coming only for bytes somebody here measured.
+    /// coming only for bytes the pin recorded.
     pub bytes: Option<u64>,
 }
 
