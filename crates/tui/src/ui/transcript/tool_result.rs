@@ -395,10 +395,35 @@ pub(crate) fn tool_result_row_lines(
     };
     let verb = rano::agent::card::Verb::of(&shown);
     // An edit draws its diff, not the tool's prose - when this head holds both sides; a
-    // row it did not watch keeps the prose, which is the `Replayed` rule.
-    let diff = edit
+    // row it did not watch keeps the prose, which is the `Replayed` rule. The fold is the head's
+    // own: the rows handed to the widget are the ones the card has room for, and `folded` is what
+    // fell under the cut, said once in the seam under the card.
+    let (diff, folded) = edit
         .filter(|_| verb.is_an_edit())
-        .map(|e| crate::ui::edit_diff(e, w.saturating_sub(2), cfg, diff_split));
+        .map_or((None, None), |e| {
+            if tools.is_open() {
+                // Open: every row the renderer gave the row, wrapped as it wrapped them.
+                return (
+                    Some(crate::ui::edit_diff_rows(
+                        e,
+                        w.saturating_sub(2),
+                        cfg,
+                        diff_split,
+                        crate::ui::OPEN_DIFF_ROWS,
+                    )),
+                    None,
+                );
+            }
+            let (d, h) = crate::ui::edit_diff_folded(
+                e,
+                w.saturating_sub(2),
+                cfg,
+                diff_split,
+                &target,
+                CARD_ROWS,
+            );
+            (Some(d), h)
+        });
     // And a change DETECTED after a command draws one too - below the command's own output rather
     // than instead of it, since the body is what the command SAID and the change is a second thing.
     // The verb is `Ran`, so rano will not draw the panel: [`detected_diff_rows`] is this head's half.
@@ -509,6 +534,13 @@ pub(crate) fn tool_result_row_lines(
     // this one's result is the exchange, which is the `asked` line and the person's answer right below.
     if name == ASK_USER_QUESTION && window.is_none() && !tools.is_open() && rendered.len() > 1 {
         rendered.truncate(1);
+    }
+    // What the card's own fold cut, said once under the rows it drew: the change first, so the
+    // reader sees whether what is hidden is the part they came for.
+    if let Some(h) = folded {
+        // Fully named: below, `row` is the widget, not the row-writer. The two columns are the
+        // diff's own indent, which the widget gives its rows and this line has to take itself.
+        rendered.push(crate::ui::render::row(&h.seam_row(2, row_w, "/t"), p));
     }
     if let Some(rows) = detected {
         rendered.extend(rows);
