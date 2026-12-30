@@ -207,11 +207,9 @@ fn rewrite_note(asked: &UrlParts, first: &str) -> String {
     )
 }
 
-/// How long one hop may take before it is a transport failure. A page the model is waiting on
-/// is a turn nobody can interrupt, so this is not unlimited; it is the total budget, connect and
-/// body together, and `[web_fetch] timeout_s` overrides it. Sixty seconds is what a patient
-/// `curl --max-time` on a shell gives a slow page, and a fetch that is not at least as patient as
-/// the shell is a fetch that fails on pages the operator can read by hand.
+/// Total budget for one hop, connect and body together; `[web_fetch] timeout_s` overrides it.
+/// A model's turn cannot be interrupted, but a fetch less patient than a shell `curl --max-time`
+/// fails on pages the operator can read by hand.
 pub const TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How long the connect alone may take inside that budget. Without it one address that blackholes
@@ -442,10 +440,8 @@ impl CurlFetcher {
                 continue;
             }
             if !(200..300).contains(&hop.status) {
-                // A 403 or 503 carrying a challenge page is not the refusal of this page: it is
-                // the site refusing the automated read, and the difference is worth naming - one
-                // is a fact about the address, the other is a fact about the reader, and only the
-                // second has a way past it.
+                // A 403 or 503 carrying a challenge page is the site refusing the reader, not the
+                // page: the address itself may be fine. Only a bot check has a way past it.
                 if matches!(hop.status, 403 | 503)
                     && let Some(provider) = bot_check(&hop.headers, &hop.body)
                 {
@@ -478,11 +474,8 @@ impl CurlFetcher {
 
     /// One address through curl.
     ///
-    /// Every public address the name resolves to is pinned, not the first one. A shell curl
-    /// given the name holds them all and races them; a pin that keeps one address keeps one
-    /// family, and a blackholed IPv6 was then a dead fetch on a host the operator could reach by
-    /// hand in 0.2s. Measured on curl 8.18: two `--resolve` entries for one host answer in 1 ms
-    /// with the blackhole listed first, and `%{remote_ip}` says which one served the page.
+    /// Every public address the name resolves to is pinned, not the first one: a pin that keeps
+    /// one family makes a blackholed IPv6 a dead fetch on a host the shell can reach.
     fn hop(&self, url: &UrlParts) -> Result<Hop, FetchError> {
         let pins = if self.check_hosts {
             public_addrs(&url.host, url.port).map_err(FetchError::Refused)?
@@ -490,9 +483,8 @@ impl CurlFetcher {
             Vec::new()
         };
         let mut hop = run_curl(url, &pins, self.cap, self.timeout, self.signer.as_deref())?;
-        // Which address the page came from is worth saying when it is not the one the name
-        // answers with first. Not why: racing families means the other may have been slower
-        // rather than dead, and the note is only good as far as what was measured.
+        // Say which address served the page when it is not the first the name answers with:
+        // what was measured, not why, since a raced family may only have been slower.
         if pins.len() > 1
             && let Some(remote) = hop
                 .remote_ip
@@ -544,9 +536,8 @@ fn connect_timeout(total: Duration) -> Duration {
 }
 
 /// One curl run: the argv, the capped body, and the metadata curl writes after it.
-/// `pins` is every address the name resolved to that the policy allowed; each becomes its own
-/// `--resolve`, which is what leaves curl free to race them. `timeout` is the whole budget, of
-/// which the connect gets [`connect_timeout`].
+/// `pins` is every allowed address, each its own `--resolve`, so curl can still race them;
+/// `timeout` is the whole budget, of which the connect gets [`connect_timeout`].
 fn run_curl(
     url: &UrlParts,
     pins: &[IpAddr],
@@ -598,10 +589,9 @@ fn run_curl(
         cmd.arg("--header").arg("@-");
     }
     for ip in pins {
-        // The connection is pinned to the addresses that were checked, so the name cannot
-        // resolve somewhere else between the check and the connect. Every public address is
-        // given, not one: with the whole list curl still does the racing it does by itself, and
-        // with none of it asked for by name at all.
+        // Pin the connection to the addresses that were checked, so the name cannot resolve
+        // elsewhere between check and connect. Every public address is given: curl still races
+        // them, as it does by itself.
         cmd.arg("--resolve")
             .arg(format!("{}:{}:{}", url.host, url.port, ip));
     }
@@ -837,10 +827,9 @@ const GENERIC_MARKERS: &[&str] = &[
     "bot detection",
 ];
 
-/// Who is running the bot check on this answer, or `None` when it is a plain refusal of the
-/// page. Deliberately narrow: `server: cloudflare` is how a thousand honest sites answer, so on
-/// its own it proves nothing. It counts together with `cf-ray` and an answer that carries no
-/// page at all, which is what a stop before the page looks like from here.
+/// Who is running the bot check on this answer, or `None` for a plain refusal. Deliberately
+/// narrow: `server: cloudflare` alone proves nothing, so it counts only with `cf-ray` and an
+/// answer carrying no page.
 fn bot_check(headers: &Headers, body: &[u8]) -> Option<&'static str> {
     let text = String::from_utf8_lossy(body).to_lowercase();
     let has = |markers: &[&str]| markers.iter().any(|m| text.contains(m));
@@ -1102,10 +1091,9 @@ fn addr_is_public(ip: IpAddr) -> bool {
     }
 }
 
-/// Resolve, then keep every public address, deduped, in the order the resolver answered. All of
-/// them go to curl as pins, so this is also the only resolving that happens: the policy check and
-/// the connection agree because they are the same list. Refusing a name whose every address is
-/// private is the whole of the rule; which of the remaining ones answers is curl's to decide.
+/// Resolve, then keep every public address, deduped, in resolver order. The same list is both
+/// the policy check and curl's pins, so the two agree. Refusing a name with no public address
+/// is the whole rule; which of them answers is curl's to decide.
 pub(crate) fn public_addrs(host: &str, port: u16) -> Result<Vec<IpAddr>, String> {
     let addrs: Vec<IpAddr> = (host, port)
         .to_socket_addrs()

@@ -1,12 +1,6 @@
-//! The optional third fetch path: a challenge solver speaking the FlareSolverr API, sitting
-//! behind curl and asked only when a site answered a bot check. Absent from the config nothing
-//! here runs, and the fetch is the two-path one it was.
-//!
-//! The solver is the operator's own service (`[web_fetch] solver = "http://host:port/v1"`), and
-//! it is the only path that lets a headless browser through a check the site is running against
-//! automated readers. That is also why it is opt-in and why the target address is checked here
-//! rather than trusted from the caller: the solver fetches from another box, so the private
-//! address the primary refused would otherwise leave this one by a door with no policy on it.
+//! The optional third fetch path: a FlareSolverr solver behind curl, asked only when a site
+//! answered a bot check. The target address is checked here, not trusted from the caller, since
+//! the solver fetches from another box and would otherwise bypass the private-address policy.
 
 use std::sync::Arc;
 use std::time::Duration;
