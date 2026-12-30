@@ -369,10 +369,13 @@ fn the_permission_card_shows_the_change_behind_a_wrapped_preamble() {
         );
     }
     assert!(
-        !folded.contains("word"),
+        !folded.contains("word word"),
         "the preamble is still on the card:\n{folded}"
     );
+    // The card's own composer box is labelled `words`, so the paragraph is looked for as two of
+    // its words in a row; the ladder and the header are on the card either way.
     assert!(folded.contains("Allow once"), "{folded}");
+    assert!(folded.contains("@@ -15,"), "{folded}");
 
     // Opening it puts the preamble back: the head's choice is the fold's, not the diff's.
     a.key(Key::AltD);
