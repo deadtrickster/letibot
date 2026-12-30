@@ -216,7 +216,7 @@ never granted the merge lane, a publish without its card, or `allow-all`.
 | `ask` | the `operator` wait, the board answer route, the inbox | nothing, once an external seat's board can be answered | 2 |
 | `say` | a room `fyi` | nothing. Never an `announce` | 2 |
 | `sleep` | nothing | a deadline in the journal | 2 |
-| `session` | `Bridge::start`, `tools::wait`, `Bridge::collect`, package worktrees, placement needs | the answer schema, and a package named after the run and the key so a resume finds the session it started | 4 |
+| `session` | the answer schema and its check. The door today is the launcher's one-shot (`harnessd --prompt --summary-json`), which is what a step's own process can reach: `Bridge::start` is a host-internal seam | reattach by package name, placement, the token budget | 1, early; the rest is 4 |
 | `prompt` | `Bridge::send` | nothing | 4 |
 | `check` | the `check` door | nothing. A workflow is not given the check boxes' key either | 4 |
 | `enqueue` | the merge queue and `wait-queue`. The queue keeps its own repair rounds | the outcome mapping: landed, rejected, rounds spent | 5 |
