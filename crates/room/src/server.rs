@@ -1385,10 +1385,7 @@ impl Server {
             now,
         );
         if let Response::Refused { why, .. } = response {
-            let why = format!(
-                "a line from `{}` was refused here ({why})",
-                message.author
-            );
+            let why = format!("a line from `{}` was refused here ({why})", message.author);
             eprintln!("room: {why}");
             return Some(why);
         }

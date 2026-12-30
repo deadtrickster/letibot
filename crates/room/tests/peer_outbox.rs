@@ -254,10 +254,11 @@ fn a_line_the_far_box_refuses_comes_back_to_the_seat_that_spoke_it() {
     let told = pushed
         .iter()
         .find(|m| m.text.contains("not delivered"))
-        .unwrap_or_else(|| panic!("the seat that spoke a refused line was told nothing: {pushed:?}"));
+        .unwrap_or_else(|| {
+            panic!("the seat that spoke a refused line was told nothing: {pushed:?}")
+        });
     assert!(
-        told.text
-            .contains("no seat on this box answers to it"),
+        told.text.contains("no seat on this box answers to it"),
         "the far box's own reason is what the seat reads: {}",
         told.text
     );

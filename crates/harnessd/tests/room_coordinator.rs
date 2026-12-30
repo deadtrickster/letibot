@@ -76,8 +76,8 @@ fn a_coordinators_own_session_can_rule_through_its_room_tool() {
     // The coordinator first, exactly as `cli::run` does it: the socket has to exist when
     // `Harness::open` builds the session's room link, and the session id has to be the arbiter's
     // before an event can be routed to it.
-    let coord = Coordinator::start(&arbiter, Arc::clone(&bell), None, Lan::Fixture)
-        .expect("a coordinator");
+    let coord =
+        Coordinator::start(&arbiter, Arc::clone(&bell), None, Lan::Fixture).expect("a coordinator");
     // And nothing of this run reaches the LAN. This test does not isolate `XDG_CONFIG_HOME`, so
     // the operator's cookie is readable here, and a coordinator that peered announced THIS box's
     // name from a socket that dies with the test — every peer that believed it cut its live link
