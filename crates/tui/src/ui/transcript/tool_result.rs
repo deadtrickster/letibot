@@ -571,10 +571,12 @@ pub(crate) fn tool_result_row_lines(
     // this is the reading of it.
     if let Some(file) = md_file.as_deref() {
         let at = rendered.len();
+        let body = crate::ui::transcript::markdown_card::body_of(payload_text);
         rendered.extend(crate::ui::transcript::markdown_card::tool_card(
             &it.item_id,
             file,
-            &crate::ui::transcript::markdown_card::body_of(payload_text),
+            &body,
+            crate::ui::transcript::markdown_card::starts_at(payload_text),
             at,
             w,
             ctx,

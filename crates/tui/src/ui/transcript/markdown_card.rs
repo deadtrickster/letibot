@@ -69,11 +69,98 @@ pub(crate) fn body_of(payload: &str) -> Vec<String> {
 
 /// One payload line without its `NNN| ` prefix, when it has one.
 fn strip_gutter(line: &str) -> &str {
+    gutter(line).map_or(line, |(_, rest)| rest)
+}
+
+/// One payload line's gutter and the text behind it: `   123| the line` -> `(123, "the line")`.
+fn gutter(line: &str) -> Option<(usize, &str)> {
     let head = line.trim_start();
     let digits = head.chars().take_while(char::is_ascii_digit).count();
-    match head.get(digits..).and_then(|r| r.strip_prefix("| ")) {
-        Some(rest) if digits > 0 => rest,
-        _ => line,
+    if digits == 0 {
+        return None;
+    }
+    let (number, rest) = head.split_at(digits);
+    let rest = rest.strip_prefix("| ")?;
+    Some((number.parse().ok()?, rest))
+}
+
+/// The document line the payload starts on: the number of its first gutter, 1 when no gutter says.
+/// A whole file and the head of one both answer 1; a `read` that started further in answers that
+/// line, which is the only thing that tells the card its first fence is not the fence it looks
+/// like. See [`render_body`].
+pub(crate) fn starts_at(payload: &str) -> usize {
+    payload
+        .lines()
+        .find(|l| !l.starts_with("[note] ") && !l.starts_with("[repaired] "))
+        .and_then(gutter)
+        .map_or(1, |(number, _)| number)
+}
+
+/// Whether a line is a fenced-block marker, and whether it names a language. Only an opening fence
+/// may name one, which is what makes the two readings of a marker distinguishable; a line indented
+/// more than three is text, and a backtick fence whose tail holds a backtick is no marker at all.
+fn fence_of(line: &str) -> Option<bool> {
+    let indent = line.len() - line.trim_start_matches(' ').len();
+    if indent > 3 {
+        return None;
+    }
+    let rest = &line[indent..];
+    let mark = rest.chars().next()?;
+    if mark != '`' && mark != '~' {
+        return None;
+    }
+    let run = rest.chars().take_while(|c| *c == mark).count();
+    if run < 3 {
+        return None;
+    }
+    let info = rest[run..].trim();
+    if mark == '`' && info.contains('`') {
+        return None;
+    }
+    Some(!info.is_empty())
+}
+
+/// The lines to RENDER, which are the document's lines minus one when the document was cut inside
+/// a fenced block. Such a payload hands the card the block's own marker as its first line, and a
+/// lexer with no memory of the lines above reads that as an OPENER: every heading, paragraph and
+/// list under it comes out as raw markdown inside one code block (the operator's
+/// `read artifactd/README.md 20 115`, 12-30).
+///
+/// The document says which marker it was. A document written the normal way names the language on
+/// an opening fence and leaves a closing one bare, so of the two readings - this marker opens, or
+/// this marker closes - the one that seats more of the named languages on openers is the
+/// document's. When that is the second reading, the top line closes a block nobody can see, and it
+/// is dropped from the render. The payload row above the card keeps it: that row is what the tool
+/// returned, and the count under the card is the payload's, not this slice's.
+///
+/// A marker that names a language is an opening one by definition and stays. When the fences say
+/// nothing either way - a document whose blocks are all unlabelled - the reading stays as it was,
+/// because guessing wrong here costs the same in both directions.
+pub(crate) fn render_body(body: &[String], first: usize) -> &[String] {
+    let on_a_bare_fence = body
+        .first()
+        .is_some_and(|line| fence_of(line) == Some(false));
+    if first <= 1 || !on_a_bare_fence {
+        return body;
+    }
+    let mut named: Vec<bool> = Vec::new();
+    for line in body {
+        if let Some(names_language) = fence_of(line) {
+            named.push(names_language);
+        }
+    }
+    let on_openers = |parity: usize| {
+        named
+            .iter()
+            .skip(parity)
+            .step_by(2)
+            .filter(|&&names_language| names_language)
+            .count()
+    };
+    if on_openers(1) > on_openers(0) {
+        &body[1..]
+    } else {
+        body
     }
 }
 
@@ -84,13 +171,14 @@ pub(crate) fn tool_card(
     item_id: &str,
     name: &str,
     body: &[String],
+    first: usize,
     at: usize,
     w: usize,
     ctx: &ItemCtx<'_>,
 ) -> Vec<String> {
     let cfg = ctx.cfg;
     let mut out = vec![header(name, body.len(), w, cfg)];
-    out.extend(excerpt(body, w, cfg));
+    out.extend(excerpt(body, first, w, cfg));
     if body.len() > EXCERPT_LINES {
         out.push(faint(
             &format!(
@@ -132,11 +220,11 @@ pub(crate) fn header(name: &str, lines: usize, w: usize, cfg: &RenderConfig) -> 
 /// The document's first lines as rano draws markdown: the same renderer, the same options and the
 /// same width rule an assistant reply's body goes through, so a heading here looks like a heading
 /// there.
-fn excerpt(body: &[String], w: usize, cfg: &RenderConfig) -> Vec<String> {
+fn excerpt(body: &[String], first: usize, w: usize, cfg: &RenderConfig) -> Vec<String> {
     let room = w.saturating_sub(INSET.len()).max(20);
     let mut at = cfg.clone();
     at.width = room;
-    let text = body
+    let text = render_body(body, first)
         .iter()
         .take(EXCERPT_LINES)
         .cloned()
