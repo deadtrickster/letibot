@@ -1002,8 +1002,48 @@ impl Cgroup2 {
                 t.pids = pids_in(base, &t.root);
                 Ok(t)
             }
-            Err(_) => Self::probe_under(&own_cgroup()?),
+            Err(_) => {
+                let own = own_cgroup()?;
+                match Self::probe_beside_delegated(&own) {
+                    Some(t) => Ok(t),
+                    None => Self::probe_under(&own),
+                }
+            }
         }
+    }
+
+    /// A tree rooted under the nearest ancestor whose `subtree_control` already offers the memory
+    /// controller and is ours to write: the root of the delegated user scope a gate step runs in,
+    /// filled with the leaf this process and its siblings share rather than empty. The leaf
+    /// cannot enable controllers with its processes in it, but the scope root beside it can hold a
+    /// tree of our own under it.
+    fn probe_beside_delegated(own: &Path) -> Option<Cgroup2> {
+        let fs = Path::new(CGROUP_FS);
+        let mut cur = own.parent();
+        while let Some(a) = cur {
+            if !a.starts_with(fs) || a == fs {
+                break;
+            }
+            let offered = std::fs::read_to_string(a.join("cgroup.subtree_control"))
+                .unwrap_or_default()
+                .split_whitespace()
+                .any(|c| c == "memory");
+            if offered && let Ok(mut t) = Self::probe_under(a) {
+                let root_has = std::fs::read_to_string(t.root.join("cgroup.controllers"))
+                    .unwrap_or_default()
+                    .split_whitespace()
+                    .any(|c| c == "memory");
+                if root_has {
+                    t.memory = Ok(());
+                    t.io = io_in(a, &t.root);
+                    t.pids = pids_in(a, &t.root);
+                    return Some(t);
+                }
+                let _ = std::fs::remove_dir_all(&t.root);
+            }
+            cur = a.parent();
+        }
+        None
     }
 
     /// The probe, against a chosen parent. Tests use this to build a tree that is a sibling of
@@ -3003,5 +3043,81 @@ mod tests {
         );
         assert_eq!(task_use_at(&dir.join("gone")), None, "a scope that is gone");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The gate's user scope: a step bash is moved into a leaf of the delegated scope and the
+    /// scope root's controllers are enabled there. A process sharing that leaf with a sibling —
+    /// cargo, nextest and the other tests of the step — still finds a memory-capable tree rooted
+    /// beside it under the scope root.
+    #[test]
+    fn a_tree_rooted_beside_a_delegated_scope_leaf_caps_memory() {
+        if std::env::var_os("LETIBOT_SCOPE_LEAF_HELPER").is_some() {
+            return;
+        }
+        #[cfg(not(target_os = "linux"))]
+        return;
+        #[cfg(target_os = "linux")]
+        {
+            let exe = std::env::current_exe().expect("this test binary");
+            let script = r#"line=$(cat /proc/self/cgroup)
+own=/sys/fs/cgroup${line#*:*:}
+mkdir -p "$own/step"
+echo $$ > "$own/step/cgroup.procs"
+for c in $(cat "$own/cgroup.controllers"); do echo "+$c" > "$own/cgroup.subtree_control" 2>/dev/null || true; done
+sleep 6 &
+LETIBOT_SCOPE_LEAF_HELPER=1 exec "@EXE@" --exact "exec::scope::tests::in_a_shared_scope_leaf_host_tree_caps_memory" --nocapture
+"#
+            .replace("@EXE@", &exe.display().to_string());
+            let out = match std::process::Command::new("systemd-run")
+                .args([
+                    "--user",
+                    "--scope",
+                    "-p",
+                    "Delegate=yes",
+                    "--quiet",
+                    "--",
+                    "sh",
+                    "-c",
+                ])
+                .arg(&script)
+                .output()
+            {
+                Ok(o) => o,
+                Err(_) => return,
+            };
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            if !text.contains("test result:") {
+                let skip = [
+                    "Failed to connect",
+                    "XDG_RUNTIME_DIR",
+                    "Failed to start transient scope",
+                    "not found",
+                ];
+                assert!(
+                    skip.iter().any(|w| text.contains(w)),
+                    "the delegated-scope helper did not run: {text}"
+                );
+                return;
+            }
+            assert!(out.status.success(), "in the delegated scope: {text}");
+            assert!(text.contains("1 passed"), "{text}");
+        }
+    }
+
+    #[test]
+    fn in_a_shared_scope_leaf_host_tree_caps_memory() {
+        if std::env::var_os("LETIBOT_SCOPE_LEAF_HELPER").is_none() {
+            return;
+        }
+        let tree = host_tree().expect("a host tree");
+        assert!(
+            tree.memory_caps().is_ok(),
+            "memory caps in a shared delegated leaf: {:?}",
+            tree.memory_caps()
+        );
     }
 }
