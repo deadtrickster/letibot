@@ -1,7 +1,6 @@
 //! A second `session/prompt` while one runs, on the lane the client asks for. ACP has no field for
-//! it, so the client says `_meta.letibot.delivery: "queue"`: the prompt is taken, the daemon runs it
-//! after the turn that is running, and the two answers arrive one per turn end - which is the whole
-//! reason the second prompt is refused on the steer lane instead.
+//! it, so the client says `_meta.letibot.delivery: "queue"`: the daemon runs it after the running
+//! turn, and the answers arrive one per turn end; the steer lane refuses the second prompt.
 
 mod support;
 

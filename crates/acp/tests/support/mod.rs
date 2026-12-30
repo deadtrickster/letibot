@@ -75,10 +75,9 @@ impl World {
         let root = root.canonicalize().expect("a canonical root");
         std::fs::create_dir_all(root.join("config/letibot")).expect("config dir");
         std::fs::create_dir_all(root.join("bin")).expect("the binary's directory");
-        // Nothing of the operator's may reach this session: a key in their `providers.toml` would
-        // decide what answers, and their models catalogue what a turn costs. Both are scratch.
-        // SAFETY: each client script is one test in its own binary, and these are set before the
-        // daemon, any thread that reads config, or the adapter exists.
+        // Nothing of the operator's may reach this session: a key in `providers.toml` decides what
+        // answers and the models catalogue what a turn costs. SAFETY: each client script is one test
+        // in its own binary, and these are set before the daemon, any config reader, or the adapter.
         unsafe {
             std::env::set_var("HOME", &root);
             std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
