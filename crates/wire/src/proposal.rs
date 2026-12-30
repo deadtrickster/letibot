@@ -1,13 +1,6 @@
-//! Proposals: text the model offers for the person to accept or edit before it is used, written as
-//! a ```proposal fence. The person's Done, accepted and restored lines are built here, so every
-//! head sends the model the same bytes; the corpus's `proposal` family pins them.
-//!
-//! Versions are not stored anywhere new. v1 is the fence; every later version is the final text
-//! of a Done or Restore message the person sent after it, read back off the transcript.
-//!
-//! A media proposal (a picture, an SVG, a diagram, a CAD part) is an edit of something the chat
-//! already versions. Its lines name the content's versions and carry no text: the bytes live in
-//! the version store, and the person's own edit is told as a short summary.
+//! Proposals: text the model offers for the person to accept or edit, written as a ```proposal
+//! fence. The person's Done, accepted and restored lines are built here so every head sends the
+//! same bytes; a media proposal's lines name the content's versions and carry no text.
 
 use std::collections::BTreeMap;
 
