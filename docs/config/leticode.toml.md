@@ -394,6 +394,8 @@ Environment variables handed to every gate step, on this machine or the gate hos
 | `LETIBOT_CALIBRATION` | absolute path | $HOME/.local/share/letibot/calibration | project only | the calibration directory the steps read (`context_claim_sentences.tsv`) |
 | `LETIBOT_COMPLETION_URL` | HOST:PORT | 127.0.0.1:8080 | project only | the model server the live tests ask, as host:port with no scheme |
 | `LETIBOT_MODEL_ALIAS` | word | qwen-3.8-flash-next | project only | the model alias the live tests name when asking the server's /props |
+| `LETIBOT_TEST_CHROME` | word | unset | project only | the gate's word for the two screen tests that launch a headless browser: any value lets them run where Chrome is installed |
+| `LETIBOT_SCREEN_BROWSER` | absolute path | the first Chrome found | project only | the browser executable the screen tool launches (its discovery tries this first) |
 
 ## `[queue.claude]`
 

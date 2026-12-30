@@ -92,12 +92,14 @@ use crate::leticode_config::LeticodeConfig;
 
 /// The environment names a project's `[queue] gate_env` may set: the apparatus a gate's steps
 /// measure against, and nothing that opens a door or moves the gate's own knobs.
-pub const GATE_ENV_NAMES: [&str; 5] = [
+pub const GATE_ENV_NAMES: [&str; 7] = [
     "LETIBOT_VOCAB_GGUF",
     "LETIBOT_GLM_GGUF",
     "LETIBOT_CALIBRATION",
     "LETIBOT_COMPLETION_URL",
     "LETIBOT_MODEL_ALIAS",
+    "LETIBOT_TEST_CHROME",
+    "LETIBOT_SCREEN_BROWSER",
 ];
 
 /// What a red target sets in motion.
@@ -520,7 +522,11 @@ fn gate_env_of(
                 path.display()
             ));
         }
-        if (name.ends_with("_GGUF") || name == "LETIBOT_CALIBRATION") && !text.starts_with('/') {
+        if (name.ends_with("_GGUF")
+            || name == "LETIBOT_CALIBRATION"
+            || name == "LETIBOT_SCREEN_BROWSER")
+            && !text.starts_with('/')
+        {
             return Err(format!(
                 "{}: [queue.gate_env] `{name}` = {text:?} is a path on the gate machine and must \
                  be absolute",
@@ -1628,11 +1634,29 @@ mod gate_env_tests {
         }
         let (dir, repo) = file(&doc);
         let s = parse(&dir.join("leticode.toml")).unwrap_or_else(|why| panic!("{why}\n{doc}"));
-        assert_eq!(s.gate_env.len(), 5);
+        assert_eq!(s.gate_env.len(), 7);
         LeticodeConfig::load(&dir.join("leticode.toml")).unwrap_or_else(|why| {
             panic!("the model's reader refused the documented table: {why}\n{doc}")
         });
         let _ = std::fs::remove_dir_all(dir);
         let _ = repo;
+    }
+
+    #[test]
+    fn gate_env_may_name_the_screen_apparatus() {
+        let (dir, repo) = file(
+            "[queue.gate_env]\nLETIBOT_TEST_CHROME = \"1\"\n\
+             LETIBOT_SCREEN_BROWSER = \"/home/dead/.local/bin/google-chrome\"\n",
+        );
+        let s = for_repository(&repo).unwrap();
+        assert_eq!(
+            s.gate_env.get("LETIBOT_TEST_CHROME").map(String::as_str),
+            Some("1")
+        );
+        assert_eq!(
+            s.gate_env.get("LETIBOT_SCREEN_BROWSER").map(String::as_str),
+            Some("/home/dead/.local/bin/google-chrome")
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
