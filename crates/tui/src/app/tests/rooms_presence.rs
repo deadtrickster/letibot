@@ -137,3 +137,53 @@ fn a_seat_held_on_a_permission_card_is_marked_from_its_kind_not_its_words() {
         rows.join("\n")
     );
 }
+
+/// The three rows a person does not chat with, in the shapes the coordinator sends them: its own
+/// session, a seat that last spoke days ago (still connected, `provider error` for five days), and
+/// a package that finished. None is listed by default; the roster key lists all of them, the
+/// folded connected seats before the offline one.
+#[test]
+fn the_member_column_folds_the_rows_that_are_not_chat_targets() {
+    let mut a = opened(1_000);
+    reply(a, rooms_reply(&[("host", 5, 0, 0)]));
+    reply(
+        a,
+        json!({"type": "roster", "room": "host", "rows": [
+            {"name": "operator", "kind": "operator", "connected": true, "project": "", "label": ""},
+            {"name": "s-room-lab2x1-0a52", "kind": "session", "connected": true, "infra": true,
+             "project": "", "label": "", "seat": {"state": "in_turn", "connected": true,
+             "says": "in turn 2m", "doing": ""}},
+            {"name": "arangodb", "kind": "session", "connected": true, "gone": true,
+             "project": "", "label": "", "seat": {"state": "provider_error", "connected": true,
+             "says": "provider error 5d", "doing": ""}},
+            {"name": "s-pkg", "kind": "session", "connected": false, "project": "", "label": ""},
+        ]}),
+    );
+    let rows = screen(&mut a, 140);
+    let all = rows.join("\n");
+    assert!(
+        row_with(&rows, "● op operator").contains("operator"),
+        "{all}"
+    );
+    for folded in ["s-room-lab2x1-0a52", "arangodb", "s-pkg"] {
+        assert!(!all.contains(folded), "{folded} is folded away:\n{all}");
+    }
+    // The number on top is the number of rows under it, and what is folded says so and names the key.
+    assert!(all.contains("1 here"), "{all}");
+    assert!(row_with(&rows, "+3 hidden").contains("z lists"), "{all}");
+
+    a.key(Key::Char('z'));
+    let rows = screen(&mut a, 140);
+    let all = rows.join("\n");
+    let at = |n: &str| rows.iter().position(|r| r.contains(n)).unwrap();
+    assert!(
+        at("arangodb") < at("s-room-lab2x1-0a52"),
+        "the folded seats are named, by name:\n{all}"
+    );
+    assert!(
+        at("s-room-lab2x1-0a52") < at("s-pkg"),
+        "the connected ones before the offline one:\n{all}"
+    );
+    assert!(!all.contains("+3 hidden"), "{all}");
+    assert!(all.contains("z hides them again"), "{all}");
+}

@@ -1226,7 +1226,7 @@ fn the_roster_column_shows_connected_members_with_markers_by_default() {
         "{all}"
     );
     assert!(row_with(&rows, "gk").contains("● q gk"), "{all}");
-    assert!(row_with(&rows, "+1 offline").contains("r lists"), "{all}");
+    assert!(row_with(&rows, "+1 hidden").contains("z lists"), "{all}");
     assert!(!all.contains('○'), "offline is a count: {all}");
     // Connected members come first, by name.
     let at = |n: &str| rows.iter().position(|r| r.contains(n)).unwrap();

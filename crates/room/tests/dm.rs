@@ -442,6 +442,159 @@ fn who_lists_live_seats_only_and_all_adds_the_hidden_ones() {
     );
 }
 
+/// The default `who` is the seats a person chats with: the room's own coordinator session and a
+/// seat nobody has heard from for a day are not among them, whatever state they last reported.
+/// `all` answers every one, and a row carries `infra` and `gone` so a listing folds the same two
+/// without re-deriving them. A seat idle five days with a file list on it read as a live worker.
+#[test]
+fn the_default_who_is_the_seats_a_person_chats_with() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let me = seat(&server, "s-asker", A, Seat::Session);
+    let infra = seat(
+        &server,
+        "s-room-lab2x1-h-khaprov-com-0a52d0ea",
+        A,
+        Seat::Session,
+    );
+    let idle = seat(&server, "s-arangodb", A, Seat::Session);
+    let broken = seat(&server, "s-exit", A, Seat::Session);
+    let rano = seat(&server, "s-rano", A, Seat::Session);
+    let pkg = seat(&server, "s-pkg", A, Seat::Session);
+    tell(
+        &me,
+        vec![
+            top("s-asker", "asker"),
+            top("s-rano", "rano"),
+            top("s-pkg", "pkg"),
+        ],
+    );
+
+    // Every one of these seats is CONNECTED and its daemon is reporting this second: what is old
+    // is the last thing that happened on it, which is the only age the room has.
+    let now = letibot_room::server::now_ms();
+    let hour = 3_600_000_u64;
+    let report = |s: &Seated, facts: letibot_room::seat::SeatFacts| {
+        assert!(
+            matches!(
+                s.call(Request::Seat {
+                    facts,
+                    root: String::new(),
+                }),
+                Response::Seated { .. }
+            ),
+            "the seat reports its facts"
+        );
+    };
+    let quiet_since = |ago: u64| letibot_room::seat::SeatFacts {
+        idle_since_ms: Some(now - ago),
+        last_call: Some(letibot_room::seat::Call {
+            ok: true,
+            at_ms: now - ago,
+            error: String::new(),
+        }),
+        ..letibot_room::seat::SeatFacts::default()
+    };
+    report(
+        &infra,
+        letibot_room::seat::SeatFacts {
+            idle_since_ms: Some(now),
+            ..letibot_room::seat::SeatFacts::default()
+        },
+    );
+    report(&idle, quiet_since(130 * hour));
+    // The other shape of the same week: the last model call failed and nothing retried it, so the
+    // seat still says `provider error` and reads as a worker stuck on a red thing.
+    report(
+        &broken,
+        letibot_room::seat::SeatFacts {
+            idle_since_ms: Some(now - 139 * hour),
+            last_call: Some(letibot_room::seat::Call {
+                ok: false,
+                at_ms: now - 139 * hour,
+                error: "503 upstream unavailable".into(),
+            }),
+            ..letibot_room::seat::SeatFacts::default()
+        },
+    );
+    report(
+        &rano,
+        letibot_room::seat::SeatFacts {
+            turn_since_ms: Some(now - 5_000),
+            ..letibot_room::seat::SeatFacts::default()
+        },
+    );
+
+    // The package finished, which is its connection closing. `all` says so out loud instead of
+    // the row leaving the room's memory.
+    drop(pkg);
+    wait_until("the package's seat reads as stopped", || {
+        match me.call(Request::Who { all: true }) {
+            Response::Who { rows, .. } => rows.iter().any(|r| r.id == "s-pkg" && !r.connected),
+            other => panic!("who all: {other:?}"),
+        }
+    });
+
+    let live = match me.call(Request::Who { all: false }) {
+        Response::Who { rows, you } => {
+            assert_eq!(you, "s-asker");
+            rows
+        }
+        other => panic!("who: {other:?}"),
+    };
+    let ids: Vec<&str> = live.iter().map(|r| r.id.as_str()).collect();
+    assert!(
+        ids.contains(&"s-rano"),
+        "a seat in a turn is listed: {ids:?}"
+    );
+    assert!(
+        !ids.iter().any(|id| id.starts_with("s-room-")),
+        "the room's own coordinator session is nobody to chat with: {ids:?}"
+    );
+    assert!(!ids.contains(&"s-arangodb"), "idle 130h: {ids:?}");
+    assert!(!ids.contains(&"s-exit"), "provider error 139h ago: {ids:?}");
+    assert!(!ids.contains(&"s-pkg"), "the finished package: {ids:?}");
+
+    let all = match me.call(Request::Who { all: true }) {
+        Response::Who { rows, .. } => rows,
+        other => panic!("who all: {other:?}"),
+    };
+    let all_ids: Vec<&str> = all.iter().map(|r| r.id.as_str()).collect();
+    for want in [
+        "s-room-lab2x1-h-khaprov-com-0a52d0ea",
+        "s-arangodb",
+        "s-exit",
+        "s-pkg",
+        "s-rano",
+    ] {
+        assert!(
+            all_ids.contains(&want),
+            "`{want}` is still on the box: {all_ids:?}"
+        );
+    }
+
+    // The two verdicts ride the row, so every listing - the head's roster column, a chat's agents
+    // pane, the web's seat list - folds the same two on one answer rather than three guesses.
+    let drawn = |id: &str| {
+        let row = all
+            .iter()
+            .find(|r| r.id == id)
+            .unwrap_or_else(|| panic!("`{id}` is listed with all: {all_ids:?}"));
+        serde_json::to_value(row).expect("a row draws")
+    };
+    assert_eq!(
+        drawn("s-room-lab2x1-h-khaprov-com-0a52d0ea")["infra"],
+        serde_json::json!(true)
+    );
+    assert_eq!(drawn("s-rano")["infra"], serde_json::json!(false));
+    assert_eq!(drawn("s-arangodb")["gone"], serde_json::json!(true));
+    assert_eq!(drawn("s-exit")["gone"], serde_json::json!(true));
+    assert_eq!(drawn("s-rano")["gone"], serde_json::json!(false));
+    // A seat whose daemon has never reported a thing has no age, and an unknown is not an age:
+    // the caller's own row, silent since it connected, is not gone.
+    assert_eq!(drawn("s-asker")["gone"], serde_json::json!(false));
+}
+
 /// A dm thread is between the two people in it. A `say` that names a third stays refused rather
 /// than being handed to the thread's other party - which is the second way a dm to a bridge was
 /// stored against an unrelated session.
