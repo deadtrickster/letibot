@@ -1706,17 +1706,18 @@ const STUB_BUSY_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
 #[cfg(unix)]
 const EXEC_BUSY_BUDGET: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// `cmd.spawn()` retried while the kernel answers `ETXTBSY`, the wait doubling from 2 ms to 50 ms
-/// until `deadline`. Any other error comes back at once.
+/// The retry every `ETXTBSY` guard shares: `run` again while the kernel answers that the file is
+/// busy, the wait doubling from 2 ms to 50 ms until `deadline`. Any other error comes back at once.
+/// A run refused this way never forked, so the retry starts nothing twice.
 #[cfg(unix)]
-fn spawn_until(
-    cmd: &mut std::process::Command,
+fn retry_busy<T>(
+    mut run: impl FnMut() -> std::io::Result<T>,
     deadline: std::time::Instant,
-) -> std::io::Result<std::process::Child> {
+) -> std::io::Result<T> {
     let mut backoff = std::time::Duration::from_millis(2);
     loop {
-        match cmd.spawn() {
-            Ok(child) => return Ok(child),
+        match run() {
+            Ok(ran) => return Ok(ran),
             Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
                 let now = std::time::Instant::now();
                 if now >= deadline {
@@ -1730,11 +1731,29 @@ fn spawn_until(
     }
 }
 
+/// `cmd.spawn()` retried while the kernel answers `ETXTBSY`.
+#[cfg(unix)]
+fn spawn_until(
+    cmd: &mut std::process::Command,
+    deadline: std::time::Instant,
+) -> std::io::Result<std::process::Child> {
+    retry_busy(|| cmd.spawn(), deadline)
+}
+
 /// Run a file a test has just written: the `ETXTBSY` a fork leaves behind, holding the descriptor it
 /// inherited, is waited out rather than failed on. See [`write_exec`].
 #[cfg(unix)]
 pub fn spawn_exec(cmd: &mut std::process::Command) -> std::io::Result<std::process::Child> {
     spawn_until(cmd, std::time::Instant::now() + EXEC_BUSY_BUDGET)
+}
+
+/// [`spawn_exec`] for a process a test starts through a function that builds the command and spawns
+/// it inside itself — `Proc::start` is one. The file the fixture wrote is the same file, so the same
+/// fork can be holding its descriptor when that start runs, and the same wait applies: a caller
+/// outside this crate cannot reach [`spawn_exec`] without owning the [`std::process::Command`].
+#[cfg(unix)]
+pub fn start_exec<T>(start: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    retry_busy(start, std::time::Instant::now() + EXEC_BUSY_BUDGET)
 }
 
 /// The fake `harnessd` a test starts in a daemon's place: it binds and accepts on its socket, and
@@ -1871,6 +1890,60 @@ mod tests {
             "spawn_exec answered in {waited:?}, before the holder can have let go of it"
         );
         assert_eq!(holder.wait().expect("the holder exits").code(), Some(0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The same guard for a start the caller does not spell as a `spawn` — here a `Command::status`,
+    /// which forks and waits inside itself, as `Proc::start` does. An error that is not `ETXTBSY`
+    /// comes back from the attempt that met it rather than being waited on.
+    #[test]
+    fn a_busy_start_the_caller_wraps_is_waited_out_and_any_other_error_is_not() {
+        let dir = std::env::temp_dir().join(format!("letibot-start-exec-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a directory for the stub");
+        let stub = dir.join("busy");
+        write_exec(&stub, BODY.as_bytes());
+
+        let f = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&stub)
+            .expect("a write descriptor on the stub");
+        // SAFETY: as above — `F_SETFD` with a zero, on a descriptor this test owns.
+        unsafe { libc::fcntl(f.as_raw_fd(), libc::F_SETFD, 0) };
+        let mut holder = std::process::Command::new("sleep")
+            .arg("0.3")
+            .spawn()
+            .expect("a holder to fork");
+        drop(f);
+
+        let began = Instant::now();
+        let ran = start_exec(|| {
+            std::process::Command::new(&stub)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+        })
+        .expect("the busy start is waited out, not failed on");
+        assert_eq!(ran.code(), Some(0), "the stub ran, and late");
+        assert!(
+            began.elapsed() >= Duration::from_millis(50),
+            "start_exec answered in {:?}, before the holder can have let go of it",
+            began.elapsed()
+        );
+        assert_eq!(holder.wait().expect("the holder exits").code(), Some(0));
+
+        let attempts = std::cell::Cell::new(0);
+        let other: std::io::Result<()> = start_exec(|| {
+            attempts.set(attempts.get() + 1);
+            Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+        });
+        assert_eq!(other.unwrap_err().kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(
+            attempts.get(),
+            1,
+            "an error that is not `ETXTBSY` is not waited on"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

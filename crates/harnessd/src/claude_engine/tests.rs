@@ -375,15 +375,20 @@ fn the_handshake_is_the_first_line_a_process_reads() {
     };
     let ring: Ring = Arc::new(|| {});
     let say: Say = Arc::new(|_| {});
-    let proc = Proc::start(
-        &program,
-        &dir,
-        &launch,
-        std::env::vars_os(),
-        ring,
-        say,
-        Default::default(),
-    )
+    // The guard for a file this thread has just copied: a fork another test thread made while the
+    // copy was open holds its write descriptor until that fork's own exec, and the exec of it is
+    // `ETXTBSY` in that window. `Proc::start` fails before it forks, so a retry starts nothing twice.
+    let proc = letibot_tools::testing::start_exec(|| {
+        Proc::start(
+            &program,
+            &dir,
+            &launch,
+            std::env::vars_os(),
+            ring.clone(),
+            say.clone(),
+            Default::default(),
+        )
+    })
     .expect("the fake starts");
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
@@ -1196,15 +1201,18 @@ fn a_process_that_dies_leaves_its_last_stderr_lines_sans_any_key() {
     };
     let ring: Ring = Arc::new(|| {});
     let say: Say = Arc::new(|_| {});
-    let mut proc = Proc::start(
-        &program,
-        &dir,
-        &launch,
-        std::env::vars_os(),
-        ring,
-        say,
-        Default::default(),
-    )
+    // `start_exec`, as in the handshake test: the copied fake is busy to a sibling's fork.
+    let mut proc = letibot_tools::testing::start_exec(|| {
+        Proc::start(
+            &program,
+            &dir,
+            &launch,
+            std::env::vars_os(),
+            ring.clone(),
+            say.clone(),
+            Default::default(),
+        )
+    })
     .expect("the fake starts");
     proc.write(&user_line("FAKE-DIE"))
         .expect("the words are written");
@@ -1292,22 +1300,25 @@ fn a_process_started_with_a_billing_variable_in_its_inheritance_does_not_see_it(
         max_turns: None,
     };
     // HOME is passed on purpose: other tests move the process's own under the env lock.
-    let inherited = std::env::vars_os().chain([
+    let extra: [(OsString, OsString); 3] = [
         ("ANTHROPIC_API_KEY".into(), "sk-fake-not-a-key".into()),
         ("CLAUDE_CODE_OAUTH_TOKEN".into(), "tok-fake".into()),
         ("HOME".into(), "/home/fake-operator".into()),
-    ]);
+    ];
     let ring: Ring = Arc::new(|| {});
     let say: Say = Arc::new(|_| {});
-    let proc = Proc::start(
-        &program,
-        &dir,
-        &launch,
-        inherited,
-        ring,
-        say,
-        Default::default(),
-    )
+    // `start_exec`, as in the handshake test: the copied fake is busy to a sibling's fork.
+    let proc = letibot_tools::testing::start_exec(|| {
+        Proc::start(
+            &program,
+            &dir,
+            &launch,
+            std::env::vars_os().chain(extra.clone()),
+            ring.clone(),
+            say.clone(),
+            Default::default(),
+        )
+    })
     .expect("the fake starts");
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
