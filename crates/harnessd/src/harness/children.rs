@@ -3225,7 +3225,9 @@ pub(crate) const VM_BUILD_BRIEF: &str = "[how to build here] This session's tool
      tree you were given, one crate at a time (`cargo test -p <crate> --lib <filter>`) - the \
      guest's memory holds a crate's test binaries and not the whole workspace's. A host job is not \
      the way round a build: not through `host`, not `firecode` from inside the guest, and not \
-     `nohup`.";
+     `nohup`. Your commits leave the guest only when the VM stops, so to have them checked while \
+     you are still running, call `sync_out` - it fast-forwards the host worktree you were cut from \
+     to your branch tip - and run the check there.";
 
 /// The line a child's brief carries about the machine its tools run on, or `None` for a child on
 /// this box. [`Config::in_a_guest`] is the one spelling of that question - a placement added later

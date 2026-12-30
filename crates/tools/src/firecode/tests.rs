@@ -1803,3 +1803,136 @@ fn a_session_that_ran_no_turn_asks_firecode_for_no_copy_out() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The door's own fixture: a host worktree on a branch of its own, its copy, and a stub whose
+/// `in` arm runs the guest's command on this box IN the copy - which is what makes the door's
+/// two halves real at once, a git command in the copy and a git command on the host.
+fn sync_fixture(name: &str) -> (PathBuf, PathBuf, FirecodeBackend) {
+    let root = tmp(name);
+    let src = root.join("src");
+    file(&src.join("a.txt"), 10);
+    git_in(&src, &["init", "-q", "-b", "pk/topic"]);
+    git_in(&src, &["add", "-A"]);
+    git_in(&src, &["commit", "-qm", "base"]);
+    let arms = format!(
+        "{HAPPY}\nin) cd \"$5\" && sh -c \"$6\" ;;\n\
+         down) mkdir -p \"$ROOT/runs/r1\"; echo none > \"$ROOT/runs/r1/copy_out\"; exit 0 ;;"
+    );
+    let bin = stub_firecode(&root.join("fc"), &arms);
+    let b =
+        FirecodeBackend::up(&spec_with(&src, &root.join("cache"), &bin)).expect("the VM is placed");
+    (src, root.join("cache").join("child"), b)
+}
+
+/// Work one guest commit, on the branch the copy was cut on.
+fn guest_commits(copy: &Path, name: &str, body: &str) -> String {
+    std::fs::write(copy.join(name), format!("{body}\n")).unwrap();
+    git_in(copy, &["add", "-A"]);
+    git_in(copy, &["commit", "-qm", body]);
+    git_in(copy, &["rev-parse", "HEAD"])
+}
+
+/// The door exists because a check reads the HOST worktree: the guest's commit is in that tree,
+/// files and all, while its VM is still up - and the second call has nothing left to carry.
+#[test]
+fn the_door_advances_the_host_worktree_to_the_guests_commit() {
+    let _alone = DOWN_ALL.lock().unwrap_or_else(|e| e.into_inner());
+    let (src, copy, b) = sync_fixture("sync-out");
+    let base = git_in(&src, &["rev-parse", "HEAD"]);
+    let head = guest_commits(&copy, "work.txt", "guest work");
+
+    let s = b.carry_branch_out().expect("the door carried the branch");
+    assert_eq!(s.branch, "pk/topic", "{s:?}");
+    assert_eq!(s.from, base, "{s:?}");
+    assert_eq!(s.to, head, "{s:?}");
+    assert_eq!(s.commits, 1, "{s:?}");
+    assert!(!s.dirty, "{s:?}");
+    assert_eq!(s.worktree, src, "the answer names the tree it moved");
+    // The tree a check reads, not only the ref it points at.
+    assert_eq!(git_in(&src, &["rev-parse", "HEAD"]), head);
+    assert_eq!(
+        std::fs::read_to_string(src.join("work.txt")).expect("the guest's file"),
+        "guest work\n"
+    );
+    // Nothing of the door is left in the host's refs or beside the copy.
+    assert!(
+        !git_in(&src, &["show-ref"]).contains(keep::SYNC_REF),
+        "the staging ref outlived the call"
+    );
+    assert!(
+        !copy.with_file_name("child.sync.bundle").exists(),
+        "the bundle outlived the call"
+    );
+
+    // The same call again: the host already has it, and it says so without moving anything.
+    let again = b
+        .carry_branch_out()
+        .expect("a call with nothing to carry is answered");
+    assert_eq!(again.commits, 0, "{again:?}");
+    assert_eq!(again.to, head, "{again:?}");
+}
+
+/// The rule the door exists to keep: a host branch that moved in its own direction is REFUSED,
+/// with the reason, and the host worktree is byte-for-byte what it was. Nothing is merged here.
+#[test]
+fn the_door_refuses_a_host_branch_that_moved_and_changes_nothing() {
+    let _alone = DOWN_ALL.lock().unwrap_or_else(|e| e.into_inner());
+    let (src, copy, b) = sync_fixture("sync-out-moved");
+    let head = guest_commits(&copy, "work.txt", "guest work");
+    // The host branch takes a commit of its own: the same branch, a different history.
+    std::fs::write(src.join("host.txt"), "host work\n").unwrap();
+    git_in(&src, &["add", "-A"]);
+    git_in(&src, &["commit", "-qm", "host work"]);
+    let host_tip = git_in(&src, &["rev-parse", "HEAD"]);
+
+    let e = b
+        .carry_branch_out()
+        .expect_err("a moved host branch was not refused");
+    assert!(e.contains("moved"), "{e}");
+    assert!(e.contains(keep::short(&host_tip)), "{e}");
+    assert!(e.contains(keep::short(&head)), "{e}");
+    assert_eq!(
+        git_in(&src, &["rev-parse", "HEAD"]),
+        host_tip,
+        "the host branch moved anyway"
+    );
+    assert!(
+        !src.join("work.txt").exists(),
+        "the guest's file landed anyway"
+    );
+    assert!(
+        git_in(&src, &["status", "--porcelain"]).is_empty(),
+        "the refusal left the host worktree dirty"
+    );
+    assert!(
+        !git_in(&src, &["show-ref"]).contains(keep::SYNC_REF),
+        "the staging ref outlived the refusal"
+    );
+    assert!(
+        !copy.with_file_name("child.sync.bundle").exists(),
+        "the bundle outlived the refusal"
+    );
+    let _ = b;
+}
+
+/// A guest that switched branch is not carrying that branch into the host's: the door names both
+/// and refuses, because the host's branch is the one a check reads.
+#[test]
+fn the_door_refuses_a_guest_that_switched_branch() {
+    let _alone = DOWN_ALL.lock().unwrap_or_else(|e| e.into_inner());
+    let (src, copy, b) = sync_fixture("sync-out-branch");
+    git_in(&copy, &["checkout", "-q", "-b", "side"]);
+    guest_commits(&copy, "work.txt", "side work");
+
+    let e = b
+        .carry_branch_out()
+        .expect_err("a foreign branch was not refused");
+    assert!(e.contains("`side`"), "{e}");
+    assert!(e.contains("`pk/topic`"), "{e}");
+    assert_eq!(
+        git_in(&src, &["rev-parse", "HEAD"]),
+        git_in(&src, &["rev-parse", "pk/topic"]),
+        "the host branch moved"
+    );
+    let _ = b;
+}

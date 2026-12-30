@@ -50,6 +50,8 @@ pub mod scenario;
 pub mod screen;
 pub mod session_self;
 pub mod skill;
+/// `sync_out`: the door a VM seat calls to carry its commits into the host worktree now.
+pub mod sync_out;
 pub mod task;
 pub mod todo;
 pub mod transcript;

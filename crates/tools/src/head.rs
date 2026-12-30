@@ -86,6 +86,8 @@ fn build_schemas() -> Vec<ToolSchema> {
         .expect("the intent tools register once");
     reg.register(Box::new(builtins::host::Host))
         .expect("host registers once");
+    reg.register(Box::new(builtins::sync_out::SyncOut))
+        .expect("sync_out registers once");
     reg.register(Box::new(builtins::harness_view::HarnessView::new(
         Arc::new(builtins::harness_view::NoFacts),
     )))

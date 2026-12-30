@@ -3266,6 +3266,14 @@ impl Harness {
                 true => registry.register(Box::new(letibot_tools::builtins::host::Host)),
                 false => Ok(()),
             })
+            // `sync_out`: the other way a VM seat reaches this box, and a narrower one - it runs
+            // no command, it carries the session's own branch into the worktree it was cut from.
+            // Seated with `in_a_guest`, the one spelling of that question, so the registry and the
+            // role table cannot disagree about who has the door.
+            .and_then(|_| match cfg.in_a_guest() {
+                true => registry.register(Box::new(letibot_tools::builtins::sync_out::SyncOut)),
+                false => Ok(()),
+            })
             // The runner goes in with the listing: a parent's `job_list` shows what its RUNNING
             // children hold, and only the runner knows which children are still here.
             .and_then(|_| {
@@ -6473,6 +6481,19 @@ pub(crate) fn role_for_seat(seat: Seat, cfg: &Config) -> Role {
     {
         r.tools
             .push(letibot_tools::builtins::host::HOST_TOOL.into());
+        r.max_tools += 1;
+    }
+    // `sync_out`: the other door out of a VM seat, and a narrower one - it runs no command on this
+    // box, it carries the session's own branch into the host worktree the copy was cut from, so a
+    // check there can judge commits the VM is still holding. Seated with the tools that MAKE
+    // commits: a seat that can neither shell nor write has nothing of its own to carry out.
+    if cfg.in_a_guest()
+        && cfg.allow_bash
+        && !matches!(seat, Seat::Runner | Seat::NotesKeeper)
+        && r.tools.iter().any(|t| t == "bash" || t == "write")
+    {
+        r.tools
+            .push(letibot_tools::builtins::sync_out::SYNC_OUT_TOOL.into());
         r.max_tools += 1;
     }
     // `web_search` is seated only when something is behind it, and a subagent inherits that. Conditional because a
