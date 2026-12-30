@@ -5,18 +5,14 @@ use std::time::Duration;
 
 use letibot_testenv::{EnvGuard, command, daemon, isolate};
 
-/// How long a test here waits for the env lock before it FAILS and names the lock. Every acquisition
-/// the two lock-shaped tests make is bounded by it: a regression that deadlocks fails in seconds
-/// instead of hanging until the harness kills the binary (measured on lab1x1: two of these ran
-/// past 60 s to the 1 h timeout).
+/// How long a test here waits for the env lock before it FAILS and names the lock. Every
+/// acquisition the two lock-shaped tests make is bounded by it: a regression deadlocks and fails
+/// in seconds instead of hanging until the harness kills the binary.
 const BOUND: Duration = Duration::from_secs(10);
 
-/// One test of this file at a time. They share one process-wide lock, and `the_read_side_…` holds
-/// the READ side across a wait of its own: on Linux the lock is write-preferring, so a reader that
-/// arrives while a writer WAITS blocks behind it, and a sibling test's `EnvGuard::lock()` would pin
-/// that reader - and, through it, the test waiting on the reader (measured on lab1x1: two of these
-/// hung to the 1 h timeout). Alone, each test is the lock's only user, which is the only condition
-/// under which "two readers overlap" can be measured.
+/// One test of this file at a time: they share one process-wide lock, and `the_read_side_...`
+/// holds the READ side across a wait. On Linux the lock is write-preferring, so a sibling's
+/// `EnvGuard::lock()` would pin that reader; alone, each test is the lock's only user.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 fn alone() -> MutexGuard<'static, ()> {
@@ -87,8 +83,7 @@ fn the_guard_puts_back_what_it_changed() {
 
 /// The shared side: two readers hold the environment at once, and a writer waits for all of them.
 /// The readers are on different threads on purpose - taking the read side twice on one thread is
-/// the recursive read the standard library warns can deadlock behind a waiting writer. Every wait
-/// here is bounded by [`BOUND`]: a regression says "within the bound" and fails, it does not hang.
+/// the recursive read the standard library warns can deadlock. Every wait is bounded by [`BOUND`].
 #[test]
 fn the_read_side_is_shared_and_a_writer_waits_for_every_reader() {
     use std::sync::mpsc;
@@ -150,8 +145,7 @@ fn isolate_takes_the_doors_off_and_moves_the_xdg_dirs() {
     assert_eq!(config, Some(dir.join("config")));
 }
 
-/// The bounded doors answer `None` instead of hanging when the lock is held, and take it when it
-/// is free: the shape the tests above rely on, measured rather than assumed.
+/// The doors answer `None` instead of hanging when the lock is held, and take it when it is free.
 #[test]
 fn the_bounded_doors_give_up_rather_than_hang() {
     let _alone = alone();
