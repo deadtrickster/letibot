@@ -1434,6 +1434,20 @@ impl Harness {
             .backend
             .scratch_dir()
             .map(std::path::PathBuf::from);
+        // A session a STOP closed is not brought back by a later daemon: the close ended its
+        // children, its jobs and its monitors, so what the gone daemon's rows still show as
+        // running was settled on purpose rather than interrupted. Restoring it is what put a
+        // stopped session back to work - taking turns and asking permissions - in a daemon whose
+        // live session already holds the same worktree. The queued prompts and disclosures above
+        // are attached anyway: those are the person's words, not the gone daemon's work.
+        if let Some(why) = self.closed_by_a_stop() {
+            eprintln!(
+                "  {} · restart: nothing is restored - it was closed ({why}); a later daemon does \
+                 not bring back what its close ended",
+                self.cfg.session_id
+            );
+            return None;
+        }
         // Before anything about a restart, the settlements THIS daemon dropped: this is the door every open
         // passes through, and its own ring is what turns a queued settlement into a turn. The count is kept
         // because a settlement nobody was told about is one thing that makes an empty restart a TURN.

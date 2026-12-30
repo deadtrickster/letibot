@@ -2287,6 +2287,23 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
             continue;
         };
         let items = brief.items;
+        // A session a stop CLOSED stays closed: its close ended what it was running, and a restart
+        // that reopens it restores those jobs and wakes them beside whoever holds the folder now.
+        // A session only interrupted comes back as the gone daemon left it, siblings of the same
+        // folder included - which is why a held folder is named here, not refused.
+        let closed = store_at
+            .as_ref()
+            .and_then(|at| at.open_existing().ok())
+            .and_then(|s| crate::restart::closed_by_a_stop(&s, extra));
+        if let Some(why) = closed {
+            let held = crate::restart::worktree_held_by(&registry, extra, &brief.wiring.workspace);
+            let who = match held {
+                Some(holder) => format!(", session {holder} writes this worktree"),
+                None => String::new(),
+            };
+            eprintln!("  restart: session {extra} was closed ({why}) and stays closed{who}");
+            continue;
+        }
         let parent = registry.parent_for(extra, None, brief.parent_session_id.as_deref());
         match registry.create_as(extra, &brief.title, brief.wiring, parent, brief.origin) {
             Ok(hub) => {

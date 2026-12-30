@@ -92,9 +92,13 @@ impl Job {
     }
 }
 
+/// What a shadow session's id ends with. Public because a rule about who writes a worktree has to
+/// know a shadow is not a second writer on its watched session's folder: it sits there by design.
+pub const SUFFIX: &str = "-shadow";
+
 /// The shadow session's id for a watched session: derived, so a restart finds the same record.
 pub fn session_id(watched: &str) -> String {
-    format!("{watched}-shadow")
+    format!("{watched}{SUFFIX}")
 }
 
 /// One outcome a watched session acts on, at its next wake.

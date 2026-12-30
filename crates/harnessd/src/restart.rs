@@ -43,6 +43,47 @@ pub const BEAT: Duration = Duration::from_secs(30);
 /// The default restore threshold.
 pub const RESTORE_WITHIN: Duration = Duration::from_secs(3600);
 
+/// The close a session comes back from, when a stop closed it and this open is the first since.
+///
+/// A close settles what the session was running - `Sessions::close` ends its children, jobs and
+/// monitors - and `crate::close_settle` writes the owner row `closed` for it. That row is what this
+/// reads, and it is readable only before the harness's own open flips it back to `live`, which is
+/// why the fact is taken at the open and carried, not looked up in the restore body. A session in
+/// that state was not interrupted by a daemon dying: what its rows still show as running was ended
+/// on purpose, so a daemon that starts later has nothing of the gone one's to bring back. The
+/// reaper writes the same state for an owner whose compute it has reaped, and for this decision the
+/// two agree - the work was ended and written down by somebody, not cut short by a death.
+///
+/// Reopening is a different act and stays open to the person (`letibot --session <id>`): the
+/// transcript comes back and their own prompt runs. What a close cancels is the automatic restore -
+/// the notice, the resumed children, the re-armed monitors, and the wake that would start a turn.
+pub fn closed_by_a_stop(store: &Store, session_id: &str) -> Option<String> {
+    let owner = store.owner(session_id).ok()??;
+    if !owner.state.compute_gone() {
+        return None;
+    }
+    Some(match owner.closed_why.as_deref() {
+        Some(why) if !why.trim().is_empty() => why.to_string(),
+        _ => "its compute is gone and its rows were settled".to_string(),
+    })
+}
+
+/// Who else writes `workspace` in this registry: a live non-shadow session of this daemon whose
+/// folder is the same tree, by id. A close alone decides whether a restart reopens a session; this
+/// is who owns the branch, so the skip can name the holder rather than guess at it. A shadow
+/// watches its session's folder by design, so it never holds one and is never the answer.
+pub fn worktree_held_by(registry: &Registry, session_id: &str, workspace: &str) -> Option<String> {
+    let here = letibot_tokencore::store::canonical_folder(workspace);
+    if here.is_empty() || session_id.ends_with(crate::shadow::SUFFIX) {
+        return None;
+    }
+    registry.ids().into_iter().find(|other| {
+        other != session_id
+            && !other.ends_with(crate::shadow::SUFFIX)
+            && letibot_tokencore::store::canonical_folder(&registry.wiring(other).workspace) == here
+    })
+}
+
 /// A hub's queued operator prompts, kept in the session store.
 pub struct StoreJournal {
     at: crate::config::StoreAt,

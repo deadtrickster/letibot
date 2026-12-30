@@ -17,7 +17,7 @@ use letibot_sessionlog::hub::Hub;
 use letibot_sessionlog::registry::{Registry, SessionWiring, Work, WorkOrIdle};
 use letibot_tokencore::Vocab;
 use letibot_tokencore::store::{
-    JobContext, JobRecord, Store, SubagentRun, TodoBy, TodoItem, TodoStatus,
+    JobContext, JobRecord, OwnerState, Store, SubagentRun, TodoBy, TodoItem, TodoStatus,
 };
 use letibot_tools::NullToolSink;
 use letibot_tools::builtins::task::{TaskSpec, WorktreePlacement};
@@ -3896,4 +3896,254 @@ fn a_wake_after_the_stop_began_opens_no_turn_and_the_next_daemon_says_its_cause(
     let _ = next.parent.wake();
     assert!(delivered(&store, "j45"));
     next.stop(None);
+}
+
+// --- a session a stop closed stays closed -----------------------------------------------------
+
+/// The sentence `close_settle::owner_closed` writes when `leticode_stop` or a head quitting closes
+/// a session. Its `closed_why` is what a later daemon reads as the close, because the open writes
+/// the state itself back to `live` and keeps only the close's record.
+const CLOSED_BY_A_STOP: &str =
+    "closed by `leticode_stop` (or a head quitting): its compute is gone and the rows stay";
+
+fn close_it(store: &Store, session: &str) {
+    store
+        .set_owner_state(
+            session,
+            OwnerState::Closed,
+            CLOSED_BY_A_STOP,
+            letibot_sessionlog::registry::now_ms() as i64,
+        )
+        .unwrap();
+}
+
+/// What a stopped session leaves that a restart would otherwise pick up: a background job the gone
+/// daemon was still running, and the plan row it owes - the pair that makes a restart a TURN.
+fn leave_a_job_and_a_plan(store: &Store, session: &str) {
+    store
+        .put_job(session, &a_job("j166", "running", "sleep 600"))
+        .unwrap();
+    store
+        .put_job_context(
+            session,
+            &JobContext {
+                handle: "j166".into(),
+                slug: Some("bundle-http".into()),
+                cwd: "/somewhere".into(),
+                instance: OLD.into(),
+                started_ms: letibot_sessionlog::registry::now_ms() - 120_000,
+            },
+        )
+        .unwrap();
+    store
+        .put_todos(
+            session,
+            &[TodoItem {
+                content: "finish what the job was for".into(),
+                status: TodoStatus::Pending,
+                by: TodoBy::Model,
+                when: None,
+                needs: Vec::new(),
+                priority: None,
+                raised_by: None,
+            }],
+        )
+        .unwrap();
+}
+
+/// Drain the ring for a while and answer what it rang a session to WORK with. The `Work::Open` a
+/// creation rings is not a wake, so an empty answer means a daemon that rang nothing.
+fn woke_within(registry: &Registry, for_how_long: Duration) -> Vec<String> {
+    let until = Instant::now() + for_how_long;
+    let mut woke = Vec::new();
+    for _ in 0..32 {
+        match registry.next_work_until(Some(until)) {
+            WorkOrIdle::Work(Work::Woken(id)) => woke.push(id),
+            WorkOrIdle::Work(_) => continue,
+            _ => break,
+        }
+    }
+    woke
+}
+
+/// A session a STOP closed is not brought back by a later daemon: its close ended what it was
+/// running, so the gone daemon's rows are not a restart's business. No `[restart]` row, no card,
+/// no wake, no model call - and the open itself still succeeds, because a person reopening a
+/// closed session by name gets their conversation back.
+#[test]
+fn a_session_closed_by_a_stop_is_not_brought_back_by_a_restart() {
+    let Some(_) = letibot_harnessd::vocab_gguf() else {
+        return;
+    };
+    // Eighteen daemons and their children in parallel want more than a shell's 256 open files.
+    let Some(_) = room::room_for("eighteen daemons and their children in parallel", 1024) else {
+        return;
+    };
+    let dir = Scratch::new("restart-closed-stays-closed");
+    let parts = parts_for(&config(
+        &dir.repo(),
+        &dir.store(),
+        Endpoint::new("127.0.0.1", 1),
+    ));
+    let stub = Stub::new(plain(&parts.vocab, "noted"), 0);
+    let cfg = config(&dir.repo(), &dir.store(), stub.endpoint.clone());
+    seed_session(&parts, &cfg);
+    let store = Store::open(&dir.store()).unwrap();
+    old_daemon_stopped(&store, Duration::from_secs(1));
+    leave_a_job_and_a_plan(&store, PARENT);
+    close_it(&store, PARENT);
+
+    let registry = Registry::new();
+    registry
+        .create(PARENT, "the parent", wiring(&cfg))
+        .expect("created");
+    let mut sessions =
+        Sessions::open_first(&parts, cfg.clone(), registry.clone()).expect("the daemon opens");
+    let hub = registry.get(PARENT).unwrap();
+
+    // The reopen is the person's own door and it works: the session is open here.
+    assert_eq!(sessions.opened(), 1, "a closed session cannot be reopened");
+    // And it says nothing about a restart: the row, the card and the turn a restart owns are all
+    // absent - there is nothing of the gone daemon's left to bring back for a closed session.
+    assert!(
+        user_rows(&hub).iter().all(|r| !r.starts_with("[restart]")),
+        "a closed session was given a restart notice: {:?}",
+        user_rows(&hub)
+    );
+    for code in ["restart_restored", "restart_reminded", "restart_nothing"] {
+        assert!(
+            warnings(&hub, code).is_empty(),
+            "{code}: {:?}",
+            warnings(&hub, code)
+        );
+    }
+    // Not rung to work, and a wake for it says there is nothing to do.
+    assert!(
+        woke_within(&registry, Duration::from_secs(2)).is_empty(),
+        "a stopped session was rung to work"
+    );
+    assert!(
+        matches!(sessions.wake(PARENT), Outcome::Ignored),
+        "a stopped session took a turn"
+    );
+    assert_eq!(stub.arrived(), 0, "the closed session cost a model call");
+    registry.close();
+}
+
+/// The incident: a daemon that already holds a live session on a worktree reopens a CLOSED session
+/// of the same folder - the resume door, or a launcher's reopen. The reopen stands (the person gets
+/// the conversation), and the closed session's work does not: that is a second writer taking turns
+/// and asking permissions over the branch the live session holds.
+#[test]
+fn a_closed_session_reopened_beside_a_live_one_on_its_worktree_is_not_put_to_work() {
+    let Some(_) = letibot_harnessd::vocab_gguf() else {
+        return;
+    };
+    // Eighteen daemons and their children in parallel want more than a shell's 256 open files.
+    let Some(_) = room::room_for("eighteen daemons and their children in parallel", 1024) else {
+        return;
+    };
+    let dir = Scratch::new("restart-two-writers-one-worktree");
+    const STOPPED: &str = "s-restart-stopped";
+    let parts = parts_for(&config(
+        &dir.repo(),
+        &dir.store(),
+        Endpoint::new("127.0.0.1", 1),
+    ));
+    let stub = Stub::new(plain(&parts.vocab, "noted"), 0);
+    let cfg = config(&dir.repo(), &dir.store(), stub.endpoint.clone());
+    // The stopped session, as its own daemon left it: rows naming a daemon that is gone, and an
+    // owner row that says a stop closed it.
+    {
+        let mut gone = cfg.clone();
+        gone.session_id = STOPPED.to_string();
+        let d = a_daemon(&parts, &gone);
+        d.stop(None);
+    }
+    let store = Store::open(&dir.store()).unwrap();
+    old_daemon_stopped(&store, Duration::from_secs(1));
+    leave_a_job_and_a_plan(&store, STOPPED);
+    close_it(&store, STOPPED);
+
+    // The new session, in the same folder, on the same daemon - what a `leticode_start` after a
+    // stop makes, and the daemon the stopped session's reopen reaches.
+    let registry = Registry::new();
+    registry
+        .create(PARENT, "the new one", wiring(&cfg))
+        .expect("the live session is in");
+    let mut sessions =
+        Sessions::open_first(&parts, cfg.clone(), registry.clone()).expect("the daemon opens");
+    registry
+        .create(STOPPED, "the stopped one", wiring(&cfg))
+        .expect("the stopped session is in");
+    sessions.open(STOPPED).expect("the reopen opens it");
+    let hub = registry.get(STOPPED).unwrap();
+
+    assert_eq!(sessions.opened(), 2, "the reopen did not open the session");
+    assert!(
+        user_rows(&hub).iter().all(|r| !r.starts_with("[restart]")),
+        "the stopped session was restored beside a live one: {:?}",
+        user_rows(&hub)
+    );
+    assert!(
+        woke_within(&registry, Duration::from_secs(2)).is_empty(),
+        "the stopped session was rung to work while the live one holds the worktree"
+    );
+    assert!(
+        matches!(sessions.wake(STOPPED), Outcome::Ignored),
+        "the stopped session took a turn of its own"
+    );
+    assert_eq!(
+        stub.arrived(),
+        0,
+        "a second writer on the worktree cost a model call"
+    );
+    registry.close();
+}
+
+/// One session writes one worktree, and the restart's skip says who holds the folder rather than
+/// leaving that to the reader. This is the lookup that answers it: a live session of the daemon on
+/// the same tree, and nobody for another folder, for a shadow, or for an empty path.
+#[test]
+fn a_held_worktree_is_named_by_the_session_that_writes_it() {
+    let dir = Scratch::new("restart-held-worktree");
+    let here = dir.repo().display().to_string();
+    let wiring = |ws: String| SessionWiring {
+        model: "m".into(),
+        dialect: "qwen".into(),
+        endpoint: "http://127.0.0.1:1".into(),
+        workspace: ws,
+    };
+    let held = letibot_harnessd::restart::worktree_held_by;
+    let registry = Registry::new();
+    registry
+        .create("s-holder", "the live one", wiring(here.clone()))
+        .expect("the holder is in");
+
+    let who = held(&registry, PARENT, &here).expect("somebody writes that folder");
+    assert_eq!(who, "s-holder", "the holder is named by id");
+    // Another folder is nobody's.
+    let other = dir.root.join("worktree-two");
+    std::fs::create_dir_all(&other).unwrap();
+    assert!(
+        held(&registry, PARENT, &other.display().to_string()).is_none(),
+        "a worktree nobody writes came back held"
+    );
+    // A shadow watches its session's folder by design: it asks nobody's leave, and it is never the
+    // holder of anything.
+    let shadow = format!("{PARENT}{}", letibot_harnessd::shadow::SUFFIX);
+    assert!(
+        held(&registry, &shadow, &here).is_none(),
+        "a shadow was told its own folder belongs to another session"
+    );
+    let only_a_shadow = Registry::new();
+    only_a_shadow
+        .create(shadow.clone(), "its shadow", wiring(here.clone()))
+        .expect("the shadow is in");
+    assert!(
+        held(&only_a_shadow, PARENT, &here).is_none(),
+        "a shadow was read as the writer of its watched session's folder"
+    );
+    // A session with no folder of its own is not held by anybody either.
+    assert!(held(&registry, PARENT, "").is_none());
 }
