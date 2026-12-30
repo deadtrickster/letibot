@@ -9,8 +9,11 @@ use letibot_harnessd::{Harness, Parts};
 use letibot_sessionlog::registry::Registry;
 use letibot_tools::builtins::task::Placement;
 
-/// The session id, whose last eight characters name the checkout and the branch.
-const SESSION: &str = "s-01abcdef";
+/// This run's own session id, whose last eight characters name the checkout and the branch. The
+/// fake host is this box, so a shared id would have a close read another run's still-marked
+/// process as this session's and refuse to sweep.
+static SESSION: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(letibot_tools::testing::session_id);
 const SHORT: &str = "01abcdef";
 
 struct Rig {
@@ -120,7 +123,7 @@ fn a_host_placement_seats_a_session_whose_tools_run_there() {
     // The operator's own answer: `leticode --host fake` is `placement = Remote("fake")` and nothing
     // else - the same two lines `cli.rs` runs for `--host` once the name is checked against the file.
     let mut cfg = Config::for_this_box(&rig.repo);
-    cfg.session_id = SESSION.into();
+    cfg.session_id = SESSION.clone();
     cfg.seat = Seat::Leticode;
     cfg.allow_bash = true;
     // The byte vocabulary: a session whose turns go to a provider needs no GGUF, which keeps
@@ -141,7 +144,7 @@ fn a_host_placement_seats_a_session_whose_tools_run_there() {
 
     let parts = Parts::load(&cfg).expect("a provider session opens on the byte vocabulary");
     let registry = Registry::new();
-    let hub = registry.new_hub(SESSION.to_string());
+    let hub = registry.new_hub(SESSION.clone());
     let harness = Harness::open(&parts, cfg.clone(), hub).expect("the session seats on the host");
 
     // The placement is the remote one, and it is not a VM: a VM is a boundary and runs allow-all

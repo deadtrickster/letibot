@@ -286,7 +286,9 @@ fn spec_for(fake: &Fake, repo: &Path, paths: &Paths, bound: Duration) -> SshSpec
     std::fs::write(paths.known_hosts(), known).expect("the host key");
     SshSpec {
         host,
-        name: "s-01abcdef".into(),
+        // This placement's own id, never the suite's: the fake remote is this box, and a close
+        // refuses to sweep while any process here carries the mark.
+        name: letibot_tools::testing::session_id(),
         source: repo.to_path_buf(),
         writable: true,
         exec: true,

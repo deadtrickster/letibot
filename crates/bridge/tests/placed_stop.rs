@@ -19,26 +19,12 @@ use letibot_tools::exec::Egress;
 use letibot_tools::remote::{Host, Mise, Paths, SshBackend, SshSpec};
 use serde_json::json;
 
-/// This run's session id, whose last eight characters name the checkout and the branch, and that
-/// short id. Both belong to this process: the host is this machine, and its liveness check reads
-/// every `/proc/*/environ` for `LETIBOT_SESSION=<this id>`, so a fixture id shared with another run
-/// going on at the same time names that run's marked command as this session's and holds the sweep.
-fn session_ids() -> (String, String) {
-    let n = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let tail = format!("{:x}{:x}", std::process::id(), n);
-    let short: String = tail
-        .chars()
-        .rev()
-        .take(8)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
-    (format!("s-{tail}"), short)
-}
+/// The short id this run's checkout and branch are named by: the last eight characters of
+/// [`letibot_tools::testing::session_id`]. The id itself belongs to this process alone - the host
+/// is this machine, and its liveness check reads every `/proc/*/environ` for
+/// `LETIBOT_SESSION=<this id>`, so a fixture id shared with another run going on at the same time
+/// names that run's marked command as this session's and holds the sweep.
+const SHORT: &str = "01abcdef";
 
 struct TempDir(PathBuf);
 
@@ -81,7 +67,7 @@ fn git(repo: &Path, args: &[&str]) -> String {
 
 #[test]
 fn a_stop_of_a_placed_session_reports_the_daemons_settle_and_no_stale_pid() {
-    let (session, short) = session_ids();
+    let session = letibot_tools::testing::session_id();
     let dir = TempDir::new("placed-stop");
     let root = dir.path().to_path_buf();
     std::fs::create_dir_all(root.join("bin")).expect("bin");
@@ -190,7 +176,7 @@ fn a_stop_of_a_placed_session_reports_the_daemons_settle_and_no_stale_pid() {
         askpass: None,
     };
     let backend = SshBackend::place(&spec).expect("the placement is arranged");
-    let worktree = remote_home.join("letibot-remote/the-repo").join(&short);
+    let worktree = remote_home.join("letibot-remote/the-repo").join(SHORT);
     assert!(worktree.is_dir(), "the checkout is on the host");
 
     // The worker: it serves the close the stop rings and settles the placement, held at its own
@@ -272,7 +258,7 @@ fn a_stop_of_a_placed_session_reports_the_daemons_settle_and_no_stale_pid() {
     );
     assert_eq!(
         stopped["branch"],
-        json!(format!("remote/fake/{short}")),
+        json!(format!("remote/fake/{SHORT}")),
         "the answer names the branch the work comes home on: {stopped}"
     );
     let said = stopped["branch_said"].as_str().unwrap_or_default();
@@ -285,7 +271,7 @@ fn a_stop_of_a_placed_session_reports_the_daemons_settle_and_no_stale_pid() {
         "the settle's own marked step was read as a process of the session: {said}"
     );
     assert_eq!(
-        git(&repo, &["rev-parse", &format!("remote/fake/{short}")]).trim(),
+        git(&repo, &["rev-parse", &format!("remote/fake/{SHORT}")]).trim(),
         git(&repo, &["rev-parse", "main"]).trim(),
         "the branch is in the local repository at the placement's commit: {said}"
     );

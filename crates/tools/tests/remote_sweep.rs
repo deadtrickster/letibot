@@ -102,7 +102,9 @@ fn spec_for(repo: &Path, paths: &Paths, program: &Path) -> SshSpec {
             mise: Some(Mise::Off),
             ..Host::default()
         },
-        name: "s-01abcdef".into(),
+        // This placement's own id, never the suite's: the sweep reads every process here for the
+        // mark, so a shared id would read a sibling test's still-running job as this session's.
+        name: letibot_tools::testing::session_id(),
         source: repo.to_path_buf(),
         writable: true,
         exec: true,

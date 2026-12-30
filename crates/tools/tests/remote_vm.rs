@@ -134,7 +134,9 @@ impl Rig {
     fn spec(&self, vm: bool) -> SshSpec {
         SshSpec {
             host: self.host.clone(),
-            name: "s-01abcdef".into(),
+            // This placement's own id, never the suite's: the fake remote is this box, and a close
+            // refuses to sweep while any process here carries the mark.
+            name: letibot_tools::testing::session_id(),
             source: self.repo.clone(),
             writable: true,
             exec: true,

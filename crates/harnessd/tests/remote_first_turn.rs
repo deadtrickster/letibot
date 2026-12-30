@@ -18,8 +18,12 @@ mod support;
 use support::stub::{answer_probe, is_probe, read_request};
 use support::wait::PATIENCE;
 
-/// The session id, whose last eight characters name the checkout, the branch and the ledger.
-const SESSION: &str = "s-01abcdef";
+/// This run's own session id, whose last eight characters name the checkout, the branch and the
+/// ledger. The fake host is this box, so a shared id would have a close read another run's
+/// still-marked process as this session's and refuse to sweep - and this suite holds a marked step
+/// on the box for seconds at a time.
+static SESSION: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(letibot_tools::testing::session_id);
 const SHORT: &str = "01abcdef";
 
 /// The arranging step the fake host can hold: the checkout, after which nothing is arranged and
@@ -51,9 +55,10 @@ fn a_brief_queued_while_the_checkout_is_made_runs_only_once_it_exists_and_in_it(
 
     // What `leticode_start` does the moment the socket is up: it attaches and queues the brief.
     let (mut head, hello, reader) =
-        HeadClient::attach(&socket, SESSION, 0, "mcp", "cc@fixture", caps()).expect("attach");
+        HeadClient::attach(&socket, SESSION.as_str(), 0, "mcp", "cc@fixture", caps())
+            .expect("attach");
     assert!(
-        matches!(&hello, ServerFrame::Hello { session_id, .. } if session_id == SESSION),
+        matches!(&hello, ServerFrame::Hello { session_id, .. } if session_id == SESSION.as_str()),
         "the head lands on the package's session: {hello:?}"
     );
     let _ended = drain(reader);
@@ -136,8 +141,15 @@ fn a_checkout_that_cannot_be_made_is_said_to_the_head_that_queued_the_brief() {
     let _daemon = rig.start();
     let held_since = rig.wait_for_the_hold();
 
-    let (mut head, hello, reader) =
-        HeadClient::attach(&rig.socket, SESSION, 0, "mcp", "cc@fixture", caps()).expect("attach");
+    let (mut head, hello, reader) = HeadClient::attach(
+        &rig.socket,
+        SESSION.as_str(),
+        0,
+        "mcp",
+        "cc@fixture",
+        caps(),
+    )
+    .expect("attach");
     assert!(matches!(hello, ServerFrame::Hello { .. }));
     let frames = drain(reader);
     head.prompt(0, "zz-marker-brief: never run")
@@ -458,7 +470,7 @@ impl Rig {
             .arg("--workspace")
             .arg(&self.repo)
             .arg("--session")
-            .arg(SESSION)
+            .arg(SESSION.as_str())
             .arg("--role")
             .arg("leticode")
             .arg("--bash")
@@ -513,9 +525,15 @@ impl Rig {
             std::os::unix::net::UnixStream::connect(&self.socket).is_ok()
         });
         let before = fake.rounds();
-        let (mut head, _, reader) =
-            HeadClient::attach(&self.socket, SESSION, 0, "mcp", "cc@fixture", caps())
-                .expect("attach");
+        let (mut head, _, reader) = HeadClient::attach(
+            &self.socket,
+            SESSION.as_str(),
+            0,
+            "mcp",
+            "cc@fixture",
+            caps(),
+        )
+        .expect("attach");
         let _frames = drain(reader);
         head.prompt(0, text).expect("the prompt is queued");
         wait_until("the model to be asked", || fake.rounds() > before);

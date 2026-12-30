@@ -9,8 +9,11 @@ use letibot_harnessd::{Harness, Parts};
 use letibot_sessionlog::registry::Registry;
 use letibot_tools::builtins::task::Placement;
 
-/// The session id, whose last eight characters name the checkout and the branch.
-const SESSION: &str = "s-01abcdef";
+/// This run's own session id, whose last eight characters name the checkout and the branch. The
+/// fake host is this box, so a shared id would have a close read another run's still-marked
+/// process as this session's and refuse to sweep.
+static SESSION: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(letibot_tools::testing::session_id);
 
 struct Rig {
     dir: PathBuf,
@@ -163,7 +166,7 @@ fn an_allow_all_host_placement_and_its_child_build_no_boundary_view() {
     install_fake_bwrap(&rig.dir.join("bin"), &bwrap_log);
 
     let mut cfg = Config::for_this_box(&rig.repo);
-    cfg.session_id = SESSION.into();
+    cfg.session_id = SESSION.clone();
     cfg.seat = Seat::Leticode;
     cfg.allow_bash = true;
     cfg.vocab_gguf = None;
@@ -183,7 +186,7 @@ fn an_allow_all_host_placement_and_its_child_build_no_boundary_view() {
 
     let parts = Parts::load(&cfg).expect("a provider session opens on the byte vocabulary");
     let registry = Registry::new();
-    let hub = registry.new_hub(SESSION.to_string());
+    let hub = registry.new_hub(SESSION.clone());
     let mut parent = Harness::open(&parts, cfg.clone(), hub).expect("the allow-all session opens");
     assert_eq!(
         parent.config().mode,
@@ -215,8 +218,8 @@ fn an_allow_all_host_placement_and_its_child_build_no_boundary_view() {
     );
 
     let mut child_cfg = parent.config().clone();
-    child_cfg.session_id = format!("{SESSION}-sub-1");
-    child_cfg.parent_session_id = Some(SESSION.into());
+    child_cfg.session_id = format!("{}-sub-1", SESSION.as_str());
+    child_cfg.parent_session_id = Some(SESSION.clone());
     child_cfg.mode = parent.config().mode;
     let child_id = child_cfg.session_id.clone();
     let child_hub = registry.new_hub(child_id.clone());
