@@ -71,6 +71,19 @@ pub fn endpoint_is_configured() -> bool {
     std::env::var_os("LETIBOT_COMPLETION_URL").is_some()
 }
 
+/// The endpoint a live test asks: `LETIBOT_COMPLETION_URL` (`HOST:PORT`, no scheme) when set,
+/// else the address given.
+pub fn endpoint_from_env(fallback: &str) -> Endpoint {
+    let url = std::env::var("LETIBOT_COMPLETION_URL").ok();
+    endpoint_of(url.as_deref(), fallback)
+}
+
+fn endpoint_of(url: Option<&str>, fallback: &str) -> Endpoint {
+    let url = url.unwrap_or(fallback);
+    let (host, port) = url.rsplit_once(':').expect("HOST:PORT");
+    Endpoint::new(host, port.parse().expect("port"))
+}
+
 /// Should this live test skip? `true` means nothing answered and the caller returns early; the
 /// line is printed here so the wording cannot drift. `LETIBOT_REQUIRE_MODEL` refuses the skip,
 /// and so does `LETIBOT_REQUIRE_APPARATUS`: a skip that cannot be refused is a suite that quietly
@@ -422,6 +435,18 @@ mod tests {
             "qwen-3.8-flash-next"
         ));
         assert!(matches("glm-5.3-flash", "glm-5.3-flash"));
+    }
+
+    #[test]
+    fn a_live_endpoint_is_the_env_or_the_address_given() {
+        assert_eq!(
+            endpoint_of(Some("192.168.1.163:8080"), "127.0.0.1:8080").authority(),
+            "192.168.1.163:8080"
+        );
+        assert_eq!(
+            endpoint_of(None, "127.0.0.1:8080").authority(),
+            "127.0.0.1:8080"
+        );
     }
 
     /// The media marker is read out of a `/props` body, and its absence is an answer: a server
