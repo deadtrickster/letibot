@@ -165,7 +165,8 @@ pub fn apparatus_probe() -> String {
         "manager=no; if systemd-run --user --scope --quiet -- true >/dev/null 2>&1; then \
          manager=yes; fi\n",
     );
-    s.push_str("printf 'cgroup=%s\\nbwrap=%s\\nmanager=%s\\n' \"$cgroup\" \"$bwrap\" \"$manager\"");
+    s.push_str("printf 'manager=%s\\n' \"$manager\"\n");
+    s.push_str("printf 'cgroup=%s\\nbwrap=%s\\n' \"$cgroup\" \"$bwrap\"");
     s
 }
 
@@ -248,7 +249,9 @@ pub fn apparatus_from(said: &str) -> Apparatus {
     if field("bwrap=").as_deref() != Some("yes") {
         missing.push(BWRAP_APPARATUS.to_string());
     }
-    if field("manager=").as_deref() != Some("yes") {
+    // An answer that did not name the manager is not a machine known to be without one - the
+    // same rule `tools_missing` keeps; the probe this build writes always names it.
+    if field("manager=").is_some_and(|v| v != "yes") {
         missing.push(USER_MANAGER_APPARATUS.to_string());
     }
     let own_scope = match cgroup.as_str() {
