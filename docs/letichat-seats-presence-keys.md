@@ -39,7 +39,7 @@ targets. It folds the same two now, on the same 24 h bound (`letibot_room::seat:
 which `GONE_AFTER` above is read from), so one seat cannot be live on one list and folded on
 another. No bridge changed: the fold is in the one place all three read through.
 
-Two keys ride the roster rows a head draws (`letibot_room::chat::Presence`, the `rows` of a
+Three keys ride the roster rows a head draws (`letibot_room::chat::Presence`, the `rows` of a
 `{"type": "roster"}` reply), each `false` when absent, so an old head ignores them and a new head
 against an old coordinator behaves as it does today:
 
@@ -47,11 +47,17 @@ against an old coordinator behaves as it does today:
 |---|---|
 | `infra` | the row is the room's own coordinator session `s-room-<box>` or an agent it dials in for a tag |
 | `gone` | nothing has been heard from the seat for 24 h and no turn is in flight; an unmeasured seat is not gone |
+| `package` | a top-level session a seat started rather than a person — the tree row has a parent or a `starter`; a bridge is never one |
 
 A head cannot derive `gone` for a seat on another box: the instant of a failed model call lives in
 the state the coordinator forwards and nowhere a head reads, so a seat that stopped a week ago
 went on being offered. That is why the verdict rides the row instead of being re-derived by each
 reader.
+
+`package` is on the row for the same reason and folds nothing: a package answers a DM, so the seat
+lists stay as they are. It is there for a room whose membership is only the seats a person started
+— it cannot tell a package from an id, and the tree row holding the answer is on another box than
+the one reading.
 
 The head's member column, its `N here` count and its `@` offer all use the two: a folded row is
 neither listed nor offered, and the roster key (`z`) lists everything the room knows. A member who

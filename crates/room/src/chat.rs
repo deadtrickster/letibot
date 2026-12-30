@@ -1465,6 +1465,13 @@ pub struct Presence {
     /// it, so a week-silent seat is folded away and never forgotten.
     #[serde(default)]
     pub gone: bool,
+    /// A top-level session a seat started rather than a person: the tree row is
+    /// [`crate::Group::Top`] and hangs from something, a parent or the starting seat
+    /// ([`crate::tree::Member::starter`], which is the tree's own word for a package). This folds
+    /// nothing - a package answers a DM like any other seat - it is the one distinction a room that
+    /// lists only the seats a person started cannot make from an id. A bridge seat is never one.
+    #[serde(default)]
+    pub package: bool,
     /// The standing watches this seat keeps, one line each - so a person reading the roster can
     /// see who is listening for what.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

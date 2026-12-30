@@ -444,8 +444,9 @@ fn who_lists_live_seats_only_and_all_adds_the_hidden_ones() {
 
 /// The default `who` is the seats a person chats with: the room's own coordinator session and a
 /// seat nobody has heard from for a day are not among them, whatever state they last reported.
-/// `all` answers every one, and a row carries `infra` and `gone` so a listing folds the same two
-/// without re-deriving them. A seat idle five days with a file list on it read as a live worker.
+/// `all` answers every one, and a row carries `infra`, `gone` and `package` so a listing folds the
+/// same rows without re-deriving them. A seat idle five days with a file list on it read as a live
+/// worker.
 #[test]
 fn the_default_who_is_the_seats_a_person_chats_with() {
     let dir = Scratch::new();
@@ -461,12 +462,20 @@ fn the_default_who_is_the_seats_a_person_chats_with() {
     let broken = seat(&server, "s-exit", A, Seat::Session);
     let rano = seat(&server, "s-rano", A, Seat::Session);
     let pkg = seat(&server, "s-pkg", A, Seat::Session);
+    let worker = seat(&server, "s-worker", A, Seat::Session);
+    // A package is a top-level row that hangs from the seat that started it; `rano` is a top-level
+    // session a person started, which is the pair the distinction is drawn on.
+    let started = |session: &str, handle: &str| Member {
+        starter: Some("letibot@lab2x1".into()),
+        ..top(session, handle)
+    };
     tell(
         &me,
         vec![
             top("s-asker", "asker"),
             top("s-rano", "rano"),
-            top("s-pkg", "pkg"),
+            started("s-pkg", "pkg"),
+            started("s-worker", "worker"),
         ],
     );
 
@@ -524,6 +533,13 @@ fn the_default_who_is_the_seats_a_person_chats_with() {
             ..letibot_room::seat::SeatFacts::default()
         },
     );
+    report(
+        &worker,
+        letibot_room::seat::SeatFacts {
+            idle_since_ms: Some(now),
+            ..letibot_room::seat::SeatFacts::default()
+        },
+    );
 
     // The package finished, which is its connection closing. `all` says so out loud instead of
     // the row leaving the room's memory.
@@ -548,6 +564,10 @@ fn the_default_who_is_the_seats_a_person_chats_with() {
         "a seat in a turn is listed: {ids:?}"
     );
     assert!(
+        ids.contains(&"s-worker"),
+        "a package answers a DM, so it is listed: {ids:?}"
+    );
+    assert!(
         !ids.iter().any(|id| id.starts_with("s-room-")),
         "the room's own coordinator session is nobody to chat with: {ids:?}"
     );
@@ -566,6 +586,7 @@ fn the_default_who_is_the_seats_a_person_chats_with() {
         "s-exit",
         "s-pkg",
         "s-rano",
+        "s-worker",
     ] {
         assert!(
             all_ids.contains(&want),
@@ -573,8 +594,9 @@ fn the_default_who_is_the_seats_a_person_chats_with() {
         );
     }
 
-    // The two verdicts ride the row, so every listing - the head's roster column, a chat's agents
-    // pane, the web's seat list - folds the same two on one answer rather than three guesses.
+    // The verdicts ride the row, so every listing - the head's roster column, a chat's agents pane,
+    // the web's seat list, a room of only the seats a person started - reads one answer rather than
+    // deriving an age, a prefix or a parent three different ways.
     let drawn = |id: &str| {
         let row = all
             .iter()
@@ -593,6 +615,11 @@ fn the_default_who_is_the_seats_a_person_chats_with() {
     // A seat whose daemon has never reported a thing has no age, and an unknown is not an age:
     // the caller's own row, silent since it connected, is not gone.
     assert_eq!(drawn("s-asker")["gone"], serde_json::json!(false));
+    // `package` is the third key and folds nothing: it is the one thing a room that lists only the
+    // seats a person started cannot read off an id. A finished package still says what it was.
+    assert_eq!(drawn("s-worker")["package"], serde_json::json!(true));
+    assert_eq!(drawn("s-pkg")["package"], serde_json::json!(true));
+    assert_eq!(drawn("s-rano")["package"], serde_json::json!(false));
 }
 
 /// A dm thread is between the two people in it. A `say` that names a third stays refused rather

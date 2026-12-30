@@ -4509,6 +4509,7 @@ impl Server {
             doing: String::new(),
             infra: false,
             gone: false,
+            package: false,
             watches: Vec::new(),
         };
         {
@@ -4972,6 +4973,7 @@ impl Server {
                             doing: String::new(),
                             infra: false,
                             gone: false,
+                            package: false,
                             watches: Vec::new(),
                         },
                     );
@@ -4999,6 +5001,7 @@ impl Server {
                 doing: String::new(),
                 infra: false,
                 gone: false,
+                package: false,
                 watches: Vec::new(),
             });
         }
@@ -5029,6 +5032,7 @@ impl Server {
                 doing: String::new(),
                 infra: false,
                 gone: false,
+                package: false,
                 watches: Vec::new(),
             });
             row.connected = true;
@@ -5088,6 +5092,7 @@ impl Server {
                         doing: String::new(),
                         infra: false,
                         gone: false,
+                        package: false,
                         watches: Vec::new(),
                     },
                 );
@@ -5142,6 +5147,23 @@ impl Server {
             }
             by_seat
         };
+        // Which of these sessions the tree says a seat started rather than a person: a top-level row
+        // that hangs from something - a parent, or the `starter` the daemon writes for a package. A
+        // package is still one you talk to, so this folds nothing here; a room that lists only the
+        // seats a person started cannot tell one from an id, which is why the answer rides the row.
+        let packages: BTreeSet<String> = {
+            let rooms = self.inner.rooms.lock().expect("the rooms lock");
+            rooms
+                .values()
+                .flat_map(|r| r.members())
+                .filter(|m| {
+                    m.group == crate::Group::Top
+                        && (m.parent.is_some()
+                            || m.starter.as_deref().is_some_and(|s| !s.trim().is_empty()))
+                })
+                .map(|m| m.session.clone())
+                .collect()
+        };
         let host = self.seat_host();
         for row in rows.iter_mut() {
             if matches!(row.kind, Seat::Session | Seat::External) {
@@ -5161,15 +5183,18 @@ impl Server {
                 };
                 row.seat = Some(view);
             }
-            // The two verdicts a listing folds on, derived once here so that every reader - the
-            // room's `who`, a head's roster column, the web's seat list - folds the same rows on
-            // one answer instead of each re-deriving an age from its own clock.
+            // The verdicts a listing is drawn by, derived once here so that every reader - the
+            // room's `who`, a head's roster column, the web's seat list, a room that lists only the
+            // seats a person started - reads one answer instead of each re-deriving an age or a
+            // parent from its own view.
             let local = crate::SeatId::parse(&row.seat_id)
                 .or_else(|| crate::SeatId::parse(&row.id))
                 .map(|s| s.local().to_string())
                 .unwrap_or_else(|| row.id.clone());
             row.infra = crate::lease::is_coordinator_session(&local);
             row.gone = row.seat.as_ref().is_some_and(|view| view.is_gone(now));
+            // A bridge seat is never a package: how it got here is its own `Hello`, not a tree row.
+            row.package = row.kind == Seat::Session && packages.contains(&row.id);
             if let Some(lines) = watches.get(&self.principal_of(&row.id)) {
                 row.watches = lines.clone();
             }

@@ -278,6 +278,7 @@ fn roster_is_a_frame_and_its_sentence_names_every_member() {
         doing: String::new(),
         infra: false,
         gone: false,
+        package: false,
         watches: Vec::new(),
     };
     let said = answer_sentence(
@@ -307,6 +308,7 @@ fn roster_is_a_frame_and_its_sentence_names_every_member() {
                     doing: String::new(),
                     infra: false,
                     gone: false,
+                    package: false,
                     watches: Vec::new(),
                 },
             ],
