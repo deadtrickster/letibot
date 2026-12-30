@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use letibot_harnessd::mergequeue::gate::{GateControl, GateRun, GateVerdict, run_gate};
-use letibot_harnessd::mergequeue::gate_host::USER_MANAGER_APPARATUS;
+use letibot_harnessd::mergequeue::gate_host::{USER_MANAGER_APPARATUS, VOCABULARY_APPARATUS};
 use letibot_tokencore::store::MergeGateOutcome;
 use letibot_tools::exec::memory::Ask;
 
@@ -608,6 +608,40 @@ fn the_second_run_of_one_repository_is_warm() {
     assert_eq!(third.steps[0].output.lines().next(), Some("another"));
 }
 
+/// The host's bare store has a HEAD a reader can resolve to the gated tip: a test that asks the
+/// worktree's repository identity (`git rev-list --max-parents=0 HEAD`) finds it there.
+#[test]
+fn the_hosts_repository_head_resolves_to_the_gated_tip() {
+    let _only = only_rig();
+    let rig = Rig::new("barehead", FAKE_SSH);
+    let run = rig.gate(&["true"], 120);
+    assert_eq!(run.verdict, GateVerdict::Passed, "{run:#?}");
+    let gate_dir = rig
+        .dir
+        .join("home/letibot-remote/gate")
+        .join(letibot_harnessd::mergequeue::gate_host::dir_name(&rig.repo));
+    let src = gate_dir.join("src.git");
+    let out = std::process::Command::new("git")
+        .args([
+            "-C",
+            src.to_str().expect("utf-8"),
+            "rev-list",
+            "--max-parents=0",
+            "HEAD",
+        ])
+        .output()
+        .expect("git runs");
+    assert!(
+        out.status.success(),
+        "the host's bare repository has no HEAD a reader can resolve: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !String::from_utf8_lossy(&out.stdout).trim().is_empty(),
+        "the host's HEAD names no commit"
+    );
+}
+
 /// A repository recreated at the same path: the host still holds the old commits, which this
 /// repository has never seen, so they cannot be the bundle's bases.
 #[test]
@@ -688,6 +722,30 @@ fn a_machine_without_a_user_manager_blocks_the_demand_and_names_it() {
     };
     assert!(why.contains("UNJUDGED, not red"), "{why}");
     assert!(why.contains(USER_MANAGER_APPARATUS), "{why}");
+    assert!(why.contains("`fake`"), "{why}");
+    assert_eq!(run.steps[0].outcome, MergeGateOutcome::Passed, "{run:#?}");
+    assert_eq!(run.steps[1].outcome, MergeGateOutcome::NotRun, "{run:#?}");
+}
+
+/// A box whose vocabulary is not a complete model is apparatus-missing by name rather than a
+/// hundred test failures: the demanding step does not run.
+#[test]
+fn a_machine_without_a_complete_vocabulary_blocks_the_demand_and_names_it() {
+    let _only = only_rig();
+    let rig = Rig::new("novocab", FAKE_SSH_ANSWERS);
+    rig.answers("cgroup=here\nbwrap=yes\nmanager=yes\nvocab=no\n");
+    let run = rig.gate(
+        &[
+            "echo the first step",
+            "LETIBOT_REQUIRE_APPARATUS=1 sh -c 'echo demand=[$LETIBOT_REQUIRE_APPARATUS]'",
+        ],
+        120,
+    );
+    let GateVerdict::Infra(why) = &run.verdict else {
+        panic!("a missing vocabulary is the machine's, not the branch's: {run:#?}");
+    };
+    assert!(why.contains("UNJUDGED, not red"), "{why}");
+    assert!(why.contains(VOCABULARY_APPARATUS), "{why}");
     assert!(why.contains("`fake`"), "{why}");
     assert_eq!(run.steps[0].outcome, MergeGateOutcome::Passed, "{run:#?}");
     assert_eq!(run.steps[1].outcome, MergeGateOutcome::NotRun, "{run:#?}");
