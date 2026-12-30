@@ -226,8 +226,8 @@ mod tests {
 
     #[test]
     fn the_template_is_the_one_both_qwen_targets_ship() {
-        // Measured by extracting from both GGUFs. If a model update changes the
-        // template this fails here rather than in a prompt.
+        // The template both Qwen targets ship. If a model update changes it, this fails here
+        // rather than in a prompt.
         assert_eq!(
             sha_hex(&template_sha()),
             "12827f24b742ea4e80cdc12dbcf9622227056b9f797252a3149263d4f9aaadce"
