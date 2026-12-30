@@ -483,13 +483,13 @@ impl Store {
 mod tests {
     use super::*;
 
-    fn project(id: &str, name: &str) -> ProjectRow {
+    fn project(id: &str, name: &str, at: i64) -> ProjectRow {
         ProjectRow {
             id: id.into(),
             name: name.into(),
             parent: None,
-            created_ms: 1,
-            updated_ms: 1,
+            created_ms: at,
+            updated_ms: at,
         }
     }
 
@@ -498,7 +498,7 @@ mod tests {
         let s = Store::open_in_memory().unwrap();
         assert!(s.projects().unwrap().is_empty());
         let a = s.create_project("alpha", "alpha", None, 10).unwrap();
-        assert_eq!(a, project("alpha", "alpha"));
+        assert_eq!(a, project("alpha", "alpha", 10));
         s.create_project("beta", "beta", Some("alpha"), 20).unwrap();
         let read = s.projects().unwrap();
         assert_eq!(

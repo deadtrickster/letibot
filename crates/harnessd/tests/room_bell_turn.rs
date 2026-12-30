@@ -458,6 +458,9 @@ fn the_clients_that_cannot_hear_a_room_event_say_so_where_a_person_looks() {
                     // Room attachments: the count and size limits a say or an upload is held to.
                     "letibot_room::chat::MAX_ATTACHMENTS",
                     "letibot_room::blob::MAX_BLOB",
+                    // A repository's canonical `host/path`, so a bridge spells a remote the way
+                    // the room's peer profile does and a project table can be joined to it.
+                    "letibot_room::peer::profile::normalise_remote",
                 ],
             };
             let allowed: usize = items.iter().map(|item| used.matches(item).count()).sum();
@@ -468,7 +471,7 @@ fn the_clients_that_cannot_hear_a_room_event_say_so_where_a_person_looks() {
                  prompt's basis, the message, its reach and a refusal's type, the operator's name, the peer-text \
                  checks, the digest's author and page size, the room-naming helpers, the host key, \
                  the socket path and the room's own session ids, the seat id, handle and nick \
-                 helpers, and the row kinds and the drawn name"
+                 helpers, the row kinds and the drawn name, and a remote URL's canonical spelling"
             );
             continue;
         }
