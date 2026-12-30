@@ -41,10 +41,34 @@ pub struct Event {
 }
 
 /// A request: one step kind each. An unknown kind or field fails to parse.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Step {
     Command(CommandSpec),
+    Session(SessionSpec),
+}
+
+/// A session to start: what it is told to do, and the shape its final answer has to be in.
+/// The host starts it and waits; the module never speaks to it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionSpec {
+    /// The session's first turn, whole. What it needs to know goes in here: a session this run
+    /// starts has no other way to hear from the workflow.
+    pub prompt: String,
+    /// The JSON Schema the final answer is checked against, in the subset the host checks
+    /// (`letibot-workflow-host`'s `schema`). Absent is any answer that parses as JSON.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<Value>,
+    /// The model to answer on. Absent is the box's own default, and a grant may name the only
+    /// ones this workflow may ask for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Where it works, from the run's own folder when relative; that folder when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    /// The only clock a session has: a round waiting on a held door is running, not failed.
+    pub deadline_s: u32,
 }
 
 /// A program to run on this box, with no shell in between.
@@ -76,15 +100,23 @@ impl Step {
     pub fn words(&self) -> String {
         match self {
             Step::Command(c) => c.argv.join(" "),
+            Step::Session(s) => {
+                let first = s.prompt.lines().next().unwrap_or("").trim();
+                match s.model.as_deref() {
+                    Some(m) => format!("session on {m}: {first}"),
+                    None => format!("session: {first}"),
+                }
+            }
         }
     }
 }
 
 /// How a step ended.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Outcome {
     Command(CommandResult),
+    Session(SessionResult),
     Error(StepError),
 }
 
@@ -99,6 +131,23 @@ pub struct CommandResult {
     pub truncated: bool,
     #[serde(default)]
     pub stderr_tail: String,
+    #[serde(default)]
+    pub elapsed_ms: u64,
+}
+
+/// A session that came to its end and answered in the shape the step asked for. A session that
+/// failed, ran out of its deadline or answered the wrong shape is an [`Outcome::Error`], so a
+/// workflow reads an answer it does not have to check again.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionResult {
+    /// The session's id, as its own summary named it. Empty when the run left no summary to read.
+    #[serde(default)]
+    pub session: String,
+    /// What answered. Empty when nothing said.
+    #[serde(default)]
+    pub model: String,
+    /// The final answer, parsed and checked against the step's schema by the host.
+    pub answer: Value,
     #[serde(default)]
     pub elapsed_ms: u64,
 }
@@ -119,6 +168,8 @@ pub enum ErrorKind {
     Deadline,
     /// It is outside the workflow's grant, and was not run.
     Refused,
+    /// It answered, and the answer is not the shape the step asked for. Its words are in `why`.
+    BadAnswer,
     /// It started, and nothing can say how it ended. It may have done its work.
     UnknownOutcome,
 }
@@ -129,13 +180,14 @@ impl ErrorKind {
             ErrorKind::Failed => "failed",
             ErrorKind::Deadline => "stopped at its deadline",
             ErrorKind::Refused => "refused",
+            ErrorKind::BadAnswer => "answered the wrong shape",
             ErrorKind::UnknownOutcome => "outcome unknown",
         }
     }
 }
 
 /// One step the guest waits for.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Scheduled {
     /// The label, with a counter when the label repeats. Stable across replays.
     pub key: String,
