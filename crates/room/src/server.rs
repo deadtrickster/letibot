@@ -7421,8 +7421,11 @@ impl Server {
             }
             // A line that woke nobody is not a plain success: the poster asked the room because it
             // wanted an answer, and `woke: nobody` on its own does not say whether anybody will ever
-            // read the line or whom to reach instead.
+            // read the line or whom to reach instead. A line that NAMED somebody is not that case:
+            // the addressee being absent is already said by the missed mention, and one line said
+            // twice with different advice is the line a reader trusts less.
             if let Response::Said { woke, note, .. } = &mut said
+                && chat::mentions(&text).is_empty()
                 && let Some(reach) = self.reach_note(name, seat, &room, woke)
             {
                 *note = match note.is_empty() {
