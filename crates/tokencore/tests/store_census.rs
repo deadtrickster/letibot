@@ -57,8 +57,8 @@ fn a_store_whose_migration_fails_is_not_counted_and_does_not_underflow_the_censu
     let dir = TempDir::new("tokencore-store-census");
     let refused = a_store_this_build_may_not_read(&dir.0);
 
-    // The fixture's own store was opened and dropped, so this process holds none - the number
-    // every read below is measured against.
+    // The fixture's own store was opened and dropped, so this process holds none; every read below
+    // relies on that.
     assert_eq!(Store::live(), 0, "the fixture's store was given back");
 
     let err = Store::open(&refused)

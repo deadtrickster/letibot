@@ -10,7 +10,7 @@ pub const PATIENCE: std::time::Duration = std::time::Duration::from_secs(60);
 const TICK: std::time::Duration = std::time::Duration::from_millis(2);
 
 /// Poll `cond` until it holds, and panic naming `what` if it has not within [`PATIENCE`]. A busy
-/// wait, not a sleep: a lock released in 5 ms is not waited out for a third of a second.
+/// wait, not a sleep, so a lock released at once is not waited out for a whole tick.
 pub fn wait_until(what: &str, mut cond: impl FnMut() -> bool) {
     let deadline = std::time::Instant::now() + PATIENCE;
     while !cond() {

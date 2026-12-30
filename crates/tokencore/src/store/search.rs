@@ -1,10 +1,6 @@
 //! Searching conversation ROWS across a project's sessions - the store half of the head's
-//! cross-session search.
-//!
-//! No index is built: `transcript_item` already holds every row of every session, and a row's
-//! `item_json` is the thing a reader searches. A scan reads the newest rows of the newest
-//! sessions first and stops on its own budgets, so a query over a long-lived project costs a
-//! bounded number of rows and answers a page.
+//! cross-session search. No index is built: `transcript_item` already holds every row and
+//! `item_json` is what is searched; a scan reads newest first and stops on its own budgets.
 
 use letibot_transcript::TranscriptItem;
 use letibot_transcript::search::{Query, row_match};

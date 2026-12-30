@@ -1,8 +1,6 @@
 //! The guard: a process under test cannot open a store in the default data directory, because a
-//! row written there outlives the test and every later reader counts it as real.
-//!
-//! A refusal ENDS the process, so a refusal is proved by running this binary once more as a child:
-//! an abort's only observable is how that process went. The doors that open are proved here.
+//! row written there outlives the test and every later reader counts it as real. A refusal ENDS
+//! the process, so it is proved by running this binary once more as a child.
 
 use letibot_tokencore::Store;
 

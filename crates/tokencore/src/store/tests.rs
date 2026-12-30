@@ -241,8 +241,7 @@ fn seeded_in(s: &Store, id: &str, rows: u32) {
 
 /// A data directory holds one project file per folder, and a listing over the DIRECTORY is what
 /// `letibot session list` and `letibot --continue` both read. Each row's history has to come from
-/// the file its own index row names - not from the one file the listing's handle happens to have
-/// open, which is another project's and answers zero rows for every session but its own.
+/// the file its own index row names, not from the one file the listing's handle happens to hold.
 #[test]
 fn a_split_listing_reads_every_sessions_history_from_its_own_project_file() {
     let dir = letibot_testenv::TempDir::new("store-split-listing");
@@ -1290,11 +1289,8 @@ fn todos_are_replaced_whole_and_read_back_in_order() {
 }
 
 /// A row's `priority` and its raiser survive the store, and a board written before either key
-/// existed reads back exactly as it did. There is NO schema bump for these two and none is wanted:
-/// one board is one JSON blob (`todo.todos_json`), so `serde(default)` is the whole migration - a
-/// v83 row without the keys reads as the plain row it always was, and a board written by a build
-/// that knows them survives a downgrade with the words kept in the blob and unread. The same is
-/// true of `needs`, which arrived the same way with no arm either.
+/// existed reads back exactly as it did. There is NO schema bump: one board is one JSON blob, so
+/// `serde(default)` is the whole migration, and a downgrade keeps the words unread in the blob.
 #[test]
 fn a_rows_priority_and_raiser_survive_the_store_and_an_old_blob_reads_back_plain() {
     let s = store();
@@ -1365,9 +1361,8 @@ fn a_rows_priority_and_raiser_survive_the_store_and_an_old_blob_reads_back_plain
 }
 
 /// One board, three rows, three shapes: both keys, the number on its own, and neither. The default
-/// is per row, not per board - which is the case that actually happens, because the two words can
-/// land in a build while an older blob on the box still holds rows in any of these shapes, and a
-/// board is one blob written whole.
+/// is per row, not per board, because a board is one blob written whole and an older blob can hold
+/// rows in any of these shapes.
 #[test]
 fn a_board_mixing_rows_with_and_without_the_two_keys_reads_back_row_by_row() {
     let s = store();
@@ -2538,8 +2533,8 @@ fn the_recent_models_are_the_last_switches_newest_first_and_once_each() {
 }
 
 /// A v12 store gains the column as NULL, which is exactly "never switched": a session recorded
-/// before this column existed resumes on the daemon's own default. Walked back from a current store,
-/// so the migration is exercised against rows that already exist rather than an empty file.
+/// without it resumes on the daemon's own default. Walked back from a current store, so the
+/// migration is exercised against rows that already exist rather than an empty file.
 #[test]
 fn a_v12_store_gains_the_provider_column_as_never_switched() {
     let path_dir = letibot_testenv::TempDir::new("letibot-v13");
@@ -2850,9 +2845,8 @@ fn a_run_of_rows_lands_whole_or_not_at_all() {
 }
 
 /// A row is written at the clock its announcement carried, not at the moment the write landed: a
-/// reader replaying it then dates it when it happened, the way a live reader that saw the
-/// announcement dated it. A row the caller gives no clock - past the end of the slice, or a slice
-/// with none - is written at now.
+/// reader replaying it then dates it when it happened. A row the caller gives no clock - past the
+/// end of the slice, or a slice with none - is written at now.
 #[test]
 fn a_row_keeps_the_clock_it_was_announced_at() {
     let s = store();
@@ -3523,9 +3517,8 @@ mod reader_floor {
         }
         assert_eq!(version_of(&db.0), SCHEMA_VERSION);
 
-        // Now the same store walked back to a version behind this build, the way every fixture in
-        // this file does it - a dropped column and a lowered version - and with the floor table
-        // gone, which is what a store from before this change looks like.
+        // Now the same store walked back to a version behind this build - a dropped column, a
+        // lowered version, and the floor table gone - as a store from before this change looks.
         {
             let c = rusqlite::Connection::open(&db.0).unwrap();
             c.execute("ALTER TABLE session DROP COLUMN origin", [])
@@ -4984,8 +4977,8 @@ mod names {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// An archived session frees its name, the clash a live holder causes says which archived
-    /// session used to answer to it, and a row that comes back to a taken name is dashed.
+    /// An archived session frees its name, the clash a live holder causes names the archived
+    /// session that held it, and a row that comes back to a taken name is dashed.
     #[test]
     fn an_archived_session_frees_its_name_and_says_so() {
         let s = store();
@@ -5003,7 +4996,7 @@ mod names {
             .expect("an archived name is not an address");
 
         // A live holder AND an archived one of the same name: the refusal names the live one and
-        // says the archived one used to answer to it too.
+        // says the archived one held it too.
         let s2 = store();
         put(&s2, "s-away", "/w", Some("shared"));
         s2.set_archived("s-away", true, None).unwrap();
@@ -5295,12 +5288,9 @@ mod names {
     }
 }
 
-/// The operator's box, as a number: a daemon with **516 sessions**. A listing over it is what the
-/// head's list and the panes ask for every couple of seconds, and what the store's one connection is
-/// held by while they do - so it is bounded here, and the number is printed because a bound nobody
-/// measured is a guess. On this Mac, a set of 516 sessions with 400 rows each (an 857 MB project
-/// file) listed in 12-16 ms; 2000 sessions of 20 rows in one file in 26 ms. The bound is far above
-/// both: it exists to catch a return to per-row work, not to hold a busy box to a millisecond.
+/// A listing over a box with many sessions is what the head's list and the panes ask for every
+/// couple of seconds, so it is bounded here. The bound exists to catch a return to per-row work,
+/// not to hold a busy box to a millisecond; the number is printed so the bound is not a guess.
 #[test]
 fn a_listing_over_five_hundred_sessions_answers_in_the_time_a_list_should() {
     let dir = letibot_testenv::TempDir::new("letibot-516");
@@ -5330,10 +5320,9 @@ fn a_listing_over_five_hundred_sessions_answers_in_the_time_a_list_should() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Finding 12's rule, said as a test: a listing is the sessions that are IN the list, and
-/// `archived_ms IS NULL` is what that means. An archived session is not drawn, is still reachable by
-/// the caller that asks for it (`--archived` is `Archived::Any`, `--archived-only` is `Yes`), and
-/// nothing is deleted - the row, its transcript and its history keep answering.
+/// A listing is the sessions that are IN the list, and `archived_ms IS NULL` is what that means.
+/// An archived session is not drawn, is still reachable by the caller that asks for it
+/// (`--archived` is `Archived::Any`, `--archived-only` is `Yes`), and nothing is deleted.
 #[test]
 fn a_listing_leaves_archived_sessions_out_and_the_cli_filter_puts_them_back() {
     let s = store();
@@ -5472,8 +5461,7 @@ fn a_history_batch_fills_every_row_of_its_page() {
 
 /// A session's subagent model is a fact of the SESSION (`session.subagent_model`): it reads back
 /// through a reopen, `None` says *never chosen* rather than *the local server*, and clearing it is
-/// a write like any other. A row written before the column existed reads `None`, which is what
-/// every session that never chose one is.
+/// a write like any other. A row without the column reads `None`, as a session that never chose.
 #[test]
 fn the_subagent_model_is_a_sessions_fact_that_survives_a_reopen() {
     let dir = letibot_testenv::TempDir::new("letibot-subagent-model");
@@ -5524,10 +5512,8 @@ fn the_subagent_model_is_a_sessions_fact_that_survives_a_reopen() {
 }
 
 /// A session's RUNNING-subagent cap is a fact of the SESSION (`session.subagent_cap`), beside
-/// `subagent_model` and for its reason: `/subagents N` moves one session's number, and a config file
-/// holds one answer for every daemon. It reads back through a reopen, `None` says *the tree's
-/// `[subagents] max_running` is in force* rather than *no cap*, and zero is refused rather than
-/// written - the number can be moved but not switched off, which is the config's rule too.
+/// `subagent_model`: `/subagents N` moves one session's number where a config file holds one
+/// answer for every daemon. `None` means the tree's `[subagents] max_running`; zero is refused.
 #[test]
 fn the_subagent_cap_is_a_sessions_fact_that_survives_a_reopen() {
     let dir = letibot_testenv::TempDir::new("letibot-subagent-cap");
@@ -5566,9 +5552,8 @@ fn the_subagent_cap_is_a_sessions_fact_that_survives_a_reopen() {
         );
     }
     // A store that never had the column, built the way a fixture hand-writes one: the v67 arm adds
-    // it and every row says NULL, which is the config's number in force - what that store always
-    // meant. Not `ALTER TABLE ... DROP COLUMN`: the cap is this table's newest column, and sqlite
-    // refuses that drop for the reason `schema_without_session_starter` spells out.
+    // it and every row says NULL, the config's number in force. Not `ALTER TABLE ... DROP COLUMN`:
+    // the cap is this table's newest column, and sqlite refuses that drop.
     let prior = dir.join("pre-v67.db");
     {
         let c = rusqlite::Connection::open(&prior).unwrap();
@@ -5620,15 +5605,9 @@ fn schema_without_subagent_cap() -> String {
     format!("{}{}", &SCHEMA_SQL[..comma], &SCHEMA_SQL[close..])
 }
 
-/// `SCHEMA_SQL` without `session.starter`: the schema a v64 store has, which is what a fixture
-/// that wants a store the column was never in needs. The cut runs from the comma that ends the
-/// definition BEFORE `starter` to the table's own `)` - the one column, because the newest is the
-/// last - and takes the index over it with it, since a partial index on a column the schema does
-/// not have is a CREATE that fails.
-///
-/// Not `ALTER TABLE session DROP COLUMN starter`: dropping a table's LAST column makes sqlite cut
-/// at the nearest comma in the raw `CREATE TABLE`, which here sits inside a `--` comment, so the
-/// rewritten schema never closes (`incomplete input`).
+/// `SCHEMA_SQL` without `session.starter`: the schema a v64 store has. The cut runs from the comma
+/// ending the definition before `starter` to the table's own `)`, and takes its index too. Not
+/// `DROP COLUMN`: dropping a LAST column cuts at a comma inside a `--` comment and never closes.
 fn schema_without_session_starter() -> String {
     // Everything from the column before `starter` onwards: the comma that ends that column's
     // definition, `starter` itself, its comment, and the table's own `)`.
@@ -5646,9 +5625,8 @@ fn schema_without_session_starter() -> String {
 }
 
 /// A session's STARTER is the seat that opened it, written once and kept where every process can
-/// read it back: the bridge's hold on a session is this fact, not a map in the process that made
-/// it. A store walked back to before the column gives every row `None`, which is *nobody said* -
-/// a hold no seat re-derives - rather than a guess made from the parent edge.
+/// read it back: the bridge's hold on a session is this fact, not a map in one process. A row
+/// without the column reads `None` - nobody said - rather than a guess from the parent edge.
 #[test]
 fn a_sessions_starter_is_the_seat_that_opened_it_and_survives_a_reopen() {
     let dir = letibot_testenv::TempDir::new("letibot-starter");
@@ -5693,9 +5671,7 @@ fn a_sessions_starter_is_the_seat_that_opened_it_and_survives_a_reopen() {
     }
     // And a store whose schema predates the column: the migration adds it, and its rows say NULL.
     // It starts from a store the column was never in rather than dropping it from the one above -
-    // see `schema_without_session_starter` for why the drop is refused on this table - and then
-    // takes the column back the way a real upgrade does, so the walk-back below is the same one
-    // every other fixture in this file does.
+    // see `schema_without_session_starter` - so the walk-back below is the same one as everywhere.
     let prior = dir.join("pre-v65.db");
     {
         let c = rusqlite::Connection::open(&prior).unwrap();

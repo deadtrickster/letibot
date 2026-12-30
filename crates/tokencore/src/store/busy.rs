@@ -198,8 +198,8 @@ pub(super) fn on_busy(count: i32) -> bool {
     go
 }
 
-/// The pause before attempt `attempt + 1` (0-based): 50 ms doubling, capped at 2 s, with a
-/// little per-process jitter so two daemons that collided do not collide again in lockstep.
+/// The pause before attempt `attempt + 1` (0-based): exponential backoff with a little
+/// per-process jitter, so two daemons that collided do not collide again in lockstep.
 pub(super) fn backoff(attempt: u32) -> Duration {
     let base = BUSY_RETRY_FIRST
         .saturating_mul(1u32 << attempt.min(16))

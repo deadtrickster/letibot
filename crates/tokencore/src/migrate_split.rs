@@ -146,9 +146,8 @@ pub fn migrate(store: &Path, data_dir: &Path) -> Result<Report> {
         Err(refused) => {
             drop(from);
             drop(old);
-            // Step 4 answered with a refusal, so the old file is still the only truth and the
-            // directory held no set before this pass: every file made here is this pass's to take
-            // back, or a second attempt would refuse the debris as a split store.
+            // A refusal leaves the old file the only truth and the directory with no set: every
+            // file made here is this pass's to take back, or a retry would refuse the debris.
             remove_written(data_dir);
             Err(refused)
         }

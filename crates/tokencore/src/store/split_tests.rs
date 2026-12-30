@@ -682,9 +682,8 @@ fn a_sets_session_records_its_project_key_and_an_unkeyed_one_is_claimed() {
 }
 
 /// The index answers which project file a session's history is in, by the ID alone - the answer a
-/// caller that has never seen a folder needs, and the one `letibot migrate` was deriving from a
-/// hash instead. An unknown id, a value that names nothing, and an index written before the column
-/// all answer *nothing recorded* rather than an error.
+/// caller that has never seen a folder needs. An unknown id, a value that names nothing, and an
+/// index written before the column all answer *nothing recorded* rather than an error.
 #[test]
 fn the_index_answers_which_project_file_a_session_is_in() {
     let dir = temp("session-project");
@@ -743,9 +742,7 @@ fn the_index_answers_which_project_file_a_session_is_in() {
 
 /// An import files the session in the project file its rows ACTUALLY landed in. A transfer carries
 /// the key of the store the session came from, and a row left naming that file is a session whose
-/// history a reader of this set cannot find - which is the same failure `letibot migrate` had from
-/// the other direction. Both paths record the destination's key: a fresh import, and the catch-up
-/// over a copy this store already holds.
+/// history a reader of this set cannot find. Both the fresh import and the catch-up record the key.
 #[test]
 fn an_import_files_the_session_where_its_rows_landed() {
     let from_key = "111111111111";
@@ -799,11 +796,9 @@ fn an_import_files_the_session_where_its_rows_landed() {
     );
 }
 
-/// A transfer out of a split store carries `session.project`, and a single-file store has never
-/// had that column: it is the split that added it, and `all_schema_sql` (the DDL a single file is
-/// created from) has no part of it. The refusal has to name the FILE it opened and the column it
-/// lacks, because the file is what the operator can change - not a version mismatch, since two
-/// boxes at ONE commit can refuse each other this way.
+/// A transfer out of a split store carries `session.project`, and a single-file store has no such
+/// column: `all_schema_sql` never adds it. The refusal names the FILE it opened and the column it
+/// lacks, because the file is what the operator can change - not a version mismatch.
 #[test]
 fn an_import_into_a_single_file_store_names_the_file_and_the_column() {
     let from = temp("single-column-from");
@@ -884,9 +879,8 @@ fn an_import_into_a_single_file_store_names_the_file_and_the_column() {
 }
 
 /// A set opened at a project file that is not there holds the session's ROW (the index is shared)
-/// and none of its history. An export of that is a conversation with nothing in it, which is the
-/// failure a wrong project key produces, so the set names the file it is missing instead of
-/// answering an empty transfer or a `no such table`.
+/// and none of its history. An export of that is a conversation with nothing in it, the failure a
+/// wrong project key produces, so the set names the missing file instead of an empty transfer.
 #[test]
 fn a_set_without_its_project_file_refuses_to_export_a_session_it_cannot_read() {
     let dir = temp("export-no-project");
