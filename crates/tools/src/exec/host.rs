@@ -3067,14 +3067,17 @@ impl ProcessHost for HostProcesses {
                     waiter.record_memory(used);
                 }
                 record_io_at_settle(&waiter);
+                // The leader is gone, so its own scope is debris: one directory per command ever
+                // run otherwise. And so is everything still in it — a process the command
+                // backgrounded and never waited for dies with the job, on this host as on a cgroup.
+                //
+                // Before the state is published, so `Running` covers the last of the job's own
+                // processes. The counters above are read first: the reap removes the directory.
+                settle_scope(tree.as_ref(), &kept, &reaps, &waiter.lifetime().scope);
                 waiter.settle(state);
                 if let Some(f) = waiter.follow() {
                     f.discard();
                 }
-                // The leader is gone, so its own scope is debris: one directory per command ever
-                // run otherwise. And so is everything still in it — a process the command
-                // backgrounded and never waited for dies with the job, on this host as on a cgroup.
-                settle_scope(tree.as_ref(), &kept, &reaps, &waiter.lifetime().scope);
             })
             .map_err(|e| ExecError::Spawn(e.to_string()))?;
 
@@ -3246,8 +3249,10 @@ impl ProcessHost for HostProcesses {
                             .unwrap_or_default()
                             .is_empty() => {}
                         _ => {
-                            watched.settle(JobState::Dead);
+                            // Reaped before the state, as in the waiter above: `Dead` is not said
+                            // while a process this job started still lives in its group.
                             settle_scope(tree.as_ref(), &kept, &reaps, &watched.lifetime().scope);
+                            watched.settle(JobState::Dead);
                             break;
                         }
                     }
