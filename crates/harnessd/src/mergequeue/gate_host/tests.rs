@@ -436,9 +436,9 @@ fn the_probe_makes_a_directory_and_tries_a_delegated_scope_before_it_says_no() {
     assert!(script.contains("command -v bwrap"), "{script}");
     // One line per fact, so the reader of a host's answer is not counting positions.
     assert!(
-        script.trim_end().ends_with(
-            "printf 'cgroup=%s\\nbwrap=%s\\nmanager=%s\\n' \"$cgroup\" \"$bwrap\" \"$manager\""
-        ),
+        script
+            .trim_end()
+            .ends_with("printf 'cgroup=%s\\nbwrap=%s\\n' \"$cgroup\" \"$bwrap\""),
         "{script}"
     );
 }
