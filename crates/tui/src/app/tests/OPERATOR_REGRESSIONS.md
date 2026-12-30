@@ -17,23 +17,30 @@ of an eight-row card on itself.
 ellipsis, changed lines wrapped to three, a seam that named the counts. The operator's answer to
 that (12-30): "I wanted old cards but with less preamble if space is limited, not an entirely new
 design where things became just unreadable." So `b1b11da09` is reverted and the fold keeps the old
-rows; what changed is which rows it hands the fold. When the card's window would cut every changed
-line, the head takes the preamble off the front first — the context before the first change, and
-the hunk header after it if the change still does not reach the window — and hands over the rest.
-Nothing else moves: the same line rendering, the same wrap, the same seam, and the same card
-byte for byte whenever there was room.
+rows; what changed is which rows it hands the fold. When the fold cuts the change short, the head
+takes the leading context off the front — every row of it in the window is a row of change pushed
+out of it — and the hunk header with it only on a card with a row or two left for its diff.
+Nothing else moves: the same line rendering, the same wrap, the same seam, and the same card byte
+for byte when it does not fold, when the change opens the excerpt, or when the measurement of the
+preamble does not line up. Because the seam is the row's own words, it counts the rows of the list
+the card was handed, so the preamble is not in its `+N`; on this note the eight rows then hold the
+whole edit and the row stops saying `+N` at all, with `/t` still bringing the context back.
 
 Tests: `crates/tui/src/app/tests/diffpreamble.rs`
 
 - `the_operators_note_shows_its_added_text_and_gives_its_rows_up_to_the_change` — the 12-29 card
   at 80 and 120 columns, split and unified: the added text is on the card, none of the paragraph
   is, and the hunk header still says which lines of the file the change is at.
-- `the_folded_rows_are_the_whole_list_with_the_preamble_taken_off_the_front` — only the front
-  moves: the rows the card keeps are the tail of the whole list, byte for byte.
-- `a_card_with_room_is_the_card_it_was` — a diff that fits, and a diff whose change is already
-  inside the window, are handed over unchanged.
-- `a_multi_hunk_edit_folds_after_its_first_change_and_keeps_the_later_hunks` — a three-hunk code
-  edit: the first hunk's preamble goes, the later hunks stay in the list, the seam is the row's
-  own `+N diff rows · /t unfolds it`.
+- `the_folded_rows_are_the_whole_list_with_its_preamble_taken_off` — only the front moves: the
+  hunk header is the row it was and what follows it is the tail of the whole list, byte for byte.
+- `a_card_with_room_is_the_card_it_was` — a diff that fits the window is handed over unchanged.
+- `a_change_that_opens_the_excerpt_keeps_its_card` — a long diff with nothing in front of its
+  first change has no preamble to take off, and folds exactly as it did.
+- `a_multi_hunk_edit_opens_on_its_first_change_and_keeps_the_later_hunks` — a three-hunk code
+  edit: the first hunk's context goes, the later hunks stay in the list, the seam is the row's own
+  `+N diff rows · /t unfolds it`.
+- `a_card_with_two_rows_for_its_diff_gives_up_the_hunk_header_too` — the second stage of the rule,
+  on a card too short for the header's row to be worth it.
 - `the_permission_card_shows_the_change_behind_a_wrapped_preamble` — the same rule at the twelve
   rows of a permission card, and alt-d still opens the whole diff with its preamble back.
+- `write_the_diff_card_frames` (ignored) — the frames of both scenes as ANSI, for the vetting page.
