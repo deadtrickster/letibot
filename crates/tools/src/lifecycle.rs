@@ -431,6 +431,10 @@ pub struct Found {
     pub use_: Option<ScopeUse>,
     /// How old a cached size is; `None` for a measurement the plan took itself on this call.
     pub size_age_ms: Option<u64>,
+    /// The size is a lower bound: the walk that measured it hit its deadline or its entry bound,
+    /// so the tree is at least that big. `false` means the walk finished, or that this row carries
+    /// no measurement of its own.
+    pub size_partial: bool,
 }
 
 impl Found {
@@ -827,6 +831,7 @@ fn from_docker(owner: &OwnerRow, places: &Places) -> Vec<Found> {
                 why: Some(d.why),
                 use_: None,
                 size_age_ms: None,
+                size_partial: false,
             })
             .collect(),
         Err(_) => Vec::new(),
@@ -891,6 +896,7 @@ fn discover_all_with(
                     why: row.why.clone(),
                     use_: None,
                     size_age_ms: None,
+                    size_partial: false,
                 });
             }
             continue;
@@ -913,6 +919,7 @@ fn discover_all_with(
             why: Some(scope_clause(&use_)),
             use_: Some(use_),
             size_age_ms: None,
+            size_partial: false,
         });
     }
     out
@@ -969,6 +976,7 @@ fn from_root(owner: &OwnerRow, places: &Places, mode: SizeMode) -> Vec<Found> {
                         .then(|| "its size was not measured whole (too big to walk)".into()),
                     use_: None,
                     size_age_ms,
+                    size_partial: !complete,
                 });
                 continue;
             }
@@ -989,6 +997,7 @@ fn from_root(owner: &OwnerRow, places: &Places, mode: SizeMode) -> Vec<Found> {
             why: (!complete).then(|| "its size was not measured whole (too big to walk)".into()),
             use_: None,
             size_age_ms,
+            size_partial: !complete,
         });
     }
     if let Some(repo) = owner.repo.as_deref()
@@ -1011,6 +1020,7 @@ fn from_root(owner: &OwnerRow, places: &Places, mode: SizeMode) -> Vec<Found> {
             )),
             use_: None,
             size_age_ms: None,
+            size_partial: false,
         });
     }
     out
@@ -1056,6 +1066,7 @@ fn worktree_found(
         why: (!complete).then(|| "its size was not measured whole (too big to walk)".into()),
         use_: None,
         size_age_ms,
+        size_partial: !complete,
     });
     if let Some(branch) = branch {
         out.push(Found {
@@ -1072,6 +1083,7 @@ fn worktree_found(
             )),
             use_: None,
             size_age_ms: None,
+            size_partial: false,
         });
     }
     out
@@ -1199,6 +1211,7 @@ fn from_daemon(owner: &OwnerRow, places: &Places) -> Vec<Found> {
             }),
             use_: None,
             size_age_ms: None,
+            size_partial: false,
         });
     }
     out
@@ -1233,6 +1246,7 @@ fn scopes_of(owner: &OwnerRow, places: &Places) -> Vec<Found> {
                 why: Some(scope_clause(&use_)),
                 use_: Some(use_),
                 size_age_ms: None,
+                size_partial: false,
             });
         }
     }
@@ -1316,6 +1330,7 @@ fn from_firecode(owner: &OwnerRow, places: &Places, mode: SizeMode) -> Vec<Found
                 why: Some(vm.line()),
                 use_: vm.cgroup.as_deref().and_then(scope::use_at),
                 size_age_ms: None,
+                size_partial: false,
             });
         }
         // And a run whose owner file names it but whose firecracker is gone: a record, not a VM.
@@ -1327,7 +1342,7 @@ fn from_firecode(owner: &OwnerRow, places: &Places, mode: SizeMode) -> Vec<Found
                 {
                     continue;
                 }
-                let (bytes, _complete, size_age_ms) = measure(&entry.path(), mode);
+                let (bytes, complete, size_age_ms) = measure(&entry.path(), mode);
                 out.push(Found {
                     owner: owner.id.clone(),
                     kind: VM.to_string(),
@@ -1343,6 +1358,7 @@ fn from_firecode(owner: &OwnerRow, places: &Places, mode: SizeMode) -> Vec<Found
                     ),
                     use_: None,
                     size_age_ms,
+                    size_partial: !complete,
                 });
             }
         }
@@ -1370,6 +1386,7 @@ fn from_firecode(owner: &OwnerRow, places: &Places, mode: SizeMode) -> Vec<Found
                 why: (!complete).then(|| "its size was not measured whole".into()),
                 use_: None,
                 size_age_ms,
+                size_partial: !complete,
             });
         }
     }
@@ -1389,6 +1406,7 @@ fn from_firecode(owner: &OwnerRow, places: &Places, mode: SizeMode) -> Vec<Found
                 why: (!complete).then(|| "its size was not measured whole".into()),
                 use_: None,
                 size_age_ms,
+                size_partial: !complete,
             });
         }
         let prefix = format!("{}-", owner.id);
@@ -1410,6 +1428,7 @@ fn from_firecode(owner: &OwnerRow, places: &Places, mode: SizeMode) -> Vec<Found
                     why: (!complete).then(|| "its size was not measured whole".into()),
                     use_: None,
                     size_age_ms,
+                    size_partial: !complete,
                 });
             }
         }
@@ -1431,7 +1450,7 @@ pub fn unowned(places: &Places, known: &BTreeSet<String>) -> Vec<Found> {
                 continue;
             }
             let stamp = places.stamp_at(&entry.path());
-            let (bytes, _) = size_of(&entry.path());
+            let (bytes, complete) = size_of(&entry.path());
             out.push(Found {
                 owner: stamp
                     .as_ref()
@@ -1459,6 +1478,7 @@ pub fn unowned(places: &Places, known: &BTreeSet<String>) -> Vec<Found> {
                 }),
                 use_: None,
                 size_age_ms: None,
+                size_partial: !complete,
             });
         }
     }
@@ -1477,7 +1497,7 @@ pub fn unowned(places: &Places, known: &BTreeSet<String>) -> Vec<Found> {
             if owner_of_cache_name(&name).is_none() {
                 continue;
             }
-            let (bytes, _) = size_of(&entry.path());
+            let (bytes, complete) = size_of(&entry.path());
             out.push(Found {
                 owner: format!("unrecorded:{name}"),
                 kind: COPY.to_string(),
@@ -1489,6 +1509,7 @@ pub fn unowned(places: &Places, known: &BTreeSet<String>) -> Vec<Found> {
                 why: Some("its name says whose it is and this store has no such owner".into()),
                 use_: None,
                 size_age_ms: None,
+                size_partial: !complete,
             });
         }
     }

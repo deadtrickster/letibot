@@ -16,9 +16,61 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 /// How long a path's cached size stays fresh before the background worker may measure it again.
 pub const REFRESH_MS: i64 = 5 * 60 * 1000;
 
+/// How soon a walk that hit its bound is measured again. Its number is only a lower bound until it
+/// finishes, so the wait is short; it doubles with every attempt that ends truncated, up to
+/// [`REFRESH_MS`], so a tree that never fits inside the bound is not walked for ever.
+pub const PARTIAL_RETRY_MS: i64 = 10_000;
+
 /// The background walk's own bounds: it is off the request path, but still finite.
 const CACHE_WALK_DEADLINE_MS: u64 = 2_000;
 const CACHE_WALK_MAX_ENTRIES: usize = 200_000;
+
+/// The bounds the cache worker measures with. [`Bounds::default`] is the box's own answer; a test
+/// replaces them so it never depends on a real 2 s walk finishing on a loaded box: a generous
+/// deadline rules truncation out, and `max_entries: 1` forces it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Bounds {
+    /// How long one walk may run before it stops and calls its number a lower bound.
+    pub deadline_ms: u64,
+    /// How many entries one walk may visit before it stops the same way.
+    pub max_entries: usize,
+    /// How long a whole measurement stays fresh.
+    pub refresh_ms: i64,
+    /// How soon a truncated measurement is retried, before the backoff.
+    pub retry_ms: i64,
+}
+
+impl Bounds {
+    /// The box's own bounds: what a daemon walks with when nobody has replaced them.
+    const fn production() -> Bounds {
+        Bounds {
+            deadline_ms: CACHE_WALK_DEADLINE_MS,
+            max_entries: CACHE_WALK_MAX_ENTRIES,
+            refresh_ms: REFRESH_MS,
+            retry_ms: PARTIAL_RETRY_MS,
+        }
+    }
+}
+
+impl Default for Bounds {
+    fn default() -> Bounds {
+        Self::production()
+    }
+}
+
+static BOUNDS: Mutex<Bounds> = Mutex::new(Bounds::production());
+
+fn bounds() -> Bounds {
+    *BOUNDS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Set the cache's bounds for the duration of a test. The worker reads them per walk, so one test
+/// can force a truncation or rule it out whatever the box is doing. Process-global: one such test
+/// at a time, and restore [`Bounds::default`] when it ends.
+#[doc(hidden)]
+pub fn set_bounds_for_test(b: Bounds) {
+    *BOUNDS.lock().unwrap_or_else(|e| e.into_inner()) = b;
+}
 
 /// How many directory totals the mtime memo keeps before it is dropped rather than grown for ever.
 const MEMO_MAX: usize = 4096;
@@ -147,11 +199,8 @@ fn measure(
     {
         return (Some(bytes), true, mtime);
     }
-    let (bytes, complete) = walk_bounded(
-        path,
-        Duration::from_millis(CACHE_WALK_DEADLINE_MS),
-        CACHE_WALK_MAX_ENTRIES,
-    );
+    let b = bounds();
+    let (bytes, complete) = walk_bounded(path, Duration::from_millis(b.deadline_ms), b.max_entries);
     (bytes, complete, mtime)
 }
 
@@ -261,4 +310,116 @@ fn walk_dir(dir: &Path, ctx: &mut WalkCtx, depth: usize) -> (u64, bool) {
         memo_put(dir, mtime, total);
     }
     (total, complete)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A directory tree of its own, removed when the test ends.
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new(tag: &str) -> Fixture {
+            let p = std::env::temp_dir().join(format!(
+                "letibot-size-cache-{tag}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            ));
+            std::fs::create_dir_all(&p).unwrap();
+            Fixture(p)
+        }
+
+        /// `dirs` directories of `files` files of `size` bytes each, and the tree's own byte count.
+        fn tree(&self, dirs: usize, files: usize, size: usize) -> u64 {
+            let mut total = 0u64;
+            for d in 0..dirs {
+                let sub = self.0.join(format!("d{d}"));
+                std::fs::create_dir_all(&sub).unwrap();
+                for f in 0..files {
+                    std::fs::write(sub.join(format!("f{f}")), vec![b'x'; size]).unwrap();
+                    total += size as u64;
+                }
+            }
+            total
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The bounds are process-global, so a test that changes them puts the box's own back.
+    struct Restore;
+
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            set_bounds_for_test(Bounds::default());
+        }
+    }
+
+    /// The cached reading once it says `what`, walking nothing on this thread.
+    fn wait_for(path: &Path, what: impl Fn(&CachedSize) -> bool, within: Duration) -> CachedSize {
+        let due = Instant::now() + within;
+        loop {
+            let reading = cached(path);
+            if what(&reading) {
+                return reading;
+            }
+            assert!(
+                Instant::now() < due,
+                "the cache never answered {reading:?} within {within:?}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// A walk that hit its bound is a lower bound, and it is retried soon rather than after the
+    /// full refresh: the retry finishes the tree, so a `holds:` line stops reading a partial
+    /// number as the size long before the next refresh (gap 12-30).
+    #[test]
+    fn a_truncated_cached_walk_is_retried_soon_and_ends_up_whole() {
+        let _restore = Restore;
+        let dir = Fixture::new("retry");
+        let total = dir.tree(3, 4, 1024);
+        // A bound no walk of this tree can fit, and a refresh far away: the only way the tree
+        // ends up measured whole is a retry that is not the refresh.
+        set_bounds_for_test(Bounds {
+            deadline_ms: 60_000,
+            max_entries: 1,
+            refresh_ms: 300_000,
+            retry_ms: 150,
+        });
+
+        let first = cached(&dir.0);
+        assert!(
+            first.bytes.is_none(),
+            "the first call answers what is already known, which is nothing"
+        );
+        let partial = wait_for(&dir.0, |c| c.bytes.is_some(), Duration::from_secs(20));
+        assert!(!partial.complete, "a bound walk claimed the tree was whole");
+        assert!(
+            partial.bytes.is_some_and(|b| b < total),
+            "a truncated walk measured the whole tree: {partial:?} of {total}"
+        );
+
+        // Give the retry a bound it can fit: the number stops being a lower bound soon, and the
+        // 300 s refresh is nowhere near. Nothing here waits on a real walk finishing quickly, so
+        // a loaded box cannot make this test fail.
+        set_bounds_for_test(Bounds {
+            max_entries: 100_000,
+            ..bounds()
+        });
+        let whole = wait_for(&dir.0, |c| c.complete, Duration::from_secs(10));
+        assert_eq!(
+            whole.bytes,
+            Some(total),
+            "the retried walk did not measure the tree whole"
+        );
+    }
 }
