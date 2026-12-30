@@ -642,7 +642,7 @@ fn a_repository_recreated_at_the_same_path_is_sent_whole() {
 fn a_machine_that_cannot_meet_the_demand_blocks_the_step() {
     let _only = only_rig();
     let rig = Rig::new("apparatus", FAKE_SSH_ANSWERS);
-    rig.answers("cgroup=no\nbwrap=yes\nmanager=yes\n");
+    rig.answers("cgroup=no\nbwrap=yes\n");
     let run = rig.gate(
         &[
             "echo the first step",
@@ -699,7 +699,7 @@ fn a_machine_without_a_user_manager_blocks_the_demand_and_names_it() {
 fn a_machine_with_the_apparatus_runs_the_demand_as_the_project_wrote_it() {
     let _only = only_rig();
     let rig = Rig::new("hasapparatus", FAKE_SSH_ANSWERS);
-    rig.answers("cgroup=here\nbwrap=yes\nmanager=yes\n");
+    rig.answers("cgroup=here\nbwrap=yes\n");
     let run = rig.gate(
         &["LETIBOT_REQUIRE_APPARATUS=1 echo 'the demand is on the step'"],
         120,
@@ -724,7 +724,7 @@ fn a_machine_with_the_apparatus_runs_the_demand_as_the_project_wrote_it() {
 fn a_machine_that_can_make_a_delegated_scope_keeps_the_demand_and_gets_one() {
     let _only = only_rig();
     let rig = Rig::new("ownscope", FAKE_SSH_ANSWERS);
-    rig.answers("cgroup=own-scope\nbwrap=yes\nmanager=yes\n");
+    rig.answers("cgroup=own-scope\nbwrap=yes\n");
     // A stand-in for `systemd-run`, on the fake host's `PATH`: it records that it was asked and
     // runs what it was given, which is the contract the launcher depends on. With no arguments it
     // does nothing, which is what `write_stub`'s probe requires of every stub.
@@ -769,7 +769,7 @@ fn a_step_that_refused_to_skip_is_unjudged_and_not_red() {
     let _only = only_rig();
     let rig = Rig::new("refused", FAKE_SSH_ANSWERS);
     // The machine claims to have everything, so the demand stays and the step refuses.
-    rig.answers("cgroup=here\nbwrap=yes\nmanager=yes\n");
+    rig.answers("cgroup=here\nbwrap=yes\n");
     let refusal = [
         "thread 'a_test' panicked at crates/tools/tests/confine.rs:44:5:",
         "LETIBOT_REQUIRE_APPARATUS is set, and a cgroup v2 subtree this user may write (the \

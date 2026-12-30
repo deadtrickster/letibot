@@ -344,18 +344,18 @@ fn a_step_is_met_blocked_or_wrapped_by_what_the_machine_has() {
     let step = "LETIBOT_REQUIRE_APPARATUS=1 cargo test --workspace";
     let bare = "cargo build --release --bins";
     // Everything present, no scope needed: byte for byte the project's own step.
-    let fine = apparatus_from("cgroup=here\nbwrap=yes\nmanager=yes\n");
+    let fine = apparatus_from("cgroup=here\nbwrap=yes\n");
     assert_eq!(plan_step(step, &fine).command, step);
     assert!(!plan_step(step, &fine).blocked);
     assert!(!plan_step(step, &fine).own_scope);
     // No cgroup of its own, but a delegated scope gives one: the demand is MET.
-    let scope = apparatus_from("cgroup=own-scope\nbwrap=yes\nmanager=yes\n");
+    let scope = apparatus_from("cgroup=own-scope\nbwrap=yes\n");
     let p = plan_step(step, &scope);
     assert_eq!(p.command, step);
     assert!(!p.blocked);
     assert!(p.own_scope);
     // Neither: the step is blocked, never run with the demand taken off.
-    let none = apparatus_from("cgroup=no\nbwrap=yes\nmanager=yes\n");
+    let none = apparatus_from("cgroup=no\nbwrap=yes\n");
     let p = plan_step(step, &none);
     assert_eq!(p.command, step);
     assert!(p.blocked);
@@ -363,25 +363,46 @@ fn a_step_is_met_blocked_or_wrapped_by_what_the_machine_has() {
     assert_eq!(none.missing, vec![CGROUP_APPARATUS.to_string()]);
     // A machine with no boundary blocks it whatever its cgroups do - and a step that demands
     // nothing is never wrapped or blocked.
-    let no_bwrap = apparatus_from("cgroup=own-scope\nbwrap=no\nmanager=yes\n");
+    let no_bwrap = apparatus_from("cgroup=own-scope\nbwrap=no\n");
     assert_eq!(no_bwrap.missing, vec![BWRAP_APPARATUS.to_string()]);
     assert!(plan_step(step, &no_bwrap).blocked);
     assert!(!plan_step(step, &no_bwrap).own_scope);
-    // A box with no user manager blocks the demand too, by name rather than as a test failure.
-    let no_manager = apparatus_from("cgroup=here\nbwrap=yes\nmanager=no\n");
-    assert_eq!(no_manager.missing, vec![USER_MANAGER_APPARATUS.to_string()]);
-    assert!(plan_step(step, &no_manager).blocked);
     assert_eq!(plan_step(bare, &scope).command, bare);
     assert!(!plan_step(bare, &scope).own_scope);
     assert!(!plan_step(bare, &none).blocked);
     // A probe that answered nothing at all is absent, not present: the safe reading.
-    assert_eq!(apparatus_from("").missing.len(), 3);
+    assert_eq!(apparatus_from("").missing.len(), 2);
+}
+
+/// The user manager is an experiment the probe asks, and a machine that answers `manager=no`
+/// blocks a demanding step by name; an answer that did not name it is not known to be without one.
+#[test]
+fn the_probe_asks_the_user_manager_and_a_machine_without_one_blocks_the_demand() {
+    let script = apparatus_probe();
+    assert!(
+        script.contains("systemd-run --user --scope --quiet -- true"),
+        "{script}"
+    );
+    assert!(script.contains("manager=yes"), "{script}");
+    assert!(
+        script.contains("printf 'manager=%s\\n' \"$manager\""),
+        "{script}"
+    );
+    let step = "LETIBOT_REQUIRE_APPARATUS=1 cargo test --workspace";
+    let yes = apparatus_from("cgroup=here\nbwrap=yes\nmanager=yes\n");
+    assert!(yes.missing.is_empty(), "{:?}", yes.missing);
+    let no = apparatus_from("cgroup=here\nbwrap=yes\nmanager=no\n");
+    assert_eq!(no.missing, vec![USER_MANAGER_APPARATUS.to_string()]);
+    assert!(plan_step(step, &no).blocked);
+    // An answer that never named the manager is not one that said it has none.
+    let unasked = apparatus_from("cgroup=here\nbwrap=yes\n");
+    assert!(unasked.missing.is_empty(), "{:?}", unasked.missing);
 }
 
 /// Wrapping is said on the row, and only when it happened.
 #[test]
 fn the_row_says_a_step_was_wrapped_and_nothing_otherwise() {
-    let scope = apparatus_from("cgroup=own-scope\nbwrap=yes\nmanager=yes\n");
+    let scope = apparatus_from("cgroup=own-scope\nbwrap=yes\n");
     assert_eq!(scope.evidence("lab", false), None);
     let line = scope.evidence("lab", true).expect("a line");
     assert!(line.contains("delegated scope of its own"), "{line}");
@@ -413,12 +434,6 @@ fn the_probe_makes_a_directory_and_tries_a_delegated_scope_before_it_says_no() {
     );
     assert!(script.contains("cgroup=own-scope"), "{script}");
     assert!(script.contains("command -v bwrap"), "{script}");
-    // The user manager is an experiment too: `systemd-run --user` answers or it does not.
-    assert!(
-        script.contains("systemd-run --user --scope --quiet -- true"),
-        "{script}"
-    );
-    assert!(script.contains("manager=yes"), "{script}");
     // One line per fact, so the reader of a host's answer is not counting positions.
     assert!(
         script.trim_end().ends_with(
