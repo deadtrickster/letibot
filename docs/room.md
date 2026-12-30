@@ -1249,7 +1249,7 @@ Tools:
 | `room_ask` | `{question, path, topic, to, room}` | the ask, with `lines` naming the owner and the rule that matched. Nothing named is refused here; a scope nothing owns is carried to the room |
 | `room_dm` | `{to, text, thread}` | the message, in room `dm` |
 | `room_roster` | `{room}` | who is in the room, each by its printed handle `name@box` |
-| `room_who` | `{all?}` | the one discovery call: live seats grouped by box, one line each `name@box · doing`, your own row marked `(you)`; Claude Code bridges are listed; `all` adds stopped sessions and gatekeepers |
+| `room_who` | `{all?}` | the one discovery call: the seats a person chats with, grouped by box, one line each `name@box · doing`, your own row marked `(you)`; Claude Code bridges are listed. The room's own coordinator seats and a seat nobody has heard from for a day are folded out; `all` adds them back with stopped sessions and gatekeepers |
 | `room_inbox` | `{attention, limit, ack}` | what was missed since the cursor, `to_me` by default. `ack: true` moves the cursor past the rows returned |
 | `room_asks` | - | the asks between this seat and the other sessions: `of_me` (owed an answer) and `by_me`, with `state` and `lines` |
 | `room_answer` | `{ask, text}` | answers the ask: a thread reply in its room, and the asker's row is released |

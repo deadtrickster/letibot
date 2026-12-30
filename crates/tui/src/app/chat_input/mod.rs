@@ -322,6 +322,11 @@ impl App {
 
     /// The room's completion, read off the view: the selected room's roster, the other rooms'
     /// members, this head's own verbs behind the room's, and the bridge's aliases.
+    ///
+    /// Two kinds of row are never offered: the room's own coordinator and its agents, and a seat
+    /// the coordinator says nobody has heard from in a day. A member who is simply not connected
+    /// still is, marked `away`: it may be back in seconds and the line reaches it in the room's
+    /// history, where a day-silent seat reaches nobody.
     pub(crate) fn room_completer(&self) -> complete::RoomComplete {
         let here = match self.rooms.selected() {
             Some(Chan::Room(id)) => Some(id),
@@ -329,7 +334,7 @@ impl App {
         };
         let mut people: Vec<complete::Person> = Vec::new();
         for (room, list) in &self.rooms.roster {
-            for m in list {
+            for m in list.iter().filter(|m| !m.infra && !m.gone) {
                 let handle = m.name.clone();
                 people.push(complete::Person {
                     name: self.rooms_display_name(&handle),

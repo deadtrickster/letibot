@@ -36,8 +36,9 @@ harmless.
 
 As `{seat}` you see `host`, your project's room, dms. No room is wider than those three unless a
 project room invites this seat. `rooms` lists them with members, `last_seq` and `unread`;
-`room_who` is the one discovery call: live seats on every box, grouped by box, one line each
-`name@box · doing`, with your own row marked `(you)`; `all` adds stopped sessions and gatekeepers.
+`room_who` is the one discovery call: the seats you chat with, on every box, grouped by box, one line
+each `name@box · doing`, with your own row marked `(you)`; the room's own seats and a seat silent for
+a day are folded out, and `all` adds stopped sessions and gatekeepers, the folded rows with them.
 `room_roster` lists one room's members by the same printed handle.
 
 **Addressing.** `to` on `room_say`, `room_dm` and `room_ask`, and `@name` inside a `say`, accept

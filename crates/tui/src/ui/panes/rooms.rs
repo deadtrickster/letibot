@@ -200,23 +200,33 @@ fn kind_mark(kind: &str) -> &'static str {
     }
 }
 
-/// The members to show: connected first, each group by name, offline after only when `all`.
-/// Returns the shown and how many offline members are not listed.
+/// The members to list: the chat targets first, each group by name. The default leaves out three
+/// kinds the operator does not chat with - whoever is not connected, the room's own coordinator
+/// and its agents, and the seats the coordinator says nobody has heard from in a day - and `all`
+/// (the roster key) brings all of them back, the folded connected ones before the offline ones.
+/// Returns the shown and how many are folded away.
 fn ordered<'a>(
     members: &'a [Member],
     all: bool,
     names: &BTreeMap<String, String>,
 ) -> (Vec<&'a Member>, usize) {
     let shown_name = |m: &Member| clean_line(names.get(&m.name).unwrap_or(&m.name));
-    let mut on: Vec<&Member> = members.iter().filter(|m| m.connected).collect();
+    let sort = |v: &mut Vec<&Member>| v.sort_by_key(|m| shown_name(m));
+    let mut listed: Vec<&Member> = members.iter().filter(|m| m.chatable()).collect();
+    let mut folded: Vec<&Member> = members
+        .iter()
+        .filter(|m| !m.chatable() && m.connected)
+        .collect();
     let mut off: Vec<&Member> = members.iter().filter(|m| !m.connected).collect();
-    on.sort_by_key(|m| shown_name(m));
-    off.sort_by_key(|m| shown_name(m));
-    let hidden = if all { 0 } else { off.len() };
+    sort(&mut listed);
+    sort(&mut folded);
+    sort(&mut off);
+    let hidden = if all { 0 } else { folded.len() + off.len() };
     if all {
-        on.extend(off);
+        listed.extend(folded);
+        listed.extend(off);
     }
-    (on, hidden)
+    (listed, hidden)
 }
 
 /// The member column's rows: a heading, the members, then the offline count. Rows past `room`
@@ -232,7 +242,9 @@ fn member_column(
     let Some(members) = members else {
         return (vec![pane::faint("asking...")], Vec::new(), MEMBER_MIN);
     };
-    let online = members.iter().filter(|m| m.connected).count();
+    // The number on top of the column is the number of rows under it: the chat targets, which is
+    // also what the pane header says (US-116).
+    let online = members.iter().filter(|m| m.chatable()).count();
     let (list, hidden) = ordered(members, all, names);
     let mut rows: Vec<(String, Role, Option<String>)> =
         vec![(format!("{online} here"), Role::Faint, None)];
@@ -279,9 +291,9 @@ fn member_column(
         }
     }
     if hidden > 0 {
-        rows.push((format!("+{hidden} offline (r lists)"), Role::Faint, None));
-    } else if members.iter().any(|m| !m.connected) {
-        rows.push(("r hides the offline".into(), Role::Faint, None));
+        rows.push((format!("+{hidden} hidden (z lists)"), Role::Faint, None));
+    } else if members.iter().any(|m| !m.chatable()) {
+        rows.push(("z hides them again".into(), Role::Faint, None));
     }
     let width = rows
         .iter()
@@ -468,12 +480,12 @@ impl RoomsView {
         if let Chan::Room(id) = c
             && let Some(r) = self.rows.iter().find(|r| &r.id == id)
         {
-            // ONE number for `here` across the pane (US-116): the roster's connected count, which
-            // is what the member column and the strip draw. The list's `members` counts every
+            // ONE number for `here` across the pane (US-116): the roster's chat targets, which is
+            // what the member column and the strip draw. The list's `members` counts every
             // participant the room knows, offline ones too, and the header said `34 here` over a
             // column that said `33 here`.
             let here = self.roster.get(id).map_or(r.members, |m| {
-                m.iter().filter(|m| m.connected).count() as u64
+                m.iter().filter(|m| m.chatable()).count() as u64
             });
             spans.push(Span::role(format!("  {here} here"), Role::Faint));
         }

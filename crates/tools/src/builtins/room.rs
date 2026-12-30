@@ -107,8 +107,8 @@ fn room_schema(beat: &str) -> ToolSchema {
              `@name` mention (wake); `fyi` only named. Answer a dm in it. `ask` path/topic; \
              `answer`/`decline` settle. `own` scope; renew; `hand` waits `accept`. `status` \
              line; expires. `rooms`; `archive`/`unarchive` hides/shows; `roster` lists a \
-             room; `who` lists live seats as `name@box · doing` (`all`: stopped, \
-             gatekeepers, bridges). Addressing: one handle `name@box`; nick, title, id, \
+             room; `who` lists chat targets as `name@box · doing` (`all`: everything else). \
+             Addressing: one handle `name@box`; nick, title, id, \
              `box/name`, `cc@folder` all resolve. `host`: `@name` or `kind: announce`. \
              {beat} {STANDING_RULE}"
         ),
@@ -1580,7 +1580,7 @@ mod tests {
         );
         assert!(
             s.description
-                .contains("`who` lists live seats as `name@box · doing`"),
+                .contains("`who` lists chat targets as `name@box · doing`"),
             "{}",
             s.description
         );

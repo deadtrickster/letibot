@@ -197,9 +197,28 @@ pub(crate) struct Member {
     /// view is given where it has an id and needs the label a person reads.
     #[serde(default)]
     pub seat_id: String,
+    /// The room's own coordinator, or the agent it dials in for a tag. Nobody started these: the
+    /// default listing leaves them out and the roster key lists them.
+    #[serde(default)]
+    pub infra: bool,
+    /// The coordinator's verdict that nobody has heard from this seat for a day, whatever state it
+    /// last reported. A head has no age of its own for a seat on another box - the instant of a
+    /// failed call lives in the forwarded state, which no head reads - so this verdict is the only
+    /// one there is.
+    #[serde(default)]
+    pub gone: bool,
     /// A session's derived presence, already worded by the coordinator.
     #[serde(default)]
     pub seat: Option<SeatRow>,
+}
+
+impl Member {
+    /// Whether this member is one a person chats with: connected, and neither the room's own
+    /// infrastructure nor a seat nobody has heard from in a day. A DM still reaches both - this is
+    /// about being offered as a target, not about being reachable.
+    pub(crate) fn chatable(&self) -> bool {
+        self.connected && !self.infra && !self.gone
+    }
 }
 
 /// The coordinator's derived presence for one seat: the head draws its words and never derives.

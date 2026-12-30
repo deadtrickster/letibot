@@ -1454,6 +1454,17 @@ pub struct Presence {
     /// reader asks `who`; empty in a plain roster row that carries `seat` instead.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub doing: String,
+    /// The room's own machinery - the coordinator's session `s-room-<box>` or an agent it dials in
+    /// for a tag ([`crate::lease::is_coordinator_session`]). Nobody started it and nobody chats
+    /// with it, so the default listing of who is around leaves it out; `all` answers it.
+    #[serde(default)]
+    pub infra: bool,
+    /// Nothing has been heard from this seat for [`crate::seat::GONE_AFTER_MS`] and no turn is in
+    /// flight. Absence of a measurement is not an age: a seat presence has never measured is not
+    /// gone. The default listing leaves a gone seat out; `all` answers it and a DM still reaches
+    /// it, so a week-silent seat is folded away and never forgotten.
+    #[serde(default)]
+    pub gone: bool,
     /// The standing watches this seat keeps, one line each - so a person reading the roster can
     /// see who is listening for what.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

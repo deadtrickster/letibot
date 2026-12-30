@@ -21,6 +21,13 @@ pub const STATUS_TTL_MAX_MS: u64 = 4 * 60 * 60 * 1000;
 /// Files kept in "working on", newest first.
 pub const RECENT_FILES: usize = 3;
 
+/// How long since anything happened on a seat before it stops being one anybody is working with.
+/// The default listing of who is around leaves such a seat out: a seat rate-limited or failing
+/// five days ago kept its sentence and read as a worker stuck on a red thing. `all` still answers
+/// it and a DM still reaches it, so this is a fold and not a forgetting. One bound for every
+/// listing: the room's `who`, a head's roster column and `GET /v1/seats` fold on this number.
+pub const GONE_AFTER_MS: u64 = 24 * 60 * 60 * 1000;
+
 /// The outcome of the seat's last model call.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Call {
@@ -281,6 +288,41 @@ pub struct SeatView {
     /// these too, but only while a turn is parked on them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cards: Vec<Pending>,
+}
+
+impl SeatView {
+    /// The last instant presence knows anything happened on this seat, or `None` when it has never
+    /// measured one. The state carries that instant for every state that has one, which is also how
+    /// the age crosses to another box: an `idle_since_ms` and a failed call's `at_ms` are wall-clock
+    /// instants, not ages, so the far box's clock never has to agree with this one. A rate limit
+    /// counts at its `until_ms`, which is ahead of now: a seat still limited is one presence has
+    /// heard from.
+    pub fn last_activity_ms(&self) -> Option<u64> {
+        let at = match &self.state {
+            SeatState::InTurn { since_ms } => Some(*since_ms),
+            SeatState::Idle { since_ms } => *since_ms,
+            SeatState::ProviderError { at_ms, .. } => Some(*at_ms),
+            SeatState::RateLimited { until_ms, .. } => Some(*until_ms),
+            SeatState::Stopped { since_ms } => *since_ms,
+            // A wait and an unknown say nothing about when this seat last did a thing.
+            SeatState::Waiting { .. } | SeatState::Unknown { .. } => None,
+        };
+        at.into_iter()
+            .chain(self.last_call.as_ref().map(|c| c.at_ms))
+            .max()
+    }
+
+    /// Whether nobody has been heard from this seat for [`GONE_AFTER_MS`]. A turn in flight is
+    /// never gone, whatever the last recorded instant says, and an unknown age is not an age: a
+    /// seat presence has never measured stays listed.
+    pub fn is_gone(&self, now: u64) -> bool {
+        match &self.state {
+            SeatState::InTurn { .. } | SeatState::Waiting { turn: true, .. } => return false,
+            _ => {}
+        }
+        self.last_activity_ms()
+            .is_some_and(|at| now.saturating_sub(at) > GONE_AFTER_MS)
+    }
 }
 
 /// What the coordinator knows beside the facts: the connection and what the seat waits on in the room.

@@ -125,6 +125,10 @@ mod tests {
             "`all` adds stopped sessions and gatekeepers",
         ),
         (
+            "who folds the room's own seats and a day-silent one out of the list",
+            "the room's own seats and a seat silent for a day are folded out",
+        ),
+        (
             "another project's queue seat takes only decision, ask or a thread",
             "takes only `decision`, `ask`, or a `thread` on the operator's message",
         ),
