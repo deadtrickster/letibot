@@ -103,12 +103,25 @@ pub const PACKAGE_RULE: &str = "You are a package. Do not post plans, progress o
     project room: every package of the project reads it. Report by dm to the seat that started \
     you; post in the room only what another seat must act on, naming that seat.";
 
+/// What an interactive seat is told of the room it is a member of: `fleet` is its default, and the
+/// one thing a seat on one box cannot guess is that the others are in the same room. Said here
+/// rather than in the tool description because it is true of THIS seat: a package keeps `project`.
+pub const FLEET_RULE: &str = "Your default room is `fleet`: the interactive seats of every linked \
+    box, reading one room. `who` counts them and says which boxes are linked; `say @name@box <text>` \
+    reaches any one of them from here. `host` still names this box alone.";
+
 /// The session's room link state, for the late tier: the fixed head schema names no beat.
 pub fn head_context(beats: bool, package: bool) -> String {
     let mut said = format!("Room in this session: {}", beat_sentence(beats));
     if package {
+        // A package's room is its project's; the fleet room refuses it by name, and the sentence
+        // here saves it the call.
+        said.push_str(" `fleet` is the seats a person drives, not your room.");
         said.push(' ');
         said.push_str(PACKAGE_RULE);
+    } else {
+        said.push(' ');
+        said.push_str(FLEET_RULE);
     }
     said
 }
@@ -122,14 +135,13 @@ fn room_schema(beat: &str) -> ToolSchema {
     ToolSchema::new(
         TOOL,
         format!(
-            "The rooms. TAG is a lock: one claim; `rule` the arbiter's. `say`: `to` dm, \
-             `@name` mention (wake); `fyi` only named. `host`: name `@name` or \
-             `announce`/`blocker`, else refused; `who` names each box's owner. Answer a dm in it. \
-             `ask` path/topic; `answer`/`decline` settle. `own` scope; renew; `hand` waits \
-             `accept`. `status` expires. `rooms`; `archive`/`unarchive` hide/show; \
-             `roster` lists a room; `who` lists chat targets as `name@box · doing` (`all`: \
-             the rest). Address `name@box`; nick, title, id, `box/name`, `cc@folder` resolve. \
-             {beat} {STANDING_RULE}"
+            "The rooms. `fleet` is every linked box as one room, default with no project. TAG is a \
+             lock: one claim; `rule` the arbiter's. `say`: `to` dm, `@name` mention (wake); `fyi` \
+             only named. Answer a dm in it. `ask` path/topic; `answer`/`decline` settle. `own` \
+             scope; renew; `hand` waits `accept`. `status` expires. `rooms`; `roster` lists a room; \
+             `who` lists chat targets as `name@box · doing` (`all`: the rest) and each box's owner. \
+             Address `name@box`; nick, title, id, `box/name`, `cc@folder` resolve. `host`: `@name` \
+             or `kind: announce`. {beat} {STANDING_RULE}"
         ),
         json!({
             "type": "object",
@@ -199,7 +211,7 @@ fn room_schema(beat: &str) -> ToolSchema {
                 },
                 "room": {
                     "type": "string",
-                    "description": "`project` (default), `host`, `dm`, `project/<key>`."
+                    "description": "`fleet` (default: the interactive seats of every linked box, one room; a package's default is `project`), `host` (this box alone), `project`, `dm`, `project/<key>`."
                 },
                 "since": {
                     "type": "integer",

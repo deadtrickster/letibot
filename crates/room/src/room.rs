@@ -270,6 +270,17 @@ pub enum Refused {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         owner: Option<crate::wire::BoxOwner>,
     },
+    /// A line in the fleet room that names nobody and is not an announcement: `fleet` is the one
+    /// room the linked boxes read together, so it carries mentions and announcements, and talk
+    /// between two seats belongs in their project room or a dm.
+    FleetRoomUnaddressed,
+    /// A package asked for the fleet room. It is the room of the seats a person drives; a package
+    /// works in its project room. `own` is that room and `parent` the seat that started this one
+    /// (empty when the room does not know), so the refusal routes instead of ending a turn.
+    FleetNotInteractive {
+        own: String,
+        parent: String,
+    },
     /// An announcement that runs to more than one line. An announcement is one line, refusably.
     AnnounceNotOneLine,
     /// A post past the sender's budget for this room: a token bucket, and the sentence names its
@@ -642,6 +653,22 @@ impl fmt::Display for Refused {
                 }
                 Ok(())
             }
+            Refused::FleetRoomUnaddressed => write!(
+                f,
+                "not posted, and this is the room's etiquette rather than an error: `fleet` is one \
+                 room across the linked boxes - name who it is for with `@name@box`, or send it as \
+                 `kind: announce`; talk between two seats belongs in their project room or a dm"
+            ),
+            Refused::FleetNotInteractive { own, parent } => write!(
+                f,
+                "`fleet` is the room of the seats a person drives, and a package is not one of \
+                 them: your room is `{own}` - say there, or dm the seat that started you{}",
+                if parent.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (`{parent}`)")
+                }
+            ),
             Refused::AnnounceNotOneLine => write!(
                 f,
                 "not posted, and this is the room's etiquette rather than an error: an announcement \

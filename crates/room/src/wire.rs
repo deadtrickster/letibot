@@ -23,8 +23,12 @@ use crate::room::{
 /// [`PromptBasis`]: a number still means the seq, a string names a consent the operator wrote
 /// beforehand. A 18 coordinator parses `because` as a number only, so a string fails its reader -
 /// which is why [`schedule_basis_refusal`] exists beside [`frame_refusal`]. `Welcome.cursor` rides
-/// under an unchanged number: an unknown field an older client ignores rather than misreads.
-pub const ROOM_PROTOCOL_VERSION: u16 = 19;
+/// under an unchanged number: an unknown field an older client ignores rather than misreads. 20 adds
+/// the fleet room - one room the linked boxes read as one, whose lines carry a `fleet_id` so a
+/// thread keeps its root across a box - and the `note` on `who`. Both are additive: a 19 coordinator
+/// ignores the fields it has not got, and answers `unknown room` to a frame that names `fleet`,
+/// which is the sentence a seat on an old box needs rather than a wrong room.
+pub const ROOM_PROTOCOL_VERSION: u16 = 20;
 
 /// The oldest client this coordinator still serves. Only a bump that changes what an old client
 /// is sent unasked raises it. `may_prompt` does not, since a client chooses to send it.
@@ -991,6 +995,11 @@ pub enum Response {
         /// GPUs" is a question no seat row answers.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         boxes: Vec<BoxOwner>,
+        /// What to do with the answer when the rows alone are not enough: the fleet room's reach
+        /// line and its count, for a seat that is in it. Empty otherwise. Additive, so an older
+        /// client shows the rows and reads nothing here.
+        #[serde(default)]
+        note: String,
     },
     /// The answer to [`Request::Mesh`]: each box this coordinator peers with, and its own beacon.
     Mesh {
@@ -1384,26 +1393,29 @@ mod tests {
     /// room put away for one it cannot see, a version-12 one may have shipped before `MayPrompt`, a
     /// version-13 one reads no `Nick`, a version-14 one reads no `Seen`, a version-15 one reads no
     /// `Watch`, a version-16 one reads no `Who`, a version-17 one reads no `Mesh`, and a version-18
-    /// one parses `because` as a number and would fail a schedule's name.
+    /// one parses `because` as a number and would fail a schedule's name. Twenty adds the fleet
+    /// room and the `note` on `who`, both fields an older reader ignores.
     #[test]
-    fn the_protocol_is_nineteen() {
-        assert_eq!(ROOM_PROTOCOL_VERSION, 19);
-        assert_eq!(crate::server::protocol(), 19);
+    fn the_protocol_is_twenty() {
+        assert_eq!(ROOM_PROTOCOL_VERSION, 20);
+        assert_eq!(crate::server::protocol(), 20);
         assert_eq!(
-            protocol_refusal(19),
+            protocol_refusal(20),
             None,
             "the same build speaks to itself"
         );
         assert_eq!(
             protocol_refusal(11),
             None,
-            "an 11 client sends nothing 12 through 19 changed"
+            "an 11 client sends nothing 12 through 20 changed"
         );
         let older = protocol_refusal(10).expect("a version-10 client is told");
-        assert!(older.contains("this room speaks protocol 19"), "{older}");
+        assert!(older.contains("this room speaks protocol 20"), "{older}");
         assert!(older.contains("the client is the older"), "{older}");
         assert!(older.contains(CLIENT_UPGRADE), "{older}");
-        let newer = protocol_refusal(20).expect("a newer client is told");
+        // A 19 room is still served: it reads no `fleet` and no `note`, and ignores both.
+        assert_eq!(protocol_refusal(19), None, "19 sends nothing 20 changed");
+        let newer = protocol_refusal(21).expect("a newer client is told");
         assert!(newer.contains(ROOM_UPGRADE), "{newer}");
         // And the frames only a newer coordinator is known to read are refused below it by name.
         assert!(frame_refusal(12, "may_prompt").is_some());

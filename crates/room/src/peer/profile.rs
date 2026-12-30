@@ -151,6 +151,13 @@ pub struct SeatProfile {
     /// like `facts`: an older peer sends none, and the peer reading none falls back to the match.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub project: String,
+    /// A package: a top-level session this box's tree says a SEAT started rather than a person, in
+    /// the one way the room derives it ([`crate::chat::Presence::package`]). A room that lists only
+    /// the seats a person started - the fleet - needs the verdict from the box that sees the tree;
+    /// the tree of another box is not readable here. Additive: an older peer sends none, and none
+    /// reads as not-a-package, which is what it was before the word existed.
+    #[serde(default)]
+    pub package: bool,
 }
 
 /// What a seat's own box knows about it, as much as another box's roster draws: the doing line, the
@@ -190,6 +197,7 @@ impl SeatProfile {
             handle: String::new(),
             facts: None,
             project: String::new(),
+            package: false,
         }
     }
 
@@ -204,6 +212,13 @@ impl SeatProfile {
     /// what a person writes, and the room turns it back into the id the way it does a local name.
     pub fn with_handle(mut self, handle: &str) -> SeatProfile {
         self.handle = handle.trim().to_string();
+        self
+    }
+
+    /// The same profile with the box's own verdict on whether this seat is a package - a seat a
+    /// seat started. The fleet reads it to keep packages out of a room of people's seats.
+    pub fn with_package(mut self, package: bool) -> SeatProfile {
+        self.package = package;
         self
     }
 

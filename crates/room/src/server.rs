@@ -451,6 +451,10 @@ pub struct SeatRow {
     pub doing: String,
     /// The state its own box derived, forwarded for a peer's roster.
     pub state: crate::seat::SeatState,
+    /// A package: this box's tree says a SEAT started this session, not a person - the same
+    /// derivation [`chat::Presence::package`] carries. A peer room that lists only people's seats
+    /// (the fleet) cannot see this box's tree, so the verdict travels with the seat.
+    pub package: bool,
 }
 
 /// A principal's chat while it has no connection - see [`Inner::pending`]. `dropped` is what did
@@ -631,6 +635,14 @@ impl Server {
         };
         server.spawn_accept(listener)?;
         server.spawn_clock();
+        // The chat mints a fleet id from the box that numbered the line; this box is the
+        // one its store numbers for.
+        server
+            .inner
+            .chat
+            .lock()
+            .expect("the chat lock")
+            .set_fleet_box(&server.seat_host());
         Ok(server)
     }
 
@@ -1190,6 +1202,23 @@ impl Server {
                 ));
             }
         }
+        // `fleet` is one room across the mesh, and that box gated its lines where they were
+        // said: a seat of the link speaks there as itself, and the LINK's operator speaks
+        // there too, as `<that box>/operator` - nowhere else may a link bring an operator
+        // line, whose every word is a full turn for a whole box.
+        if message.room == chat::FLEET_ROOM {
+            let of_link = crate::SeatId::parse(&message.author).is_some_and(|id| id.host() == from);
+            return match message.kind {
+                Seat::Session | Seat::External if of_link => None,
+                Seat::Operator if message.author == format!("{from}/{}", chat::OPERATOR) => None,
+                _ => Some(format!(
+                    "{from} sent a fleet line as `{}` with the kind `{}` - fleet takes a seat \
+                     of that box, or that box's operator - it was not filed",
+                    message.author,
+                    message.kind.word()
+                )),
+            };
+        }
         if !matches!(message.kind, Seat::Session | Seat::External) {
             return Some(format!(
                 "{from} sent a line as `{}` with the kind `{}`, which only a connection to this \
@@ -1284,6 +1313,16 @@ impl Server {
         peer.announced_by(from)
             .iter()
             .any(|s| s.identity() == identity)
+    }
+
+    /// Is `seq` a held ask of this box? The fleet ring does not carry an open question.
+    fn is_ask_line(&self, seq: u64) -> bool {
+        self.inner
+            .chat
+            .lock()
+            .expect("the chat lock")
+            .ask(seq)
+            .is_some()
     }
 
     /// A line that came over a link, said here: the far side numbered it and said it in its own
@@ -1413,7 +1452,10 @@ impl Server {
                 out = replace_mention(&out, &m, &name);
             }
             let (seat, project) = self.seat_and_project_of(&name);
-            if !self.may_see(&name, seat, &project, room) {
+            // The fleet room admits nobody by invitation: a package named in a crossed
+            // fleet line stays a guest of nothing - the line was said for it to read in
+            // its own rooms, not for it to speak here.
+            if room != chat::FLEET_ROOM && !self.may_see(&name, seat, &project, room) {
                 self.set_guest(room, &name, true);
             }
             names.push(name);
@@ -1437,13 +1479,24 @@ impl Server {
         let request = crossed_request(from, &message.author, message.seq);
         let (text, _) = self.localize_named_mentions(&message.text, &message.room);
         let (attachments, text) = self.remote_attachments(&text, &message.attachments);
+        // A crossed fleet reply names its root by the id the box that numbered it minted;
+        // this box's copy of that root carries the same id, and the thread rides locally
+        // from there. A root this box has never seen stays a root: the reply lands whole.
+        let thread = message.thread_fleet.as_deref().and_then(|fid| {
+            self.inner
+                .chat
+                .lock()
+                .expect("the chat lock")
+                .by_fleet_id(fid)
+                .map(|m| m.seq)
+        });
         let response = self.append_and_push(
             &request,
             &message.room,
             &message.author,
             message.kind,
             None,
-            None,
+            thread,
             message.refs.clone(),
             attachments,
             &text,
@@ -1471,6 +1524,32 @@ impl Server {
     /// names a far seat in an `@mention` goes to that seat's box too. Returns the far seats the
     /// line actually went to, so the ok result can say who was woken.
     fn ship_remote(&self, message: &chat::Message) -> Vec<String> {
+        // The fleet room is one room across the mesh: whatever it names, a line said there
+        // is told to every box that is up, so each box's copy of the ring reads the same -
+        // the boxes a fleet line does NOT name still file it, and only the boxes it names
+        // are woken by it. A held ask is the exception: it is one seat's question and its
+        // own routing answers it; the ring does not carry a question still open.
+        if message.room == chat::FLEET_ROOM && !self.is_ask_line(message.seq) {
+            let mut shipped = message.clone();
+            // The operator speaks in fleet as their box's operator: a bare `operator` is
+            // no seat across a link, and the far box checks its link's author as a seat.
+            if message.author == chat::OPERATOR {
+                shipped.author = format!("{}/{}", self.seat_host(), chat::OPERATOR);
+            }
+            // A reply that will cross names its root by a local `seq` the far box cannot
+            // read; its root's fleet id is the one name both boxes give the same line.
+            if let Some(root) = shipped.thread {
+                shipped.thread_fleet = self
+                    .inner
+                    .chat
+                    .lock()
+                    .expect("the chat lock")
+                    .line(&message.room, root)
+                    .and_then(|m| m.fleet_id.clone());
+            }
+            self.broadcast(&shipped);
+            return Vec::new();
+        }
         // An announcement addresses the room and not a seat, so there is no far id to route it by:
         // it goes over every link that is up, as itself, and each box files it in its own copy of
         // the room. Held lines are not for it: what a link is held for is a line owed to a seat of
@@ -2052,6 +2131,22 @@ impl Server {
                 .map(|m| (m.session.clone(), m.handle.clone()))
                 .collect()
         };
+        // The same package verdict `roster_of` writes onto its rows: a top-level tree row that
+        // hangs from something is a seat a seat started. It rides the mesh because another box
+        // cannot read this one's tree.
+        let packages: BTreeSet<String> = {
+            let rooms = self.inner.rooms.lock().expect("the rooms lock");
+            rooms
+                .values()
+                .flat_map(|r| r.members())
+                .filter(|m| {
+                    m.group == crate::Group::Top
+                        && (m.parent.is_some()
+                            || m.starter.as_deref().is_some_and(|s| !s.trim().is_empty()))
+                })
+                .map(|m| m.session.clone())
+                .collect()
+        };
         for c in self
             .conn_list()
             .into_iter()
@@ -2083,6 +2178,7 @@ impl Server {
                         .get(&c.who.session)
                         .cloned()
                         .unwrap_or_else(|| c.who.session.clone()),
+                    package: packages.contains(&c.who.session),
                 },
             );
         }
@@ -2125,7 +2221,8 @@ impl Server {
     /// before this is attached was answered from that empty chat, and is brought up to the store
     /// here ([`Server::catch_up_the_early_ones`]).
     pub fn with_chat_store(&self, path: &Path) -> &Self {
-        let chat = Chat::open(path);
+        let mut chat = Chat::open(path);
+        chat.set_fleet_box(&self.seat_host());
         *self.inner.guests.lock().expect("the guests lock") = chat.guests();
         // Taken before the store replaces the chat: these are the connections whose `hello` was
         // answered from the empty one.
@@ -4247,6 +4344,12 @@ impl Server {
         if room == chat::HOST_ROOM {
             return true;
         }
+        // `fleet` is one room across the mesh, and who is IN it is derived from the seat
+        // (a person's seat, never a package's or the machinery's), not from a list. The
+        // wide seats read it as they read every room.
+        if room == chat::FLEET_ROOM {
+            return seat.is_wide() || self.fleet_member(name, seat);
+        }
         let Some(key) = chat::project_of_room(room) else {
             return false;
         };
@@ -4286,6 +4389,86 @@ impl Server {
                 room: room.to_string(),
             },
         }
+    }
+
+    /// The refusal for a room the caller may not see, in the fleet's own words when it is
+    /// the fleet: a package is kept out of the people's room, and the sentence says where
+    /// the package IS and who started it, so the refusal routes instead of ending a turn.
+    fn room_denial(&self, name: &str, seat: Seat, project: &str, room: &str) -> crate::Refused {
+        if room == chat::FLEET_ROOM {
+            let local = crate::SeatId::parse(name)
+                .map(|id| id.local().to_string())
+                .unwrap_or_else(|| name.to_string());
+            let parent = self
+                .tree_parent_of(&local)
+                .or_else(|| self.starter_of(&local))
+                .unwrap_or_default();
+            return crate::Refused::FleetNotInteractive {
+                own: if project.is_empty() {
+                    chat::HOST_ROOM.to_string()
+                } else {
+                    chat::project_room(project)
+                },
+                parent,
+            };
+        }
+        Self::room_refusal(project, room)
+    }
+
+    /// Is this seat one of the others - a member of the fleet room, the one room people's
+    /// seats talk in across the boxes? A bridge is. A session is, unless the room's own
+    /// machinery speaks it (`s-room-<box>`, a queue seat) or the tree says a SEAT started
+    /// it (a package). A seat of another box is what THAT box announced - its `package`
+    /// flag decides there, because no other box can read this one's tree. The operator and
+    /// the harness are wide, not members: in every room, none of the others.
+    fn fleet_member(&self, name: &str, seat: Seat) -> bool {
+        match seat {
+            Seat::Operator | Seat::System => false,
+            Seat::External => match crate::SeatId::parse(name) {
+                Some(id) if id.host() != self.seat_host() => {
+                    !self.package_of_announced(&id.to_string())
+                }
+                _ => true,
+            },
+            Seat::Session => {
+                let local = crate::SeatId::parse(name)
+                    .map(|id| id.local().to_string())
+                    .unwrap_or_else(|| name.to_string());
+                if crate::lease::is_coordinator_session(&local)
+                    || queue_seat_project(&local).is_some()
+                    || queue_seat_project(name).is_some()
+                {
+                    return false;
+                }
+                match crate::SeatId::parse(name) {
+                    Some(id) if id.host() != self.seat_host() => {
+                        !self.package_of_announced(&id.to_string())
+                    }
+                    _ => !self.is_package_session(&local),
+                }
+            }
+        }
+    }
+
+    /// This box's tree verdict for one of its sessions: a top-level row that hangs from
+    /// something - a parent, or the `starter` the daemon writes for a package - is a seat
+    /// a seat started. The one derivation `roster_of` and `seat_rows` write onto rows.
+    fn is_package_session(&self, session: &str) -> bool {
+        let rooms = self.inner.rooms.lock().expect("the rooms lock");
+        rooms.values().flat_map(|r| r.members()).any(|m| {
+            m.group == crate::Group::Top
+                && m.session == session
+                && (m.parent.is_some()
+                    || m.starter.as_deref().is_some_and(|s| !s.trim().is_empty()))
+        })
+    }
+
+    /// Did the box that announced this far seat say it is a package? A seat nobody
+    /// announced is not one: absence reads as it did before the flag existed.
+    fn package_of_announced(&self, id: &str) -> bool {
+        self.announced_seats()
+            .iter()
+            .any(|s| s.id == id && s.package)
     }
 
     /// The project room `named` means - `project/<key>` or a room's label - when it exists.
@@ -4925,6 +5108,18 @@ impl Server {
         }
     }
 
+    /// The room a SEAT's own lines go to when it names none: for one of the others - a
+    /// bridge, or a person's top-level session - the fleet, because fleet is where the
+    /// others are and `host` stays addressable by word. Everything else - the operator,
+    /// whose box is the point of their line, a package, a seat with no project, a
+    /// harness fact - keeps the old answer.
+    fn chat_room_for(&self, name: &str, seat: Seat, project: &str) -> String {
+        if self.fleet_member(name, seat) {
+            return chat::FLEET_ROOM.to_string();
+        }
+        Self::default_chat_room(seat, project)
+    }
+
     /// Every project room's label, told apart from its namesakes.
     fn project_label_map(&self) -> BTreeMap<String, String> {
         let rows: Vec<(String, String)> = self
@@ -5008,9 +5203,12 @@ impl Server {
         for c in &conns {
             let name = c.who.session.clone();
             // A queue seat is one project's queue and not a member of the host room. Every other
-            // seat is in the host room and in its own project's room; the operator is in all.
+            // seat is in the host room and in its own project's room; the operator is in all. The
+            // fleet room is nobody's by project - its members are the seats of a person, derived.
             let in_room = c.seat.is_wide()
-                || if host_room {
+                || if room == chat::FLEET_ROOM {
+                    self.fleet_member(&name, c.seat)
+                } else if host_room {
                     queue_seat_project(&name).is_none()
                 } else {
                     key == Some(c.project.as_str())
@@ -5060,6 +5258,11 @@ impl Server {
                 if seat.host() == host {
                     continue;
                 }
+                // The fleet room lists the others; a far box's package is not one of them,
+                // and only the box that runs it can say which are - the flag rides here.
+                if room == chat::FLEET_ROOM && seat.package {
+                    continue;
+                }
                 let here = peer.project_of(seat.identity()).map(|p| p.key);
                 let mine = key.map(str::to_string).or(here.clone());
                 if !host_room && mine.as_deref() != here.as_deref() {
@@ -5091,7 +5294,7 @@ impl Server {
                         doing: String::new(),
                         infra: false,
                         gone: false,
-                        package: false,
+                        package: seat.package,
                         watches: Vec::new(),
                     },
                 );
@@ -5275,6 +5478,62 @@ impl Server {
             (box_of(a), a.name.as_str()).cmp(&(box_of(b), b.name.as_str()))
         });
         out
+    }
+
+    /// The answer `who` owes a seat of the fleet that its rows do not carry: the rows list
+    /// the seats this box sees, and the question a seat asks with `who` is "who are the
+    /// others" - the fleet's count across the boxes and how to reach one. Empty for a
+    /// caller no fleet room holds: a package's `who` is a box listing, not a search.
+    fn who_note(&self, name: &str, seat: Seat, rows: &[chat::Presence]) -> String {
+        if !(seat.is_wide() || self.fleet_member(name, seat)) {
+            return String::new();
+        }
+        let host = self.seat_host();
+        let members: Vec<&chat::Presence> = rows
+            .iter()
+            .filter(|r| {
+                matches!(r.kind, Seat::Session | Seat::External)
+                    && !r.package
+                    && !r.infra
+                    && !r.gone
+                    && r.id != chat::OPERATOR
+            })
+            .collect();
+        let mut boxes: BTreeSet<String> = BTreeSet::new();
+        let mut others: Vec<&str> = Vec::new();
+        for r in &members {
+            boxes.insert(
+                crate::SeatId::parse(&r.id)
+                    .map(|id| id.host().to_string())
+                    .unwrap_or_else(|| host.clone()),
+            );
+            if r.id != name && !self.same_seat(&r.id, name) {
+                others.push(r.name.as_str());
+            }
+        }
+        let box_word = format!(
+            "{} box{}",
+            boxes.len(),
+            if boxes.len() == 1 { "" } else { "es" }
+        );
+        if others.is_empty() {
+            return format!(
+                "fleet: only you on {box_word} - no other seat answers now; what you say \
+                 there, every box that links later reads",
+            );
+        }
+        let listed = others.iter().take(8).copied().collect::<Vec<_>>().join(", ");
+        let more = others.len().saturating_sub(8);
+        format!(
+            "fleet: {} of them on {box_word} - {listed}{}; `say @<name> <text>` reaches \
+             any one from here, and `fleet` is your default room (`host` still names this box)",
+            members.len(),
+            if more > 0 {
+                format!(", +{more} more")
+            } else {
+                String::new()
+            },
+        )
     }
 
     /// One session's derived presence: its daemon's facts joined with what only the room sees, the
@@ -5770,7 +6029,15 @@ impl Server {
         };
         match frame {
             Request::Rooms => {
-                let mut ids = vec![chat::HOST_ROOM.to_string()];
+                let mut ids = Vec::new();
+                // The fleet room first where it is the caller's: it is the one room wider than
+                // this box, and the answer to "which rooms am I in" is first "where are the
+                // others". The operator reads it too - wide reads every room - but their lines
+                // still default to `host`, which stands second.
+                if seat.is_wide() || self.fleet_member(name, seat) {
+                    ids.push(chat::FLEET_ROOM.to_string());
+                }
+                ids.push(chat::HOST_ROOM.to_string());
                 if seat.is_wide() {
                     ids.extend(
                         self.projects()
@@ -5798,7 +6065,14 @@ impl Server {
                     .map(|id| {
                         let key = chat::project_of_room(&id).unwrap_or("").to_string();
                         let label = labels.get(&key).cloned().unwrap_or_default();
-                        let kind = if key.is_empty() { "host" } else { "project" }.to_string();
+                        let kind = if id == chat::FLEET_ROOM {
+                            "fleet"
+                        } else if key.is_empty() {
+                            "host"
+                        } else {
+                            "project"
+                        }
+                        .to_string();
                         let members = self.roster_rows(&id).len() as u64;
                         (id, key, kind, members, label)
                     })
@@ -6022,11 +6296,11 @@ impl Server {
                 before,
             } => {
                 let room = match room.trim() {
-                    "" => Self::default_chat_room(seat, project),
+                    "" => self.chat_room_for(name, seat, project),
                     r => r.to_string(),
                 };
                 if room != chat::DM_ROOM && !self.may_see(name, seat, project, &room) {
-                    return refuse(None, Self::room_refusal(project, &room));
+                    return refuse(None, self.room_denial(name, seat, project, &room));
                 }
                 if let Some(t) = thread {
                     self.inner.signals.lock().expect("the signals lock").act(
@@ -6071,11 +6345,11 @@ impl Server {
             // long dropped is still found.
             Request::Search { room, text, last } => {
                 let room = match room.trim() {
-                    "" => Self::default_chat_room(seat, project),
+                    "" => self.chat_room_for(name, seat, project),
                     r => r.to_string(),
                 };
                 if room != chat::DM_ROOM && !self.may_see(name, seat, project, &room) {
-                    return refuse(None, Self::room_refusal(project, &room));
+                    return refuse(None, self.room_denial(name, seat, project, &room));
                 }
                 let handles = self.handles();
                 let chat = self.inner.chat.lock().expect("the chat lock");
@@ -6099,11 +6373,11 @@ impl Server {
             // only what it may read, and the room keeps the marks in its state.
             Request::Pin { room, seq, on } | Request::React { room, seq, on, .. } => {
                 let room = match room.trim() {
-                    "" => Self::default_chat_room(seat, project),
+                    "" => self.chat_room_for(name, seat, project),
                     r => r.to_string(),
                 };
                 if room != chat::DM_ROOM && !self.may_see(name, seat, project, &room) {
-                    return refuse(None, Self::room_refusal(project, &room));
+                    return refuse(None, self.room_denial(name, seat, project, &room));
                 }
                 let by = self.wake_name(name);
                 // Read before the lock is taken again for the change: a line past the ring is a
@@ -6134,11 +6408,11 @@ impl Server {
             }
             Request::Marks { room } => {
                 let room = match room.trim() {
-                    "" => Self::default_chat_room(seat, project),
+                    "" => self.chat_room_for(name, seat, project),
                     r => r.to_string(),
                 };
                 if room != chat::DM_ROOM && !self.may_see(name, seat, project, &room) {
-                    return refuse(None, Self::room_refusal(project, &room));
+                    return refuse(None, self.room_denial(name, seat, project, &room));
                 }
                 let chat = self.inner.chat.lock().expect("the chat lock");
                 let rows = chat
@@ -6239,10 +6513,12 @@ impl Server {
             Request::Who { all } => {
                 let rows = self.who_rows(*all, name);
                 let boxes = self.box_owners_of(&rows);
+                let note = self.who_note(name, seat, &rows);
                 Response::Who {
                     rows,
                     you: name.to_string(),
                     boxes,
+                    note,
                 }
             }
             Request::Mesh => match self.peer() {
@@ -6276,11 +6552,11 @@ impl Server {
             },
             Request::Roster { room } => {
                 let room = match room.trim() {
-                    "" => Self::default_chat_room(seat, project),
+                    "" => self.chat_room_for(name, seat, project),
                     r => r.to_string(),
                 };
                 if !self.may_see(name, seat, project, &room) {
-                    return refuse(None, Self::room_refusal(project, &room));
+                    return refuse(None, self.room_denial(name, seat, project, &room));
                 }
                 Response::Roster {
                     rows: self.roster_of(&room),
@@ -7415,11 +7691,11 @@ impl Server {
             Self::with_missed(said, missed)
         } else {
             let room = match room.trim() {
-                "" => Self::default_chat_room(seat, project),
+                "" => self.chat_room_for(name, seat, project),
                 r => r.to_string(),
             };
             if !self.may_see(name, seat, project, &room) {
-                return refuse(Self::room_refusal(project, &room));
+                return refuse(self.room_denial(name, seat, project, &room));
             }
             // The box-wide room carries announcements, blockers and mentions, not talk: a line
             // there is for somebody, for everybody, or it stops the box - anything else belongs to
@@ -7436,6 +7712,17 @@ impl Server {
                 return refuse(crate::Refused::HostRoomUnaddressed {
                     owner: self.box_owner(&self.seat_host()),
                 });
+            }
+            // `fleet` is the same rule across every box, and stricter in one way: it is one
+            // room's history for the whole mesh, so an unaddressed line there would be talk
+            // nobody's project owns, filed everywhere. A line in fleet is for somebody
+            // (`@mention`), for everybody (`announce`, `blocker`), or the operator's.
+            if room == chat::FLEET_ROOM
+                && seat != Seat::Operator
+                && !matches!(kind, crate::SayKind::Announce | crate::SayKind::Blocker)
+                && chat::mentions(&text).is_empty()
+            {
+                return refuse(crate::Refused::FleetRoomUnaddressed);
             }
             // A project room's line that points at nothing is the leak to measure, not to refuse.
             // The kind's own ref names no row, so it does not make a line point at something.
@@ -7626,6 +7913,12 @@ impl Server {
     /// Invite into `room` everyone its text names who could not see it: a mention stays public
     /// where it was said, and the one it names is brought in rather than left outside looking in.
     fn invite_the_named(&self, room: &str, project: &str, text: &str) {
+        // The fleet room admits nobody by invitation: membership is the seat kind, and
+        // a package named in a fleet line is named for its parent to read, not brought
+        // into a room of people's seats.
+        if room == chat::FLEET_ROOM {
+            return;
+        }
         for m in chat::mentions(text) {
             let Ok(who) = self.resolve_name(project, &m, Labels::Rewrite) else {
                 continue;
@@ -8479,7 +8772,7 @@ impl Server {
             "" if queue_seat_project(&target).is_some_and(|k| k != project) => {
                 chat::HOST_ROOM.to_string()
             }
-            "" => Self::default_chat_room(seat, project),
+            "" => self.chat_room_for(name, seat, project),
             r => r.to_string(),
         };
         let remote = self.remote_host(&target);
@@ -8490,7 +8783,7 @@ impl Server {
         let mut by_dm = None;
         let room = if room != chat::DM_ROOM {
             if !self.may_see(name, seat, project, &room) {
-                return refuse(Self::room_refusal(project, &room));
+                return refuse(self.room_denial(name, seat, project, &room));
             }
             let (tseat, tproject) = self.seat_and_project_of(&target);
             // A seat on another box is asked in that box's own host room, which it always sees.
@@ -10720,8 +11013,8 @@ mod tests {
     /// spells the number rather than the constant, so a wire change that misses a pin is a quiet lie
     /// about what two binaries share.
     #[test]
-    fn the_room_speaks_protocol_nineteen() {
-        assert_eq!(ROOM_PROTOCOL_VERSION, 19);
+    fn the_room_speaks_protocol_twenty() {
+        assert_eq!(ROOM_PROTOCOL_VERSION, 20);
         // And the refusal names which side is older, in both directions.
         assert_eq!(
             crate::wire::protocol_refusal(11),
@@ -10730,7 +11023,10 @@ mod tests {
         );
         let old = crate::wire::protocol_refusal(10).expect("10 is too old");
         assert!(old.contains("the client is the older"), "{old}");
-        let new = crate::wire::protocol_refusal(20).expect("20 is not 19");
+        // 19 is served too: an older box reads no `fleet` room and no `note`, and ignores the
+        // fields it has not got rather than closing on them.
+        assert_eq!(crate::wire::protocol_refusal(19), None, "19 is served");
+        let new = crate::wire::protocol_refusal(21).expect("21 is not 20");
         assert!(new.contains("this room is the older"), "{new}");
         assert_eq!(crate::wire::protocol_refusal(12), None, "12 is served too");
         assert!(

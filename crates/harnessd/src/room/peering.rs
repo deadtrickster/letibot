@@ -258,6 +258,7 @@ pub fn publish(server: &Server, peer: &Peer) {
                 .with_nick(&row.nick)
                 .with_handle(&row.handle)
                 .with_project(&row.project)
+                .with_package(row.package)
                 .with_facts(PeerFacts {
                     doing: row.doing,
                     task: row.task.clone(),

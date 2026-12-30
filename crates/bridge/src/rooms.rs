@@ -3172,7 +3172,12 @@ fn with_lines(link: &RoomLink, mut reply: Value) -> Value {
             let you = reply["you"].as_str().unwrap_or("");
             let rows = reply["rows"].as_array().cloned().unwrap_or_default();
             let owners = reply["boxes"].as_array().cloned().unwrap_or_default();
-            who_lines(&rows, you, &owners)
+            let mut lines = who_lines(&rows, you, &owners);
+            // The fleet's reach line, when the room had one: what to DO with these seats.
+            if let Some(note) = reply["note"].as_str().filter(|n| !n.is_empty()) {
+                lines.push(note.to_string());
+            }
+            lines
         }
         _ => reply["rows"]
             .as_array()

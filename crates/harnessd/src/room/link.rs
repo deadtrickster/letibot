@@ -2063,7 +2063,15 @@ fn answer_sentence(response: &Response, me: &str) -> Result<String, String> {
             )
         }
         Response::Marks { room, rows } => format!("{} marked message(s) in [{room}]", rows.len()),
-        Response::Who { rows, you, boxes } => who_sentence(rows, you, boxes),
+        Response::Who { rows, you, boxes, note } => {
+            let line = who_sentence(rows, you, boxes);
+            // The fleet's reach line rides at the end when the room had one for this seat.
+            if note.is_empty() {
+                line
+            } else {
+                format!("{line}\n{note}")
+            }
+        }
         Response::Mesh {
             peering,
             boxes,

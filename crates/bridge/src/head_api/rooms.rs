@@ -157,10 +157,16 @@ impl Rooms {
     /// been heard from for a day - so a reader with its own "show all" has something to show.
     pub fn who(&self, all: bool) -> Result<Value, RoomError> {
         match self.ask(&Request::Who { all })? {
-            Response::Who { rows, you, boxes } => Ok(json!({
+            Response::Who {
+                rows,
+                you,
+                boxes,
+                note,
+            } => Ok(json!({
                 "you": you,
                 "seats": rows.iter().map(seat_row).collect::<Vec<Value>>(),
                 "boxes": boxes,
+                "note": note,
             })),
             other => Err(wrong_answer("who", &other)),
         }
@@ -507,8 +513,8 @@ impl Rooms {
     /// owner of each box that has one.
     pub fn who_rows(&self, all: bool) -> Result<Value, RoomError> {
         match self.ask(&Request::Who { all })? {
-            Response::Who { rows, you, boxes } => {
-                Ok(json!({ "rows": rows, "you": you, "boxes": boxes }))
+            Response::Who { rows, you, boxes, note } => {
+                Ok(json!({ "rows": rows, "you": you, "boxes": boxes, "note": note }))
             }
             other => Err(wrong_answer("the who list", &other)),
         }
