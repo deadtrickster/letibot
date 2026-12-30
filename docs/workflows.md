@@ -19,11 +19,17 @@ letibot workflow run --manifest .../repo-facts/workflow.toml .../repo_facts.wasm
 
 The result is JSON on stdout. Progress is on stderr.
 
+A workflow can be named instead of pointed at. `workflow install DIR` copies a built module and its
+`workflow.toml` into the box's library under the name the manifest gives it, and `workflow run
+repo-facts` then finds it — in `$LETIBOT_WORKFLOWS/<name>`, in `./plugins/workflows/<name>`, or in
+the library. A folder with no built module says so; the CLI never builds.
+
 | verb | what it does |
 |---|---|
-| `workflow run [--manifest FILE] MODULE [ARGS...]` | start a run in this folder |
+| `workflow run [--manifest FILE] MODULE\|NAME [ARGS...]` | start a run in this folder |
 | `workflow resume RUN` | take up a run whose process is gone |
 | `workflow ls [--json]` | every run on this box, newest first |
+| `workflow install DIR` | put a built workflow in the library, where its name finds it |
 
 Exit status: 0 done, 1 failed, 2 not run, 3 stopped without an end.
 
