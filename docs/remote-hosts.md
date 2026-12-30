@@ -855,8 +855,8 @@ none blocks the demanding step by name instead of failing every test that reache
 A step gets a runtime dir of its own under `/tmp` (`mktemp -d`), with the host's
 `$XDG_RUNTIME_DIR/systemd/private` linked into it and no session bus - the same shape
 `scripts/gate-env.sh` gives a local step, so the manager answers and the operator's own sockets in
-the real runtime dir stay out of reach. Its `TMPDIR` is `/tmp`: tests derive AF_UNIX paths from it
-and the host's login-shell `TMPDIR` can push `-peer.sock` past `sun_path`. The apparatus variables
+the real runtime dir stay out of reach. Its `TMPDIR` is kept short (7 bytes at most, else `/tmp`) because tests
+derive AF_UNIX paths from it and the host's login-shell `TMPDIR` can push `-peer.sock` past `sun_path`. The apparatus variables
 take the caller's value when it names one, as `gate-env.sh` does, and the box's file only when the
 value is unset and the file exists.
 
