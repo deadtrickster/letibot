@@ -6,8 +6,8 @@ use super::*;
 use letibot_plugin::pane::{ChatAlias, ChatChannel, ChatMember, ChatVerb};
 use serde_json::{Value, json};
 
-/// 2026-11-03 19:56:34 UTC. The tests are written in UTC (`off = 0`) so a day and an hour are
-/// arithmetic rather than the zone of whichever machine runs them.
+/// A fixed instant. The tests are written in UTC (`off = 0`) so a day and an hour are arithmetic
+/// rather than the zone of whichever machine runs them.
 const NOW: u64 = 1_793_735_794_000;
 
 /// A message with the wire's own fields and nothing else.
