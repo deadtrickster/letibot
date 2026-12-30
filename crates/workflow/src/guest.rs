@@ -362,6 +362,10 @@ impl Future for Running {
                 key: self.key.clone(),
                 error,
             })),
+            Some(Outcome::Session(_)) => Poll::Ready(Err(Error::Own(format!(
+                "`{}` answered as a session, not a command",
+                self.key
+            )))),
         }
     }
 }
