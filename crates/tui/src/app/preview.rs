@@ -90,9 +90,16 @@ impl App {
         if body.is_empty() {
             return;
         }
+        // The same reading the card makes: a payload cut inside a fenced block carries that block's
+        // own marker as its first line, and the renderer would open a block with it. The line count
+        // stays the payload's, so the edge and the card agree on what the tool returned.
+        let shown = crate::ui::transcript::markdown_card::render_body(
+            &body,
+            crate::ui::transcript::markdown_card::starts_at(payload),
+        );
         self.open_popup(crate::app::diff_popup::PopupBody::Preview {
             path,
-            text: body.join("\n"),
+            text: shown.join("\n"),
             lines: body.len(),
         });
     }
