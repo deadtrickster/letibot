@@ -1,9 +1,6 @@
 //! `[gatekeeper] via`: which guard answers a card when the endpoint and the shadow both could.
-//!
-//! The endpoint is the box's local guard (`[gatekeeper] endpoint`, a llama.cpp `/completion`). The
-//! shadow is the permission job on a model the operator configured, which may be a provider. A box
-//! whose GPU is down loses the first and keeps the second, so the default with both configured is
-//! the endpoint first and the shadow when the endpoint does not answer at all.
+//! The endpoint is the box's local guard; the shadow is the permission job on a configured model.
+//! With both, the default is the endpoint first and the shadow only if it does not answer.
 
 use std::sync::{Arc, Mutex};
 

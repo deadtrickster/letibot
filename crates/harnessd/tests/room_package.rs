@@ -1,10 +1,6 @@
-//! A package - a session a Claude Code seat started over MCP (`--parent-seat`), and the tree it is
-//! the top of - is in its PROJECT's room and nowhere else: its seat hears it there, its siblings and
-//! the operator do too, the host room is refused by name, and a package that is in no project has no
-//! room at all and says why. The fixture is the tree's own in-process `Server` - no coordinator.
-//!
-//! The room's socket is one process-wide setting, so each test takes the one lease over it and names
-//! its own: a test that leaves a session behind would otherwise be linking into a neighbour's room.
+//! A package - a session a Claude Code seat started over MCP (`--parent-seat`) - is in its
+//! PROJECT's room and nowhere else; the host room is refused by name. The room's socket is one
+//! process-wide setting, so each test takes the one lease over it and names its own.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
@@ -81,10 +77,9 @@ fn corrected_call(told: &str) -> String {
         .to_string()
 }
 
-/// One session, in a daemon's own registry shape: its entry is created with its parent edge before
-/// the harness opens, exactly as the daemon's worker does it. `parent` is the edge a subagent has;
-/// `parent_seat` is the `--parent-seat` a bridge-started daemon passes, which is what makes a
-/// session a PACKAGE.
+/// One session in a daemon's own registry shape: its entry is created with its parent edge before
+/// the harness opens. `parent` is the edge a subagent has; `parent_seat` is the `--parent-seat` a
+/// bridge-started daemon passes, which is what makes a session a PACKAGE.
 fn open(
     parts: &Parts,
     registry: &Arc<Registry>,
@@ -437,10 +432,9 @@ fn a_host_room_post_from_a_package_is_refused() {
     server.stop();
 }
 
-/// The loop the usage report counted 30 times across 20 packages: a package asks its lead, the room
-/// refused because the lead cannot read the project room and sent it to `host`, and `host` is the
-/// one room this session has no seat in. Nothing is refused now: the question goes by dm, the answer
-/// says it did, and only an announcement with no addressee is refused - with the call that works.
+/// A package asks its lead: the room would refuse because the lead cannot read the project room
+/// and send it to `host`, the one room this session has no seat in. So the question goes by dm, and
+/// only an announcement with no addressee is refused - with the call that works.
 #[test]
 fn a_package_asking_its_lead_reaches_it_by_dm() {
     let _sole = the_room_socket();

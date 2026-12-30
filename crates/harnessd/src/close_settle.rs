@@ -1,12 +1,6 @@
 //! What a closed session leaves that the worker cannot reach: its VM, and the owner row that says
-//! its compute is gone.
-//!
-//! A close is answered on the connection's thread, but the firecode backend that owns the guest
-//! belongs to the worker, which may be inside that guest's tool call for minutes. This settles the
-//! VM without waiting for the worker, through the backend's own `down`, so the copy-out still happens.
-//!
-//! The owner's row is the other half (`docs/lifecycle.md` d.3): `closed` is a state nothing goes
-//! back from on its own, so a closed session's leftovers are not live and hold no daemon up.
+//! its compute is gone. A close is answered on the connection's thread, but the firecode backend
+//! belongs to the worker, so this settles the VM through the backend's own `down`.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

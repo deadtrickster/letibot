@@ -1,14 +1,6 @@
-//! The last session a package daemon holds is stopped → the daemon leaves.
-//!
-//! Measured on 2026-12-28 22:40: `leticode_stop` closed the session and the worktree's daemon
-//! stayed up on its OLD build. The next `leticode_start` on that worktree reattached to it
-//! (`daemon_started: false`), so stop + start could not move a package onto a newly installed
-//! build, and the seat had to SIGTERM the daemon by pid. The daemon holds nothing once its last
-//! session is closed and it was started for that package, so the idle window is not worth
+//! The last session a package daemon holds is stopped -> the daemon leaves. It holds nothing once
+//! its last session is closed and it was started for that package, so the idle window is not worth
 //! waiting out: the close is the moment to go.
-//!
-//! The window here is ten minutes, so nothing but the close can end the daemon: a run that fails
-//! the rule is a daemon that is still serving at the end of the test.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;

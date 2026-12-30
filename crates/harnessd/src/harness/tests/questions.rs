@@ -243,9 +243,9 @@ fn a_capturing_sink_forwards_a_rounds_ending_unless_the_loop_holds_it() {
     assert_eq!(endings(&hub), vec![true, false], "said once, not twice");
 }
 
-/// The question the operator pasted and their answer to it: the TUI draws the question row as ONE line and names it on
-/// the answer's row. This writes the two rows' texts as the session writes them and pins them byte for byte; re-bless
-/// with `LETIBOT_BLESS_ASKED_CARD=1` and teach `asked_card` the new shape.
+/// The question the operator pasted and their answer to it: the TUI draws the question row as ONE
+/// line and names it on the answer's row. This writes the two rows' texts as the session writes
+/// them and pins them byte for byte; re-bless with `LETIBOT_BLESS_ASKED_CARD=1`.
 #[test]
 fn the_tuis_asked_card_fixtures_are_what_the_session_writes() {
     let asked = crate::answers::Asked {

@@ -1,16 +1,6 @@
-//! The seats a model server has, and what this session does when they are all working.
-//!
-//! `max_concurrent = N` on a `[provider.<name>]` is a promise about a MACHINE, not about this
-//! daemon: a fleet is several hosts driving one llama-server, and only the server knows how many of
-//! its requests are working. The reading — the `/metrics` gauges, the `/props` cap, the `/slots`
-//! fallback — its cache and the said-once rule are [`letibot_provider::seats`]; this is the three
-//! decisions a session takes from it — a MOVE onto a full door is refused with the numbers, a full
-//! door is skipped as a `[fallback]` candidate, and a round already on one waits, said, until a
-//! seat frees or the bound is spent.
-//!
-//! `Harness::open` is deliberately NOT guarded: that path is also the resume path, and refusing a
-//! resume would strand a stored session that nothing can move. A spawn onto a full box reaches the
-//! round wait instead, where the person driving the session can see why it has not started.
+//! The seats a model server has: a move onto a full door is refused, a full door is skipped as
+//! a `[fallback]` candidate, and a round already on one waits until a seat frees or the bound is
+//! spent. `Harness::open` is not guarded, so a resume is never stranded.
 
 use std::time::{Duration, Instant};
 
@@ -84,11 +74,9 @@ impl Harness {
         (taken >= capacity).then_some((taken, capacity))
     }
 
-    /// The seat count with THIS BOX folded in: the server's reading is the fleet's and up to two
-    /// seconds stale, and `max_concurrent` is a promise about this box — the requests the box
-    /// itself is holding are the one part of the count a cached reading cannot make disappear.
-    /// The larger of the two is what a refusal, a wait line and the overrun rule are read with;
-    /// the request gate inside the door (`letibot_provider::seats::take`) is the hard bound.
+    /// The seat count with this box folded in: the server's reading is the fleet's and can lag, and
+    /// `max_concurrent` is a promise about this box, so its own held requests are folded in. The
+    /// larger is what refusals and wait lines read; `seats::take` in the door is the hard bound.
     fn seat_taken(&self, url: &str, reading: Reading, limit: usize) -> (usize, usize) {
         let capacity = reading.capacity_at(limit).unwrap_or(limit);
         let taken = reading
@@ -119,10 +107,8 @@ impl Harness {
     }
 
     /// What the server says about one door's seats, WITHOUT the exemption a move gets: `(taken,
-    /// capacity)` for the door this session is already on included. That exemption is a rule about
-    /// refusing a MOVE; a record of what the round knew has to say the number even when it is the
-    /// door the round is sitting in. `None` is the door that states no `max_concurrent`, or
-    /// answers neither `/metrics` nor `/slots`.
+    /// capacity)` for the door this session is already on included. `None` when the door states no
+    /// `max_concurrent`, or answers neither `/metrics` nor `/slots`.
     pub(crate) fn seat_numbers_for_name(&self, name: &str) -> Option<(usize, usize)> {
         let (provider, model) = crate::slash::split_model_name(name);
         let pc = crate::config::ProviderConfig {
@@ -136,11 +122,8 @@ impl Harness {
     }
 
     /// The round's own wait, asked just before it goes out, on the door this session is on now. A
-    /// seat is the SERVER's to hand out: this box is rarely its only driver, which is the whole
-    /// reason the key exists. But the key's promise is about THIS box, so the box's own open
-    /// requests are folded into every number below — a door full of this daemon's own work is
-    /// full for it, whatever the reading says, and the overrun arm never sends past the box's
-    /// own cap.
+    /// seat is the server's to hand out, but the key's promise is about this box, so this daemon's
+    /// own open requests are folded into every number and the overrun arm never sends past the cap.
     pub(crate) fn wait_for_a_seat(&mut self) -> Result<SeatWait, HarnessError> {
         let Some(pc) = self.cfg.provider.clone() else {
             // The daemon's own server: this box is its only driver, and its queue is `queue_wait`.
@@ -188,12 +171,9 @@ impl Harness {
             }
             if Instant::now() >= until {
                 if letibot_provider::seats::held(&url) >= capacity {
-                    // The full door is THIS box: all `capacity` seats its key allows are requests
-                    // this daemon is still holding, and sending now is the overrun this wait
-                    // exists to prevent — the request gate inside the door would wait anyway, and
-                    // a round sent blind would only be the seventh line in the server's queue
-                    // with a promise already broken. The held requests carry their own deadlines,
-                    // so this wait ends with the slowest of them.
+                    // The full door is this box: all seats are requests this daemon holds, so a
+                    // send would overrun the cap. Held requests carry their own deadlines, so this
+                    // wait ends with the slowest of them.
                     if !said_box {
                         said_box = true;
                         self.hub.warn(

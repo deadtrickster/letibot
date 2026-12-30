@@ -35,8 +35,7 @@ fn answered(text: &str) -> TranscriptItem {
 }
 
 /// The CPU a compaction spends with no provider call in it is one embedding per item, and `keep`
-/// can only read scores BEFORE the plan's own start. Measured on the embedder's own census: the
-/// whole history is what went to the engine before this bound, and the old half is what goes now.
+/// can only read scores BEFORE the plan's own start, so only that half is embedded.
 #[test]
 fn only_the_items_a_keep_could_read_are_embedded() {
     let (items, tokens) = history();
@@ -238,8 +237,7 @@ fn an_item_is_scored_on_its_own_text() {
 
 /// A caller whose plans keep nothing verbatim - the local path, where a tail would compete with the
 /// KV pressure that called the compaction - asks for no scores at all, so not even the query is
-/// embedded. `Some` of zeros, because `None` would mean "there is no relevance pass"; the two are
-/// the same to a `keep` that is never called, and only one of them costs nothing.
+/// embedded. `Some` of zeros, because `None` would mean "there is no relevance pass".
 #[test]
 fn a_plan_that_keeps_nothing_embeds_nothing() {
     let (items, _) = history();

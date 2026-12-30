@@ -63,9 +63,9 @@ fn opened_by_a_later_daemon(dir: &Scratch, id: &str) -> Option<Harness> {
     opened_by_a_later_daemon_with(dir, id, |_| {})
 }
 
-/// The same, with rows written into the earlier daemon's store before this one opens it - the
-/// board and the transcript are read at `Harness::open`, so a fixture that seeds them afterwards
-/// seeds a harness that never saw them.
+/// The same, with rows written into the earlier daemon's store before this one opens it: the board
+/// and the transcript are read at `Harness::open`, so a fixture that seeds them afterwards seeds a
+/// harness that never saw them.
 fn opened_by_a_later_daemon_with(
     dir: &Scratch,
     id: &str,
@@ -576,7 +576,7 @@ fn a_prompt_nobody_answered_makes_the_restart_a_turn() {
     let text = h.restore_after_restart().expect("a restart is said");
     assert!(text.contains("a turn was in flight"), "{text}");
     // The turn the stop cut off is named by the words it began with, and the notice says how to
-    // run them again: the operator's prompt does not run itself on the new daemon.
+    // send it again: the operator's prompt does not run itself on the new daemon.
     assert!(
         text.contains("\"carry on with the second half\""),
         "the notice quotes the words the cut turn began with: {text}"
@@ -1310,10 +1310,9 @@ fn told_already(store: &Store, sid: &str, handle: &str) -> bool {
         .all(|j| j.handle != handle)
 }
 
-/// The operator's report: a restart whose ONLY news is job results older than the last
-/// finished turn. Nothing came back and nothing is owed, so the report is a row the model reads
-/// at its next real turn - not a turn of its own, which on a 110k record is a prefill spent
-/// saying "no action needed".
+/// The operator's report: a restart whose ONLY news is job results older than the last finished
+/// turn. Nothing came back and nothing is owed, so the report is a row the model reads at its next
+/// real turn - not a turn of its own spent saying "no action needed".
 #[test]
 fn job_results_older_than_the_last_turn_are_a_row_and_never_a_turn() {
     let dir = Scratch::new("restart-backlog-only");

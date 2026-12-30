@@ -88,14 +88,9 @@ pub fn newest_landing<'a>(merges: &'a [MergeRow], review_id: &str) -> Option<&'a
         .max_by_key(|m| m.created_ms)
 }
 
-/// An `approved` review row that nothing is landing and that did NOT land: the state that reads
-/// *waiting to land* with nothing doing it. It is a person's to clear
-/// (`mergequeue::verbs::withdraw_by`), and one a status must print, or nobody can see it.
-///
-/// `approved` is terminal for the review queue: a row keeps it forever as the record of the
-/// verdict, and `serve::landed` touches only the landing. So the landing's ending is the whole
-/// test: a last landing of `landed` (or `landed_local`, parked for a person to push) is a finished
-/// success, not a row to report forever.
+/// An `approved` review row that nothing is landing and that did NOT land: the state a person must
+/// clear (`mergequeue::verbs::withdraw_by`) and a status must print, or nobody can see it. Since
+/// `approved` is terminal, the landing's ending is the whole test: `landed` is a finished success.
 pub fn stranded(r: &ReviewRow, merges: &[MergeRow]) -> bool {
     if r.state != letibot_tokencore::store::ReviewState::Approved
         || landing_in_line(merges, &r.id).is_some()
@@ -324,8 +319,8 @@ pub fn snapshot(store: &Store) -> letibot_sessionlog::event::QueueSnapshot {
                     evidence: m.evidence,
                     gate_steps: m.gate_steps.iter().map(wire_gate_step).collect(),
                     fixes: m.fixes,
-                    // The step its gate is running, while it is running it: the pane's answer to
-                    // *is it stuck?* without opening a file on this box (see `gate::running`).
+                    // The step its gate is running: the pane's answer to whether it is stuck,
+                    // without opening a file on this box (see `gate::running`).
                     running_gate: (m.state == letibot_tokencore::store::MergeState::Gating)
                         .then(|| {
                             gate::running(&m.repository)
@@ -1160,14 +1155,9 @@ pub fn serves(workspace: &Path, repo: &Path) -> bool {
         .any(|mine| Path::new(mine) == key)
 }
 
-/// The hubs a repository's queue alert goes to: the sessions this registry holds whose
-/// workspace is INSIDE `repository` - the checkout, a folder under it, or one of its worktrees -
-/// and the review queue's own session, whose board IS the queue. Never every hub - a red `main` is
-/// news to those and noise everywhere else.
-///
-/// Inside, not identified with: a folder that holds a repository is identified with it for
-/// peering, notes and branches, but a session seated above the tree is not in it. This asks git
-/// where the session stands (`repository_key` answers only inside a checkout).
+/// The hubs a repository's queue alert goes to: sessions this registry holds whose workspace is
+/// INSIDE `repository` - the checkout, a folder under it, or a worktree - and the review queue's
+/// own session, whose board IS the queue. Never every hub: a red `main` is news to those only.
 pub fn hubs_of_repository(
     registry: &letibot_sessionlog::registry::Registry,
     store: Option<&Store>,

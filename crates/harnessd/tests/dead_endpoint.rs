@@ -1,9 +1,6 @@
 //! A session whose model endpoint has nothing behind it fails fast, says why, and moves to
-//! its `[fallback]` when one is configured.
-//!
-//! Before this, a refused connect on a `hosting = "self"` door sat on the minute endpoint waits
-//! for over eight minutes with no error, and no `[fallback]` ever fired for it because a
-//! connection refused was not "the model refused".
+//! its `[fallback]` when one is configured: a refused connect is "the model refused", and an
+//! empty port must not spend the endpoint waits.
 
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
@@ -82,8 +79,8 @@ fn config(scratch: &std::path::Path, tag: &str, door: &str) -> Config {
     cfg.permission = Vec::new();
     cfg.auto_compact = false;
     cfg.context_window = Some(8_000_000);
-    // The shipped policy: five retries over 31 s, and minute endpoint waits for a self-hosted
-    // door. Neither may be spent on an empty port.
+    // The shipped policy: retries and minute endpoint waits for a self-hosted door. Neither may be
+    // spent on an empty port.
     cfg.http_retries = 5;
     cfg.endpoint_waits = vec![Duration::from_secs(60); 3];
     cfg.provider = Some(ProviderConfig {

@@ -335,9 +335,8 @@ impl Log {
 }
 
 /// Where `quote` appears in `data` at or after `from`, tolerating case and runs of whitespace: a
-/// model that re-wraps a line or capitalises its first word is quoting it, and the exact-bytes rule
-/// turned that into a voided answer with nothing to read. The words must still be the same words in
-/// the same order, with only whitespace between them.
+/// model that re-wraps a line or capitalises its first word is quoting it, and exact bytes would
+/// void the answer. The words must still be the same words in order, with only whitespace between.
 pub(crate) fn find(data: &str, from: usize, quote: &str) -> Option<(usize, usize)> {
     let first = quote.split_whitespace().next()?;
     let mut at = from;

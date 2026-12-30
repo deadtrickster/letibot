@@ -1,8 +1,6 @@
-//! A resumed session opens the project file its own index row records. A session a seat started
-//! records the key of the daemon that created it - a folder inside a repository hashes to itself
-//! while its repository hashes to another - so a daemon started in that folder by its hash opened
-//! an empty file and the resume died `store: not found: transcript …`. The folder's hash is what a
-//! session with no recorded project opens, which is every new one, and is pinned here too.
+//! A resumed session opens the project file its own index row records. A session with no recorded
+//! project opens the folder's own hash, which is every new one; opening the daemon's key instead
+//! leaves the file empty and the resume dies `store: not found: transcript`.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -322,8 +320,8 @@ fn a_new_session_opens_the_project_file_its_folders_rows_recorded() {
         "the folder's own hash opened an empty file beside them: {}",
         fresh.said
     );
-    // The point the project was put at comes back, which is what a fresh file lost: a project's
-    // `allow-all` set before the change silently reverted to the default.
+    // The point the project was put at comes back, which is what an empty file loses: a project's
+    // `allow-all` set earlier silently reverts to the default.
     assert!(
         fresh.said.contains("because you said so on") && fresh.said.contains(WHEN),
         "the project's own point is read from the file the rows are in: {}",

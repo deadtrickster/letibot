@@ -217,7 +217,7 @@ impl Supervisor {
             };
         };
         let Some(declared) = hosts.get(host) else {
-            // A record naming a host this file no longer declares: nothing is known about it, and a
+            // A record naming a host this file does not declare: nothing is known about it, and a
             // rule that refused every such record would strand them for ever.
             return Ok(());
         };
@@ -357,9 +357,8 @@ impl Supervisor {
     }
 
     /// Renew the remote home's stamp on every host this box has a live owner on - whether or not
-    /// a job of that owner is open there. The open records are half the story: a session whose
-    /// commands all ran in the foreground leaves none, and a stamp only a job renews ages past
-    /// `idle_ttl + 1 h` while the session is still working, which the host reads as abandoned.
+    /// a job of that owner is open there. A session whose commands all ran in the foreground leaves
+    /// no record, and a stamp only a job renews ages past `idle_ttl + 1 h`.
     fn renew_leases(
         &self,
         groups: &BTreeMap<Option<String>, Vec<ProcessRecord>>,
@@ -390,9 +389,8 @@ impl Supervisor {
     }
 
     /// The hosts each owner this box still serves has a home on, once a minute: the owner row's
-    /// own daemon answers whether the session is live here, and a `home` holding says which host
-    /// it is working on. An owner whose daemon is gone renews nothing - its home is the host's to
-    /// reap, which is what the lease is for.
+    /// own daemon answers whether the session is live here, and a `home` holding says which host it
+    /// is working on. An owner whose daemon is gone renews nothing - the lease is the host's.
     fn live_host_homes(&self, at: i64) -> BTreeMap<String, Vec<String>> {
         let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
         {
@@ -628,7 +626,7 @@ impl Probe for LocalProbe {
                 // The same process. Not "a process with this pid".
                 Some(true) => Answer::Alive,
                 // The pid is somebody else's now, or nothing is there. Either way the job this
-                // record is about is no longer running, and this box has no exit status to give: the
+                // record is about is not running, and this box has no exit status to give: the
                 // child that could have reported one died with the daemon.
                 _ => Answer::Ended {
                     state: ProcState::Dead,

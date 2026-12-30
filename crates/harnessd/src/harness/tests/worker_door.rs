@@ -1,8 +1,6 @@
-//! The worker's half of the door census, in `crates/harnessd/tests/a_finished_child_is_not_counted_running.rs`.
-//! A parked child has no thread, so a later turn runs on the daemon's worker (`Sessions::turn_held`)
-//! and says its ending through `a_child_turn_ended`. That door takes no `Door`, so it owes one row
-//! for every worker door at once, and the integration file cannot reach it: the trees and the
-//! function are the crate's own.
+//! The worker's half of the door census: a parked child has no thread, so a later turn runs on the
+//! daemon's worker (`Sessions::turn_held`) and says its ending through `a_child_turn_ended`, which
+//! takes no `Door` and so owes one row for every worker door at once.
 
 use super::*;
 use crate::facts::still_there;
@@ -66,8 +64,7 @@ fn the_row(parent: &letibot_sessionlog::hub::Hub) -> letibot_sessionlog::view::S
 
 /// A child parked on a job of its own is woken by a parent's message and run HERE, not on a thread
 /// of its own: the row must go from `held` to `done` with the turn's words, or the parent counts a
-/// child that answered as work still on the wall. `somebody_spoke` and `settled_before` are the two
-/// facts `turn_held` reads around the turn, and `open` is what the child still holds after it.
+/// child that answered as work still on the wall.
 #[test]
 fn the_workers_door_says_a_parked_childs_ending_with_its_words() {
     let (registry, trees, parent) = a_parent_holding_the_childs_slot();

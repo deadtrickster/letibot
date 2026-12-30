@@ -1,12 +1,6 @@
-//! A door that states `max_concurrent` is not entered when the server behind it says every
-//! seat is working. The count is read at the SERVER, so the sessions other hosts are running there
-//! hold a seat in it too. the count is its `/metrics` gauges and the capacity is the key
-//! capped by `/props` `parallel_max`, because a server run `--parallel 1 --parallel-max 2` lists
-//! one seat until it opens the second for a request that needs one. The slot list is the fallback,
-//! and there its own count still caps the key, so a `3` on a box that says it has one slot is one
-//! seat. A door with no key is today's door, however busy its server, and a server that answers
-//! neither `/metrics` nor `/slots` is said once and let through — a limit nobody will answer
-//! questions about is not enforced.
+//! A door that states `max_concurrent` is not entered when the server behind it says every seat is
+//! working: the count is read at the SERVER, so sessions other hosts run there hold a seat too. A
+//! door with no key is today's door, and a server that answers no gauge is said once and let through.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -277,10 +271,9 @@ fn a_door_that_opens_seats_on_demand_is_not_full_at_one_listed_slot() {
     );
 }
 
-/// The same box with both seats working: the refusal carries 2/2 — the key's two, counted from the
-/// gauges — where the slot list still holds a single entry, and one request queued in the server is
-/// the second seat taken. One fixture box: `letibot_testenv`'s env lock is not reentrant, so a test
-/// that opened a second one here would wait on it forever.
+/// The same box with both seats working: the refusal carries 2/2 - the key's two, counted from the
+/// gauges - where the slot list still holds a single entry. One fixture box: `letibot_testenv`'s
+/// env lock is not reentrant, so a test opening a second would wait on it forever.
 #[test]
 fn the_gauges_carry_the_numbers_a_full_door_is_refused_with() {
     let (url, answer) = slots_server_with_metrics(200, &slot_list(1, 1), Some(&gauges(2, 0)));
@@ -443,10 +436,9 @@ fn a_round_waits_for_a_seat_and_goes_the_moment_one_frees() {
     );
 }
 
-/// The same door answering rounds as well as probes: every completion is held open for `hold`,
-/// and the server counts the requests it holds at once — the number the trouble line said `7/4`
-/// for. `/slots` says its seats are all free: the requests this box itself is holding are the
-/// one part of that count no reading of the server can be trusted to carry.
+/// The same door answering rounds as well as probes: every completion is held open for `hold`, and
+/// the server counts the requests it holds at once. `/slots` says its seats are all free: the
+/// requests this box itself holds are the one part of that count no reading of the server carries.
 fn idle_llama(hold: std::time::Duration) -> (String, Arc<Mutex<(usize, usize)>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!(
@@ -570,12 +562,9 @@ fn one_round(providers: &std::path::Path, tag: &str) {
         .expect("the stub answers the round");
 }
 
-/// 7/4, this box's own doing: a door whose key says four seats and whose server says none of
-/// them are working. Six requests leave this daemon at once — six sessions' rounds, six chunk
-/// pieces, resends, whatever they are — and the server holds six, because the round check reads
-/// the SERVER's count and nothing here tied this box's own sends to its key. `max_concurrent`
-/// is how many rounds THIS box lets run on the door at once: it may never hold more of its own
-/// requests there than the number it states, resends and chunk pieces counted.
+/// 7/4, this box's own doing: a door whose key says four seats and whose server says none of them
+/// are working. `max_concurrent` is how many rounds THIS box lets run on the door at once, and it
+/// may never hold more of its own requests there than that, resends and chunk pieces counted.
 #[test]
 fn the_box_never_holds_more_of_its_own_requests_on_a_capped_door_than_the_key_allows() {
     let (url, live) = idle_llama(std::time::Duration::from_millis(800));
@@ -624,10 +613,9 @@ fn a_stop_ends_the_wait_for_a_seat_at_once() {
     );
 }
 
-/// The server says three seats and none of them working, and the round still waits: the box
-/// itself holds all three as its own open requests — the 7/4 trouble line with the 7 accounted
-/// for. The reading is the fleet's and up to two seconds stale; the box's own count is the part
-/// of it that cannot lie about this box, and the wait reads the larger of the two.
+/// The server says three seats and none of them working, and the round still waits: the box itself
+/// holds all three as its own open requests. The reading is the fleet's and up to two seconds stale;
+/// the box's own count is the part that cannot lie about this box, and the wait reads the larger.
 #[test]
 fn a_round_waits_when_this_box_holds_every_seat_its_key_allows() {
     let (url, _) = slots_server(200, &slot_list(3, 0));

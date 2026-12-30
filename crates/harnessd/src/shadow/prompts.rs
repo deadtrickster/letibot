@@ -1,10 +1,6 @@
 //! The shadow's prompts: builtin files, overridable per project at `.letibot/shadow/<job>.md`.
 //! The fence around the data is added here, after the prompt, so an override cannot drop it.
-//!
-//! The permission job asks two different questions - whether a rule covers the call, and whether
-//! the operator's own words ask for it - so it has two prompts, and the CALLER says which (a
-//! `Shown` with `oracle` set is an authorisation brief). A marker inside the data was the old
-//! shape: one prompt doing two jobs, chosen by a sentence the data could carry.
+//! The permission job has two prompts and the CALLER says which; a `Shown` with `oracle` is one.
 
 use std::path::{Path, PathBuf};
 

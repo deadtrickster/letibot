@@ -573,8 +573,7 @@ fn a_failed_childs_empty_tree_is_retired_and_one_with_work_is_kept() {
 
 /// The same empty tree, and a daemon that is stopping: it stays. A stop is the daemon's ending and
 /// not the child's - its row keeps saying `running` and the next daemon resumes it INTO this tree -
-/// so an empty tree at that moment is a child that has not written anything yet, not debris. The
-/// other half of the rule is above: a child that ended on its own still has its empty tree retired.
+/// so an empty tree then is a child that has not written anything yet, not debris.
 #[test]
 fn a_daemon_that_is_stopping_does_not_retire_a_running_childs_empty_tree() {
     let Some(fx) = Fixture::new("reap-empty-stopping") else {
@@ -2235,8 +2234,7 @@ fn a_limit_wait_and_the_review_that_follows_are_told_once_each() {
 
 /// The day this door reads is the STORE's bound, not a filter over the whole table: a branch whose
 /// last move is older than the day is not read at all, and a landing that moves today is its
-/// author's news even though the approval it was born of is two days old - the age read there is
-/// the merge row's own, and its author is a point read of the review row.
+/// author's news even though the approval it was born of is two days old.
 #[test]
 fn the_day_is_the_stores_bound_and_a_landing_today_keeps_its_author() {
     let Some(f) = Fixture::in_a_checkout("lifecycle-day") else {
@@ -2339,9 +2337,8 @@ fn the_day_is_the_stores_bound_and_a_landing_today_keeps_its_author() {
 }
 
 /// The door asks the store for a DAY. Nothing deletes a queue row, so the unbounded reading is the
-/// whole of the box's history on every wake of every session - and the two shapes answer the same
-/// rows, so no store can tell them apart. This reads the source at compile time, and the guard
-/// below fails loudly if the door moved rather than passing on an empty slice.
+/// whole of the box's history on every wake of every session, and the two shapes answer the same
+/// rows. This reads the source at compile time, so the guard fails loudly if the door moved.
 #[test]
 fn the_lifecycle_door_asks_the_store_for_a_day() {
     let src = include_str!("queue.rs");

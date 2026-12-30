@@ -176,10 +176,9 @@ pub struct Coordinator {
 }
 
 impl Coordinator {
-    /// Take the lease, bind the socket, and start the tie-breaker's watch. `bell` is the
-    /// daemon's - `registry.bell.ring_wake` - and it is what turns *there is a question* into a
-    /// turn of the coordinator's own session. `warn` is the daemon's other door, `registry`'s, and
-    /// it is how a box cut off its LAN reaches a session rather than only the room's chat pane.
+    /// Take the lease, bind the socket, and start the tie-breaker's watch. `bell`
+    /// (`registry.bell.ring_wake`) turns *there is a question* into a turn of this session;
+    /// `warn`, `registry`'s other door, is how a box cut off its LAN reaches a session.
     pub fn start(
         session: &str,
         bell: Arc<dyn Fn(&str) + Send + Sync>,

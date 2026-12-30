@@ -1,8 +1,6 @@
 //! What the model picker says beside each provider: its newest usage reading, or that it is
-//! limited, or that it refuses. Daemon-wide and keyed by door, because a picker is choosing which
-//! door to take next and this box holds one key per door. And, keyed by ACCOUNT (`Preset::account`:
-//! the host and the key variable), the keys that cannot pay - which is what a fallback filters by,
-//! since every door behind one key refuses alike and the door's own name says nothing about that.
+//! limited, or that it refuses. Keyed by door and by account (`Preset::account`), the keys that
+//! cannot pay - every door behind one key refuses alike, so a fallback filters by account.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -46,10 +44,9 @@ pub(crate) fn answered(door: &str) {
     trouble().remove(door);
 }
 
-/// A refusal the daemon keeps, in the shape it can read again: the status, the provider's own body
-/// and when it arrived. `HttpError` owns an `io::Error` and is not `Clone`, so what is kept is the
-/// half a sentence is made of, and [`Kept::again`] gives the failure back to a caller that has an
-/// ending to make of it.
+/// A refusal the daemon keeps, in the shape it can read again: the status, the provider's body and
+/// when it arrived. `HttpError` owns an `io::Error` and is not `Clone`, so only the half a sentence
+/// is made of is kept; [`Kept::again`] gives the failure back to a caller with an ending to make.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Kept {
     pub(crate) status: u16,
@@ -85,19 +82,14 @@ impl Kept {
     }
 }
 
-/// The accounts whose key cannot pay, and when each last said so - keyed by
-/// [`letibot_provider::presets::Preset::account`], the host and the key variable, so every preset
-/// that routes to one account is one entry. A `402` is the ACCOUNT's, not one model's: the fallback
-/// skips every name behind that key until a call on the account succeeds ([`account_answered`]).
-/// Daemon-wide like the doors, for the same reason - the box holds one key per account.
+/// The accounts whose key cannot pay, and when each last said so - keyed by `Preset::account`, the
+/// host and the key variable, so every preset routing to one account is one entry. A `402` is the
+/// account's, not one model's: a fallback skips every name behind it until a call on it succeeds.
 static OUT: Mutex<BTreeMap<String, Kept>> = Mutex::new(BTreeMap::new());
 
-/// The DOORS known to be out of balance, and when each said so - keyed by the door's own name,
-/// because a door is what a spawn or a turn is refused on. A billing refusal is the one fact
-/// about a provider that no wait and no retry changes: `429 (1113)` on `glm` is the pay-as-you-go
-/// key's wallet, and four `task` spawns were started onto it and died before anything said so. The
-/// mark lasts the daemon's life - time does not lift a balance - and is dropped only where the whole
-/// table is ([`forget_daemon_wide_limits`]) or by a call on the account succeeding.
+/// The doors known to be out of balance, and when each said so - keyed by the door's name, because
+/// a door is what a spawn or a turn is refused on. Time never lifts a balance; the mark lasts
+/// the daemon's life, dropped only where the whole table is or by a call on the account succeeding.
 static BALANCE: Mutex<BTreeMap<String, Kept>> = Mutex::new(BTreeMap::new());
 
 fn out() -> std::sync::MutexGuard<'static, BTreeMap<String, Kept>> {
@@ -127,10 +119,9 @@ pub(crate) fn note_out_of_balance(door: &str, at: Kept) {
     balance().insert(door.to_string(), at);
 }
 
-/// A call on `account` succeeded: it can pay again, and every door behind it is back in. The doors
-/// are the ones [`letibot_provider::presets::ALL`] routes to that account; a door a `providers.toml`
-/// added is not in that list and keeps its mark until the daemon restarts, which is the safe way
-/// round for a mark that only ever means *do not spend a call here*.
+/// A call on `account` succeeded: it can pay again, and every door behind it is back in. A door a
+/// `providers.toml` added is not in `presets::ALL` and keeps its mark until the daemon restarts,
+/// which is the safe way round for a mark that only ever means *do not spend a call here*.
 pub(crate) fn account_answered(account: &str) {
     out().remove(account);
     let doors: Vec<&'static str> = letibot_provider::presets::ALL
@@ -167,10 +158,9 @@ pub(crate) fn out_of_balance(door: &str) -> Option<Kept> {
     balance().get(door).cloned()
 }
 
-/// The refusal that says `door` cannot pay, when the daemon has been told it cannot: the door's own
-/// mark first, then the ACCOUNT's, which is the wider fact - a `providers.toml` door is not in
-/// `presets::ALL`, and a door nobody marked may still be behind a key another door spent. `account`
-/// is asked only when the door itself is clear, because resolving it reads the providers file.
+/// The refusal that says `door` cannot pay: its own mark first, then the account's, which is the
+/// wider fact - a door nobody marked may still be behind a key another door spent. `account` is
+/// asked only when the door itself is clear, because resolving it reads the providers file.
 pub(crate) fn cannot_pay(door: &str, account: &dyn Fn() -> Option<String>) -> Option<Kept> {
     if let Some(said) = out_of_balance(door) {
         return Some(said);
@@ -221,11 +211,9 @@ pub(crate) fn snapshot() -> BTreeMap<String, Trouble> {
     trouble().clone()
 }
 
-/// The words for a refusal no wait lifts, by the GLM code that named it; a refusal without one
-/// was about money. A code the vendor table can translate says the vendor's own message in
-/// English (`1113` is 余额不足或无可用资源包,请充值, which a person cannot act on in the row it
-/// arrives in); the rest keeps this file's short name for it, because those are about a plan rather
-/// than a wallet and the sentence already says what to do.
+/// The words for a refusal no wait lifts, by the GLM code that named it; a refusal without one was
+/// about money. A code the vendor table translates says the vendor's own message in English; the
+/// rest keeps this file's short name, since those are about a plan rather than a wallet.
 fn refusal_words(code: Option<u16>) -> String {
     // The vendor's own message, in English, where the table carries the code: a row that says
     // `余额不足或无可用资源包,请充值` is one the operator cannot act on.

@@ -1,7 +1,6 @@
 //! `--continue` and `--sessions` over a split data directory: two projects, rows in each, and the
 //! store queries the launcher runs against them as the real binary. A listing that reads the one
-//! project file it happens to have open answers `0` for every other folder's sessions, which is
-//! what made `letibot --continue` refuse a folder whose session has thousands of rows.
+//! project file it has open answers `0` for every other folder's sessions.
 
 use std::path::PathBuf;
 

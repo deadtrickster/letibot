@@ -119,8 +119,8 @@ fn an_unrelated_brief_is_said_nothing() {
     assert!(!offers.compose(&[], BRIEF));
 }
 
-/// Mode off is exactly what the daemon did before this caller existed: no tier, no offer, an
-/// unchanged request.
+/// Mode off is exactly what the daemon does with no caller: no tier, no offer, an unchanged
+/// request.
 #[test]
 fn mode_off_composes_nothing() {
     let rows = vec![open_row("this session", ROW)];

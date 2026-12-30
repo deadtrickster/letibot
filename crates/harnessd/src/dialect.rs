@@ -48,9 +48,8 @@ impl Dialect {
     }
 
     /// The literals this dialect's OWN template writes, in declaration order and once: the
-    /// boundaries it renders turns with. Measured off the shipped bytes, so a token the template
-    /// never emits is not demanded of a server's - qwen declares its tool-call and tool-result
-    /// pairs, and writes those words as text inside its tools block instead.
+    /// boundaries it renders turns with. A token the template never emits is not demanded of a
+    /// server's - qwen declares its tool-call and tool-result pairs, and writes them as text.
     fn template_literals(self) -> &'static [&'static str] {
         static QWEN: OnceLock<Vec<&'static str>> = OnceLock::new();
         static GLM: OnceLock<Vec<&'static str>> = OnceLock::new();
@@ -77,9 +76,7 @@ impl Dialect {
 
     /// Does this dialect drive the template a server reports? Every boundary literal this
     /// dialect's own template writes must appear in it - what a renderer needs, not the prose
-    /// around it. A template edited in its text still matches (darwin moved the effort line
-    /// after the last message, and every boundary stayed), while another family's template is
-    /// missing the boundaries this renderer writes turns with.
+    /// around it; a template edited in its text still matches, another family's does not.
     pub fn drives_template(self, served: &str) -> bool {
         self.template_literals().iter().all(|l| served.contains(l))
     }
@@ -649,11 +646,9 @@ mod tests {
         );
     }
 
-    /// Measured rather than assumed. What a dialect needs from a served template is the
-    /// boundaries its OWN renderer writes: the set must be non-empty (a filter that matched nothing
-    /// would let every template match every dialect), each dialect must drive its own shipped
-    /// template, and neither may claim the other's. That exclusivity is what lets a template edited
-    /// in its text still be recognised instead of refused.
+    /// What a dialect needs from a served template is the boundaries its OWN renderer writes: the
+    /// set must be non-empty, each dialect must drive its own shipped template, and neither may
+    /// claim the other's - that exclusivity lets a template edited in its text still be recognised.
     #[test]
     fn each_dialect_is_claimed_by_what_its_own_template_writes() {
         for d in [Dialect::Glm, Dialect::Qwen] {
@@ -686,9 +681,8 @@ mod tests {
         }
     }
 
-    /// The fix's whole claim, measured on the server's own bytes: both versions of the live darwin
-    /// template are qwen, and neither is GLM. v2 is the edit that refused every `local.darwin`
-    /// start when detection compared the shipped bytes instead.
+    /// Both versions of the live darwin template are qwen, and neither is GLM: detection must
+    /// compare the boundaries a dialect writes rather than the shipped bytes.
     #[test]
     fn the_live_darwin_template_is_qwen_in_both_versions() {
         for (body, tag) in [

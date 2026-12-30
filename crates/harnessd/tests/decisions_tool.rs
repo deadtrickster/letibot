@@ -79,7 +79,7 @@ fn corpus(dir: &std::path::Path) -> (Store, String) {
     let mut human = adj("adj-s-gate-0226", &session_id);
     // A person decided this one, so no model was asked. `adj`'s default is `true` because the
     // ORACLE row is the one that fixture is about; carried over it made `measured` count every row
-    // in the session, which is the subject of `counts_are_per_session_and_any_widens_to_everything`.
+    // in the session.
     human.consulted = Some(false);
     human.tool = "write".into();
     human.verdict = Some("deny".into());

@@ -213,10 +213,9 @@ fn a_fabricated_quote_voids_the_whole_verdict() {
     assert!(made_up.log.iter().any(|l| l.starts_with("reject quotes")));
 }
 
-/// A quote that differs only in case or in how its whitespace runs is still that quote: a model that
-/// caps a word or re-wraps a line was quoting, and voiding the whole answer over it is a loss of the
-/// answer, not a caught fabrication. The words must still be the same words, in order, with nothing
-/// but whitespace between them.
+/// A quote that differs only in case or in how its whitespace runs is still that quote: voiding
+/// the whole answer over it is a loss, not a caught fabrication. The words must still be the same
+/// words, in order, with nothing but whitespace between them.
 #[test]
 fn a_quote_tolerates_case_and_whitespace_but_not_a_different_sentence() {
     let said = shown("The agent will run the gate next.\n\nAnd then it will land the stack.");
@@ -638,8 +637,8 @@ fn a_slow_median_pauses_the_job_too() {
         Ok(r#"{"verdict":"none"}"#.into())
     });
     let rows = Arc::new(Rows::default());
-    // Slow against the 200 ms budget, yet far inside the deadline: a 300 ms deadline left 50 ms
-    // of margin, and a loaded box turned the slow answers into missed ones.
+    // Slow against the budget, yet far inside the deadline: a tight deadline turned slow answers
+    // into missed ones on a loaded box.
     let timing = Timing {
         deadline: Duration::from_secs(3),
         ..fast()
@@ -1495,8 +1494,8 @@ mod observe_only {
                 .iter()
                 .any(|t| t == "permission · operator answered admit r-1")
         );
-        // A negative check: a second judge call would have to outlast the stub's own 400 ms
-        // answer first, so there is no later fact to wait on. It can pass falsely under load.
+        // A negative check: a second judge call would have to outlast the stub's own answer first,
+        // so there is no later fact to wait on. It can pass falsely under load.
         std::thread::sleep(Duration::from_millis(700));
         assert_eq!(judge.calls.load(Ordering::SeqCst), 1);
     }
@@ -1534,8 +1533,7 @@ mod observe_only {
 
     /// The permission question is "did the operator ask for this?", and the gate's own trail can be
     /// empty of the operator's lines. The shadow is fed the same rows the operator and the model
-    /// see, each with its author, so its last OPERATOR row is where the stated task comes from - and
-    /// our own rows are never mistaken for it.
+    /// see, each with its author, so its last OPERATOR row is where the stated task comes from.
     #[test]
     fn the_feed_holds_the_operators_last_own_words() {
         let rows = Arc::new(Rows::default());

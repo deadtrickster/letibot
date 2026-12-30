@@ -583,7 +583,7 @@ fn a_fork_before_a_compaction_carries_the_uncompacted_rows() {
 }
 
 /// The rows above the current transcript can be gone, and then a fork refuses in words rather than
-/// carrying the summary of a conversation whose beginning is no longer stored.
+/// carrying the summary of a conversation whose beginning is not stored.
 #[test]
 fn a_fork_at_rows_the_store_no_longer_holds_refuses_and_says_why() {
     let probe =

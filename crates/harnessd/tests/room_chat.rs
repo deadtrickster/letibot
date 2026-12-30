@@ -354,11 +354,9 @@ fn a_record_is_read_whole_in_the_sessions_own_name() {
     server.stop();
 }
 
-/// A head's `/invite` and `/leave` are the operator's seat's to carry: the op it receives is exactly
-/// what the TUI composes (`crates/tui/src/app/rooms.rs`, `room_guest`), and the seat used to answer
-/// it with its own "chat requests only" sentence, leaving a model's verb as the only working
-/// membership door. The proof is the room's and not the answer's type: the guest reads a room that
-/// was another project's a line earlier, and cannot once it is shown out.
+/// A head's `/invite` and `/leave` are the operator's seat's to carry: the op it receives is what
+/// the TUI composes (`room_guest`). The proof is the room's: the guest reads a room that was
+/// another project's a line earlier, and cannot once it is shown out.
 #[test]
 fn the_operator_seat_carries_a_heads_invite_and_leave() {
     let dir = std::env::temp_dir().join(format!("letibot-chat-guest-{}", std::process::id()));
@@ -423,10 +421,8 @@ fn the_operator_seat_carries_a_heads_invite_and_leave() {
 }
 
 /// `docs/room.md` promises the operator's seat may `release` any scope, and the coordinator's
-/// wide-seat arm is written for that one caller: it hunts the scope across every project because
-/// this seat speaks with no project of its own. The daemon's seat was the only door that refused
-/// it, which left a claim whose owner had stopped with nothing but its TTL to end it. A session's
-/// own release of somebody else's claim stays the room's refusal.
+/// wide-seat arm hunts the scope across every project because this seat has no project of its own.
+/// A session's own release of somebody else's claim stays the room's refusal.
 #[test]
 fn the_operator_seat_releases_a_scope_a_session_holds() {
     let dir = std::env::temp_dir().join(format!("letibot-chat-claims-{}", std::process::id()));

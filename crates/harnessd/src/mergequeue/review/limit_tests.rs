@@ -401,8 +401,7 @@ fn a_person_restarts_a_row_waiting_on_a_limit() {
 
 /// A row waiting on a CLAUDE reviewer's limit is held to the instant its own run named, and the
 /// pass that lifts a letibot limit must not strip it: that lift asks the reviewer's session row,
-/// and a `claude-…` handle has none, so it would answer "nothing in force" at once. The hold comes
-/// off when the instant passes, with no attempt spent either way.
+/// and a `claude-...` handle has none, so it would answer "nothing in force" at once.
 #[test]
 fn a_claude_wait_holds_until_the_instant_its_run_named() {
     let reset = gate::now_ms() + 3_600_000;

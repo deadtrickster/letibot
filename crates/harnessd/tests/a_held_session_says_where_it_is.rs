@@ -1,10 +1,6 @@
 //! A daemon started for a session another live process holds says WHICH process holds it, WHERE
-//! that process's folder is, and the command that opens the session there — over the socket, to
-//! the head that came for it — instead of the bare "daemon shutting down".
-//!
-//! The report this is for: `--continue s-<id>` from a folder that only CONTAINS the session's own
-//! folder started a daemon there, which found the writer row held and went — and all the head
-//! printed was "the daemon ended this head — daemon shutting down", the reason being in the log.
+//! that process's folder is, and the command that opens the session there - over the socket, to
+//! the head that came for it - instead of the bare "daemon shutting down".
 
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};

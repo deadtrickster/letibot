@@ -1,8 +1,6 @@
 //! A reviewer whose MODEL refused with a usage limit is not an attempt: nothing about the branch
 //! was judged, and the clock that lifts the refusal is the provider's, not the branch's fault.
-//! This is the review queue's copy of the rule [`crate::harness::limit`] applies to a session -
-//! never fail on a limit with a known reset, park to the reset, and ask again the moment the door
-//! says it has room rather than at the instant the provider named.
+//! The rule mirrors [`crate::harness::limit`]: park to the reset, ask again when the door has room.
 
 use letibot_tokencore::store::{ReviewRow, Store};
 
@@ -13,8 +11,7 @@ pub const WAITING_FOR_LIMIT: &str = "waiting for a model limit to lift";
 
 /// The clause a review waiting on a CLAUDE reviewer's limit leads with. It is the same move - no
 /// attempt, held to the provider's instant - behind a different lift: a letibot reviewer's limit is
-/// a fact in its session ROW and a door can be asked about it, and a Claude run is a process with
-/// neither, so [`super::serve`]'s lift check leaves this one to the row's own not-before time.
+/// a fact in its session ROW a door can be asked about; a Claude run has no such door.
 pub const WAITING_FOR_CLAUDE_LIMIT: &str = "waiting for its Claude reviewer's usage limit to lift";
 
 /// The clause a review waits under after a quota-class provider loss - a spent account or plan,
@@ -113,14 +110,9 @@ pub fn is_a_claude_wait(r: &ReviewRow) -> bool {
     r.failure.starts_with(WAITING_FOR_CLAUDE_LIMIT)
 }
 
-/// The instant a Claude run's own words name, Unix millis, or `None` when they name none.
-///
-/// The CLI prints a spent window as `Claude AI usage limit reached|<epoch seconds>` - the number
-/// after the bar IS the reset, and it reaches this reader verbatim because `claude::read_stdout`
-/// copies a failed run's `result` into the queue's failure text. A run that names a wall clock
-/// instead goes through [`letibot_http::reset::from_prose`], the same reader a letibot session's
-/// 429 goes through. An instant already past is not a wait: the window is over, and the run's
-/// death is the attempt.
+/// The instant a Claude run's own words name, Unix millis, or `None` when they name none. The CLI
+/// prints a spent window as `Claude AI usage limit reached|<epoch seconds>`, copied into the
+/// queue's failure text verbatim. An instant already past is not a wait.
 pub fn reset_in_run_words(why: &str, now_ms: u64) -> Option<u64> {
     if why.to_ascii_lowercase().contains("limit reached")
         && let Some(at) = epoch_after_a_bar(why)

@@ -352,9 +352,8 @@ fn the_clients_that_cannot_hear_a_room_event_say_so_where_a_person_looks() {
         let text = std::fs::read_to_string(&manifest)
             .unwrap_or_else(|e| panic!("{} is readable: {e}", manifest.display()));
         // The bridge's seat dials the room on its own wire and takes the room crate's types and
-        // pure helpers; the head takes the pure handle helpers for its own printed name.
-        // Nothing of the crate that connects or serves is named in either source: the heads stay
-        // clients of the daemon.
+        // pure helpers; the head takes the pure handle helpers for its own printed name. Neither
+        // source names the crate that connects or serves: the heads stay clients of the daemon.
         if text.contains("letibot-room") {
             let mut used = String::new();
             let mut dirs = vec![root.join("crates").join(crate_name).join("src")];

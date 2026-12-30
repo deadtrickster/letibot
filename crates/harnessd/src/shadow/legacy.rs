@@ -1,13 +1,6 @@
-//! The permission ask as it shipped BEFORE the split, frozen.
-//!
-//! `harnessd --shadow-arm MODEL` measures a change to the permission ask by asking the model the
-//! same questions twice: once with this composition and once with the one in the tree. So this
-//! file must not be edited to match a later idea of the brief, and it must not call the shipped
-//! `ModelBrief::render` - an arm that moves with the code measures nothing but itself.
-//!
-//! It is two things the change replaced: one system prompt carrying both questions and switched
-//! between them by a sentence inside the data, and a brief that stated every safety rule as prose
-//! in every section.
+//! The permission ask as it shipped BEFORE the split, frozen: `harnessd --shadow-arm MODEL` asks
+//! the model the same questions with this composition and with the tree's, so this file must not
+//! be edited to match a later idea of the brief, nor call the shipped `ModelBrief::render`.
 
 use letibot_tools::authorise::{BriefVariant, ModelBrief};
 
@@ -215,8 +208,8 @@ mod tests {
             assert!(old.contains(gone), "{gone} is not what was frozen");
             assert!(!new.contains(gone), "{gone} is still in the brief");
         }
-        // The marker was the DATA's, not the brief's: the old prompt switched on a sentence that
-        // opened what it was shown, and the new data carries none.
+        // The marker is the DATA's, not the brief's: it opens what the data was shown, and today's
+        // brief carries none.
         assert!(
             data(&b).starts_with(QUESTION),
             "the marker is the frozen data's"

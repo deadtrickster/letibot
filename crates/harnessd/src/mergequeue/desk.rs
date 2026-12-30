@@ -75,12 +75,8 @@ pub fn resolve(
 }
 
 /// The desk's lock, held, with the store reached through it - so a verb that says `&store` gets a
-/// `&Store` and never learns that the handle is shared.
-///
-/// Written out because the natural thing is not available: `MutexGuard::map` is still unstable
-/// for a `Mutex` (`mapped_lock_guards`, rust-lang#117108) - it is stable for the `RwLock` guards
-/// and not for this one, which the compiler says only once you try. The `Option` is always
-/// `Some` by the time a `StoreRef` exists: `store()` opens before it returns one.
+/// `&Store` and never learns the handle is shared. Written out because `MutexGuard::map` is still
+/// unstable for a `Mutex`; the `Option` is always `Some` once a `StoreRef` exists.
 struct StoreRef<'a> {
     held: std::sync::MutexGuard<'a, Option<Store>>,
 }
@@ -100,24 +96,16 @@ pub struct SessionQueue {
     pub session: String,
     pub workspace: PathBuf,
     pub registry: Arc<Registry>,
-    /// The one connection to `store_path`: opened by the first verb, held for the desk's life.
-    ///
-    /// Behind a `Mutex` because a `rusqlite::Connection` is `Send` and not `Sync`, and the desk
-    /// must move onto the thread the daemon seats it on. The lock is uncontended: one desk, one
-    /// thread, and no verb calls `store()` twice (see [`SessionQueue::store`]).
-    ///
-    /// Held to save the `openat`, the pragmas and the statement cache per verb. The daemon's
-    /// supervisor already holds a handle to this file, so a verb's drop is never the last one and
-    /// no checkpoint-on-close happens here.
-    /// TODO R440 carries the correction and the writer it leaves unnamed.
+    /// The one connection to `store_path`: opened by the first verb and held for the desk's life,
+    /// saving the `openat`, pragmas and statement cache per verb. Behind a `Mutex` because a
+    /// `rusqlite::Connection` is `Send` and not `Sync`; one desk, one thread, one call per verb.
     held: std::sync::Mutex<Option<Store>>,
 }
 
 impl SessionQueue {
     /// A desk over `store_path`. Nothing is opened here: the first verb opens the connection and
     /// every verb after it meets that one, which is the whole of [`SessionQueue::held`]. A
-    /// constructor rather than a literal because the connection is the desk's business - the
-    /// fields a caller picks are the store, the session, the workspace and the hubs.
+    /// constructor rather than a literal because the connection is the desk's business.
     pub fn new(
         store_path: PathBuf,
         session: String,
@@ -134,11 +122,8 @@ impl SessionQueue {
     }
 
     /// The queue's store: one connection, opened by the first verb and kept - see
-    /// [`SessionQueue::held`]. The answer is the lock, held, reaching the store through
-    /// [`StoreRef`], so a verb reads exactly as it did when this returned a freshly opened
-    /// handle. Exactly one call per verb is the invariant that keeps the lock from being taken
-    /// twice: a verb that needed the store twice would deadlock on itself, and every verb below
-    /// calls it once.
+    /// [`SessionQueue::held`]. It answers with the held lock; [`StoreRef`] reaches the store.
+    /// Exactly one call per verb keeps the lock from being taken twice: a second would deadlock.
     fn store(&self) -> Result<StoreRef<'_>, String> {
         let mut held = self
             .held
@@ -146,8 +131,7 @@ impl SessionQueue {
             .map_err(|e| format!("the queue store's lock was poisoned: {e}"))?;
         if held.is_none() {
             // Opened under the lock, so two threads cannot open one file and be handed each
-            // other's handle. A failure leaves `None`, so the next verb tries again: the error
-            // a verb answers is the one it answers today.
+            // other's handle. A failure leaves `None`, so the next verb tries again.
             *held = Some(Store::open(&self.store_path).map_err(|e| e.to_string())?);
         }
         Ok(StoreRef { held })
@@ -360,10 +344,9 @@ const FLOW: [&str; 11] = [
     "timed_out",
 ];
 
-/// A review row somebody still has to deal with - the queue's business (open) or a person's (a verdict
-/// that needs a decision, or an `approved` row nothing is landing). `pub(super)` for
-/// `mergequeue::stuck`, which counts the half of it that is nobody's: one rule, so the census's
-/// numbers are a sub-line of `status`'s.
+/// A review row somebody still has to deal with - the queue's business (open) or a person's (a
+/// verdict needing a decision, or an `approved` row nothing is landing). `pub(super)` for
+/// `mergequeue::stuck`, so the census's numbers are a sub-line of `status`'s.
 pub(super) fn parked(r: ReviewState) -> bool {
     r.is_open() || matches!(r, ReviewState::Rejected | ReviewState::CannotDecide)
 }
@@ -1082,12 +1065,9 @@ fn judged_by(verdict_by: Option<&str>) -> String {
     format!(" by {who}")
 }
 
-/// One review row as one line - the id, what state it is in and who put it there, the branch and
-/// the target, and what the queue said. `cap` is the bounded answer's limit on the row's own words.
-///
-/// `landing` is the row's landing, and it is what an APPROVED row has to say: `approved` on its own
-/// reads *waiting to land*, which is a lie for a row nothing is landing, and that row was invisible
-/// here while the operator could not clear it by any door.
+/// One review row as one line - the id, its state and who put it there, the branch, the target and
+/// what the queue said; `cap` bounds the row's own words. `landing` is what an APPROVED row has to
+/// say, since `approved` alone reads as waiting to land, a lie for a row nothing is landing.
 fn review_line(r: &ReviewRow, cap: Option<usize>, landing: Option<&MergeRow>) -> String {
     // An `approved` row says what its landing did, because the state word alone says the opposite:
     // `plain_state` reads `approved` as *waiting to land*, and this one is waiting for nothing.
@@ -1207,9 +1187,8 @@ pub(super) fn states_of(states: impl Iterator<Item = &'static str>) -> Vec<Strin
 }
 
 /// A state as a COUNT on a summary line, where a row says the whole sentence: `1 timed out` beside
-/// `the gate timed out`, and never the store's `timed_out` or a bare `cannot_decide`. `approved` is
-/// in a state list only when a person has to move it, so the count says which kind of approved it
-/// is - the rows that are still landing are the day's successes and counted separately.
+/// `the gate timed out`, never the store's `timed_out`. `approved` is in a state list only when a
+/// person has to move it, so the count says which kind of approved it is.
 fn count_word(state: &str) -> String {
     match state {
         "approved" => "approved, not landing".to_string(),
@@ -1523,14 +1502,9 @@ mod tests {
         }
     }
 
-    /// The desk keeps its connection: the connection belongs to the desk, not to the verb.
-    ///
-    /// Closing the last connection makes SQLite checkpoint the journal and unlink `-wal`/`-shm`,
-    /// so a connection per verb writes every page twice and pays an open and recovery each time.
-    ///
-    /// The observable is `-shm`, which exists exactly while some connection to the file is open,
-    /// and this `TempDir` is nobody else's - unlike `Store::live()`, which is process-wide. A verb
-    /// that left no journal behind had also closed its handle.
+    /// The desk keeps its connection: closing the last one makes SQLite checkpoint the journal and
+    /// unlink `-wal`/`-shm`, so a connection per verb writes every page twice and pays an open and
+    /// recovery each time. The observable is `-shm`, which exists while some connection is open.
     #[test]
     fn a_verb_keeps_its_store_open() {
         let dir = TempDir::new("desk-held-store");
@@ -1559,11 +1533,9 @@ mod tests {
         );
     }
 
-    /// The discriminator the test above rests on, stated as a fact of its own: an open
-    /// connection to a WAL store leaves `-shm` behind, and closing the last one takes it away.
-    /// Without this, `a_verb_keeps_its_store_open` could be passing because `-shm` never goes
-    /// away on some platform or SQLite build - which would make it assert nothing. Checked here
-    /// rather than in a comment because the thing it checks is another library's behaviour.
+    /// The discriminator the test above rests on: an open connection to a WAL store leaves `-shm`
+    /// behind, and closing the last one takes it away. Checked here rather than assumed, so
+    /// `a_verb_keeps_its_store_open` cannot pass because `-shm` never goes away on some build.
     #[test]
     fn an_open_connection_is_what_leaves_the_shared_memory_file_behind() {
         let dir = TempDir::new("desk-shm-discriminator");
@@ -2108,10 +2080,9 @@ mod tests {
         }
     }
 
-    /// The gate's clause is the facts a merge row's detail carries, in one line - where it runs, which
-    /// step of how many and its command, how long, and (from the caller) whether its output is moving.
-    /// The exact words, so the two readers of this line (a model's `status` and a person's eye) cannot
-    /// drift apart.
+    /// The gate's clause is the facts a merge row's detail carries, in one line: where it runs,
+    /// which step of how many and its command, how long, and whether its output is moving. The
+    /// exact words, so the two readers (a model's `status` and a person's eye) cannot drift apart.
     #[test]
     fn a_running_gates_clause_names_the_step_the_clock_and_the_moving_tail() {
         let now = 1_000_000 + 372_000; // 6m12s in
@@ -2456,10 +2427,8 @@ mod tests {
     }
 
     /// `approved` is TERMINAL for the review queue: a row keeps it for ever after its branch lands,
-    /// as the record of the verdict (`serve::landed` moves only the landing). So a status that read
-    /// `approved` with no landing in line as *not landing* grew one row per landing that ever
-    /// happened - oldest first, banded with the rows a person must move, and `unserved` said about a
-    /// healthy repository with history. The landing's own ending is what tells the two apart.
+    /// as the record of the verdict (`serve::landed` moves only the landing). So a status must read
+    /// the landing's own ending to tell a finished success from a row nothing is landing.
     #[test]
     fn a_row_that_landed_is_history_and_not_a_row_a_person_has_to_move() {
         let dir = TempDir::new("desk-landed");

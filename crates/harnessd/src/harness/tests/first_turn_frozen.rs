@@ -164,8 +164,8 @@ fn assert_extends(was: &Asked, now: &Asked) {
     );
 }
 
-/// The measured break: a package writes a note, the daemon reopens the conversation, and its next
-/// request must still begin with the bytes the server holds.
+/// The break: a package writes a note, the daemon reopens the conversation, and its next request
+/// must still begin with the bytes the server holds.
 #[test]
 fn a_note_added_before_a_reopen_leaves_the_first_user_turn_alone() {
     let dir = Scratch::new("frozen-reopen");

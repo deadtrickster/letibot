@@ -1,16 +1,6 @@
-//! Where a session with no head runs its tools.
-//!
-//! `[seat] default` (a `leticode.toml` key) says `vm` or `host`, and this module is the one place
-//! that turns the three things a start knows - what was asked, who is in front of the session, and
-//! what the file says - into a [`Placement`], with the one sentence a fallback owes the reader.
-//!
-//! A firecode VM is the default because it is the only seat where `allow-all` refuses nothing: the
-//! VM is the boundary, so a command inside it cannot reach this box. That buys nothing if it needs
-//! a step from a person, so a machine that cannot start one is a HOST seat and a warning, never an
-//! error and never a card: a package that refuses to start is a package somebody switches off.
-//!
-//! An interactive top-level session - a person at this box's head - stays on the host. It is
-//! already under their own eyes, and its card is answered by the person it would be asking.
+//! Where a session with no head runs its tools. `[seat] default` says `vm` or `host`, and this
+//! module turns that, who is in front, and the file into a [`Placement`]. The VM is the default,
+//! the only seat where `allow-all` refuses nothing; a box that cannot start one is a host seat.
 
 use std::path::PathBuf;
 
@@ -38,10 +28,9 @@ pub trait Ready: Send + Sync {
     fn ready(&self) -> Result<PathBuf, String>;
 }
 
-/// The real answer, and the same criterion `[queue] gate_in = "firecode"` uses
-/// ([`crate::mergequeue::gate_firecode::Doctor`]): the CLI is installed, `/dev/kvm` is there on
-/// Linux, and `firecode doctor` passes. Asked at most once per process, because a session start
-/// must not pay a doctor per boot and the answer does not change under it.
+/// The real answer, and the criterion `[queue] gate_in = "firecode"` uses
+/// ([`crate::mergequeue::gate_firecode::Doctor`]): the CLI, `/dev/kvm` on Linux, `firecode doctor`.
+/// Asked once per process: a start must not pay a doctor per boot, and the answer does not change.
 pub struct Doctor;
 
 impl Ready for Doctor {
@@ -63,12 +52,9 @@ pub struct Decided {
     pub warning: Option<(String, String)>,
 }
 
-/// The placement for one seat.
-///
-/// `asked` is what somebody SAID - a `vm: true`/`vm: false`, a `--vm`, a `--host`, a `where`.
-/// A placement somebody asked for is returned as it was asked and never second-guessed: the
-/// refusal for a VM this box cannot start is the open's, by name, and swallowing it here would
-/// report a placement nobody chose.
+/// The placement for one seat. `asked` is what somebody SAID (a `vm: true`, a `--vm`, a `--host`,
+/// a `where`) and is returned as asked, never second-guessed: the refusal for a VM this box cannot
+/// start is the open's, by name, and swallowing it here would report a placement nobody chose.
 pub fn decide(
     asked: Option<Placement>,
     seat: Seat,
@@ -104,8 +90,7 @@ pub fn decide(
 
 /// `[seat] default` for a workspace: the project file's word, else the user file's, else
 /// [`SeatDefault::Vm`]. The second half is a sentence for a `leticode.toml` that would not parse,
-/// which is not a refusal - the placement is a preference with a fallback, and a session that
-/// would not start over it is worse than one running in the wrong place.
+/// not a refusal: a session that would not start over it is worse than one in the wrong place.
 pub fn default_for(
     workspace: &std::path::Path,
     read_project: bool,

@@ -1,12 +1,6 @@
-//! After a switch lands while no turn runs, warm the new door's prompt cache in the
-//! background with the session's current prefix and transcript, generation capped at one token.
-//! A prompt arriving meanwhile cancels it; a metered cloud door is not warmed by default.
-//!
-//! The same request also holds a door's cache open across an idle gap, when the keeps cost less
-//! at the cached rate than the re-prefill they replace. [`keep_warm_plan`] decides that from the
-//! door's own record (`letibot_provider::cache_rules`). Where keeps cannot pay,
-//! [`CacheGap::LeftToLapse`] hands the gap to [`Harness::cold_wake_fold`]: fold now, while the
-//! server still holds the prefix, instead of reading it cold at the wake.
+//! After a switch lands while no turn runs, warm the new door's prompt cache in the background
+//! with the session's current prefix and transcript, generation capped at one token; a prompt
+//! arriving meanwhile cancels it. A metered cloud door is not warmed by default.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -140,11 +134,9 @@ pub(crate) enum CacheGap {
     Nothing,
 }
 
-/// The resident size from which a cold re-prefill is worth folding to avoid. The operator's
-/// number. Below it the wake's cold read is the smaller of the two costs, and a fold would spend a
-/// summary turn and the detail it drops to save less than that. Above it the same transcript is read
-/// cold twice - once by the fold the session meets at the context wall eventually anyway, once by
-/// the wake - and doing the fold while the prefix is still cached is the cheaper of the two orders.
+/// The resident size from which a cold re-prefill is worth folding to avoid. Below it the wake's
+/// cold read is the smaller cost; above it the transcript is read cold twice anyway - once by the
+/// fold at the wall, once by the wake - so folding while the prefix is cached is cheaper.
 pub const COLD_WAKE_FOLD_TOKENS: u64 = 300_000;
 
 /// `LETIBOT_COLD_WAKE_FOLD_TOKENS` moves the bound; `off` or `0` turns the fold out and leaves the
@@ -161,14 +153,9 @@ pub(crate) fn cold_wake_fold_bound(env: &dyn Fn(&str) -> Option<String>) -> u64 
     }
 }
 
-/// What to do about a door's cache for a session that is idle with a wake scheduled past the
-/// door's TTL. Pure, because the whole decision is arithmetic a test can pin: the door's record,
-/// what `providers.toml` and the environment say about keep-warming, and how far off the wake is.
-///
-/// The keep is sent when the keeps that bridge the gap cost less at the cached rate than the one
-/// re-prefill they replace; otherwise [`CacheGap::LeftToLapse`]. A written `keep_warm = true`
-/// outranks the arithmetic. Keeps go a little inside the TTL and repeat while the wake stays
-/// scheduled; a wake that moves out is re-priced at each keep.
+/// What to do about a door's cache for a session idle with a wake past the door's TTL. Pure, so a
+/// test can pin it: the keep is sent when bridging the gap costs less at the cached rate than one
+/// re-prefill; a written `keep_warm = true` outranks the arithmetic.
 pub(crate) fn keep_warm_plan(
     rule: Option<&letibot_provider::cache_rules::CacheRule>,
     stated: Option<bool>,
@@ -179,10 +166,8 @@ pub(crate) fn keep_warm_plan(
         return CacheGap::Nothing;
     };
     // `keep_warm = false` in the file ends the question for this door, both actions. `keep_warm =
-    // true` is the operator's word that this door is worth holding open even where the numbers say
-    // otherwise - the door they pay for a warm answer on, and the only way to hold a self-run door
-    // nobody priced. With neither, the environment decides who is eligible and the arithmetic
-    // decides each gap.
+    // true` says the door is worth holding open even where the numbers say otherwise; with neither,
+    // the environment decides who is eligible and the arithmetic decides each gap.
     if stated == Some(false)
         || (stated != Some(true) && !letibot_provider::cache_rules::keep_warm_enabled(rule, env))
     {
@@ -286,14 +271,9 @@ impl Harness {
         )
     }
 
-    /// Fold the transcript now, while the door still holds this session's prefix: its cache will
-    /// lapse before the next wake, and the fold read now is at the cached rate instead of a cold
-    /// prefill of everything at the wake.
-    ///
-    /// Refuses while a prompt is in flight or a turn is open (a turn refreshes the cache better, and
-    /// a fold under one would race it), while a fold is already running, when the no-progress guard
-    /// has stood automatic compaction down, when no window is known to plan a fold inside, and
-    /// under `bound`.
+    /// Fold the transcript now, while the door still holds this session's prefix: its cache lapses
+    /// before the next wake, so the fold reads at the cached rate instead of a cold prefill.
+    /// Refuses while a prompt is in flight, a turn is open, a fold is running, or under `bound`.
     pub(crate) fn cold_wake_fold(&mut self, bound: u64, ttl: Duration, wake_in: Duration) -> bool {
         if bound == 0
             || self.context_is_claudes()

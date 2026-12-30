@@ -351,11 +351,9 @@ fn a_headingless_note_is_indexed_by_its_paragraphs() {
     let _ = std::fs::remove_dir_all(&ws);
 }
 
-/// A note this seat's own `read` cannot open is never handed out as "`read` this path": mac1
-/// #4491, a reviewer child (role reviewer) was given an index entry for a note in the letibot
-/// store, ran `read` on the path and was refused with "inside the letibot store ... on the
-/// never-grant list". The sentence names the door that is open instead, and the index itself - the
-/// headings, the ranges, the leads - is unchanged, because it is what the prompt has of the note.
+/// A note this seat's own `read` cannot open is never handed out as "`read` this path", because a
+/// child reading it is refused inside the letibot store. The sentence names the door that is open
+/// instead, and the index itself - the headings, the ranges, the leads - is unchanged.
 #[test]
 fn an_index_names_the_door_a_seat_can_actually_open() {
     let ws = dir("door");
@@ -415,8 +413,8 @@ fn the_abstract_never_ends_inside_a_path() {
         ),
     );
     let s = section(&ws, &dir("none"), &no_box(), &vocab()).expect("a section");
-    // The derived abstract is no longer printed beside the heading rows (it was the first
-    // row's own lead twice), so the sentence-end rule is read off the lead itself.
+    // The sentence-end rule is read off the lead itself: a derived abstract is not printed beside
+    // the heading rows.
     assert!(
         s.contains("para — See merge_review.attempts, .5 of the rows."),
         "the sentence ends at the sentence, not at the path: {s}"

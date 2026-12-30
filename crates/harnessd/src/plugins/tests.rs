@@ -461,9 +461,9 @@ fn a_read_path_tree_is_readable_from_a_pane_look_and_nothing_else_is() {
     );
 }
 
-/// A pin is not a licence to run a program: an `exec` look from a layer whose bytes a person pinned
-/// still goes through the gate, which is the only thing that says whether the program ran. A pin
-/// was granted before this argv existed, and a condition can run a program every time it is asked.
+/// A pin is not a licence to run a program: an `exec` look from a pinned layer still goes
+/// through the gate, which is the only thing that says whether the program ran. A condition
+/// can run a program every time it is asked.
 #[test]
 fn a_pinned_layers_exec_look_still_asks_the_gate() {
     /// A gate that refuses every call, in its own words.
@@ -1185,9 +1185,9 @@ fn the_builtin_transcript_layer_is_on_the_daemons_stack_and_answers_its_hook() {
     );
 }
 
-/// A session that declared no tool from a layer gets no built-in layer at all - the half of the
-/// test above that costs CPU. Compiling the binary's tool layer is ~2 s in a debug host, and a
-/// session that seats no layer tool cannot call it: the `PluginTool` is what a declaration seats.
+/// A session that declared no tool from a layer gets no built-in layer at all: compiling the
+/// binary's tool layer is expensive, and a session that seats no layer tool cannot call it - the
+/// `PluginTool` is what a declaration seats.
 #[test]
 fn a_session_that_declared_no_tool_installs_no_builtin_layer() {
     let workspace = tempdir("builtin-none");
@@ -1556,8 +1556,8 @@ fn the_rectangle_a_head_sends_is_the_one_the_pane_is_asked_at() {
         Some(json!("77\u{d7}21")),
         "the plugin was handed the head's rectangle"
     );
-    // A resize is the same frame again with the new rectangle: one way to say *draw it at this
-    // size*, whether it is the first time or the fifth.
+    // A resize is the same frame again with the new rectangle: one way to say `draw it at this
+    // size`.
     host.open("s-plugins", &hub, "plan-dashboard/dashboard", (100, 30));
     assert_eq!(
         views(&hub).last().map(|(_, v)| v["title"].clone()),
@@ -2933,8 +2933,7 @@ fn child_host(
 }
 
 /// A child's `on_tool_call` is answered by a project layer - the scope a child gets by existing,
-/// since its workspace is its own. Before this a child had no stack at all, so every hook was a
-/// no-op in it and a reviewer's `review_verdict` could not be guarded.
+/// since its workspace is its own.
 #[test]
 fn a_child_answers_the_parents_project_on_tool_call_layer() {
     let root = tempdir("child-project-call");

@@ -118,8 +118,7 @@ impl One {
         ));
         // The parts' own `mode_store` is the operator's project mode; this is not its subject.
         *parts.mode_store.write().unwrap() = letibot_harnessd::modes::ModeStore::default();
-        // The model after the parts, because the script is tokenized with the vocabulary this
-        // session was opened with: two vocabularies would make the ids mean nothing.
+        // The model after the parts: the script is tokenized with this session's vocabulary.
         let stub = Stub::serve(Arc::clone(&parts.vocab), script);
         cfg.endpoint = stub.endpoint.clone();
 

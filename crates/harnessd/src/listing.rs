@@ -1,9 +1,6 @@
 //! The session listing as a person reads it: a tree under each folder, in rano's roles, with a
-//! mark on the sessions a daemon holds live.
-//!
-//! Rows are built as [`Line`]s and painted once by [`paint`], so the plain output - a pipe,
-//! `NO_COLOR`, a dumb terminal - is the same text with no escapes. Nothing here starts a daemon,
-//! and nothing waits on one for longer than [`PROBE`].
+//! mark on the sessions a daemon holds live. Rows are built as [`Line`]s and painted once by
+//! [`paint`], so a pipe, `NO_COLOR` or dumb terminal gets the same text without escapes.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -50,8 +47,8 @@ const RECENT_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// How long one daemon has to answer the probe's two questions.
 const PROBE: Duration = Duration::from_millis(400);
-/// How long the listing waits for every daemon it asked. Each answers in its own thread, so this
-/// is the whole cost of the marks on a box with ten daemons, not ten times it.
+/// How long the listing waits for every daemon it asked. Each answers in its own thread, so the
+/// wait is the slowest daemon, not the sum of all.
 const MARKS_DEADLINE: Duration = Duration::from_millis(1200);
 
 /// What a row's mark says about a session, which only a running daemon can answer.
@@ -153,10 +150,9 @@ impl Shown {
 
 // ---------------------------------------------------------------- the marks, asked of the daemons
 
-/// What each session's daemon says about it, asked of every daemon running on this box once. The
-/// one thing only a daemon knows is who is attached and what is turning, so that is the one thing
-/// asked - two round trips per daemon, in parallel, and silence from any that does not answer in
-/// [`PROBE`].
+/// What each session's daemon says about it, asked of every daemon on this box once: who is
+/// attached and what is turning is the one thing only a daemon knows, so two round trips per
+/// daemon run in parallel and a daemon that does not answer within [`PROBE`] is silence.
 pub fn marks() -> Marks {
     marks_at(&daemons())
 }
@@ -194,9 +190,8 @@ fn marks_at(sockets: &[PathBuf]) -> Marks {
 }
 
 /// The sockets of this box's running daemons: the runtime records the launcher wrote beside them,
-/// which is the same set `letibot_tools::lifecycle::daemon_records` reads for the reaper and
-/// `letibot --ls` reads for its own list. Only the socket is wanted here, and a record whose
-/// socket is not there is a daemon that is not running.
+/// the same set `letibot_tools::lifecycle::daemon_records` and `letibot --ls` read. Only the socket
+/// is wanted, and a record whose socket is gone is a daemon that is not running.
 fn daemons() -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(letibot_tools::lifecycle::rundir()) else {
         return Vec::new();
@@ -253,8 +248,7 @@ fn held_at(socket: &Path) -> Option<Marks> {
 
 /// Which sessions a daemon holds live. No frame lists them without a seat, but the refusal of an
 /// ATTACH for an unknown id names what is held - so the refusal is the directory, and the id it
-/// names is one this connection can then attach to. `crates/tui`'s `--list-sessions` probe reads
-/// the same sentence for the same reason.
+/// names is one this connection can attach to; `crates/tui`'s `--list-sessions` reads the same.
 fn held_ids(socket: &Path) -> Option<Vec<String>> {
     let (mut writer, mut reader) = connect(socket).ok()?;
     // An id no daemon can hold: one that accepted it would be a daemon minting sessions on
@@ -325,8 +319,7 @@ pub fn palette() -> Palette {
 
 /// [`palette`] with the two questions a test cannot ask of its own process: whether stdout is a
 /// terminal, and what the environment says. Every answer a palette depends on goes through `get`,
-/// `COLORTERM` included - a terminal reached through the process's own environment cannot be a
-/// fixture.
+/// `COLORTERM` included: a terminal reached through the process environment cannot be a fixture.
 fn palette_for(tty: bool, get: &dyn Fn(&str) -> Option<OsString>) -> Palette {
     if !tty {
         return Palette::None;
@@ -405,8 +398,7 @@ fn head_line(wid: usize) -> Line {
 
 /// One session on one line: its branch, its name, its rows, how long ago it moved, and the short
 /// id `--session` takes. An untitled session leads with its id already, so its id is not printed a
-/// second time. `indent` is drawn INSIDE the name column - the census nests a child with it, where
-/// the folder listing nests with a branch.
+/// second time. `indent` is drawn INSIDE the name column - the census nests a child with it.
 fn row(s: &StoredSession, branch: &str, indent: &str, wid: usize, now: i64, mark: Mark) -> Line {
     let named = s.title.as_deref().is_some_and(|t| !t.is_empty());
     let ms = now - s.last_activity_ms;
@@ -516,8 +508,7 @@ fn fit(label: &str, width: usize) -> String {
 }
 
 /// The name column's width: the longest label among the rows about to be PRINTED, and never more
-/// than leaves a whole row inside `cols`. Measured over every row in the store it was the longest
-/// brief on the box, which padded every line to 350 columns and wrapped it at 140.
+/// than leaves a whole row inside `cols`.
 pub(crate) fn name_width(labels: &[String], cols: usize, id_w: usize) -> usize {
     let longest = labels.iter().map(|l| l.chars().count()).max().unwrap_or(0);
     // The name is what is left after the fixed columns and the branch that precedes it; the floor
@@ -579,8 +570,8 @@ pub(crate) struct Blocks<'a> {
     pub(crate) others: Vec<Folder<'a>>,
     /// Other folders the cap kept off the list. Their count is a line, not a silence.
     pub(crate) others_more: usize,
-    /// Conversations in a folder that is no longer on this disk, and how many such folders. One
-    /// line for all of them: a place nobody can open is not a place to scan.
+    /// Conversations in a folder that is not on this disk, and how many such folders. One line for
+    /// all of them: a place nobody can open is not a place to scan.
     pub(crate) gone: usize,
     pub(crate) gone_folders: usize,
     /// Conversations hidden because nothing was ever said in them - counted, never dropped silently.
@@ -589,8 +580,7 @@ pub(crate) struct Blocks<'a> {
 
 /// The plain listing, as the lines it prints: the header, this folder's conversations, then one
 /// block per other folder, and the counts of what was folded away. A folder's header is a line of
-/// its own rather than a padded blank - padding it out to the name column is what turned 441
-/// sessions into 1158 lines.
+/// its own rather than a padded blank, which would pad every line out to the name column.
 pub fn plain(
     all: &[StoredSession],
     here: &Path,
@@ -669,9 +659,8 @@ fn footer(out: &mut Vec<Line>, blocks: &Blocks, shown: Shown) {
 }
 
 /// `--all`: the census, one group per kind of session with its count and legend, drawing the same
-/// one-line rows the plain listing does - every session in the store, grouped by what it is. The
-/// groups are not folders and are not a tree: a child is indented under the parent it sits under,
-/// and the row already says that in its name column.
+/// one-line rows the plain listing does. The groups are not folders and not a tree: a child is
+/// indented under the parent it sits under, and the row already says that in its name column.
 pub fn census(all: &[StoredSession], cols: usize, now: i64, marks: &Marks) -> Vec<Line> {
     let groups = grouped(all);
     let rows: Vec<letibot_sessionlog::GroupRow<'_>> = all.iter().map(group_row).collect();
@@ -805,15 +794,14 @@ mod tests {
     use letibot_tokencore::store::{SessionRecord, Store};
 
     /// The listing is drawn at one fixed instant, so every age in a test is a number and not a
-    /// race: 2026-11-25T00:00:00Z, well away from any clock a machine boots with.
+    /// race, well away from any clock a machine boots with.
     const NOW: i64 = 1_795_564_800_000;
     const HOUR: i64 = 60 * 60 * 1000;
     const DAY: i64 = 24 * HOUR;
 
-    /// Two folders that are really there: a folder that is not is counted as gone, and the
-    /// fixtures are about what the list draws. Named by pid AND by a nanosecond, because a seat's
-    /// boundary gives every test binary the same pid and a leftover folder would be read as this
-    /// run's.
+    /// Two folders that are really there: a folder that is not is counted as gone, and the fixtures
+    /// are about what the list draws. Named by pid AND by a nanosecond, because a seat's boundary
+    /// gives every test binary the same pid and a leftover folder would be read as this run's.
     struct Dirs(Vec<PathBuf>);
 
     impl Dirs {

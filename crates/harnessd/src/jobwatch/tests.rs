@@ -777,8 +777,8 @@ fn a_settlement_handed_up_past_a_stopped_level_reaches_the_one_above_it() {
     );
 }
 
-/// A job a subagent started is the SUBAGENT's to be told, and the parent never sees it.
-/// Measured twice from the parent's own conversation: a `sleep 25
+/// A job a subagent started is the SUBAGENT's to be told, and the parent never sees it, even
+/// after waiting twice from the parent's own conversation.
 #[test]
 fn a_childs_job_completion_is_the_childs_and_never_the_parents() {
     use letibot_sessionlog::registry::{Registry, SessionWiring, Work};
@@ -1313,7 +1313,7 @@ impl letibot_tools::exec::Aggregate for Table {
     }
 
     fn kill(&self, _by: &str) -> Vec<letibot_tools::exec::Reaped> {
-        // Nothing to end: this fake starts nothing. `job_kill` on a real one is measured in
+        // Nothing to end: this fake starts nothing. `job_kill` on a real one is exercised in
         // `crates/tools/tests/fanout.rs`, where there are branches to stop.
         Vec::new()
     }
@@ -1410,8 +1410,8 @@ fn a_job_of_jobs_settles_through_the_jobs_channel_and_carries_its_table() {
         done.detail.contains("fake2 on fake2 · exited 0"),
         "every row is in it: {done:?}"
     );
-    // And the wait is over: the handle is no longer something the session waits on, which is
-    // what lets `wait` say the turn is free to end.
+    // And the wait is over: the handle is not something the session waits on, which is what
+    // lets `wait` say the turn is free to end.
     assert!(
         crate::testing::wait_until(crate::testing::PATIENCE, || watchers
             .watching_now()
@@ -1738,9 +1738,9 @@ fn the_dead_soon_warning_names_the_job_both_numbers_and_the_way_out() {
     assert!(note.contains("its output is partial"), "{note}");
     assert!(note.contains("job_extend"), "{note}");
     assert!(note.contains("job_kill"), "{note}");
-    // The two facts measured on the fleet, in the one notice that arrives before the kill: a job
-    // whose work is on another machine still counts as alive through its `ssh` child, and a
-    // `nohup` line inside a job does not outlive it while `setsid nohup` does.
+    // The two facts in the one notice that arrives before the kill: a job whose work is on
+    // another machine still counts as alive through its `ssh` child, and a `nohup` line inside
+    // a job does not outlive it while `setsid nohup` does.
     assert!(
         note.contains("ssh") && note.contains("counted as progress"),
         "an ssh child is why a silent job can still be alive: {note}"

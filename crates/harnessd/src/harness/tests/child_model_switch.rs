@@ -1,10 +1,6 @@
-//! A model pick aimed at a CHILD session gets an ack on the picking head, and the switch is
-//! recorded where the moment it names comes, including a `when` pick made mid-turn.
-//!
-//! Each test drives [`Harness::apply_queued_model`] directly - the one door with `&mut self` that
-//! can pend - by queueing the line a head types and calling it, and asserts on the synchronous
-//! effects: the warning, the pending switch's moment, and the store's `model_switch` row. The
-//! `ask_when` card is posed on its own thread and never answered here.
+//! A model pick aimed at a child session gets an ack on the picking head, and the switch is
+//! recorded where the moment it names comes. Each test drives [`Harness::apply_queued_model`]
+//! directly and asserts on the synchronous effects; the `ask_when` card is never answered here.
 
 use super::*;
 use letibot_tokencore::store::IntentKind;
@@ -86,10 +82,8 @@ fn pick_mid_turn(h: &mut Harness, line: &str) -> bool {
     h.apply_queued_model()
 }
 
-/// Test 1: a `when` pick mid-turn is RECORDED, not dropped. The ack says the switch waits for the
-/// turn's end, the pending switch stands at `TurnEnd`, and the store holds the `model_switch` row.
-/// RED before the fix: the steering-poll door consumed the `Ask` line and posed a card, so nothing
-/// was recorded and `apply_queued_model` returned false with no pending switch.
+/// A `when` pick mid-turn is recorded, not dropped: the ack says the switch waits for the turn's
+/// end, the pending switch stands at `TurnEnd`, and the store holds the `model_switch` row.
 #[test]
 fn a_child_when_pick_mid_turn_is_recorded_for_the_turns_end() {
     let (dir, store, cfg) = scratch("when-recorded");

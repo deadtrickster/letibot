@@ -20,17 +20,17 @@ use support::qwen::{a_plain_answer_turn, ids, spoken};
 
 const WANTED: Dialect = Dialect::Qwen;
 
-/// The measured deepseek body, verbatim - an OpenAI-shaped provider, plain text, the numbers in
-/// the sentence and a request id trailing. A matcher that stopped at `Please reduce the length` would
-/// be matching a sentence.
+/// The deepseek body, verbatim - an OpenAI-shaped provider, plain text, the numbers in the sentence
+/// and a request id trailing. A matcher that stopped at `Please reduce the length` would be
+/// matching a sentence.
 const OPENAI_REFUSAL: &str = "This model's maximum context length is 1048576 tokens. However, you requested 1463497 tokens (1463497 in the messages, 0 in the completion). Please reduce the length of the messages or completion. (request_id: 8a448ce7-fabf-4ffa-b350-16e6ddeed6ac)";
 
-/// The measured llama.cpp body, verbatim - JSON with a type field, the
-/// numbers as fields. This is the structured half of the matcher's diet.
+/// The llama.cpp body, verbatim - JSON with a type field, the numbers as fields. This is the
+/// structured half of the matcher's diet.
 const LLAMACPP_REFUSAL: &str = r#"{"error":{"code":400,"message":"request (1504198 tokens) exceeds the available context size (262144 tokens), try increasing it","type":"exceed_context_size_error","n_prompt_tokens":1504198,"n_ctx":262144}}"#;
 
-/// A 400 that is NOT about context length - also measured, in the same log -
-/// and the shape the matcher must refuse to read as the wall.
+/// A 400 that is NOT about context length, and the shape the matcher must refuse to read as the
+/// wall.
 const INVALID_TOKENS: &str = r#"{"error":{"code":400,"message":"Prompt contains invalid tokens","type":"invalid_request_error"}}"#;
 
 fn config(store: &std::path::Path, session_id: &str) -> Config {
@@ -156,11 +156,9 @@ const CUT_MARGIN: u64 = 8_192;
 /// The room a two-half fold needs beyond the prompt itself - `WRITE_ROOM` and `CUT_MARGIN`.
 const CUT_ROOM: u64 = letibot_turn::compaction::WRITE_ROOM + CUT_MARGIN;
 
-/// The room ONE rolling pass needs beyond the prompt: the record a pass carries in, the ask
-/// after it, and the `max_tokens` its own record is written in - all four terms are sent in one
-/// request, and a door refuses one whose prompt and cap together outgrow its window. Below this
-/// `rolling_room` answers `None` and the daemon refuses the fold with its own sentence, so a window
-/// sized from [`CUT_ROOM`] alone can no longer fold a long history at all.
+/// The room ONE rolling pass needs beyond the prompt: the record a pass carries in, the ask after
+/// it, and the `max_tokens` its own record is written in - all four terms go in one request. Below
+/// this `rolling_room` answers `None` and the fold is refused.
 fn a_pass() -> u64 {
     letibot_turn::compaction::CARRY_ROOM
         + letibot_turn::compaction::ASK_ROOM
@@ -173,8 +171,7 @@ fn a_window_over_the_reads(prompt: u64, history: u64) -> u64 {
     prompt + a_pass() + history / 2
 }
 
-/// The prompt this box composes for this seat, in tokens - measured, through the door the
-/// daemon uses.
+/// The prompt this box composes for this seat, in tokens, through the door the daemon uses.
 fn the_prompt_this_box_composes(tag: &str, parts: &Parts, cfg: &Config) -> u64 {
     let dir = TempDir::new(tag);
     let id = "the-prompt-this-box-composes";
@@ -193,20 +190,18 @@ fn the_prompt_this_box_composes(tag: &str, parts: &Parts, cfg: &Config) -> u64 {
         .len() as u64
 }
 
-/// A window the TWO-HALF fold fits in, from the prompt that was measured - the room `plan_cut`
-/// needs beyond it, and the reserve a turn needs ([`Config::headroom`], which is why the sum is not
-/// the answer on its own). A manual `/compact` of a history that fits is what this sizes, and the
-/// reported counts are its own - so it stays the number it always was.
+/// A window the TWO-HALF fold fits in, from the measured prompt: the room `plan_cut` needs beyond
+/// it, and the reserve a turn needs ([`Config::headroom`], which is why the sum is not the answer
+/// on its own). A manual `/compact` of a history that fits is what this sizes.
 fn a_window_the_fold_fits_in(cfg: &Config, prompt: u64) -> u64 {
     let mut sizing = cfg.clone();
     sizing.context_window = Some(prompt + CUT_ROOM);
     prompt + CUT_ROOM + sizing.headroom()
 }
 
-/// A window a ROLLING fold fits in: the prompt, the room one pass needs beyond it, and the
-/// reserve a turn needs. A fixture that must fold a long history at a small window takes this one -
-/// below `a_pass` over the prompt, `rolling_room` answers `None` and no fold of a long history can
-/// be planned at all.
+/// A window a ROLLING fold fits in: the prompt, the room one pass needs beyond it, and the reserve
+/// a turn needs. A fixture that must fold a long history at a small window takes this one - below
+/// `a_pass` over the prompt, `rolling_room` answers `None`.
 fn a_window_a_pass_fits_in(cfg: &Config, prompt: u64) -> u64 {
     let mut sizing = cfg.clone();
     sizing.context_window = Some(prompt + a_pass());
@@ -779,9 +774,8 @@ fn the_nag_door_compacts_before_sending_when_the_next_turn_would_not_fit() {
     );
     let nag_answer = a_plain_answer_turn(vocab, "checking", "the plan is on track", 30);
     // One scripted answer per pass, because the script is positional: this window leaves the fold
-    // four passes, and the door's own answer comes after them. One too few and the door's turn
-    // takes a summary's answer; one too few REQUESTS and the client waits on a socket nobody
-    // accepts, which is a hang rather than a failure.
+    // four passes, and the door's own answer comes after them. One too few REQUESTS and the client
+    // waits on a socket nobody accepts, which is a hang rather than a failure.
     let middle = |tag: &str| {
         a_plain_answer_turn(
             vocab,
@@ -1205,8 +1199,7 @@ fn compact_self_is_pending_then_runs_first_and_the_next_request_is_smaller() {
 
 /// The store, the config and the vocabulary for a session whose turn reads one big file ten times.
 /// The window is left at forty times the prompt - unreachable - because the tests below derive it
-/// from what the turn actually leaves: `read` numbers every line it renders, so the file's own
-/// bytes under-count the rows by a third.
+/// from what the turn leaves: `read` numbers every line it renders, so bytes under-count the rows.
 fn a_reading_session(tag: &str) -> (TempDir, Config, Parts) {
     let dir = TempDir::new(tag);
     let path = dir.path().join("sessions.db");
@@ -1237,7 +1230,7 @@ fn a_reading_session(tag: &str) -> (TempDir, Config, Parts) {
 
 /// The ledger the ten reads of one turn leave, measured once for the whole binary: a probe session
 /// at a window nothing can reach, the scripted turn, and the ledger's own length. Estimating it
-/// instead is what the first cut did, and `read` renders a third more than the file holds.
+/// instead fails because `read` renders a third more than the file holds.
 fn the_reads_ledger_length() -> u64 {
     static MEASURED: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *MEASURED.get_or_init(|| {
@@ -1264,8 +1257,7 @@ fn the_reads_ledger_length() -> u64 {
 
 /// The round's own reserve, decided at the ROUND BOUNDARY: the ten reads of one turn leave the
 /// conversation where a sixteenth of the window still fits and an eighth does not, and the next
-/// round must not be sent - a compaction runs first, and then the round does. That is the
-/// operator's measured shape (235k resident, 16,384 reserved, and a round that added 21,457).
+/// round must not be sent - a compaction runs first, and then the round does.
 #[test]
 fn a_round_that_cannot_fit_compacts_at_the_round_boundary_and_runs() {
     let Some(_) = letibot_harnessd::vocab_gguf() else {

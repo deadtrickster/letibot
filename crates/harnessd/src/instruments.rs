@@ -239,10 +239,9 @@ impl TurnMeter {
             .emit();
     }
 
-    /// One model endpoint's outage, once its ladder is over - `Harness::settle_outage`. The record a
-    /// recovered retry would have been, as a number: the line that counted it is withdrawn, so this
-    /// row and `turn.end`'s `retries` are where the ladder is answerable at all. `outcome` is the
-    /// word for HOW it ended - a host the session left is not a host that gave up.
+    /// One model endpoint's outage, once its ladder is over - `Harness::settle_outage`. The line
+    /// that counted each retry is withdrawn, so this row and `turn.end`'s `retries` are where the
+    /// ladder is answerable. `outcome` is the word for HOW it ended.
     pub fn retry(
         &mut self,
         session: &str,
@@ -367,9 +366,7 @@ impl TurnMeter {
 
 /// The ending words that mean the turn did not end the way it meant to. A whitelist, not a
 /// blacklist: `finish_word` also returns the provider's own string for `FinishReason::Other`, and
-/// `stop` and `tool_calls` — what an OpenAI-compatible door answers with on every clean turn, a tool
-/// call included — are clean endings. Listing the failures keeps a server that invents a new
-/// `finish_reason` from reading as a failing turn.
+/// `stop` and `tool_calls` are clean endings. A new invented word still reads as clean.
 pub(crate) const FAIL_WORDS: [&str; 6] = [
     "length",
     "wall",
@@ -680,9 +677,8 @@ impl SentParts {
 }
 
 /// A compaction - automatic (`pre-wall` / `refused-door` / `cold-wake`) or the operator's. `before`
-/// and `after` in the unit the operator reads; the ledger pair beside them; and the two sent lengths
-/// with the six parts of the prompt after the row's moment, which sum to `sent_after` exactly. `why` labels a fold that did not land by what stopped it
-/// (`crate::harness::wall::compaction_failed_because`), so failures can be counted by cause.
+/// and `after` in the unit the operator reads; the ledger pair beside them; and two sent lengths
+/// with the six parts of the prompt after the row's moment. `why` labels a fold that did not land.
 #[allow(clippy::too_many_arguments)]
 pub fn compaction(
     session: &str,
@@ -996,8 +992,8 @@ mod tests {
         }
     }
 
-    /// c12d044 as a number: the wait is dequeue minus the head's submit, the run is the
-    /// dispatch, and the verb is the command's own.
+    /// The wait is dequeue minus the head's submit, the run is the dispatch, and the verb is
+    /// the command's own.
     #[test]
     fn a_worker_command_row_is_its_wait_and_its_run() {
         let cmd = QueuedCommand {
@@ -1140,10 +1136,9 @@ mod tests {
         assert_eq!(got[0].get("continues"), Some(&1.into()));
     }
 
-    /// An OpenAI-compatible door answers `stop` on a clean turn and `tool_calls` on a clean turn that
-    /// used a tool, and both arrive as `FinishReason::Other` — so both are the provider's own words in
-    /// `finish_word`. A tool-using turn logs `fail: null`: it is a turn that worked, and a placement
-    /// policy must not be taught that every tool call is a failure.
+    /// An OpenAI-compatible door answers `stop` on a clean turn and `tool_calls` on a clean turn
+    /// that used a tool, and both arrive as `FinishReason::Other`. A tool-using turn logs
+    /// `fail: null`: a placement policy must not be taught that every tool call is a failure.
     #[test]
     fn a_clean_tool_using_turn_ends_with_no_failure() {
         for finish in [

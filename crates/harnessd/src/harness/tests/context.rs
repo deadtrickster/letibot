@@ -117,9 +117,8 @@ fn a_reasoning_heavy_history_meets_the_wall_at_the_providers_count() {
     );
 }
 
-/// a restart whose last append was a notice comes back at the provider's count, and does not compact. Measured: a
-/// session the provider counted at ~740k compacted to 75k, because the stored pair's ledger no longer EQUALLED the
-/// rebuilt one, so the window went unscaled.
+/// A restart whose last append was a notice comes back at the provider's count and does not
+/// compact: the stored pair's ledger no longer equalled the rebuilt one, so the window went unscaled.
 #[test]
 fn a_restart_after_a_notice_recovers_the_providers_count_and_does_not_compact() {
     let mut w = Wall::new(20_000);
@@ -162,9 +161,8 @@ fn a_restart_after_a_notice_recovers_the_providers_count_and_does_not_compact() 
     assert!(!cfg.tokens_are_unscaled());
 }
 
-/// A fork re-bases the count on the new base, rather than applying the
-/// history's ratio to a summary whose reasoning share is nothing like it; and a
-/// local session counts every row, because its prompt IS the ledger.
+/// A fork re-bases the count on the new base rather than applying the history's ratio to a summary
+/// whose reasoning share differs; a local session counts every row, since its prompt is the ledger.
 #[test]
 fn a_fork_rebases_the_count_and_a_local_session_counts_the_ledger() {
     let mut w = Wall::new(5_000);
@@ -266,9 +264,8 @@ fn a_fork_of_a_byte_ledger_is_sized_by_the_last_measured_ratio() {
     );
 }
 
-/// A round that carries tools echoes its reasoning, so the count of what will be sent includes it: before this,
-/// a thought written after the last measurement was left out and the wall was short by a round's thought. A request
-/// with no tools is sent without it and counts nothing.
+/// A round that carries tools echoes its reasoning, so the count of what will be sent includes a
+/// thought written after the last measurement. A request with no tools is sent without it.
 #[test]
 fn a_round_that_carries_tools_counts_the_reasoning_it_echoes() {
     let mut w = Wall::new(20_000);
@@ -314,8 +311,7 @@ fn the_compacted_line_is_one_unit_said_once() {
         since: 0,
     };
     let said = super::compacted_line(937_686, base, "deepseek tokens", true);
-    // An estimate is labelled as one: ≈ 1,039,055 printed and
-    // judged as if measured; the provider then counted 507,355.
+    // An estimate is labelled as one, not printed and judged as if measured.
     assert!(
         said.starts_with("compacted: 937686 → ≈ 75408 deepseek tokens resident"),
         "{said}"
@@ -632,9 +628,8 @@ fn a_fresh_provider_is_judged_by_the_scale_the_model_before_it_measured() {
     );
 }
 
-/// A switch that fails says how to go back: the notice, its 4xx gate, and the command an operator can type. Measured
-/// on a session whose screen said `FAILED - http 400: messages.content.type is invalid`, where the way back was the
-/// operator's memory.
+/// A switch that fails says how to go back: the notice, its 4xx gate, and the command an operator
+/// can type.
 #[test]
 fn a_switch_that_fails_names_the_model_before_it_and_the_command_back() {
     let said = super::switch_back_said("deepseek/deepseek-flash", "glm-coding/glm-5.3", 400);
@@ -745,11 +740,9 @@ fn the_ladder_rungs_carry_less_verbatim_and_the_sliced_one_ignores_size() {
     }
 }
 
-/// A fold's own tail is not free, and it is counted BEFORE the summary turn rather than after it.
-/// Lead 61 measured one: 3874 items kept verbatim and a 6935-character record took 984574 to 983066
-/// of 1048576 - 1.5k freed for a full summary turn, against the 65536 the next turn needed, and the
-/// fold that helped came only afterwards. The fixture is that shape: enough small rows that the
-/// split lands before one huge tool result and keeps it.
+/// A fold's own tail is not free, and it is counted before the summary turn rather than after it:
+/// enough small rows that the split lands before one huge tool result and keeps it can leave the
+/// tail at the wall, so the fold is passed over.
 #[test]
 fn a_fold_whose_tail_sits_at_the_wall_is_passed_over_before_its_summary_turn() {
     let (window, headroom, prefix) = (1_048_576u64, 65_536u64, 15_000u64);
@@ -883,9 +876,8 @@ fn a_verbatim_reseat_is_refused_only_over_the_window() {
 }
 
 /// A fold whose estimate said its base fitted, and whose next round measured it at the wall, is one
-/// warning under its own code - and it names the items the base spends its room on. Said ONCE: the
-/// measurement has already moved the ladder, so a second count on a base nobody folded again must
-/// not repeat it.
+/// warning under its own code naming the items the base spends its room on. Said once: the
+/// measurement has already moved the ladder.
 #[test]
 fn a_fold_that_said_it_fitted_and_did_not_is_one_warning_naming_the_items() {
     let dir = letibot_sessionlog::testing::scratch_root()

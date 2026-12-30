@@ -1,21 +1,6 @@
-//! Whether the endpoint a session's turns run through still holds its prompt warm.
-//!
-//! A re-seat moves message 0 and re-prefills the whole conversation, which is only a cost when
-//! nothing holds the old prompt. A metered API's cache is not ours to ask about; a server the
-//! operator runs is: [`Local`] puts the conversation's own request body to
-//! `POST /v1/cache/probe`, which reads the KV cache and touches nothing.
-//!
-//! The body is the real one, built by [`letibot_backend::MessagesBackend::probe_body`], because
-//! the server answers about the bytes it is given. A picture rides named in place: posting its
-//! bytes to a door that refuses media would cost a restart's first turn.
-//!
-//! A warm prompt is not re-ingested on the daemon's own say-so: the restart sentence goes out
-//! alone and the operator decides whether to re-seat. A cold or unaskable door re-seats folded
-//! into the same sentence. A door without the endpoint, or one that refuses the body or answers
-//! something else, is `Unknown`; every probe logs the verdict or the cause.
-//!
-//! The warm rule reads `would_restore` (with `reuse_tokens`, `best_lcp_tokens`, `f_keep`) when
-//! the reply has it. A reply without it is an older server's and falls back to the tier rule.
+//! Whether the endpoint a session's turns run through still holds its prompt warm: [`Local`]
+//! asks `POST /v1/cache/probe` with the real body; the warm rule reads `would_restore` when
+//! the reply has it, else the tier rule. A warm prompt leaves the re-seat to the operator.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,10 +15,8 @@ pub const PROBE_PATH: &str = "/v1/cache/probe";
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
 const READ_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// The share of the prompt the server must hold for KEEPING it to be the cheap path. Below it,
-/// most of the conversation prefills either way, so the tie goes to the re-seat — which is what
-/// the session did before this seam existed, and the answer that stops a prompt going stale for
-/// nothing.
+/// The share of the prompt the server must hold for keeping it to be the cheap path. Below it,
+/// most of the conversation prefills either way, so the tie goes to the re-seat.
 const WARM_SHARE_PER_MILLE: u64 = 750;
 
 /// What the door says about the prompt a conversation is sitting on.
@@ -42,25 +25,19 @@ pub enum Warmth {
     /// Nothing holds it: the cache went with whatever held it, so keeping the old prompt saves
     /// nothing and the re-seat runs.
     Gone,
-    /// The endpoint still holds this conversation's prompt: `held` of the `asked` tokens the server
-    /// counted in the body we sent, in `tier` — which is said to the operator with the question,
-    /// because "it is warm" means one thing about a full vram hit and another about a disk restore.
-    /// A re-seat is then a cold prefill bought for nothing, so the automatic one does not run.
+    /// The endpoint still holds this conversation's prompt: `held` of the `asked` tokens, in `tier`
+    /// (a vram hit and a disk restore mean different things). A re-seat is then a cold prefill
+    /// bought for nothing, so the automatic one does not run.
     Warm { held: u64, asked: u64, tier: String },
     /// Nobody could say: a door with no probe endpoint (404), one that refused or did not answer,
-    /// or a body that is not the reading the spec names. The action is the same as [`Warmth::Gone`]
-    /// — the session does what it did before this seam existed — but it is a different fact, it is
-    /// said as one, and [`Reading::cause`] names which.
+    /// or a body that is not the reading the spec names. The action matches [`Warmth::Gone`],
+    /// but it is a different fact and [`Reading::cause`] names which.
     Unknown,
 }
 
 /// What the server itself reported, when it answered at all: the numbers a log line carries, kept
-/// even under a `Gone` verdict so a re-seat that spent a cold prefill can be read against the answer
-/// it was made on.
-///
-/// The last four are the newer answer's and are absent from an older server's reply, which is
-/// what tells the two shapes apart: a reply that names no `would_restore` is read by the tier rule it
-/// was written for.
+/// even under a `Gone` verdict so a re-seat that spent a cold prefill can be read against the
+/// answer it was made on. The last four are absent from an older server's reply.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Heard {
     pub tier: String,
@@ -77,10 +54,9 @@ pub struct Heard {
     pub would_restore: Option<bool>,
 }
 
-/// A door's answer: what it said about the prompt, and WHICH of its replicas said it. A door behind
-/// a router with prefix affinity answers about the replica the request would land on, so the row
-/// that records a verdict names it — and nothing branches on it, because there is no second request
-/// to route and a choice made here would be a guess about the router's next decision.
+/// A door's answer: what it said about the prompt, and WHICH of its replicas said it. Nothing
+/// branches on the replica, because a choice made here would be a guess about the router's next
+/// decision.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reading {
     pub warmth: Warmth,
@@ -100,11 +76,8 @@ impl Reading {
     }
 
     /// Whether the door says the prompt is where the next request reads it without moving it again.
-    ///
-    /// An older server answers per tier, and only its own vram or ram counts: a `disk` or
-    /// `peer` hit has to be restored, and a restore can miss, so it is not the cheap path. A newer
-    /// one answers for the real launch path — `would_restore` — and then its yes IS that path
-    /// whatever tier it names, so the tier stops deciding.
+    /// An older server answers per tier, and only vram or ram counts; a newer one answers for the
+    /// real launch path (`would_restore`), and its yes is that path whatever tier it names.
     pub fn held_resident(&self) -> bool {
         match &self.warmth {
             Warmth::Warm { tier, .. } => match self.heard.as_ref().and_then(|h| h.would_restore) {
@@ -187,12 +160,9 @@ impl Reading {
 
 /// The one question a session puts before it spends a cold prefill on its own behalf.
 pub trait PrefixCache: Send + Sync {
-    /// Whether a round posting exactly the body `body` builds — the request the next round would
-    /// send, byte for byte — would find its prompt still held where this session's turns run.
-    ///
-    /// The body is asked for THROUGH a closure rather than handed in: building it means serialising
-    /// the whole conversation, and a door that cannot use it must not make the session pay for it.
-    /// A door that does not call `body` is saying it has no question to ask with those bytes.
+    /// Whether a round posting exactly the body `body` builds - the request the next round would
+    /// send, byte for byte - would find its prompt still held where this session's turns run.
+    /// The body is asked through a closure: a door that cannot use it must not cost the session.
     fn probe(&self, body: &mut dyn FnMut() -> Option<String>) -> Reading;
 
     /// The door, in the words an operator reads. The answer is only actionable with it.
@@ -339,11 +309,8 @@ fn head(body: &str) -> String {
 }
 
 /// The reading, decided from the reply alone so the verdict is testable without a server.
-///
-/// A reply with `would_restore` is warm on that yes AND a restore reusing at least
-/// [`WARM_SHARE_PER_MILLE`] of the prompt. Without it, the tier rule: warm when the best tier is
-/// not `"none"` and its tokens cover the prompt. Gone when most of the prompt prefills; unknown
-/// when the reply is not a reading - never `Gone`, or silence would re-seat for nothing.
+/// A reply with `would_restore` is warm on that yes and a restore reusing at least
+/// [`WARM_SHARE_PER_MILLE`]; otherwise the tier rule. Unknown, never `Gone`, when unreadable.
 pub fn verdict(reply: &str) -> Reading {
     match serde_json::from_str::<serde_json::Value>(reply) {
         Ok(v) => verdict_of(&v, reply),
@@ -394,10 +361,9 @@ fn verdict_of(v: &serde_json::Value, reply: &str) -> Reading {
             format!("`best.tokens` is missing: {}", head(reply)),
         );
     };
-    // the fields. `would_restore` is required to be a boolean when it is there at all, and a
-    // `reuse_tokens` of the wrong type is as unusable as a missing one; the other two are read for
-    // the log line only, so a shape this build cannot read is left out rather than failing the
-    // reading.
+    // `would_restore` is required to be a boolean when it is there at all, and a `reuse_tokens` of
+    // the wrong type is as unusable as a missing one; the other two are read for the log line only,
+    // so a shape this build cannot read is left out rather than failing the reading.
     let would_restore = match v.get("would_restore") {
         None => None,
         Some(w) => match w.as_bool() {
@@ -503,8 +469,8 @@ pub fn for_session(
 mod tests {
     use super::*;
 
-    /// A door we do not run never holds a conversation: the re-seat goes ahead, which is what it
-    /// did before this seam existed — and it is not handed the conversation to ask with.
+    /// A door we do not run never holds a conversation: the re-seat goes ahead, and it is not
+    /// handed the conversation to ask with.
     #[test]
     fn a_provider_door_says_gone() {
         let mut built = 0usize;
@@ -748,8 +714,7 @@ mod tests {
 
     /// Which replica answered is recorded with the verdict — a door behind a router answers about
     /// the replica the request lands on, so a row that gives a verdict without naming it cannot be
-    /// read against the fleet. Every verdict carries it, including a gone one, and `said` prints
-    /// it. Nothing else reads it.
+    /// read against the fleet. Every verdict carries it, including a gone one.
     #[test]
     fn the_replica_that_answered_is_recorded_with_the_verdict() {
         let warm = verdict(
@@ -920,7 +885,7 @@ mod tests {
     }
 
     /// A door that is not there, and a door that answers nonsense, are both `Unknown` — and the
-    /// session does not wait for either. The bound is generous: the timeouts are 500ms and 2s.
+    /// session does not wait for either; the bound is generous.
     #[test]
     fn a_door_that_does_not_answer_is_unknown_and_costs_seconds_not_minutes() {
         // Nothing listens on port 1. A port bound and let go is free for the next stub to take, in

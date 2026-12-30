@@ -1,8 +1,6 @@
 //! Room for the descriptors a test binary's parallel tests need, so a test measures its subject
-//! and not the soft open-file limit: each harness holds about six (store, corpus, WAL files).
-//!
-//! This asks the kernel for `min(want, hard)`, prints what it got, and a box that cannot give it
-//! says so through `apparatus::present`, so `LETIBOT_REQUIRE_APPARATUS=1` refuses the run.
+//! and not the soft open-file limit. The kernel is asked for `min(want, hard)`; a box that cannot
+//! give it refuses the run under `LETIBOT_REQUIRE_APPARATUS=1`.
 //!
 //! ```ignore
 //! let Some(_) = room::room_for("fifty concurrent subagents", 512) else { return };

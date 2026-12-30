@@ -1,7 +1,6 @@
-//! A child's permission card is offered to its TREE's shadow. A shadow watches a top-level session
-//! (`shadow::watches` refuses a session with a parent), so a subagent has none of its own: without
-//! the handoff through `Parts::tree_shadow` its cards reached only the operator, whatever stages
-//! the operator had promoted.
+//! A child's permission card is offered to its tree's shadow. A shadow watches a top-level
+//! session, so a subagent has none of its own: without the handoff through `Parts::tree_shadow`
+//! its cards would reach only the operator.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};

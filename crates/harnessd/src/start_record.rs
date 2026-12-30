@@ -1,7 +1,6 @@
 //! The start record: what a daemon writes about itself before anything that can fail, and how it
 //! ended whenever it ends early. A daemon killed outright leaves the start line and the last step
 //! with no end after them, which is itself a fact; the parent that reaped it has the status.
-//! One file, one process: [`OPEN`] is how the hook, the handler and the exit paths reach it.
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -260,8 +259,8 @@ extern "C" fn early_signal(sig: libc::c_int) {
             EARLY_SIGTERM
         },
     );
-    // SAFETY: `signal` and `raise` are async-signal-safe, and the default action is what the
-    // signal meant before this handler: the daemon ends by the signal, the line already written.
+    // SAFETY: `signal` and `raise` are async-signal-safe, and the default action is the signal's
+    // ordinary meaning: the daemon ends by the signal, the line already written.
     unsafe {
         libc::signal(sig, libc::SIG_DFL);
         libc::raise(sig);

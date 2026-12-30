@@ -1,7 +1,6 @@
-//! A subagent on Claude Code: `task model: "claude[/model]"` (or the session's `/models claude
-//! --subagents`) starts the child on the engine, one `claude -p` of its own, and its answer comes
-//! back as any child's. A seat that is tight, narrowed or placed elsewhere is refused at the call.
-//! `claude` is the fixture's fake on PATH; the real Claude Code is never run.
+//! A subagent on Claude Code: `task model: "claude[/model]"` (or `/models claude --subagents`)
+//! starts the child on the engine, one `claude -p` of its own, and its answer comes back as any
+//! child's. A tight, narrowed or elsewhere-placed seat is refused at the call; `claude` is a fake.
 
 use letibot_sessionlog::event::SessionEvent;
 use letibot_tools::builtins::task::{Placement, TaskRunner as _, TaskSpec, TaskStatus};

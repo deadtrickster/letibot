@@ -1,9 +1,6 @@
 //! The daemon's half of the model's own verbs: each one becomes the same queued command the
-//! operator's head sends, so a session moves itself with no tmux, no head and nobody watching.
-//!
-//! The queue makes it safe: a command arrives while the turn that asked for it is running, so it
-//! waits for the turn to end - the only time a re-seat or a compaction can happen - and then goes
-//! through the head verb's own door, recorded under this session.
+//! operator's head sends, so a session moves itself with no head and nobody watching. The queue
+//! makes it safe: the command waits for the asking turn to end, then goes through the verb's door.
 
 use std::sync::Arc;
 

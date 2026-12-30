@@ -334,10 +334,9 @@ fn origin_is_scheme_host_and_port() {
     );
 }
 
-/// The VM facts a start needs to choose host-or-VM ride on the same probe as the load numbers:
-/// the taps the box made, and how many of them carry a guest. A box that answers no tap lines is
-/// unknown, not full, and unknown refuses nothing. `vm_ready` is answered only to DECLINE: the
-/// box with no tap at all, which no start should commit to and no wait fixes.
+/// The VM facts a start needs ride on the same probe as the load numbers: the taps the box made
+/// and how many carry a guest. A box answering no tap lines is unknown, not full, and unknown
+/// refuses nothing; `vm_ready` is answered only to DECLINE the box with no tap at all.
 #[test]
 fn the_snapshot_carries_the_vm_facts_a_start_needs() {
     let f = FakeFleet::new();

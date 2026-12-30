@@ -91,8 +91,8 @@ fn an_answer_given_mid_turn_rides_the_step_boundary() {
     );
 }
 
-/// An answer the row cannot take is said to the heads and changes nothing - a question the
-/// row no longer asks, or an option it never offered. The turn is not handed anything.
+/// An answer the row cannot take is said to the heads and changes nothing - a question the row
+/// does not ask, or an option it never offered. The turn is not handed anything.
 #[test]
 fn an_answer_the_row_cannot_take_is_refused_on_the_hub() {
     let hub = Hub::new("s-ask-bad");

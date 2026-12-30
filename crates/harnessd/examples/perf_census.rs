@@ -1,32 +1,10 @@
-//! PERF: one daemon holding N sessions, each streaming a fake turn that makes a tool call - and
-//! the five numbers a hotspot has to be found by, not guessed at.
+//! PERF: one daemon holding N sessions streaming fake turns that make tool calls, reporting RSS,
+//! CPU, emit-to-subscriber latency, socket fan-out per subscriber and store write volume. `subs` 0
+//! is the control: the same turns with nobody listening.
 //!
 //! ```sh
 //! cargo run --offline --release -p letibot-harnessd --example perf_census -- [sessions,..] [subs]
 //! ```
-//!
-//! The default is `1,10,50` sessions and one socket subscriber each, which is the shape of the
-//! question: what does a daemon cost when many sessions stream at once. Everything runs in ONE
-//! process - the daemon really is in-process (`Daemon::serve` plus `Sessions`), the subscribers are
-//! real `HeadClient`s on a real unix socket - so "process" below means the daemon and the bench
-//! together, and a subscriber's own decode is part of what a subscriber costs. No network: the
-//! model is a loopback stub answering the frames `letibot-provider` parses.
-//!
-//! The numbers, and how each is taken:
-//!
-//! * RSS - `/proc/self/status`: after every session opened, and the peak at the end, so a
-//!   per-session cost is read off the difference between the runs.
-//! * CPU - `getrusage(RUSAGE_SELF)` over the streaming phase only, and again per event.
-//! * emit-to-subscriber latency - the bench publishes a probe warning on a session's own hub
-//!   and times it to the moment a subscriber has the frame. That is the whole real path: the
-//!   fan-out clone, the head's queue, the pump's JSON, the socket, the client's parse.
-//! * socket fan-out per subscriber - one session, K probes, with S subscribers attached (1, 2,
-//!   4, 8): the fit of CPU per event against S is what one more subscriber costs.
-//! * store write volume - the store file and its WAL, before and after, per session and per
-//!   event.
-//!
-//! `subs` may be 0, which is the control: the same turns with nobody listening, so the daemon's own
-//! work can be told apart from the fan-out's.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};

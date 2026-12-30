@@ -685,7 +685,7 @@ fn open_for_read(real: &Path, view: Option<&dyn Decides>) -> Result<Box<dyn BufR
     }
 }
 
-/// Lines from a file, by range or by list, one line at a time so a 116 MB transcript costs its
+/// Lines from a file, by range or by list, one line at a time so a huge transcript costs its
 /// window rather than itself.
 fn read_look(
     real: &Path,

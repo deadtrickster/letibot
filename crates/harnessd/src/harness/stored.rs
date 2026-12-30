@@ -9,10 +9,9 @@ use letibot_transcript::{SystemOrigin, TranscriptItem};
 use super::Harness;
 use super::wall::counted;
 
-/// What the next request will actually SEND for one row, in ledger tokens: the item as it will be
-/// sent, never the stored row's count when the payload it was counted from is bigger than the cap
-/// its tool renders under. A provider door renders items to text and carries the capped form; a local
-/// door sends the ledger's own tokens, which ARE the prompt, so its count stands.
+/// What the next request will actually send for one row, in ledger tokens: the item as sent,
+/// never the stored count when the payload is bigger than the cap its tool renders under. A
+/// provider door carries the capped form; a local door sends the ledger's tokens, so it stands.
 pub(crate) fn sent_row_tokens(
     vocab: &Vocab,
     item: &TranscriptItem,
@@ -115,9 +114,8 @@ impl Harness {
     }
 
     /// The prompt split into the six parts the compaction row's `sent_after` is summed from, on the
-    /// same basis [`Harness::sent_len`] uses: `system`, `tools` and `template` split the stable
-    /// prefix, `summary` is the leading run of `Update` system rows (0 when none) and `tail` the rest,
-    /// and `late` is the late block. The six sum to [`Harness::sent_len`] exactly.
+    /// same basis [`Harness::sent_len`] uses: `system`, `tools`, `template` split the prefix,
+    /// `summary` is the leading run of `Update` system rows, `tail` the rest; all six sum to it.
     pub(crate) fn sent_parts(&self) -> crate::instruments::SentParts {
         let vocab = self.engine.vocab();
         let prefix = u64::from(self.session.ledger.prefix_len());
@@ -271,8 +269,8 @@ mod tests {
         }
     }
 
-    /// A single 16 MB line — the measured case — is bounded in bytes at write, and the whole of it
-    /// stays reachable by the pointer the row carries.
+    /// A single 16 MB line is bounded in bytes at write, and the whole of it stays reachable by the
+    /// pointer the row carries.
     #[test]
     fn a_megabyte_tool_result_is_bounded_at_write_and_points_at_the_whole() {
         let s = spiller();

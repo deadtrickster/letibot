@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 /// How many restarts in a row a child may be brought back from without an orderly stop in
 /// between. A child whose resume keeps taking the daemon down is resumed this many times and then
-/// left, with its parent told: three crashes in a row is a pattern, not bad luck.
+/// left, with its parent told.
 pub const RESUME_LIMIT: u32 = 3;
 
 /// The spawn's own description, as it is written down - every field of [`TaskSpec`], so a
@@ -35,9 +35,9 @@ pub struct RecordedSpec {
     pub vm_source: Option<PathBuf>,
     #[serde(default)]
     pub vm_verify: Option<String>,
-    /// The child's name ([`TaskSpec::slug`]). Absent in a record written before children had
-    /// names; [`recorded_slug`] then answers from the worktree branch or the prompt, so a child
-    /// brought back is still named the way a fresh one would have been.
+    /// The child's name ([`TaskSpec::slug`]). Absent in older records, where [`recorded_slug`]
+    /// answers from the worktree branch or the prompt, so a child brought back is still named the
+    /// way a fresh one would have been.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slug: Option<String>,
     /// A tool's helper ([`TaskSpec::helper`]): never resumed, never re-delivered, never listed
@@ -45,9 +45,8 @@ pub struct RecordedSpec {
     /// [`is_helper`] recognises those by their brief.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub helper: bool,
-    /// The skills the child was started with ([`TaskSpec::skills`]), so a child brought back
-    /// after a restart still boots with the instructions its parent named. Absent in older
-    /// records, which means none - which is what those children had.
+    /// The skills the child was started with ([`TaskSpec::skills`]), so a child brought back after
+    /// a restart still boots with the instructions its parent named.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills: Vec<String>,
     /// The `[perimeter.<name>]` table the spawn named ([`TaskSpec::perimeter`]). Absent in older
@@ -274,10 +273,8 @@ impl SubagentRecord {
     }
 
     /// The child's first turn settled - or was stopped. `killed` is the slot's own flag and `by` is
-    /// WHO its slot says made the stop: a settlement that is not a stop carries the child's own
-    /// ending, and a stop writes the cause beside the state. The one judgement here is the shutdown:
-    /// once the daemon has begun to stop, whatever ends the child's turn is the daemon's ending and
-    /// not the child's.
+    /// WHO made the stop; once the daemon has begun to stop, whatever ends the turn is the daemon's
+    /// ending, not the child's.
     pub fn settled(&self, status: &TaskStatus, killed: bool, by: StopBy) {
         self.ensure_written();
         let wrote = if self.registry.is_stopping() {
@@ -301,10 +298,8 @@ impl SubagentRecord {
                     s.settle_subagent_run(&self.child, "failed", Some(why))
                         .map_err(|e| e.to_string())
                 }),
-                // A row of its own: a restart must not bring this back as a child that
-                // answered, and the row keeps the answer and what died under it. The cause is the
-                // slot's, which nobody stopped this child marks as its own ending over a killed job
-                // rather than leaving a `killed` row with no cause to be read as a person's stop.
+                // A row of its own: a restart must not bring this back as a child that answered,
+                // and the row keeps the answer and what died under it. The cause is the slot's.
                 TaskStatus::Killed { answer, why } => self.store.with(|s| {
                     s.stop_subagent_run(
                         &self.child,
@@ -393,12 +388,9 @@ impl SubagentRecord {
         }
     }
 
-    /// This child was stopped, and by WHOM - written at the moment the stop is accepted so a daemon
-    /// that dies before the child's turn winds down does not bring back a child somebody stopped.
-    /// The cause is the point of the write: only a person's or a parent's stop is final at the resume
-    /// door, and the daemon closing the session a child ran under is neither. During an orderly
-    /// shutdown the stop is the daemon's own going and nothing is written, which leaves the row
-    /// `running` for the next daemon to take back.
+    /// This child was stopped, and by WHOM - written when the stop is accepted so a daemon that
+    /// dies before the turn winds down brings back no child somebody stopped. Only a person's
+    /// or a parent's stop is final at the resume door; an orderly shutdown writes nothing.
     pub fn killed(&self, by: StopBy) {
         if self.registry.is_stopping() {
             return;
@@ -414,22 +406,8 @@ impl SubagentRecord {
 }
 
 /// The DAEMON closed this session for its own reasons - the idle park of a child session, or the
-/// reaper's close - and its own row said `running`. Nothing else settles that row: it is the
-/// spawn's, and a session the worker holds has no slot to settle from, so a session a parent
-/// started over MCP kept `running` for its whole life and `task_resume` read it as a child some
-/// daemon was still running. The words are the same [`StopBy::DaemonClose`] a closed parent writes
-/// for the children under it, so one cause means one thing.
-///
-/// Only a `running` row is touched, which is the only one that can carry no cause:
-/// [`Store::stop_subagent_run`] moves the state off `running` with the cause beside it and
-/// [`Store::settle_subagent_run`] clears the cause. So a child that answered keeps its answer, and
-/// a stop that already names who made it stays final - a person's `job_kill` is never rewritten by
-/// a close that came after it. An orderly shutdown writes nothing, as [`SubagentRecord::killed`]
-/// does not: the row stays `running` for the next daemon to take back.
-///
-/// The words for the daemon's log, or `None` when there was nothing to settle. A store that cannot
-/// be reached is one of those words, and the close carries on regardless: this row is not the
-/// close's failure.
+/// reaper's close - and its own row said `running`. Only a `running` row is touched, with the words
+/// [`StopBy::DaemonClose`]; an orderly shutdown writes nothing, leaving the row to resume.
 pub fn closed_by_daemon(store: Option<&Store>, registry: &Registry, child: &str) -> Option<String> {
     if registry.is_stopping() {
         return None;
@@ -651,9 +629,9 @@ pub fn recorded_status(run: &SubagentRun, instance: &str) -> TaskStatus {
         },
         "failed" => TaskStatus::Failed { why: outcome },
         "killed" => {
-            // The cause, not only the state. A row with no cause was written before the column
-            // existed and reads as the person's stop it was; a stop the daemon made for its own
-            // reasons says who and says the child can be brought back.
+            // The cause, not only the state: a row with no cause reads as the person's stop it
+            // was; a stop the daemon made for its own reasons says who and says the child can be
+            // brought back.
             match StopBy::from_word(run.stopped_by.as_deref()) {
                 StopBy::Person => TaskStatus::Failed {
                     why: "it was stopped by a person, and is not brought back".into(),
@@ -726,16 +704,9 @@ pub fn recorded_status(run: &SubagentRun, instance: &str) -> TaskStatus {
     }
 }
 
-/// Whether `session_id` is a recorded child with NOTHING driving it: its row is settled
-/// (`abandoned`, `done`, `failed`, `killed`, `paused`), or it was left `running` by a daemon that
-/// has since stopped beating. `Some(false)` is a child a live thread is working on; `None` is not a
-/// fact about idleness at all - a session with no row of its own (a root, a child this store never
-/// recorded), or a row that could not be read - and the caller keeps the answer it had.
-///
-/// The row is the fact that survives a restart, which is why this is not read off a hub. A hub's
-/// owner is what says a child's harness lives on the thread its parent spawned it on, and that
-/// thread is what carries the flag; the child a person opens from a sessions list after a crash has
-/// no such thread and reads as the daemon's own, while its row still says what became of it.
+/// Whether `session_id` is a recorded child with NOTHING driving it: its row is settled, or a
+/// daemon left it `running` and has stopped beating. `Some(false)` is a child a live thread is
+/// working on; `None` is not a fact about idleness. The row is the fact that survives a restart.
 pub fn idle_child(
     store: &letibot_tokencore::store::Store,
     session_id: &str,
@@ -919,13 +890,9 @@ pub fn resumable(
             ));
         }
         "killed" => {
-            // A stop is final by WHO made it, not by the word in `state`. A person's `job_kill`, its
-            // parent's, or a session above its parent's ends the child; a stop the DAEMON made for
-            // its own reasons (it closed the session the child ran under, it was going away, it
-            // reaped the VM) is nothing anybody asked for, and falls through to the ordinary checks
-            // below so the child can be brought back. The check is on the row, not on
-            // `is_stopping()`: a stop that has already settled the row must still answer the same
-            // after the daemon that made it has gone.
+            // A stop is final by WHO made it, not by the word in `state`: a person's or a parent's
+            // ends it; a stop the DAEMON made for its own reasons is nothing anybody asked for, and
+            // falls through so the child can be brought back.
             match StopBy::from_word(run.stopped_by.as_deref()) {
                 StopBy::Parent => {
                     return Err(format!(

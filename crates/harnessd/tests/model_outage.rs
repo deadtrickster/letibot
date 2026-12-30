@@ -1,11 +1,6 @@
-//! A retry that works leaves nothing; a ladder that gives up leaves one row.
-//!
-//! A ladder in flight is one live line, rewritten in place and withdrawn when it ends: one row if
-//! the ladder was spent or the session moved, nothing if the endpoint came back. The count is kept
-//! in `metrics.db` and on the turn's record.
-//!
-//! A real daemon, socket and head, a loopback provider stub, and the ladder's own waits. One test
-//! and three sessions, because `XDG_CONFIG_HOME` is process-global.
+//! A retry that works leaves nothing; a ladder that gives up leaves one row: a ladder in flight is
+//! one live line, rewritten in place and withdrawn when it ends. The count is kept in `metrics.db`
+//! and on the turn's record. One test and three sessions: `XDG_CONFIG_HOME` is process-global.
 
 use std::io::Write;
 use std::net::TcpListener;
@@ -247,8 +242,7 @@ fn config(scratch: &std::path::Path, tag: &str, retries: u32) -> Config {
     // the compaction door would fire in the middle of an outage - a second subject in a file about
     // one.
     cfg.context_window = None;
-    // The ladder this file measures. `letibot_http::retry` waits 1 s, 2 s, 4 s…, so a scenario's
-    // cost is the policy's and not a fixture's.
+    // The ladder this file measures: its waits are the policy's and not a fixture's.
     cfg.http_retries = retries;
     // No `[fallback]` for the first two scenarios, so an exhausted ladder ends the turn rather than
     // moving the session; the third sets it, and reads the one row a move is worth.
@@ -540,11 +534,9 @@ fn one_outage_is_one_row_with_a_counter() {
     );
     assert_eq!(rec.failed, 0, "the turn was not lost");
 
-    // ── E. A mid-turn switch is a MOVE, and the row that says `gave_up` names the door that gave up
-    // ──. The session fails on `deepseek`, the operator moves it to `glm` while
-    // the ladder is still trying, and every attempt after that lands on the second door: the first
-    // door's outage ENDS at the switch - it was left, not given up on - and the row that says
-    // `gave_up` is the one for the door whose request actually failed last.
+    // E. A mid-turn switch is a MOVE, and the row that says `gave_up` names the door that gave up.
+    // The session fails on `deepseek`, the operator moves it to `glm` while the ladder is still
+    // trying, and every attempt after that lands on the second door.
     endpoint.refuse(100);
     spare.refuse(100);
     let mut cfg = config(&scratch, "switched", 1);

@@ -191,11 +191,7 @@ impl Roster {
 impl Roster {
     /// This session's own CHAIN, from the store's index: [`Registry::brief`] is one `lookup` per
     /// hop, so a session's parent edge costs a row per level and never a listing of the store.
-    ///
-    /// The open asks [`Self::seat_of`] and [`Self::room_key_of`] before it knows whether a session
-    /// joins a room, so these must not take the whole snapshot (a scan of every session on the
-    /// box); the snapshot is taken lazily, on first room use. A brief answers from the live row
-    /// even when the store has none yet, which is the session that has just opened.
+    /// The open asks before it knows whether a session joins a room, so the snapshot is lazy.
     fn chain_of(&self, id: &str) -> Vec<SessionBrief> {
         // The same bound `project_of_session` walks with: a chain that loops is not a chain.
         const HOPS: usize = 64;
@@ -214,9 +210,7 @@ impl Roster {
 
     /// The room key a session joins: the project of its chain's top row, so a child or a clone
     /// under a temp dir is in its parent's room, and a package a Claude/MCP seat started is in the
-    /// project it works in - the one room its seat and the rest of that tree are in. A queue
-    /// reviewer's key is the one its id carries. `parent` and `workspace` stand in for a session the
-    /// registry has not got yet.
+    /// project it works in. A queue reviewer's key is the one its id carries.
     pub fn room_key_of(&self, id: &str, parent: Option<&str>, workspace: &str) -> String {
         if letibot_sessionlog::is_gatekeeper_session(id)
             && let Some(key) = id
@@ -335,9 +329,8 @@ pub fn members_of(
 }
 
 /// Whether `name` is a Claude/MCP seat's identity rather than a session's: the local half of a seat
-/// id (`cc-<conversation>`, which is what a bridge writes as a session's parent), a full seat id
-/// whose local half is one, or the `cc@<folder>:<name>` handle an older `--parent-seat` carried. A
-/// session id, a gatekeeper's and anything else answer no: only a seat starts packages.
+/// id (`cc-<conversation>`), a full seat id whose local half is one, or the `cc@<folder>:<name>`
+/// handle. A session id, a gatekeeper's and anything else answer no: only a seat starts packages.
 pub fn is_seat(name: &str) -> bool {
     let name = name.trim();
     if let Some(id) = letibot_room::SeatId::parse(name) {
@@ -347,9 +340,8 @@ pub fn is_seat(name: &str) -> bool {
 }
 
 /// The seat a session's whole chain hangs from, or `None` when it hangs from a session or from
-/// nothing. The top of the chain is walked first, and two facts can say which seat it is: the
-/// store's `starter` for that row (what a bridge or a daemon wrote down), or - before that write
-/// lands - a parent edge that names no session at all.
+/// nothing. Two facts can say which seat it is: the store's `starter` for that row, or a parent
+/// edge that names no session at all.
 pub fn starter_of_row(
     rows: &[Row<'_>],
     starters: &HashMap<String, String>,
@@ -371,10 +363,9 @@ pub fn starter_of_row(
     None
 }
 
-/// Say which of these rows a seat started, on the row itself. `rows` is the whole tree (a member's
-/// chain can leave the room's own rows) and `starters` the store's record of who opened what; the
-/// rule is [`starter_of_row`], the same one `seat_of` asks when the open decides a session is a
-/// PACKAGE. A row no seat started keeps `starter: None`, which is what says so.
+/// Say which of these rows a seat started, on the row itself. `rows` is the whole tree and
+/// `starters` the store's record of who opened what; the rule is [`starter_of_row`]. A row no seat
+/// started keeps `starter: None`, which is what says so.
 pub fn join_starters(rows: &[Row<'_>], starters: &HashMap<String, String>, members: &mut [Member]) {
     for m in members.iter_mut() {
         m.starter = starter_of_row(rows, starters, &m.session);
@@ -406,9 +397,8 @@ fn arranged(_rows: &[Row<'_>], mine: &[&Row<'_>]) -> Vec<Member> {
         })
         .collect();
     // Only a top-level session is addressed by name. A slug two rows share names neither of them:
-    // the handle is the title's, and a title two seats carry is no seat's name - handing it to
-    // whichever row the store listed first made the label move between them and a dm to it land on
-    // the wrong one. A seat left without a handle is drawn and addressed by its own id.
+    // a title two seats carry is no seat's name, and a seat left without a handle is drawn and
+    // addressed by its own id.
     let candidates: Vec<Option<String>> = out
         .iter()
         .zip(mine)
@@ -514,9 +504,8 @@ fn group_of(rows: &[&Row<'_>], row: &Row<'_>) -> Group {
         }
     }
     // A parent no row in this tree answers to is not a parent. A session a bridge started hangs
-    // off the SEAT's own conversation (`cc-<id>`), which is not a session at all; drawn as a child
-    // of a row nobody has, the room refused its id as an addressee (`is_known` reads top-level
-    // members only) while the picker drew it at the top. It is at the top: nothing holds it.
+    // off the SEAT's own conversation (`cc-<id>`), which is not a session; the room addresses only
+    // top-level members, so it is at the top: nothing holds it.
     if row
         .parent
         .is_some_and(|p| rows.iter().any(|r| r.session == p))

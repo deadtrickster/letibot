@@ -1,5 +1,4 @@
-//! What a session can actually reach, and what it says about it. Everything under test here
-//! was built, tested and unreachable before this file existed
+//! What a session can actually reach, and what it says about it.
 
 use letibot_harnessd::config::{Config, Seat};
 use letibot_harnessd::harness::ForkTail;
@@ -98,10 +97,9 @@ fn the_default_session_is_read_only_and_seats_exactly_what_it_did() {
     let w = h.wiring();
 
     assert_eq!(w.role, "orchestrator");
-    // `todo_write` is the session's own list.
-    // `recall` arrived with the compacted base's map: it is a re-prefill for every stored session and a capability change, so it is asserted here.
-    // The three self verbs are the session's own door to what it would otherwise type into a pane.
-    // `config` is the operator's decision: a session proposes a config edit and only the operator applies it.
+    // `todo_write` is the session's own list; `recall` is a re-prefill and capability change; the
+    // three self verbs are its own door to what it would otherwise type into a pane; and `config` is
+    // the operator's decision: a session proposes an edit and only the operator applies it.
     assert_eq!(
         w.seated,
         vec![
@@ -906,11 +904,9 @@ fn leticode_cfg(session: &str) -> Option<Config> {
     cfg.session_id = session.into();
     cfg.allow_bash = true;
     cfg.mode = letibot_tools::mode::Mode::AUTO_EDITS;
-    // automode-edits needs an oracle to open, and open does not probe it (reachability is
-    // deliberately not probed at open) - so the probe is here, once, and it SKIPS with the
-    // sentence `serving` keeps. Without it a call under automode answers `nothing at
-    // 127.0.0.1:8080` after the adjudicator's own deadline, and the test reads that as the
-    // behaviour it came to assert.
+    // automode-edits needs an oracle to open, and open does not probe it - so the probe is here,
+    // once, and it SKIPS with the sentence `serving` keeps. Without it a call under automode answers
+    // `nothing at 127.0.0.1:8080` and the test reads that as the behaviour it came to assert.
     let oracle = letibot_turn::Endpoint::parse("127.0.0.1:8080").expect("endpoint");
     if letibot_turn::serving::skip_live_test(&oracle, "A leticode session's automode oracle") {
         return None;
@@ -938,10 +934,8 @@ fn consenting_to_allow_all_admits_a_shell_command_unasked() {
         .expect("consent moves the session");
     eprintln!("  set_mode_consented -> {said}");
     // A consented `allow-all` is the consented point on every box that is not a guest. What the
-    // move says about confinement is the substrate's fact, read off the session rather than the
-    // operating system: a Mac seat that opened narrower keeps its Seatbelt boundary, and a Linux
-    // session that opened at `allow-all` built none. `harness/tests/child_mode.rs` pins the same
-    // rule without an oracle, since this test skips wherever no guard model serves.
+    // move says about confinement is the substrate's fact, read off the session rather than the OS:
+    // a Mac seat keeps its Seatbelt boundary, and a Linux session opened at `allow-all` built none.
     assert!(
         said.contains("confirmation"),
         "a consented move always says what it stands on: {said}"
@@ -1212,9 +1206,8 @@ fn reingest_writes_no_summary_and_says_so_in_the_note() {
         }
         other => panic!("the note is not first: {other:?}"),
     }
-    // And the harness now speaks the prompt it re-seated onto. `reingest` forked onto the new
-    // prefix and left `self.prefix` on the old one, so a metered turn went on getting the OLD schemas
-    // after a `/reseat` that reported them rebuilt. `reseat_target` compares against `self.prefix`.
+    // And the harness speaks the prompt it re-seated onto: `reseat_target` compares against
+    // `self.prefix`, which must not stay on the old one after a `/reseat` reported schemas rebuilt.
     let Err(err) = h.reingest() else {
         panic!("a second re-seat found something to do: the harness never adopted the first");
     };

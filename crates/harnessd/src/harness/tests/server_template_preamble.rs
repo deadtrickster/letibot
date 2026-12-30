@@ -1,8 +1,6 @@
-//! On a door whose server renders the chat template (deepseek41: llama-server,
-//! chat-completions), the session-volatile late tier and the harness's own system rows ride in a
-//! user turn, so the leading system block the server pins its preamble checkpoint at is the shared
-//! prefix and the tool definitions it attaches to it: two sessions and one session before and
-//! after a compaction share every byte up to the end of the tools.
+//! On a door whose server renders the chat template (deepseek41: llama-server, chat-completions),
+//! the session-volatile late tier rides in a user turn, so the leading system block the server pins
+//! its preamble checkpoint at is the shared prefix and the tools attached to it.
 
 use super::*;
 use std::io::{Read, Write};
@@ -370,10 +368,9 @@ fn a_compaction_leaves_the_leading_block_and_the_tools_alone() {
     );
 }
 
-/// A note written while the conversation runs refreshes the late tier at the next base
-/// rebuild, but the fold that rebuild sends must still speak the bytes the live turn sent: a
-/// server-rendered template caches from the first token, so a moved late block re-prefills the
-/// whole history cold.
+/// A note written while the conversation runs refreshes the late tier at the next base rebuild, but
+/// the fold that rebuild sends must still speak the bytes the live turn sent: a server-rendered
+/// template caches from the first token, so a moved late block re-prefills the whole history cold.
 #[test]
 fn a_note_written_before_a_fold_does_not_change_the_fold_requests_late_tier() {
     let own = OwnBox::new(
@@ -440,10 +437,9 @@ fn a_note_written_before_a_fold_does_not_change_the_fold_requests_late_tier() {
     );
 }
 
-/// The half-summary overrun fold, with a tool result in its slice. Its request is a scratch
-/// session, and it must still send the live conversation's own bytes up to where the slice ends:
-/// the same late tier, and tool result bodies verbatim rather than the stubs `evict::reduce`
-/// writes for the recall map.
+/// The half-summary overrun fold, with a tool result in its slice. Its request is a scratch session
+/// and must still send the live conversation's own bytes up to where the slice ends: the same late
+/// tier, and tool result bodies verbatim rather than the stubs `evict::reduce` writes.
 #[test]
 fn a_half_fold_with_tool_results_sends_the_live_bytes_before_its_instruction() {
     let own = OwnBox::new(
@@ -621,8 +617,7 @@ fn body_of(provider: &letibot_provider::OpenAiProvider, asked: &Asked) -> serde_
 
 /// The template this box ships for DeepSeek V4.1 Flash is the DSML dialect, and the door built for
 /// it reads its replies as such: the block the model is told to write is a call this harness has to
-/// read back, not an answer to show a person. The name alone is not enough here — a door may call
-/// the same model `ds-v4.1` — which is why the template is the second signal.
+/// read back. The name alone is not enough, since a door may call the same model `ds-v4.1`.
 #[test]
 fn the_shipped_deepseek_template_is_the_dsml_dialect() {
     use letibot_provider::dialect::{Markup, markup, template_is_dsml};

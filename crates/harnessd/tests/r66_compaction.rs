@@ -279,9 +279,8 @@ fn instructions(h: &Harness) -> Vec<String> {
         .collect()
 }
 
-/// What ONE refused compaction attempt leaves behind: nothing. Forty of them on a 2 MiB conversation
-/// leave the transcript where each attempt found it, because a fold that fails rolls back its own
-/// instruction, and the cost per attempt does not move with the conversation's size.
+/// A refused compaction attempt leaves the transcript where it found it: a fold that fails rolls
+/// back its own instruction, and the cost per attempt does not move with the conversation's size.
 #[test]
 fn a_refused_compaction_leaves_the_transcript_where_it_found_it() {
     let _serial = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
@@ -289,8 +288,7 @@ fn a_refused_compaction_leaves_the_transcript_where_it_found_it() {
     let dir = TempDir::new("harnessd-r66-compaction-refused");
     let (mut h, _hub) = opened(&dir, &fake.url, "r66-compaction-refused");
 
-    // 32 rows × 64 KiB = 2 MiB of conversation, so a retained copy of it per attempt would be
-    // 80 MiB over 40 attempts and impossible to mistake for the instruction.
+    // 32 rows of 64 KiB of conversation: a retained copy per attempt would dwarf the instruction.
     history(&mut h, 32, "warm-up");
     let base = held(&h);
     println!(

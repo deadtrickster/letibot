@@ -242,9 +242,9 @@ fn the_heap_plateaus_at_what_the_sessions_hold() {
     for i in 0..SESSIONS {
         held.push(opened(&dir, &url, &format!("r66-footprint-{i}")));
     }
-    // One warm-up turn each, before the baseline. A session's first turn pays costs it never
-    // pays again - the hub's log and view filling to their bounds, the store's first write - and a
-    // slope measured across those is a slope of the warm-up and not of the turns.
+    // One warm-up turn each, before the baseline. A session's first turn pays costs it never pays
+    // again - the hub's log and view filling to their bounds, the store's first write - so a slope
+    // across those is a slope of the warm-up and not of the turns.
     for (i, (h, _)) in held.iter_mut().enumerate() {
         let mut text = format!("warm-up for session {i}: ");
         text.push_str(&"w".repeat(TURN_BYTES - text.len()));
@@ -475,9 +475,8 @@ fn the_heap_plateaus_at_what_the_sessions_hold() {
 // The full probe - the same experiment at its own scale, run by hand
 // ---------------------------------------------------------------------------
 
-/// The full experiment, at its own scale, behind `--ignored`, with `R66_SESSIONS`
-/// `R66_TURNS`, `R66_TURN_BYTES` and `R66_WINDOW` set; the defaults are 50 sessions × 200
-/// turns × 1 MiB, which is 10 GiB of rows and wants a raised memory cap.
+/// The full experiment, at its own scale, behind `--ignored`, with `R66_SESSIONS`, `R66_TURNS`,
+/// `R66_TURN_BYTES` and `R66_WINDOW` set; its defaults want a raised memory cap.
 #[test]
 #[ignore = "the brief's own scale: 50 sessions × 200 turns × 1 MiB — run it by hand, see the note"]
 fn the_full_probe() {

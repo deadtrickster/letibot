@@ -6,13 +6,8 @@
 //!            ── "s-3" → Hub ──┘            └── (s-3: not opened yet)
 //! ```
 //!
-//! [`Parts`] is shared because it is read-only and expensive. Everything the prefix invariant names -
-//! the engine, the `Session`, the ledger and its region, the tools, the transcript row - is per
-//! session, and falls out of opening one [`Harness`] per hub.
-//!
-//! Sessions are opened lazily except the daemon's first: a dialect that does not fit, a missing GGUF
-//! and an unwritable store are silent at run time, so they are raised at open time - and a later
-//! open cannot newly meet them.
+//! [`Parts`] is shared (read-only and expensive); everything the prefix invariant names is per
+//! session, so one [`Harness`] opens per hub, lazily, and a bad fit is raised at open time.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -77,16 +72,13 @@ pub(crate) use letibot_tools::builtins::todo::{
 pub const SWEEP_AFTER: Duration = Duration::from_secs(2);
 
 /// How long a session a sweep has nothing new for is left alone before the net looks again. A
-/// stranded call is closed out by the turn's own sweep 2 s later; this is for the one whose turn's
-/// sweep was already spent when its executor died, which is why it is a minute and not two seconds.
-/// The daemon's pass therefore costs a session at most once a minute, and nothing at all when the
-/// session has no row unread and no call outstanding.
+/// stranded call is closed out by the turn's own sweep; this catches the one whose turn's sweep was
+/// already spent when its executor died. The pass costs such a session one look per interval.
 pub const SWEEP_STALE_AFTER: Duration = Duration::from_secs(60);
 
-/// How far off a wake has to be before holding a door's cache across the gap is worth a request
-/// at all. A keep costs a fraction of a re-prefill on the doors that publish a cached rate, and a wake
-/// inside a minute is not a gap: the entry outlives it without help, and the turn that wakes refreshes
-/// it anyway.
+/// How far off a wake has to be before holding a door's cache across the gap is worth a request.
+/// A keep costs a fraction of a re-prefill on doors that publish a cached rate, and a wake inside a
+/// minute is not a gap: the entry outlives it without help, and the turn that wakes refreshes it.
 pub const KEEP_WARM_MIN_GAP: Duration = Duration::from_secs(60);
 
 /// How long the orderly stop waits for one session's thread to settle its placement. A session
@@ -421,9 +413,8 @@ pub struct Sessions<'a> {
     /// ever when the daemon never exits on its own. See [`Sessions::idle_exit_due`].
     idle_exit_at: Option<Instant>,
     /// The last session this daemon was started for is closed, so the idle window is not worth
-    /// waiting out: the daemon goes at the first moment nothing holds it. Armed by
-    /// [`Sessions::close`] for a daemon started for a package rather than for a repository's
-    /// queue, and spent by [`Sessions::idle_exit_due`].
+    /// waiting out: the daemon goes at the first moment nothing holds it. Armed by `close` for a
+    /// package daemon, spent by [`Sessions::idle_exit_due`].
     leave_when_quiet: bool,
     /// Why the last [`Sessions::idle_exit_due`] said yes, when it was this and not the window that
     /// ran out: the sentence for the daemon's log and its start record. Reset by every look.
@@ -513,10 +504,8 @@ enum Sweep {
 /// [`Harness::sweep_has_work`] and `swept` its [`Harness::swept_at`] - all O(1), so a pass over
 /// every session costs a compare each and walks only the transcripts it names.
 fn sweep_choice(armed: Option<Instant>, now: Instant, work: bool, swept: Option<Instant>) -> Sweep {
-    // A sweep of a transcript with no row unread and no call outstanding returns nothing and appends
-    // nothing, so it is not a cheaper sweep - it is not a sweep. This is what makes the pass cost a
-    // compare per session rather than a walk: the 880 sessions a long-lived daemon holds are mostly
-    // here with nothing to read.
+    // A transcript with no row unread and no call outstanding returns nothing and appends nothing,
+    // so this is not a cheaper sweep but no sweep: the pass costs a compare, not a walk.
     if !work {
         return Sweep::NotYet;
     }
@@ -529,10 +518,9 @@ fn sweep_choice(armed: Option<Instant>, now: Instant, work: bool, swept: Option<
     Sweep::NotYet
 }
 
-/// The sweep clock after a pass: spent when it has come due, untouched before then. A court or a
-/// worker is woken by whatever clock falls first, and one woken by the room's or the plan-check's
-/// must not swallow the sweep a turn armed - the call that turn stranded would then wait for the
-/// net, a minute wide, instead of two seconds.
+/// The sweep clock after a pass: spent when due, untouched before. A court woken by the room or
+/// plan-check clock must not swallow the sweep a turn armed, or that turn's stranded call waits for
+/// the net instead of its own rung.
 fn sweep_clock_after(armed: Option<Instant>, now: Instant) -> Option<Instant> {
     match armed {
         Some(at) if at <= now => None,
@@ -612,10 +600,9 @@ impl SubagentExit {
     }
 }
 
-/// One session's children, told to stop and waited for - [`Sessions::drain_subagents`]' body for
-/// one harness, so the daemon's loop and a session's own thread run the same two lines. The answer is
-/// `(told, left)`. `by` is the door's cause, kept in every child's row: a daemon going away is not a
-/// person stopping a child, and only the second makes the child final.
+/// One session's children, told to stop and waited for - the body `drain_subagents` runs per
+/// harness. The answer is `(told, left)`. `by` is the door's cause, kept in each child's row: only
+/// a person stopping a child makes it final, not the daemon going away.
 fn stop_children_of(harness: &Harness, patience: std::time::Duration, by: StopBy) -> (bool, bool) {
     let told = harness.stop_children(by).is_some();
     let left = !harness.wait_for_children(patience);
@@ -929,11 +916,9 @@ impl<'a> Sessions<'a> {
             ),
         );
         sessions.fabric_opened(&id, &harness);
-        // And the SEAT this session was started by, on its own row: `--parent-seat` is a command-line
-        // word that dies with this daemon, and a launcher reopening the package in its worktree is
-        // the next thing that needs it (`--show-session`'s `parent_seat`). The bridge records the
-        // same fact from its side; written here too so the row owes nothing to a second process
-        // having got there first, and refused rather than silent when the row cannot take it.
+        // The SEAT this session was started by, on its own row: `--parent-seat` dies with this
+        // daemon, and a launcher reopening the package in its worktree needs it (`--show-session`'s
+        // `parent_seat`). Written here too, refused rather than silent if the row cannot take it.
         if let Some(seat) = sessions.base.parent_seat.clone()
             && let Some(store) = harness.store()
         {
@@ -1030,10 +1015,9 @@ impl<'a> Sessions<'a> {
         stored
     }
 
-    /// Every parked session whose reset has come, and every switch back a limit owes, on the worker's
-    /// idle arm. A park resumes the same turn: the refused prompt is still the last thing said, so
-    /// the door opens a turn carrying the park's notice. The body is `Harness::resume_due_limits_with`,
-    /// which a child's own thread runs too: this walk reaches only what `open` holds.
+    /// Every parked session whose reset has come, and every switch back a limit owes, on the idle
+    /// arm. A park resumes the same turn, carrying its notice. The body is
+    /// `Harness::resume_due_limits_with`, which a child's thread runs too; this walk covers `open`.
     pub fn resume_due_limits(&mut self) -> usize {
         let mut resumed = self.ask_courts(|s| s.resume_due_limits());
         let due: Vec<String> = self
@@ -1332,9 +1316,8 @@ impl<'a> Sessions<'a> {
         session_id: &str,
     ) -> Arc<letibot_flowy::InboxCondition> {
         // The title is the session's short address on the fabric - `@seat/title` beside `@seat/id`
-        // - so agents on one project can name each other. Read from the registry EVERY time it is
-        // asked, not once here: a `/rename` an hour later moves the address, and a copy taken at
-        // attach would keep answering to the old one.
+        // - so agents on one project can name each other. Read from the registry every time, since
+        // a `/rename` later moves the address; a copy taken at attach would answer to the old one.
         let title = self.registry.title_of(session_id).unwrap_or_default();
         let cond = seat.attach_as(session_id, &title, letibot_flowy::Attention::default());
         let registry = self.registry.clone();
@@ -2107,10 +2090,9 @@ impl<'a> Sessions<'a> {
                 provider,
                 model,
                 key,
-                // A when-word the picker sent for a turn that has since ended means the switch is
-                // made now; a card posed for a moment already chosen would ask twice. A running turn
-                // takes the line FIRST (`mid_turn_switch_ok`), so the moment the operator chose is not
-                // lost to this door. `Ask` is the exception: it IS the question, posed between turns.
+                // A when-word sent for a turn that has since ended means the switch is made now; a
+                // card for a moment already chosen would ask twice. A running turn takes the line
+                // first; `Ask` is the exception, posed between turns.
                 when,
                 subagents,
                 max_turns,
@@ -2127,13 +2109,9 @@ impl<'a> Sessions<'a> {
                         };
                     }
                 };
-                // A plain line with no turn in flight is the one switch a person at a head is
-                // asked about: the next request goes to a door with nothing cached, while the next
-                // fold asks a smaller question. The card is posed on its own thread so the court is
-                // not held, and answered through `the_asked_switch_between_turns`. `by` says
-                // whether there is a person: a program's `leticode_model` names its own moment and
-                // switches here. A `--subagents` scope is not this session's switch and asks
-                // nothing.
+                // A plain line with no turn in flight is the one switch a person is asked: the next
+                // request goes to a door with no cache. The card is posed on its own thread so the
+                // court is not held; `by` says whether a person is there.
                 if !subagents
                     && by == crate::nag_pause::NagBy::Operator
                     && matches!(
@@ -2157,10 +2135,9 @@ impl<'a> Sessions<'a> {
                         }
                     }
                 }
-                // The act itself is the harness's - `Harness::apply_models_line`, the ONE
-                // implementation of this verb, scoped or not. The harness's own slash door and a
-                // subagent's are its other callers. One moment survives this door: a fold has not
-                // come, and a turn that ended is not one, so `on-compaction` still means later.
+                // The act is `Harness::apply_models_line`, one implementation of this verb.
+                // One moment survives: a fold has not come and an ended turn is not one.
+                // `on-compaction` still means later.
                 let moment = match crate::harness::SwitchWhen::of_line(when) {
                     Some(crate::harness::SwitchWhen::OnCompaction) => {
                         Some(crate::harness::SwitchWhen::OnCompaction)
@@ -2176,11 +2153,9 @@ impl<'a> Sessions<'a> {
                     max_turns,
                 )
             }
-            // `models cancel`, the status row's shortcut for a switch waiting on a fold and the same
-            // two words typed by hand. Of the three moments a pending switch can wait on, the fold's
-            // is the only unbounded one - a conversation that never grows never folds - so the row
-            // that says it waits carries the words that call it off. This is the door the card's own
-            // cancel already goes through, and it says the same sentence.
+            // `models cancel`, the status row's shortcut for a switch waiting on a fold and the
+            // same two words typed by hand. The fold is the only unbounded moment, so the row that
+            // says it waits carries the words to call it off; the card's cancel comes through here.
             Slash::ModelsCancel => match self.open.get_mut(session_id) {
                 Some(h) => {
                     match h.call_off_the_pending_switch("the status row's `cancel` was clicked") {
@@ -2644,8 +2619,7 @@ impl<'a> Sessions<'a> {
             } else {
                 // A session a head CREATED with a title (a package's, a bridge worker's, a
                 // person's `/new NAME`) holds it in the registry entry, which is where the store
-                // row's title comes from - the daemon's own `--title` belongs to its first session
-                // and nobody else's. A resumed row overrides this from its own row at the open.
+                // row's title comes from; a resumed row overrides it at the open.
                 cfg.title = self
                     .registry
                     .title_of(session_id)
@@ -2653,9 +2627,8 @@ impl<'a> Sessions<'a> {
                     .unwrap_or(cfg.title);
             }
             let cond = self.seat_condition(session_id);
-            // The system prompt is composed at open, for the tools the seat holds, with this
-            // session's own paragraph after the notes in the frozen prefix and its workspace-
-            // derived part in the late tier. The daemon's role rode in through `self.base` and
+            // The system prompt is composed at open: this session's paragraph after the notes, its
+            // workspace part in the late tier. The daemon's role rode in through `self.base` and
             // must survive a fresh overlay.
             let mut overlay = cfg.seat_overlay.take().unwrap_or_default();
             overlay.own = prompt;
@@ -3126,11 +3099,9 @@ impl<'a> Sessions<'a> {
                 | crate::turn_tail::Door::Message
                 | crate::turn_tail::Door::Wake
         );
-        // A child woken for a later turn says it is running, on its parent's hub: a parked child
-        // has no thread, so the door that runs its turn is this one, and the row a head counts by
-        // would otherwise go on reading the ending of the turn before it. The child's own thread
-        // says the same thing from `harness::later_turn`, and neither is reached for the other's
-        // turns.
+        // A child woken for a later turn says it is running, on its parent's hub: parked child has
+        // no thread, so the row a head counts by would otherwise read the previous turn's ending.
+        // The child's own thread says the same from `harness::later_turn`.
         if crate::harness::a_later_turn_runs(&door)
             && child_slot.is_some()
             && let Some(parent) = parent.as_deref()
@@ -3403,9 +3374,8 @@ impl<'a> Sessions<'a> {
     }
 
     /// How old this daemon's bounded scope is, once it is past [`Config::restart_after`] and
-    /// nothing holds a restart off. The scope's wall-clock bound kills the daemon wherever it is;
-    /// a restart at an idle point keeps the jobs, and the bridge reopens what it holds in a fresh
-    /// scope. Held by what holds a re-exec, except that a daemon with no session still goes.
+    /// nothing holds a restart off. A restart at an idle point keeps the jobs and bridge reopens
+    /// what it holds in a fresh scope; a re-exec holder delays it, unless no session is held.
     pub fn age_restart_due(&mut self) -> Option<Duration> {
         let after = self.base.restart_after?;
         let born = self.base.scope_started_ms?;
@@ -3445,10 +3415,9 @@ impl<'a> Sessions<'a> {
         held.is_none().then_some(age)
     }
 
-    /// What keeps this daemon from re-executing now, or `None`. Unlike the idle exit, an attached
-    /// head does not hold it - a head reconnects - but a turn, an open card, a job, a subagent, a
-    /// limit, a `!` run, a terminal pane, queue work or a session event in the last
-    /// [`crate::reexec::quiet`] does. A monitor does not: a restart declares it again.
+    /// What keeps this daemon from re-executing now, or `None`. An attached head does not hold it
+    /// (a head reconnects), but a turn, an open card, a job, a subagent, a limit, a `!` run, a
+    /// terminal pane, queue work or a recent session event does. A monitor does not.
     pub fn reexec_refusal(&self) -> Option<String> {
         if let Some(why) = self.quiet_refusal() {
             return Some(why);
@@ -3750,14 +3719,9 @@ impl<'a> Sessions<'a> {
         )
     }
 
-    /// The open questions on the Claude Code seats' boards, as cards on this daemon's main
-    /// session - see [`crate::seat_asks`]. A seat has no head of its own, so a row waiting on the
-    /// person is shown where a session's own is. Returns how many were posted, and arms the relay's
-    /// tick while any seat is waiting: the board it reads is another process's.
-    ///
-    /// Only where the main session is the operator's own. A daemon a seat started for one of its
-    /// children has that child as its main session, and the seat is a head there: posted, the seat's
-    /// question is an ask its own `wait` wakes on and can answer.
+    /// The open questions on the Claude Code seats' boards, as cards on this daemon's main session
+    /// (see [`crate::seat_asks`]): a seat has no head, so its row waits where a session's own is.
+    /// Only where the main session is the operator's own; a child seat is a head there.
     pub fn relay_seat_asks(&mut self) -> usize {
         self.seat_asks_at = None;
         if self.base.is_child() {
@@ -3956,9 +3920,8 @@ impl<'a> Sessions<'a> {
     }
 
     /// Sweep the sessions this daemon holds for a tool call nothing will ever answer. Called from
-    /// the daemon's own idle arm and by each session's thread, and that placement is the whole
-    /// liveness test: a round in flight holds the thread it runs on, so a sweep that runs at all is a
-    /// sweep at a moment when no round owns a call.
+    /// the daemon's idle arm and by each session's thread: a round in flight holds the thread it
+    /// runs on, so a sweep that runs at all runs when no round owns a call.
     pub fn sweep_abandoned_calls(&mut self) -> usize {
         // Every thread that owns a harness sweeps its own, so the daemon's pass asks the courts and
         // then does what it holds itself - the same two halves either way.
@@ -3968,13 +3931,9 @@ impl<'a> Sessions<'a> {
         settled
     }
 
-    /// The pass over the sessions THIS struct holds: [`sweep_choice`] decides each one, so a session
-    /// with nothing new costs a compare and is not walked. The clock is spent when it comes due and
-    /// left alone before then - a wake for another clock must not swallow a turn's sweep.
-    ///
-    /// A child is not here to skip: a `task` child's harness moves onto its own thread
-    /// (`harness::serve_child`), which sweeps it in `harness::children`, so it is not in this map at
-    /// all - and a court's session, which IS in the map, is this thread's own to sweep.
+    /// The pass over the sessions THIS struct holds: [`sweep_choice`] decides each, so a session
+    /// with nothing new costs a compare. A `task` child is not here (it moved to its own thread),
+    /// while a court's session, which IS in the map, is this thread's own to sweep.
     fn sweep_what_is_due(&mut self, now: Instant) -> usize {
         let armed = self.sweep_at;
         self.sweep_at = sweep_clock_after(armed, now);
@@ -4004,11 +3963,9 @@ impl<'a> Sessions<'a> {
         settled
     }
 
-    /// Whether this session's row says it was put out of sight. Archiving CLOSES a session and
-    /// opening one by id clears the row, so a session this daemon holds is normally unarchived by
-    /// construction - but a second process (`letibot gc`, another daemon's archive verb) can archive
-    /// a session this one is holding, and then a pass is the only thing that would notice. Asked of
-    /// the store rather than remembered, for the reason [`Sessions::owners_with_no_compute`] gives.
+    /// Whether this session's row says it was put out of sight. Archiving closes a session and
+    /// opening one by id clears the row, so a second process's archive verb is the only way one
+    /// held here turns archived. Asked of the store rather than remembered.
     fn put_away(&self, session_id: &str) -> bool {
         let Some(store) = self.base.store_at().and_then(|at| at.open().ok()) else {
             return false;
@@ -4025,12 +3982,9 @@ impl<'a> Sessions<'a> {
         }
     }
 
-    /// Close one session this worker holds: its harness, every per-session table and its registry entry.
-    /// `None` for a session this worker does not hold, else where the work went - see [`Sessions::close_backends`].
-    ///
-    /// `by` is WHO closed it, which is what its children are stopped with: a person closing a
-    /// session ends the work under it, while the idle reaper closing the same session for its own
-    /// reasons leaves every child resumable.
+    /// Close one session this worker holds: its harness, every per-session table and its registry
+    /// entry. `by` is WHO closed it, which is what its children are stopped with: a person closing
+    /// a session ends the work under it, while the idle reaper leaves every child resumable.
     pub fn close(&mut self, session_id: &str, by: StopBy) -> Option<String> {
         // A closed session takes no turn, so the room notes queued for one are for nobody - but
         // they are still that session's record, so they are kept under its own logs instead of
@@ -4047,10 +4001,9 @@ impl<'a> Sessions<'a> {
             .terminal()
             .map(|driver| driver.end_session(session_id))
             .unwrap_or(0);
-        // What this session started goes with it (RH7's supervisor): every process it owns, on
-        // every host, ended and recorded. A TURN ending does not come near this: a job started to
-        // outlive its turn is what `background: true` means.
-        // Its `claude -p`, when it runs on Claude Code: idle, it would wait for the reaper.
+        // What this session started goes with it: every process it owns, on every host, ended and
+        // recorded. A turn's end is not this (a job meant to outlive its turn is `background: true`),
+        // and its idle `claude -p` would otherwise sit waiting for the reaper.
         crate::harness::release_claude(session_id);
         let ended = crate::supervise::teardown_session(session_id, "the session closing");
         if ended > 0 {
@@ -4092,10 +4045,9 @@ impl<'a> Sessions<'a> {
                     let _ = wait_for_threads(&[thread], COURT_TEARDOWN);
                 }
             }
-            // A court that answered is the close; one whose thread was gone, or inside a turn, still
-            // closed the session here, and says so rather than claiming where the work went.
-            // Only the one that ANSWERED arms the exit: a court that did not is inside a turn, and
-            // a daemon that leaves now takes that turn down with it.
+            // A court that answered is the close; one whose thread was gone or inside a turn still
+            // closed here. Only the one that ANSWERED arms the exit: a daemon that leaves while a
+            // turn runs takes it down.
             if closed.is_some() {
                 self.arm_exit_when_quiet();
             }
@@ -4152,12 +4104,8 @@ impl<'a> Sessions<'a> {
     }
 
     /// Whether this worker holds no session of its own: nothing in `open`, no court, and every
-    /// registry id either the review queue's or an owner row whose compute is gone.
-    ///
-    /// A court that has not answered is held against leaving rather than skipped: the session on
-    /// that thread is still running, and a daemon that exits takes its turn down with it. A
-    /// registry id with no row is held against it for the same reason - it may be a session in the
-    /// middle of opening, which is the one moment it has no compute row yet.
+    /// registry id either review queue's or an owner row whose compute is gone. A court yet to
+    /// answer is held against leaving: its session still runs and takes its turn down.
     fn holds_no_session(&self) -> bool {
         if !self.open.is_empty() || !self.courts.is_empty() {
             return false;
@@ -4169,17 +4117,9 @@ impl<'a> Sessions<'a> {
             .all(|id| id == &self.gatekeeper || gone.contains(id))
     }
 
-    /// Note that the last session this daemon was started for has closed, so the idle window is
-    /// not worth waiting out - see [`Sessions::leave_when_quiet`]. The look is armed at once
-    /// rather than left to the window's deadline, which is what an hour of quiet would otherwise
-    /// be: the daemon holds its binary open, and the next `leticode_start` joins this one instead
-    /// of starting the build that has since been installed.
-    ///
-    /// Only a daemon a package owns does this. A daemon that serves the repository's queues is the
-    /// box's rather than one session's: every seat reaches that work through it, and a seat
-    /// closing its own session must not take the queue, its gatekeeper and its leases down with
-    /// it. A daemon with no idle window is left alone for the same reason the idle exit leaves it:
-    /// somebody started it to stay up.
+    /// Note that the last session this daemon was started for has closed, so the idle window is not
+    /// worth waiting out - see [`Sessions::leave_when_quiet`]. Only a daemon a package owns does
+    /// this: one serving the repository's queues stays for every seat's work.
     fn arm_exit_when_quiet(&mut self) {
         if self.leave_when_quiet
             || self.base.idle_exit_after.is_none()
@@ -4404,9 +4344,8 @@ impl<'a> Sessions<'a> {
         }
         self.registry.set_idle_hold(held.clone());
         // The last session this daemon was started for is closed, so the window is not waited out:
-        // an hour of quiet is an hour the daemon holds its binary open, and a new build cannot
-        // take its place because the next start joins this one. The first look with nothing in it
-        // ends the daemon; one with something in it re-arms a short look instead of the window.
+        // an hour of quiet holds the binary open and a new build cannot take its place. The first
+        // look with nothing in it ends the daemon; one with something re-arms a short look.
         if self.leave_when_quiet {
             if held.is_none() && self.holds_no_session() {
                 self.exit_said = Some("its last session closed and nothing holds it");
@@ -4481,10 +4420,9 @@ impl<'a> Sessions<'a> {
         let due: Vec<String> = self
             .nags
             .iter_mut()
-            // A session whose `todo_write` is mid-flight is not asked about. Its rows are
-            // written and the wait the same call attaches has not landed yet (an `ask`'s edge goes in
-            // after the room takes the question), and a check that fires inside that gap names the row
-            // a moment before the wait registers. The deadline is NOT spent: the next pass sees it.
+            // A session whose `todo_write` is mid-flight is not asked about: its rows are written
+            // and the wait the same call attaches has not landed yet, so a check in that gap names
+            // the row before the wait registers. The deadline is NOT spent.
             .filter(|(id, _)| !self.open.get(*id).is_some_and(|h| h.todo_write_in_flight()))
             .filter_map(|(id, clock)| clock.due_now(now).then(|| id.clone()))
             .collect();
@@ -4530,10 +4468,9 @@ impl<'a> Sessions<'a> {
                 // by `due_now`, so this door owes the clock an arming - at the interval the layer
                 // asked for, clamped, or at the clock's own from the plan as it stands.
                 None => {
-                    // A check that named no act was SAID FOR THE RECORD - the line reached
-                    // the head and the log and no turn ran. The tail records a delivery, and there
-                    // was no tail, so it is recorded here: without it the parked plan is read as
-                    // news at every window and the re-ask ladder never moves to its next one.
+                    // A check that named no act was said for the record - the line reached the head
+                    // and the log and no turn ran. The tail records a delivery, and there was none,
+                    // so it is recorded here; else the re-ask ladder never moves to its next rung.
                     if self
                         .open
                         .get_mut(&session_id)
@@ -4579,15 +4516,8 @@ impl<'a> Sessions<'a> {
     }
 
     /// Act on every door cache whose moment has come, and answer how many sessions were acted on.
-    ///
-    /// Two actions share this clock, because the plan-check's next instant is the only wake either
-    /// has. A keep-warm (`Harness::keep_warm_now`) is the one-token background request that keeps a
-    /// door's cache from lapsing; it is not a turn. A fold (`Harness::cold_wake_fold`) is for a gap
-    /// keeps cannot pay for. Which one is `crate::harness::warm::keep_warm_plan`'s arithmetic; a
-    /// door that publishes no TTL is never acted on.
-    ///
-    /// The look reads the provider table, so a session is looked at when its lapse is due or when
-    /// it is first seen, never at every tick. A session that stops waiting is dropped.
+    /// A keep-warm is the one-token request that keeps a door's cache from lapsing; a fold is for a
+    /// gap keeps cannot pay for. A door that publishes no TTL is never acted on.
     pub fn keep_warms_due(&mut self) -> usize {
         let mut sent = self.ask_courts(|s| s.keep_warms_due());
         let now = Instant::now();
@@ -4673,8 +4603,7 @@ impl<'a> Sessions<'a> {
 
     /// Say what every open session holds in its room pen, so a head's `N held` is true: a room
     /// line nothing rang for never reaches the settlement's own door, which is the other writer.
-    /// It rings nothing. A held line is a note, a note never opens a turn, and the quiet-window
-    /// digest that used to ring here was a turn per note on an idle session.
+    /// It rings nothing: a held line is a note, and a note never opens a turn.
     pub fn say_held_rooms(&mut self) -> usize {
         let mut said = self.ask_courts(|s| s.say_held_rooms());
         for h in self.open.values() {
@@ -4809,10 +4738,8 @@ impl<'a> Sessions<'a> {
     }
 
     /// Hand this session's model a sentence the daemon owes it, and answer whether there is a
-    /// session here to tell. It waits in a queue the session drains itself - the verb runs on
-    /// whichever thread served the head's line, and the row may be another session's.
-    ///
-    /// The one caller is `/gate grant`: the operator answering a card that had already timed out.
+    /// session here to tell. It waits in a queue the session drains itself; the one caller is
+    /// `/gate grant`, the operator answering a card that had already timed out.
     pub fn tell(&self, session_id: &str, text: String) -> bool {
         if self.registry.get(session_id).is_none() {
             return false;
@@ -4863,10 +4790,9 @@ impl<'a> Sessions<'a> {
         }
     }
 
-    /// `/gate reopen`: lift this session's refusal breaker, if the line is allowed to.
-    /// The rule is the store's - the seat that started the session names itself, a person at a
-    /// head names nobody - and the act is recorded on the session's log as a warning every head
-    /// draws: who lifted it and which directions stopped being refused, at the event's own stamp.
+    /// `/gate reopen`: lift this session's refusal breaker, if the line is allowed to. The rule is
+    /// the store's, and the act is recorded on the session's log as a warning every head draws:
+    /// who lifted it and which directions stopped being refused.
     fn gate_reopen(
         &mut self,
         session_id: &str,
@@ -4874,11 +4800,9 @@ impl<'a> Sessions<'a> {
         by: crate::nag_pause::NagBy,
     ) -> crate::slash::SlashReply {
         use crate::slash::SlashReply;
-        // The two traces the store keeps of who started a session - the seat written down as its
-        // starter, and the parent edge - read at this session and at every one above it. A
-        // subagent records no starter of its own, and a bridge's `starter` write can lag its own
-        // row by seconds while the daemon wrote the seat's local half into that row as its parent;
-        // a seat refused for either is refused for a daemon's bookkeeping.
+        // The two traces the store keeps of who started a session - its starter and its parent edge
+        // - read at this session and every one above it. A subagent records no starter, and a
+        // bridge's `starter` write can lag its own row, so a seat refused for either is refused.
         let store = match self.base.store_at().map(|at| at.open_existing()) {
             Some(Ok(store)) => Some(store),
             _ => None,
@@ -5290,9 +5214,8 @@ impl<'a> Sessions<'a> {
                             h.reseat()
                         } else {
                             // Not `reingest()`, which rides the waiting prompt into the carry and
-                            // writes it last, so `[reseat] Carry on.` would land after the
-                            // operator's words. `false` leaves the prompt on the lane, and the turn
-                            // this command opens takes it as its first row, after the sentence.
+                            // writes it last, so `[reseat] Carry on.` would land after the words.
+                            // `false` leaves the prompt on the lane for the turn below.
                             h.reingest_riding(false)
                         }
                     }
@@ -5300,11 +5223,9 @@ impl<'a> Sessions<'a> {
                 };
                 match out {
                     Ok(r) => {
-                        // the wake, kept for the path that still rides: a prompt that is in the
-                        // carried body is on every head as sent, so the wait reads as the session
-                        // working on it rather than as a message stuck behind a re-seat. A
-                        // re-ingest here rides nothing (see `reingest_riding(false)` above), so the
-                        // turn below is what takes the lane, and `riding` is 0.
+                        // The wake, kept for the path that still rides: prompt in the carried body
+                        // is on every head as sent, so the wait reads as work. A re-ingest rides
+                        // nothing here, so the turn below takes the lane and `riding` is 0.
                         if r.riding > 0 {
                             self.registry.bell().ring_wake(session_id);
                         }
@@ -5388,12 +5309,9 @@ impl<'a> Sessions<'a> {
                             });
                             hub.warn_with("reseated", said, compaction);
                         }
-                        // And the model is told, in a turn of its own: the person's act reached only the head.
-                        // NOT for a child nothing is running. What such a child's conversation
-                        // ends on is its own `[parent]` brief, so "carry on with what you were doing"
-                        // is that brief again - the child re-running its task from a reseat card, on
-                        // whatever model seats this daemon now. Bringing it back is `task_resume`, or a
-                        // person's message; the log says so instead of running either.
+                        // And the model is told, in a turn of its own. NOT for a child nothing is
+                        // running: its conversation ends on its `[parent]` brief, so "carry on" is
+                        // that brief again. `task_resume` brings it back; the log says so instead.
                         if self.harness_of(session_id).is_some_and(|h| h.idle_child()) {
                             if let Some(hub) = &hub {
                                 hub.warn(
@@ -5458,16 +5376,13 @@ impl<'a> Sessions<'a> {
                 // whether or not a turn is running: the children are stopped before it, so nothing
                 // is left computing for nobody. Parents own their children's lifecycle.
                 if let Some(h) = self.open.get_mut(session_id) {
-                    // The cause is the one the DOOR stated and the interrupt carried: a daemon
-                    // closing it interrupts with `daemon:close` and its children are stopped by
-                    // the daemon, while a stop that came in over a person's head ends the work it
-                    // was running. Nothing here reads the request id.
+                    // The cause is the one the DOOR stated: a daemon closing it interrupts with
+                    // `daemon:close` and stops its children itself, while one from a person's head
+                    // ends the work it was running. Nothing here reads the request id.
                     h.stop_children(crate::stop_cause::into_stop_by(by.clone()));
-                    // A parked turn is still owed, so a stop between turns is the one way to
-                    // end it before the reset. And because a park ends no turn, nothing else says
-                    // this child's ending: without the line below, the row its parent counts by
-                    // keeps `running` - or the `stopping` a `job_kill` published over it - for the
-                    // rest of the daemon's life.
+                    // A parked turn is owed, so a stop between turns is the one way to end it
+                    // before the reset. A park ends no turn, so nothing else says its ending:
+                    // without this, its parent's row keeps `running` for the daemon's life.
                     if let Some(said) = h.interrupt_a_park(reason) {
                         if let Some(parent) = h.config().parent_session_id.clone() {
                             crate::harness::a_parked_childs_turn_ended(
@@ -6231,9 +6146,8 @@ impl<'a> Sessions<'a> {
             }
             CommandKind::Mode { name, consented } => {
                 // The point this moves is a field of the harness the OWNING thread holds, so for a
-                // session served on its own thread - a parked child between its turns - this arm has
-                // nothing to move: `self.open` holds no entry for it, and the answer was `session …
-                // is not open` while the harness that could move it sat idle on another thread.
+                // session served on its own thread this arm moves nothing: `self.open` holds no
+                // entry, while the harness that could move it sits idle on another thread.
                 if self.hand_back_to_the_owner(session_id, &hub, cmd) {
                     return Outcome::HandedOn;
                 }
@@ -6385,9 +6299,8 @@ impl StoreSessions {
 }
 
 /// Is this stored session one of the operator's own conversations - the rows a project-wide
-/// search reads by default? Theirs, top-level, archived or not, and not a package's tree: a row
-/// written before `session.origin` existed has no other trace of what it was, and offering a
-/// finished package's brief as a conversation is the defect that check exists for.
+/// search reads by default? Theirs, top-level, archived or not, and not a package's tree: offering
+/// a finished package's brief as a conversation is the defect that check exists for.
 fn is_a_conversation(s: &letibot_tokencore::store::StoredSession) -> bool {
     let origin = s
         .origin
@@ -6616,9 +6529,8 @@ pub(crate) fn summary_turn_reuse(o: &letibot_turn::CompactionOutcome) -> String 
 }
 
 /// What the fold was judged by and what it cut to get there, said only where it is news: a fold
-/// whose own plan fitted, and cut nothing, has nothing to add to the count already in the sentence.
-/// The base in LEDGER tokens is converted by the same function the after-count is, so the two halves
-/// of one sentence cannot be two units.
+/// whose own plan fitted and cut nothing adds nothing. The base is converted by the same function
+/// as the after-count, so the two halves of one sentence cannot be two units.
 fn judged_said(r: &crate::harness::CompactReport, shown: &dyn Fn(usize) -> u64) -> String {
     let Some(judged) = r.fork.judged else {
         return String::new();
@@ -7083,9 +6995,8 @@ impl SessionSource for StoreSessions {
     }
 
     /// Conversation search: one session's rows, or the project's the asking session belongs to.
-    /// `all` takes the sessions that are not the operator's own; without it a search reads the
-    /// conversations they started - archived ones included - and nothing a subagent, a package,
-    /// the review queue or a shadow wrote.
+    /// `all` takes the sessions that are not the operator's own; without it a search reads only
+    /// what they started - archived included - not a subagent's, package's, queue's or shadow's.
     fn search(
         &self,
         workspace: &str,
@@ -8794,8 +8705,7 @@ mod sweep_cadence {
 mod models_at_the_slash_door {
     //! `/models` at a session that is NOT in a turn, at the daemon's own slash door:
     //! `Sessions::slash`. The card a plain line poses and the two words that call off a switch
-    //! waiting on a fold both live below this door, and a head or a seat sends its line HERE -
-    //! never to the harness method the door reaches later.
+    //! waiting on a fold both live below this door, and a head or a seat sends its line HERE.
     use super::*;
     use letibot_sessionlog::hub::Hub;
 
@@ -8946,12 +8856,9 @@ mod models_at_the_slash_door {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A PROGRAM's `/models` line is an instruction, not a question. `leticode_model` sends the same
-    /// `/models NAME` through this door under `letibot-mcp`, and the card posed for it went to the
-    /// head that had asked - the bridge's own - so `Head::set_model_within` read the ack's `ok` and
-    /// returned, the model never moved, and the session sat in `asking` with its next turn waiting
-    /// (`crates/bridge/tests/end_to_end.rs`'s first turn never read `running`, and every
-    /// bridge test that starts a session on a model ran it on the daemon's default instead).
+    /// A PROGRAM's `/models` line is an instruction, not a question. `leticode_model` sends the
+    /// same `/models NAME` through this door under `letibot-mcp`, and the card posed for it went
+    /// to the head that had asked, so the model never moved and the session sat in `asking`.
     #[test]
     fn a_bridges_models_line_switches_at_the_slash_door_and_poses_no_card() {
         let (dir, cfg) = an_idle_session_cfg("slash-models-bridge");

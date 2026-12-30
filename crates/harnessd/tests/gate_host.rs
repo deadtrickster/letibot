@@ -258,9 +258,9 @@ impl Drop for Rig {
     }
 }
 
-/// The tree and the repository's metadata both arrive - the two transports, measured by one
-/// step that could not pass without either: a file from the working tree, `main` from the
-/// bundle and `git diff main HEAD` naming the branch's own file.
+/// The tree and the repository's metadata both arrive - the two transports, proved by one step that
+/// could not pass without either: a file from the working tree, `main` from the bundle and
+/// `git diff main HEAD` naming the branch's own file.
 #[test]
 fn the_tree_and_the_repository_arrive_and_the_steps_run_there() {
     let _only = only_rig();
@@ -365,8 +365,8 @@ fn a_step_that_outlives_the_deadline_is_killed_on_the_host() {
         "the gate never returned from a step that only its deadline could end: the step is still \
          running and its own end is 120 s away, so the gate is waiting for the far side",
         // Ninety seconds, and the deadline covers the transfer too: a short one gives up before the
-        // tree is on a loaded host. The step still runs its own 120 s, so a step killed at 90 is killed
-        // at the gate's clock and not the far side's, which is what this asserts.
+        // tree is on a loaded host. The step still runs its 120 s, so a kill at 90 is the gate's
+        // clock and not the far side's.
         || rig.gate(&[step], 90),
     );
     assert!(matches!(run.verdict, GateVerdict::TimedOut(_)), "{run:#?}");
@@ -454,9 +454,9 @@ const SLOW_POLL_SSH: &str = "#!/bin/bash\n\
 fn a_slow_poll_is_asked_again_and_does_not_kill_the_step() {
     let _only = only_rig();
     let rig = Rig::new("slowpoll", SLOW_POLL_SSH);
-    // The gate's deadline is far above what these two steps cost, the 12 s and the 35 s the
-    // fake host spends answering included: what this test measures is the RETRY, and a deadline a
-    // loaded box could reach would measure the box instead.
+    // The gate's deadline is far above what these two steps cost, the fake host's answer time
+    // included: what this test measures is the RETRY, and a deadline a loaded box could reach would
+    // measure the box instead.
     let run = rig.gate(&["echo the first step", "echo the second step"], 300);
     assert_eq!(run.verdict, GateVerdict::Passed, "{run:#?}");
     assert_eq!(run.steps[0].outcome, MergeGateOutcome::Passed);
@@ -472,8 +472,8 @@ fn a_slow_poll_is_asked_again_and_does_not_kill_the_step() {
         run.steps[1]
     );
     // The miss was asked again - the host's own count of the polls it was given. Its second
-    // answer sleeps 35 s, past the 30 s a poll is allowed, so a third ask can only happen if the
-    // miss was retried rather than read as a verdict about the step.
+    // answer sleeps past what a poll is allowed, so a third ask can only happen if the miss was
+    // retried rather than read as a verdict about the step.
     let asked = std::fs::read_to_string(rig.dir.join("home/polls"))
         .map(|s| s.trim().parse::<u32>().unwrap_or(0))
         .unwrap_or(0);

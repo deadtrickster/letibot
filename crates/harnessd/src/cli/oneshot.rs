@@ -1,10 +1,6 @@
 //! The one-shot's job tail: a `--prompt` run does not exit while a job it started is still open.
-//!
 //! A one-shot's daemon has no worker, so the settlement a job's end rings had nobody to run the
-//! turn it was for. The run printed its answer, said `kept (one-shot ended): a job is open` and
-//! exited 0 with the work half done and nothing to resume it. This is the missing half: the same
-//! bell the worker waits on, the same [`crate::Sessions::wake`] door it takes, and a wall budget
-//! for the waiting - because a job may be wedged, and one-shot must still end.
+//! turn: this is the same bell the worker waits on, the same `wake` door, and a wall budget.
 
 use std::time::{Duration, Instant};
 
@@ -34,8 +30,7 @@ pub enum Tail {
 
 /// `--one-shot-budget SPAN`'s whole body, in a function so the one thing it must get right is a
 /// value a test can read. A span is the files' own spelling (`90s`, `1h30m`, `6h`), and `0` is
-/// refused: this is the only bound on the waiting, so a run with no bound is a run nobody can stop
-/// from a script.
+/// refused: this is the only bound on the waiting, so a run with no bound is one nobody can stop.
 pub fn budget_from_flag(word: &str) -> Result<Duration, String> {
     let span = crate::leticode_config::parse_span(word)
         .map_err(|why| format!("--one-shot-budget: {why}"))?;
@@ -92,13 +87,8 @@ pub fn over_budget_line(session: &str, jobs: &[String], budget: Duration) -> Str
 }
 
 /// Wait for the jobs this session left running, running the turn each settlement owes, until none
-/// is open or `deadline` passes.
-///
-/// The wait is the bell's - the settlement a job's end rung is taken off the queue, and `wake` is
-/// the daemon's own door ([`crate::Sessions::wake`]), so the model hears `[job] … has ended` in the
-/// harness's own words rather than in a second dialect. Nothing here polls: a job that is still
-/// running rings nothing, and the deadline is the only clock - which is why a box a test runs on
-/// can drive the whole loop with a store, a bell and a closure.
+/// is open or `deadline` passes. The wait is the bell's, and `wake` is the daemon's own door, so
+/// the model hears `[job] ... has ended` in the harness's own words. Nothing here polls.
 pub fn drain(
     store: &Store,
     session: &str,

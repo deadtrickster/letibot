@@ -1,11 +1,6 @@
-//! `/subagents`: how many subagents this session's tree runs at once, moved while it runs.
-//!
-//! The number is the session's row (`session.subagent_cap`) and the entry in the daemon's
-//! allowance, and nothing else: `[subagents] max_running` in a `leticode.toml` stays the tree's
-//! default and `daemon_max_running` stays the daemon's, which no verb here touches. A raise admits
-//! the spawns already waiting, in the order they asked; a lowering leaves the running children
-//! alone and stops the next spawn. The head sees the number in force as a settings row, and the
-//! pane's Enter hands the verb back rather than growing a second writer.
+//! `/subagents`: how many subagents this session's tree runs at once, moved while it runs. The
+//! number is the session's row and the daemon's allowance; `[subagents] max_running` stays the
+//! tree's default and `daemon_max_running` the daemon's, which no verb here touches.
 
 use letibot_sessionlog::protocol::{SUBAGENT_CAP_KEY, SettingRow};
 
@@ -82,12 +77,9 @@ impl Harness {
         }
     }
 
-    /// `/subagents`, `/subagents N`, `/subagents default` on this session's tree.
-    ///
-    /// The operator's verb, and refused by name to anybody else: the cap is what a session spends
-    /// the machine on, and a model raising its own would be a limit that decides its own case. The
-    /// row is written BEFORE the live allowance moves, so a number the store refused is not in force
-    /// until the process ends - the same order the subagents' model choice keeps.
+    /// `/subagents`, `/subagents N`, `/subagents default` on this session's tree. The operator's
+    /// verb, refused to anybody else: a model raising its own cap would decide its own case. The
+    /// row is written before the live allowance moves, so a refused number is never in force.
     pub(crate) fn subagents_cap_verb(&mut self, want: CapWant, by: NagBy) -> SlashReply {
         if by != NagBy::Operator {
             return SlashReply {
@@ -127,11 +119,9 @@ impl Harness {
             CapWant::Set(n) => (Some(n), true),
             CapWant::Default => (None, false),
         };
-        // The number this verb moves is the whole TREE's (`cap_tree`), so the row is the tree's too:
-        // typed at a child, a child's own row would be read back on the child's reopen and fight the
-        // root's, and the restart the number is kept for reads `open_tree(fresh, root_row)` first.
-        // The root is the session whose cap this is - `grants::tree_root` walks the same chain the
-        // open does.
+        // This verb moves the whole tree's number (`cap_tree`), so the row is the tree's too: typed
+        // at a child, its row would fight the root's on reopen. The root is the session whose cap
+        // this is; `grants::tree_root` walks the same chain the open does.
         let root = match &self.store {
             Some(store) => crate::grants::tree_root(
                 store,

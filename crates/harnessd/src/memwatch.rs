@@ -60,10 +60,9 @@ fn large(size: usize, how: &str) {
         return;
     }
     LARGE.fetch_add(1, Ordering::Relaxed);
-    // The count stands whatever the level says - `heap()` answers with it - but the line and
-    // its backtrace are the `debug` class, and the backtrace is the expensive half: captured
-    // and thrown away at the default level, it is the daemon spending cycles on a log nobody
-    // is reading. One atomic load gates both.
+    // The count stands whatever the level says - `heap()` answers with it - but the line and its
+    // backtrace are the `debug` class, and the backtrace is the expensive half to capture and throw
+    // away. One atomic load gates both.
     if !crate::loglevel::at_least(crate::loglevel::Level::Debug) {
         return;
     }
@@ -164,21 +163,9 @@ pub fn malloc_bounds() -> (i32, usize) {
     (arenas.max(0), mmap)
 }
 
-/// Bound what glibc keeps after a free, before the daemon spawns a thread.
-///
-/// The resident a daemon creeps with is not the Rust heap: `heap` counts what is LIVE, and the C
-/// allocator keeps what it freed. Measured on this box (glibc 2.43, C control, 29 Dec): a `free`
-/// returns only the top of a heap - 256 MiB touched and the top half freed came straight back to
-/// 130 MiB - while the same numbers with the MIDDLE freed held 257 MiB, and a heap that ends up
-/// empty is not released at all until somebody walks it. Each thread that contends for malloc gets
-/// an arena of its own, growing in 64 MiB heaps, so a daemon with sixty threads accumulates dozens
-/// of them: 0.3 to 1.5 GiB on the 12-28 sweep against a 200 MiB live heap, and the 24-thread
-/// control ran to 1.5 GiB with 0.77 GiB held over its live set.
-///
-/// `M_ARENA_MAX` caps how many heaps can exist; a fixed `M_MMAP_THRESHOLD` keeps a multi-megabyte
-/// buffer out of a heap altogether (glibc raises its dynamic one up to 32 MiB, and an mmap'd buffer
-/// is munmap'd on free, so it strands nothing). Neither one returns what is already stranded -
-/// [`reclaim`] does that.
+/// Bound what glibc keeps after a free, before the daemon spawns a thread: the resident a daemon
+/// creeps with is not the Rust heap, since `heap` counts what is LIVE and glibc keeps what it freed
+/// in per-thread arenas. `M_ARENA_MAX` and `M_MMAP_THRESHOLD` cap that; [`reclaim`] frees it.
 pub fn bound_malloc() {
     let (arenas, mmap) = malloc_bounds();
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -221,14 +208,9 @@ pub const TRIM_FLOOR: u64 = 64 << 20;
 /// is the case the operator wants in the log without turning on `debug`.
 pub const TRIM_LOUD: u64 = 256 << 20;
 
-/// Give back what the C allocator holds and nothing lives in, as `(was, now)` resident.
-///
-/// `rss` minus `live` is the memory the allocator does not count: the holes left by a free that was
-/// not at a heap's top, the heaps that ended up empty, and what the C libraries hold (see
-/// [`bound_malloc`]). `malloc_trim(0)` walks every arena, releases the heaps holding nothing live
-/// and trims each heap's top - the one call that makes a daemon's resident follow its live heap
-/// back down. Measured: 192 MiB stranded by a middle free, 191 MiB returned by the trim
-/// (`tests/stranded_memory.rs`). `None` when the gap is under `floor` or the trim released nothing.
+/// Give back what the C allocator holds and nothing lives in, as `(was, now)` resident: `rss` minus
+/// `live` is the memory the allocator does not count (see [`bound_malloc`]), and `malloc_trim(0)`
+/// walks every arena and trims each heap's top. `None` under `floor` or when nothing came back.
 pub fn reclaim(rss: u64, live: usize, floor: u64) -> Option<(u64, u64)> {
     if rss.saturating_sub(live as u64) < floor {
         return None;
@@ -304,10 +286,9 @@ fn watch(registry: Arc<Registry>, every: Duration, leaf: Option<PathBuf>) {
         let rss = held.rss;
         let census = registry.census();
         let threads = thread_names();
-        // The per-minute reading is the `debug` class: every daemon wrote one a minute whatever
-        // it was doing, and on a box with a dozen daemons that is the log - the 20 MB one this
-        // demotion answers was 99.9% these lines. The readings still go to the instruments
-        // (the metrics DB) whatever the level says; the alarms below still print.
+        // The per-minute reading is the `debug` class: one a minute from every daemon would drown
+        // the log. The readings still go to the instruments (the metrics DB) whatever the level
+        // says; the alarms below still print.
         log_debug!(
             "memwatch: {}",
             summary(
@@ -334,8 +315,8 @@ fn watch(registry: Arc<Registry>, every: Duration, leaf: Option<PathBuf>) {
                 } else {
                     0
                 };
-            // Three lines running with nothing in the census to account for the resident growth:
-            // the shape that took a daemon to 113 GB and left no line in its log about it.
+            // Three lines running with nothing in the census to account for the growth: the shape
+            // of a leak the log would otherwise never name.
             if creep_alarm.says(creeping, unaccounted(was, &now), tick) {
                 let detail = creep_detail(creeping, rss, held.anon, live, &grew);
                 eprintln!("memwatch: MEMORY CREEP - {detail}");
@@ -531,11 +512,9 @@ pub fn creep(before: &BTreeMap<String, i64>, now: &BTreeMap<String, i64>) -> Str
         .join(" · ")
 }
 
-/// How many readings a daemon gets before its growth can be creep. The first minutes of a daemon
-/// are loading - the registry, the stores, the first session's rows - and the resident count climbs
-/// while nothing the census names has grown yet. The 12-24 sweep saw `memory_creep` on a daemon
-/// four minutes old, at 715 MiB, with nothing wrong; ten readings is the first age at which three
-/// growing ones say something about a leak rather than about a start.
+/// How many readings a daemon gets before its growth can be creep: the first minutes are loading,
+/// and the resident count climbs while nothing the census names has grown yet. Ten readings is the
+/// first age at which three growing ones say something about a leak rather than about a start.
 pub const WARMUP_READINGS: u64 = 10;
 
 /// When a creep is news, kept by the watchdog: the first reading of an episode, and then each
@@ -548,10 +527,9 @@ pub struct Creep {
 }
 
 impl Creep {
-    /// Whether `creeping` consecutive growing readings, with the census unable to account for
-    /// them, are worth another notice. A reading that does not grow ends the episode, and a daemon
-    /// younger than [`WARMUP_READINGS`] has none to give: `tick` is the reading's number since the
-    /// watchdog started.
+    /// Whether `creeping` consecutive growing readings, with the census unable to account for them,
+    /// are worth another notice. A reading that does not grow ends the episode, and a daemon younger
+    /// than [`WARMUP_READINGS`] has none to give; `tick` is its reading number since the watchdog began.
     pub fn says(&mut self, creeping: u32, unaccounted: bool, tick: u64) -> bool {
         if creeping == 0 {
             self.said_at = 0;
@@ -571,8 +549,7 @@ impl Creep {
 }
 
 /// The sentence a creep says on every session and in the daemon's log: how long it has run, and
-/// the part of the resident the census cannot name. Before this the alarm said "nothing it can
-/// account for" and gave a reader no number and no term to go with it.
+/// the part of the resident the census cannot name.
 pub fn creep_detail(creeping: u32, rss: u64, anon: u64, live: usize, grew: &str) -> String {
     let stranded = rss.saturating_sub(live as u64);
     format!(
@@ -703,8 +680,7 @@ pub fn broken_bounds(c: &HubCensus) -> Vec<(&'static str, String)> {
             ),
         ));
     }
-    // What the session's HARNESS holds - the one term a growing daemon could not
-    // name before this
+    // What the session's HARNESS holds - the one term a growing daemon could not otherwise name
     if c.footprint.over_ceiling() {
         let f = &c.footprint;
         out.push((
@@ -1066,8 +1042,8 @@ mod tests {
         );
     }
 
-    /// The sentence that says the growth is nowhere in the census: resident climbing with every term
-    /// flat is the shape that took a daemon to 113 GB, and a term climbing with it is not.
+    /// The sentence that says the growth is nowhere in the census: resident climbing with every
+    /// term flat is the shape of a creep, and a term climbing with it is not.
     #[test]
     fn growth_with_nothing_accounted_for_it_is_what_the_watch_calls_creep() {
         let before = terms(

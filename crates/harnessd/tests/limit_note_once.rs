@@ -1,11 +1,6 @@
-//! One `[limit]` row per park episode, and the plan's own reset before any guess.
-//!
-//! A session parked on a refusal that named no reset was re-asked at the same guessed minute for
-//! hours, and each wake appended a row saying the limit had `lifted`: 68 rows in one arangodb1
-//! session, about 400 of them inside a single refused request. Here the door's own usage endpoint
-//! is asked before anything is guessed, a refused re-ask backs the next one out to the step list's
-//! cap, and the transcript gains ONE row per episode - said only once the provider has taken the
-//! work, unless the provider itself named the instant.
+//! One `[limit]` row per park episode, and the plan's own reset before any guess: the door's usage
+//! endpoint is asked before anything is guessed, a refused re-ask backs the next one out to the step
+//! list's cap, and the transcript gains ONE row per episode.
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -332,10 +327,9 @@ fn parked(sessions: &Sessions<'_>, id: &str) -> (u64, u64, bool) {
     (park.until_ms, park.reset_ms, park.stated)
 }
 
-/// A `Retry-After` header on a WINDOW limit is a wait of seconds, not the instant the window
-/// lifts, and must not shut the plan out. Kimi's refusal names its 5-hour window and no clock,
-/// and its plan reports the window's `resetTime`; the park is that instant even when the door
-/// also sent `Retry-After: 60`.
+/// A `Retry-After` header on a WINDOW limit is a wait of seconds, not the instant the window lifts,
+/// and must not shut the plan out. Kimi's refusal names its 5-hour window and no clock, and its plan
+/// reports the window's `resetTime`; the park is that instant even with `Retry-After: 60`.
 #[test]
 fn a_retry_after_header_does_not_outrank_the_reset_the_plan_reports() {
     let _alone = alone();
@@ -390,10 +384,9 @@ fn a_retry_after_header_does_not_outrank_the_reset_the_plan_reports() {
     assert_eq!(door.plan_reads(), 1, "the plan was asked once");
 }
 
-/// The brief's case: a door with no usage endpoint, refusing with an instant nobody stated. The
-/// asks back off along `limit_probe` to its cap; nothing is written while the guessing goes on;
-/// the transcript gains exactly one row, after the door took the work, and no request between the
-/// parks carried a limit row at all.
+/// A door with no usage endpoint, refusing with an instant nobody stated. The asks back off along
+/// `limit_probe` to its cap; nothing is written while the guessing goes on; the transcript gains
+/// exactly one row, after the door took the work.
 #[test]
 fn a_limit_that_names_no_reset_backs_off_and_says_exactly_one_row() {
     let _alone = alone();

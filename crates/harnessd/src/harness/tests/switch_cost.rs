@@ -1,7 +1,6 @@
-//! A switch to a door this session has never been sent to says what it costs - the whole
-//! prompt is a cold prefill there. The claim rests on what this daemon knows (which doors it has
-//! sent this session's prompt to), never on a guess about a vendor's cache, so a door that has
-//! carried this session says nothing.
+//! A switch to a door this session has never been sent to says its cost - the whole prompt is a cold
+//! prefill there. The claim rests on what this daemon knows (which doors it has sent this session's
+//! prompt to), never on a guess about a vendor's cache.
 
 use super::*;
 

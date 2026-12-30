@@ -1,7 +1,5 @@
-//! A door that reports the request's place in its own queue. Under saturation darwin sent nothing
-//! until a seat freed, the first-byte deadline closed the connection mid-queue, and the ladder sent
-//! the prompt again from the start. With the place on the wire the daemon waits however long the
-//! line stands still, and sends the round again when the door cuts it.
+//! A door that reports the request's place in its own queue: with the place on the wire the daemon
+//! waits however long the line stands still, and sends the round again when the door cuts it.
 //!
 //! One test, three scenarios in sequence: `XDG_CONFIG_HOME` is process-global.
 
@@ -25,8 +23,8 @@ use support::stub::{answer_probe, is_probe, read_request};
 
 #[derive(Clone, Copy)]
 enum Act {
-    /// `: queued p/8` from 8 down to 1, 400 ms apart, then seated and answered: about 3.5 s,
-    /// past the first byte (1 s) and the answer budget (2 s).
+    /// `: queued p/8` from 8 down to 1, then seated and answered: past the first-byte and
+    /// answer-budget deadlines.
     Moving,
     /// `: queued 3/8` every 200 ms for 5 s, then seated and answered.
     Still,

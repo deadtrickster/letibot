@@ -140,8 +140,7 @@ fn a_vm_placement_copies_the_sessions_own_source_when_it_has_one() {
     );
 }
 
-/// A box whose daemon serves a FOLDER of repositories boots a VM on the one repository -
-/// 8 GiB, the ceiling is 8, and the queue landed nothing.
+/// A box whose daemon serves a FOLDER of repositories boots a VM on the one repository.
 /// The fixture is that box in miniature: a folder NAMED after the repository inside it.
 #[test]
 fn a_vm_placement_on_a_folder_of_repositories_copies_the_one_repository() {
@@ -230,9 +229,9 @@ fn a_parent_folder_and_its_repository_share_one_notes_key() {
     let _ = std::fs::remove_dir_all(&parent);
 }
 
-/// Every declared local model reaches the picker's row. `/models dense78` worked and bare
-/// `/models` - which draws THIS row's `choices` - showed only the compiled-in presets. It passes
-/// vacuously on a box that declares nothing, and fails loudly on every box the feature is for.
+/// Every declared local model reaches the picker's row: `/models` draws this row's `choices`, and
+/// the test passes vacuously on a box that declares nothing, failing loudly on every box the
+/// feature is for.
 #[test]
 fn the_model_row_offers_every_declared_local_model() {
     // This test reads config paths derived from HOME/XDG_CONFIG_HOME, and sibling tests swap
@@ -1471,9 +1470,8 @@ system_extra = "One short tool call beats a long plan."
 }
 
 /// `Config::compose_for_seat` composes from the file and the session's model, and
-/// `prompt_model_name` names the model the way the operator sees it - the composition runs on the
-/// session's config, using the name the operator would write in `prompts.toml`.
-/// The head is the build's fixed head and the model's overrides ride in the late tier.
+/// `prompt_model_name` names the model the way the operator sees it. The head is the build's fixed
+/// head and the model's overrides ride in the late tier.
 #[test]
 fn compose_for_seat_uses_the_session_model_name() {
     // A local session: the model name is the bare alias.
@@ -1513,8 +1511,8 @@ fn compose_for_seat_uses_the_session_model_name() {
 }
 
 /// The one prompt line that says where the session works names the tree its TOOLS read. A session
-/// placed on another machine reads the checkout there, as its own tools spell it - never the placing
-/// box's path, which does not exist where its commands run. On this box the line is what it was.
+/// placed on another machine reads the checkout there, as its own tools spell it, never the placing
+/// box's path, which does not exist where its commands run.
 #[test]
 fn a_placed_session_is_told_where_its_tools_work_not_where_it_was_placed() {
     use letibot_tools::builtins::task::Placement;
@@ -2480,8 +2478,7 @@ fn the_banner_says_whether_a_subagent_can_be_placed_in_a_vm() {
     assert!(line.contains("no layer inheritance"), "{line}");
     // A boundary is what the guest CANNOT reach, so the line states what it can: a VM child reads
     // this box's cargo dependency sources, and `git/db` there is a bare clone of every
-    // git-dependency repository. The guard is the box's own answer, so a host with no cargo home
-    // is not asked to claim a mount it does not make.
+    // git-dependency repository. The guard is the box's own answer, so a host claims nothing.
     assert!(
         !line.contains("nothing else of the host"),
         "the VM line claims the guest holds nothing of this box: {line}"

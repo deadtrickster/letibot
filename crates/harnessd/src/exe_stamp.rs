@@ -1,10 +1,6 @@
 //! Whether the executable this daemon runs has been replaced on disk. A rebuild leaves a running
-//! daemon on the old, deleted file, and macOS rescans the new one at every code-signing check of
-//! the process, so an idle daemon leaves and the next start runs the new build.
-//!
-//! [`updated`] is the stricter question the re-exec asks: whether the file now carries another
-//! BUILD, read from its bytes the way `crates/bridge/src/exe_stamp.rs` reads them. A reinstall of
-//! the same commit is a new inode and no reason to restart a session.
+//! daemon on the old, deleted file, so an idle daemon leaves and the next start runs the new build.
+//! [`updated`] is the stricter question the re-exec asks: whether the file carries another BUILD.
 
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;

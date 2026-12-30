@@ -499,9 +499,8 @@ fn the_four_provider_troubles_reach_the_wire_as_types() {
         rec.troubles
     );
 
-    // F. A quota moves the session by itself. The account cannot pay, a fallback list names where
-    // this session goes, and the daemon makes the switch and says so: `switched_to` on the event is the
-    // announcement, and the continuation's request is sent to the new model.
+    // F. A quota moves the session by itself: a fallback list names where it goes, `switched_to`
+    // announces the switch, and the continuation's request goes to the new model.
     let mut cfg = config(&scratch, "quota-fallback", None);
     cfg.fallback = vec!["glm/glm-4.6".to_string()];
     let f = fake.clone();
@@ -538,8 +537,9 @@ fn the_four_provider_troubles_reach_the_wire_as_types() {
         "and the turn that follows is sent there: {after:?}"
     );
 
-    // G. Two timeouts in a row move it, one does not. A timeout is evidence only through the budget: at two, the first turn stays and the second moves the session with the same `switched_to` announcement.
-    // Three seconds, not 400 ms: the deadline still ends a silent round and a loaded box can put the request on the wire first.
+    // G. Two timeouts in a row move the session, one does not: a timeout is evidence only through
+    // the budget. The deadline is long enough that a loaded box cannot put the request on the wire
+    // first.
     let mut cfg = config(&scratch, "timeout-fallback", Some(Duration::from_secs(3)));
     cfg.fallback = vec!["glm/glm-4.6".to_string()];
     cfg.fallback_after_timeouts = 2;

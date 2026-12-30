@@ -1,7 +1,6 @@
 //! A move onto a door whose window cannot hold the conversation folds it first, to fit that door.
-//! The model being left writes the summary when it can still answer and its window holds the
-//! work; otherwise the new door writes it in passes planned by its own count. When neither lands
-//! the move is not made, and the session stays on the model it is on.
+//! The model being left writes the summary when it can still answer and its window holds the work;
+//! otherwise the new door writes it in passes. When neither lands, the move is not made.
 
 use super::*;
 

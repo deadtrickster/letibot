@@ -4,14 +4,9 @@
 use super::*;
 
 impl Harness {
-    /// `e`, carrying the plan's reset as its `Retry-After` when the refusal is a rate limit whose
-    /// BODY names no wall clock and the door reports one. One bounded request; any failure leaves
-    /// `e` as it was, so the window in its prose is still the reading. `true` when the instant
-    /// came from the plan, which is what lets a park say the provider said it.
-    ///
-    /// A header on a WINDOW limit is a wait of seconds, not the instant the window lifts, so it
-    /// must not shut the plan out or the park wakes into a refusal every minute. Only a body
-    /// naming its own clock outranks the plan's report.
+    /// `e`, with the plan's reset as `Retry-After` when a rate limit's body names no wall clock
+    /// and the door reports one; `true` when the instant came from the plan. A header on a window
+    /// limit is a wait of seconds, not the instant, so only a body naming its clock outranks it.
     pub(super) fn with_the_plans_reset(
         &self,
         e: letibot_turn::HttpError,

@@ -1,5 +1,5 @@
-//! The map a compaction leaves, end to end: evicted bodies go to the store under ids, the new base carries one line per unit, and `recall` opens the body a line names.
-//! The join is the point. Each half is tested where it lives (`letibot-turn` `evict`, `letibot-tools` `recall`) and neither would catch a harness evicting a body nothing can open.
+//! The map a compaction leaves, end to end: evicted bodies go to the store under ids, the new base
+//! carries one line per unit, and `recall` opens the body a line names - the join is the point.
 
 use super::*;
 use crate::harness::wall::Spilled;

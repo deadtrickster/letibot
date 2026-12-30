@@ -1,20 +1,6 @@
 //! The memory `memory_creep` could not name: a daemon whose resident climbs while its live heap
-//! does not. The cause on the 2026-12-28 sweep was the C allocator - each thread that contends for
-//! malloc gets an arena of its own, and a heap of one that ends up holding nothing live stays
-//! mapped until somebody walks it - so the shared daemon stood at 2.3 GiB against a 200 MiB live
-//! heap. This file measures that gap with the daemon's own counting allocator and checks the two
-//! things the fix claims: that the census term `stranded` names it, and that [`memwatch::reclaim`]
-//! gives it back.
-//!
-//! ONE test, its phases in order, because every reading here is the whole process's: `Counting`
-//! counts every allocation in the binary and `resident()` reads `/proc/self/status`, so a second
-//! test running in parallel would move the very numbers being asserted.
-//!
-//! The shape is measured, not assumed (2026-12-29, lab2x1, glibc 2.43): freeing a contiguous run at
-//! the TOP of the heap is returned by `free` itself - 256 MiB touched, the top half freed, resident
-//! straight back to 130 MiB. What strands is a run in the MIDDLE, with a live chunk above it: the
-//! same numbers, middle freed, held 257 MiB, and `malloc_trim(0)` took it to 66 MiB. Both phases
-//! therefore free the middle.
+//! does not, because each thread's malloc arena stays mapped until somebody walks it. This file
+//! checks that the census term `stranded` names the gap and that `memwatch::reclaim` gives it back.
 
 use letibot_harnessd::memwatch::{self, Counting};
 
@@ -45,7 +31,7 @@ mod arenas {
     const PIN: usize = 1;
 
     /// The highest quarter stays live too, so the arena's top chunk is live and `free` cannot shrink
-    /// the arena from the top. Everything between this and `PIN` - 191 MiB - is the stranded part.
+    /// the arena from the top. Everything between this and `PIN` is the stranded part.
     const TOP: usize = BLOCKS / 4;
 
     /// Threads in the per-thread-arena phase, and the blocks each holds (32 MiB).
@@ -56,9 +42,8 @@ mod arenas {
     const FLOOR: u64 = 16 << 20;
 
     /// At least this much has to be stranded for the measurement to mean anything, and at least this
-    /// much has to come back for the reclaim to be worth having. Both are well under what the shape
-    /// actually holds (191 MiB stranded, 191 MiB returned), so the test says what it claims without
-    /// depending on the last byte of a heap layout.
+    /// much has to come back for the reclaim to be worth having - both well under what the shape
+    /// actually holds, so the test does not depend on the last byte of a heap layout.
     const WORTH_SAYING: u64 = 64 << 20;
 
     /// Write to every page, so the kernel commits it: an untouched `vec![0; n]` costs no resident
@@ -81,11 +66,8 @@ mod arenas {
     }
 
     /// Keep the `low` lowest-addressed blocks and the `high` highest-addressed ones, and give back the
-    /// blocks that are freed: a contiguous hole with a live chunk on each side, which is the shape
-    /// `free` cannot return and a walk of the heaps can.
-    ///
-    /// The order vector is sized before it is filled and dropped before anything is measured, so the
-    /// only chunks this file leaves above the hole are the ones the caller keeps.
+    /// blocks that are freed: a contiguous hole with a live chunk on each side, which `free` cannot
+    /// return and a walk of the heaps can. The order vector is dropped before anything is measured.
     fn free_the_middle(blocks: &mut [Option<Vec<u8>>], low: usize, high: usize) -> Vec<Vec<u8>> {
         let mut order: Vec<(usize, usize)> = Vec::with_capacity(blocks.len());
         order.extend(
@@ -154,8 +136,8 @@ mod arenas {
          kept blocks",
             human_bytes(keep_bytes),
         );
-        // The resident did not follow the free: 191 MiB of it is held with nothing live in it, and
-        // `heap()` cannot see a byte of that.
+        // The resident did not follow the free: it is held with nothing live in it, and `heap()`
+        // cannot see a byte of that.
         assert!(
             gap1 >= gap0 + WORTH_SAYING,
             "the free left only {} of resident above the live heap (rss {rss1}, live {live1}, gap \
@@ -210,9 +192,8 @@ mod arenas {
         black_box(&keep);
     }
 
-    /// Many threads, many arenas: the shape the sweep found on the shared daemon - dozens of
-    /// 64 MiB-aligned anonymous slots, and a resident far above the live heap. `heap()` cannot see any
-    /// of it, which is why the alarm needs a term of its own rather than a heap count.
+    /// Many threads, many arenas: anonymous slots held with a resident far above the live heap.
+    /// `heap()` cannot see any of it, which is why the alarm needs a term of its own.
     fn many_threads_many_arenas(live0: u64) {
         // Start from a clean base: the previous phase left free pages behind, and this phase's claim is
         // about what ITS threads strand.

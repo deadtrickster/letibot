@@ -1,7 +1,6 @@
 //! `[queue] gate_in = "firecode"`: the gate's steps run inside a firecode VM over the gate's
 //! checkout, mounted read-only with nothing copied back. Deadlines, logs and verdicts are the
-//! ordinary gate's. A machine without a working firecode leaves the tip UNJUDGED; the steps are
-//! never run on the host instead.
+//! ordinary gate's; a machine without a working firecode leaves the tip UNJUDGED.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -78,11 +77,9 @@ pub const REMOTE_BIN: &str = "\"${FIRECODE_BIN:-firecode}\"";
 /// environment does not cross into the VM, so the list is made there.
 const VM_CHANGED: &str = "/tmp/letibot-gate-changed";
 
-/// [`launch_line`] with `bin` already shell-ready.
-///
-/// The `run` arm carries item 1's stamp: the gate's own owner (`letibot:gate-<key>:<pid>`), the
-/// project the work is in, and `--purpose ephemeral` - a gate's VM has nothing to keep and is
-/// discarded the moment its verdict is in.
+/// [`launch_line`] with `bin` already shell-ready. The `run` arm carries the gate's own owner
+/// (`letibot:gate-<key>:<pid>`), the project the work is in, and `--purpose ephemeral` - a gate's
+/// VM has nothing to keep and is discarded the moment its verdict is in.
 pub fn launch_with(bin: &str, step: &str, dir: &str) -> String {
     launch_with_subject(bin, step, dir, &super::gate::GateSubject::default())
 }

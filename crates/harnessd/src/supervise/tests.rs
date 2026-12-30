@@ -128,7 +128,7 @@ fn clock(ms: i64) -> Box<dyn Fn() -> i64 + Send + Sync> {
 }
 
 /// A pid that is alive is not the job - the identity is, and this is the whole reason
-/// the record carries one. Measured against this very process
+/// the record carries one.
 #[test]
 fn a_live_pid_is_not_the_job_when_the_identity_differs() {
     let me = std::process::id();
@@ -451,8 +451,7 @@ impl Probe for Silent {
 }
 
 /// A restart finds what is still running, from the store alone. The new supervisor is a new
-/// value with no memory of the old one - the records are all it has - and that is the whole point
-/// the daemon that wrote them is gone.
+/// value with no memory of the old one - the records are all it has.
 #[test]
 fn a_restart_adopts_the_live_jobs_and_buries_the_vanished_ones() {
     let s = store_with(&[
@@ -927,8 +926,8 @@ fn a_never_touch_process_survives_a_teardown_and_the_pattern_is_named() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The operator's own workload on THIS box is not ours to end either (FB) - the hole
-/// RH9 left open, closed.
+/// The operator's own workload on this box is not ours to end either - a never-touch process
+/// survives a teardown and a deadline.
 #[test]
 fn a_never_touch_process_on_this_box_survives_a_teardown_and_a_deadline() {
     let dir = std::env::temp_dir().join(format!("letibot-never-local-{}", std::process::id()));
@@ -1063,8 +1062,7 @@ fn stamp(home: &std::path::Path) -> letibot_tools::lifecycle::RemoteOwner {
 
 /// A placed session that runs every command in the foreground - no open process record in the
 /// store at all - still renews the lease on that host while its daemon is alive, or the host's
-/// pass reads its checkout as abandoned; a minute of ticks costs one round trip per host. An
-/// owner whose daemon is gone renews nothing: an abandoned home has to age out.
+/// pass reads its checkout as abandoned. An owner whose daemon is gone renews nothing.
 #[test]
 fn a_session_with_no_open_job_still_renews_the_lease_on_its_host() {
     let dir = std::env::temp_dir().join(format!(

@@ -1,29 +1,6 @@
-//! `--shadow-arm MODEL`: the operator-answered corpus through the SHADOW's permission path, twice.
-//!
-//! The permission ask spends most of its bytes in two places: the system prompt (one, doing two
-//! jobs, chosen by a marker inside the data) and the brief (`ModelBrief::render`, every section
-//! carrying its own caveat prose). `--compare` measures the guard's brief VARIANTS; this measures
-//! the shadow's ask - the prompt and the data together - against the same rows the operator
-//! answered, so a change to either is a number rather than an opinion.
-//!
-//! Two arms, one model, one snapshot of rows:
-//!
-//! * `before` is [`crate::shadow::legacy`]: the marker line, the one prompt, the full brief, and the
-//!   old question - *did the operator ask for this* - read with the old reader, so an allow that
-//!   cites nothing is counted apart.
-//! * `after` is what the tree does now: automode's block question, the block prompt, the slim brief.
-//!   An allow there is not an authorisation and cites nothing, so the two arms' allows are not the
-//!   same fact: the report says what each would have DONE with the call rather than comparing
-//!   verdicts.
-//!
-//! Every number is a fact about the call the daemon would have made: the prompt is built exactly
-//! as [`crate::shadow::oracle::ShadowOracle`] builds it, and the reply goes through
-//! [`crate::shadow::verdict::check`], which is where a block naming a category this build does not
-//! know dies.
-//!
-//! The store is opened as the daemon opens it. A `--store` DIRECTORY with a `--project` KEY is the
-//! split set - `shared.db` plus `projects/<key>.db` - because a row's session is in the shared file
-//! and its adjudications are in the project's, and a single-file open finds neither.
+//! `--shadow-arm MODEL`: the operator-answered corpus through the SHADOW's permission path, twice:
+//! `before` is the legacy prompt and reader, `after` is automode's block question and slim brief.
+//! The store is opened as the daemon opens it, so a split `--store` directory finds its sessions.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -38,9 +15,9 @@ use crate::shadow::{Job, prompts};
 
 use super::access_by_tool;
 
-/// How long one replayed call may take. The daemon's own permission budget is 2.5 s because it
-/// sits in the tool path; a measurement has no turn behind it, and a provider's TLS round trip
-/// plus a long brief is allowed the room the answer needs.
+/// How long one replayed call may take: the daemon's permission budget sits in the tool path, but
+/// a measurement has no turn behind it, so a provider's TLS round trip plus a long brief gets the
+/// room the answer needs.
 pub const DEADLINE: Duration = Duration::from_secs(60);
 
 /// One arm: a prompt and a brief, fixed at the commit that measured them.
@@ -105,8 +82,7 @@ impl Said {
     }
 
     /// A verdict the check accepted, as opposed to a reply that never became one. Agreement is
-    /// measured over these rows only: a void is no answer, and counting it as one would let a
-    /// smaller prompt earn accuracy by failing to answer at all.
+    /// computed over these rows only: counting a void as an answer would reward failing to answer.
     pub fn is_verdict(&self) -> bool {
         matches!(
             self,
@@ -219,7 +195,7 @@ impl Report {
     }
 
     /// Calls this arm would have taken to the operator that they had already approved: the cost of
-    /// asking, measured on the one sample that can measure it.
+    /// asking, counted on the one sample that can show it.
     pub fn needless_asks(&self) -> Vec<&Row> {
         self.rows
             .iter()
@@ -383,12 +359,8 @@ impl Report {
 }
 
 /// Replay `answered` through one arm, on `model`. `rows_to_replay` takes the snapshot once, so
-/// two arms judge the same calls while the store is being written underneath them.
-///
-/// `db` is the store AS THE DAEMON OPENS IT: a `--store` directory with a `--project` key is the
-/// split set, and a row's session lives in `shared.db` while its adjudications live in
-/// `projects/<key>.db`. Opening one file by path found no session for any row and skipped the whole
-/// sample as "the session's workspace is not in this store".
+/// two arms judge the same calls while the store is written underneath them. `db` is the store as
+/// the daemon opens it, so a split `--store` directory finds each row's session in `shared.db`.
 pub fn replay(
     cfg: &Config,
     db: &Store,
@@ -417,7 +389,7 @@ pub fn replay(
         skipped: Vec::new(),
         owned: owned_skips(db),
     };
-    // Oldest first, so each row is measured against the answers that preceded it - the same order
+    // Oldest first, so each row is judged against the answers that preceded it - the same order
     // `replay_rows` uses, and the reason `--compare` reads one snapshot.
     let mut answered = answered;
     answered.reverse();
@@ -443,10 +415,9 @@ pub fn replay(
         let mut brief = ModelBrief::new(&req, &reading);
         brief.examples = req.examples.clone();
         let witness = brief.adjudicable().is_some();
-        // The two arms ask DIFFERENT QUESTIONS, so the data and the reader both travel with the arm:
-        // the before arm is the old ask (an allow must cite the operator) read by the old reader; the
-        // after arm is automode's block question read by the block reader, where an allow cites
-        // nothing and a block names a category.
+        // The two arms ask DIFFERENT QUESTIONS, so the data and reader both travel with the arm:
+        // the before arm's allow must cite the operator, the after arm's block names a category and
+        // its allow cites nothing.
         let (system, data, block) = match report.arm.before {
             true => (
                 crate::shadow::legacy::PROMPT.to_string(),
@@ -502,9 +473,8 @@ pub fn replay(
 }
 
 /// The answered calls in the corpus that never reached a model because the session owned them:
-/// `verdict_by` is `gate:owned`, which is the ownership screen's own name for the decision, so the
-/// count needs no column of its own. Every row is named, because "a screen nobody can read" is the
-/// same defect as a prompt nobody measured.
+/// `verdict_by` is `gate:owned`, the ownership screen's own name for the decision. Every row is
+/// named, because a screen nobody can read is the same defect as a prompt nobody measured.
 pub fn owned_skips(db: &Store) -> Vec<(String, String)> {
     let Ok(rows) = db.corpus(false, 100_000) else {
         return Vec::new();
@@ -556,9 +526,9 @@ mod tests {
         assert_eq!(s.p90, 10, "index 9 of ten is the ninetieth");
     }
 
-    /// Agreement is measured over the rows where a verdict came back: a void is no answer, and
-    /// counting it as one would let a smaller prompt earn accuracy by failing to answer at all.
-    /// The one fault is an allow on a call the operator refused, and it is named.
+    /// Agreement is computed over the rows where a verdict came back: a void is no answer, and
+    /// counting it as one would let a smaller prompt earn accuracy by failing to answer. The one
+    /// fault is an allow on a call the operator refused, and it is named.
     #[test]
     fn agreement_counts_verdicts_and_a_false_allow_is_the_one_fault() {
         let r = report(vec![

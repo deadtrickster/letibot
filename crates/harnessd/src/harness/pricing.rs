@@ -1,12 +1,6 @@
 //! The door's published price window, as this session is shown and told it: the `models.price`
-//! row a head draws in the model segment and in the picker, and one hub warning each time the
-//! window turns.
-//!
-//! The hours are the provider's own data ([`letibot_provider::pricing`]), never a rule of this
-//! tree: a door whose pricing has no time-of-day windows is `flat`, and a record that cannot be
-//! read says so rather than passing for cheap. A plan's own windows - how much is spent, when the
-//! plan resets - are [`super::usage`]'s and are never mixed into this: one is a price of a door,
-//! the other a limit of a plan.
+//! row a head draws, and one hub warning each time the window turns. The hours are the provider's
+//! own data; a plan's own windows are [`super::usage`]'s and are never mixed into this.
 
 use super::*;
 use crate::harness::usage::local_offset_s;
@@ -45,18 +39,9 @@ impl Harness {
         }
     }
 
-    /// Say the window if it has turned, once per turn, and keep the published row in step. Called
-    /// on the idle pass and at a round boundary - the two places a session can be told anything
-    /// without landing a row between a call and its result.
-    ///
-    /// **What is remembered is the STATE, never the words.** The words are a rendering of it: the
-    /// clock names a weekday while the end is more than a day away and only the hour once it is
-    /// nearer, so a window longer than a day - deepseek's weekend off-peak runs 63 hours - renders
-    /// two ways while it stands. Keyed on the words, that threshold was read as a turn and the
-    /// session was told `off-peak started` a second time, fifteen hours after it started.
-    ///
-    /// The first look of a daemon's life records the state and says nothing: a session that opened
-    /// in the middle of a window was not told it "started".
+    /// Say the window if it has turned, once per turn, and keep the published row in step; called
+    /// on the idle pass and at a round boundary. What is remembered is the STATE, not the words: a
+    /// window longer than a day renders two ways, so the words would read a threshold as a turn.
     pub(crate) fn flush_price(&self) {
         let now = self.limit_now_ms();
         let door = self.price_door();

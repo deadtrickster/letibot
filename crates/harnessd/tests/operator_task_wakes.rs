@@ -81,8 +81,8 @@ fn session(tag: &str) -> (TempDir, Config, Parts) {
     cfg.seat = Seat::Leticode;
     cfg.http_retries = 0;
     // A window, because a child is planned against one - a spawn with no window is refused by
-    // name, and this session has never measured a server (`local_window` is `None` outside the
-    // daemon), so the number here is what `runs_on_the_parents_model` falls back to.
+    // name, and this session has no server's window (`local_window` is `None` outside the daemon),
+    // so the number here is what `runs_on_the_parents_model` falls back to.
     cfg.context_window = Some(32_768);
     cfg.store = Some(store);
     cfg.session_id = session_id;

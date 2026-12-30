@@ -1,6 +1,5 @@
-//! A verbatim `/reseat` keeps the provider's measurement, so a restart can still read the
-//! ledger in the provider's units. A `/reseat` forks the conversation onto the new prompt
-//! with every row carried, and it must not clear the stored measurement.
+//! A verbatim `/reseat` forks the conversation onto the new prompt with every row carried and
+//! keeps the provider's stored measurement, so a restart can still read the ledger in its units.
 
 use letibot_harnessd::config::{Config, ProviderConfig};
 use letibot_harnessd::{Dialect, Harness, Parts};

@@ -1,10 +1,6 @@
-//! The file's `subagent_model` answers at the SPAWN, not once at the daemon's start.
-//!
-//! Measured on arangodb1: the operator moved `subagent_model` from `deepseek` to
-//! `darwin/darwin-180b` in `~/.config/letibot/leticode.toml`, and two running daemons kept
-//! spawning children on `deepseek`. The spawn read `base.leticode`, which `cli.rs` merges from the
-//! files once at start; the reference says only `[gc]`, `[docker]`, `[firecode]` and `[memory]`
-//! need a restart.
+//! The file's `subagent_model` answers at the SPAWN, not once at the daemon's start: the spawn reads
+//! `base.leticode`, which `cli.rs` merges from the files once at start, though the reference says
+//! only `[gc]`, `[docker]`, `[firecode]` and `[memory]` need a restart.
 
 use crate::harness::children::HarnessTaskRunner;
 use letibot_sessionlog::event::SessionEvent;

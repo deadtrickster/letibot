@@ -1,7 +1,6 @@
 //! A session no person answers moves onto the current prompt before its turn; the operator's own
 //! session keeps the card. A change to the standing notes does neither: the turn names it, and the
-//! section folds in at the next base rebuild. Byte vocabulary, temp stores, a provider that answers
-//! without a server.
+//! section folds in at the next base rebuild.
 
 use super::*;
 
@@ -520,10 +519,9 @@ fn the_next_base_rebuild_folds_the_note_in() {
     assert_eq!(notes_rows(&h).len(), said, "folded once, not said again");
 }
 
-/// The change that must still re-seat, named: message 0's INSTRUCTIONS, outside the notes section.
-/// A tail row cannot replace them - the model would be following two sets of rules at once, and the
-/// prompt is the one place this tree puts a rule. The note that moved in the same breath rides that
-/// fork, which is the fold, and there is no second re-seat.
+/// The change that must still re-seat: message 0's INSTRUCTIONS, outside the notes section.
+/// A tail row cannot replace them - the model would be following two sets of rules at once. The
+/// note that moved in the same breath rides that fork, so there is no second re-seat.
 #[test]
 fn a_change_outside_the_notes_still_reseats_and_carries_them_in() {
     let dir = Scratch::new("note-and-rule");

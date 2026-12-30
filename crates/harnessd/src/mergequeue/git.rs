@@ -1,9 +1,6 @@
 //! Git, as the queues use it: every command is one `git -C <dir> …` with git's own words on
-//! failure.
-//!
-//! The primitives a removal rests on - the three-valued [`Proof`], the worktree rail under
-//! `git worktree remove`, and the `git` door - live in `letibot_tools::git`, because `letibot gc`
-//! removes the same trees from a crate below this one. Re-exported here, so there is one check.
+//! failure. The primitives a removal rests on - [`Proof`], the worktree rail and the `git` door -
+//! live in `letibot_tools::git`, re-exported here so there is one check.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -16,10 +13,9 @@ pub use letibot_tools::git::{
     uncommitted_work, words,
 };
 
-/// The change a head carries over `onto`, as one patch id - what tells *the branch was rebased*
-/// from *the branch moved*. The diff runs from the merge base to `head`, so two heads carrying one
-/// change over different bases answer the same id. Whitespace is part of the change: `--verbatim`,
-/// because `--stable` alone reads `rm -rf "$D"/tmp` and `rm -rf "$D"/ tmp` as one patch.
+/// The change a head carries over `onto`, as one patch id - what tells the branch was rebased from
+/// the branch moved. The diff runs from the merge base to `head`, so two heads carrying one change
+/// over different bases answer the same id; `--verbatim` keeps whitespace part of the change.
 pub fn change_id(dir: &Path, onto: &str, head: &str) -> Option<String> {
     let base = git(dir, &["merge-base", onto, head]).ok()?;
     let diff = git(dir, &["diff", "--binary", base.trim(), head]).ok()?;
@@ -50,11 +46,8 @@ pub fn change_id(dir: &Path, onto: &str, head: &str) -> Option<String> {
 }
 
 /// Where `head` and `onto` part company: `git merge-base onto head`, the commit a diff of `head`
-/// against `onto` RUNS FROM. This is not the row's `base_sha`, which is the same question asked
-/// once at enqueue and never asked again: once the target has taken commits of its own under the
-/// branch, the two answers differ, and only this one names the branch's own work. `None` when git
-/// cannot name it (no common ancestor, or either sha is gone), which is the case a caller falls
-/// back on the row's field for.
+/// against `onto` RUNS FROM. This is not the row's `base_sha`, asked once at enqueue: once the
+/// target has taken commits under the branch the answers differ. `None` when git cannot name it.
 pub fn merge_base(repo: &Path, onto: &str, head: &str) -> Option<String> {
     if head.trim().is_empty() || onto.trim().is_empty() {
         return None;
@@ -934,15 +927,8 @@ fn gh_authenticated() -> bool {
 }
 
 /// A fresh clone of the branch alone at `head` - what a VM is booted on instead of the workspace
-/// with history, so `git diff base...head` works inside.
-///
-/// One tree per attempt, named by a rename: `stem` is the row's own stem and the tree made here is
-/// `stem-<pid>-<n>`, returned because the caller must know which tree this attempt got. The clone
-/// is written to `.<name>.tmp` beside it and renamed on, so a reader sees no tree or a complete one.
-///
-/// Nothing is ever removed here: a row re-seated while its previous reviewer is alive must not
-/// have its tree removed mid-clone. The token is `<pid>-<n>` because the reviewer's handle does
-/// not exist yet, and the pid is the one fact about a tree another process can check.
+/// with history, so `git diff base...head` works inside. One tree per attempt, named by a rename,
+/// written to `.<name>.tmp` and renamed on. Nothing is removed here: a reviewer may still be alive.
 pub fn clone_branch(repo: &Path, branch: &str, head: &str, stem: &Path) -> Result<PathBuf, String> {
     let parent = stem.parent().unwrap_or(Path::new(""));
     if !parent.as_os_str().is_empty() {

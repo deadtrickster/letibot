@@ -71,8 +71,7 @@ fn a_command_turn_runs_on_its_model_with_its_tools_and_the_next_turn_does_not() 
     cfg.permission = Vec::new();
     // The session's own model is a provider on a dead port, so it answers nothing and a round that
     // reaches the fake went to the command's model. A provider, not the daemon's own server: a
-    // byte-vocabulary daemon (the default build) refuses to switch back to local, and the put-back
-    // is what this test ends on.
+    // byte-vocabulary daemon refuses to switch back to local, and the put-back ends this test.
     cfg.provider = Some(ProviderConfig {
         name: "dead".into(),
         model: Some("m".into()),
@@ -135,8 +134,7 @@ fn a_command_turn_runs_on_its_model_with_its_tools_and_the_next_turn_does_not() 
     });
     // The turn is on the session's own model, which answers nothing: the fact that decides it is
     // the turn's own start naming it, on the session's log - waiting for the fake would only
-    // re-prove that a request never reached it. The LAST start is the plain turn's: a `TurnStarted`
-    // goes out once per round, and the command turn's rounds came first.
+    // re-prove that a request never reached it. The LAST start is the plain turn's.
     wait_until("the plain turn to start on the session's own model", || {
         hub.retained()
             .iter()

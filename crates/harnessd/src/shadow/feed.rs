@@ -94,10 +94,8 @@ pub fn rows_of(items: &[TranscriptItem], from: usize) -> Vec<Row> {
 }
 
 /// Every row fed so far, shared by the jobs. Bounded: the oldest rows go once the log holds more
-/// than `cap` bytes, and a job that had not sent them yet starts at the oldest kept. The newest
-/// row the operator wrote is the one exception: it is held aside when the cap evicts it, because
-/// the permission check asks what the operator asked for and a mirror of the work alone cannot
-/// answer that.
+/// than `cap` bytes. The newest operator row is held aside when the cap evicts it, because the
+/// permission check asks what the operator asked for.
 #[derive(Debug)]
 pub struct Log {
     base: usize,

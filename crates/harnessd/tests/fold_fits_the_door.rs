@@ -1,14 +1,6 @@
-//! A fold the door it asked refuses for length.
-//!
-//! A session that grew on a wide model and was switched to a narrow one carries the WIDE model's
-//! measurement: `planning_window` converts the new window with the ratio the old model measured, so
-//! the fold it plans is sized for a door that is no longer answering. The field case held 718528
-//! tokens on a 1M model, moved to a 262144 one, and asked that door for 265432 - refused, `http
-//! 400`, the same request six times, and the child stopped.
-//!
-//! The door answers such a request with two numbers of its own (`exceed_context_size_error`,
-//! `n_prompt_tokens`, `n_ctx`). The fold's next plan is sized by them, and a fold that cannot be
-//! sized is given up on inside a bound - never re-asked.
+//! A fold the door it asked refuses for length: a session switched to a narrow model carries the
+//! wide one's measurement, so the fold is planned for a door no longer answering. The door's own
+//! counts size the next plan, and a fold that cannot be sized is given up on inside a bound.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -166,9 +158,8 @@ fn answer(mut stream: TcpStream, door: &Door) -> std::io::Result<()> {
 }
 
 /// What the door counts a request's prompt as: every word of every message and the tool schemas it
-/// carries, at this door's own density. `per_mille` of 4000 is one token per byte, which is what
-/// this box's byte vocabulary counts - so a door at 4000 and the ledger agree, and a denser one is
-/// a different tokenizer reading the same text.
+/// carries, at this door's own density. `per_mille` of 4000 is one token per byte, so a door at 4000
+/// and the ledger agree.
 fn prompt_tokens(body: &str, per_mille: u64) -> u64 {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(body) else {
         return (body.len() as u64) * per_mille / 4000;

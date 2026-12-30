@@ -1,8 +1,6 @@
-//! `/remote-control`: expose this session to the head API (LibreChat), or take it down.
-//!
-//! The flag is the session's own row (`session.remote_control`, v74), off by default and never
-//! copied to a child: a child's row is its own. The head sees the state as a settings row, which
-//! is what draws the mark on its status line; the head API reads the row from the store.
+//! `/remote-control`: expose this session to the head API (LibreChat), or take it down. The flag is
+//! the session's own row (`session.remote_control`, v74), off by default and never copied to a
+//! child; the head sees the state as a settings row, and the head API reads it from the store.
 
 use letibot_sessionlog::protocol::{REMOTE_CONTROL_KEY, SettingRow};
 

@@ -1,7 +1,6 @@
 //! Every refusal a model API sent, kept whole in the session's own log: the status, the answer's
-//! headers and every byte of its body. A provider's code names no field - GLM's `1210` is "Invalid
-//! API parameter" and nothing else - so the body is the only thing that says which parameter it
-//! objected to, and a record kept from the projection to a message loses exactly that.
+//! headers and every byte of its body. A provider's code names no field, so the body is the only
+//! thing that says which parameter it objected to, and a record kept from a message loses that.
 
 use std::path::Path;
 

@@ -288,9 +288,7 @@ impl OneShot {
 
     /// Wait until the daemon has said it heard the first signal - [`STOP_LINE`], which the stop
     /// thread writes as it enters its grace loop. That is the readiness signal for the second
-    /// Ctrl-C: the window it must land in opens here and closes when the process goes, and the
-    /// signal pipe has held every signal the grace loop has not read yet, so any delivery inside
-    /// the window is collected.
+    /// Ctrl-C: the window it must land in opens here and closes when the process goes.
     fn wait_for_the_stop(&mut self) -> Duration {
         let started = Instant::now();
         while started.elapsed() < CTRL_C_BUDGET {

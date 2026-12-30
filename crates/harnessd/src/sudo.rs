@@ -180,10 +180,8 @@ fn says_kept(why: &str) {
 }
 
 /// `secret NAME [for-text]` — the door for anything that is not `sudo`, `ssh` or `git`.
-///
 /// A shim rather than a shell function: a function needs an rc file read by the shell a session
-/// runs, and a session's shell is `sh -c`. `--keep 15m` because a value asked for by name is a
-/// value the command expects to reuse; the person still chooses on the card.
+/// runs, and a session's shell is `sh -c`. `--keep 15m`: a named value is one the command reuses.
 fn write_secret_shim(path: &Path, helper: &Path) -> Result<(), String> {
     let body = format!(
         "#!/bin/sh\n\
@@ -258,10 +256,9 @@ fn write_copy_shim(
     write_if_changed(path, &body)
 }
 
-/// Write an executable script only when its bytes would change, and do not return until it can
-/// be exec'd: "written, chmod'd and renamed into place" is not the same thing, because `execve`
-/// answers `ETXTBSY` for a file any process holds open for writing, and this daemon forks
-/// constantly.
+/// Write an executable script only when its bytes would change, and do not return until it can be
+/// exec'd: `execve` answers `ETXTBSY` for a file any process holds open for writing, and this
+/// daemon forks constantly.
 fn write_if_changed(path: &Path, body: &str) -> Result<(), String> {
     if std::fs::read_to_string(path).ok().as_deref() == Some(body) {
         return Ok(());

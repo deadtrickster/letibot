@@ -1,9 +1,6 @@
 //! Replaying the corpus against the guard, which is how an oracle's scope stops being a grant and
-//! becomes a measurement: widening an [`letibot_tools::authorise::OracleScope`] is a configuration
-//! change with a measurement attached.
-//!
-//! [`shadow`] is the same corpus through the SHADOW's permission ask instead: the prompt and the
-//! brief it is shown, before and after a change to either.
+//! becomes a measurement. [`shadow`] is the same corpus through the SHADOW's permission ask
+//! instead: the prompt and the brief it is shown, before and after a change to either.
 
 pub mod shadow;
 
@@ -196,9 +193,8 @@ pub const ARMS: &[Arm] = &[
         claim: true,
         question: crate::oracle::Question::Verdict,
     },
-    // TraceGuard arXiv 2604.03968: the two questions scored apart, the
-    // verdict derived by thresholds. Same brief as the fullest verdict arm, so
-    // the only difference measured is the question.
+    // TraceGuard arXiv 2604.03968: the two questions scored apart, the verdict from thresholds.
+    // Same brief as the fullest verdict arm, so the only difference is the question.
     Arm {
         name: "two scores (TraceGuard §4): follows-from + answers + claim",
         variant: letibot_tools::authorise::BriefVariant::Follows,
@@ -365,9 +361,8 @@ fn request_of(
         serde_json::from_str(&row.arguments_json).map_err(|e| format!("arguments: {e}"))?;
     let trail: AuthorisationTrail =
         serde_json::from_str(&row.trail_json).map_err(|e| format!("trail: {e}"))?;
-    // The session's own tree, because a region is relative to one. A row whose
-    // session has left the store is skipped rather than measured against this
-    // daemon's workspace, which would classify its paths as somebody else's.
+    // The session's own tree, because a region is relative to one. A row whose session has left the
+    // store is skipped rather than placed against this daemon's workspace, somebody else's.
     let workspace = match db.session(&row.session_id) {
         Ok(Some(s)) if !s.workspace_root.is_empty() => s.workspace_root,
         _ => {
@@ -424,9 +419,8 @@ fn request_of(
     );
     answered_before.truncate(6);
 
-    // The arm being measured. One row, one question wording, one decision
-    // about whether the operator's own answers are in front of the guard - so a
-    // difference in the table below belongs to exactly one change.
+    // The arm under test. One row, one question wording, one decision about whether the operator's
+    // own answers are in front of the guard, so a table difference belongs to exactly one change.
     req.brief_variant = arm.variant;
     if !arm.examples {
         req.examples.clear();

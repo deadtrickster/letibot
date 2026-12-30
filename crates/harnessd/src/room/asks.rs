@@ -1,11 +1,6 @@
 //! The room's asks, as rows on this session's board and as the answers that release them - the
-//! pass that runs beside the reminders' one, every five seconds.
-//!
-//! A question is not a message: `room ask` (through `todo_write`'s `wait_on`) makes the room hold an
-//! ask, and the room is the only place it ends. So one half of this pass turns the asks OF this
-//! session into rows it is nagged for, and the other half turns the asks BY it into the settled rows
-//! and the operator cards that its own plan is waiting for. Nothing here opens a socket: it is the
-//! decision, over two lists of `AskView`, and the harness does the waiting.
+//! pass beside the reminders' one, every five seconds. One half nags this session for the asks it
+//! holds, the other settles the asks it is asked; no socket, just two `AskView` lists.
 
 use std::collections::BTreeSet;
 

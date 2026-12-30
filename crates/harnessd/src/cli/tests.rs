@@ -1080,8 +1080,7 @@ fn a_default_that_names_a_door_goes_on_provider_as_written() {
 
 /// A catalogue carrying deepseek's two models and a providers.toml that holds its key, both in
 /// their own directory under `dir`. The windows are larger than the vendored floor's, which `load`
-/// merges under any file: an equal window would let the snapshot's own models decide the rule. The
-/// caller pins the catalogue because `EnvGuard` is not reentrant.
+/// merges under any file; the caller pins the catalogue because `EnvGuard` is not reentrant.
 fn door_fixture(
     dir: &TempDir,
     name: &str,
@@ -1715,9 +1714,8 @@ fn a_session_with_no_rows_is_hidden_from_the_listing_and_kept_in_the_tsv() {
     );
 }
 
-/// A row's name is cut to what fits the terminal, and the column is measured over the rows a
-/// listing PRINTS. Measured over the whole store it was the longest brief on the box: 350-column
-/// rows that wrapped to three lines each.
+/// A row's name is cut to what fits the terminal, and the column is computed over the rows a
+/// listing PRINTS; over the whole store one long brief widened every column.
 #[test]
 fn a_long_name_is_cut_to_the_terminal_and_never_widens_the_column() {
     let (store, _d) = store_with(&[]);
@@ -1925,8 +1923,7 @@ fn a_folder_draws_its_newest_rows_and_counts_the_rest() {
 }
 
 /// A folder that is no longer on this disk is not a place to scan: its rows can still be resumed
-/// by id, and `--all` draws them, so the plain listing counts them in ONE line. The Mac's listing
-/// spent 124 of its 407 lines on the headers of folders nobody can open.
+/// by id, and `--all` draws them, so the plain listing counts them in ONE line.
 #[test]
 fn a_folder_that_no_longer_exists_is_one_line_and_not_a_block() {
     let (store, d) = store_with(&[]);
@@ -2072,9 +2069,8 @@ fn the_newest_folders_are_drawn_and_the_rest_are_counted() {
     );
 }
 
-/// The Mac's own listing, after `gc --archive-settled` put 1601 sessions away: 125 folders, 62 of
-/// them worktrees no longer on the disk, this folder holding 9 rows and 148 rows spread over the
-/// others. It was 407 lines in 125 blocks. A 140-column, 50-line terminal is the whole point.
+/// A store with many folders and rows spread over them fits a fifty-line, 140-column screen: the
+/// gone worktrees collapse to one line and each folder keeps its own block.
 #[test]
 fn the_mac_shaped_listing_fits_a_fifty_line_screen() {
     let (store, d) = store_with(&[]);
@@ -2355,9 +2351,8 @@ fn show_session_prints_one_fact_per_line_and_the_archive_reason() {
 }
 
 /// The operator's rules for reopening a package a seat started - not closed, not landed, an owner
-/// that is live - read off the owner row and nothing else, because that row is the only place the
-/// two facts live. Nothing to obey is `None`: a session older than the lifecycle rows, or one whose
-/// owner was never recorded, is reopened exactly as it always was.
+/// that is live - read off the owner row and nothing else. Nothing to obey is `None`: a session
+/// older than the lifecycle rows, or one whose owner was never recorded, reopens as it always did.
 #[test]
 fn reopen_refusal_reads_the_owners_row_and_nothing_else() {
     use letibot_tokencore::store::{OwnerKind, OwnerRow, OwnerState, SessionRecord};
@@ -2481,8 +2476,7 @@ fn ended(store: &letibot_tokencore::store::Store, session: &str, handle: &str) {
 
 /// A store file of this test's own, answered as (its directory, the file). A record is opened on
 /// it per site rather than shared: `Store` is not `Clone`, and two `Store::open`s of one path are
-/// one connection in this process - so the row a thread writes is the row the loop reads, in the
-/// order the watcher itself writes and rings in.
+/// one connection in this process, so the row a thread writes is the row the loop reads.
 fn a_store(tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {
     let dir = letibot_sessionlog::testing::scratch(&format!("letibot-oneshot-{tag}"));
     std::fs::create_dir_all(&dir).expect("the scratch dir");
@@ -2662,10 +2656,9 @@ fn a_taken_name_names_the_way_out() {
     );
 }
 
-/// A platform with no cgroups says nothing about them. The Mac's `rooms.log` carried `memory caps
-/// OFF` 190 times - one per start of a daemon the manager respawns - which is a fact of the
-/// platform and not of that start. The Linux answer is three lines, in `cap_lines`' body; a test
-/// does not ask for them, because `delegate_memory`'s probe moves this process into a cgroup leaf.
+/// A platform with no cgroups says nothing about them: a daemon the manager respawns would say it
+/// again at every start, a fact of the platform and not of that start. A test does not ask for
+/// the Linux answer, because `delegate_memory`'s probe moves this process into a cgroup leaf.
 #[test]
 fn a_platform_with_no_cgroups_has_no_cap_lines_to_say() {
     assert!(

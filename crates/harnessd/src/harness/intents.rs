@@ -1,7 +1,6 @@
-//! The harness's half of `pending_intent` (`letibot_tokencore::store::intents`): which rows this
-//! session's transcript is the delivery of an intent, and the mark each carries into the store. A
-//! mark is written in the commit that stores its row, so a daemon that dies between the two writes
-//! neither - see [`Marks`].
+//! The harness's half of `pending_intent`: which rows this session's transcript is the delivery
+//! of an intent, and the mark each carries into the store. A mark is written in the commit that
+//! stores its row, so a daemon that dies between the two writes neither - see [`Marks`].
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};

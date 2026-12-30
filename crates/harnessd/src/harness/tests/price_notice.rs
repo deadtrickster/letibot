@@ -104,9 +104,8 @@ fn a_door_with_no_windows_is_flat() {
 }
 
 /// The row a session actually publishes names the door IT is metered by, and the daemon's own server
-/// beside it. That pair is what a head names a price from: `TurnStarted.model` is the bare alias
-/// (`deepseek-flash`), so a head that read the segment itself found `local`'s `flat` in this very row
-/// while `deepseek`'s window sat next to it.
+/// beside it: `TurnStarted.model` is the bare alias, so a head that read the segment itself found
+/// `local`'s `flat` in this very row while `deepseek`'s window sat next to it.
 #[test]
 fn the_row_names_the_door_this_session_is_metered_by() {
     let dir = scratch("doors");
@@ -168,11 +167,9 @@ fn each_turn_of_the_window_is_said_once() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The weekend's off-peak runs Friday 10:00 to Monday 01:00 - sixty-three hours, and a rendering
-/// that names the weekday and then, on Sunday, only the hour. **One start, however the words move:**
-/// the notice is keyed on the state, so the clock's own threshold is not a turn and does not announce
-/// a start that happened a day and a half earlier. This is the count the brief asks for, across a
-/// window longer than a day, on the branch's own record.
+/// The weekend's off-peak runs Friday 10:00 to Monday 01:00, and a rendering names the weekday and
+/// then, on Sunday, only the hour. One start, however the words move: the notice is keyed on the
+/// state, so the clock's own threshold is not a turn.
 #[test]
 fn a_weekend_is_said_once_however_its_words_are_rendered() {
     let dir = scratch("weekend");

@@ -68,7 +68,7 @@ impl Session {
 
 /// What a pane's scope is capped by, PER SESSION like a `bash` call's: the box's `[memory]` under
 /// the user's and the project's. A pane is somebody at a keyboard who cannot be asked, so it runs
-/// at the CEILING - the default is a model call's 64 MiB, and it killed `sudo apt install` there.
+/// at the CEILING - the most a call may take unasked, not the default a model call gets.
 #[derive(Clone)]
 pub struct PaneMemory {
     /// The box-wide numbers, `providers.toml`'s `[memory]`.
@@ -89,8 +89,8 @@ impl PaneMemory {
     }
 
     /// The cap a pane in `workspace` runs under, or `None` on a box with no memory controller to
-    /// hold one - the same answer `bash` gives there, so the two cannot disagree about what
-    /// *capped* means on this machine. The policy's CEILING: the most a call may take unasked.
+    /// hold one - the same answer `bash` gives there, so the two cannot disagree about what capped
+    /// means. The policy's CEILING: the most a call may take unasked.
     fn bytes(&self, workspace: &Path) -> Option<u64> {
         // One read of what is free, handed to the resolver: a fraction must mean the same bytes to
         // the policy and to the number written on the scope, and two reads are two moments.
@@ -972,8 +972,7 @@ mod tests {
     }
 
     /// A pane is capped at what a call may take WITHOUT asking, and the number is on the scope
-    /// before the program starts. Not the default: that is a model call's 64 MiB, and at it
-    /// `sudo apt install` in a pane died at *Solving dependencies*.
+    /// before the program starts. Not the default a model call gets.
     #[test]
     fn a_pane_is_capped_at_what_a_call_may_take_without_asking() {
         let Some(_) = letibot_tokencore::apparatus::present(

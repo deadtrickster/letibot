@@ -1,10 +1,6 @@
-//! A `hosting = "self"` door that refuses a connection is usually our own server restarting,
-//! so a refused connection is retried briefly (three tries over five seconds) and answers
-//! when the door comes back inside that bound. A cloud door keeps the fail-fast.
-//!
-//! An outage is probed quickly at first and then every few seconds, up to half an hour in total,
-//! and the waiting is said once as a notice, not per attempt. The round is sent again only once the
-//! door answers its probe.
+//! A `hosting = "self"` door that refuses a connection is usually our own server restarting, so a
+//! refused connection is retried briefly; a cloud door keeps the fail-fast. An outage is probed
+//! quickly then every few seconds, and the waiting is said once as a notice, not per attempt.
 
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};

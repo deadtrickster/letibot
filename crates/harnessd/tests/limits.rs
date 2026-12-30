@@ -31,9 +31,9 @@ const LIMIT_BODY: &str = "{\"error\":{\"message\":\"Usage limit reached for 5 ho
 /// A limit with no instant at all: the ladder's, then the long beat's.
 const NO_INSTANT_BODY: &str = "{\"error\":{\"message\":\"Rate limit reached\"}}";
 
-/// The clock every scenario starts at, Unix millis - fixed, so a park of five minutes is measured
-/// without sleeping through it. Every wall clock a refusal below names is after the fixed clock it
-/// is read against, so the box's own date never reads one of them as past.
+/// The clock every scenario starts at, Unix millis - fixed, so a park is measured without sleeping
+/// through it. Every wall clock a refusal below names is after this clock, so the box's own date
+/// never reads one as past.
 const T0: u64 = 1_794_000_000_000;
 
 /// The environment and `providers.toml` are process-wide, and every scenario writes its own: one at
@@ -252,10 +252,9 @@ fn config(
     cfg.http_retries = 0;
     cfg.limit_retry_wait = Duration::from_millis(20);
     cfg.limit_retry_rounds = 2;
-    // And the ladder BEHIND them is off: a scenario whose round fails on a refused connection (a
-    // stub that is not there, a refusal with no fallback left) is re-taken after each of the daemon's
-    // endpoint waits, which are minutes, so what these tests mean to happen at once parks for hours
-    // instead. Empty = no rungs.
+    // And the ladder BEHIND them is off: a scenario whose round fails on a refused connection is
+    // re-taken after each of the daemon's endpoint waits, so what these tests mean to do at once
+    // parks for hours. Empty = no rungs.
     cfg.endpoint_waits = Vec::new();
     // A park waits for the reset alone unless a scenario is about the early re-tries.
     cfg.limit_probe = Vec::new();
@@ -310,8 +309,8 @@ fn open<'a>(parts: &'a Parts, cfg: Config) -> (Sessions<'a>, Arc<letibot_session
     (sessions, hub, id)
 }
 
-/// The whole first scenario: a limit with an instant parks the session, the plan-check goes
-/// silent, and the same turn resumes at the reset - measured on a clock the test moves.
+/// The whole first scenario: a limit with an instant parks the session, the plan-check goes silent,
+/// and the same turn resumes at the reset - on a clock the test moves.
 #[test]
 fn a_limit_with_a_reset_parks_the_session_and_the_same_turn_resumes_at_the_reset() {
     let _alone = alone();
@@ -530,10 +529,9 @@ fn a_switch_moves_the_turn_to_the_fallback_and_back_after_the_reset() {
     );
 }
 
-/// The turn that hits a limit whose reset is past `wait_if_within` is not the turn that
-/// ends. The round that met the `429` is asked again on the fallback INSIDE that turn, so an
-/// unwatched package carries on by itself: nothing is published as a failed turn, and the
-/// fallback is sent the operator's own ask rather than a notice opening a second turn.
+/// The turn that hits a limit whose reset is past `wait_if_within` is not the turn that ends. The
+/// round that met the `429` is asked again on the fallback INSIDE that turn, so an unwatched run
+/// carries on by itself, and the fallback gets the operator's own ask.
 #[test]
 fn a_limits_move_re_runs_the_round_on_the_fallback_in_the_same_turn() {
     let _alone = alone();
@@ -897,8 +895,8 @@ fn a_429_naming_a_wall_clock_and_a_window_parks_for_the_window() {
     assert!(answered(&hub));
 }
 
-/// A weekly limit as a provider words it: a wall clock and no window. T0 is Fri 2026-11-06
-/// 21:20:00 UTC, so the reset is three and a half days out - past the park's six-hour bound.
+/// A weekly limit as a provider words it: a wall clock and no window. Its reset is three and a half
+/// days out from T0 - past the park's six-hour bound.
 const WEEKLY_BODY: &str = "{\"error\":{\"message\":\"Weekly/Monthly Limit Exhausted. Your limit \
                            will reset at 2026-11-10 14:00:00.\"}}";
 
@@ -2384,10 +2382,8 @@ fn byte_config(
     (cfg, handle)
 }
 
-/// The account is out, not the model: the operator's `402 Insufficient Balance` on
-/// `deepseek/deepseek-flash` left the fallback free to pick `deepseek/deepseek-v4-flash`, the same
-/// empty account, and it failed the same way. Every model behind the key refuses alike, so a
-/// fallback skips them all - and one call the account answers lets it back in.
+/// The account is out, not the model: every model behind the key refuses alike, so a fallback
+/// skips them all - and one call the account answers lets it back in.
 #[test]
 fn a_dead_account_rules_out_its_every_model_until_a_call_on_it_succeeds() {
     let _alone = alone();
@@ -2499,9 +2495,8 @@ fn a_dead_account_rules_out_its_every_model_until_a_call_on_it_succeeds() {
     assert_eq!(deepseek.count(), 3, "and the continuation went there");
 }
 
-/// A `429` naming its reset is the limit rule's on the FIRST call, not a rung: with the standard
-/// ladder on, GLM's `1308` was asked six times over 31 s of a reset four hours away before the
-/// switch was made. The unnamed `429` keeps its ladder - the rungs are what it is for.
+/// A `429` naming its reset is the limit rule's on the FIRST call, not a rung: the unnamed `429`
+/// keeps its ladder - the rungs are what it is for.
 #[test]
 fn a_429_naming_its_reset_is_switched_at_once_and_an_unnamed_one_keeps_its_ladder() {
     let _alone = alone();
@@ -2566,10 +2561,8 @@ fn a_429_naming_its_reset_is_switched_at_once_and_an_unnamed_one_keeps_its_ladde
     assert!(said(&hub, "turn_failed").is_empty());
 }
 
-/// The turn a limit moved is owed until a model answers it. The fallback it moved to was a dead
-/// account, so the continuation failed and nothing re-ran the turn: the limit lifted, the session
-/// was put back on its model, and it sat idle. At the lift the failed turn is taken up ONCE, with
-/// the harness's notice; a turn that failed for any other reason owes nothing.
+/// The turn a limit moved is owed until a model answers it: at the lift the failed turn is taken up
+/// ONCE, with the harness's notice; a turn that failed for any other reason owes nothing.
 #[test]
 fn a_turn_that_failed_after_a_limit_moved_it_is_taken_up_once_when_the_limit_lifts() {
     let _alone = alone();
@@ -2673,10 +2666,8 @@ fn a_turn_that_failed_after_a_limit_moved_it_is_taken_up_once_when_the_limit_lif
     assert_eq!(glm.count(), 1, "and the model was not asked again");
 }
 
-/// The lift undoes only the switch the limit itself forced. glm-coding's `429` moved the
-/// session to the fallback; a seat then picked a third model (`leticode_model`, which is the
-/// `/models` line a head types); the reset passed; the session stays on the pick, and ONE row
-/// names the kept choice and when it was made.
+/// The lift undoes only the switch the limit itself forced: a model picked after the limit moved the
+/// session stays, and ONE row names the kept choice and when it was made.
 #[test]
 fn a_lift_keeps_a_model_picked_after_the_limit_moved_the_session() {
     let _alone = alone();
@@ -2907,12 +2898,8 @@ impl Child {
 }
 
 /// [`Child`], parked or moved by the limit its parent's message meets. The shape is
-/// `run_to_completion`'s: hub, harness, registry adoption naming the parent, the task's turn run
-/// on THIS thread as the runner runs a first turn, then the parent's message queued BEFORE the
-/// thread starts - so the thread's first act is the turn that meets the limit, and no park window
-/// can close under it first. `ports` are the `glm`, `glm-coding` and `deepseek` stubs. The clock is
-/// the scenario's fixed one, moved through the handed-back handle - or the box's own, when `wall`
-/// is set: for a reset the thread must reach by itself, with nothing moved and nobody poking.
+/// `run_to_completion`'s: hub, harness, registry adoption naming the parent, the task's turn run on
+/// THIS thread, then the parent's message queued before it starts. `ports` are the three stubs.
 fn a_child_that_meets_a_limit(
     scratch: &std::path::Path,
     tag: &str,
@@ -3008,11 +2995,8 @@ fn wait_for(
 }
 
 /// THE ONE THIS IS FOR: a child parked on a limit is asked again at the reset, on the thread that
-/// serves it. Before, only a session the daemon held was in `Sessions::resume_due_limits`' walk,
-/// and a child's own loop never read the provider's clock: the parked turn sat until the session
-/// closed. The reset is a second out, on the box's own clock, and nothing pokes the thread or moves
-/// a hand-set clock: the thread's own deadline is the whole of the mechanism, as it is for a session
-/// the daemon holds.
+/// serves it. The reset is a second out, on the box's own clock, and nothing pokes the thread or
+/// moves a hand-set clock: the thread's own deadline is the whole of the mechanism.
 #[test]
 fn a_child_parked_on_a_limit_is_asked_again_at_the_reset_on_its_own_thread() {
     let _alone = alone();
@@ -3065,8 +3049,7 @@ fn a_child_parked_on_a_limit_is_asked_again_at_the_reset_on_its_own_thread() {
 
 /// The other half: with no lift in sight nothing asks the model, and the child is NOT parked as
 /// idle. A limit park is not idleness - it is a turn owed to the clock - so the idle-child park
-/// stands down for it as the daemon's idle exit does for a session it holds, and the thread that
-/// owes the turn is there when the reset comes.
+/// stands down for it, and the thread that owes the turn is there when the reset comes.
 #[test]
 fn a_child_parked_with_no_lift_in_sight_is_not_asked_and_keeps_its_thread() {
     let _alone = alone();

@@ -1,12 +1,6 @@
 //! "When to switch?": `/models NAME` while a turn is in flight, asked through the question door,
 //! with three moments, and the two shortcuts the pending line carries. Sessions against loopback
-//! stubs through the daemon's socket, nothing mocked above it; the driver is
-//! `model_switch_at_turn_end.rs`'s, whose scenario A is the default that must not move. E: `next-round`
-//! typed, the next round is the new model's first request. F: `now` typed, one re-ask, nothing kept.
-//! G: the card's three choices and the head's answer. H: the two shortcuts promoting a pending
-//! default, the promotion said once. I: a PLAIN line while the round is stalled on a server
-//! that says nothing cuts the round and lands, answered to the asker; while the turn is progressing
-//! the plain line keeps today's wait (H1). One test: `XDG_CONFIG_HOME` is process-global.
+//! stubs through the daemon's socket; one test, because `XDG_CONFIG_HOME` is process-global.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -791,10 +785,7 @@ fn a_switch_asked_for_mid_turn_takes_effect_at_the_moment_chosen() {
 
     // G. The card: `/models NAME when` typed while the call streams is taken at the next round
     // boundary, where the moment is recorded before the card is posed; the round after it already
-    // goes out on the old model. The call in flight when the card is answered finishes there
-    // (`SwitchWhen::NextRound`), so `here` is asked for the round the line was typed in and the
-    // round the answer arrived in, and the next round is the new model's. Posing earlier would
-    // let a card standing for its 300-second patience hold a turn on a person.
+    // goes out on the old model, and the next round is the new model's.
     here.forget();
     next.forget();
     let (h, n) = (here.clone(), next.clone());
@@ -1069,11 +1060,9 @@ fn a_switch_asked_for_mid_turn_takes_effect_at_the_moment_chosen() {
         assistant_texts(&hub)
     );
 
-    // I. A PLAIN `/models NAME` typed while the round is STALLED on a server that says
-    // nothing: the line is taken up where the round listens - the steering poll, on the silence
-    // watch's reading - and cuts the round as `now` would: answered to the asker within seconds,
-    // re-asked once on the new model, and the turn completes there. The progress case is H1's:
-    // with the flag down, the plain line keeps its wait for the attempt boundary.
+    // I. A PLAIN `/models NAME` typed while the round is STALLED on a server that says nothing: the
+    // line is taken up where the round listens - the steering poll, the silence watch's reading -
+    // and cuts the round as `now` would: re-asked once on the new model, and the turn completes.
     silent.forget();
     next.forget();
     let (s, n) = (silent.clone(), next.clone());
@@ -1291,8 +1280,7 @@ fn a_switch_asked_for_mid_turn_takes_effect_at_the_moment_chosen() {
 
     // L. The CHILDREN's card cancelled while this session's OWN switch waits. One `the_ask` answers
     // both scopes' cards, so the leak this pins is a cancel on the children's card reaching for the
-    // conversation's pending switch. A fold-bound switch is pended by the same turn (nothing but a
-    // fold takes it), the children's cancel is answered over it, and the switch is still waiting.
+    // conversation's pending switch; the children's cancel is answered over it, and the switch waits.
     ending.forget();
     next.forget();
     let (e, n) = (ending.clone(), next.clone());

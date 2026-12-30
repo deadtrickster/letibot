@@ -1,9 +1,6 @@
 //! The built-in `todo` layer's `nag_todo` says exactly what the harness's own plan-check says, so
 //! the bottom of the stack moves no sentence; only an operator's layer above it changes the answer.
-//!
-//! Every expected line is read off `unfinished_plan_for` with the input `the_nag_input` builds, so
-//! no sentence is copied here. The check runs on a placed copy of the layer's bytes: `nag_todo` is
-//! `native_copy`, so a stack whose only answerer is the built-in takes the daemon's path instead.
+//! Every expected line is read off `unfinished_plan_for`, and the check runs on a placed copy.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

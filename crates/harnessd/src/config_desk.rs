@@ -1,10 +1,6 @@
 //! The daemon's half of the `config` tool: the operator's config directory, the readers that judge
-//! a proposed file, the diff a person decides on, and the one atomic write.
-//!
-//! The directory itself stays masked inside a session — that is the defence this door does not
-//! remove. What the daemon holds is the ability to read and write it, which is only ever spent on
-//! the operator's own answer: [`SessionConfig`] never asks anybody anything, it just does what the
-//! tool has already been allowed to ask for.
+//! a proposed file, the diff a person decides on, and the one atomic write. The directory stays
+//! masked; the daemon's ability to read and write it is spent only on the operator's own answer.
 
 use std::path::{Path, PathBuf};
 
@@ -62,12 +58,9 @@ fn file_for(name: &str) -> Result<&'static cref::File, String> {
     })
 }
 
-/// The reader that judges `text` for this file, and a sentence naming what was checked.
-///
-/// The readers are the daemon's own, reached through the door each parser grew for bytes: a file
-/// the daemon would refuse is refused here, in the words it would have used. A file whose reader
-/// lives in another process — the head's `head.toml`, a palette — is only held to its syntax, and
-/// the sentence says so rather than implying a check nobody ran.
+/// The reader that judges `text` for this file, and a sentence naming what was checked. The readers
+/// are the daemon's own: a file the daemon would refuse is refused here, in the words it would have
+/// used. A file whose reader lives in another process is only held to its syntax, and says so.
 fn check(f: &cref::File, text: &str, path: &Path) -> Result<String, String> {
     let by = match f.name {
         "leticode.toml" => {
@@ -137,11 +130,9 @@ fn check(f: &cref::File, text: &str, path: &Path) -> Result<String, String> {
     Ok(format!("Read back by {by}."))
 }
 
-/// A unified diff of one file, with context either side of the change.
-///
-/// One hunk from the first differing line to the last, which is what a proposal is: a handful of
-/// keys in one file. A differ with an edit script would draw several hunks for the same change and
-/// nobody answering a card needs them.
+/// A unified diff of one file, with context either side of the change. One hunk from the first
+/// differing line to the last, which is what a proposal is: a handful of keys in one file. A differ
+/// with an edit script would draw several hunks nobody answering a card needs.
 fn unified(name: &str, before: &str, after: &str) -> String {
     let b: Vec<&str> = before.lines().collect();
     let a: Vec<&str> = after.lines().collect();

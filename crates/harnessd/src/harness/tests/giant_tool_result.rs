@@ -1,7 +1,6 @@
-//! A giant tool result — 16 MB, the size measured in the field — can neither put the wall at
-//! its stored size nor make a compaction refuse. A store written before the write-side cap holds
-//! such a row whole; the request path carries its bounded form, the wall counts what will be SENT,
-//! and the fold clips it to a stub before it plans or builds a prompt.
+//! A giant tool result can neither put the wall at its stored size nor make a compaction refuse. A
+//! store written before the write-side cap holds such a row whole; the request path carries its
+//! bounded form, the wall counts what will be sent, and the fold clips it to a stub.
 
 use super::*;
 use std::sync::{Arc, Mutex};
@@ -190,8 +189,8 @@ fn a_result(call_id: &str, name: &str, payload: &str) -> TranscriptItem {
     }
 }
 
-/// ~60k of ordinary conversation, then the 16 MB body an old store holds whole, appended the way a
-/// resumed store would: straight into the session, past the write-side cap.
+/// Ordinary conversation, then the giant body an old store holds whole, appended the way a resumed
+/// store would: straight into the session, past the write-side cap.
 fn an_old_store_with_a_giant_row(h: &mut Harness) {
     let mut rows: Vec<TranscriptItem> = Vec::new();
     for i in 0..30 {
@@ -209,9 +208,8 @@ fn an_old_store_with_a_giant_row(h: &mut Harness) {
         .expect("the old rows append");
 }
 
-/// Invariant 3: the wall counts what the next request will SEND. The stored row is 16 MB; the
-/// request carries its bounded form, so the session is nowhere near the wall and the count a head
-/// prints is the same one the wall judges.
+/// Invariant 3: the wall counts what the next request will send. The request carries the stored
+/// row's bounded form, so the session is nowhere near the wall and a head's count is the wall's.
 #[test]
 fn the_wall_counts_a_giant_row_as_the_request_will_send_it() {
     let dir = Scratch::new("giant-wall");
@@ -313,7 +311,7 @@ fn a_fold_over_a_giant_row_clips_it_and_lands() {
     );
 }
 
-/// Invariant 1: the write path bounds a 16 MB result before it enters the ledger, and the whole of
+/// Invariant 1: the write path bounds a giant result before it enters the ledger, and the whole of
 /// it stays reachable by the pointer the row carries.
 #[test]
 fn a_giant_tool_result_is_bounded_before_it_enters_the_ledger() {

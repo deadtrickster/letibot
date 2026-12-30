@@ -91,9 +91,8 @@ fn stored_parent(path: &std::path::Path, id: &str) -> Option<String> {
         .parent_session_id
 }
 
-/// A child opened by a door that left the config empty is still a child, since the registry's entry is the second
-/// source. Before this the parent was written from `cfg` alone, so the row said NULL and the head's tree drew it at the
-/// top of its project for ever.
+/// A child opened by a door that left the config empty is still a child, since the registry's entry
+/// is the second source.
 #[test]
 fn a_child_a_door_opened_without_its_parent_still_has_one() {
     let dir = Scratch::new("parentage-registered");
@@ -209,9 +208,9 @@ fn the_callers_word_is_written_when_nothing_else_knows() {
     );
 }
 
-/// The `--session` door, measured: `harnessd --session <id>` does not set a parent, so the config arrives empty and the
-/// only record of the relation is the row the id was born with. Before `parent_for`, this session was a root to its own
-/// harness and a child reopened this way could not message its parent at all. `Sessions` is driven because this is the door.
+/// The `--session` door: `harnessd --session <id>` does not set a parent, so the config arrives
+/// empty and the only record of the relation is the row the id was born with. `Sessions` is driven
+/// because this is the door.
 #[test]
 fn a_session_the_launcher_reopened_with_session_keeps_the_parent_it_was_born_with() {
     let dir = Scratch::new("parentage-session-flag");

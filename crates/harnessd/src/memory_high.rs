@@ -1,6 +1,4 @@
-//! The two memory bounds above a job's cap (`docs/lifecycle.md` d.7): `memory.high` on an
-//! owner's cgroup, and `MemoryHigh` on `letibot.slice`. Both are throttles - the kernel reclaims
-//! under them and kills nothing - which is why the box gets one and only a job gets `memory.max`.
+//! The two memory bounds above a job's cap (`docs/lifecycle.md` d.7): throttles, not kills.
 //!
 //! ```toml
 //! [memory]                       # providers.toml, beside `daemon_high`
@@ -8,9 +6,8 @@
 //! slice_high = "60%"             # letibot as a whole; the default is 60% of the box
 //! ```
 //!
-//! The resolution is here and not at the cgroup, because *what 60% of* is a decision: a size is
-//! bytes, a fraction or a percent is of the box's total RAM, and `max` is no bound at all. A
-//! malformed value is refused with the file's name rather than silently meaning "no bound".
+//! Resolution is here and not at the cgroup because what 60% of is a decision, and a malformed
+//! value is refused with the file's name rather than silently meaning "no bound".
 
 use letibot_provider::keys::{self, MemorySection};
 use letibot_tools::exec::memory::{Amount, Meminfo};

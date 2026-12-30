@@ -1,10 +1,6 @@
 //! Which of the box's server queues this session's model calls join: llama-server's
 //! `X-Llama-Priority` - `interactive` while a person is waiting on the answer, `batch` otherwise.
-//!
-//! The question is whether a person can see the session. A head says so itself
-//! (`ClientFrame::HeadVisibility`: terminal focus, `document.visibilitychange`), the hub keeps the
-//! word, and the grace below covers the unreported moment around a look away. A head that never
-//! says anything is read as looked at while attached.
+//! A head reports whether a person sees the session; a silent one counts as looked at.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -19,18 +15,14 @@ const A_PERSON: u8 = 1;
 /// A side call is running inside the turn: a summary is nobody's wait, whoever is watching.
 const A_SIDE_CALL: u8 = 2;
 
-/// How long a head's last word that a person WAS looking is worth. A turn that is still running
-/// when somebody alt-tabs is a turn they still want the answer to, and a focus report can arrive a
-/// beat after the person has already come back; two minutes covers both without letting a window
-/// nobody has touched for a while keep claiming the front queue. Measured against the last
-/// POSITIVE sign - a report that says they are looking, or a prompt they typed there - so a hidden
-/// page that keeps pinging changes nothing.
+/// How long a head's last word that a person WAS looking is worth: a turn still running when
+/// somebody alt-tabs is one they still want the answer to, and a focus report can arrive a beat
+/// after they came back. Counted from the last POSITIVE sign, so a hidden page changes nothing.
 pub(crate) const ATTENDED_GRACE: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// The operator's own word about which queue this session's requests join, from `/priority` and the
 /// session's row. It outranks every fact the daemon can read, including a terminal that says a
-/// person is looking at it: the setting exists precisely for the times the reading is not what the
-/// operator wants ("sometimes I don't care, even with the TUI open").
+/// person is looking at it: the setting exists for when the reading is not what they want.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PrioritySet {
     /// The rule: the front queue while a head says a person is looking, the batch queue otherwise.
@@ -107,8 +99,7 @@ impl PersonWaiting {
 
     /// The reading a door takes: every half is live, so a head that attached a moment ago counts,
     /// a focus lost a minute ago still counts, and so does a line typed since the turn began. Only
-    /// a head that means somebody is waiting counts: the bridge holds a `remote` head on every
-    /// package, and that is a program watching.
+    /// a head that means somebody is waiting counts; the bridge's `remote` head is a program's.
     pub(crate) fn reading(&self) -> Waiting {
         let hub = self.hub.clone();
         let state = self.state.clone();
@@ -186,15 +177,9 @@ impl Drop for SideCall {
     }
 }
 
-/// The class one request claims, from the facts the daemon holds. In order:
-///
-/// - the operator's word, which is not an inference about who is watching and therefore outranks
-///   every fact below it - even a side call, because `/priority interactive` is the operator
-///   saying this session's requests are the ones to run first;
-/// - a side call inside the turn, which is nobody's wait whatever the room looks like;
-/// - a turn a person opened from their own line, which is theirs whether or not a window is open;
-/// - a head that says a person is looking at it, or said so within [`ATTENDED_GRACE`];
-/// - and otherwise the batch queue, which is what a headless child's turn has always taken.
+/// The class one request claims, from the facts the daemon holds: the operator's word outranks
+/// every fact below it; then a side call is nobody's wait, a turn a person opened is theirs, and
+/// a head that says a person is looking (within [`ATTENDED_GRACE`]) is interactive; else batch.
 fn read(heads: &[HeadWord], state: u8, set: PrioritySet, now_ms: u64) -> Priority {
     match set {
         PrioritySet::Interactive => return Priority::Interactive,
@@ -211,8 +196,7 @@ fn read(heads: &[HeadWord], state: u8, set: PrioritySet, now_ms: u64) -> Priorit
 
 /// Whether one head says a person is looking at it: what it last said, or - for a head that said
 /// it lost them a moment ago - the grace. A head that has never said anything is looked at while
-/// it is attached: an older build, or a terminal that does not report focus, is not evidence that
-/// nobody is there.
+/// attached: an older build or a terminal without focus reporting is not evidence nobody is there.
 fn attended(head: &HeadWord, now_ms: u64) -> bool {
     match head.visible {
         Some(true) => true,
@@ -222,21 +206,15 @@ fn attended(head: &HeadWord, now_ms: u64) -> bool {
 }
 
 /// The head kinds a person types at: rano's terminal, and an editor's ACP client (Zed and the
-/// like), which is a person typing in an editor. Every other kind is a program's - the bridge's
-/// `remote` seat and the TUI's own one-shot commands, `flowy` - and a program's line is not a
-/// person waiting, whoever hands it the keyboard.
-///
-/// The LIST lives in `letibot_sessionlog::stop::a_persons_head`, because the door that decides a
-/// stop's cause reads it too: one list, so what a person's head is cannot be one thing here
-/// and another where a stop is recorded.
+/// like). Every other kind is a program's - the bridge's `remote` seat and the TUI's own one-shot
+/// commands - and a program's line is not a person waiting. The list is `stop::a_persons_head`.
 pub(crate) fn a_persons_head(kind: &str) -> bool {
     letibot_sessionlog::stop::a_persons_head(kind)
 }
 
 /// Whether a head of this kind means somebody is WAITING on this answer - the queue priority's
 /// question, one wider than [`a_persons_head`]'s: a chat is a person reading a reply and still
-/// nobody's hand on a stop. A bridge's `remote` head is a seat's program and waits for nobody, and
-/// saying it is looking does not change that: scaffolding is looked at by a program.
+/// nobody's hand on a stop. A bridge's `remote` head is a program and waits for nobody.
 pub(crate) fn a_waiting_head(kind: &str) -> bool {
     a_persons_head(kind) || kind.trim() == letibot_sessionlog::peer::CHAT_HEAD_KIND
 }
@@ -445,9 +423,8 @@ mod tests {
     }
 
     /// The grace, at its edges: a person who alt-tabbed a minute ago still wants this answer, and
-    /// one who has not been seen for five minutes does not. Measured from the last word that said
-    /// they WERE looking, so the report of the loss does not extend it and a hidden page that
-    /// pings again cannot hold the queue open.
+    /// one not seen for five minutes does not. Counted from the last word that said they WERE
+    /// looking, so the loss report does not extend it and a hidden page cannot hold the queue.
     #[test]
     fn the_grace_runs_two_minutes_from_the_last_sign_of_a_person() {
         let hidden = [hidden_since(T)];

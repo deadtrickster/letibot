@@ -46,7 +46,7 @@ impl Drop for Scratch {
 }
 
 /// The answer budget these fixtures pass. None carries a whole `answer`, so every notice keeps its
-/// pointer line and the delivery rules below are measured unchanged.
+/// pointer line and the delivery rules below hold unchanged.
 const DEFAULT_INLINE: usize = crate::leticode_config::DEFAULT_SUBAGENT_ANSWER_INLINE_CHARS;
 
 fn settled(job: &str, state: &str, arrived: SystemTime) -> JobCompletion {
@@ -788,9 +788,9 @@ fn a_held_or_wake_delivered_completion_is_graced_the_same_way() {
     assert_eq!(askable(&board, &w, cap, SystemTime::now()).len(), 2);
 }
 
-/// The backstop: a grace cannot outlive the starvation cap, so a completion never delivered cannot silence a row for
-/// ever. Measured from the ending, and the idle clock is armed for the moment it runs out, since a model that went idle
-/// takes no turn that would re-arm it.
+/// The backstop: a grace cannot outlive the starvation cap, so a completion never delivered cannot
+/// silence a row for ever. The idle clock is armed for the moment it runs out, since a model that
+/// went idle takes no turn that would re-arm it.
 #[test]
 fn the_grace_has_a_backstop_and_the_clock_is_armed_for_it() {
     let hub = Hub::new("s-r79");
@@ -1305,10 +1305,8 @@ fn notes_alone_ride_only_a_request_about_to_go() {
 }
 
 /// A line nothing rang for is a note, and a note is never a turn of its own: it holds in the pen,
-/// rings nothing however long it waits, and the next turn owed for another reason says every held
-/// line under ONE `[meanwhile]` heading, in arrival order, a message pushed twice once. MEASURED
-/// 2026-12-25: the quiet-window digest turn this replaces was five turns on one 425k session for
-/// one peer-introduction line, each answering "Nothing pending."
+/// rings nothing however long it waits, and the next turn owed for another reason says each held
+/// line under one `[meanwhile]` heading, in arrival order, a message pushed twice once.
 #[test]
 fn held_lines_ring_nothing_and_ride_the_next_turn_under_one_heading() {
     use letibot_room::chat::Reach;
@@ -1475,10 +1473,9 @@ fn a_taken_batch_is_told_before_the_row_that_stores_it() {
     );
 }
 
-/// The one thing the parked word changes about WHEN: the last turn ENDED over `j1`, a LATER turn is
+/// The one thing the parked word changes about when: the last turn ended over `j1`, a later turn is
 /// running when `j1` lands, and the ending is said at that turn's next round instead of held to its
-/// end. At base this fixture returns nothing at the boundary and the result waits for the turn or
-/// the cap - the live record's 40 `starvation` lines (median 610 s, max 1863 s) are this shape.
+/// end.
 #[test]
 fn a_job_the_last_turn_ended_over_is_said_at_the_next_round_of_the_turn_running() {
     let dir = Scratch::new("held-child-round");
@@ -1498,10 +1495,8 @@ fn a_job_the_last_turn_ended_over_is_said_at_the_next_round_of_the_turn_running(
     assert_eq!(w.held_count(), 0, "nothing of it is left held");
 }
 
-/// The shape the report was about, pinned as the product behaves. A parked child with NO head
-/// attached is rung by its own settlement (`SettlementQueue::push`, the base's own ring - green at
-/// base, as the live record's 20 `idle` lines at median 0 s agree) and told the ending at once.
-/// What this branch adds is the WORD: the record says `held_child`, not `idle`.
+/// A parked child with no head attached is rung by its own settlement (`SettlementQueue::push`) and
+/// told the ending at once; the record says `held_child`, not `idle`.
 #[test]
 fn a_parked_child_is_rung_by_its_own_settlement_and_told_at_once() {
     let dir = Scratch::new("held-child-wake");
@@ -1591,11 +1586,9 @@ fn a_session_that_did_not_end_its_turn_over_the_job_still_batches_it() {
     assert_eq!(rec[0]["rule"], "turn_end", "{rec:?}");
 }
 
-/// An ATTACH is not a delivery, and this is the twin of
+/// An attach is not a delivery, and this is the twin of
 /// [`a_parked_child_is_rung_by_its_own_settlement_and_told_at_once`] with a head attached: the same
-/// one wake, the same one notice, the same rule word. The door appends `HeadAttached` and hands a
-/// snapshot; it rings no wake, drains no queue, and so has nothing to change about when a parked
-/// child's ending is said. (A head that ENTERS a child and gets a turn is a prompt, not a delivery.)
+/// one wake and notice. The door appends `HeadAttached` and rings no wake or queue.
 #[test]
 fn an_attach_rings_no_wake_and_delivers_nothing_for_a_parked_child() {
     let dir = Scratch::new("held-child-attach");

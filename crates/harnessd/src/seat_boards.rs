@@ -1,7 +1,6 @@
 //! The other BOARDS a session's `todo` row may wait on (`docs/seat-todo.md`): an external seat's,
 //! kept in `seat_todo`, and another session's of this project, kept in `todo`. One reader, seated
-//! on `todo_write` and used by the wait sweep in `harness::nags`, so the write and the release
-//! cannot disagree about what a name means.
+//! on `todo_write` and used by the wait sweep in `harness::nags`, so a name means one thing.
 
 use std::path::Path;
 

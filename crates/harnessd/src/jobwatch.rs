@@ -101,15 +101,13 @@ pub struct JobCompletion {
     pub produced: u64,
     /// Wall time from spawn to settlement.
     pub elapsed_ms: u64,
-    /// A subagent's own first word about how it ended: the first line of its answer
-    /// or why it failed. It is what makes the wake actionable rather than a nudge; the
-    /// whole of it is [`JobCompletion::answer`], which a notice writes inline when the
-    /// budget allows it.
+    /// A subagent's own first word about how it ended: the first line of its answer or why it
+    /// failed. It is what makes the wake actionable rather than a nudge; the whole of it is
+    /// [`JobCompletion::answer`], written inline when the budget allows.
     pub detail: String,
     /// The whole of what a subagent said - or the whole of why it failed. Empty for a job, which
-    /// answers nothing, and for a settle this end never held the text of. `detail` is its first
-    /// line; this is what a notice carries inline when `subagent_answer_inline_chars` allows it,
-    /// and why the notice can then leave the `task_result` pointer out.
+    /// answers nothing. `detail` is its first line; this is what a notice carries inline when
+    /// `subagent_answer_inline_chars` allows it, so the notice drops the `task_result` pointer.
     pub answer: String,
     /// When the settlement was queued - what a held result's wait is measured from
     /// . Wall-clock rather than an `Instant` because it is written down and read by

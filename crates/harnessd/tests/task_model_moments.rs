@@ -1,21 +1,6 @@
-//! The three moments a parent's `task_model` names, measured on a CHILD that is RUNNING: which
-//! door each of the child's rounds actually reached, and that the switch did not end its turn.
-//!
-//! The property is the landing, not the queueing. A line that reaches the child's queue is what
-//! the base already did; what these pin is that the child's own turn takes it at the moment named:
-//!
-//! - `next-round` moves the NEXT round and finishes the one in flight;
-//! - `turn-end` finishes EVERY round of the turn on the model it started on;
-//! - `now` drops the call in flight and re-asks that same round on the new model;
-//! - and a `turn-end` that lands while the round is STALLED is still waited out: the stalled round's
-//!   pickup cuts for a line with no moment word, so the default moment has to be spelled.
-//!
-//! and that in all of them the child answers, with no `turn_failed`.
-//!
-//! The evidence is which loopback door received which of the child's requests, and the `model`
-//! field of the body it received: the child starts on `deepseek` (door A) and is told `glm`, whose
-//! door B it then reaches. Each door answers its parent and child roles from separate scripts, so
-//! the parent's own rounds never move the child's script position.
+//! The three moments a parent's `task_model` names, on a running child: `next-round` moves the next
+//! round, `turn-end` finishes every round on the model it started on, `now` drops the call in flight
+//! and re-asks it on the new model; the child answers in all of them, with no `turn_failed`.
 
 mod support;
 
@@ -556,9 +541,8 @@ impl Drop for Tree {
         self.registry.remove(&self.child);
         self.registry.remove("s-parent-of-moments");
         // The hubs close before the thread is waited for: a parked child's own thread waits on its
-        // hub, so closing it is what lets the thread end. The THREAD is the last thing that holds
-        // the vocabulary - an exit while it runs finalizes libllama underneath it, which dies of
-        // SIGSEGV after every test has already passed.
+        // hub, so closing it lets the thread end. The THREAD is the last thing that holds the
+        // vocabulary - an exit while it runs finalizes libllama underneath it and dies of SIGSEGV.
         self.registry.close();
         if !self.parent.wait_for_children(PATIENCE) && !std::thread::panicking() {
             panic!(
@@ -704,13 +688,8 @@ fn a_child_told_turn_end_finishes_every_round_on_the_model_it_started() {
 }
 
 /// The DEFAULT moment on the one door that can cut a moment: a round STALLED on a silent server
-/// takes a `/models` line naming no moment as `now`. A `task_model NAME` with `when` left off
-/// means the turn's end, so the line must carry the word: the stalled round answers on its old
-/// model, and the new model's first request is a later turn.
-///
-/// Box note: the pickup asks `mid_turn_switch_ok_in(line, foreign, None)`, which reads the BOX
-/// default fleet for the name. On a box that declares a `[model."glm"]` entry it declines the line
-/// for its own reason, and this scenario is not reproducible there.
+/// takes a `/models` line naming no moment as `now`, so a `task_model NAME` with `when` left off
+/// must carry the word. The pickup reads the box default fleet, so this needs no `[model."glm"]`.
 #[test]
 fn a_parents_default_moment_is_not_cut_for_by_a_stalled_round() {
     let tree = Tree::open_with(

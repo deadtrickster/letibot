@@ -1,9 +1,6 @@
 //! A session keeps the approval mode it was put at, on every way it continues: `allow-all` until
-//! the person narrows it, and a narrowing until they widen it. One test per path; each runs every
-//! way a session is started, in both directions, and names every cell that lost its mode.
-//!
-//! The restarts name a `--mode` that argues with the session's own: `writes-allowed` (what an
-//! attach passes) against `allow-all`, and `allow-all` against a narrowing.
+//! the person narrows it, and a narrowing until they widen it. Each test runs every way a session
+//! is started, in both directions.
 
 use std::io::Write;
 use std::net::TcpListener;

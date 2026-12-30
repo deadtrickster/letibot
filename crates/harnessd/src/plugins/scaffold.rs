@@ -29,9 +29,8 @@ pub const HOOK_KINDS: &[&str] = &[
     "card",
 ];
 
-/// Where the slice-1 Rust SDK lives on a box that has a rano checkout beside its projects - the
-/// path `plugins/examples/plan-dashboard/Cargo.toml` uses, and the one a template has to write
-/// because cargo cannot be told *any checkout of rano will do*.
+/// Where the Rust SDK lives when a rano checkout sits beside the projects. A template must write
+/// one exact path: cargo cannot be told any checkout will do.
 pub const SDK_DEFAULT: &str = "Projects/rano/rano/sdks/rust";
 
 /// What resolved as the SDK: the path the template writes, and whether it was found here.

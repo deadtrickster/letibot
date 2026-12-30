@@ -1,6 +1,5 @@
-//! An unattended reviewer whose guard does not answer is refused, and nobody is asked. The
-//! operator: *the guard oracle `qwen-3.8-27b` at `127.0.0.1:8081` "did not answer · 0 ms"*, and
-//! the card for it reached their own head. A card is for a seat with a person.
+//! An unattended reviewer whose guard does not answer is refused, and nobody is asked: a card is
+//! for a seat with a person.
 
 use std::path::Path;
 use std::sync::Arc;

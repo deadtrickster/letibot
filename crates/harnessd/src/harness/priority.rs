@@ -1,11 +1,6 @@
-//! `/priority`: which of the box's server queues this session's model requests claim.
-//!
-//! `auto` is the rule: the front queue while a head says a person is looking at this session, the
-//! batch queue otherwise (`crate::waiting`). `/priority interactive|background` is the operator's
-//! own word over that reading - said for exactly the times the reading is not what they want - and
-//! `auto` gives the reading back. The word is the session's row (`session.priority_set`, v75); the
-//! live copy sits in `PersonWaiting` so the next request sees it without a store read. A head gets
-//! both halves as settings rows: what is set, and what the next request claims.
+//! `/priority`: which of the box's server queues this session's model requests claim. `auto` is
+//! the rule - the front queue while a head says a person is looking, else the batch queue - and
+//! `interactive|background` is the operator's word over it, kept in the session's row.
 
 use letibot_sessionlog::protocol::{PRIORITY_EFFECTIVE_KEY, PRIORITY_KEY, SettingRow};
 

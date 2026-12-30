@@ -1,12 +1,6 @@
 //! Claude Code as a session's engine: one long-lived `claude -p` in stream-json mode per session,
-//! its output mapped to this session's rows and events. Claude Code runs its own tools, so nothing
-//! here executes a call; letibot keeps the record, the heads, Stop and the cards.
-//!
-//! [`Mapper`] is the pure half: one stream-json line in, what it means out. Message lines go
-//! through the importer's [`LineReader`], so a live row and a row read back from Claude Code's own
-//! transcript are the same row. [`Proc`] is the process, [`reap_verdict`] its idle rule, and the
-//! card builders turn a `can_use_tool` ask into this session's own card and an answer back. The
-//! wire shapes are proved against the real CLI by `fixtures/can-use-tool.jsonl`, a recording.
+//! its output mapped to this session's rows and events. [`Mapper`] is the pure half; [`Proc`] is
+//! the process, [`reap_verdict`] its idle rule, and the card builders turn a `can_use_tool` ask in.
 
 pub mod home;
 
@@ -36,10 +30,8 @@ pub mod tasks;
 use tasks::{Stdin, Tasks};
 
 /// Variables that would have a `claude -p` child bill, or run, as something other than the
-/// operator's own login. Under `-p` `ANTHROPIC_API_KEY` is used whenever it is present, ahead of
-/// the subscription; letibot's own anthropic door reads the same variable, and a daemon that
-/// passed its whole environment on would bill the API for every Claude Code turn without a word.
-/// The others name another account, another endpoint or another provider.
+/// operator's own login: `ANTHROPIC_API_KEY` wins under `-p`, so passing the whole environment
+/// would bill the API for every turn. The others name another account, endpoint or provider.
 pub const BILLING_ENV: &[&str] = &[
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
@@ -241,9 +233,8 @@ pub fn permission_mode(mode: &letibot_tools::mode::Mode) -> &'static str {
 }
 
 /// A `/models` word or a stored choice naming Claude Code: `claude[/model]`, `claude:model`, each
-/// with an optional `#session-uuid`. The model is kept as the id Claude Code is given (`opus5.5`
-/// is `claude-opus-5-5`), and spelled back by its friendly name ([`Choice::name`]), so one model
-/// has one word however it was typed.
+/// with an optional `#session-uuid`. The model is kept as the id Claude Code is given and spelled
+/// back by its friendly name ([`Choice::name`]), so one model has one word however it was typed.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Choice {
     /// Claude Code's own `--model`; `None` is its default.
@@ -790,9 +781,8 @@ fn limit_of_result(f: &Finish) -> Option<Limit> {
 }
 
 /// The CLI's answer to the host's `initialize` request: the asks a reconnect found pending, each
-/// in the `control_request`'s own shape, and none on a fresh session. Known by the request id,
-/// which starts with [`INITIALIZE_ID`] (a recording may number it). Any other `control_response`
-/// (to an interrupt, a mode change) means nothing here.
+/// in the `control_request`'s own shape. Known by the request id, which starts with
+/// [`INITIALIZE_ID`]; any other `control_response` (an interrupt, a mode change) means nothing.
 fn handshake(v: &Value) -> Option<Out> {
     let id = v["response"]["request_id"].as_str().unwrap_or("");
     if !id.starts_with(INITIALIZE_ID) {
@@ -1295,11 +1285,8 @@ impl Ask {
     }
 
     /// What "allow for this session" sends back: the CLI's own rule suggestions, at the session's
-    /// scope and nothing wider. The real CLI (2.1.358, `fixtures/can-use-tool.jsonl`) offers an
-    /// exact-command rule for `localSettings`, a directory grant and a mode change beside it:
-    /// echoed whole, the first wrote `.claude/settings.local.json` into the worktree, the last moved
-    /// the session to `acceptEdits`, and the same command was asked about again. A grant of
-    /// directories and a new mode are not what the card's rung says.
+    /// scope and nothing wider. Echoed whole, the real CLI's suggestions write a settings file,
+    /// grant a directory and move the mode, none of which the card's rung says.
     fn session_rules(&self) -> Value {
         let rules = self
             .suggestions
@@ -1670,11 +1657,9 @@ pub fn transcript(claude_id: &str) -> Option<Transcript> {
 /// How long a quiet process with nothing running is kept, and how long one with background work
 /// open may go silent before it is closed anyway.
 pub const IDLE: Duration = Duration::from_secs(10 * 60);
-/// The silence that means a wedged process, for one with background work open. A long check is
-/// silent by nature - its output goes to its own file, never to the stream - and closing at half
-/// an hour killed a package's 43-minute check with no news of it, three sessions among them
-/// (2026-12-28, three idle about three hours). The cap stays, because a wedged CLI holding a
-/// wedged task must not be held forever.
+/// The silence that means a wedged process, for one with background work open: a long check is
+/// silent by nature because its output goes to its own file. The cap stays, because a wedged CLI
+/// holding a wedged task must not be held forever.
 pub const SILENCE_CAP: Duration = Duration::from_secs(6 * 60 * 60);
 
 /// Why the reaper closes a process.
@@ -1762,8 +1747,7 @@ impl StderrTail {
 
 /// Whether a line of the child's stderr may hold a credential. Such a line is dropped and never
 /// shown: a diagnostic is not worth a key on a transcript. A word that names one, or a run of 40
-/// key-shaped characters with no separator (a hex digest, a token segment: a session id is 36 with
-/// hyphens, and a path has `/` and `.`).
+/// key-shaped characters with no separator, matches.
 pub fn looks_secret(line: &str) -> bool {
     let lower = line.to_ascii_lowercase();
     const WORDS: &[&str] = &[

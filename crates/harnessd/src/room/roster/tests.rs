@@ -20,9 +20,7 @@ fn row<'a>(session: &'a str, title: &'a str, parent: Option<&'a str>) -> Row<'a>
 
 /// A session a bridge started hangs off the SEAT's own conversation (`cc-<id>`), which the store
 /// knows as a name and no row answers to. It is a TOP row: the room addresses a member by its id
-/// only at the top level (`Server::is_known`), so drawn as a child of a row nobody has, the seat
-/// that started it could not reach it - measured after an `/mcp` reconnect, where the seat's own
-/// session was `unknown addressee` while the picker drew it at the top.
+/// only at the top level (`Server::is_known`), so as a child of a row nobody has it is unreachable.
 #[test]
 fn a_session_whose_parent_is_no_session_is_a_top_row() {
     let rows = vec![
@@ -59,8 +57,7 @@ fn a_session_whose_parent_is_no_session_is_a_top_row() {
 
 /// The seat that started a package is said on the row, so the room knows whom the package may
 /// write to without asking. Two facts can say it - the parent edge that names no row, and the
-/// store's `starter` for the top of a chain - and a subagent of a package carries the same seat,
-/// because it works for the seat that opened the work.
+/// store's `starter` for the top of a chain - and a subagent of a package carries the same seat.
 #[test]
 fn a_rows_starter_is_the_seat_its_chain_hangs_from() {
     let rows = vec![
@@ -357,8 +354,7 @@ fn a_child_and_a_gatekeeper_join_their_roots_project_room() {
 
 /// A package a Claude/MCP seat started, and everything under it, are in the project the package
 /// works in. Its chain ends at the SEAT - which is no row - so the top row the store holds is the
-/// package itself, and a child's own workspace (which can be a review clone of another repository)
-/// does not place it anywhere.
+/// package itself, and a child's own workspace does not place it anywhere.
 #[test]
 fn a_package_and_its_children_are_in_the_projects_room() {
     let base = std::env::temp_dir().join(format!("letibot-roster-package-{}", std::process::id()));
@@ -459,8 +455,7 @@ fn a_named_top_level_session_is_a_member_by_its_slug() {
 
 /// Two packages a seat started from one brief carry the same title, word for word: the slug is
 /// nobody's handle, and each seat prints its own id. Handing the slug to whichever row the store
-/// listed first moved the label between the seats whenever the listing order changed, and a dm
-/// written to it reached the wrong one.
+/// listed first moved the label between the seats and a dm reached the wrong one.
 #[test]
 fn two_packages_of_one_brief_share_no_handle() {
     let shared = "cc-letibot-d5d-rules-letibot-build-design-opus-b";

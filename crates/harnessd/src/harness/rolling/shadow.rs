@@ -1,7 +1,6 @@
 //! The shadow lineage: a second delta chain on the session's door that holds the compacted
-//! conversation's frozen segments. It is extended in a pause each time a chunk record is written,
-//! so the turn after a swap is a delta on the shadow's id carrying only the facts item, the raw
-//! tail and its own message. Only a door with `delta_turns` gets one; any other gets nothing.
+//! conversation's frozen segments, extended in a pause each time a chunk record is written, so the
+//! turn after a swap is a delta on the shadow's id. Only a door with `delta_turns` gets one.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -279,9 +278,8 @@ impl Harness {
     }
 
     /// The swap has forked onto the composed base. On a delta door with a shadow that holds this
-    /// base's segments, the live chain becomes the shadow's link: the next turn is a delta on the
-    /// shadow's id carrying the facts item, the raw tail and its own message, so only those are
-    /// prefilled. The shadow keeps the same link and goes on from it.
+    /// base's segments, the live chain becomes the shadow's link, so only the facts item, the raw
+    /// tail and its own message are prefilled. The shadow keeps the same link and goes on from it.
     pub(crate) fn shadow_swap(&mut self) -> Swapped {
         self.shadow_collect();
         self.rolling.shadow.running = None;

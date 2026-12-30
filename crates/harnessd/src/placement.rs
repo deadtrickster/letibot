@@ -1,26 +1,6 @@
-//! The placement training log — numbers only, so a placement policy can be learned from real
-//! traffic without anybody keeping a second transcript.
-//!
-//! One JSON line per model request (every round, at the moment the round is decided) and one per
-//! turn outcome, appended to `<store>/placement/YYYY-MM-DD.jsonl` — the UTC day, so a day closes on
-//! a date boundary — and a closed day is compressed with zstd at the next day's first write.
-//!
-//! # The key, and the salt behind it
-//!
-//! Every row carries `key`: the first 16 hex of `sha256(salt + "\n" + session_id)`. The salt is one
-//! file, `~/.config/rt-trace/salt`, 64 hex characters, mode 600, read ONCE at daemon start and
-//! never again. Nothing here writes it, copies it or prints it: not the log, not a warning, not a
-//! test. Two rows with the same `key` are the same conversation, and nobody without the salt can
-//! tell which one — which is the whole reason the log may hold a session's numbers at all.
-//!
-//! So the salt being missing, malformed, or readable by anybody but its owner turns the log OFF and
-//! says so once, in the daemon's own log. A log that had to invent a salt would be a log of numbers
-//! anybody could join back to a person.
-//!
-//! # What a row is, and what it is never
-//!
-//! Never prompt text, never a session id in clear, never a host: the door is named by its provider
-//! name, which is a name the operator gave it, and nothing else about the machine reaches a row.
+//! The placement training log: numbers only, so a placement policy can be learned from real
+//! traffic without anybody keeping a second transcript. A row is keyed by a salted hash and
+//! holds no prompt text, no session id in clear and no host; a missing salt turns the log off.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::Write;

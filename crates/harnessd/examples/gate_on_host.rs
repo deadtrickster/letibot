@@ -1,23 +1,16 @@
-//! Run a repository's own merge gate on a declared host, by hand - the instrument behind the numbers
-//! in `docs/remote-hosts.md`, and the way to try a host before
-//! a project's `[queue] gate_host` names it.
+//! Run a repository's merge gate on a declared host, by hand - the steps are the target's own
+//! `AGENTS.md` `## Merge gate`, or a trailing `--` list; it prints a line per step and the verdict,
+//! writes nothing to the store and claims no lease.
 //!
 //! ```sh
 //! cargo run --offline -p letibot-harnessd --example gate_on_host -- \
 //!     lab2x1 ~/.local/share/letibot/landing/letibot-0123abcd
 //! ```
 //!
-//! The steps are the ones the TARGET declares (`AGENTS.md`'s `## Merge gate`, read from the tree's
-//! `main`); a trailing `--` list of commands replaces them, which is how a cheap measurement of the
-//! transport is taken
-//!
 //! ```sh
 //! cargo run --offline -p letibot-harnessd --example gate_on_host -- \
 //!     lab2x1 /tmp/a-landing-tree -- "echo hello" "cargo test -p letibot-tokencore"
 //! ```
-//!
-//! It prints one line per step (outcome, milliseconds, the end of its output) and the verdict. It
-//! writes nothing to the store, claims no lease and runs no queue.
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;

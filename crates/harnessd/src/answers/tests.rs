@@ -124,11 +124,8 @@ fn a_head_answers_a_decision_the_daemons_stdin_could_not() {
 }
 
 /// `leticode_answer` is a SEAT's answer: the bridge attaches a `remote` head under `MCP_IDENTITY`
-/// and answers with the same `ClientFrame::Answer` an operator's head sends. One socket frame, one
-/// sink, one `settle` - so a `grant read` a seat gives is read by the same gate code a person's is,
-/// and only the attribution differs. That is the door the report's card came through, and the reason
-/// its answer landed on a session whose tree a package started (`Hub::submit`'s own rule: a
-/// program's answer to a permission is consent only there).
+/// and answers with the same `ClientFrame::Answer` an operator's head sends - one socket frame,
+/// one sink, one `settle`, so only the attribution differs from a person's.
 #[test]
 fn a_seats_answer_and_a_persons_take_the_same_door_and_differ_only_in_who() {
     fn answered(
@@ -659,9 +656,8 @@ fn a_free_reply_reaches_the_questioner_as_the_persons_own_words() {
     );
 }
 
-/// No head, and it refuses by name rather than waiting out a deadline: the ask must not hang
-/// and must not invent an answer. Measured, because a refusal that took the budget would pass
-/// a test that only looked at the error.
+/// No head, and it refuses by name rather than waiting out a deadline: the ask must not hang and
+/// must not invent an answer. The timing assertion catches a refusal that took the budget.
 #[test]
 fn a_question_with_no_head_refuses_by_name_and_does_not_wait() {
     let hub = Hub::new("s");
@@ -682,8 +678,7 @@ fn a_question_with_no_head_refuses_by_name_and_does_not_wait() {
         "the survey's failure, reproduced: {said}"
     );
     // A wall-clock bound, kept on purpose: the fact is "did not sit out the deadline", and the
-    // only reading of that is a clock. Half the budget is slack over a refusal measured in
-    // microseconds, while a regression that waits trips it every time.
+    // only reading of that is a clock. Half the budget is slack; a regression that waits trips it.
     assert!(
         took < budget / 2,
         "a session with nobody to ask sat out the deadline: {took:?}"

@@ -1,10 +1,6 @@
 //! An option of `ask_user_question` may carry the operator's own `/` verb, and choosing it runs
 //! that line through the door their keystroke uses: queued as their command, answered as their
 //! act, never run by the model's tool runtime.
-//!
-//! The bug was an option that read as a button - "Approve it now - /queue approve m-…" - and did
-//! nothing when the operator picked it. The first test is a real repository, store and session, so
-//! the approval lands on a real review row rather than being reported.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

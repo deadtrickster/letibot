@@ -1,8 +1,6 @@
 //! The room's side of the delivery door: the reader thread composes a sentence per event, and it
-//! waits here - process-wide, keyed by the session id - until the door that says the session's held
-//! notices takes it. Nothing here decides when a line is said, and nothing here drops one but a
-//! line this session has already said: the room's delivery is at least once, and a model reads a
-//! message once.
+//! waits here - process-wide, keyed by the session id - until the session's held notices take it.
+//! Nothing here drops a line but one this session has already said.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::Write;
@@ -117,9 +115,7 @@ pub fn push(session: &str, line: String) {
 
 /// A chat message's line, remembered by its room and `seq` so the turn that carries it can tell the
 /// room - and so the same message queued twice is one line. Only a `Passing` line leaves the wake
-/// cheap; `held` says nothing rang for it, so it is a note for the session's next turn and never a
-/// turn of its own. A message at or below what the session has said is dropped here: the room
-/// pushed it once already, and this session's model read it.
+/// cheap; `held` says nothing rang for it. A message at or below the session's mark is dropped.
 pub fn push_chat_in(
     session: &str,
     room: &str,
@@ -323,8 +319,7 @@ pub fn ack_through(session: &str, seq: u64) {
 
 /// Hand back lines a turn never opened: they go in front, in the order they were taken, and the
 /// bound folds them again if they overflow it. Nothing is acked, so the room still has them unseen.
-/// A line the session has said since is not handed back: it was read once, and a door that took it
-/// again took a copy.
+/// A line the session has said since is not handed back: it was read once.
 pub fn put_back(session: &str, lines: Vec<RoomLine>) {
     if lines.is_empty() {
         return;
@@ -491,13 +486,8 @@ pub fn reach(m: &letibot_room::Message, names_you: bool) -> letibot_room::chat::
 }
 
 /// Does any ref on this line point at work that is MINE: one of my board's rows, or my package?
-///
-/// A `todo` ref carries its owner in the id - `<session>/<row>` as the daemon writes it, `<seat>#<row>`
-/// as a head files one - so the owner's name is inside the ref, and a package's branch and worktree
-/// folder name the package itself. This is the second half of what rings a PACKAGE: the first is the
-/// room saying the line NAMES it. A package is one piece of work in a room of siblings, and a line
-/// said to the room is not said to it - four of them spent a turn each saying "not mine" to one
-/// digest (#10065, #10067, #10068, #10071), which is what this is here to stop.
+/// A `todo` ref carries its owner in the id, so the owner's name is inside the ref, and a package's
+/// branch and worktree folder name the package itself. This is the second half of what rings one.
 pub fn points_at_own(m: &letibot_room::Message, own: &[String]) -> bool {
     m.refs.iter().any(|r| {
         own.iter()
@@ -656,9 +646,8 @@ mod tests {
     }
 
     /// Every row the room carries whole fits the smallest wake. A body the room keeps and the wake
-    /// then cuts arrives as `[+N bytes]`, which names no door - the room-wide twin of #1109's
-    /// truncation - so the two bounds move together or this fails. The room's own bound is
-    /// `RECORD_INLINE`, in bytes, because this one is.
+    /// then cuts arrives as `[+N bytes]`, which names no door, so the two bounds move together or
+    /// this fails. The room's own bound is `RECORD_INLINE`, in bytes.
     #[test]
     fn a_row_the_room_carries_whole_is_never_cut_on_its_way_out() {
         use letibot_room::chat::{DM_ROOM, RECORD_INLINE};
@@ -954,10 +943,9 @@ mod tests {
         discard(s);
     }
 
-    /// One message is one line in front of the model, whatever door pushes it again. A turn carried
-    /// `#7611`; the coordinator restarted and pushed the same line a second and a third time, and
-    /// each was a turn on a 425k context that answered "Nothing pending." The take's ack is the
-    /// mark: a push at or below it is dropped, a put-back of it is dropped, and a newer line goes in.
+    /// One message is one line in front of the model, whatever door pushes it again: a restarted
+    /// coordinator can push the same line repeatedly, and each would be a turn. The take's ack is
+    /// the mark: a push at or below it is dropped, a put-back is dropped, and a newer goes in.
     #[test]
     fn a_line_a_turn_carried_is_not_queued_again() {
         use letibot_room::chat::Reach;
@@ -1001,9 +989,8 @@ mod tests {
     }
 
     /// A daemon that restarted has no memory of what it said; the room does, and answers a link's
-    /// `hello` with the seat's cursor. The mark starts there, so the first push of an old line after
-    /// the restart is dropped too - and the reseat changes nothing: the session id, and so the mark,
-    /// are the same.
+    /// `hello` with the seat's cursor. The mark starts there, so an old line pushed after the
+    /// restart is dropped too; a reseat keeps the same session id, and so the same mark.
     #[test]
     fn a_restarted_daemon_starts_from_the_rooms_cursor() {
         use letibot_room::chat::Reach;

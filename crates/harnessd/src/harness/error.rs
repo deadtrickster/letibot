@@ -23,10 +23,9 @@ pub enum HarnessError {
         window: u64,
         unit: String,
         ledger: (u64, u64),
-        /// What `git status --porcelain` said about the workspace at the moment of the wall. The
-        /// sentence about committed work is git's answer and not this daemon's claim: a wall
-        /// reached with 28 files uncommitted was reported as *everything produced is committed*,
-        /// and that is the one thing an operator must be able to trust.
+        /// What `git status --porcelain` said of the workspace at the wall: the sentence about
+        /// committed work is git's answer, not this daemon's claim, and an operator must be able
+        /// to trust it.
         work: Worktree,
     },
     /// The progress check fired: `stall_rounds` consecutive rounds produced nothing this turn had not

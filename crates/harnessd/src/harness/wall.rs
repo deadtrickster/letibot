@@ -91,10 +91,9 @@ pub struct ForkReport {
     pub judged: Option<Judged>,
 }
 
-/// The base a fold was judged by, in LEDGER tokens: the prefix (system, tools, standing notes), the
-/// record the summary turn wrote and the items kept verbatim, against what the next turn needs.
-/// The arithmetic the wall itself uses ([`super::fold_leaves_room`]), so a fold is judged by the
-/// request it produces and not by what it removed.
+/// The base a fold was judged by, in LEDGER tokens: prefix, summary record and kept items,
+/// against what the next turn needs. The wall's own arithmetic ([`super::fold_leaves_room`]),
+/// so a fold is judged by the request it produces and not by what it removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Judged {
     /// prefix + record + the kept items, as the ledger counts them.
@@ -182,9 +181,8 @@ pub struct ReseatReport {
     pub grew_how: Vec<String>,
     /// What the summary turn cost; see [`CompactReport::summary_cost_micros`].
     pub summary_cost_micros: Option<u64>,
-    /// How many prompts the operator sent while this carry ran and were put ON TOP of the
-    /// conversation it carried, rather than left in the queue lane to open a turn (and a second
-    /// prefill) after it. A caller that runs no turn of its own - a `/reseat` - rings for one from
+    /// Prompts the operator sent while this carry ran and were put ON TOP of the conversation it
+    /// carried, not left queued to open a second prefill after it. A `/reseat` rings for a turn from
     /// this number: the words are in the transcript and nobody has answered them yet.
     pub riding: usize,
 }
@@ -478,11 +476,9 @@ fn clip_line(text: &str) -> String {
 pub(crate) const WALL_KEPT_NAMED: usize = 3;
 
 impl Harness {
-    /// The rows appended since the prompt the last round SENT was measured: the tool results already
-    /// in hand, which the round about to run will carry, and which no count has yet judged. Zero
-    /// when nothing has measured this transcript (an opening session, or one that just forked), since
-    /// then the whole ledger is the prompt and reserving for it twice would fold a conversation that
-    /// fits.
+    /// The rows appended since the prompt the last round SENT was measured: tool results already in
+    /// hand that the next round carries and no count has judged. Zero when nothing measured this
+    /// transcript, since the whole ledger is then the prompt and reserving twice would fold a fit.
     pub(crate) fn pending_since_the_last_round(&self) -> u64 {
         let len = self.sent_len();
         self.wall_anchor
@@ -492,12 +488,9 @@ impl Harness {
             .unwrap_or(0)
     }
 
-    /// The `n` items the session's base carries most of, in the units the window is shown in - the
-    /// record and the kept tail, which is everything past the prefix.
-    ///
-    /// A tool result is named by the call that asked for it and the words it was asked in, because
-    /// *a bash result of 14,000 tokens* says nothing a reader can act on. A row whose call is not in
-    /// the base (a fork's record) is named by its kind.
+    /// The `n` items the session's base carries most of, in the units the window is shown in: the
+    /// record and kept tail past the prefix. A tool result is named by the call that asked for it,
+    /// and the words it was asked in; a row whose call is not in the base is named by its kind.
     pub(crate) fn biggest_kept(&self, n: usize) -> Vec<crate::wall::Kept> {
         let mut out: Vec<(String, u64)> = Vec::new();
         for (at, item) in self.session.items.iter().enumerate() {
@@ -517,10 +510,9 @@ impl Harness {
             .collect()
     }
 
-    /// What the base a fold just opened costs the FIRST request after it: the record and the tail it
-    /// carries, which are new bytes behind the system prefix and so cannot come back from the prefix
-    /// cache. `ForkReport::base_tokens` is the prefix plus the record and the tail, so the cold part
-    /// is what that leaves over the prefix this session speaks under now.
+    /// What the base a fold just opened costs the FIRST request after it: the record and tail, new
+    /// bytes behind the system prefix that cannot come back from the prefix cache. `base_tokens`
+    /// includes the prefix, so the cold part is what it leaves over the prefix spoken under now.
     fn fold_reread_said(&self, fork: &ForkReport) -> String {
         let prefix = self.session.prompt_prefix_len() as u64;
         let cold = (fork.base_tokens as u64).saturating_sub(prefix);
@@ -595,9 +587,8 @@ impl Harness {
     }
 
     /// The prompt's size as the door that last measured it reported it, for a line that only prints
-    /// it: a switch's cost and nothing else. `None` when nothing has measured THIS transcript,
-    /// which is a session with no round report since it was cut: it has no number, and the ledger is
-    /// another unit, so a caller that wants a figure falls back to it knowingly.
+    /// it. `None` when nothing measured THIS transcript (a session cut before any round report):
+    /// the ledger is another unit, so a caller wanting a figure falls back to it knowingly.
     pub(crate) fn measured_prompt(&self) -> Option<u64> {
         self.reported_now().map(|r| r.tokens)
     }
@@ -757,11 +748,9 @@ impl Harness {
         // The tool results in hand, which the round about to run carries: the one count this door needs
         // and could not derive, since it is a fact about the rounds and not about the ledger.
         let pending = self.pending_since_the_last_round();
-        // The one gate the two questions differ by: the pre-emptive door reads `auto_compact` and the threshold,
-        // and the refused door reads neither. Which fold, and whether the pre-emptive door stands down, is the wall
-        // controller's: one state, changed only by measured counts. The threshold is the ROUND's - a round can
-        // add what a turn's sixteenth did not reserve for, and this door has to compact for the round that
-        // called it, not for a turn in the abstract.
+        // The one gate the two questions differ by: the pre-emptive door reads `auto_compact`
+        // and the threshold, the refused door reads neither. The threshold is the ROUND's, so
+        // this door compacts for the round that called it, not a turn in the abstract.
         let refused = matches!(why, WallWhy::Refused);
         if !refused
             && !self.cfg.pre_emptive_compact_a_round(
@@ -878,10 +867,7 @@ impl Harness {
 
     /// The report a landed fold gets, whoever asked for it: the after-count, the screen's
     /// `compacted` row with its wire, and the log's one line. `r`, `w`, `h` and `unit` are the
-    /// counts the door decided on, so screen and log name the pair the fold was planned against.
-    ///
-    /// Both automatic doors (`compact_at_the_wall`, `Harness::cold_wake_fold`) report here, so
-    /// an operator can compare them.
+    /// counts the door decided on; both automatic doors report here so an operator can compare.
     pub(crate) fn report_the_fold(
         &mut self,
         report: CompactReport,
@@ -995,10 +981,9 @@ impl Harness {
                 measured,
                 kept,
             } => {
-                // A fold that said it fit and did not is its OWN fault and its own row: the next
-                // rung is already chosen, but what the operator needs is that the estimate was
-                // wrong and what the base spent the room on. Said once - `measured` moves the state
-                // to `Escalating`, and the arm above never fires twice for one fold.
+                // A fold that said it fit and did not is its own fault and its own row: the
+                // next rung is already chosen, but the operator needs the estimate was wrong and
+                // what the base spent the room on. Said once - `measured` moves to `Escalating`.
                 if estimate + headroom < window {
                     (
                         "compaction_estimate_missed",
@@ -1126,12 +1111,9 @@ impl Harness {
         self.compact_with(crate::wall::Fold::Ordinary)
     }
 
-    /// Why a fold cannot be planned here at all, if it cannot. `fold_budget` is
-    /// `u64::MAX` with no planning window, which plans a fold that fits any door - and a METERED
-    /// door always has a window, whether the catalogue named it or not: the first ask of the
-    /// whole history is more than it can read, and the bill is not where to learn the number.
-    /// The daemon's own server keeps the old path: there the server's `n_ctx` refuses with its
-    /// own numbers and the re-plan below sizes the next ask by them.
+    /// Why a fold cannot be planned here at all, if it cannot. A METERED door always has a
+    /// window, so the first ask is not where to learn the number; the daemon's own server keeps
+    /// the old path, where its `n_ctx` refusal sizes the re-plan below.
     pub(crate) fn no_window_to_fold_in(&self) -> Option<HarnessError> {
         if self.cfg.provider.is_some() && self.cfg.planning_window().is_none() {
             return Some(HarnessError::Setup(format!(
@@ -1189,10 +1171,9 @@ impl Harness {
         if out.is_ok() {
             // The fold the operator waited for has landed, so the pending choice is spent.
             self.clear_reseat_at_compaction();
-            // What reached the session while the fold ran, said into the base it landed: a room line,
-            // a child's answer or a job's end is the NEWEST thing the conversation has, and the fork
-            // has just replaced the conversation it arrived in. Said before the wall is measured, so
-            // the count the controller reads is the base as it now stands.
+            // What reached the session while the fold ran, said into the base it landed: a room
+            // line, a child's answer or a job's end is the NEWEST thing the conversation has,
+            // and the fork just replaced the conversation it arrived in. Said before measuring.
             self.say_what_the_fold_held();
             let base = self.measure_resident();
             let transcript = self.session.transcript_id.clone();
@@ -1272,12 +1253,7 @@ impl Harness {
 
     /// A local round's prefill is a read blocked on a server that has said nothing yet, so the
     /// stream's per-frame escape hatch cannot reach it: until the round speaks, its read carries
-    /// the engine's cancel flag, raised when this session's hub holds the operator's stop.
-    /// Armed only while nothing has been said - once a delta arrives the frame loop has the door,
-    /// and cancelling there would cut the read before a steering message could be taken.
-    ///
-    /// The operator's line cuts the same read, up to the first delta (`streamed`): a progress
-    /// reading sets `spoke` and is not output.
+    /// the engine's cancel flag. The operator's line cuts the same read up to `streamed`.
     pub(crate) fn watch_the_prefill_for_a_stop(
         &mut self,
         spoke: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -1344,9 +1320,8 @@ impl Harness {
     }
 
     /// What arrived while the fold ran, said as the FIRST row the new base carries: the room's pen
-    /// and the watcher's queue hold a delivery for a turn that is running, and a fold is not a turn,
-    /// so left there it waits for a wake that may be another fold away. `pub(crate)` so the fold's
-    /// own tests can drive the door without a provider.
+    /// and the watcher's queue hold a delivery for a turn running, and a fold is not a turn,
+    /// so left there it waits for a wake that may be another fold away. `pub(crate)` for its tests.
     pub(crate) fn say_what_the_fold_held(&mut self) {
         let Some(d) = self.deliveries() else {
             return;
@@ -1457,13 +1432,9 @@ impl Harness {
         Some(next)
     }
 
-    /// The prompt a TURN would be sent if it ran now, for the decision `auto_reseat_before_turn`
-    /// makes: the composition this build holds (`base_system`, which a `/system` line can move) with
-    /// the notes section the session was SEATED with, and the tools seated now. The notes are
-    /// deliberately not re-read here - a note written mid-session is a hint on disk, not a rewrite of
-    /// message 0, and it is folded in at the next base rebuild's fork. Two
-    /// things follow: a note never makes this answer `Some`, and every answer it does give is a change
-    /// a tail row could not carry, which is what a re-seat exists for.
+    /// The prompt a TURN would be sent if it ran now, for `auto_reseat_before_turn`: the
+    /// composition this build holds (`base_system`), the notes section the session was SEATED with,
+    /// and the tools seated now. Notes are not re-read here, so a note alone never answers `Some`.
     fn stale_candidate(&self) -> Option<StablePrefix> {
         let next = StablePrefix {
             system: crate::standing_notes::replace(
@@ -1475,11 +1446,9 @@ impl Harness {
         (next != self.prefix).then_some(next)
     }
 
-    /// The prompt this daemon would compose now: `base_system` with the standing notes and the skill
-    /// pins re-read off disk. The ONE place the section is refreshed, so every base rebuild - the
-    /// compaction, `/reseat`, a re-ingest, `/clear`, a prune and a model switch - lands on the same
-    /// notes, and a notes change therefore needs no re-seat of its own: it rides whichever rebuild
-    /// comes next.
+    /// The prompt this daemon would compose now: `base_system` with the standing notes and skill
+    /// pins re-read off disk. The ONE place the section refreshes, so every base rebuild lands on
+    /// the same notes, and a notes change needs no re-seat of its own.
     fn system_with_live_notes(&self) -> String {
         self.system_with_live_notes_measured(self.engine.vocab())
     }
@@ -1566,10 +1535,9 @@ impl Harness {
         self.reingest_riding(true)
     }
 
-    /// `reingest`, with the choice about the operator's prompts made explicit: `ride` puts what they
-    /// sent while this ran on top of the conversation being carried (see [`Harness::ride_the_carry`]).
-    /// A turn that is opening carries with `false`, because it has rows of its own to put FIRST and
-    /// takes the lane itself, after them.
+    /// `reingest`, with the choice about the operator's prompts explicit: `ride` puts what they
+    /// sent while this ran on top of the conversation carried (see [`Harness::ride_the_carry`]).
+    /// A turn that is opening carries with `false`, putting its own rows FIRST and taking the lane.
     pub(crate) fn reingest_riding(&mut self, ride: bool) -> Result<ReseatReport, HarnessError> {
         if self.store.is_none() {
             return Err(HarnessError::Setup(
@@ -1612,11 +1580,8 @@ impl Harness {
             _ => VerbatimFit::Fits,
         };
         // Taken HERE - once a carry is really going to happen, and before the prompt is recorded -
-        // so that every failure below hands them back. A re-ingest that refused has re-seated nothing, and
-        // a prompt folded into a carry that did not land would be in no transcript at all: the operator's
-        // words would be gone with the failure. The fit is measured against the conversation as it stands,
-        // without them: one prompt more or less does not decide whether a conversation fits, and the turn
-        // that carries it checks its own wall with it in the ledger.
+        // so every failure below hands them back: a re-ingest that refused has re-seated nothing.
+        // The fit is measured against the conversation as it stands, without them.
         let riding = if ride {
             self.ride_the_carry()
         } else {
@@ -1751,11 +1716,7 @@ impl Harness {
 
     /// A carry that did not land has none of these rows in any transcript, so the prompts go
     /// back on the lane they came from, in the order they were typed, and the bell rings so the
-    /// session speaks them as soon as it is free - which is what "still pending" has to mean.
-    ///
-    /// Said once, here, and by one code: a prompt that was never swallowed is not news twice, and an
-    /// operator who sent a message during a re-seat that failed needs one sentence saying it is still
-    /// coming, not a silence and not two.
+    /// session speaks them as soon as it is free. Said once, here, and by one code.
     fn give_the_carry_back(
         &self,
         riding: Vec<(letibot_sessionlog::hub::QueuedCommand, TranscriptItem)>,
@@ -1790,14 +1751,8 @@ impl Harness {
     }
 
     /// Before a turn of a session no person answers: when the TOOLS seated now are not the ones
-    /// message 0 announces, carry the conversation onto the prompt a base rebuild composes. Returns
-    /// the sentence the turn opens with, or `None`. A refusal is said once per target.
-    ///
-    /// Notes and skill pins are re-read only at a base rebuild ([`Self::reseat_candidate`]): a
-    /// note written mid-session is not worth re-prefilling the whole conversation.
-    ///
-    /// `over_restart` says this turn opens with the daemon's restart sentence; then a prompt the
-    /// server still holds is not re-ingested on the daemon's say-so - the operator is asked.
+    /// message 0 announces, carry the conversation onto the prompt a base rebuild composes.
+    /// `over_restart`: a prompt the server still holds is not re-ingested on the daemon's say-so.
     pub(crate) fn auto_reseat_before_turn(&mut self, over_restart: bool) -> Option<String> {
         // The reading the daemon took when it announced this restart, for the turn that notice
         // opens — and for no other. Taken before any early return, so a turn that never reaches the
@@ -1833,13 +1788,9 @@ impl Harness {
         if want == have || self.auto_reseat_refused.as_deref() == Some(want.as_str()) {
             return None;
         }
-        // The operator's own answer about THIS target outranks the door: a yes means this turn
-        // re-seats whatever the cache says now, and a no — or a question nobody could be asked —
-        // means the warm prompt is kept and the question is not asked twice.
-        //
-        // The door is asked BEFORE anything is decided, and the reading is kept, because the row
-        // that says what happened has to carry the same answer the decision used — including on the
-        // path where the answer was "nothing holds it" and the re-seat went ahead anyway.
+        // The operator's own answer about THIS target outranks the door: a yes re-seats whatever
+        // the cache says now, a no keeps the warm prompt and is not asked twice. The door is asked
+        // BEFORE anything is decided, because the row carries the same answer the decision used.
         let mut probe: Option<Probe> = None;
         if ask {
             // Once per target: the question is about one moved prompt, not one per turn. A hit a
@@ -1858,8 +1809,7 @@ impl Harness {
             };
             // the rule: at a restart the turn is the prefill itself, so a door that cannot be
             // asked counts as gone; onto a prompt that moved mid-life the card is the person's
-            // answer unless the door says the cache holds nothing. A hit that has to be restored
-            // is nothing held, unless the server says the restore would work.
+            // answer unless the door says the cache holds nothing.
             let cold = match over_restart {
                 true => !read.read.held_resident(),
                 false => read.read.is_cold(),
@@ -1945,10 +1895,9 @@ impl Harness {
         }
     }
 
-    /// A session that asks, on a server we run that holds nothing of its prompt (or holds it only
-    /// where it must be restored and cannot vouch for that): its next turn re-seats by itself, so
-    /// there is no card. An unreadable answer keeps the card, and a restart turn withdraws it
-    /// ([`Harness::read_the_cache_for_the_restart`]).
+    /// A session that asks, on a server we run that holds nothing of its prompt: its next turn
+    /// re-seats by itself, so there is no card. An unreadable answer keeps the card, and a
+    /// restart turn withdraws it ([`Harness::read_the_cache_for_the_restart`]).
     pub(crate) fn cold_cache_reseats(&self) -> bool {
         if self.cfg.on_stale() != crate::config::OnStale::Ask || !self.cfg.own_server() {
             return false;
@@ -1957,9 +1906,8 @@ impl Harness {
     }
 
     /// A restart asks the door once, and the answer does two things that must not disagree: the
-    /// turn re-seats unless the prompt is where the next request reads it (the tier test, or
-    /// `would_restore` when the door says), and the card the open raised is withdrawn, since
-    /// re-seating a current prompt is waste.
+    /// turn re-seats unless the prompt is where the next request reads it, and the card the open
+    /// raised is withdrawn, since re-seating a current prompt is waste.
     pub(crate) fn read_the_cache_for_the_restart(&mut self) {
         if matches!(self.cfg.on_stale(), crate::config::OnStale::Exempt) {
             // The shadow's prompt is its job's, and no turn of its own moves it.
@@ -1978,10 +1926,8 @@ impl Harness {
     }
 
     /// The door this session's turns go through, which is the one the warmth question is put to.
-    /// Read now rather than remembered from the open: `/models` moves a conversation between the
-    /// daemon's own server, a self-hosted door and a metered API, and a cache question asked of
-    /// the wrong door is a wrong answer. `prefix_cache` overrides it — the seam a test sets, or a
-    /// caller with a probe of its own wires in.
+    /// Read now rather than remembered from the open, since `/models` moves a conversation between
+    /// doors. `prefix_cache` overrides it: the seam a test sets, or a caller with its own probe.
     fn prefix_door(&self) -> Arc<dyn crate::prefix_cache::PrefixCache> {
         match &self.prefix_cache {
             Some(door) => Arc::clone(door),
@@ -1989,12 +1935,9 @@ impl Harness {
         }
     }
 
-    /// The body this session's next round would post, from the backend that would post it: the SAME
-    /// builder the real round calls, with the arguments a round called from here would carry. It is
-    /// deliberately not assembled here — a probe asked with a body this file shaped would report the
-    /// cache of a prompt nobody sends, and the router's answer is about the bytes it is given.
-    /// `None` is a session whose next round is not a request we shape: no provider at all (the
-    /// daemon's own byte-token `/completion` server), or a door with no probe builder.
+    /// The body this session's next round would post, from the backend that would post it: the
+    /// SAME builder the real round calls, so a probe cannot report a prompt nobody sends. `None`
+    /// for a session with no provider or a door with no probe builder.
     fn next_probe_body(&self) -> Option<String> {
         let provider = self.provider.as_deref()?;
         let system = self.provider_system();
@@ -2029,10 +1972,7 @@ impl Harness {
 
     /// The prompt moved and this turn opens with the daemon's restart sentence, so a re-seat
     /// would spend a cold prefill on top of the restart's own. The door has been asked; this is
-    /// what its answer does.
-    ///
-    /// `true`: do not re-seat now. The restart sentence goes out alone on the held prompt and the
-    /// operator decides between a stale prompt and the box's time. Kept by target, so asked once.
+    /// what its answer does. `true`: do not re-seat now; the restart sentence goes out alone.
     fn held_warm_prompt(&mut self, want: &str, probe: &Probe) -> bool {
         use crate::prefix_cache::Warmth;
         use letibot_tools::builtins::intent::Question;
@@ -2529,11 +2469,9 @@ impl Harness {
         );
     }
 
-    /// The fold, planned against `window` in ledger units: every plan below reads it as the window
-    /// the folding model has. `door_window` is that window in the door's OWN tokens when a refusal
-    /// has named it, so a plan after a refusal is sized by the number that refused the last one.
-    /// Split out of `compact_inner` so a refusal can re-plan it against a smaller one; nothing here
-    /// decides whether to run again.
+    /// The fold, planned against `window` in ledger units. `door_window` is that window in the
+    /// door's OWN tokens when a refusal named it, so a plan after a refusal is sized by the number
+    /// that refused the last one. Split out of `compact_inner` so a refusal can re-plan it smaller.
     fn fold_at(
         &mut self,
         fold: crate::wall::Fold,
@@ -2550,8 +2488,7 @@ impl Harness {
 
         // Before anything is planned or a prompt is built, every body over the fold ceiling
         // stands as the stub `recall` reaches it by. The planner reads the CLIPPED history sized as
-        // the fold will carry it, so an old store's giant row costs its stub and never its stored
-        // size; the fold's own prompt reads the same items.
+        // the fold will carry it, so an old store's giant row costs its stub, not its stored size.
         let ceiling = letibot_turn::fold_item_ceiling(window);
         let clipped = letibot_turn::evict::clip_oversized(
             &self.session.items,
@@ -2562,11 +2499,9 @@ impl Harness {
         let items = clipped.items;
         let per_item = self.fold_sizes(&items);
 
-        // The fold the controller named. The ordinary one is the fold the size calls for; the sliced fold is the
-        // two-half plan asked for by NAME, since a history that fits one summary call never reaches it by size.
-        // A history holding a body the fold had to clip cannot be folded in place - the in-place summary
-        // reads the session itself, whose ledger still holds that body - so it takes the off-to-the-side
-        // fold, whose prompt is built from the clipped items.
+        // The fold the controller named: the ordinary one is what the size calls for, the sliced
+        // fold is asked for by NAME. A history holding a body the fold had to clip cannot be folded
+        // in place - its ledger still holds that body - so it takes the off-to-the-side fold.
         use crate::wall::Fold;
         let smaller = fold == Fold::SmallerTail;
         let plan = if fold == Fold::Sliced || clipped_any {
@@ -2593,12 +2528,9 @@ impl Harness {
             headroom,
             prefix_tokens + per_item.iter().sum::<u64>(),
         );
-        // The door's own count decides whether the whole conversation is sent in place: a summary
-        // turn asks for its record on top of the conversation, and a door whose window the plan only
-        // believes it knows refuses it. Known not to fit, the fold is cut from the start - the
-        // two-half plan or the rolling one build their prompts to the door's numbers. Held back is
-        // what the turn is SENT, this budget's cap: a fold the window's arithmetic admitted in place
-        // stays there.
+        // The door's own count decides whether the whole conversation is sent in place: a door
+        // whose window the plan only believes it knows refuses it. Known not to fit, the fold is
+        // cut from the start; held back is what the turn is SENT, this budget's cap.
         let plan = if plan == OverrunPlan::NotOverrun
             && !self.door_holds(
                 prefix_tokens,
@@ -2642,11 +2574,9 @@ impl Harness {
                             split
                         }
                     });
-                // The tail's budget, halved by the smaller-tail fold, and the local rule's own reason when it
-                // allowed none: no window to size a tail to, or one too small for prefix, record, tail and a
-                // turn. A local model's window is its `n_ctx`, so the tail is room between folds, not VRAM added.
-                // The SHARE is the session's door's (`Config::tail_share_per_mille`): smaller on a door the
-                // operator runs, where the base is prefilled cold and the tail is their seconds.
+                // The tail's budget, halved by the smaller-tail fold, and the local rule's own
+                // reason when it allowed none: no window to size a tail to, or one too small for
+                // prefix, record, tail and a turn. A local model's window is its `n_ctx`.
                 let (tail_allowance, mut no_tail): (Option<u64>, Option<&'static str>) = if remote {
                     (Some(tail_budget(window)), None)
                 } else {
@@ -2661,10 +2591,9 @@ impl Harness {
                     }
                 };
                 let tail_allowance = tail_allowance.map(|b| if smaller { b / 2 } else { b });
-                // The tail the ordinary path would carry, planned BEFORE the scores: where it starts
-                // is the bound they are asked for. `keep` only ever moves a start earlier, so a score
-                // at or past the newest of these two is never read - and scoring it is one forward
-                // pass per item on this box, with no provider call anywhere in it.
+                // The tail the ordinary path would carry, planned BEFORE the scores: where it
+                // starts is the bound they are asked for. `keep` only ever moves a start earlier,
+                // so a score past the newest of these two is never read.
                 let mut tail_plan =
                     tail_allowance.map_or(TailPlan::None, |b| plan_tail(&items, &per_item, b));
                 // The work in hand, scored against the old half. With the second tier on, an
@@ -2784,11 +2713,8 @@ impl Harness {
                     .map(|from| per_item[from..].to_vec())
                     .unwrap_or_default();
                 // An item too large to keep verbatim is never kept at its own size AND never
-                // dropped: a body bigger than the whole allowance is the tool result the turn is
-                // inside, and `plan_tail` can only refuse it (`None`) or leave it out of a split
-                // tail. The newest exchange is taken from its boundary instead, and the largest
-                // bodies in it stand as one-line stubs the record's map names, `recall` reads them
-                // back. Nothing here is silent: the stub says its size and the row says the cut.
+                // dropped: `plan_tail` can only refuse it or leave it out of a split tail. The
+                // newest exchange is taken from its boundary instead, its largest bodies stubbed.
                 let mut cut = Cut::default();
                 if let Some(allowance) = tail_allowance {
                     let start = items
@@ -2860,10 +2786,9 @@ impl Harness {
                         };
                     }
                 }
-                // The floor of the base this fold can leave, judged before a summary turn is spent on
-                // it: the prefix, the shortest record worth writing, the map, the facts and the kept
-                // items against the target. A tail that alone sits at the wall is cut now, and a base
-                // over the target with nothing kept is refused here with the numbers.
+                // The floor of the base this fold can leave, judged before a summary turn is spent
+                // on it: the prefix, the shortest record, the map, the facts and the kept items
+                // against the target. A base over the target with nothing kept is refused here.
                 let target = window.saturating_sub(headroom);
                 let facts_tokens = facts_tokens(self.engine.vocab(), &self.harness_facts());
                 let map = map_tokens(self.engine.vocab(), &self.recall_map);
@@ -2984,14 +2909,8 @@ impl Harness {
                     )));
                 }
                 // The record may run past the room its cap reserved for it, and the fold is judged
-                // on the request it PRODUCES rather than on what it removed: the prefix (system,
-                // tools, standing notes), the record's own row and every kept item's ledger row,
-                // against the window less the reserve every other fold decision uses. A fold that
-                // does not fit is not declared until it has cut what it can.
-                //
-                // The judgement is in LEDGER tokens, which is what `per_item` and the ledger hold;
-                // `window` is `planning_window`, the same window converted the same way. The map is
-                // read again after the rungs: a body they stub adds its line to it.
+                // on the request it PRODUCES: the prefix, the record's own row and every kept item,
+                // against the window less the reserve. A fold that does not fit is not declared.
                 let record: u64 = (mark..self.session.items.len())
                     .filter(|&i| matches!(self.session.items[i], TranscriptItem::Assistant { .. }))
                     .map(|i| {
@@ -3235,11 +3154,8 @@ impl Harness {
     }
 
     /// The tail made to fit `room` ledger tokens, by the rungs in order: a smaller share of the
-    /// history verbatim under what the record really took (a plan that carries nothing is not taken -
-    /// the bodies keep the exchange), then the largest kept bodies as one-line stubs the map names and
-    /// `recall` reads back, the item itself staying, and last nothing verbatim. Judged once before the
-    /// summary turn on the shortest record worth writing, and once after it on the record as written.
-    /// Answers the tail as it now stands, and whether it was dropped.
+    /// history verbatim, then the largest kept bodies as one-line stubs the map names and `recall`
+    /// reads back, and last nothing verbatim. Answers the tail and whether it was dropped.
     fn fit_the_tail(
         &mut self,
         items: &[TranscriptItem],
@@ -3304,10 +3220,8 @@ impl Harness {
     }
 
     /// The door a rolling fold reads, in the door's own tokens: its window as a refusal named it,
-    /// else as the catalogue or the operator did, and how many ledger units one of its tokens is -
-    /// the pair measured on THIS door, else the one carried across the switch, else the
-    /// four-bytes-a-token rule. The fold replaces the pair with the door's own count as soon as it
-    /// answers.
+    /// else as the catalogue or the operator did, and how many ledger units one of its tokens is.
+    /// The fold replaces the pair with the door's own count as soon as it answers.
     fn fold_door(&self, prefix_tokens: u64, door_window: Option<u64>) -> letibot_turn::RollingDoor {
         let ledger_per_door = match self.cfg.scale() {
             Some((ledger, door)) if ledger > 0 && door > 0 => (ledger, door),
@@ -3328,9 +3242,8 @@ impl Harness {
     }
 
     /// Whether the door is KNOWN to hold a request of `ledger` ledger units with a cap of `cap` of
-    /// its own tokens. `false` only on the door's own numbers - its window and the pair the session
-    /// measured on it - never on an estimate that could be wrong either way: a door whose window
-    /// nobody knows holds anything, and the door itself says otherwise.
+    /// its own tokens. `false` only on the door's own numbers, never on an estimate that could be
+    /// wrong either way: a door whose window nobody knows holds anything.
     fn door_holds(
         &self,
         prefix_tokens: u64,
@@ -3357,11 +3270,8 @@ impl Harness {
     }
 
     /// The rolling fold: the whole history read in passes, oldest first, each pass sized by the
-    /// door's own count of the one before it (`letibot_turn::fold_rolling`). `rolling.n()` is the plan
-    /// the fold opens with, for the progress line; `door_window` is the window a refusal named, in
-    /// the door's tokens. A pass the door refuses is said and planned again from where it stood,
-    /// never the fold from its first pass; one that cannot be made smaller, or a door still refusing
-    /// past [`letibot_turn::MAX_PASS_REPLANS`], ends the fold with the numbers.
+    /// door's own count of the one before (`letibot_turn::fold_rolling`). A pass the door refuses
+    /// is said and planned again from where it stood, never the fold from its first pass.
     #[allow(clippy::too_many_arguments)] // the door's two windows and the plan's three inputs are each its own fact
     fn fold_by_rolling(
         &mut self,
@@ -3535,10 +3445,9 @@ impl Harness {
         facts.render(letibot_turn::FACTS_CAP_CHARS)
     }
 
-    /// Take on a prompt the conversation now speaks: the bytes, the store's address for them, and the
-    /// two claims about them - `base_system`, which the next stale check and base rebuild read, and
-    /// `cfg.system`, which is what a reader asking the config is told. One method, so the three
-    /// places a prompt moves cannot disagree about any of the three.
+    /// Take on a prompt the conversation now speaks: the bytes, the store's address for them,
+    /// `base_system` and `cfg.system`. One method, so the three places a prompt moves cannot
+    /// disagree about any of the three.
     fn speak(&mut self, prefix: StablePrefix, id: String) {
         self.prefix = prefix;
         self.prefix_id = id;
@@ -3928,10 +3837,9 @@ impl Harness {
             }
             return Err(e);
         }
-        // The swap is the point of no return, after every store write that could fail: a harness that swapped and
-        // then could not persist would be a session whose transcript row exists and whose body does not.
-        // The fold's own request spoke the late tier the live conversation had; the base it
-        // lands on reads the notes as they are now.
+        // The swap is the point of no return, after every store write that could fail: a harness
+        // that swapped and could not persist would have a transcript row and no body. The base the
+        // fork lands on reads the notes as they are now.
         self.refresh_late_from_disk();
         let mut next = next;
         if !self.late_system.trim().is_empty() {
@@ -4122,9 +4030,9 @@ impl Harness {
         self.stale_told = None;
     }
 
-    /// A resume restores the wall controller's `Stuck` from the row it wrote: without this the row is only read on
-    /// the lazy path a head's switch reaches, and the one resume everybody types would come back re-armed. And it is
-    /// no longer for good, since the first round that measures comfortably below the wall releases it.
+    /// A resume restores the wall controller's `Stuck` from the row: without it the row is
+    /// only read on the lazy path a head's switch reaches, and the one resume everybody types would
+    /// come back re-armed. The first round that measures below the wall releases it.
     pub fn restore_auto_compact(&mut self) -> Option<String> {
         let (before, measured) = self
             .store
@@ -4160,11 +4068,8 @@ impl Harness {
 }
 
 /// The stored provider count and the ledger length it was measured at, as an anchor `(ledger,
-/// provider)` that [`roll_resident`] adds later appends to. Nothing is divided, so a stale count
-/// cannot shrink a big ledger and a later append cannot throw the count away.
-///
-/// `None` (the unscaled window) for no stored pair, a stored ledger longer than the rebuilt one
-/// (another conversation), or a zero on either side. A free function so it is testable offline.
+/// provider)` that [`roll_resident`] adds later appends to. `None` for no stored pair, a stored
+/// ledger longer than the rebuilt one, or a zero on either side. A free function, testable offline.
 pub(crate) fn recovered_scale(
     stored_provider: Option<u64>,
     stored_ledger: Option<u64>,
@@ -4181,11 +4086,9 @@ pub(crate) fn recovered_scale(
     Some((stored_ledger, provider_tokens))
 }
 
-/// Whether the round about to be sent stops at the wall: `resident` is the ledger count of the prompt it would
-/// send, `reserve` what that round may ADD before the next check - `Config::round_reserve`, which is the door's own
-/// generation room plus the tool results already in hand - and `window` the planning window, in the same units.
-/// Round 0 stops only past the window itself and only where a compaction could make room, since a prompt whose
-/// message zero alone is past it is a session no summary rescues.
+/// Whether the round about to be sent stops at the wall: `resident` is the ledger count of the
+/// prompt it would send, `reserve` what that round may ADD before the next check, `window` the
+/// planning window in the same units. Round 0 stops only past the window itself.
 pub(crate) fn wall_stops_round(
     round: usize,
     resident: u64,
@@ -4317,13 +4220,9 @@ impl FoldSplit {
     }
 }
 
-/// The fold that can, decided BEFORE any summary turn is spent on one that cannot: `split` itself
-/// when its verbatim tail leaves the next turn its room, the smaller-tail rung when halving that
-/// tail does, and the whole history in one record when only that does. `None` when no single-record
-/// fold can make room, and the fold that can is then the caller's two-half plan.
-///
-/// Measured (lead 61): a fold of 984574 tokens kept 3874 items verbatim and left 983066 of
-/// 1048576 - 1.5k freed against the 65536 the next turn needed, for a full summary turn.
+/// The fold that can, decided BEFORE any summary turn is spent on one that cannot: `split` itself,
+/// the smaller-tail rung when halving the tail does, or the whole history in one record. `None` if
+/// no single-record fold can make room; the caller's two-half plan is then the fold that can.
 pub(crate) fn fold_split_with_room(
     split: usize,
     per_item: &[u64],
@@ -4363,31 +4262,26 @@ pub(crate) fn fold_split_with_room(
 
 /// What the fold's loop has learned from the door: that it refused the fold for length, and the
 /// window it named when it named one. Both go into the give-up sentence, because the attempt that
-/// stops asking is not always one the door refused - a halved budget can simply leave a plan with
-/// nowhere to fit.
+/// stops asking is not always one the door refused - a halved budget can leave a plan with nowhere.
 #[derive(Default)]
 struct DoorSay {
     refused: bool,
     window: Option<u64>,
 }
 
-/// How much of a door's own window a fold leaves unspoken for, in per-mille. The number is a
-/// measured error: a child switched from a 1M-token model to a 262144 one had its fold prompt
-/// counted 1.2% OVER the new door's `n_ctx`, because the ratio converting the resident count was
-/// the model the session left. 25 per mille clears that, and is small enough to leave every plan
-/// that fits the door's own number where the fixtures sized by that number still find it.
+/// How much of a door's own window a fold leaves unspoken for, in per-mille: a child switched to a
+/// smaller model had its fold prompt counted over the new door's `n_ctx` by a stale ratio. 25 per
+/// mille clears that and still leaves every plan that fits the door's own number where it was.
 pub(crate) const FOLD_MARGIN_PER_MILLE: u64 = 25;
 
 /// How many times one compaction may ask the door at all. Every ask after a refusal is smaller than
 /// the one it answers, so this bounds the waste rather than the correctness: four asks is enough to
-/// come at a window from any estimate this side of nonsense, and a door still refusing after that
-/// is not going to read the fold.
+/// come at a window from any estimate this side of nonsense.
 pub(crate) const MAX_FOLD_ATTEMPTS: u32 = 4;
 
 /// What a fold's request asks to WRITE as well as read, in the door's tokens: the cap the request
 /// names, which a messages door counts against its window. The daemon's own completion door is sent
-/// no cap (`crates/turn/src/completion.rs` has no `n_predict`) and refuses on the prompt alone, so
-/// for it the reserve is nothing. Of the fold's two caps this is the record's, the larger.
+/// no cap and refuses on the prompt alone, so for it the reserve is nothing.
 pub(crate) fn fold_output_cap(cfg: &Config) -> u64 {
     match cfg.provider {
         Some(_) => u64::from(letibot_turn::summary_output_tokens(None)),
@@ -4395,10 +4289,9 @@ pub(crate) fn fold_output_cap(cfg: &Config) -> u64 {
     }
 }
 
-/// The window the FIRST fold attempt plans against, in ledger units. `planning_window` is the right
-/// answer when the ratio in it was measured on the door answering; when it is carried from another
-/// model - the standing state after a switch to a smaller one - the same text is a different size
-/// to the door that has to read it, so the plan keeps the margin that error is measured at.
+/// The window the FIRST fold attempt plans against, in ledger units. When the ratio was measured on
+/// the door answering, that is `planning_window`; carried from another model - the standing state
+/// after a switch to a smaller one - that text is a different size, so the plan keeps the margin.
 pub(crate) fn fold_budget(cfg: &Config) -> u64 {
     let window = cfg.planning_window().unwrap_or(u64::MAX);
     if cfg.carried_note().is_none() {
@@ -4408,9 +4301,8 @@ pub(crate) fn fold_budget(cfg: &Config) -> u64 {
 }
 
 /// The window to plan the NEXT fold against, from the door's own two numbers, all in the fold's
-/// ledger units (the caller converts the refusal first). Its window less the request's write cap
-/// and the margin is the room; the budget maps to it by the share of what the door refused.
-/// `Some` only for a window STRICTLY smaller than the one given, and `None` when no room is left.
+/// ledger units. Its window less the request's write cap and the margin is the room; the budget
+/// maps to it by the share of what the door refused. `Some` only for a window strictly smaller.
 pub(crate) fn fold_window_after_refusal(
     window: u64,
     refusal: super::turns::ContextLengthRefusal,
@@ -4502,9 +4394,7 @@ fn pin_tokens(text: &str) -> u64 {
 
 /// The sentence for a fold whose own estimate said it fitted and whose measurement said otherwise:
 /// what the estimate was, what the provider counted, and the items the base spends its room on.
-/// A warning of its own because the rung above presses harder automatically - what nobody can see
-/// without this is that the arithmetic promised room the request did not have, and where the room
-/// went. The named items are the base's largest, which is the half of the answer a count cannot give.
+/// A warning of its own because the rung above presses harder automatically.
 pub(crate) fn estimate_missed(
     fold: crate::wall::Fold,
     estimate: u64,
@@ -4670,8 +4560,7 @@ fn sent_between(
 
 /// The measured ratio for a prompt of `ledger_at` sent tokens counted as `provider` - `None`
 /// on a local session, where the ledger is the prompt. `late` is the size of the late block
-/// seated between the prefix and the rows. `sent` is the per-row sent sizes (see
-/// [`sent_since`]); an empty slice means the ledger's own row counts.
+/// seated between the prefix and the rows; `sent` is the per-row sent sizes.
 #[allow(clippy::too_many_arguments)] // every one of these is a fact about ONE count, and a struct
 pub(crate) fn sent_scale(
     ledger: &letibot_tokencore::ledger::TokenLedger,
@@ -4730,12 +4619,9 @@ impl Resident {
     }
 }
 
-/// What the prompt holds after `from` that the next request actually carries, in prompt tokens: the
-/// provider-sized estimate of an append. `sent` is the per-row sent sizes, aligned with `items`; an
-/// empty slice means the ledger's own row counts. On a metered session it drops what the request omits
-/// (segment mark, unechoed reasoning); on a local one the request is the prompt. A row starting
-/// before `from` is not counted. `from` and row offsets are prompt-space: the late block sits between
-/// the prefix and the rows, so it shifts every row by `late`.
+/// What the prompt holds after `from` that the next request actually carries, in prompt tokens.
+/// On a metered session it drops what the request omits (segment mark, unechoed reasoning); on a
+/// local one the request is the prompt. `from` and row offsets are prompt-space, shifted by `late`.
 fn sent_since(
     ledger: &letibot_tokencore::ledger::TokenLedger,
     items: &[TranscriptItem],

@@ -962,13 +962,8 @@ fn a_branch_that_moves_after_approval_goes_back_to_review_and_a_rebase_does_not(
 }
 
 /// Thirty minutes, then `timed out` - its own outcome, and the gate's whole process group is
-/// killed. Here the budget is ten seconds and the step sleeps a minute (R748).
-///
-/// The budget runs from the step's own command, not from the run: a loaded box's setup (the
-/// scratch, the cgroup, the spawn) is bounded by the setup's own bound and takes none of the
-/// steps' ten seconds, and the worker's clock and the runner's are armed at the same instant.
-/// That is what makes the outcome deterministic under load: the step's pid is written before any
-/// deadline can fire, the step is killed by its own deadline, and its row is `timed_out`.
+/// killed. Here the budget is ten seconds and the step sleeps a minute. The budget runs from the
+/// step's own command, not the run, so the outcome is deterministic under load.
 #[test]
 fn a_gate_past_its_deadline_is_killed_and_timed_out_is_its_own_outcome() {
     let w = World::new("deadline");
@@ -1049,9 +1044,9 @@ fn a_gate_past_its_deadline_is_killed_and_timed_out_is_its_own_outcome() {
     );
 }
 
-/// R748's arithmetic, on made-up instants: which of a run's two bounds the worker's clock has
+/// The arithmetic, on made-up instants: which of a run's two bounds the worker's clock has
 /// passed. The worker's clock must never fire before the runner's, and the setup must take none
-/// of the steps' budget - the two failures that made the deadline test flaky under load.
+/// of the steps' budget.
 #[test]
 fn the_workers_clock_is_the_steps_budget_from_the_step_and_the_setups_own_before_it() {
     let setup = Duration::from_secs(600);
@@ -1115,9 +1110,9 @@ impl GateRunner for NoStep {
     }
 }
 
-/// R748: a run whose setup never reaches its first step is ended at the SETUP's own bound, not at
-/// the steps' budget - and it is unjudged, because the machine that could not start a gate judged
-/// nothing about the code. The tip goes back to `gating` rather than halting the queue.
+/// A run whose setup never reaches its first step is ended at the SETUP's own bound, not at
+/// the steps' budget - and it is unjudged, because the machine that could not start a gate
+/// judged nothing about the code. The tip goes back to `gating` rather than halting the queue.
 #[test]
 fn a_gate_that_never_reaches_its_first_step_is_ended_at_the_setups_bound_and_unjudged() {
     let w = World::new("setup-bound");
@@ -2555,8 +2550,8 @@ struct StuckGate;
 
 impl GateRunner for StuckGate {
     fn run(&self, _wt: &Path, steps: &[String], ctl: &GateControl) -> GateRun {
-        // Its step's command has started: the run's budget is armed, and from here only the worker's
-        // clock can end it (R748).
+        // Its step's command has started: the run's budget is armed, and from here only the
+        // worker's clock can end it.
         ctl.arm_at_step();
         // Three seconds, not a minute: long enough that only a stop ends it in these tests, short
         // enough that a gate they forget to end costs the suite seconds rather than a minute.
@@ -3549,9 +3544,8 @@ fn a_green_tip_withdraws_the_red_rows_review_and_leaves_nothing_open() {
     assert!(why.starts_with(&format!("superseded by {green}")), "{why}");
 }
 
-/// A `reviewing` row whose reviewer child is not alive goes back to `waiting` - the
-/// operator's other report: after a daemon restart two rows stayed `reviewing` under
-/// children that no longer existed.
+/// A `reviewing` row whose reviewer child is not alive goes back to `waiting`: a daemon
+/// restart can leave rows `reviewing` under children that no longer exist.
 #[test]
 fn a_reviewing_row_whose_reviewer_is_not_alive_is_re_seated_on_the_next_pass() {
     let w = World::new("reviewer-gone");
@@ -4398,9 +4392,8 @@ fn fix_branch(w: &World, id: &str, branch: &str, wt: &Path, red: &str) {
         .unwrap();
 }
 
-/// Recovery after a lease changes hands - a row the gone owner was gating goes back in line
-/// the new owner lands it (requirement 1). And the old owner, still running, finds out at its
-/// next heartbeat and stops.
+/// Recovery after a lease changes hands: a row the gone owner was gating goes back in line and
+/// the new owner lands it. The old owner, still running, finds out at its next heartbeat and stops.
 #[test]
 fn a_new_lease_holder_recovers_what_the_old_one_held_and_the_old_one_stops() {
     let w = World::new("takeover");
@@ -7933,11 +7926,8 @@ impl GateRunner for Recording {
 }
 
 /// A `pass` loop that drives a row's OWN gate to its verdict without settling - a settle drives
-/// every gate the verdict starts, and a test that wants to look at what a landing leaves before the
-/// full gate takes the next pass must not let it.
-///
-/// Bounded by [`SERVE_BUDGET`], as [`pass_until`] is: the gate is a real process, and a count of
-/// passes is a guess at how fast a loaded box runs one.
+/// every gate the verdict starts, and a test that wants to see what a landing leaves before the
+/// full gate takes the next pass must not let it. Bounded by [`SERVE_BUDGET`], as `pass_until` is.
 fn drive(w: &World, q: &RepoQueue, id: &str) -> MergeState {
     let stop = AtomicBool::new(false);
     let state = || w.store().merge_row(id).unwrap().unwrap().state;

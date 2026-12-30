@@ -291,11 +291,6 @@ fn an_allow_all_parents_child_writes_outside_the_project_unasked() {
 /// A move to `allow-all` cannot rebuild the substrate the session opened with - the backend, its
 /// view and its fence are built at open - so the move says so. What changes at once is what is
 /// ASKED, which is the half `/mode` can deliver.
-///
-/// Only a session whose commands something bounds has a substrate to keep, and the sentence reads
-/// `commands_are_bounded` rather than the box's name. This fixture is the whole host on purpose,
-/// so both halves are asserted against the measure: with a boundary the clause names it, without
-/// one the move says the other half of the same fact.
 #[test]
 fn a_move_to_allow_all_says_the_substrate_is_the_one_it_opened_with() {
     let dir = Scratch::new("allow-all-move");
@@ -428,7 +423,6 @@ fn an_explicit_automode_on_a_box_with_no_oracle_still_refuses_by_name() {
 
 /// `--mode allow-all` is the operator's own word, given on the command line instead of on a card: it
 /// opens the same point `/mode allow-all` answered yes does, on a box with no confinement to build.
-/// The alternative was a daemon that refuses to start on the operator's own machine.
 #[test]
 fn the_flag_spelling_of_allow_all_opens_a_host_session_with_a_shell() {
     let dir = Scratch::new("allow-all-flag");

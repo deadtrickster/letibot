@@ -83,14 +83,9 @@ impl ModelsWhen {
         }
     }
 
-    /// The word as the line spells it, or `None` for a word that is not one of the five.
-    ///
-    /// `turn-end` is accepted because the daemon sends it: a session's choice for its subagents is
-    /// forwarded to each child as `/models NAME <moment>`, and `task_model` queues the same line
-    /// (`harness/children.rs`), both spelled as `SwitchWhen::word()` does. A line with no word
-    /// parses as a plain switch, which a stalled round cuts for as `now`. `pub(crate)` for the
-    /// census test below: a word a door writes that this parser does not know is read as a model
-    /// name, and nothing else would say so.
+    /// The word as the line spells it, or `None` for a word that is not one of the five. `turn-end`
+    /// is accepted because the daemon forwards a session's choice for its subagents as
+    /// `/models NAME <moment>`; `pub(crate)` so the census test sees every word a door writes.
     pub(crate) fn of_word(word: &str) -> Option<Self> {
         match word {
             "when" => Some(ModelsWhen::Ask),
@@ -308,10 +303,9 @@ pub enum Slash {
     ModelsCancel,
     /// What a new session starts on, in `providers.toml`. `None` reports it.
     DefaultModel(Option<String>),
-    /// `/log-level [warn|info|debug] [--persist]` - this DAEMON's log level, live: a daemon-wide
-    /// act on the process's own filter ([`crate::loglevel`]), so no session is open for it and
-    /// none changes. `None` reports the level and the standing choice; `--persist` writes the
-    /// level to the file daemons read at start. See [`log_level`].
+    /// `/log-level [warn|info|debug] [--persist]` - this DAEMON's log level, live, on the process's
+    /// own filter ([`crate::loglevel`]), so no session is open for it and none changes. `None`
+    /// reports it; `--persist` writes the level to the file daemons read at start.
     LogLevel {
         filter: Option<String>,
         persist: bool,
@@ -459,18 +453,14 @@ pub enum GateVerb {
 /// Subagents nest a level or two; the bound is what makes a store with a cycle in it end the call.
 const STARTER_WALK: usize = 8;
 
-/// What the store says about one session: the seat written down as its starter, and the session it
-/// is a child of. Either can be absent for a reason that is not the seat's - the bridge's own write
-/// lands seconds after the row - so a named seat is checked against both, and both absent is the
-/// refusal's own sentence rather than a silent pass.
+/// What the store says about one session: the seat written as its starter, and the session it is a
+/// child of. Either can be absent for a reason that is not the seat's - the bridge's write lands
+/// seconds after the row - so a named seat is checked against both, and both absent is the refusal.
 pub type SessionTrace = (Option<String>, Option<String>);
 
-/// Who may lift a session's breaker, and the sentence that says so when the line may not.
-///
-/// The seat that STARTED the session reads its refusals, so only it may say "ask again". `trace`
-/// answers the seat written as starter and the parent edge; the walk climbs parents because a
-/// subagent records no starter of its own. The parent edge is read at every level because a
-/// bridge's `starter` write lands seconds after the row - the pair `Bridge::started` reads.
+/// Who may lift a session's breaker, and the sentence that says so when the line may not: the seat
+/// that STARTED it, found by `trace` up the parent edge because a subagent records no starter of
+/// its own. The edge is read at every level - a bridge's `starter` write lands seconds later.
 pub fn reopen_claim(
     session: &str,
     named: &str,
@@ -1475,10 +1465,9 @@ pub fn models_choice(
         }
         return Ok((ModelChoice::Local(m), notes));
     }
-    // A word no door answers by name, tried as a PREFIX of the doors this box can answer on
-    // (`darwin-lab` among `darwin-lab2x1`). One match is what the word meant and is said; more than
-    // one is a question the word did not answer, and every candidate is named rather than the first
-    // taken - picking for the caller is how `darwin` reached a server nobody chose.
+    // A word no door answers by name is tried as a PREFIX of the doors this box can answer on
+    // (`darwin-lab` among `darwin-lab2x1`). One match is said; more than one is a question the word
+    // did not answer, and every candidate is named rather than the first taken.
     let mut provider = provider.to_string();
     if letibot_provider::registry::lookup(&provider, file).is_err() {
         let mut candidates = letibot_provider::doors::starting_with(&provider, file);
@@ -1557,10 +1546,9 @@ impl ModelChoice {
 /// called `inherit` and a typo here would otherwise read as an unknown provider.
 pub const INHERIT: &str = "inherit";
 
-/// What one `/models …` line asks for, with its scope settled: this conversation's answering model,
-/// or the model a session's SUBAGENTS run on. One resolution for the three doors that carry such a
-/// line - the worker's, a running turn's, and a subagent's own - so a scope cannot be read one way
-/// by the door that answers it and another by the door that forwards it.
+/// What one `/models ...` line asks for, with its scope settled: this conversation's own model,
+/// or the model a session's SUBAGENTS run on. One resolution for all three doors that carry such a
+/// line, so a scope cannot be read one way by the answering door and another by the forwarding one.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ModelsRequest {
     /// What answers this conversation: `/models NAME`. Boxed for the size: a `ModelChoice` carries a
@@ -1803,12 +1791,9 @@ pub fn fleet_model_named(provider: &str, file: Option<&std::path::Path>) -> bool
         .any(|m| m.name == provider)
 }
 
-/// Can a RUNNING TURN take this `/models` line up at all? A metered switch is a backend
-/// built and put in place, so the turn may take the line. `local` is yes only when the
-/// session is not on another model's weights. A `--subagents` line is always yes: it re-seats
-/// nothing here - the children are told, and this session's engine, vocabulary and conversation are
-/// untouched - so neither refusal is about it. Left out, a fleet-model target waited for the turn to
-/// end and the moment the operator asked for was dropped on the way.
+/// Can a RUNNING TURN take this `/models` line up at all? A metered switch is a backend built and
+/// put in place, so the turn may take it; `local` only when the session is not on another model's
+/// weights; a `--subagents` line always, since it re-seats nothing here - the children are told.
 pub fn mid_turn_switch_ok(line: &str, on_foreign_weights: bool) -> bool {
     mid_turn_switch_ok_in(line, on_foreign_weights, None)
 }
@@ -1966,10 +1951,9 @@ pub fn default_model(want: Option<&str>, file: Option<&std::path::Path>) -> Slas
     }
 }
 
-/// `/log-level [LEVEL] [--persist]`: this DAEMON's log level, and nothing else. The level is a
-/// fact of the process ([`crate::loglevel`]), so no session is open for it, none changes, and
-/// the answer names what each level shows rather than a manual. `--persist` writes the level to
-/// the file daemons read at start; without it the change lives until this daemon stops.
+/// `/log-level [LEVEL] [--persist]`: this DAEMON's log level, and nothing else. The level is a fact
+/// of the process ([`crate::loglevel`]), so no session is open for it and none changes. `--persist`
+/// writes the level to the file daemons read at start; without it the change lives until it stops.
 pub fn log_level(filter: Option<&str>, persist: bool) -> SlashReply {
     use crate::loglevel::Level;
     let Some(want) = filter else {
@@ -2647,10 +2631,8 @@ mod tests {
     }
 
     /// A running turn takes a `/models` line only when acting on it cannot re-seat the conversation
-    /// under itself. A `--subagents` line never can - it tells the children and leaves this session's
-    /// engine, vocabulary and history alone - so it is taken whatever the target is. Left out, a fleet
-    /// model as a children's target waited for the turn to end, and the moment the operator asked for
-    /// was dropped on the way (`Sessions::slash` owes no moment between turns).
+    /// under itself. A `--subagents` line never can - it tells the children and leaves this session
+    /// alone - so it is taken whatever the target is.
     #[test]
     fn a_running_turn_takes_the_childrens_scope_whatever_the_target_is() {
         // The fleet is a FIXTURE: a name that is one only on the operator's box would make this a test
@@ -2960,9 +2942,8 @@ pub fn gate(at: Option<&crate::config::StoreAt>, verb: &GateVerb) -> SlashReply 
             let (c, unreadable) = crate::corpus::sweep_counts(at);
             let mut lines = vec![
                 format!("{} decisions recorded", c.total),
-                // Who decided and what it was measured against are independent, and one
-                // number for both is how a session where the operator personally answered
-                // four hundred calls read as "0 ruled on".
+                // Who decided and what it was measured against are independent; one number for both
+                // would read a session where the operator answered many calls as "0 ruled on".
                 format!("  {} you answered yourself", c.decided_by_operator),
                 format!("  {} where an oracle was actually consulted", c.measured),
                 format!(

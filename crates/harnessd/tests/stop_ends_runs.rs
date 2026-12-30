@@ -1,11 +1,6 @@
-//! A stop ends the runs a session has in flight, and says so.
-//!
-//! `Registry::close` wakes a reader out of `next_command`, but a reader inside a run has not reached
-//! it. Asserted: the run ends and the daemon goes well inside the run's own 120 s deadline, saying
-//! so on the session log while the heads still watch.
-//!
-//! The run is `/bin/cat` blocked on the terminal the daemon holds: it cannot end on its own on any
-//! box, which `su -c true` cannot promise, since `su` blocks only where it asks for a password.
+//! A stop ends the runs a session has in flight, and says so: `Registry::close` wakes a reader out
+//! of `next_command`, but a reader inside a run has not reached it. The run is `/bin/cat` blocked on
+//! the terminal the daemon holds, so it cannot end on its own.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};

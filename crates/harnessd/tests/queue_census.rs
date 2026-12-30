@@ -370,8 +370,8 @@ fn a_stuck_row_wakes_the_model_and_a_recovered_queue_runs_no_turn() {
     // The production windows, shortened - the age gate is the fixture's (four hours); the two
     // clocks are shortened only so a test can see them tick.
     sessions.set_nag_window(Duration::from_secs(60));
-    // A whole second rather than a fifth of one: three passes below have to fit inside the
-    // interval, and how long a loaded box takes over three 20 ms sleeps is not a bet a test may make.
+    // A whole second, not a fifth: three passes below have to fit inside the interval, and a
+    // loaded box over three 20 ms sleeps is not a bet a test may make.
     sessions.set_stuck_repeat(Duration::from_secs(1));
 
     // One delivery, and it is a TURN - the model was asked, and what it was asked is the

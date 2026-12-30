@@ -1,13 +1,6 @@
-//! The conversation a session carries onto the Claude engine.
-//!
-//! `/models claude` flips the engine and Claude Code opens a fresh `claude -p` with no memory of
-//! the rows that came before. The first turn after the switch therefore says them: one block, sent
-//! as context ahead of the operator's words, that Claude Code reads as the conversation it missed.
-//!
-//! The block is a summary of the record, not a replay: user and assistant text as said, every tool
-//! call as one line with a short result, every notice as one line. Past its budget it falls back to
-//! the session's own shape — the last compaction's record and everything since it — and a session
-//! that never compacted keeps its newest rows, with the dropped count said out loud.
+//! The conversation a session carries onto the Claude engine: `/models claude` opens a fresh
+//! `claude -p` with no memory of earlier rows, so the first turn sends them as one summary block.
+//! Past its budget it falls back to the last compaction's record and everything since.
 
 use std::collections::HashMap;
 

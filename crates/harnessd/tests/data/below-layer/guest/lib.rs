@@ -1,15 +1,5 @@
-//! The smallest layer that asks below - the guest behind `../plugin.wasm`.
-//!
-//! Called the first time, it answers `{"below": {}}`: *resolve the layer below me with no input
-//! and hand me its answer*. Called again - the stack asks the same layer a second time, with the
-//! original input plus `"below": <the lower answer>` - it looks for the built-in's own title in
-//! what it was handed and says whether it found it.
-//!
-//! Two facts and no JSON parser: this is a fixture for the STACK's protocol, and the fixture's
-//! job is to be small enough to read at a glance. `plugins/examples/sessions-override` is the
-//! same idea done properly, with serde.
-//!
-//! # How `../plugin.wasm` was built, and how to build it again
+//! The smallest layer that asks below - the guest behind `../plugin.wasm`, committed because a test
+//! that shells out to a compiler fails on a box without a wasm target.
 //!
 //! ```sh
 //! rustc --edition 2021 --crate-type cdylib --target wasm32-unknown-unknown \
@@ -17,9 +7,7 @@
 //!       -o plugin.wasm lib.rs
 //! ```
 //!
-//! It is committed for the reason `data/plugin-engine/plugin.wasm` is: a test that shells out to
-//! a compiler fails on a box without a wasm target, and a module this small never changes. It has
-//! no imports.
+//! It has no imports.
 
 #![no_std]
 

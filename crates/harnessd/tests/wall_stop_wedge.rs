@@ -1,8 +1,7 @@
 //! A session stopped at the context wall must not take the daemon with it.
 //!
-//! The wall asks for a compaction, whose summary turn is a model call, and the operator stops
-//! the session inside it. The stop is served on the daemon's one worker, so an unbounded wait on
-//! the session's thread would stall every later duty behind a model that may never answer.
+//! The wall's compaction runs a summary turn, and the operator stops the session inside it; the
+//! stop is served on the daemon's one worker, so an unbounded wait would stall every later duty.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -159,8 +158,7 @@ fn a_session_stopped_at_the_wall_does_not_wedge_the_daemon() {
         "the close of the stopped session never returned"
     );
     // A session somebody starts next: its open is the worker's, so it is behind whatever the
-    // worker is waiting for. `/models` is the head's own test of that - a switch it never hears
-    // about is the 120 s silence the operator saw.
+    // worker is waiting for. `/models` is the head's own test of that.
     let second = probe(BOUND, {
         let registry = registry.clone();
         let cfg = cfg.clone();

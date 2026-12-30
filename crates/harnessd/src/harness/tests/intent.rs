@@ -128,9 +128,8 @@ fn the_turn_boundary_says_what_the_turn_promised_and_not_what_the_plan_is() {
         steer_for_turn(&encoded(), false, "t1", &[]).is_none(),
         "an encoded ledger with nothing declared has no boundary finding"
     );
-    // And the finding that IS the boundary's own: a turn that declared something and did
-    // nothing to show for it. It carries no plan text at all, which is the whole claim of
-    // this test - the two checks are no longer one message.
+    // And the finding that IS the boundary's own: a turn that declared something and did nothing
+    // to show for it. It carries no plan text at all - the two checks are not one message.
     let bare = IntentLedger::new();
     let steer = steer_for_turn(&bare, false, "t1", &[])
         .expect("no encoder is itself a finding, on every turn");
@@ -185,11 +184,9 @@ fn an_injected_notice_is_never_read_back_as_the_operator() {
     );
 }
 
-/// The trail half. What an adjudicator is shown is the last `TRAIL_UTTERANCES` utterances, so
-/// the sentence that opened a session is gone by the turn that finally does what it asked — which is
-/// how `rm -rf` of a path named in that sentence came to be refused with *nothing in the trail asks
-/// for this*. The mirror keeps that one row: shown once, at the end of the list, inside the cap
-/// rather than added to it (the window gives up one of its own).
+/// The trail half. What an adjudicator is shown is the last `TRAIL_UTTERANCES` utterances, so the
+/// sentence that opened a session is gone by the turn that finally does what it asked. The mirror
+/// keeps that one row: shown once, at the end of the list, inside the cap rather than added to it.
 #[test]
 fn the_brief_is_still_in_the_trail_after_every_utterance_the_window_keeps() {
     let m = TrailMirror::default();
@@ -419,9 +416,9 @@ fn a_reseeded_child_never_cites_its_brief_as_the_operators() {
     assert_eq!(theirs, vec!["stop after the tests".to_string()]);
 }
 
-/// A resumed session does not promote its own words to the operator's: `seed` stamped `Speaker::Operator` on every
-/// row, so a job settlement came back as an operator utterance and the cite check had nothing to refuse. Both halves
-/// are asserted, since only one is the bug: the agent row is still carried and no longer counted.
+/// A resumed session does not promote its own words to the operator's: `seed` stamped
+/// `Speaker::Operator` on each row, so a job settlement came back as an operator utterance. Both
+/// halves are asserted: the agent row is still carried and not counted.
 #[test]
 fn a_resumed_trail_does_not_call_the_harnesss_own_rows_the_operators() {
     let m = TrailMirror::default();
@@ -615,8 +612,8 @@ fn a_monitor_notice_says_which_of_the_four_endings_it_was() {
         released.as_deref(),
         Some("[monitor] `flowy` was retired: the seat was released.")
     );
-    // A watch whose command never ran is news, and it is NOT the condition: measured, a watch on a
-    // remote build read as `fired: the command exited 127` about a command that never started.
+    // A watch whose command never ran is news, not the condition: a remote build read as
+    // `fired: the command exited 127` about a command that never started.
     let broke = monitor_notice(&[firing(
         "build",
         Fired::Broke {

@@ -108,10 +108,8 @@ fn config() -> Option<Config> {
         return None;
     }
     // A server answering ANOTHER model is the same missing apparatus in a costume: one port, and
-    // any `llama-server` takes it (lab1x3 runs a qwen4 server on `:8080`, so `reachable`
-    // was true and the run went on to tokenise for a model that was not there). Same door, so
-    // `LETIBOT_REQUIRE_APPARATUS` refuses this too. A run that named its model with
-    // `LETIBOT_MODEL_ALIAS` is not this case - `expect` below refuses that one, by name.
+    // any `llama-server` takes it. Same door, so `LETIBOT_REQUIRE_APPARATUS` refuses this too; a run
+    // that named its model with `LETIBOT_MODEL_ALIAS` is not this case.
     if std::env::var("LETIBOT_MODEL_ALIAS").is_err()
         && letibot_turn::serving::skip_wrong_model(&cfg.endpoint, &cfg.model, "This test")
     {

@@ -1,9 +1,6 @@
 //! A stretch of this project's conversation that the prompt no longer carries, filed as the
-//! newest row, so the next request still begins with this one. Earned by the operator referring back
-//! or by a score over the floor, and silent otherwise, so it is not learned to be ignored.
-//!
-//! What it points at is `transcript` or `digest`, and the `match` it fills in is a term the row really
-//! carries - `transcript`'s `match` is a substring, not a bag of words.
+//! newest row. Earned by the operator referring back or by a score over the floor, and silent
+//! otherwise; it points at `transcript` or `digest`, and `match` is a substring, not a word bag.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -14,9 +11,8 @@ use letibot_tools::similarity::{self, Corpus};
 use letibot_transcript::offer::Offered;
 use letibot_transcript::{OfferKind, Speaker, ToolCall, TranscriptItem, UserPart};
 
-/// The score a unit has to reach when nothing in the operator's words refers back. The notes'
-/// measured 0.18 and a little over it, because a unit shares more words than an abstract; the
-/// take-up ratio in [`LOG`] is what moves it.
+/// The score a unit has to reach when nothing in the operator's words refers back. A unit shares
+/// more words than an abstract, and the take-up ratio in [`LOG`] is what moves the floor.
 pub const OFFER_FLOOR: f64 = 0.22;
 
 /// The score a unit has to reach when the operator DID refer back. The words carried the pointer,

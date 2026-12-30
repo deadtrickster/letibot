@@ -354,11 +354,8 @@ fn a_workspace_holding_nothing_but_children_says_so_and_exits_one() {
 }
 
 /// A session a BRIDGE's seat started is still the folder's own conversation. `origin = package`
-/// is what a `--parent-seat` daemon records (`leticode_start`), and `is_conversation` refuses
-/// that word - so `letibot --continue` in the operator's planner-loop was told "the session(s)
-/// are all sub-sessions" over a conversation of 279 rows, and `--restart` stopped the daemon and
-/// started nothing. The launcher asks with `--any-origin`, which reads the store's marks instead
-/// of a guess at who typed: no parent edge, not one of the harness's own helpers, and rows.
+/// is what a `--parent-seat` daemon records (`leticode_start`), and `is_conversation` refuses that
+/// word. The launcher asks with `--any-origin`, which reads the store's marks instead of a guess.
 #[test]
 fn the_folders_own_conversation_is_continued_whatever_started_it() {
     let scratch = Scratch::new("any-origin");
@@ -406,10 +403,8 @@ fn the_folders_own_conversation_is_continued_whatever_started_it() {
 }
 
 /// A PERSON'S `--continue` IS THEIR OWN CONVERSATION. `--any-origin` keeps a package's root so a
-/// folder a seat opened is not read as empty - and a seat's root is newer than the operator's own by
-/// definition, since it was started later. Picking "the newest qualifying row" therefore handed the
-/// operator's typing to an agent's package, and `--restart` restarted that daemon. The operator's
-/// row wins; a package's is the pick only when the folder holds no conversation of theirs.
+/// folder a seat opened is not read as empty, and a seat's root is newer than the operator's own by
+/// definition. The operator's row wins; a package's is the pick only when the folder holds none.
 #[test]
 fn a_persons_continue_is_their_own_conversation_not_a_seats() {
     let scratch = Scratch::new("any-origin-operator");
@@ -584,8 +579,7 @@ fn show(path: &Path, id: &str) -> String {
 
 /// `--show-session` prints the DOOR the session answers from, and `-` for one answering on the
 /// local server. The launcher reads that row before refusing an attach over what the local port
-/// serves: a session on a door submits no token ids to that server, so its model is no fact about
-/// the session.
+/// serves: a session on a door submits no token ids to that server.
 #[test]
 fn show_session_prints_the_door_the_session_answers_from() {
     let scratch = Scratch::new("provider");

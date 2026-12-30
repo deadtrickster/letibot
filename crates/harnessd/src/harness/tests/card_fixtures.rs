@@ -1,6 +1,6 @@
-//! The TUI's one-line cards for a restart and a stale prompt are pinned to what the daemon writes: `restart_card` and
-//! `stale_card` parse these files, so a reworded notice fails here before it falls back on a screen. Re-bless with
-//! `LETIBOT_BLESS_RESTART_CARD=1`, and teach the card the new shape if a part it keys on moved.
+//! The TUI's one-line cards for a restart and a stale prompt are pinned to what the daemon
+//! writes: `restart_card` and `stale_card` parse these files, so a reworded notice fails here.
+//! Re-bless with `LETIBOT_BLESS_RESTART_CARD=1`, and teach the card any part it keys on.
 
 use crate::restart::{
     Outcome, Owed, RESTORE_WITHIN, Rows, Stopped, header, job_line, monitor_rearmed_line,

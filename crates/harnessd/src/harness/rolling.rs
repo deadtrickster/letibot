@@ -1,10 +1,6 @@
 //! Rolling compaction, level 1: chunk summaries written in a session's pauses, at batch priority,
 //! and a wall that composes its base from them with no summary turn. Off unless
-//! `LETIBOT_ROLLING_COMPACTION` is on; the fold at the wall is today's whenever no chunk is stored.
-//!
-//! The base a swap leaves is `segments + facts + tail`. Segments the transcript already opens with
-//! are carried byte for byte and new ones appended, so the door re-prefills from the first new
-//! segment on (`letibot_turn::chunks`).
+//! `LETIBOT_ROLLING_COMPACTION` is on; the fold at the wall is the fallback with no chunk stored.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -738,10 +734,8 @@ impl Harness {
     }
 
     /// Whether this box still has room under its door's `max_concurrent` for a background piece.
-    /// The request gate inside the door (`letibot_provider::seats::take`) is the hard bound and
-    /// counts the piece once it posts; this only keeps a piece from queueing invisibly inside its
-    /// own request while a turn waits for the same seat, where the preemption a turn raises
-    /// cannot reach it. A door that states no key, and the daemon's own server, are always free.
+    /// The request gate inside the door (`letibot_provider::seats::take`) is the hard bound; this
+    /// keeps a piece from queueing invisibly while a turn waits. No key means always free.
     fn rolling_seat_free(&self) -> bool {
         let Some(pc) = self.cfg.provider.clone() else {
             return true;

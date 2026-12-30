@@ -235,10 +235,9 @@ impl SeatCell {
         Some(owned || edited || place)
     }
 
-    /// The words that name this seat's OWN place: its branch and its worktree folder, the empty ones
+    /// The words that name this seat's OWN place: its branch and its worktree folder, empty ones
     /// and `main`/`master` dropped - a line that names `main` names the repository, not this seat.
-    /// A PACKAGE has no owned scope and no edited files to judge a room line by, and these two are
-    /// what a ref carries when it points at the package itself.
+    /// A PACKAGE has no owned scope, so these two are what a ref carries when it points at it.
     pub fn own_names(&self) -> Vec<String> {
         let (_, branch, worktree) = git_place(&self.workspace);
         [branch, worktree]
@@ -466,9 +465,8 @@ mod tests {
                 id,
                 &path,
                 // Not `DEFAULT_PROJECT`: that project's room IS the host room, whose etiquette
-                // refuses a session's unaddressed line, so an announcement would have to carry it -
-                // and an announcement is for the whole room and is never passing by. The
-                // passing line this test is about has to be one in a room of its own.
+                // refuses a session's unaddressed line, and an announcement is never passing by.
+                // The passing line this test is about has to be one in a room of its own.
                 "ffffffffffff",
                 None,
                 bell.clone(),

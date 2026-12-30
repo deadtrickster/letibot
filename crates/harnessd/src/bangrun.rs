@@ -1,12 +1,6 @@
-//! The operator's own run, on a thread of its own: one thread per run, two
-//! handoffs, and all of the state on the worker.
-//!
-//! An operator's run must not hold the daemon's single worker for as long as the
-//! command does, or a turn in another session queues behind it and the daemon looks
-//! hung. The result comes back as a command, not over a channel, because the queue's
-//! ordering already holds and the worker is the one writer of the transcript.
-//!
-//! The worker spawns the thread and frees itself; its whole life is
+//! The operator's own run, on a thread of its own: one thread per run, two handoffs, and all
+//! the state on the worker. An operator's run must not hold the daemon's single worker, or a
+//! turn in another session queues behind it; the result comes back as a command.
 //!
 //! ```text
 //! worker                          the run's own thread
@@ -134,8 +128,7 @@ fn run_and_hand_back(run: OperatorRun) {
         let mut quiet = JobWatchSink::new(letibot_tools::events::NullToolSink, watch);
         // `turn_id` empty on purpose, as the door's runs are: this call belongs to no turn, and
         // a head that saw a turn id would draw the row inside a turn that did not propose it. WHO
-        // typed the line came with the door, so a `job_kill` here names that actor: a program's
-        // head says nobody, and nothing it stopped is recorded as a person's act.
+        // typed the line came with the door, so a `job_kill` here names that actor.
         let result = match by {
             Actor::Person => runtime.invoke_as_person("", &call, &mut quiet),
             _ => runtime.invoke_operator("", &call, &mut quiet),

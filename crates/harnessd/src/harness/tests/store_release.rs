@@ -46,10 +46,9 @@ fn a_session(dir: &std::path::Path, id: &str) -> Harness {
     Harness::open_with_registry(&parts, cfg, hub, None, None, registry).expect("the session opens")
 }
 
-/// Every descriptor this process holds that points under `dir`. Scoped to this test's own scratch
-/// so a test running in parallel cannot move the number. Canonical paths on both sides:
-/// `scratch_root` may be the `/tmp/lbt-<pid>` alias of a longer temp dir, and `/proc/self/fd`
-/// holds the real one.
+/// Every descriptor this process holds that points under `dir`, scoped to this test's own scratch so
+/// a parallel test cannot move the number. Canonical paths on both sides: `scratch_root` may be a
+/// `/tmp/lbt-<pid>` alias of a longer temp dir, and `/proc/self/fd` holds the real one.
 #[cfg(target_os = "linux")]
 fn fds_under(dir: &std::path::Path) -> Vec<String> {
     let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());

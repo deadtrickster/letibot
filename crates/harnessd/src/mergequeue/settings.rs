@@ -75,9 +75,7 @@
 //! timeout_seconds = 3600          # the row's own deadline, default the queue's hour
 //! ```
 //!
-//! `gate_carry` exists because the landing tree is a worktree with nothing gitignored. Entries stay
-//! inside the repository: absolute, `..`, `.git` and the root are refused here, a symlink out, a
-//! missing or a tracked path at gate time. Copied, never symlinked, so a gate cannot write back.
+//! `gate_carry` entries stay inside the repository and are copied, never symlinked.
 
 use std::path::{Path, PathBuf};
 
@@ -189,9 +187,8 @@ pub struct QueueSettings {
     pub gate_carry: Vec<String>,
     /// Where this project's reviewers run ([`Reviewers`]). `Host` unless the project says `vm`.
     pub reviewers: Reviewers,
-    /// How many approved branches one gate may judge together - `[queue] gate_train`. `1`
-    /// is one branch and one gate, which is what every project gets until it says otherwise and
-    /// what the queue did before this key existed: nothing about the default path changed.
+    /// How many approved branches one gate may judge together - `[queue] gate_train`. `1` is
+    /// one branch and one gate, which is what every project gets until it says otherwise.
     pub gate_train: usize,
     /// Where this project's GATE runs - `[queue] gate_host`, a name from the operator's
     /// `hosts.toml`, or `None` for this machine (the default, and what every project gets until
@@ -224,9 +221,8 @@ pub struct QueueSettings {
     /// person's to re-gate.
     pub gate_regates: u32,
     /// `[queue] auto_gate`: the opt-in for a daemon taking the queue to gate the target's tip on
-    /// its own and re-gate judged tips (`[queue] auto_gate`, or an `auto_gate = true` line in the
-    /// repository's AGENTS.md). Default `false`: a target gate runs only for an explicitly
-    /// enqueued branch, an explicit `/queue regate`, or this opt-in.
+    /// its own and re-gate judged tips (`[queue] auto_gate`, or an `auto_gate = true` line in
+    /// AGENTS.md). Default `false`: a target gate runs only for an enqueued branch or a regate.
     pub auto_gate: bool,
     /// `[queue] grant_ttl_hours`: how long a session answer on a relayed queue card covers the
     /// queue. It covers every later reviewer, so it is bounded in time rather than by one seat.
@@ -402,8 +398,7 @@ pub const GRANT_TTL_HOURS: u64 = 24;
 pub const GATE_CACHE_DAYS: u64 = 3;
 
 /// Free space the filesystem holding a gate's target must have before a gate starts - `[queue]
-/// gate_min_free`, and the same floor for the landing root. Thirty GiB: the incident this exists
-/// for ended with 4 GiB free and firecode refusing to boot a VM under 6.
+/// gate_min_free`, and the same floor for the landing root.
 pub const GATE_MIN_FREE: u64 = 30 << 30;
 /// How many automatic re-gates of one judged tip a daemon may make when `[queue] gate_regates` is
 /// not set: two, so a machine that was loaded for one gate is not mistaken for a red branch, and a
@@ -934,8 +929,7 @@ mod tests {
 
     /// `[queue] gate_cache_root`, `gate_cache_days` and `gate_min_free`: the build disk a gate
     /// writes its cache to, how long a cache may sit unwritten, and the floor below which a gate
-    /// does not start. Absent is every gate's behaviour before this key existed, and each refusal
-    /// names its own key rather than letting a typo become a default.
+    /// does not start. Each refusal names its own key rather than letting a typo become a default.
     #[test]
     fn the_gate_cache_keys_are_read_and_each_refusal_names_its_key() {
         let (dir, repo) = file("[queue]\ntarget = \"main\"\n");

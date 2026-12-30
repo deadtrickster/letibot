@@ -1,6 +1,5 @@
-//! What is retryable, and for how long - measured through a real daemon, a real head and a
-//! loopback stub, because the question is *how many times the provider was asked* and
-//! nothing short of counting the stub's connections can say.
+//! What is retryable, and for how long, through a real daemon, a real head and a loopback stub:
+//! the question is how many times the provider was asked, so the stub's connections are counted.
 
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
@@ -57,7 +56,7 @@ enum Refusal {
     Unauthorized = 2,
     /// `429` whose body says the account cannot pay.
     NoCredit = 3,
-    /// **HTTP 200** whose stream carries `{"error":{…}}` naming a drain: the in-band refusal an
+    /// An HTTP 200 whose stream carries `{"error":{...}}` naming a drain: the in-band refusal an
     /// instance on its way out answers with.
     Draining = 4,
 }
@@ -533,12 +532,9 @@ fn what_is_retryable_and_what_the_operator_is_told() {
         "the ladder was not exhausted, so it must not claim to have given up: {said}"
     );
 
-    // ── G. An instance that is draining is an outage, and `[fallback]` is where the turn goes ──
-    // The measured shape: **HTTP 200** with `data: {"error":{…}}` naming a drain. The
-    // provider turns that chunk into a refusal wearing the response's status, and a 200 is no
-    // verdict on the prompt, so the turn retries, moves to the name in `[fallback]`, and the head
-    // is told - where before it ended in ONE call reading `a refusal is not retried`, over a
-    // server whose own sentence asked to be asked again somewhere else.
+    // ── G. A draining instance is an outage, and [fallback] is where the turn goes ──
+    // HTTP 200 with `data: {"error":{...}}` naming a drain is no verdict on the prompt, so the
+    // provider turns it into a refusal, and the turn retries and moves to the [fallback] name.
     endpoint.refuse(100, Refusal::Draining);
     let before = endpoint.seen();
     let spare_before = spare.seen();

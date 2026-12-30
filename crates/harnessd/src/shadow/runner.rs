@@ -401,12 +401,8 @@ impl Inner {
     }
 
     /// The prompt this request is judged with, and where it came from. The permission job asks
-    /// three questions and the CALLER says which one this is: a `Shown` marked `block` is
-    /// automode's, a `Shown` marked `oracle` is an authorisation brief. Nothing in the data
-    /// selects a prompt.
-    ///
-    /// The block question is the builtin and takes no project override: it is the harness's own
-    /// policy, and a project that could reword it could reword what automode blocks for.
+    /// three questions and the CALLER says which one: a `Shown` marked `block` is automode's, an
+    /// `oracle` one is an authorisation brief. The block question takes no project override.
     fn system_for(&self, shown: &Shown) -> (&str, &str) {
         if shown.block {
             return (crate::shadow::prompts::PERMISSION_BLOCK, "builtin");
@@ -1023,13 +1019,9 @@ impl Shadow {
         }
     }
 
-    /// The operator's most recent own words in the watched session, as the feed holds them with
-    /// their author. `None` for a stateless shadow, or one whose window holds none of them.
-    ///
-    /// The permission question is "did the operator ask for this?", and the gate's own trail can be
-    /// empty of the operator's lines (a resumed session, a trail seeded from a store that kept only
-    /// our side of it). The feed is the same rows the operator and the model see, so it is asked
-    /// here rather than answering "(none)".
+    /// The operator's most recent own words in the watched session, as the feed holds them.
+    /// `None` for a stateless shadow, or one whose window holds none. The permission question is
+    /// "did the operator ask for this?", and the gate's own trail can be empty of their lines.
     pub fn operator_words(&self) -> Option<String> {
         let log = self.log.as_ref()?;
         let log = log.lock().unwrap_or_else(|e| e.into_inner());

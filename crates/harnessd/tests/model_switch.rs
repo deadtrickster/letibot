@@ -178,11 +178,9 @@ fn same_vocab_asserts_the_weights_and_skips_the_probe() {
     assert_eq!(got, LocalSwitch::SameWeights);
 }
 
-/// A template no dialect matches, on a daemon that HAS a vocabulary, is no longer a refusal.
-/// The vocabulary's family decides — its control tokens resolved as one family, and the switch's
-/// own fit check still refuses if that family's tokens do not resolve in the weights being loaded
-/// — and the sha of the bytes that matched nothing rides along so the switch can say out loud that
-/// it guessed. Before this, one edited template refused every start on that model.
+/// A template no dialect matches, on a daemon that HAS a vocabulary, is not a refusal: the
+/// vocabulary's family decides, the switch's own fit check still refuses if that family's tokens do
+/// not resolve in the weights being loaded, and the sha of the unmatched bytes rides along.
 #[test]
 fn a_template_no_dialect_drives_falls_back_to_the_vocabularys_family() {
     let alien = "{# a template this tree ships no dialect for #}\n";
@@ -215,11 +213,9 @@ fn a_template_no_dialect_drives_falls_back_to_the_vocabularys_family() {
     }
 }
 
-/// The live darwin template in both its versions (fixtures copied from the server's own file). The
-/// edit that took every `local.darwin` start down moved the effort instruction out of the head
-/// system turn; the shipped-bytes comparison called that another template and refused. Both
-/// versions write every boundary qwen renders turns with, so both ARE qwen — and neither is a
-/// fallback, so no sha rides and nothing is warned about.
+/// The live darwin template in both its versions (fixtures copied from the server's own file). Both
+/// write every boundary qwen renders turns with, so both ARE qwen - and neither is a fallback, so
+/// no sha rides and nothing is warned about.
 #[test]
 fn an_edited_qwen_template_is_still_qwen_and_not_a_guess() {
     for (fixture, tag) in [
@@ -514,9 +510,9 @@ fn config(store: &std::path::Path, session_id: &str) -> Config {
     cfg
 }
 
-/// Other weights whose GGUF is not on this box are refused with the path - and the wording
-/// proves the dialect step PASSED first: this stub serves glm's own template and a path no box has
-/// so the refusal can only come from loading the vocabulary.
+/// Other weights whose GGUF is not on this box are refused with the path - and the wording proves
+/// the dialect step PASSED first: this stub serves glm's own template, so the refusal can only come
+/// from loading the vocabulary.
 #[test]
 fn other_weights_refuse_when_their_gguf_is_not_on_this_box() {
     let Some(_) = letibot_harnessd::vocab_gguf() else {
@@ -621,9 +617,9 @@ fn local_glm_from_a_qwen_daemon_switches_weights_dialect_and_comes_back() {
     let mut h = Harness::open(&parts, cfg, hub).expect("the session must open");
     let own_line = h.provider_line();
 
-    // A conversation with something in it, so the re-render is a measured fact and not a claim
-    // about an empty prefix: one user item, appended through the fork machinery the way
-    // `compact.rs` seeds its sessions, with no turn.
+    // A conversation with something in it, so the re-render is a fact and not a claim about an
+    // empty prefix: one user item, appended through the fork machinery the way `compact.rs` seeds
+    // its sessions, with no turn.
     use letibot_harnessd::harness::ForkTail;
     use letibot_transcript::{Speaker, TranscriptItem, UserPart};
     use letibot_turn::CompactionOutcome;

@@ -17,10 +17,8 @@ use crate::dialect::Dialect;
 pub use crate::mergequeue::settings::Reviewers;
 
 /// The inline cap, as configuration. With no flag the generic cap is on: `[output]` in
-/// `leticode.toml`, else 50 KiB / 2000 lines, so a new or plugin tool cannot flood the context.
-///
-/// Each cap is set by its own flag, and a cap a flag does not name is the files': `None` is "no
-/// flag said anything", `Some(0)` is that cap turned off, `Some(n)` is n.
+/// `leticode.toml`, else 50 KiB / 2000 lines. A cap a flag does not name is the file's:
+/// `None` is "no flag said anything", `Some(0)` is off, `Some(n)` is n.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct SpillPolicy {
     /// `--spill-inline BYTES`. `Some(0)` takes the whole cap off - both halves, as it always has.
@@ -285,10 +283,8 @@ impl ProviderConfig {
     }
 
     /// This provider's context window, from the catalogue - the same models.dev number
-    /// `Harness::retune_window` moves to on `/models`, so a session that STARTS on a provider plans
-    /// against the same wall. `None` when the catalogue has no number, which is honest, not large.
-    /// `file` is the session's `providers.toml`: a door's own `window` is in that file, and a
-    /// lookup against the box's default one answers about a door the session may not have.
+    /// `Harness::retune_window` moves to on `/models`; `None` when the catalogue has no number.
+    /// `file` is the session's `providers.toml`, since a door's own `window` lives in that file.
     pub fn catalogue_window(
         &self,
         file: Option<&std::path::Path>,
@@ -301,12 +297,8 @@ impl ProviderConfig {
 }
 
 /// The door a name builds on `file` - THE place a [`ProviderConfig`] is made from a
-/// `[provider.<name>]` entry.
-///
-/// Every other door fact (`hosting`, `window`, `tail_share`, `url`, `mid_system`) is looked up
-/// by the pair this carries, so a door built against a file the session does not read has the
-/// wrong facts all at once. One constructor, called with the session's file, keeps a door a door
-/// however a session reaches it: start, `/models`, a spawn, inheritance or `task_model`.
+/// `[provider.<name>]` entry. Every door fact is looked up by the pair this carries, so one
+/// constructor called with the session's file keeps a door a door however a session reaches it.
 pub fn door_named(
     name: &str,
     model: Option<&str>,
@@ -495,12 +487,8 @@ pub struct Config {
     /// server like `n_ctx` - and `None` here means no images on this endpoint, never a guess.
     pub media_marker: Option<String>,
     /// The `[model."…"]` block this session was seated on, when it was one: a server the operator
-    /// runs, reached by name (`ModelChoice::Local`, `seat_local_model`). `None` is the daemon's own
-    /// server, or a door (which is `provider`).
-    ///
-    /// The two are otherwise indistinguishable (`provider: None` with an endpoint) and fold
-    /// differently: the daemon's own server keeps [`letibot_turn::LOCAL_TAIL_PER_MILLE`] because
-    /// its `n_ctx` is allocated whole; a named entry pays for the tail in cold prefill.
+    /// runs, reached by name. `None` is the daemon's server or a door; the two fold differently:
+    /// the daemon's own server keeps [`letibot_turn::LOCAL_TAIL_PER_MILLE`] (whole `n_ctx`).
     pub fleet_model: Option<String>,
     /// Compact automatically when a turn leaves less than [`Config::headroom`] of the window free -
     /// *compact when you must, as late as possible*. It gates the PRE-EMPTIVE question only: a
@@ -625,9 +613,8 @@ pub struct Config {
     /// The `providers.toml` a provider's key, URL and profile are read from; `None` is the box's.
     pub providers_file: Option<std::path::PathBuf>,
     /// Whether this daemon keeps the model catalogue's cache fresh by fetching models.dev itself:
-    /// `[catalogue] refresh` at both levels, and never when `LETIBOT_MODELS_JSON` pointed the
-    /// catalogue at a file of the operator's. Set HERE by `for_the_daemon`, and off in
-    /// `for_this_box`, because a fixture must not reach the network - see [`crate::catalogue_refresh`].
+    /// `[catalogue] refresh`, and never when `LETIBOT_MODELS_JSON` pointed at a file. On only in
+    /// `for_the_daemon`; a fixture must not reach the network - see [`crate::catalogue_refresh`].
     pub catalogue_refresh: bool,
     /// Where this project sits, as a named point ([`letibot_tools::mode::Mode`]). Read from
     /// the per-project store, never chosen here. A separate field from [`Config::seat`] because a
@@ -685,9 +672,7 @@ pub struct Config {
     pub vm_verify: Option<String>,
     /// Whether the spawn this session is being OPENED for has been stopped: a child's own stop,
     /// read by the placement at every step it can leave, so `job_kill` on a child that has not
-    /// opened yet ends the copy, the boot and the checkout's send instead of waiting them out
-    ///. [`letibot_tools::builtins::task::Stop::none`] on every session that is not a child
-    /// mid-spawn.
+    /// opened yet ends its copy, boot and send. `Stop::none` on every session not mid-spawn.
     pub stop: letibot_tools::builtins::task::Stop,
     /// A VM session works in its workspace itself, mounted read-write (`firecode up
     /// --mount-rw`) - on a Mac, where firecode can mount. Set by `--where firecode`; `--vm-copy`
@@ -711,9 +696,7 @@ pub struct Config {
     pub gate_poll: std::time::Duration,
     /// Where a gate's build cache goes and how much room its filesystem needs before a gate may
     /// start - `[queue] gate_cache_root`, `gate_cache_days` and `gate_min_free`, read by
-    /// [`crate::mergequeue::gate_cache`]. A fixture gets [`crate::mergequeue::gate_cache::Policy::default`]:
-    /// the placement's own `target/`, three days, and no floor at all - a test's gate must not
-    /// depend on how full the box it runs on is. The daemon is the one caller that reads the file.
+    /// [`crate::mergequeue::gate_cache`]. A fixture gets `Policy::default`: three days, no floor.
     pub gate_cache: crate::mergequeue::gate_cache::Policy,
     /// The daemon's one pool of reviewer machines and what it has running on them, shared by the
     /// queue's workers and the review pool. A fixture's pool probes nothing and places nowhere.
@@ -739,9 +722,8 @@ pub struct Config {
     /// them is the model. 3 unless a session's own `leticode.toml` says otherwise.
     pub fallback_after_timeouts: u32,
     /// How many times a turn asks a reply the door cut at its output cap (`finish_reason=length`)
-    /// for the rest of ITSELF before it keeps what it has and says the answer is incomplete. Each
-    /// asking is a round of its own, so this is the multiplier on the round's cap. 2 unless a
-    /// session's own `leticode.toml` says otherwise; `0` ends on the cut and says so.
+    /// for the rest of itself. Each asking is a round of its own, so this multiplies the round's
+    /// cap. 2 unless the session's `leticode.toml` says otherwise; `0` ends on the cut and says.
     pub length_continuations: u32,
     /// What a session does when the provider puts a time on a usage limit: `[provider] on_limit` in
     /// a `leticode.toml`, else `switch` with a fallback list and `wait` without one. The operator's
@@ -756,11 +738,8 @@ pub struct Config {
     pub limit_retry_wait: std::time::Duration,
     pub limit_retry_rounds: u32,
     /// The waits before a round is taken again after its retries were spent on a server that kept
-    /// failing (5xx, refused connections), one per try: a turn left while the operator is away is
-    /// not lost to an outage that passes.
-    ///
-    /// A fixture that names an endpoint it expects to fail must empty this, or it sits in the
-    /// ladder for over an hour instead of failing. `Vec::new()` = no rungs.
+    /// failing (5xx, refused connections), one per try. A fixture naming a failing endpoint must
+    /// empty this; `Vec::new()` = no rungs.
     pub endpoint_waits: Vec<std::time::Duration>,
     /// The steps a park re-tries its request on before the reset, the last repeating:
     /// `[provider] limit_probe`. Empty waits for the reset alone.
@@ -833,9 +812,9 @@ pub struct Config {
     /// How deep a subagent tree may go; subagents may spawn subagents up to it. Default 3. The seat
     /// names `task`; the limit is enforced at the call and refused by name, not by hiding the tool.
     pub max_subagent_depth: u32,
-    /// How long a finished subagent with nothing left to do keeps its thread - ; `None`
-    /// keeps it for the daemon's life. Parked as store-only rather than reaped, because a child is
-    /// a session and must stay answerable: ~12 MB and two threads each, reopened by the next prompt.
+    /// How long a finished subagent with nothing left to do keeps its thread; `None` keeps it for
+    /// the daemon's life. Parked as store-only rather than reaped, since a child is a session that
+    /// must stay answerable, reopened by the next prompt.
     pub child_park_after: Option<std::time::Duration>,
     /// The starvation cap on held results : a result nothing in the plan waits on is held
     /// for the next turn boundary, and a turn that runs longer than this gets the batch at its next
@@ -1048,11 +1027,9 @@ impl AdjudicatorChoice {
 /// prompt, before any capability-conditional text.
 pub const INVARIANT_SECTIONS: &[&str] = &["identity", "language", "tone"];
 
-/// The base system prompt, composed per seat. Every sentence is true for the seat that
-/// reads it: a section is a function of [`SeatFacts`], and one with nothing true to say is left out.
-/// Nothing volatile beyond the scratch path - one added `<env>` line once cost a full re-prefill.
-/// Invariant core first, then the capability-conditional block in a fixed order, then the
-/// session-volatile sections the tier builder moves after the shared prefix.
+/// The base system prompt, composed per seat. Every sentence is true for the seat that reads it:
+/// a section is a function of [`SeatFacts`], and one with nothing true to say is left out. Order
+/// is invariant core, capability-conditional block, then the session-volatile sections.
 pub const SECTION_NAMES: &[&str] = &[
     "identity",
     "language",
@@ -1234,11 +1211,9 @@ pub fn default_section(name: &str, f: &SeatFacts) -> Option<String> {
     }
 }
 
-/// The `working` section: how results arrive, asking, context, stopping, the queue.
-///
-/// The head carries only the rules that are true of every seat (`working_head_rules`); the
-/// rules that depend on the seat's own facts - jobs and children, asking, child vs root, worktree -
-/// are `working_seat_rules` and ride in the late tier, so the head is one text per build.
+/// The `working` section: how results arrive, asking, context, stopping, the queue. The head
+/// carries only the rules true of every seat; rules that depend on the seat's own facts are
+/// `working_seat_rules` and ride in the late tier, so the head is one text per build.
 fn working(f: &SeatFacts) -> String {
     let mut rules = working_before_head(f);
     rules.extend(working_head_rules(f));
@@ -1312,9 +1287,8 @@ fn working_after_head(f: &SeatFacts) -> Vec<String> {
                 .into(),
         );
         // The hold: a child that ends its turn over a job it started has not answered, and the
-        // parent is given nothing until the job ends and the child replies again
-        // (`children.rs::waiting_on_jobs`). Said with the job verbs, since a child without them
-        // cannot look at what it started anyway.
+        // parent is given nothing until the job ends and the child replies again. Said with the job
+        // verbs, since a child without them cannot look at what it started anyway.
         if jobs {
             rules.push(letibot_tools::builtins::HELD_AND_WAIT.to_string());
         }
@@ -1416,10 +1390,9 @@ pub fn default_system(f: &SeatFacts) -> String {
     Prompts::default().compose("", f)
 }
 
-/// The one fixed prompt head every session's first system message carries: the build's own
-/// base prompt over every built-in tool this build ships, and nothing else. No session id, date,
-/// project, path, note, model name, door list or capability shapes it, so every session on every
-/// box shares its bytes and one server preamble checkpoint serves them all.
+/// The one fixed prompt head every session's first system message carries: the build's own base
+/// prompt over every built-in tool this build ships, and nothing else. Nothing session-specific
+/// shapes it, so every session shares its bytes and one server preamble checkpoint serves them all.
 pub fn head_system() -> String {
     static HEAD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     HEAD.get_or_init(|| {
@@ -1735,10 +1708,9 @@ fn is_known_section(name: &str) -> bool {
     SECTION_NAMES.contains(&name)
 }
 
-/// A sixteenth of `w`, floored at 2k and capped at a quarter - see
-/// [`Config::headroom`] for why each bound is there. One spelling, because the
-/// planning window and the shown one must reserve by the same rule. `pub(crate)` for the fold,
-/// which reserves against the window the DOOR let it plan with rather than the session's.
+/// A sixteenth of `w`, floored at 2k and capped at a quarter - see [`Config::headroom`] for why
+/// each bound is there. One spelling, because the planning window and the shown one must reserve
+/// by the same rule; `pub(crate)` for the fold, which reserves against the door's planning window.
 pub(crate) fn headroom_of(w: u64) -> u64 {
     (w / 16).max(2048).min(w / 4)
 }
@@ -1786,9 +1758,8 @@ pub struct ReportedUsage {
 const BYTES_A_TOKEN: u64 = 4;
 
 /// What one ledger id is worth in the units a window is counted in: four bytes a token on a
-/// BYTE-vocabulary ledger, and one for one on a real tokeniser, where the id IS a token. The two
-/// kinds of ledger are one `bool` away from each other and nothing else says which one a count is
-/// in, so every conversion takes it rather than assuming the byte half.
+/// BYTE-vocabulary ledger, and one for one on a real tokeniser. The two kinds are one `bool` away
+/// and nothing else says which a count is in, so every conversion takes it.
 pub fn ledger_ids_a_token(ledger_is_bytes: bool) -> u64 {
     match ledger_is_bytes {
         true => BYTES_A_TOKEN,
@@ -1797,10 +1768,8 @@ pub fn ledger_ids_a_token(ledger_is_bytes: bool) -> u64 {
 }
 
 /// A metered session's size before any round has measured its ledger: the provider's last report
-/// plus [`ledger_ids_a_token`] per token for everything appended since it, or the whole prompt at
-/// that rate when nothing has been reported yet. Never the raw ledger on a byte ledger, which
-/// folded a real session - and never the byte rate on a token ledger, which said a session 64,219
-/// tokens deep on a 32,768 window was 19,689 and left it to be refused.
+/// plus [`ledger_ids_a_token`] per token since it, or the whole prompt at that rate unreported.
+/// Never the raw ledger on a byte ledger, nor the byte rate on a token ledger.
 pub fn estimated_before_a_scale(
     reported: Option<&ReportedUsage>,
     ledger: u64,
@@ -1972,24 +1941,15 @@ impl Config {
     }
 
     /// The most one ROUND may add to the window after the check that let it run: what this door
-    /// will let a round generate.
-    ///
-    /// The turn's reserve ([`Config::headroom`], a sixteenth) is checked once per turn, and one
-    /// round can outgrow it. On a door the operator runs nothing bounds a round's generation but
-    /// the window (no `n_predict`), so the reserve is an eighth there. A metered door's body
-    /// carries the vendor's cap and an overrun comes back refused (`WallWhy::Refused`), so it keeps
-    /// the sixteenth and a cloud session's compaction is not made eager.
+    /// will let a round generate. The turn's reserve is checked once per turn and one round can
+    /// outgrow it: an eighth on a door the operator runs, the sixteenth on a metered one.
     pub fn output_room(&self) -> u64 {
         output_room_of(self.planning_window().unwrap_or(0), self.own_server())
     }
 
     /// The reply cap to name on a MAIN-TURN request, on the few doors where naming one is safe.
-    ///
-    /// A main-turn request otherwise names no cap, and some routers then apply a small default
-    /// (2000 tokens) that cuts replies mid-sentence. On a door the operator runs the cap is our
-    /// own round reserve (`output_room_of`, in the door's units), so it matches
-    /// [`Config::round_reserve`]. A metered door is sent nothing: its default is the model's
-    /// maximum, and a cap above that is a refusal (`WallWhy::Refused`).
+    /// A main-turn request otherwise names no cap, and some routers then apply a small default that
+    /// cuts replies. On a door the operator runs it is `round_reserve`; a metered door gets none.
     pub fn round_output_cap(&self) -> Option<u32> {
         if !self.own_server() {
             return None;
@@ -2007,14 +1967,8 @@ impl Config {
     }
 
     /// The share of the window a fold's verbatim tail takes on THIS session's door, in per-mille.
-    ///
     /// Most specific first: the session's `[compaction] tail_share`, else the door's
-    /// `[provider.<name>] tail_share`, else the door's kind. A door the operator runs (`hosting =
-    /// "self"`, or a named `[model."…"]` entry) answers
-    /// [`letibot_turn::SELF_HOSTED_TAIL_PER_MILLE`]: its rebuilt base is cold behind the system
-    /// prefix, so the tail costs prefill seconds. The
-    /// daemon's own server answers [`letibot_turn::LOCAL_TAIL_PER_MILLE`], where `n_ctx` is
-    /// allocated whole and the tail costs room. A metered door uses `tail_budget`'s clamp.
+    /// `[provider.<name>] tail_share`, else the door's kind: self-hosted pays prefill, local room.
     pub fn tail_share_per_mille(&self) -> u64 {
         if let Some(n) = self.leticode.tail_share_per_mille() {
             return n;
@@ -2037,8 +1991,7 @@ impl Config {
 
     /// Whether this session's turns go to hardware the operator runs: their own daemon's server, a
     /// `[provider.<name>] hosting = "self"` door, or a named `[model."…"]` entry.
-    /// `Harness::cloud_cache`'s question, asked on the config so a reserve can be sized without a
-    /// harness.
+    /// `Harness::cloud_cache`'s question, asked here so a reserve can be sized without a harness.
     pub fn own_server(&self) -> bool {
         match &self.provider {
             None => true,
@@ -2164,9 +2117,8 @@ impl Config {
     }
 
     /// Is a ROUND about to run at the wall - wider than a turn's wall by the round's own reserve,
-    /// because one round can add what a turn's sixteenth reserved for. `pending` is the tool results
-    /// already in hand ([`Config::round_reserve`]); the arithmetic is `over_the_window`'s, the one
-    /// the switch card and the window line are also decided by.
+    /// because one round can add what the sixteenth reserved for. `pending` is the tool results
+    /// already in hand; the arithmetic is `over_the_window`'s, which the switch card also uses.
     pub fn at_the_wall_for_a_round(&self, resident_tokens: u64, pending: u64) -> bool {
         let Some(w) = self.planning_window() else {
             return false;
@@ -2188,11 +2140,9 @@ impl Config {
         self.auto_compact && self.at_the_wall_for_a_round(resident_tokens, pending)
     }
 
-    /// The pre-emptive door's question, for a session that may be metered. [`Config::should_compact`],
-    /// except that a metered session with no measured scale is judged on the ESTIMATE its last report
-    /// gives: its ledger count is bytes against a provider's window, which folded a real session.
-    /// `ledger_is_bytes` is whether this session's ledger counts bytes (a byte vocabulary) or tokens
-    /// (a real one) - the one fact the estimate cannot read off the count itself.
+    /// The pre-emptive door's question, for a metered session. [`Config::should_compact`],
+    /// except that a metered one with no measured scale is judged on the ESTIMATE its last report
+    /// gives, and `ledger_is_bytes` says whether the ledger counts bytes or tokens.
     pub fn pre_emptive_compact(
         &self,
         resident: u64,
@@ -2253,9 +2203,9 @@ impl Config {
             && self.vm_source.is_none()
     }
 
-    /// The tree a `firecode` placement copies, as one answer - [`Config::vm_source`] when the caller
-    /// that knows named one, the REPOSITORY its workspace is about when it did not, and the workspace
-    /// itself when there is no repository to name. The repository, because a folder weighed 72.8 GiB.
+    /// The tree a `firecode` placement copies: [`Config::vm_source`] when the caller named one, the
+    /// REPOSITORY its workspace is about when it did not, and the workspace itself when there is no
+    /// repository to name.
     pub fn vm_copy_source(&self) -> PathBuf {
         self.vm_source
             .clone()
@@ -2292,9 +2242,8 @@ fn default_web_search() -> Option<String> {
 }
 
 /// The permission ruleset, last match wins: `~/.config/letibot/permission.json` (the seed until the
-/// operator's own file exists, and where an Always allow answer appends), then `LETIBOT_PERMISSION`.
-/// An unparsable file is reported and skipped. Reading only: a test must write nothing outside its
-/// temp dir, so installing the seed is the daemon's act (`cli::run`).
+/// operator's file exists, and where an Always allow answer appends), then `LETIBOT_PERMISSION`.
+/// Unparsable files are reported and skipped; a test writes nothing outside its temp dir.
 fn parse_permission() -> letibot_tools::permission::Ruleset {
     use letibot_tools::permission;
     let mut rules = Vec::new();
@@ -3035,11 +2984,9 @@ impl Config {
         late.join("\n\n")
     }
 
-    /// The composition in its two stability tiers: the head is the build's one fixed base
-    /// prompt, and every per-project, per-session, per-seat or per-box line rides in the late tier
-    /// after the head's tool schemas. The late tier is ordered by how many sessions share a part:
-    /// seat- and box-stable text, then the project's, then the few-valued boundary paragraph, then
-    /// the per-session scratch, room handle and workspace lines, so a prefix cache serves the most.
+    /// The composition in its two stability tiers: the head is the build's one fixed base prompt,
+    /// and every per-project, per-session, per-seat or per-box line rides in the late tier after
+    /// the head's tool schemas, ordered by how many sessions share a part for the prefix cache.
     fn tiered_system(
         &self,
         seat: &SeatFacts,
@@ -3905,8 +3852,8 @@ impl Config {
         }
     }
 
-    /// The things that are off, and why - a daemon that does not say *spill is unset* is one whose
-    /// operator finds out when a 40 MB grep result lands in the prompt. It takes [`GateWiring`]
+    /// The things that are off, and why - a daemon that does not say `spill is unset` is one whose
+    /// operator finds out when a large grep result lands in the prompt. It takes [`GateWiring`]
     /// rather than deciding, because a disclosure that guesses is what this list exists to prevent.
     pub fn disclosures(&self, wiring: &GateWiring) -> Vec<Disclosure> {
         let mut out = Vec::new();
@@ -4938,13 +4885,12 @@ mod compaction_trigger_tests {
     }
 
     /// The reserve is the ROUND's: what this door may generate plus the tool results already in
-    /// hand. The operator's measured failure, as numbers - a turn added 21,457 tokens on a
-    /// 235k-token conversation against a 16,384 reserve, and the next request generated into the
-    /// window (`n_tokens 262143`, `truncated=1`).
+    /// hand. The operator's failure: a turn added more than the reserve and the next request
+    /// generated into the window.
     #[test]
     fn a_round_reserves_its_own_generation_and_the_results_in_hand() {
         let mut cfg = Config::for_this_box(std::env::temp_dir());
-        // The door the failure was measured on: the operator's own llama-server, whose body carries
+        // The door the failure was on: the operator's own llama-server, whose body carries
         // no `n_predict` at all, so one round's generation is bounded by the window alone.
         cfg.context_window = Some(262_144);
         assert!(cfg.own_server(), "a daemon's own server is the operator's");
@@ -4996,10 +4942,9 @@ mod compaction_trigger_tests {
         );
     }
 
-    /// The cap a main-turn request names, on the doors where naming one is safe. The failure this
-    /// is written for: a `darwin/darwin-180b` round that asked for nothing was answered at exactly
-    /// 2000 tokens with `finish_reason=length`, on a server whose `-n` was 32768 - the DOOR'S
-    /// default, binding because we never named ours.
+    /// The cap a main-turn request names, on the doors where naming one is safe. A round that asked
+    /// for nothing was answered at a small router default with `finish_reason=length`, binding
+    /// because we never named ours.
     #[test]
     fn a_main_turn_names_the_doors_reserve_and_a_metered_door_names_nothing() {
         let mut cfg = Config::for_this_box(std::env::temp_dir());
@@ -5037,8 +4982,7 @@ mod compaction_trigger_tests {
 
     /// The tail's share, and the three answers it can come from: a `hosting = "self"` door's own
     /// `tail_share`, the session's `[compaction] tail_share` over it, and the kind of door's
-    /// default under both. Measured as TOKENS of a 262,144 window, so the test never restates the
-    /// constant it is checking.
+    /// default under both.
     #[test]
     fn a_self_hosted_door_s_tail_is_smaller_and_the_files_can_say_otherwise() {
         let dir = std::env::temp_dir().join(format!(
@@ -5107,12 +5051,8 @@ mod compaction_trigger_tests {
     }
 
     /// A session seated on a NAMED `[model."…"]` entry is a server the operator runs, and it must
-    /// not answer with the daemon's own in-process number.
-    ///
-    /// The two are the same `Config` in every other respect (`provider: None`, an endpoint, a
-    /// window), and a named entry given `LOCAL_TAIL_PER_MILLE` re-prefills a large verbatim tail
-    /// cold on every fold. The 150 stays for the daemon's own server, whose `n_ctx` cache is
-    /// allocated whole; `fleet_model` is the only thing that tells them apart.
+    /// not answer with the daemon's own in-process number: the two are the same `Config` otherwise,
+    /// but a named entry given `LOCAL_TAIL_PER_MILLE` re-prefills a large tail cold on every fold.
     #[test]
     fn a_named_entry_s_tail_is_the_self_hosted_share_and_the_daemon_s_own_is_not() {
         let dir = std::env::temp_dir().join(format!(
@@ -5171,11 +5111,7 @@ mod compaction_trigger_tests {
 
     /// The Mac's own `providers.toml` shape: `[provider.darwin-local]` and
     /// `[provider.darwin-lab2x1]`, each carrying `protocol`, `url`, `model`, `window` and
-    /// `hosting = "self"`, and EACH FOLLOWED BY A `[prices."<model>"]` TABLE. This is the file a
-    /// report says yields `provider: None`, the local 150 per mille and no `X-Llama-Priority`, so
-    /// every door of the chain is checked here: the registry's answer, the absence of a fleet
-    /// entry, the name resolver, `/models`, the daemon's own start choice, and the tail a fold
-    /// would take.
+    /// `hosting = "self"`, and EACH FOLLOWED BY A `[prices."<model>"]` TABLE; every door checked.
     #[test]
     fn a_provider_entry_before_a_prices_table_is_still_a_self_hosted_door() {
         let dir = std::env::temp_dir().join(format!(

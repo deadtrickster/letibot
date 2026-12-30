@@ -11,19 +11,12 @@
 //!         └──────────────────────────────────────────────────────────┘
 //! ```
 //!
-//! A `Hub` per session and a `Harness` per `Hub` ([`sessions`]), served over a Unix
-//! socket with `letibot-sessionlog`'s protocol; the transcript, the token ledger and
-//! the token blobs persist to SQLite, where append-only is a trigger rather than a
-//! convention. What is off is printed at startup by `Config::disclosures`: a
-//! capability that is off and silent cannot be told from one that is on and broken.
+//! A `Hub` per session and a `Harness` per `Hub` ([`sessions`]), served over a Unix socket;
+//! what is off is printed at startup by `Config::disclosures`.
 
 /// stderr is the daemon's log. A full disk or a closed reader must not panic the thread that
-/// printed: a dead signal thread leaves a daemon no SIGTERM stops.
-///
-/// This is the WARN class: a line printed with it is a warning or a once-per-life fact, and it
-/// prints at every log level. The lines that repeat - the idle pass's activity, memwatch's
-/// periodic readings - go through [`log_info!`] and [`log_debug!`] instead, so the default
-/// level prints less than it always did. See [`loglevel`] for what each level shows.
+/// printed: a dead signal thread leaves a daemon no SIGTERM stops. This is the WARN class, and
+/// it prints at every log level; repeating lines go through [`log_info!`] and [`log_debug!`].
 macro_rules! eprintln {
     ($($t:tt)*) => {{
         use std::io::Write as _;
@@ -42,9 +35,8 @@ macro_rules! log_info {
 }
 
 /// A line at the `debug` level: the periodic readings - memwatch's per-minute line and its
-/// growth, the large-allocation backtraces. Prints at `debug` alone. The gate is one atomic
-/// load, so a call site may check it before the expensive part of the line (a backtrace, a
-/// census walk) rather than formatting it and throwing it away.
+/// growth, the large-allocation backtraces. Prints at `debug` alone. The gate is one atomic load,
+/// so a call site may check it before the expensive part of the line rather than format it.
 macro_rules! log_debug {
     ($($t:tt)*) => {{
         if crate::loglevel::at_least(crate::loglevel::Level::Debug) {

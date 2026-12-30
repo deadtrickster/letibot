@@ -315,14 +315,9 @@ impl<'a> SummaryDoor<'a> {
         }
     }
 
-    /// Wait for a server of ours that went away under the summary. `true` when it answers again and
-    /// the summary goes out once more; `false` for any other failure, a window spent on the door, a
-    /// stop or a closed session.
-    ///
-    /// The rule is the round's, from the restart arm of [`super::turns`]: a cut is sent again
-    /// however often it comes, because a count of them says nothing about the record - the door in
-    /// front of a pool restarts, drains and loses boxes - and what one costs is the conversation's
-    /// whole record, not an answer. The restart window is the bound, and every cut advances it.
+    /// Wait for a server of ours that went away under the summary: `true` when it answers again and
+    /// the summary goes out once more, `false` for any other failure, a stop or closed session. A
+    /// cut is sent again however often it comes; the restart window bounds it, each advances it.
     pub(crate) fn came_back(&self, e: &letibot_turn::HttpError) -> bool {
         if !is_our_door(self.provider, self.cfg) || self.cfg.http_retries == 0 {
             return false;

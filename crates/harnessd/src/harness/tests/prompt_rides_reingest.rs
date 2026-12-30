@@ -1,9 +1,6 @@
-//! A prompt sent while the session re-prefills rides the reprefill.
-//!
-//! A re-ingest carries the whole conversation onto a prompt the server reads from the beginning
-//! and holds the worker for its length. These tests hold three claims: the prompt rides the one
-//! prefill and there is one turn; its row is not left in the queue lane; and a carry that fails
-//! leaves it pending, said once, never doubled.
+//! A prompt sent while the session re-prefills rides the reprefill: it rides the one prefill with
+//! one turn, its row is not left in the queue lane, and a carry that fails leaves it pending, said
+//! once, never doubled.
 
 use super::*;
 use letibot_sessionlog::{CommandKind, PromptDelivery, protocol::Caps};
@@ -184,8 +181,8 @@ fn said(h: &Harness, code: &str) -> Vec<String> {
         .collect()
 }
 
-/// A session with history and a prompt this daemon no longer composes: the state a turn is taken
-/// in when the conversation has to be carried onto the current prompt.
+/// A session with history and a prompt this daemon does not compose: the state a turn is taken in
+/// when the conversation has to be carried onto the current prompt.
 fn stale_after_one_turn(dir: &Scratch, id: &str) -> (Harness, Sent) {
     let (mut h, sent) = opened_recording(dir, id);
     h.submit_operator("what was the build status?")
@@ -243,7 +240,7 @@ fn a_prompt_sent_during_a_re_seat_rides_the_one_prefill() {
 }
 
 /// The row, not the queue mark: a prompt that rode is in the record as sent - one row, in the
-/// order it was typed, before any of the turn's output - and the queue lane no longer holds it, so
+/// order it was typed, before any of the turn's output - and the queue lane does not hold it, so
 /// every head draws it as a message that went rather than one waiting its turn.
 #[test]
 fn a_prompt_that_rode_is_in_the_record_and_not_in_the_queue_lane() {
@@ -306,10 +303,9 @@ fn a_failed_re_seat_keeps_the_prompt_pending_and_says_it_once() {
         "also check the flaky test",
         PromptDelivery::Steer,
     );
-    // The carry fails, and it fails AFTER the lane was drained: the conversation no longer fits in
-    // front of the window verbatim, which is the commonest way a re-ingest refuses and the one that
-    // changes nothing at all. With no provider to count it, the fit is measured in this box's own
-    // ledger - the fixture has no vocabulary, so bytes - against a window that cannot hold them.
+    // The carry fails AFTER the lane was drained: the conversation does not fit in front of the
+    // window verbatim, the commonest way a re-ingest refuses. With no provider to count it, the fit
+    // is judged in this box's own ledger - the fixture has no vocabulary, so bytes - against 1.
     h.provider = None;
     h.cfg.context_window = Some(1);
     let out = h.reingest();

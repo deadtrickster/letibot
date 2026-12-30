@@ -1,9 +1,6 @@
-//! A session's own tmux server, opened by the daemon itself.
-//!
-//! A command like `tmux kill-server` in a session must not reach the operator's own server. The
-//! door is one pair in the environment every command of a session carries
-//! ([`letibot_tools::exec::tmux`]); this asserts the opener puts it there, for a subagent's
-//! session as much as for the person's.
+//! A session's own tmux server, opened by the daemon itself: a command like `tmux kill-server`
+//! must not reach the operator's own server. The opener puts that pair in the environment every
+//! command of a session carries, for a subagent's session as much as for the person's.
 
 use super::*;
 

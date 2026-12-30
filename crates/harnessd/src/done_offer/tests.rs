@@ -190,8 +190,7 @@ fn a_repo(at: &Path, subject: &str) -> PathBuf {
 
 /// A package is cut from a commit whose subject names its own brief - the TODO entry it is for,
 /// committed a moment before. The base and the history under it are not the session's work, so
-/// nothing is offered and no model is told its brief is already done; a commit above the cut
-/// point is.
+/// nothing is offered for them; a commit above the cut point is.
 #[test]
 fn the_cut_point_and_the_history_under_it_are_not_the_sessions_work() {
     let dir = logs("cut");

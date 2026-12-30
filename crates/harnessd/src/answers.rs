@@ -80,11 +80,9 @@ impl Answers {
         }
     }
 
-    /// The glob that came with the answer to `req_id`, taken so it cannot be read twice. `None`
-    /// for any other request: a pattern typed against one call must never reach the rule
-    /// written for another.
-    /// The glob typed with `req_id`'s answer, and whether that answer was bounded (see
-    /// [`Reply::Permission`]).
+    /// The glob that came with the answer to `req_id`, and whether that answer was bounded, taken
+    /// so it cannot be read twice; `None` for any other request, because a pattern typed against
+    /// one call must never reach the rule written for another.
     pub fn take_pattern(&self, req_id: &str) -> Option<(String, bool)> {
         let mut g = self.pattern.lock().unwrap_or_else(|e| e.into_inner());
         match g.as_ref() {
@@ -191,13 +189,9 @@ impl Answers {
             line = Some(format!("{} would ask - {}", d.by, one_line(&d.basis)));
         }
 
-        // Nobody can answer, and the operator said what that means: a session with no head is not
-        // one where a card is a question, it is one where the card waits out its whole budget and
-        // then fails closed, every time. `Review` is that old behaviour and needs nothing here.
-        // "Nobody" includes the escalation route: a queue session with no head of its own hands its
-        // cards to the main session's, and a main session nobody is attached to is nobody too.
-        // Neither arm publishes anything: the ask's own row is written by the gate, and that row is
-        // what `/gate grant` reaches, so a card nobody can see would be a screen nobody is at.
+        // Nobody can answer, and the operator said what that means: a card with no head waits out
+        // its whole budget and fails closed every time; "nobody" includes an escalation route whose
+        // main session has no attached head. Neither arm publishes; the gate writes the row.
         let can_answer = match &route {
             Some(set) => set.main().is_some_and(|m| !m.deciding_heads().is_empty()),
             None => !who.is_empty(),
@@ -358,10 +352,9 @@ impl Answers {
         decision
     }
 
-    /// Wait for an answer, and for a head: a card raised before any head was attached is not
-    /// refused, it waits out its expiry. The asking session's own hub already carries it, so a
-    /// head attaching THERE finds it in its snapshot; a session of this daemon that had nobody
-    /// when the card was posed has to be looked at again, because nothing tells us it gained one.
+    /// Wait for an answer and for a head: a card raised before any head was attached waits out
+    /// its expiry. A head attaching to the asking hub finds it in its snapshot, so a session that
+    /// had nobody when the card was posed is looked at again; nothing tells us it gained one.
     fn wait_watching_peers(
         self: &Arc<Self>,
         req_id: &str,
@@ -699,11 +692,9 @@ impl CardRoute {
     }
 }
 
-/// Whether a PERSON is sitting where this session's question card would be answered: the same
-/// reading `Answers::ask_question` makes before it posts anything, narrowed to the heads a person is
-/// at ([`crate::waiting::a_persons_head`]). A door that POSES a card and carries on without the
-/// answer asks this first: a card nobody is at is not a question but a line that stopped working -
-/// and a card in front of a program is worse.
+/// Whether a PERSON is sitting where this session's question card would be answered, the same
+/// reading `Answers::ask_question` makes before it posts anything, narrowed to the heads a person
+/// is at. A door that poses a card and carries on without the answer asks this first.
 pub(crate) fn a_person_can_answer(hub: &Arc<Hub>) -> bool {
     // `except` is the empty id, which no head has: the question is "would a person who may decide
     // get this card", and `can_decide` is part of it.
@@ -1271,10 +1262,9 @@ impl AnswerSink for Answers {
             return false;
         };
         if !matches!(slot, Slot::Waiting) {
-            // The ask is already settled - another head answered it, an interrupt cancelled it, or
-            // its deadline passed - and the close is still on its way to this hub. Refuse, exactly
-            // as after the close lands: never an answer laid over the one that settled the ask,
-            // which would grant twice from a card the asker has already acted on.
+            // The ask is already settled - another head answered, an interrupt cancelled it, or
+            // its deadline passed - and the close is still on its way. Refuse, as after the close
+            // lands: never lay an answer over the one that settled it and grant twice.
             return false;
         }
         *slot = Slot::Answered {
@@ -1613,9 +1603,9 @@ impl HeadAdjudicator {
         gate: Option<&letibot_sessionlog::pending_asks::AskerGate>,
     ) -> AdjudicationDecision {
         *self.shown.lock().unwrap_or_else(|e| e.into_inner()) = Some(req.brief());
-        // Cleared before the ask, not after: a pattern left over from the previous answer
-        // would be applied to this one, which is a rule the operator did not write for a call
-        // they were not looking at when they typed it.
+        // Cleared before the ask, not after: a pattern left over from the previous answer would
+        // be applied to this one, a rule the operator did not write for a call they were not
+        // looking at when they typed it.
         *self.pattern.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let d = self
             .answers

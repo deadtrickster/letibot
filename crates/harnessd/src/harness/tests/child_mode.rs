@@ -117,12 +117,8 @@ fn a_child_cannot_widen_past_its_parent_by_mode_or_by_the_bridge() {
         "the refusal names the parent's point: {refused:?}"
     );
     let rows = crate::modes::ModeStore::load(&path);
-    // REVERSED on purpose. This asserted that the session had NO row after the refusal, on the
-    // doctrine that a point a child did not choose is not its own record. The operator's rule is the
-    // other one: a child's effective point IS recorded at its open, with `point_from` saying it was
-    // handed down, so the store can answer what a child ran at. *Nothing moved* is the assertion
-    // that keeps this test's meaning, and it is now read off the row's POINT: a refused move leaves
-    // the row exactly as the open wrote it.
+    // A child's effective point is recorded at its open, with `point_from` saying it was handed
+    // down. Nothing moved is read off the row's point: a refused move leaves the row as opened.
     assert_eq!(
         rows.session("s-parent-sub-1").map(|(m, _)| m),
         Some(Mode::WRITES_ALLOWED),
@@ -153,10 +149,8 @@ fn a_child_cannot_widen_past_its_parent_by_mode_or_by_the_bridge() {
         .expect("and come back up to its parent's point");
 }
 
-/// A grandchild's ceiling is its parents' POINTS, and a row marked `inherited` is a COPY of one - not
-/// a word of its own. Read as a ceiling it freezes a widened ancestor out of its own descendants:
-/// after a root moved to `allow-all` and the daemon restarted, a grandchild came back at the child's
-/// stale copy - one level down from the symptom the open's own row guard already fixed.
+/// A grandchild's ceiling is its parents' points: an `inherited` row is a copy, not a word.
+/// Read as a ceiling it would freeze a widened ancestor out of its own descendants.
 #[test]
 fn a_grandchild_comes_back_at_the_point_its_root_widened_to() {
     let dir = Scratch::new("child-mode-grandchild");
@@ -514,11 +508,9 @@ fn session_row(path: &std::path::Path, id: &str) -> Option<&'static str> {
         .map(|(m, _)| m.name)
 }
 
-/// The report's own shape: a seat moves a SUBAGENT's point. The narrowing is nobody's to confirm
-/// and is applied on the child's own thread; a widening the parent's ceiling permits still belongs
-/// to a person; and either way the row written is the child's. The project's standing point is a
-/// head's `/mode` to set — a daemon holding a dozen package sessions in one checkout must not have
-/// one of them move the point every later session opens on.
+/// A seat moves a subagent's point: a narrowing is nobody's to confirm, a widening the parent's
+/// ceiling permits belongs to a person, and either way the row written is the child's. The
+/// project's standing point is a head's `/mode` to set, not a seat's.
 #[test]
 fn a_seat_moves_a_childs_point_and_writes_the_childs_row_only() {
     let dir = Scratch::new("mode-child-session-row");
@@ -584,11 +576,9 @@ fn a_seat_moves_a_childs_point_and_writes_the_childs_row_only() {
     );
 }
 
-/// A card is answered by a PERSON, and neither list that puts it in front of a head says whose hand
-/// typed: the socket hands every operator-role head the operator's signature, and `can_decide` is
-/// declared on the client's own attach frame. So the ask goes to a person's head and no other: a
-/// program's head is not on the card, and its attempt to answer is refused by the door that asks
-/// which heads were asked. The card stays open for the person.
+/// A card is answered by a person, and no list of heads says whose hand typed: the socket gives
+/// every operator-role head the operator's signature, and `can_decide` is the client's claim.
+/// So the ask goes to a person's head only, and the card stays open for the person.
 #[test]
 fn only_a_persons_head_answers_a_mode_card() {
     let dir = Scratch::new("mode-card-person");
@@ -826,12 +816,9 @@ fn every_mode_door_writes_the_session_row() {
     assert!(when.is_some(), "with the answer beside it");
 }
 
-/// A seat's `leticode_mode` is a verb on ONE conversation, so the ask door writes that
-/// session's row and NOT the project's. The project's standing point is what a head's `/mode`
-/// records — the operator typed it there, and it is what every later session in that checkout
-/// opens on. A daemon holding a dozen package sessions in one tree must not have one of them move
-/// it, and the report's `wt/mcp-e2e-r39` row is exactly that: a seat changed one session and the
-/// project moved with it.
+/// A seat's `leticode_mode` is a verb on one conversation, so the ask door writes the session's
+/// row, not the project's. The project's standing point is what a head's `/mode` records, and
+/// every later session in that checkout opens on it.
 #[test]
 fn the_ask_door_moves_the_session_and_leaves_the_project_to_a_head() {
     let dir = Scratch::new("mode-ask-session-only");
@@ -909,10 +896,9 @@ fn the_ask_door_moves_the_session_and_leaves_the_project_to_a_head() {
     );
     assert_eq!(session_row(&path, "s-first"), Some(Mode::READ_ONLY.name));
 
-    // A parent's narrowing, on a child. The child's effective point is on its own row, with
-    // `point_from` saying whose it is, so the store can answer what a child ran at and a restore
-    // reads it. A row marked `inherited` is a record, read as a copy of the ceiling by the next
-    // open, so it never becomes the child's own word and a parent that narrows still narrows it.
+    // A parent's narrowing, on a child: its effective point is on its own row, with `point_from`
+    // saying whose it is. An `inherited` row is read as a copy of the ceiling at the next open, so
+    // a parent that narrows still narrows it.
     let (mut child, parent, path) = child_at(&dir, "s-parent-sub-9", Mode::WRITES_ALLOWED);
     *parent.lock().unwrap() = Mode::READ_ONLY;
     child.follow_its_parent();
@@ -958,10 +944,9 @@ fn the_ask_door_moves_the_session_and_leaves_the_project_to_a_head() {
     );
 }
 
-/// The report's own defect (cc@dead #3904): the operator switched a session to `allow-all`
-/// mid-run and its RUNNING children went on raising `bash` asks. A child that never chose a point
-/// follows its parent up, and it does so where the round loop reads it - `follow_its_parent` is
-/// called before every tool-call batch, so the next `bash` is admitted.
+/// A child that never chose a point follows its parent up, even mid-run: `follow_its_parent` is
+/// called before every tool-call batch, so a parent moved to `allow-all` stops its children's
+/// `bash` asks.
 #[test]
 fn a_parent_switched_to_allow_all_stops_asking_its_child() {
     let dir = Scratch::new("child-mode-parent-up");
@@ -1145,13 +1130,9 @@ fn a_switched_tree_survives_a_restart() {
         Mode::ALLOW_ALL_HERE.name,
         "and the child comes back at the ceiling it stands in"
     );
-    // REVERSED on purpose. This asserted that a child had NO row of its own, on the doctrine that a
-    // point a child did not choose is not its own record. The operator's rule is the other one: the
-    // child's effective point IS recorded, so the store can answer what a child ran at (not one of
-    // the night's children had a row, and nothing recorded their point either) and a restore reads
-    // it. The row says whose it is, which is what keeps the old doctrine: `inherited` is a RECORD,
-    // and a later open treats it as a copy of the ceiling, so a parent that narrows still narrows
-    // the child.
+    // The child's effective point is recorded, so a restore reads what it ran at. The row says
+    // whose it is: an `inherited` row is a record read as a copy of the ceiling, so a
+    // parent that narrows still narrows the child.
     let rows = crate::modes::ModeStore::load(&path);
     assert_eq!(
         session_row(&path, "s-root-sub-1"),
@@ -1276,11 +1257,9 @@ fn the_seat_that_started_a_session_puts_back_a_confirmed_allow_all_with_no_card(
     );
 }
 
-/// A mode confirmation belongs to a PERSON. The bridge attaches a `remote` head per session
-/// with `can_decide` set - it has to, or a gate card could not reach it - so "every head that can
-/// decide" includes the very program asking, and a second connection of it is no better. The card
-/// went to `letibot-mcp`'s own head on mac1 and waited out the asker's patience, because nobody
-/// was ever going to answer it.
+/// A mode confirmation belongs to a person. The bridge attaches a `remote` head per session
+/// with `can_decide` set, so "every head that can decide" includes the program asking: the card
+/// must go to a person's head, or nobody will ever answer it.
 #[test]
 fn a_bridge_head_is_never_the_one_asked_to_confirm() {
     let dir = Scratch::new("mode-confirmer-kinds");
@@ -1497,9 +1476,8 @@ fn askable_child(
 /// adjudicator answers `unavailable`, so a card is also a failed call and not only a count.
 type Cards = Arc<std::sync::atomic::AtomicUsize>;
 
-/// A session on this box's byte vocabulary, seated so a command can RUN: `leticode` with `bash`,
-/// which is the seat whose commands a Mac can actually start (`--role leticode`, `--bash` - the
-/// daemon's own argv in the operator's report).
+/// A session on this box's byte vocabulary, seated so a command can run: `leticode` with `bash`,
+/// which is the seat whose commands a Mac can actually start (`--role leticode`, `--bash`).
 fn seated(root: &std::path::Path, id: &str, at: Mode) -> Config {
     let mut cfg = Config::for_this_box(root);
     cfg.dialect = crate::Dialect::Qwen;
@@ -1585,12 +1563,9 @@ fn gate_verdict(h: &Harness, command: &str) -> letibot_tools::GateDecision {
         .admit(&call)
 }
 
-/// A session a person switched to `allow-all` mid-run (`/mode allow-all` and a yes): every child
-/// it spawns after that must run a plain command without a card.
-///
-/// The seam is the live point, not the row: on a box that builds a boundary the session must
-/// stand at `ALLOW_ALL_HERE`, not the bare `Mode::ALLOW_ALL` (a VM confines me), or
-/// `Mode::inherited_by` clamps its children to `writes allowed`, whose `exec` is *ask*.
+/// A session a person switched to `allow-all` mid-run: every child it spawns later must run
+/// a plain command without a card. The seam is the live point, not the row: where the box builds
+/// a boundary it must stand at `ALLOW_ALL_HERE`, or its children clamp to `writes allowed`.
 #[test]
 fn a_child_of_an_allow_all_parent_runs_exec_without_a_card() {
     let Some(_env) = a_scope_tree() else {
@@ -1666,11 +1641,9 @@ fn a_child_of_an_allow_all_parent_runs_exec_without_a_card() {
     let _ = std::fs::remove_dir_all(&dir.0);
 }
 
-/// The other half of the operator's report: the daemon's argv is a NEW session's default and the
-/// parent's own row is a person's decision about it, so a daemon that came up at `writes-allowed`
-/// (`--mode writes-allowed`, the manual restart) spawns children of a parent whose row says
-/// `allow-all` at the CONSENTED point - and the child's own row says so too, so the next restore
-/// keeps it.
+/// The daemon's argv is a new session's default and the parent's own row is a person's decision
+/// about it, so a daemon that came up at `writes-allowed` spawns children of a parent whose row
+/// says `allow-all` at the consented point, and the child's own row says so too.
 #[test]
 fn a_stored_allow_all_beats_the_daemons_argv_mode_for_a_child() {
     let Some(_env) = a_scope_tree() else {
@@ -1953,10 +1926,9 @@ fn closing_a_session_cancels_a_pending_mode_confirmation() {
     );
 }
 
-/// The vouched move's claim about CONFINEMENT is the substrate's, so it is pinned against what this
-/// box built and not against the operating system: a session that opened at a narrower point keeps
-/// the boundary it opened with through the move, and the sentence must not also claim nothing
-/// confines the box. `wired.rs` pins the same rule live, and skips wherever no guard model serves.
+/// The vouched move's claim about confinement is the substrate's, so it is pinned against what
+/// this box built: a session that opened at a narrower point keeps the boundary it opened with,
+/// and the sentence must not claim nothing confines the box.
 #[test]
 fn a_vouched_move_says_the_confinement_the_substrate_holds() {
     // The move measures the boundary, which reads `$HOME`.

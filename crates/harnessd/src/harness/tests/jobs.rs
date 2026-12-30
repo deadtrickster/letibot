@@ -393,9 +393,9 @@ mod job_tail {
         Some((root, std::sync::Arc::new(host)))
     }
 
-    /// The measured defect: a compound command whose preamble writes to the capture and whose work redirects to a file.
-    /// The window must answer with the FILE's tail whatever the capture holds, and the capture's bytes must be counted,
-    /// not hidden: the fresh read says how many are outside the window and which file the window is.
+    /// The defect: a compound command whose preamble writes to the capture and whose work redirects
+    /// to a file. The window must answer with the FILE's tail whatever the capture holds, and the
+    /// capture's bytes must be counted, not hidden.
     #[test]
     fn a_preamble_in_the_capture_does_not_stop_the_window_being_the_file() {
         let Some((root, host)) = a_host("compound") else {
@@ -715,9 +715,9 @@ fn a_killed_jobs_settlement_says_its_output_is_partial() {
     }
 }
 
-/// The notice, byte for byte, as the TUI's compact card parses it: the notices are written to fixtures its tests parse
-/// and compared here, so a change to the sentence fails HERE, naming the fixture. Re-bless with
-/// `LETIBOT_BLESS_JOB_NOTICE=1`, then teach the TUI's parser the new shape.
+/// The notice, byte for byte, as the TUI's compact card parses it: the notices are written to
+/// fixtures its tests parse and compared here, so a change to the sentence fails HERE, naming the
+/// fixture. Re-bless with `LETIBOT_BLESS_JOB_NOTICE=1`, then teach the TUI's parser.
 #[test]
 fn the_tuis_job_notice_fixtures_are_what_completion_notice_writes() {
     let job = |id: &str,
@@ -1371,9 +1371,8 @@ fn a_handed_up_settlement_names_its_owner_and_sends_nobody_to_a_shut_door() {
     );
 }
 
-/// A finished foreground command is not a job anybody acts on: the host gives every command a job id, so `/job` after
-/// a turn listed one line per grep, cat and sed of the whole session. Measured in the operator's store: of 1,210 tool
-/// results, exactly 2 were backgrounded.
+/// A finished foreground command is not a job anybody acts on: the host gives every command a job
+/// id, so `/job` after a turn would list one line per grep, cat and sed of the whole session.
 #[test]
 fn only_background_and_still_running_jobs_are_listed() {
     use letibot_tools::exec::{JobId, JobState, JobView};

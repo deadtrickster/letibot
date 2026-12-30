@@ -1,11 +1,6 @@
 //! Where a self-hosted door's prefill progress comes from, through a real harness and a loopback
-//! door: the stream's own `prompt_progress` chunks when the door answers `return_progress` (and
-//! then nothing is polled at all), `GET /slots` when a chat-completions stream says nothing, and
-//! `GET /metrics.json` for a door that is sushi's shape. A door that answers NONE of them - a
-//! TensorFold route that ignores `return_progress` and serves no endpoint - still gets a bar, the one
-//! the daemon guesses from the prompt's size and the speed this door has shown, and it is marked as a
-//! guess. The stub records every path it was asked for, which is how "no 404 storm" and "the probe is
-//! made once" are measured rather than assumed.
+//! door: the stream's own `prompt_progress` chunks, `GET /slots`, `GET /metrics.json`, or - for a
+//! door answering none of them - a bar guessed from the prompt's size and the door's speed.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -254,8 +249,7 @@ fn stream_answer(s: &mut TcpStream, progress: bool) {
 }
 
 /// Every prefill reading the session published FROM THE DOOR, as `(processed, total)` in order - the
-/// frames the door measured about itself, which is what the three measured kinds are judged on. The
-/// daemon's own guesses are `guesses`.
+/// frames the door measured about itself. The daemon's own guesses are `guesses`.
 fn readings(hub: &Hub, from: usize) -> Vec<(u64, u64)> {
     hub.retained()
         .into_iter()
@@ -491,10 +485,9 @@ fn a_self_hosted_doors_prefill_comes_off_the_stream_or_its_own_endpoints() {
         metrics.paths()
     );
 
-    // ── D. sushi with every slot taken: the wait row says how many stand ahead of us ─────────
-    // The first round is the one that learns this door answers `/metrics.json`; the second is the
-    // wait. The gauges carry `requests_waiting: 3` and NO prefill counter, which is the whole of
-    // what the door knows while it holds the request - and the bar must not start on it.
+    // D. sushi with every slot taken: the wait row says how many stand ahead of us. The first round
+    // learns this door answers `/metrics.json`; the second is the wait. The gauges carry
+    // `requests_waiting: 3` and NO prefill counter, so the bar must not start on it.
     let cfg = config(&scratch, "held", "held");
     let _ = run(&parts, &cfg, &held.url(), 1);
     // A second session on the SAME door: what was learned is the door's, not the session's.
@@ -514,10 +507,9 @@ fn a_self_hosted_doors_prefill_comes_off_the_stream_or_its_own_endpoints() {
         "a queue depth is not a prefill bar - it counts requests, not tokens: {second:?}"
     );
 
-    // ── E. The door that answers NOTHING: the bar the daemon guesses, and says it guesses ──────
-    // The operator's case, at the scale of a stub: a self-hosted route that ignores
-    // `return_progress` and serves no `/slots`, `/metrics` or `/metrics.json`. Before this, a round
-    // on it was a silent screen for the whole prefill.
+    // E. The door that answers NOTHING: the bar the daemon guesses, and says it guesses. A
+    // self-hosted route that ignores `return_progress` and serves no `/slots` or `/metrics.json`
+    // still gets a bar from the prompt's size and the speed this door has shown.
     let cfg = config(&scratch, "guess", "guess");
     let (hub, seen) = run(&parts, &cfg, &guessing.url(), 1);
     let first = guesses(&hub, 0);
@@ -545,9 +537,8 @@ fn a_self_hosted_doors_prefill_comes_off_the_stream_or_its_own_endpoints() {
         "the first token closes the bar: {first:?}"
     );
 
-    // The same door a round later, now that its own first byte has measured it: the bar MOVES. This
-    // is the operator's second round on mia, where 140 000 tokens arrive at a speed the box has
-    // already seen once.
+    // The same door a round later, now that its own first byte has measured it: the bar MOVES,
+    // at a speed the box has already seen once.
     let cfg = config(&scratch, "guess-2", "guess");
     let (hub, _) = run(&parts, &cfg, &guessing.url(), 1);
     let again = guesses(&hub, 0);

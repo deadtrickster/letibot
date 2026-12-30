@@ -1,15 +1,9 @@
-//! Measure the `queue` status shapes against a store: the report that started this was about the SIZE
-//! of the answer - more than sixty rows for one `queue status` call - so the number that has to be
-//! measured is lines, on the box's own rows rather than a fixture's.
+//! Measure the `queue` status shapes against a store, counting lines on the box's own rows:
+//! `<workspace>` seats the session for the default scope and `[name]` asks for the third shape.
 //!
 //! ```sh
 //! cargo run --offline -p letibot-harnessd --example queue_status -- <store.db> <workspace> [name]
 //! ```
-//!
-//! `<workspace>` is the folder a session would be seated in, so the default scope is the one a model
-//! there gets; `[name]` is what to ask for in the third shape. It goes through the real
-//! `SessionQueue`, so the shapes are the ones the tool returns. The last block is what the tool printed
-//! BEFORE the scoping - the whole box in full - which is the number this is measured against.
 
 use std::path::PathBuf;
 
@@ -24,8 +18,7 @@ fn main() {
         eprintln!("usage: queue_status <store.db> <workspace> [name]");
         std::process::exit(2);
     };
-    // Through the constructor: the desk's store connection is a private field of its own now
-    // (`SessionQueue::held`, TODO R440), so the literal no longer names every field.
+    // Through the constructor: its store field is private, so a literal cannot name every field.
     let desk = SessionQueue::new(
         PathBuf::from(store),
         "s-measure".into(),

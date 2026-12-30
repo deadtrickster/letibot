@@ -24,10 +24,8 @@ fn said_gone(hub: &Hub) -> Vec<String> {
 }
 
 /// Nothing is seated as a model in this file, so any turn its doors open fails on the endpoint
-/// `Config::for_this_box` names - and the production ladder does not answer with that failure, it
-/// waits it out: five doubling http retries, then one `endpoint_waits` rung per spent ladder, in
-/// MINUTES (1, 2, 5, 10, 30, 30, 30). A `wake` opens a turn whenever it has anything to say, and
-/// what it finds is not always this session's own, so a test here must never inherit the waits.
+/// `Config::for_this_box` names - and the production ladder would wait that failure out for the
+/// best part of an hour. A `wake` opens a turn whenever it has anything to say, so pin the waits.
 fn no_provider_waits(cfg: &mut Config) {
     cfg.http_retries = 0;
     cfg.endpoint_waits = Vec::new();

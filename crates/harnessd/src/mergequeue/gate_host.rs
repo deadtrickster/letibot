@@ -492,8 +492,7 @@ struct Remote {
     /// because a cold gate on a host is a whole dependency tree compiled from nothing.
     cold: bool,
     /// Free KiB on the filesystem the gate's directory is on, as the host answered at open: a first
-    /// gate writes tens of gigabytes, and a machine with 6 GiB left is where a link fails with `Bus
-    /// error`.
+    /// gate writes tens of gigabytes, and a full machine is where a link fails with `Bus error`.
     free_kb: Option<u64>,
     /// The tick this gate's steps are poked on - the default here, a short one in a test.
     tick: Tick,
@@ -559,18 +558,17 @@ impl Remote {
         let src = format!("{dir}/src.git");
         let tree = format!("{dir}/tree");
         // Where this gate builds: `[queue] gate_cache_root` on THAT machine when it names one -
-        // the placement's own `target/` is on whatever disk the host's root landed on, and on a
-        // box whose root is small that is the 223 GB nobody removed.
+        // the placement's own `target/` is on whatever disk the host's root landed on, which on a
+        // small root disk is a cache nobody removed.
         let policy = super::gate_cache::policy();
         let target = match policy.root_there() {
             Some(cache) => format!("{}/{}", cache.trim_end_matches('/'), dir_name(worktree)),
             None => format!("{dir}/target"),
         };
         let run = format!("{dir}/run");
-        // The stale caches on this host first, in a call of its own: a 223 GB `rm -rf` is minutes
-        // and must not spend the setup call's bound less the gate never starts. A sweep that could
-        // not answer is said and not fatal - a gate refused because a `find` timed out would be a
-        // worse fault than the disk this exists for.
+        // The stale caches on this host first, in a call of its own: a large `rm -rf` is minutes
+        // and must not spend the setup call's bound. A sweep that could not answer is said and not
+        // fatal - a gate refused because a `find` timed out would be a worse fault than the disk.
         if policy.days > 0 {
             let gate_root = format!("{}/gate", root.trim_end_matches('/'));
             let sweep = super::gate_cache::remote_sweep(&gate_root, policy.days);
@@ -611,9 +609,9 @@ impl Remote {
         };
         let cold = field("cache=").as_deref() != Some("warm");
         let free_kb = field("free=").and_then(|kb| kb.parse::<u64>().ok());
-        // The floor, on the filesystem this host's target is on: a gate that has to build 200 GB
-        // of artifacts into 4 GiB free fails minutes later with a linker `Bus error`, and its row
-        // would call that a fault in the branch.
+        // The floor, on the filesystem this host's target is on: a gate that has to build a large
+        // tree into too little free space fails minutes later with a linker `Bus error`, and its
+        // row would call that a fault in the branch.
         if let Some(kb) = free_kb
             && kb.saturating_mul(1024) < policy.min_free
         {
@@ -1190,10 +1188,9 @@ impl Remote {
         ) {
             return StepEnd::Infra(why);
         }
-        // R748: the command is running on the host now, and both clocks of the run start here -
-        // the budget is armed once, at the first step's launch, and the worker measures it from
-        // the same instant. The transfer of the tree and the launcher before this line are the
-        // setup, bounded by their own cap.
+        // The command is running on the host now, and both clocks start here - the budget is armed
+        // once, at the first step's launch, and the worker measures it from the same instant. The
+        // transfer of the tree and launcher before this line are setup, under their own cap.
         if at.0 == 1 {
             ctl.arm_at_step();
         }
@@ -1286,11 +1283,9 @@ impl Remote {
         }
     }
 
-    /// How the step is, and whatever it has written since `offset` - one round trip, so a
-    /// step's progress and its state cannot disagree about which moment they describe. The round
-    /// trip IS the poke: the far side bumps the beat before it answers, so a daemon that stops
-    /// asking is a daemon the step's own watchdog ends. `within` is [`POLL_BOUND`] or what is left
-    /// of the gate, whichever is less
+    /// How the step is, and whatever it has written since `offset` - one round trip, so a step's
+    /// progress and its state cannot disagree about which moment they describe. The trip is the
+    /// poke: the far side bumps the beat before it answers, so a daemon that stops asking is gone.
     fn poll(&self, n: usize, offset: u64, within: Duration) -> Result<Poll, Missed> {
         let tag = self.tag(n);
         let script = poll_script(&tag, &self.files(n), offset);
@@ -1468,10 +1463,8 @@ fn ended(code: i32, tail: String) -> StepEnd {
 // ---------------------------------------------------------------------------------------------
 
 /// The launcher - one file per step, sent over the connection's stdin and never spliced into an
-/// argv, so the step's text needs no quoting. `( … )` is a subshell, not `{ … }`. `ulimit -c 0`
-/// covers the step and everything it forks: a step the gate kills for size dumps no core. The last
-/// thing it starts is the watchdog ([`gate_tick::watchdog_script`]), so a step whose daemon stops
-/// poking it - a crash, a `SIGKILL`, a box that went to sleep - ends itself.
+/// argv, so the step's text needs no quoting. `ulimit -c 0` covers the step and everything it
+/// forks. The last thing it starts is the watchdog, so a step whose daemon stops poking ends itself.
 pub fn launcher_script(
     step: &str,
     tree: &str,
@@ -1510,8 +1503,7 @@ pub fn launcher_script_for(
     let watchdog = gate_tick::watchdog_script(beat, tick);
     // A step that needs a cgroup of its own gets one from systemd, not from this daemon: a
     // transient delegated scope is the one shape that is the step's alone. The weights are the
-    // scope's, so a gate shares the box instead of taking it. The subshell stays a subshell and
-    // the step stays the project's own text, quoted once
+    // scope's, so a gate shares the box; the step stays the project's own text.
     let run = if own_scope {
         format!(
             "exec systemd-run --user --scope -p Delegate=yes -p CPUWeight={GATE_CPU_WEIGHT} \
@@ -1522,10 +1514,8 @@ pub fn launcher_script_for(
         step.to_string()
     };
     // The apparatus, exported by the launcher and computed on the host: the three paths
-    // `scripts/gate-env.sh` threads for the local gate, by the same rule - the caller's value if
-    // it named one, else the box's file under the real HOME, only when it is there. `gate-env.sh`
-    // itself cannot wrap the step: its `exec env -i "$@"` cannot exec a shell builtin, and it
-    // copies the config into a scratch the run dir will not take.
+    // `scripts/gate-env.sh` threads for the local gate, by the same rule - the caller's value if it
+    // named one, else the box's file under the real HOME, only when it is there.
     let apparatus = "real=${HOME:-/nonexistent}; \\
          for a in \\
            LETIBOT_VOCAB_GGUF=\"$real/models/qwen3.8-flash-next/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf\" \\
@@ -1559,8 +1549,7 @@ pub fn launcher_script_for(
 
 /// Start it and go - detached, `setsid` where the host has it (so its pid is its process group and
 /// [`kill_script`] reaches everything it forked), all three streams on `/dev/null` so the ssh call
-/// returns rather than waiting for the step. `nice` is on the launcher, so the step and everything
-/// it forks inherit the priority without the project's own text being rewritten.
+/// returns rather than waiting for the step. `nice` is on the launcher, so the step inherits it.
 pub fn launch_script(script: &str, exit: &str) -> String {
     format!(
         "rm -f '{exit}'; \
@@ -1570,10 +1559,9 @@ pub fn launch_script(script: &str, exit: &str) -> String {
     )
 }
 
-/// How the step is, and what it has written since `offset` - the marker first, so a login
-/// shell's own chatter is skipped, and the bytes after it are the step's, untouched. The poke is
-/// the FIRST thing it does, because the round trip that fetches the output is also the one that
-/// says the daemon is still here.
+/// How the step is, and what it has written since `offset` - the marker first, so a login shell's
+/// own chatter is skipped, and the bytes after it are the step's, untouched. The poke is the FIRST
+/// thing it does, because the round trip that fetches the output also says the daemon is here.
 pub fn poll_script(tag: &str, files: &Files, offset: u64) -> String {
     let Files {
         pid,

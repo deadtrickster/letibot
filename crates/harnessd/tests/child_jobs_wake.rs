@@ -1,10 +1,6 @@
 //! A job's exit while the child is turned back wakes it, as it always did: the settlement is rung
-//! on the child's own queue and the child takes the turn. The turned-back half of that - a child's
-//! answer not going up over a job it started - is `child_jobs.rs`; this file is the wake.
-//!
-//! It needs a real process host to have a job at all, so a box with no cgroup v2 tree skips it and
-//! says so, the way `kept_jobs` does. One test, because `XDG_CONFIG_HOME` is process-global and it
-//! is how the model stub is reached.
+//! on the child's own queue and the child takes the turn. The turned-back half is `child_jobs.rs`.
+//! It needs a real process host, so a box with no cgroup v2 tree skips it and says so.
 
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
@@ -163,11 +159,8 @@ fn a_job_that_ends_while_the_child_is_turned_back_wakes_it() {
     assert_eq!(reply.text, SAID[0], "the answer said over the job");
 
     // A job that really runs here, in this child's own host, and ends BY ITSELF: one this session
-    // kills is quiet by design (`watch_one` settles `killed by job_kill` with no push, because the
-    // `job_kill` result already told the model), so the only ending that owes a turn is the job's
-    // own. The marker is how this file decides when that happens. And it is watched - the half a
-    // `bash` call gets from `JobWatchSink` and a bare spawn does not, since a job nobody watches
-    // settles nowhere and no wake is ever owed.
+    // kills is quiet by design (`watch_one` settles `killed by job_kill` with no push), so only the
+    // ending that owes a turn is the job's own. It is watched, or no wake is ever owed.
     let marker = scratch.join("the-job-may-end");
     let host = sub
         .runtime_handle()
@@ -218,10 +211,9 @@ fn a_job_that_ends_while_the_child_is_turned_back_wakes_it() {
             .expect("the child's thread starts")
     };
 
-    // The job ends by itself now. What must follow is a turn of the child's own: the watcher queues
-    // the settlement and rings the daemon's bell, and the ring is served here because a test has no
-    // `Sessions` - the route `Sessions::wake` takes for a child on its own thread is
-    // `WakeRoute::ItsOwnReader`, which is the hub's own reader.
+    // The job ends by itself now. What follows is a turn of the child's own: the watcher queues
+    // settlement and rings the daemon's bell, served here because a test has no `Sessions` - the
+    // route `Sessions::wake` takes is `WakeRoute::ItsOwnReader`, the hub's own reader.
     std::fs::write(&marker, b"go").expect("the marker the job is waiting for");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     let mut rang = false;

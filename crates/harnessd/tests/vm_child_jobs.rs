@@ -1,8 +1,6 @@
 //! A child placed `where: firecode` may not end its turn over a job still running in its VM, and
-//! a job the teardown kills is recorded and reported as killed, never as its client's exit.
-//!
-//! A fake `firecode` and a scripted model: no VM boots, the "guest" command runs here, and the
-//! fake's log says whether the VM is still up.
+//! a job the teardown kills is recorded and reported as killed, never as its client's exit. A fake
+//! `firecode` runs the guest command here, and its log says whether the VM is still up.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1005,9 +1003,8 @@ fn the_kill_is_reported(sessions: &mut Sessions<'_>, scene: &Scene, child: &str)
         "the job's row is not the kill it was"
     );
     // The watcher settles the client after `down` has already written the kill; give it that
-    // window and read the row again, because the defect was the settle overwriting this. A negative
-    // check: the row must still read the kill, so there is no arrival to wait for. It can pass
-    // falsely under load, never fail falsely.
+    // window and read the row again. The row must still read the kill, so this is a negative check
+    // that can pass falsely under load, never fail falsely.
     std::thread::sleep(Duration::from_millis(1500));
     assert_eq!(
         row(&handle).as_deref(),

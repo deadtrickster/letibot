@@ -49,10 +49,8 @@ struct Door {
     /// Records that name nothing, and live rounds that go on using `/src/part_0.rs`: a gap the
     /// re-ask does not close.
     thin: bool,
-    /// A name of its own, per test. One piece per door is the product's rule and `busy_doors` is a
-    /// process global keyed by this name, so a name two tests share makes one of them wait for the
-    /// other's piece: the pause under test answers false, and the test dies saying a pause started
-    /// no piece. Doors are named after the session they belong to.
+    /// A name of its own, per test. `busy_doors` is a process global keyed by this name, so a name
+    /// two tests share makes one wait for the other's piece; doors are named after their session.
     name: String,
 }
 
@@ -181,15 +179,9 @@ fn session(dir: &Scratch, id: &str, slow: bool) -> (Harness, Arc<Asked>) {
     cfg.context_window = Some(200_000);
     cfg.auto_compact = false;
     at_always_ask(&mut cfg);
-    // The door this session's pieces go to, named for the session. A piece is counted against the
-    // model name: `busy_doors` (one piece per door) and `door_rates` are process globals keyed by
-    // it, and a session with no provider of its own is named `local` - so every rolling test in
-    // this binary is one door, and the piece one test holds answers another's pause no. Measured:
-    // 7 of 20 runs of this module at 24 threads died on "a pause starts a piece".
-    //
-    // The name has to be a door the session can read, so the test's scratch dir carries its own
-    // `providers.toml`: the address in it is one no process may bind, because the rounds go to the
-    // fake door above and never to the wire.
+    // The door this session's pieces go to, named for the session: a piece is counted against the
+    // model name, a process global, so every rolling test would otherwise share one door. The name
+    // must be one the session can read, so the scratch dir carries its own `providers.toml`.
     let name = door_name(id);
     let providers = dir.0.join("providers.toml");
     std::fs::write(
