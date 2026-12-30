@@ -6,6 +6,12 @@
 //! measurement with its age, refreshing at most once per [`REFRESH_MS`] per path. A directory
 //! whose modification time has not moved is not walked again: its size cannot have changed by
 //! anything the directory itself records.
+//!
+//! A walk that hits its bound answers a lower bound and not a size. Such an entry is retried after
+//! [`PARTIAL_RETRY_MS`] instead of waiting the full refresh, and a retry resumes where the last one
+//! stopped, because every subtree a walk finished sits in the mtime memo. The reader draws the
+//! number as `>= 4 MiB` (`plan::HoldingView::size`), so a `holds:` line never passes a partial
+//! measurement off as the tree.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -92,6 +98,8 @@ struct Entry {
     mtime_ns: Option<u128>,
     next_refresh_ms: i64,
     pending: bool,
+    /// How many walks of this one have ended truncated in a row: what backs the retry off.
+    partial_tries: u32,
 }
 
 #[derive(Default)]
@@ -177,6 +185,7 @@ fn run(w: Arc<Worker>) {
         };
         let measured = measure(&path, previous);
         let now = super::now_ms();
+        let b = bounds();
         let mut st = w.state.lock().unwrap_or_else(|e| e.into_inner());
         let entry = st.entries.entry(path).or_default();
         entry.pending = false;
@@ -184,8 +193,30 @@ fn run(w: Arc<Worker>) {
         entry.complete = measured.1;
         entry.mtime_ns = measured.2;
         entry.measured_ms = Some(now);
-        entry.next_refresh_ms = now + REFRESH_MS;
+        entry.partial_tries = if measured.1 {
+            0
+        } else {
+            entry.partial_tries.saturating_add(1)
+        };
+        entry.next_refresh_ms = now + next_refresh_delay_ms(measured.1, entry.partial_tries, &b);
     }
+}
+
+/// When a path is measured again. A whole walk buys the refresh. A truncated one is a lower bound,
+/// so it is retried after [`Bounds::retry_ms`], doubled for every attempt that ended truncated and
+/// capped at the refresh: a tree that never fits inside the bound falls back to the normal cadence
+/// instead of being walked continuously. The retry is not a restart from nothing - every subtree
+/// the last walk finished is in the mtime memo, so only what is left gets walked.
+fn next_refresh_delay_ms(complete: bool, partial_tries: u32, b: &Bounds) -> i64 {
+    if complete || partial_tries == 0 {
+        return b.refresh_ms;
+    }
+    // The shift is capped and the product saturates so that the cap at `refresh_ms` is what ends
+    // the backoff, not arithmetic: `retry_ms` doubled far past any refresh still waits the refresh.
+    let doubled = b
+        .retry_ms
+        .saturating_mul(1i64 << (partial_tries - 1).min(30));
+    doubled.min(b.refresh_ms).max(1)
 }
 
 /// Measure `path`, reusing the previous number when the root directory's mtime is unchanged.
@@ -377,6 +408,37 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    /// A truncated walk is a lower bound, so it is due again soon, and the wait doubles with every
+    /// attempt that ends truncated up to the refresh: a tree that never fits inside the bound must
+    /// not be walked for ever (gap 12-30).
+    #[test]
+    fn a_truncated_walk_is_due_again_soon_and_backs_off_to_the_refresh() {
+        let b = Bounds {
+            deadline_ms: 2_000,
+            max_entries: 10,
+            refresh_ms: 300_000,
+            retry_ms: 1_000,
+        };
+        assert_eq!(next_refresh_delay_ms(true, 0, &b), 300_000);
+        assert_eq!(
+            next_refresh_delay_ms(true, 3, &b),
+            300_000,
+            "a whole walk after truncated ones buys the refresh back"
+        );
+        assert_eq!(next_refresh_delay_ms(false, 1, &b), 1_000);
+        assert_eq!(next_refresh_delay_ms(false, 2, &b), 2_000);
+        assert_eq!(next_refresh_delay_ms(false, 3, &b), 4_000);
+        assert_eq!(
+            next_refresh_delay_ms(false, 40, &b),
+            300_000,
+            "the backoff never waits longer than the refresh"
+        );
+        assert!(
+            next_refresh_delay_ms(false, 1, &Bounds::default()) < REFRESH_MS,
+            "a lower bound must not wait the box's whole refresh"
+        );
     }
 
     /// A walk that hit its bound is a lower bound, and it is retried soon rather than after the
