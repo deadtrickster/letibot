@@ -1,0 +1,18 @@
+# The fixture box's user config. `harness.sh` copies this to `<fixture>/boxes/<box>/.config/
+# letibot/leticode.toml` and fills the two port placeholders. Nothing else on the box is read:
+# every fixture process runs with HOME and XDG_CONFIG_HOME pointed into the fixture root.
+#
+# Peering over loopback, one hop, no beacon: the two fixture boxes link only because each names
+# the other's port (`announce = false` neither sends nor heeds multicast, so a fixture box can
+# never join the operator's real mesh even if the box had a cookie for it).
+[peering]
+port = @PORT@
+bind = "127.0.0.1"
+announce = false
+peers = ["127.0.0.1:@PEER@"]
+
+# The coordinator refuses to start with no model it can arbitrate with. `darwin` is the loopback
+# door in `providers.toml` beside this file: the key is a fixture word and the room never calls
+# it unless an item goes to arbitration, which a replay run does not create.
+[room]
+tie_breaker = "darwin/darwin"

@@ -1,0 +1,14 @@
+# The fixture's provider doors, copied to `<fixture>/boxes/<box>/.config/letibot/providers.toml`.
+#
+# `darwin` is the loopback router this box already serves the model on: an OpenAI-compatible
+# door with a fixture key. The replay engine runs `--provider darwin --model darwin` against it,
+# so the run is a real model answering the real prompt - it is just not the operator's own door
+# entry, which the fixture cannot read (the real `providers.toml` holds keys and is not touched).
+# A door with no `dialect`/`thinking` keys means plain chat-completions tool calls; if the model
+# answers this prompt badly, that is the door, not the fleet room, and the README says so.
+[provider.darwin]
+protocol = "chat-completions"
+url = "http://127.0.0.1:8084/v1/chat/completions"
+key = "fixture-loopback-not-a-secret"
+model = "darwin"
+window = 262144
