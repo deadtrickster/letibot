@@ -433,6 +433,43 @@ fn serve_askpass_on(registry: Arc<Registry>, stream: UnixStream) -> Result<(), W
     }
 }
 
+/// Answer a pre-attach [`ClientFrame::SessionBriefs`] and end the connection: what this daemon
+/// holds, exactly as an attach's `Hello` carries it, with this daemon's protocol so a reader can
+/// call out a build that has been replaced. Nothing is seated, so the session's head count does not
+/// move (which is what decides a session's interactive priority and its idle clock), no snapshot is
+/// built, and no attach is recorded as an operator's act. The two refusals are the ones an attach
+/// makes of the same read: a connection out of a tool tree is not a head, and neither is one on the
+/// visible socket.
+fn answer_session_briefs(
+    registry: Arc<Registry>,
+    writer: Arc<Mutex<FrameWriter<UnixStream>>>,
+    peer: crate::peer::Peer,
+    door: crate::peer::Role,
+) -> Result<(), WireError> {
+    let refused = if peer.inside {
+        Some(
+            "reading the session list without a seat is a head's act, and this connection came \
+             from inside a session's tool tree"
+                .to_string(),
+        )
+    } else if !door.is_operator() {
+        Some(
+            "reading the session list without a seat is a head's act, and this connection is on \
+             the visible socket: only a head on the daemon's own socket has it"
+                .to_string(),
+        )
+    } else {
+        None
+    };
+    if let Some(reason) = refused {
+        return writer.lock().unwrap().write(&ServerFrame::Bye { reason });
+    }
+    writer.lock().unwrap().write(&ServerFrame::SessionBriefs {
+        sessions: registry.list(),
+        protocol_version: PROTOCOL_VERSION,
+    })
+}
+
 /// Serve a connection to a daemon that holds no live session. It has no seat: there is no hub to
 /// be a head in, so it gets no backlog, no pump and no vote, and the only frames it may send are
 /// the ones a sessionless daemon can answer - make a session, list them, stop the daemon, detach.
@@ -1075,6 +1112,12 @@ pub fn serve_conn_on(
         }
         Err(e) => return Err(e),
     };
+    // The seatless session read, and the only frame served before a seat: a listing of the box's
+    // sessions is a question about the daemons, not a head arriving in somebody's session. It is
+    // first-frame only, so nothing else is reachable through it.
+    if let ClientFrame::SessionBriefs = first {
+        return answer_session_briefs(registry, writer, peer, door);
+    }
     let ClientFrame::Attach {
         protocol_version,
         session_id,
@@ -2859,6 +2902,19 @@ pub fn serve_conn_on(
                 if let Some(driver) = registry.pane_driver(&session_id) {
                     driver.action(&session_id, &seat.hub, &pane, &item, &action);
                 }
+            }
+            // The seatless read is a connection's first frame and nothing else. This connection has
+            // a seat, and a seated connection already answers the same list with `ListSessions`.
+            Ok(ClientFrame::SessionBriefs) => {
+                let f = ServerFrame::Rejected {
+                    client_request_id: String::new(),
+                    reason: "the session list read without a seat is a connection's first frame: \
+                             this connection holds a seat, so `ListSessions` answers it"
+                        .to_string(),
+                    expected_seq: 0,
+                    actual_seq: seat.hub.head_seq(),
+                };
+                writer.lock().unwrap().write(&f)?;
             }
             // A head going away is the normal case and says nothing.
             Err(WireError::Eof) => break Ok(()),

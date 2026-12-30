@@ -3039,6 +3039,26 @@ fn stale_said(proto: u32) -> String {
 /// The sessions of this box's daemons with `/remote-control` on and a daemon answering on the
 /// socket their workspace hashes to.
 pub fn exposed(store_path: &Path, rundir: &Path, host: &str) -> Result<Vec<Exposed>, String> {
+    exposed_at(store_path, rundir, host, false)
+}
+
+/// [`exposed`] with each daemon read through [`crate::fleet::briefs_cached`]: `GET /v1/models` is a
+/// page load, and a burst of them asks every daemon on the box the same question. A chat resolving
+/// a model reads [`exposed`], because it acts on the answer.
+pub fn exposed_cached(
+    store_path: &Path,
+    rundir: &Path,
+    host: &str,
+) -> Result<Vec<Exposed>, String> {
+    exposed_at(store_path, rundir, host, true)
+}
+
+fn exposed_at(
+    store_path: &Path,
+    rundir: &Path,
+    host: &str,
+    cached: bool,
+) -> Result<Vec<Exposed>, String> {
     if !crate::store::exists(store_path) {
         return Ok(Vec::new());
     }
@@ -3056,19 +3076,22 @@ pub fn exposed(store_path: &Path, rundir: &Path, host: &str) -> Result<Vec<Expos
         if !crate::daemon::is_up(&socket) {
             continue;
         }
-        // One attach answers for every row of the folder; a row the daemon does not hold is
+        // One read answers for every row of the folder; a row the daemon does not hold is
         // on disk only and must not be exposed as a model that would 502 on chat.
-        let (live, proto): (HashSet<String>, u32) =
-            match crate::fleet::briefs_and_protocol(&socket, "", crate::fleet::ATTACH_TIMEOUT) {
-                Ok((all, proto)) => (
-                    all.into_iter()
-                        .filter(|b| b.live)
-                        .map(|b| b.session_id)
-                        .collect(),
-                    proto,
-                ),
-                Err(_) => continue,
-            };
+        let (live, proto): (HashSet<String>, u32) = match if cached {
+            crate::fleet::briefs_cached(&socket, "", crate::fleet::ATTACH_TIMEOUT)
+        } else {
+            crate::fleet::briefs_and_protocol(&socket, "", crate::fleet::ATTACH_TIMEOUT)
+        } {
+            Ok((all, proto)) => (
+                all.into_iter()
+                    .filter(|b| b.live)
+                    .map(|b| b.session_id)
+                    .collect(),
+                proto,
+            ),
+            Err(_) => continue,
+        };
         for s in members {
             if !live.contains(&s.id) {
                 continue;
@@ -3114,7 +3137,7 @@ pub struct ModelRow {
 /// conversation when it is not there, so a session that is merely asleep has to stay listed and
 /// say so. Archived sessions are not: `remote_control_sessions` leaves them out.
 pub fn model_rows(store_path: &Path, rundir: &Path, host: &str) -> Result<Vec<ModelRow>, String> {
-    let mut out: Vec<ModelRow> = exposed(store_path, rundir, host)?
+    let mut out: Vec<ModelRow> = exposed_cached(store_path, rundir, host)?
         .into_iter()
         .map(|r| {
             let placed = crate::fleet::placed_host(&r.socket);
@@ -4815,7 +4838,7 @@ fn sessions_list_json(
 ) -> Result<Value, (u16, &'static str, String)> {
     let archived = query_param(path_and_query, "archived").is_some_and(|v| v == "1");
     let all = query_param(path_and_query, "all").is_some_and(|v| v == "1");
-    let rows = crate::fleet::head_rows(
+    let rows = crate::fleet::head_rows_cached(
         &server.store,
         &server.rundir,
         &server.host,
@@ -4852,7 +4875,7 @@ fn session_json(row: &crate::fleet::HeadRow, projector: &projects::Projector) ->
 
 /// The panel's rows as `GET /v1/sessions` answers them by default.
 fn panel_sessions(server: &Server) -> Result<Vec<Value>, String> {
-    let rows = crate::fleet::head_rows(
+    let rows = crate::fleet::head_rows_cached(
         &server.store,
         &server.rundir,
         &server.host,
@@ -5478,6 +5501,9 @@ fn wake_session(
 ) -> Result<Wake, String> {
     let at = Instant::now();
     let woke = wake_now(store, session, worktree, model);
+    // Whatever a listing read while this daemon was coming up is now wrong, and the caller reads
+    // the same listing back in the same request.
+    crate::fleet::briefs_cache_clear();
     let said = match &woke {
         Ok(Wake::Live) => format!(
             "woke `{session}` in {}s, its own daemon at {worktree}",

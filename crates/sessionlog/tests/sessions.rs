@@ -80,6 +80,10 @@ fn frame_kind(f: &ServerFrame) -> String {
         ServerFrame::Hello { session_id, .. } => format!("Hello({session_id})"),
         ServerFrame::Event(e) => format!("Event({})", e.event.kind()),
         ServerFrame::Sessions { current, .. } => format!("Sessions(current={current})"),
+        // The seatless list, named by its rows: the same list a Hello carries.
+        ServerFrame::SessionBriefs { sessions, .. } => {
+            format!("SessionBriefs({} sessions)", sessions.len())
+        }
         ServerFrame::Todos { session_id, .. } => format!("Todos({session_id})"),
         ServerFrame::Jobs {
             session_id, jobs, ..

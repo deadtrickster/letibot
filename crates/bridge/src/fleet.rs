@@ -2,13 +2,15 @@
 //! the live state from each folder's own daemon. Nothing here starts a daemon.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use letibot_sessionlog::client::HeadClient;
-use letibot_sessionlog::protocol::{Caps, PromptDelivery, ServerFrame};
+use letibot_sessionlog::protocol::{Caps, ClientFrame, PromptDelivery, ServerFrame};
 use letibot_sessionlog::registry::SessionBrief;
+use letibot_sessionlog::wire::{FrameReader, FrameWriter, MAX_DAEMON_FRAME_BYTES, WireError};
 use letibot_sessionlog::{Fleet, FleetRow, FleetState, SessionOrigin};
 use letibot_tools::builtins::task::Placement;
 use serde_json::{Value, json};
@@ -92,7 +94,7 @@ pub fn scan_in(
         let socket = socket_in(rundir, &key(Path::new(workspace)));
         let placement = letibot_sessionlog::placement::read(&socket);
         let live = if is_up(&socket) {
-            Some(briefs(&socket, &stored[members[0]].id, timeout))
+            Some(briefs_cached(&socket, &stored[members[0]].id, timeout).map(|(b, _)| b))
         } else {
             None
         };
@@ -266,6 +268,30 @@ pub fn head_rows(
     archived: bool,
     timeout: Duration,
 ) -> Result<Vec<HeadRow>, String> {
+    head_rows_at(store_path, rundir, box_host, archived, timeout, false)
+}
+
+/// [`head_rows`] with each daemon read through [`briefs_cached`]: for a listing route, where a
+/// burst of page loads is one question asked of every daemon many times in a second. A route that
+/// acts on the answer - a wake, a start - reads [`head_rows`] and sees the daemon as it is now.
+pub fn head_rows_cached(
+    store_path: &Path,
+    rundir: &Path,
+    box_host: &str,
+    archived: bool,
+    timeout: Duration,
+) -> Result<Vec<HeadRow>, String> {
+    head_rows_at(store_path, rundir, box_host, archived, timeout, true)
+}
+
+fn head_rows_at(
+    store_path: &Path,
+    rundir: &Path,
+    box_host: &str,
+    archived: bool,
+    timeout: Duration,
+    cached: bool,
+) -> Result<Vec<HeadRow>, String> {
     if !crate::store::exists(store_path) {
         return Ok(Vec::new());
     }
@@ -297,7 +323,12 @@ pub fn head_rows(
         let socket = socket_in(rundir, &key(Path::new(&workspace)));
         let host = placed_host(&socket);
         let live: HashMap<String, SessionBrief> = if is_up(&socket) {
-            briefs(&socket, "", timeout)
+            let asked = if cached {
+                briefs_cached(&socket, "", timeout).map(|(b, _)| b)
+            } else {
+                briefs(&socket, "", timeout)
+            };
+            asked
                 .unwrap_or_default()
                 .into_iter()
                 .filter(|b| b.live)
@@ -390,9 +421,10 @@ pub fn recent_folders(store_path: &Path) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// What the daemon at `socket` says it holds, from the `Hello` of one attach to `session`.
-/// The attach runs on its own thread so a daemon that accepts and never answers costs this scan
-/// `timeout` and not its life. The thread is abandoned; it ends when the daemon closes the socket.
+/// What the daemon at `socket` says it holds: the seatless read when the daemon answers it, and
+/// the `Hello` of one attach to `session` when it does not. The ask runs on its own thread so a
+/// daemon that accepts and never answers costs this scan `timeout` and not its life. The thread is
+/// abandoned; it ends when the daemon closes the socket.
 pub(crate) fn briefs(
     socket: &Path,
     session: &str,
@@ -401,25 +433,185 @@ pub(crate) fn briefs(
     briefs_and_protocol(socket, session, timeout).map(|(b, _)| b)
 }
 
-/// [`briefs`], with the protocol the daemon's `Hello` named: an older one is a daemon still on a
-/// replaced build, which a listing says rather than hides.
+/// [`briefs`], with the protocol the daemon named: an older one is a daemon still on a replaced
+/// build, which a listing says rather than hides.
 pub(crate) fn briefs_and_protocol(
     socket: &Path,
     session: &str,
     timeout: Duration,
 ) -> Result<(Vec<SessionBrief>, u32), String> {
+    // The seatless read first: a listing of the box is not a head arriving in somebody's session.
+    // A daemon older than the frame cannot parse it, and says so however it can - a hung-up socket,
+    // a `Bye`, an answer of its own; it is then asked the old way for [`OLD_DAEMON_PROBE`], so a
+    // burst of page loads does not knock on it once apiece.
+    if !read_the_old_way(socket) {
+        // The thread the ask runs on outlives this call when the daemon never answers, so what it
+        // reads the socket and the session by travels as owned values.
+        let sock = socket.to_path_buf();
+        match ask_on_a_thread("fleet-briefs", timeout, move || {
+            seatless_briefs(&sock, timeout)
+        }) {
+            Ok(Some(got)) => return Ok(got),
+            Ok(None) => note_old_daemon(socket),
+            Err(why) => return Err(why),
+        }
+    }
+    let sock = socket.to_path_buf();
+    let session = session.to_string();
+    ask_on_a_thread("fleet-attach", timeout, move || {
+        attach_once(&sock, &session)
+    })
+}
+
+/// How long a daemon that did not know the seatless frame is asked the old way. Long enough that a
+/// burst of page loads does not re-probe it; short enough that the same folder's daemon, restarted
+/// onto the installed build, is read the new way a moment later.
+const OLD_DAEMON_PROBE: Duration = Duration::from_secs(60);
+
+/// Which sockets are asked the old way, and since when.
+fn old_daemons() -> &'static Mutex<BTreeMap<PathBuf, Instant>> {
+    static OLD: std::sync::OnceLock<Mutex<BTreeMap<PathBuf, Instant>>> = std::sync::OnceLock::new();
+    OLD.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+fn read_the_old_way(socket: &Path) -> bool {
+    old_daemons()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(socket)
+        .is_some_and(|at| at.elapsed() < OLD_DAEMON_PROBE)
+}
+
+fn note_old_daemon(socket: &Path) {
+    let now = Instant::now();
+    let mut old = old_daemons().lock().unwrap_or_else(|e| e.into_inner());
+    old.retain(|_, at| now.duration_since(*at) < OLD_DAEMON_PROBE);
+    old.insert(socket.to_path_buf(), now);
+}
+
+/// What one daemon holds, asked with one frame and no seat: nothing is registered as a head, so
+/// the session's head count and idle clock do not move, no snapshot is built, and no
+/// `operator.action attach` is recorded. `Ok(None)` is what an older daemon leaves behind: it
+/// cannot parse the frame, and says so by hanging up, by a `Bye`, or by answering with something it
+/// has instead. A refusal from one that can parse it is the same `Ok(None)`, which the attach then
+/// repeats in the words a caller already knows.
+fn seatless_briefs(
+    socket: &Path,
+    timeout: Duration,
+) -> Result<Option<(Vec<SessionBrief>, u32)>, String> {
+    let stream = UnixStream::connect(socket).map_err(|e| format!("{}: {e}", socket.display()))?;
+    // The socket's own bound is the belt: the thread gives up at `timeout` whatever the socket
+    // says, and says it with [`timed_out`]'s one sentence.
+    stream
+        .set_read_timeout(Some(timeout))
+        .map_err(|e| e.to_string())?;
+    stream
+        .set_write_timeout(Some(timeout))
+        .map_err(|e| e.to_string())?;
+    let mut reader = FrameReader::with_limit(
+        stream.try_clone().map_err(|e| e.to_string())?,
+        MAX_DAEMON_FRAME_BYTES,
+    );
+    let mut writer = FrameWriter::new(stream);
+    writer
+        .write(&ClientFrame::SessionBriefs)
+        .map_err(|e| e.to_string())?;
+    match reader.read::<ServerFrame>() {
+        Ok(ServerFrame::SessionBriefs {
+            sessions,
+            protocol_version,
+        }) => Ok(Some((sessions, protocol_version))),
+        Ok(ServerFrame::Bye { .. }) => Ok(None),
+        // Anything else is a daemon that does not know this read: one from before the frame answers
+        // what it can (a `Hello`, a `Rejected`) rather than hanging up. The attach asks again and
+        // says whatever it says, so nothing is hidden by taking the silence as "the old way".
+        Ok(_) => Ok(None),
+        Err(WireError::Eof) => Ok(None),
+        Err(WireError::Io(ref e))
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+            ) =>
+        {
+            Err(timed_out(timeout))
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// The one sentence for a daemon that says nothing, whether the socket's read timeout or the
+/// caller's bound on the thread noticed first.
+fn timed_out(timeout: Duration) -> String {
+    format!("timed out after {}s", timeout.as_secs().max(1))
+}
+
+/// Run `ask` on a thread and wait `timeout` for it: the bound a daemon that accepts a connection
+/// and never answers is measured against. The thread is abandoned; it ends when the daemon closes
+/// the socket.
+fn ask_on_a_thread<T: Send + 'static>(
+    name: &str,
+    timeout: Duration,
+    ask: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
     let (tx, rx) = std::sync::mpsc::channel();
-    let (socket, session) = (socket.to_path_buf(), session.to_string());
     let spawned = std::thread::Builder::new()
-        .name("fleet-attach".into())
+        .name(name.into())
         .spawn(move || {
-            let _ = tx.send(attach_once(&socket, &session));
+            let _ = tx.send(ask());
         });
     if let Err(e) = spawned {
         return Err(format!("no thread to ask with: {e}"));
     }
     rx.recv_timeout(timeout)
-        .unwrap_or_else(|_| Err(format!("timed out after {}s", timeout.as_secs().max(1))))
+        .unwrap_or_else(|_| Err(timed_out(timeout)))
+}
+
+/// How long one daemon's answer is reused by the listings. A page load asks every daemon on the
+/// box; a reload pressed twice, or two panels open, is the same question in the same moment. Short
+/// enough that a session which started or stopped is on the next listing.
+pub const BRIEFS_CACHE: Duration = Duration::from_millis(1500);
+
+/// What one socket answered, with the protocol it named and the moment it said so.
+type BriefsAnswer = (Instant, Vec<SessionBrief>, u32);
+
+/// What a socket answered, and when.
+fn briefs_cache() -> &'static Mutex<BTreeMap<(PathBuf, String), BriefsAnswer>> {
+    static CACHE: std::sync::OnceLock<Mutex<BTreeMap<(PathBuf, String), BriefsAnswer>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+/// [`briefs_and_protocol`] for a listing route: the same answer, reused for [`BRIEFS_CACHE`]. A
+/// caller that acts on what a session is doing now - a wake waiting for its daemon, a start waiting
+/// for its row - wants the fresh read and calls [`briefs`].
+pub(crate) fn briefs_cached(
+    socket: &Path,
+    session: &str,
+    timeout: Duration,
+) -> Result<(Vec<SessionBrief>, u32), String> {
+    let key = (socket.to_path_buf(), session.to_string());
+    if let Some((_, sessions, proto)) = briefs_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&key)
+        .filter(|(at, _, _)| at.elapsed() < BRIEFS_CACHE)
+    {
+        return Ok((sessions.clone(), *proto));
+    }
+    let got = briefs_and_protocol(socket, session, timeout)?;
+    let now = Instant::now();
+    let mut cache = briefs_cache().lock().unwrap_or_else(|e| e.into_inner());
+    cache.retain(|_, (at, _, _)| now.duration_since(*at) < BRIEFS_CACHE);
+    cache.insert(key, (now, got.0.clone(), got.1));
+    Ok(got)
+}
+
+/// Drop what the listings hold, so the next one reads the daemons as they are now. The wake path
+/// says it: it waits for a daemon to come up and then reads the same listing back.
+pub(crate) fn briefs_cache_clear() {
+    if let Ok(mut cache) = briefs_cache().lock() {
+        cache.clear();
+    }
 }
 
 fn attach_once(socket: &Path, session: &str) -> Result<(Vec<SessionBrief>, u32), String> {

@@ -51,6 +51,19 @@ key`, and the rest of the same list.
 The refusal names the door it refused and the pid it read, so a person seeing it in a transcript knows
 what was attempted and which process attempted it.
 
+## Reading the session list without a seat
+
+`SessionBriefs` is a connection's first frame and the only frame served before a seat: the daemon
+answers with the list its `Hello` would have carried and its own `protocol_version`, and ends the
+connection. The listing of this box's sessions is a read about the daemons, and it used to be an
+attach, so every page load recorded an `operator.action attach`, built a snapshot, and made a head
+present in somebody's session - which is what decides a session's interactive priority and its idle
+clock. The door is the list, not the seat: a tool call is refused it, as it is refused
+`ListSessions`, and so is a connection on the visible socket. A daemon older than protocol 101
+cannot parse the frame and says so however it can - a hung-up socket, a `Bye`, an answer of its own.
+Anything that is not the seatless answer is read as "ask the old way": the reader attaches, and does
+not probe that socket again for a minute.
+
 ## What this does not close
 
 - **A terminal inside tmux or screen.** An unconfined command can type into the operator's terminal

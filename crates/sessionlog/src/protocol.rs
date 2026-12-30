@@ -12,7 +12,14 @@ use crate::view::Snapshot;
 /// Bumped when a frame's meaning changes in a way the other side cannot parse: a new variant is a
 /// deserialisation fault in the middle of a turn. The daemon accepts a differing head and says so,
 /// translates for an older one (`compat::SINCE`), and refuses by name only below `OLDEST_HEAD`.
-pub const PROTOCOL_VERSION: u32 = 100;
+/// 100 is the board row's `priority` and `raised_by`; 101 is the seatless session listing.
+pub const PROTOCOL_VERSION: u32 = 101;
+
+/// The first version whose daemons read [`ClientFrame::SessionBriefs`] as a connection's first
+/// frame and answer [`ServerFrame::SessionBriefs`] without seating a head. New variants on both
+/// halves, so a reader that is answered with a closed socket asked an older daemon, which cannot
+/// parse the frame at all: it says nothing and hangs up, and the reader falls back to attaching.
+pub const SESSION_BRIEFS_SINCE: u32 = 101;
 
 /// The first version whose daemons send `NoticeKind::Offer`: the line a round offered the model,
 /// with its card in `facts`. A head below it is sent the line as the harness's own `User` row.
@@ -1246,6 +1253,14 @@ pub enum ClientFrame {
     /// What sessions does this daemon hold? Answered with [`ServerFrame::Sessions`]. Read-only and
     /// unserialised: a list is a question about the daemon, not a change to it.
     ListSessions,
+    /// What sessions does this daemon hold, asked WITHOUT seating a head. Sent as a connection's
+    /// FIRST frame and answered with [`ServerFrame::SessionBriefs`]; nothing else is served on the
+    /// connection. A listing of the box's sessions is a read about the daemons, not a head
+    /// arriving in somebody's session: an attach records the act, builds a snapshot, and makes a
+    /// head present, which is what decides a session's interactive priority and its idle clock. A
+    /// daemon before [`SESSION_BRIEFS_SINCE`] cannot parse the frame and hangs up, which is how the
+    /// reader learns to ask the old way.
+    SessionBriefs,
     /// What is this session's todo list? Answered with [`ServerFrame::Todos`], the bootstrap read,
     /// because a snapshot does not carry the board.
     ListTodos,
@@ -1685,6 +1700,13 @@ pub enum ServerFrame {
         /// that predates archives says nothing and every row it sends reads as in the list.
         #[serde(default)]
         archived: Vec<SessionBrief>,
+    },
+    /// The answer to a pre-attach [`ClientFrame::SessionBriefs`]: the list a `Hello` carries, and
+    /// the daemon's own protocol so a reader can call out a build that has been replaced. No head
+    /// was seated to answer it, so nothing was recorded as an operator's attach.
+    SessionBriefs {
+        sessions: Vec<SessionBrief>,
+        protocol_version: u32,
     },
     /// The answer to [`ClientFrame::ListTodos`], for the session the connection
     /// is in. The whole list as of now - later changes arrive as

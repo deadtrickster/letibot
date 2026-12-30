@@ -548,8 +548,10 @@ fn live_sessions(server: &Server, boards: &Boards) -> HashSet<String> {
         if !crate::daemon::is_up(&socket) {
             continue;
         }
-        for brief in
-            crate::fleet::briefs(&socket, "", crate::fleet::ATTACH_TIMEOUT).unwrap_or_default()
+        // The seats board is a listing: one daemon read per moment, not one per page load.
+        for brief in crate::fleet::briefs_cached(&socket, "", crate::fleet::ATTACH_TIMEOUT)
+            .map(|(b, _)| b)
+            .unwrap_or_default()
         {
             if brief.live {
                 out.insert(brief.session_id);

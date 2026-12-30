@@ -85,6 +85,8 @@ pub fn door(frame: &ClientFrame) -> Option<&'static str> {
         ClientFrame::AnswerQuestion { .. } => "an answer to a question",
         ClientFrame::AnswerTodo { .. } => "an answer to a todo row",
         ClientFrame::ListSessions => "the session list",
+        // The same read, asked without a seat: the door is the list, not the seat.
+        ClientFrame::SessionBriefs => "the session list",
         ClientFrame::ListTodos => "the todo board",
         ClientFrame::ListNotes => "the standing-notes pane",
         ClientFrame::ListSkills => "the skills pane",

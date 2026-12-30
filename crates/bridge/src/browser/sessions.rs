@@ -91,7 +91,10 @@ pub fn list(store: &Path, rundir: &Path, timeout: Duration) -> Result<Vec<Row>, 
         if !is_up(&socket) {
             continue;
         }
-        let Ok(briefs) = crate::fleet::briefs(&socket, &stored[members[0]].id, timeout) else {
+        // The listing route: one daemon read per moment, not one per page load.
+        let Ok(briefs) =
+            crate::fleet::briefs_cached(&socket, &stored[members[0]].id, timeout).map(|(b, _)| b)
+        else {
             continue;
         };
         for i in members {
