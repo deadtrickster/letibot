@@ -7386,7 +7386,10 @@ impl Server {
         // would take: pointing a package at a room that refuses it is the same lie this note exists
         // to end.
         let fleet = match self.speaks_for_a_person(name, seat) {
-            true => format!(" To reach seats on other boxes, say it in `{room}`.", room = chat::FLEET_ROOM),
+            true => format!(
+                " To reach seats on other boxes, say it in `{room}`.",
+                room = chat::FLEET_ROOM
+            ),
             false => String::new(),
         };
         Some(format!("{head}. {reach}{fleet}"))
