@@ -627,12 +627,17 @@ pub(crate) fn tool_result_row_lines(
     (RowClass::Activity, step_in(rendered, ind))
 }
 
-/// One line for a leticode bridge tool's JSON answer (`room_say`, `room_inbox`, ...), the words
-/// letibot's own `room` tool would have said. `None` for any other tool or a payload that is not
-/// one JSON object.
+/// One line for the room's JSON answer (`room say`, `room_inbox`, the bridge's `room_say`, ...):
+/// the words letibot's own `room` tool would have said. The room answers the same way whichever
+/// door the call came through, and a row of raw JSON is not a message a session sent. `None` for
+/// any other tool or a payload that is not one JSON object.
 pub(crate) fn bridge_json_summary(name: &str, payload: &str) -> Option<String> {
-    let (server, _) = letibot_transcript::tool_labels::mcp_parts(name)?;
-    if !server.contains("leticode") {
+    let bridge = match letibot_transcript::tool_labels::mcp_parts(name) {
+        Some((server, _)) => server.contains("leticode"),
+        // letibot's own `room` tool: the same answer, and the same reason not to print it raw.
+        None => name == "room",
+    };
+    if !bridge {
         return None;
     }
     let v: serde_json::Value = serde_json::from_str(payload.trim()).ok()?;
@@ -668,6 +673,15 @@ pub(crate) fn bridge_json_summary(name: &str, payload: &str) -> Option<String> {
                     woke.join(", ")
                 }
             ));
+            // And the words that were sent: the header cuts the message at the row's width, and a
+            // message this session sent is worth reading without opening the row for it.
+            if let Some(t) = m
+                .and_then(|m| m["text"].as_str())
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+            {
+                l.push_str(&format!(" · {}", t.replace(['\n', '\r'], " ")));
+            }
             l
         }
         _ if count("by_me").is_some() || count("of_me").is_some() => format!(
