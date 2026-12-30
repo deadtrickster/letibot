@@ -352,6 +352,11 @@ mod tests {
     /// the model's own variable still refuses on its own.
     #[test]
     fn a_model_server_is_demanded_by_both_prefixes() {
+        // The gate sets LETIBOT_REQUIRE_APPARATUS=1 for the whole step, so the readings are
+        // owned here and restored when the test ends.
+        let mut env = letibot_testenv::EnvGuard::lock();
+        env.remove("LETIBOT_REQUIRE_APPARATUS");
+        env.remove("LETIBOT_REQUIRE_MODEL");
         assert!(!model_required_by_its_own_name());
         assert!(!required());
         // The decision is the readings OR'ed, not one of them: see `model_required`.
