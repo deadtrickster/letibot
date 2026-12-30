@@ -1,11 +1,6 @@
-//! rano's PDF renderers, behind `letibot_transcript::pdf`'s trait: a document's page count, one page
-//! as a PNG, one page as text, and the whole document as markdown.
-//!
-//! `letibot-transcript` is the bottom of the graph and keeps a document as BYTES, so it cannot name a
-//! renderer; a host registers one here, once, and this crate is where both hosts get the same one -
-//! the daemon renders a document for a model, and the head renders a page for a reader. The work is
-//! rano's (`pdfinfo` or a page-tree parse, `pdftoppm`/`gs`, `pdftotext`), with the timeouts and
-//! output caps already in it, which is the whole reason not to write a second one.
+//! rano's PDF renderers, behind `letibot_transcript::pdf`'s trait: page count, one page as a PNG,
+//! one page as text, and the whole document as markdown. `letibot-transcript` keeps a document as
+//! BYTES and cannot name a renderer, so a host registers rano's here, once, for both hosts.
 
 use std::path::Path;
 use std::sync::Arc;
