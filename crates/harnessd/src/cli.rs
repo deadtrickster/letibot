@@ -2162,7 +2162,12 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
                 registry.broadcast(event);
             })
         };
-        match crate::room::coordinator::Coordinator::start(&cfg.session_id, bell, Some(warn)) {
+        match crate::room::coordinator::Coordinator::start(
+            &cfg.session_id,
+            bell,
+            Some(warn),
+            crate::room::peering::Lan::Own,
+        ) {
             Ok(c) => {
                 // And the tags' agents, on a thread of their own. The coordinator's server is what
                 // knows which tags have work in them, and the registry is what knows whether a tag's agent

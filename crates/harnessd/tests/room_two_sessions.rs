@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use letibot_harnessd::config::{Config, Seat};
 use letibot_harnessd::room::coordinator::Coordinator;
+use letibot_harnessd::room::peering::Lan;
 use letibot_harnessd::{Daemon, Dialect, Parts, Sessions};
 use letibot_room::client::Client;
 use letibot_room::{Request, Response, Speaker};
@@ -492,7 +493,9 @@ fn two_daemons_one_host_and_the_answer_arrives_with_nobody_asking() {
     // the arbiter's session for a question, and nothing in this run asks one - the tie-breaker has
     // no session to wake here, so the closure is empty rather than a second subject.
     let arbiter = letibot_harnessd::room::session_id();
-    let coord = Coordinator::start(&arbiter, Arc::new(|_: &str| {}), None).expect("the box's room");
+    let coord =
+        Coordinator::start(&arbiter, Arc::new(|_: &str| {}), None, Lan::Fixture)
+            .expect("the box's room");
     let socket = coord.socket().to_path_buf();
 
     // The two daemons. Each has its own store, socket and workspace; both sit in one project

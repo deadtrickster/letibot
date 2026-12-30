@@ -180,10 +180,12 @@ impl Coordinator {
     /// daemon's - `registry.bell.ring_wake` - and it is what turns *there is a question* into a
     /// turn of the coordinator's own session. `warn` is the daemon's other door, `registry`'s, and
     /// it is how a box cut off its LAN reaches a session rather than only the room's chat pane.
+    /// `lan` is whether this coordinator owns the box's place on the LAN: only `cli::run`'s does.
     pub fn start(
         session: &str,
         bell: Arc<dyn Fn(&str) + Send + Sync>,
         warn: Option<super::peering::Warn>,
+        lan: super::peering::Lan,
     ) -> Result<Coordinator, String> {
         let socket = super::socket_path().ok_or_else(|| "no room socket path".to_string())?;
         let lease_path = super::lease_path().ok_or_else(|| "no room lease path".to_string())?;
@@ -230,9 +232,10 @@ impl Coordinator {
             server.with_item_store(&items);
         }
         server.with_arbiter(session).with_lease(lease.clone());
-        // Peering, when the operator wrote a cookie for it: a box without one is a coordinator
-        // that goes on being exactly what it was, and this answers `None` without a word.
-        super::peering::start(&server, warn);
+        // Peering, when the operator wrote a cookie for it and this coordinator is the box's own:
+        // a box without one is a coordinator that goes on being exactly what it was, and a fixture
+        // is not on the LAN whatever the cookie says. Both answer `None` without a word.
+        super::peering::start(&server, warn, lan);
         // How long a gone session's ask may stand before the operator is asked to restart it. Read
         // from the box's environment, so a test can make the grace seconds while the shipped box
         // runs five minutes with no config file to keep in step with the constant.
@@ -512,7 +515,8 @@ mod tests {
                 rung.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             }) as Arc<dyn Fn(&str) + Send + Sync>
         };
-        let coord = Coordinator::start(&arbiter, bell, None).expect("a coordinator");
+        let coord = Coordinator::start(&arbiter, bell, None, crate::room::peering::Lan::Fixture)
+            .expect("a coordinator");
         assert!(socket.exists(), "the socket is bound");
         let placement = coord
             .placement()
