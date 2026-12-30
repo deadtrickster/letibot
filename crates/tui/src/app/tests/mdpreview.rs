@@ -1,8 +1,10 @@
 //! A markdown file a call read: the card the conversation draws for it, the click that opens it
 //! whole, and the payload that stays exactly what it was.
 //!
-//! The document here is the row's own payload - `read`'s numbered lines - and never a file on disk:
-//! the feature adds no read of the disk, so a test that wrote one would measure something else.
+//! The document in the tests is the row's own payload - `read`'s numbered lines - and never a file
+//! on disk: the feature adds no read of the disk, so a test that wrote one would measure something
+//! else. The ignored shot harness is the one exception: it draws a real file, the one named by
+//! `LETIBOT_SHOT_DOC`.
 
 use super::*;
 
@@ -49,6 +51,12 @@ fn read_row_at(offset: usize, name: &str, doc: &str, limit: Option<usize>) -> Ap
         None => format!("{{\"path\": \"{name}\"}}"),
     };
     let mut a = app();
+    // A call with a limit answers with its window, not with the rest of the file.
+    let body = from_line(offset, doc);
+    let body = match limit {
+        Some(n) => body.lines().take(n).collect::<Vec<_>>().join("\n"),
+        None => body,
+    };
     a.apply(hello(
         "s",
         vec![brief("s", "one", false)],
@@ -78,7 +86,7 @@ fn read_row_at(offset: usize, name: &str, doc: &str, limit: Option<usize>) -> Ap
             call_id: "c1".into(),
             name: "read".into(),
             outcome: letibot_transcript::ToolOutcome::Ok,
-            payload: numbered_from(offset, &from_line(offset, doc)),
+            payload: numbered_from(offset, &body),
             edits: Vec::new(),
             origin: None,
             media: None,
@@ -433,20 +441,41 @@ fn a_card_opened_on_a_read_that_started_mid_fence_shows_the_document_as_markdown
     );
 }
 
+/// The document the shot harness draws, and the path its row shows. The harness is run by hand
+/// against the file a report named, so it is told where that file is rather than guessing a path
+/// inside this repository, and the shown path need not be the one on the machine that draws it.
+fn shot_doc() -> Option<(String, String)> {
+    let doc = std::env::var_os("LETIBOT_SHOT_DOC")?;
+    let text = std::fs::read_to_string(&doc)
+        .unwrap_or_else(|e| panic!("LETIBOT_SHOT_DOC={doc:?} is not readable: {e}"));
+    let shown =
+        std::env::var("LETIBOT_SHOT_PATH").unwrap_or_else(|_| doc.to_string_lossy().into_owned());
+    Some((shown, text))
+}
+
 /// The frames the 12-30 report was judged by, written as ANSI for a pane screenshot:
-/// `LETIBOT_SHOTS_DIR=/path cargo test -p letibot-tui --lib mdpreview_shots -- --ignored` writes
-/// one file per scene per size (`mdpreview-<scene>-<w>x<h>.ansi`), the document read whole and
-/// read from the line a fenced block ends on. Ignored by default: it asserts nothing, and a gate
-/// that ran it would pass a test that proved nothing.
+/// `LETIBOT_SHOT_DOC=/path/to/README.md LETIBOT_SHOTS_DIR=/path cargo test -p letibot-tui --lib
+/// mdpreview_shots -- --ignored` writes one file per scene per size
+/// (`mdpreview-<scene>-<w>x<h>.ansi`) - the file read whole, and read from line 20, the closing
+/// fence of its `Quick start` block. Ignored by default: it asserts nothing, and a gate that ran it
+/// would pass a test that proved nothing.
 #[test]
 #[ignore]
 fn mdpreview_shots() {
     let Some(dir) = std::env::var_os("LETIBOT_SHOTS_DIR").map(std::path::PathBuf::from) else {
         return;
     };
-    for (scene, offset) in [("whole", 1usize), ("mid-fence", 9usize)] {
+    let Some((shown, doc)) = shot_doc() else {
+        eprintln!("mdpreview_shots: LETIBOT_SHOT_DOC is not set; wrote nothing");
+        return;
+    };
+    assert!(
+        from_line(20, &doc).starts_with("```"),
+        "line 20 of the reported file is no longer a bare fence: the shot scene moved"
+    );
+    for (scene, offset, limit) in [("whole", 1usize, None), ("mid-fence", 20usize, Some(115))] {
         for (w, h) in [(80usize, 24usize), (120, 40), (200, 60)] {
-            let mut a = read_row_at(offset, "README.md", DOC, Some(115));
+            let mut a = read_row_at(offset, &shown, &doc, limit);
             a.cfg.color = true;
             let frame = a.screen(w, h).join("\n");
             std::fs::write(dir.join(format!("mdpreview-{scene}-{w}x{h}.ansi")), frame)
