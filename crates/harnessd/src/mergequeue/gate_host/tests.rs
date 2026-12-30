@@ -414,6 +414,60 @@ fn the_probe_asks_for_a_complete_vocabulary_and_blocks_when_it_says_no() {
     assert!(yes.missing.is_empty(), "{:?}", yes.missing);
 }
 
+/// `[queue] gate_env` reaches the probe and the launcher, over the box's own defaults.
+#[test]
+fn gate_env_is_exported_to_the_probe_and_after_the_launcher_defaults() {
+    use std::collections::BTreeMap;
+    let mut env = BTreeMap::new();
+    env.insert(
+        "LETIBOT_VOCAB_GGUF".to_string(),
+        "/mnt/nvme8/m/Qwen-00001-of-00006.gguf".to_string(),
+    );
+    assert_eq!(
+        env_prelude(&env),
+        "export LETIBOT_VOCAB_GGUF='/mnt/nvme8/m/Qwen-00001-of-00006.gguf'\n"
+    );
+    let probe = apparatus_probe_for(&env);
+    assert!(
+        probe.starts_with("# letibot-apparatus-probe\nexport LETIBOT_VOCAB_GGUF='/mnt"),
+        "{probe}"
+    );
+    assert_eq!(apparatus_probe(), apparatus_probe_for(&BTreeMap::new()));
+    let f = Files {
+        launcher: "/run/step-0.sh".into(),
+        pid: "/run/step-0.pid".into(),
+        out: "/run/step-0.out".into(),
+        exit: "/run/step-0.exit".into(),
+        beat: "/run/step-0.beat".into(),
+        run_beat: "/run/beat".into(),
+        tick: Tick::new(Duration::from_millis(200), 10),
+    };
+    let script = launcher_script_for_env(
+        "LETIBOT_REQUIRE_APPARATUS=1 true",
+        "/tree",
+        "/target",
+        &f,
+        false,
+        &crate::mergequeue::gate::GateSubject::default(),
+        &env,
+    );
+    let at = script
+        .find("export LETIBOT_VOCAB_GGUF='/mnt/nvme8/m/Qwen-00001-of-00006.gguf'")
+        .unwrap_or_else(|| panic!("{script}"));
+    let defaults = script
+        .find("unset real a n v cur")
+        .expect("the apparatus defaults block");
+    assert!(
+        at > defaults,
+        "the project's value must come after the box's defaults: {script}"
+    );
+    assert!(
+        launcher_script_for("true", "/tree", "/target", &f, false, &Default::default())
+            .find("export LETIBOT_VOCAB_GGUF='/mnt")
+            .is_none()
+    );
+}
+
 /// Wrapping is said on the row, and only when it happened.
 #[test]
 fn the_row_says_a_step_was_wrapped_and_nothing_otherwise() {

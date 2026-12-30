@@ -1240,6 +1240,10 @@ impl RepoQueue {
             .as_ref()
             .and_then(|s| s.gate_deadline)
             .unwrap_or(self.env.gate_deadline);
+        let gate_env = settings
+            .as_ref()
+            .map(|s| s.gate_env.clone())
+            .unwrap_or_default();
         if let Some(why) = firecode_only_step(&self.repo, &steps) {
             eprintln!(
                 "  merge queue: {}: {why}; the gate runs in firecode",
@@ -1287,7 +1291,7 @@ impl RepoQueue {
                 // The budget is armed by the runner at the first step's command
                 // ([`gate::GateControl::arm_at_step`]); this deadline is the fallback for a runner
                 // that has no step of its own to arm it.
-                let ctl = GateControl::shared(budget, &stop, &alive, armed);
+                let ctl = GateControl::shared(budget, &stop, &alive, armed).with_gate_env(gate_env);
                 // The disk before the code: a gate that cannot build is not a verdict about the
                 // branch. A gate on a declared host is checked there, on the filesystem its target
                 // is on.
