@@ -909,12 +909,13 @@ fn leticode_cfg(session: &str) -> Option<Config> {
     // automode-edits needs an oracle to open, and open does not probe it (reachability is
     // deliberately not probed at open) - so the probe is here, once, and it SKIPS with the
     // sentence `serving` keeps. Without it a call under automode answers `nothing at
-    // 127.0.0.1:8080` after the adjudicator's own deadline, and the test reads that as the
-    // behaviour it came to assert.
-    let oracle = letibot_turn::Endpoint::parse("127.0.0.1:8080").expect("endpoint");
+    // the completion endpoint` after the adjudicator's own deadline, and the test reads that as
+    // the behaviour it came to assert.
+    let oracle = letibot_turn::serving::endpoint_from_env("127.0.0.1:8080");
     if letibot_turn::serving::skip_live_test(&oracle, "A leticode session's automode oracle") {
         return None;
     }
+    cfg.endpoint = oracle.clone();
     cfg.oracle = Some(oracle);
     Some(cfg)
 }

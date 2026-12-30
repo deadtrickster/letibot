@@ -25,7 +25,12 @@ impl Dialect {
     pub fn parse(name: &str) -> Option<Dialect> {
         match name {
             "glm" | "glm-5.3-flash" => Some(Dialect::Glm),
-            "qwen" | "qwen3.8" | "qwen-3.8-flash-next" | "qwen3.8-27b" => Some(Dialect::Qwen),
+            "qwen"
+            | "qwen3.8"
+            | "qwen-3.8-flash-next"
+            | "qwen3.8-27b"
+            | "qwen4"
+            | "qwen4-35b-a3b" => Some(Dialect::Qwen),
             _ => None,
         }
     }
@@ -710,5 +715,16 @@ mod tests {
                 "{tag}: the darwin template is not GLM's, and must not be claimed by it"
             );
         }
+    }
+
+    /// The qwen4 door's alias names the Qwen dialect: a live test run against it sets
+    /// `LETIBOT_MODEL_ALIAS=qwen4-35b-a3b` and must tokenize with Qwen's template.
+    #[test]
+    fn the_qwen4_alias_parses_as_the_qwen_dialect() {
+        assert_eq!(Dialect::parse("qwen4"), Some(Dialect::Qwen));
+        assert_eq!(Dialect::parse("qwen4-35b-a3b"), Some(Dialect::Qwen));
+        assert_eq!(Dialect::parse("qwen-3.8-flash-next"), Some(Dialect::Qwen));
+        assert_eq!(Dialect::parse("glm-5.3-flash"), Some(Dialect::Glm));
+        assert_eq!(Dialect::parse("no-such-model"), None);
     }
 }
