@@ -1693,6 +1693,8 @@ fn patch(stream: &mut TcpStream, server: &Server, key: &str, body: &[u8]) -> Res
         None => None,
     };
     let new_parent = match map.get("parent") {
+        // The guard above asks only that ONE of the two keys is present.
+        None => None,
         Some(Value::Null) => Some(None),
         Some(Value::String(s)) if s.trim().is_empty() => Some(None),
         Some(Value::String(s)) => {
