@@ -4742,6 +4742,11 @@ impl Harness {
             .and_then(|s| s.late_pin(&transcript_id).ok().flatten())
             .and_then(|json| serde_json::from_str::<late_pin::LatePin>(&json).ok());
         let was_pinned = pinned.is_some();
+        // A conversation with rows and no recorded late tier is one whose bytes this build cannot
+        // know: what it sends now is this build's composition, and the rows behind it re-prefill.
+        // The one transition the pin cannot undo — a session opened before it existed pays it on
+        // the first turn after the update that wrote it — so the watch says it, once.
+        let late_unpinned = persisted > 0 && !was_pinned;
         let (late_system, late_told) = match pinned {
             Some(pin) => (pin.text, pin.told),
             None => (
@@ -5105,6 +5110,9 @@ impl Harness {
             prefix_warm_answer: None,
             cold_probed: None,
             reseat_at_compaction,
+            prompt_sent: None,
+            rules_move: None,
+            late_unpinned,
             unsealed_fork: None,
             meter: Default::default(),
             wall_hit: None,

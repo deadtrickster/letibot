@@ -495,6 +495,18 @@ pub struct Harness {
     pub(crate) cold_probed: Option<String>,
     /// The operator chose to wait for the next compaction to re-seat a stale prompt.
     reseat_at_compaction: bool,
+    /// The head as the last turn sent it, for the one line that says where this turn's parts from
+    /// it. `None` until the first turn of this process has been watched; on a resume the first
+    /// watch compares against the bytes the previous daemon left, since the head and the late tier
+    /// both come out of the store.
+    prompt_sent: Option<prefix_watch::Sent>,
+    /// A rules-text move this session was NOT carried onto: the target it is about, the line that
+    /// tells the model what the new wording says, and whether it has been told. A new target
+    /// replaces it, so a second build before the fold is said as well.
+    rules_move: Option<wall::RulesMove>,
+    /// Resumed a conversation that has rows and no recorded late tier: this build's tier is what
+    /// it sends, and there is nothing to compare the bytes with. Said once, on the first turn.
+    late_unpinned: bool,
     /// A fork whose rows are not all stored yet - sealed by [`Harness::seal_fork`]
     /// once they are.
     unsealed_fork: Option<UnsealedFork>,
@@ -3617,6 +3629,9 @@ mod placement;
 mod prefill_estimate;
 mod prefill_watch;
 mod prefix_repair;
+/// The head a turn sends, against the head the turn before sent: where they part, the whole
+/// conversation behind the cut re-prefills, and this is the one line that says so.
+mod prefix_watch;
 // A door's published price window: the `models.price` row a head draws and one warning per turn of
 // it. Data from `letibot_provider::pricing`, never a rule of this tree.
 mod pricing;

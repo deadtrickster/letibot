@@ -1464,7 +1464,7 @@ impl Harness {
     /// message 0, and it is folded in at the next base rebuild's fork. Two
     /// things follow: a note never makes this answer `Some`, and every answer it does give is a change
     /// a tail row could not carry, which is what a re-seat exists for.
-    fn stale_candidate(&self) -> Option<StablePrefix> {
+    pub(super) fn stale_candidate(&self) -> Option<StablePrefix> {
         let next = StablePrefix {
             system: crate::standing_notes::replace(
                 &self.base_system,
@@ -1473,6 +1473,87 @@ impl Harness {
             tools_json: crate::harness::open::head_tools_json(&self.render, &self.runtime.registry),
         };
         (next != self.prefix).then_some(next)
+    }
+
+    /// A move that changed only the rules TEXT is guidance, and guidance has a cheaper road to a
+    /// live conversation than a re-prefill: the tail of the next turn, and the head at the next
+    /// fold. Carrying the conversation onto the new bytes prefills all of it again — measured on a
+    /// live DeepSeek session 2026-12-30 at 93k tokens and 54 s of prompt eval, to land one reworded
+    /// worktree rule — and every session that was alive when the build shipped pays it on its next
+    /// turn. The fold rebuilds the prompt anyway, so waiting for it costs nothing extra; an
+    /// explicit `/reseat` remains the way to land the words now. Nothing here is a promise written
+    /// to the store: `compact_inner` reseats unconditionally, so the fold adopts whatever the build
+    /// composes whether or not anyone chose it.
+    ///
+    /// It is reached only where nothing else has decided the re-ingest is owed anyway: a door that
+    /// says the prompt is gone, a hit no restore is proven to land, and an operator's yes all mean
+    /// this turn is buying a cold prefill regardless, and there the new bytes ride it for free.
+    fn defer_rules_move(&mut self, want: &str, was: &str, now: &str) {
+        if self.rules_move.as_ref().is_some_and(|m| m.target == want) {
+            return;
+        }
+        let line = moved_rules_line(was, now);
+        self.hub.warn(
+            "rules_move_deferred",
+            format!(
+                "the build's rules changed since this session was seated. The seated bytes stay in \
+                 force; the new wording lands at the next fold, or on an explicit /reseat. {line}"
+            ),
+        );
+        self.rules_move = Some(RulesMove {
+            target: want.to_string(),
+            line,
+            told: false,
+        });
+    }
+
+    /// The tail row for a rules-text move this session was NOT carried onto: what the new rules
+    /// say, in the lines that differ. Spent by the turn that says it; a newer target says it again.
+    pub(crate) fn rules_move_news(&mut self) -> Option<String> {
+        let m = self.rules_move.as_mut()?;
+        if m.told {
+            return None;
+        }
+        m.told = true;
+        Some(m.line.clone())
+    }
+
+    /// The head as this turn would send it, in the four parts a door's template joins.
+    fn head_as_sent(&self) -> super::prefix_watch::Sent {
+        super::prefix_watch::Sent {
+            effort: self.cfg.effort.clone().unwrap_or_default(),
+            head: self.prefix.system.clone(),
+            tools: self.prefix.tools_json.join("\u{1}"),
+            late: self.late_system.clone(),
+            resident: self.meter.last_fill().map(|(resident, _)| resident),
+        }
+    }
+
+    /// The head this turn sends against the head the turn before sent. Where they part, every row
+    /// behind the cut re-prefills; this is the one line that says so, once per turn, whatever made
+    /// the bytes move — a re-seat that was allowed, a late tier re-read off disk, a `/model` switch
+    /// that changed the dialect's rendering. It records and decides nothing: the decision about a
+    /// moved prompt is `auto_reseat_before_turn`'s, and the row is `prefix_break`, which the hub
+    /// shows and the metrics tap counts.
+    pub(crate) fn watch_prompt_prefix(&mut self) {
+        let now = self.head_as_sent();
+        if self.late_unpinned {
+            self.late_unpinned = false;
+            self.hub.warn(
+                "prefix_break",
+                "this conversation has rows and no recorded late tier, so this build's tier is \
+                 what it sends now and the rows behind it re-prefill. Nothing on disk says what \
+                 the bytes were: the pin was written after this conversation opened."
+                    .to_string(),
+            );
+        }
+        if let Some(was) = self.prompt_sent.as_ref() {
+            let ids_a_token = crate::config::ledger_ids_a_token(self.engine.vocab().is_bytes());
+            if let Some(b) = super::prefix_watch::diff(was, &now, ids_a_token) {
+                self.hub.warn("prefix_break", b.line());
+            }
+        }
+        self.prompt_sent = Some(now);
     }
 
     /// The prompt this daemon would compose now: `base_system` with the standing notes and the skill
@@ -1895,7 +1976,22 @@ impl Harness {
                         return None;
                     }
                 }
-                None => {}
+                None => {
+                    // Mid-life, with no answer from the operator and no restart reading: the only
+                    // thing a re-seat would buy here is the new guidance, and guidance alone does
+                    // not carry a live conversation onto new bytes. Every other arm has already
+                    // decided the re-ingest is owed anyway — the door said nothing holds the
+                    // prompt, a hit cannot be proven restorable, or the operator said yes — and
+                    // there the new bytes ride a prefill this turn was paying regardless.
+                    if rules_only_move(&self.prefix, &next) {
+                        self.defer_rules_move(
+                            &want,
+                            &instructions_of(&self.prefix.system),
+                            &instructions_of(&next.system),
+                        );
+                        return None;
+                    }
+                }
             }
         }
         let was = self.prefix.clone();
@@ -4887,4 +4983,150 @@ pub(crate) fn compacting_said(model: &str) -> String {
         "summary turn on {model}: one record replaces the history when it lands, and the \
          conversation is kept either way"
     )
+}
+
+/// A rules-text move this session was not carried onto, and the one row that tells the model what
+/// the new wording says. Kept by target fingerprint so a second build before the fold is said as
+/// its own news rather than swallowed by the first.
+pub(crate) struct RulesMove {
+    /// The stale target this is about: the same fingerprint the re-seat and the card are keyed on.
+    target: String,
+    /// The tail row. Built once, because it is built from the two heads as they were then.
+    line: String,
+    /// Spent by the turn that said it.
+    told: bool,
+}
+
+/// Whether a stale prompt moved only in its RULES TEXT: the same tool schemas, different
+/// instructions. The split is the whole decision about what a live conversation is carried onto.
+/// A schema is functional — a tool the model has never seen is one it cannot call, and a gone tool
+/// must stop being advertised the turn it goes — so a move that touched one re-seats now. The
+/// rules are guidance, and guidance reaches a live conversation at the tail and at the fold: see
+/// [`Harness::defer_rules_move`]. A move that changed neither is a notes fingerprint moving in a
+/// head that no longer carries notes, and it falls through to the old path rather than being
+/// trusted to this function's silence.
+pub(crate) fn rules_only_move(was: &StablePrefix, next: &StablePrefix) -> bool {
+    was.tools_json == next.tools_json
+        && instructions_of(&was.system) != instructions_of(&next.system)
+}
+
+/// The rules text as comparable lines: trimmed, no blanks. A section heading is a line like any
+/// other, because a reworded heading is a change to what the rules say.
+fn rule_lines(s: &str) -> Vec<&str> {
+    s.lines().map(str::trim).filter(|l| !l.is_empty()).collect()
+}
+
+/// What a new build's rules say that the seated ones did not, as the tail row that reaches the
+/// model instead of a re-prefill: the lines that differ, `+` for what the build added and `-` for
+/// what it took away. Capped, because a row the model has to read is paid for every turn after it:
+/// a rules rewrite bigger than this is the fold's to deliver, and the row says so.
+fn moved_rules_line(was: &str, now: &str) -> String {
+    const CAP: usize = 12;
+    let (before, after) = (rule_lines(was), rule_lines(now));
+    let added: Vec<&str> = after
+        .iter()
+        .copied()
+        .filter(|l| !before.contains(l))
+        .collect();
+    let gone: Vec<&str> = before
+        .iter()
+        .copied()
+        .filter(|l| !after.contains(l))
+        .collect();
+    let mut out = String::from(
+        "[prompt] The build's rules changed since this conversation was seated. The prompt in \
+         front of you is the one it was seated with and stays byte-identical; the new wording \
+         lands at the next fold. What it says:",
+    );
+    for l in added.iter().take(CAP) {
+        out.push_str(&format!("\n  + {l}"));
+    }
+    if added.len() > CAP {
+        out.push_str(&format!("\n  + … and {} more", added.len() - CAP));
+    }
+    for l in gone.iter().take(CAP) {
+        out.push_str(&format!("\n  - {l}"));
+    }
+    if gone.len() > CAP {
+        out.push_str(&format!("\n  - … and {} more", gone.len() - CAP));
+    }
+    out
+}
+
+#[cfg(test)]
+mod moved_rules_tests {
+    use super::*;
+
+    fn head(system: &str, tools: &[&str]) -> StablePrefix {
+        StablePrefix {
+            system: system.into(),
+            tools_json: tools.iter().map(|t| (*t).to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn a_reworded_rule_is_a_rules_move() {
+        assert!(rules_only_move(
+            &head("old rule", &["[tool]"]),
+            &head("new rule", &["[tool]"])
+        ));
+    }
+
+    #[test]
+    fn a_moved_or_grown_schema_is_not() {
+        // The gone half and the grown half both matter: a tool the prompt still advertises is a
+        // tool the model will call, and a field it has not seen is a call it gets wrong.
+        assert!(!rules_only_move(
+            &head("same rule", &["[tool]"]),
+            &head("same rule", &[])
+        ));
+        assert!(!rules_only_move(
+            &head("same rule", &["[tool]"]),
+            &head("same rule", &["[tool]", "[tool2]"])
+        ));
+        assert!(!rules_only_move(
+            &head("same rule", &["[tool] {a}"]),
+            &head("same rule", &["[tool] {a, b}"])
+        ));
+    }
+
+    #[test]
+    fn a_move_of_neither_is_not_a_rules_move() {
+        assert!(!rules_only_move(
+            &head("same rule", &["[tool]"]),
+            &head("same rule", &["[tool]"])
+        ));
+    }
+
+    #[test]
+    fn a_rewording_shows_both_spellings() {
+        let line = moved_rules_line(
+            "You work on a worktree branch: commit your work there.",
+            "A worktree branch is landed by the merge queue; never push or merge one yourself.",
+        );
+        assert!(line.starts_with("[prompt] "), "{line}");
+        assert!(line.contains("+ A worktree branch is landed"), "{line}");
+        assert!(line.contains("- You work on a worktree branch"), "{line}");
+    }
+
+    #[test]
+    fn a_long_rewrite_is_said_as_a_count_not_a_dump() {
+        let was: String = (0..40)
+            .map(|i| format!("old rule {i}\n"))
+            .collect::<Vec<_>>()
+            .join("");
+        let now: String = (0..40)
+            .map(|i| format!("new rule {i}\n"))
+            .collect::<Vec<_>>()
+            .join("");
+        let line = moved_rules_line(&was, &now);
+        assert!(line.contains("+ new rule 0"), "{line}");
+        assert!(!line.contains("+ new rule 12"), "{line}");
+        assert!(line.contains("and 28 more"), "{line}");
+        assert!(
+            line.lines().count() <= 2 + 2 * 13,
+            "{} lines",
+            line.lines().count()
+        );
+    }
 }

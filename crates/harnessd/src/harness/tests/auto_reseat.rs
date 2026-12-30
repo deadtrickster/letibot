@@ -205,6 +205,29 @@ fn warned(h: &Harness, code: &str) -> Vec<String> {
         .collect()
 }
 
+/// The session's tool schemas as the OTHER dialect renders them: a move in the SCHEMAS rather
+/// than in the rules text. The half of the stale decision that still carries a live conversation,
+/// because a schema is what the model can call, not what it is told.
+fn schemas_moved(h: &mut Harness) {
+    h.render = std::sync::Arc::new(crate::Dialect::Glm.wiring(None));
+    let next = h
+        .stale_candidate()
+        .expect("the other dialect renders the schemas differently");
+    assert_ne!(
+        h.prefix.tools_json, next.tools_json,
+        "this fixture has to move the SCHEMAS, not the rules"
+    );
+}
+
+/// The rows a moved rules text arrived as: the tail row that tells the model what the new build's
+/// rules say, instead of carrying the conversation onto the bytes that would cost a re-prefill.
+fn prompt_rows(h: &Harness) -> Vec<String> {
+    user_texts(h)
+        .into_iter()
+        .filter(|text| text.starts_with("[prompt] "))
+        .collect()
+}
+
 #[test]
 fn every_seat_states_what_a_stale_prompt_does() {
     use crate::config::{OnStale, Seat};
@@ -224,23 +247,28 @@ fn every_seat_states_what_a_stale_prompt_does() {
 }
 
 #[test]
-fn the_queue_session_on_a_stale_prompt_reseats_before_its_turn() {
+fn the_queue_session_on_a_stale_prompt_keeps_its_bytes_and_waits_for_the_fold() {
     let dir = Scratch::new("auto-reseat-queue");
     let mut h = stale_session(&dir, QUEUE);
+    let seated = h.prefix.clone();
     assert_eq!(h.config().on_stale(), crate::config::OnStale::Reseat);
     assert!(
         h.session_registry.stale_for_model(QUEUE).is_none(),
         "a session that reseats is not told the update is the person's"
     );
     h.submit_operator("review this").expect("the turn runs");
-    assert_eq!(reseat_rows(&h).len(), 1, "{:#?}", h.items());
-    let said = warned(&h, "reseated");
-    assert_eq!(said.len(), 1, "{said:?}");
-    assert!(
-        said[0].starts_with("reseated: the system instructions changed"),
-        "{said:?}"
-    );
-    // The model's line opens the turn, before the words that started it.
+    // The prompt that moved is rules TEXT, and rules are guidance: the conversation keeps the
+    // bytes it was seated with and the new wording waits for the fold. Carrying it cost a live
+    // session 93k tokens on 2026-12-30 to land one reworded sentence.
+    assert_eq!(h.prefix, seated, "the seated bytes stay in force");
+    assert!(reseat_rows(&h).is_empty(), "{:#?}", h.items());
+    assert!(warned(&h, "reseated").is_empty());
+    let deferred = warned(&h, "rules_move_deferred");
+    assert_eq!(deferred.len(), 1, "{deferred:?}");
+    // The model is told what the new rules say, once, at the tail — before its own words.
+    let said = prompt_rows(&h);
+    assert_eq!(said.len(), 1, "{said:#?}");
+    assert!(said[0].contains("lands at the next fold"), "{}", said[0]);
     let last_user: Vec<String> = h
         .items()
         .iter()
@@ -253,15 +281,29 @@ fn the_queue_session_on_a_stale_prompt_reseats_before_its_turn() {
         })
         .collect();
     let n = last_user.len();
-    assert!(last_user[n - 2].starts_with("[reseat] ") && last_user[n - 1] == "review this");
+    assert!(
+        last_user[n - 2].starts_with("[prompt] ") && last_user[n - 1] == "review this",
+        "{last_user:#?}"
+    );
     // The first turn's row came across with the conversation.
     assert!(last_user.iter().any(|t| t == "first"), "{last_user:?}");
 
     h.submit_operator("again").expect("the next turn runs");
+    assert_eq!(prompt_rows(&h).len(), 1, "said once, not every turn");
+    assert!(reseat_rows(&h).is_empty());
+
+    // The fold is where the new bytes land: it rebuilds the prompt anyway, so nothing extra is
+    // paid for the wait, and the row that said the change is not said again.
+    h.compact().expect("the fold lands");
+    assert_ne!(h.prefix, seated, "the fold adopted the build's prompt");
+    assert_eq!(h.prefix.system, crate::config::head_system());
+    assert!(reseat_rows(&h).is_empty(), "and no re-seat row was written");
+    let told = prompt_rows(&h).len();
+    h.submit_operator("after").expect("the turn runs");
     assert_eq!(
-        reseat_rows(&h).len(),
-        1,
-        "a current prompt is not reseated again"
+        prompt_rows(&h).len(),
+        told,
+        "adopted, so nothing further to say"
     );
 }
 
@@ -282,15 +324,27 @@ fn an_operator_session_keeps_the_card_and_its_prompt() {
 }
 
 #[test]
-fn a_prompt_that_moves_while_the_session_runs_is_caught_at_the_next_turn() {
+fn a_prompt_that_moves_while_the_session_runs_is_said_at_the_next_turn() {
     let dir = Scratch::new("auto-reseat-live");
     let mut h = open(&dir, QUEUE, None);
     h.submit_operator("one").expect("the first turn runs");
     assert!(reseat_rows(&h).is_empty(), "a fresh session is current");
+    let seated = h.prefix.clone();
     h.base_system = format!("{}\nA rule read live.", h.base_system);
     h.submit_operator("two").expect("the second turn runs");
-    assert_eq!(reseat_rows(&h).len(), 1, "{:#?}", h.items());
-    assert!(h.prefix.system.contains("A rule read live."));
+    // Caught at the next turn — and said, not carried: the conversation keeps its bytes, the fold
+    // takes the new ones, and the count of what a moved prefix would have cost is the row.
+    assert_eq!(
+        h.prefix, seated,
+        "the move did not re-prefill the conversation"
+    );
+    assert_eq!(prompt_rows(&h).len(), 1, "{:#?}", h.items());
+    assert!(
+        prompt_rows(&h)[0].contains("A rule read live."),
+        "the row says what the new rule is: {}",
+        prompt_rows(&h)[0]
+    );
+    assert_eq!(warned(&h, "rules_move_deferred").len(), 1);
 }
 
 #[test]
@@ -309,13 +363,14 @@ fn a_refused_reseat_runs_on_the_old_prompt_and_is_said_once() {
     let dir = Scratch::new("auto-reseat-refused");
     let mut h = open(&dir, QUEUE, None);
     h.submit_operator("one").expect("the first turn runs");
-    // The new prompt cannot be recorded: its table is moved away under the harness.
+    // The new prompt cannot be recorded: its table is moved away under the harness. The move has
+    // to be a SCHEMAS one: a rules rewording no longer reaches the store at all.
     let other = Store::open_private(&dir.0.join("sessions.db")).expect("a connection of its own");
     other
         .connection_of("stable_prefix")
         .execute_batch("ALTER TABLE stable_prefix RENAME TO stable_prefix_away")
         .expect("the table moves away");
-    h.base_system = format!("{}\nA rule read live.", h.base_system);
+    schemas_moved(&mut h);
     let old = h.prefix.clone();
     assert!(
         h.auto_reseat_before_turn(false).is_none(),
@@ -520,10 +575,54 @@ fn the_next_base_rebuild_folds_the_note_in() {
     assert_eq!(notes_rows(&h).len(), said, "folded once, not said again");
 }
 
+/// The change that no longer carries a live conversation: message 0's INSTRUCTIONS, outside the
+/// notes section. A rules rewording is guidance, so the tail says it and the fold lands it; the
+/// conversation keeps the bytes its cached prefix is made of. The note that moved in the same
+/// breath rides that same fold, which is where both of them belong.
+#[test]
+fn a_reworded_rule_and_a_changed_note_both_wait_for_the_fold() {
+    let dir = Scratch::new("note-and-rule");
+    std::fs::write(dir.0.join("AGENTS.md"), "note-one: the first generation\n").unwrap();
+    let mut h = open(&dir, QUEUE, None);
+    h.submit_operator("first").expect("the first turn runs");
+    std::fs::write(dir.0.join("AGENTS.md"), "note-two: a later generation\n").unwrap();
+    let seated = h.prefix.clone();
+    h.base_system = format!("{}\nA rule read live.", h.base_system);
+    h.submit_operator("next").expect("the turn runs");
+
+    assert!(
+        reseat_rows(&h).is_empty(),
+        "a rules rewording does not fork a live conversation: {:#?}",
+        h.items()
+    );
+    assert!(warned(&h, "reseated").is_empty());
+    assert_eq!(h.prefix, seated, "the turn was sent under the seated head");
+    assert!(!h.prefix.system.contains("note-two"));
+    assert_eq!(prompt_rows(&h).len(), 1, "the new rule is said at the tail");
+    assert!(
+        !h.late_system().contains("note-two"),
+        "the note waits for a rebuild, as it always did"
+    );
+
+    h.compact().expect("the fold lands");
+    assert!(
+        h.prefix.system.contains("A rule read live."),
+        "the fold is where the rule lands: {}",
+        h.prefix.system
+    );
+    assert!(
+        h.late_system().contains("note-two"),
+        "the note rode the same fold in the late tier: {}",
+        h.late_system()
+    );
+}
+
 /// The change that must still re-seat, named: message 0's INSTRUCTIONS, outside the notes section.
 /// A tail row cannot replace them - the model would be following two sets of rules at once, and the
-/// prompt is the one place this tree puts a rule. The note that moved in the same breath rides that
-/// fork, which is the fold, and there is no second re-seat.
+/// prompt is the one place this tree puts a rule. Since `defer_rules_move` the instructions alone no
+/// longer carry a live conversation, so this drives the same change through the SCHEMAS, which is
+/// the move that still forks: the note moved in the same breath and rides that fork, which is the
+/// fold, and there is no second re-seat.
 #[test]
 fn a_change_outside_the_notes_still_reseats_and_carries_them_in() {
     let dir = Scratch::new("note-and-rule");
@@ -532,13 +631,18 @@ fn a_change_outside_the_notes_still_reseats_and_carries_them_in() {
     h.submit_operator("first").expect("the first turn runs");
     std::fs::write(dir.0.join("AGENTS.md"), "note-two: a later generation\n").unwrap();
     h.base_system = format!("{}\nA rule read live.", h.base_system);
+    schemas_moved(&mut h);
     h.submit_operator("next").expect("the turn runs");
 
     assert_eq!(reseat_rows(&h).len(), 1, "one re-seat: {:#?}", h.items());
     let said = warned(&h, "reseated");
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(
-        said[0].starts_with("reseated: the system instructions changed."),
+        said[0].contains("the system instructions changed"),
+        "{said:?}"
+    );
+    assert!(
+        !said[0].contains("standing notes"),
         "only the instructions moved; the note is late: {said:?}"
     );
     assert!(h.prefix.system.contains("A rule read live."));
@@ -608,6 +712,8 @@ fn a_batch_a_wake_has_taken_is_not_re_armed_by_the_fork_it_reseats_onto() {
     let dir = Scratch::new("auto-reseat-batch");
     let db = dir.0.join("sessions.db");
     let mut h = stale_session(&dir, QUEUE);
+    // The fork this test is about needs a move that still forks one: the schemas, not the rules.
+    schemas_moved(&mut h);
     let w = h.job_watchers().expect("a watcher set").clone();
     for (handle, slug) in [("j61", "first-end"), ("j62", "second-end")] {
         ended_in_the_store(&h, &db, QUEUE, handle, slug);
@@ -697,4 +803,153 @@ fn a_reseat_at_compaction_choice_is_spent_by_the_next_fold_for_a_provider_door()
     assert!(!h.reseat_at_compaction(), "the fold spent the choice");
     assert!(!store.reseat_at_compaction(id).unwrap());
     assert!(!h.session_registry.reseat_at_compaction(id));
+}
+
+/// The half of the stale decision that did NOT change: a schema is functional, so a live
+/// conversation is carried onto it the turn it moves — a tool the model has never seen is one it
+/// cannot call, and one that went away must stop being advertised. Rules wait for the fold; tools
+/// do not, and a rules change that came with one rides the fork the schemas needed.
+#[test]
+fn a_moved_schema_still_carries_the_conversation_the_turn_it_moves() {
+    let dir = Scratch::new("auto-reseat-schemas");
+    let mut h = open(&dir, QUEUE, None);
+    h.submit_operator("one").expect("the first turn runs");
+    h.base_system = format!("{}\nA rule read live.", h.base_system);
+    schemas_moved(&mut h);
+    h.submit_operator("two").expect("the second turn runs");
+    assert_eq!(reseat_rows(&h).len(), 1, "{:#?}", h.items());
+    let said = warned(&h, "reseated");
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        h.prefix.system.contains("A rule read live."),
+        "the rules rode the fork the schemas needed"
+    );
+    assert!(
+        prompt_rows(&h).is_empty(),
+        "a conversation that really moved needs no tail row about its rules"
+    );
+    assert!(warned(&h, "rules_move_deferred").is_empty());
+}
+
+/// The head the last turn sent and the head this one sends are compared byte for byte, and where
+/// they part is said ONCE — the offset, which part of the head, the bytes either side — as
+/// `prefix_break`, which the metrics tap counts. This is the row that would have named the
+/// 2026-12-30 break the turn it happened instead of leaving it as a slow turn.
+#[test]
+fn a_moved_prefix_is_counted_once_where_it_parted() {
+    let dir = Scratch::new("prefix-break-live");
+    let mut h = open(&dir, QUEUE, None);
+    h.submit_operator("one").expect("the first turn runs");
+    assert!(
+        warned(&h, "prefix_break").is_empty(),
+        "an unchanged prompt is not a break"
+    );
+    // Something re-read the tier that rides behind the head: a fork's `refresh_late_from_disk`, a
+    // note accepted, a seat recomposed. Whatever made it, the bytes in front of the history are no
+    // longer the bytes the server cached, and everything behind them is read again.
+    h.set_late_system("the seat lines as this build composes them now".into());
+    h.submit_operator("two").expect("the second turn runs");
+    let said = warned(&h, "prefix_break");
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("in the late tier"), "{said:?}");
+    assert!(said[0].contains("byte "), "{said:?}");
+    assert!(said[0].contains("the seat lines as this build"), "{said:?}");
+    // The same bytes again are not a second break: one line per move, not one per turn.
+    h.submit_operator("three").expect("the third turn runs");
+    assert_eq!(
+        warned(&h, "prefix_break").len(),
+        1,
+        "{:?}",
+        warned(&h, "prefix_break")
+    );
+}
+
+/// A conversation with rows and no recorded late tier is one whose bytes this build cannot know:
+/// what it sends now is this build's composition, and everything behind it re-prefills. That was
+/// the measured break — every session opened before the pin existed paid it on its first turn
+/// after the update that wrote the pin — and there is nothing to compare the bytes with, so the
+/// line names the reason instead of an offset.
+#[test]
+fn a_resumed_conversation_with_no_late_pin_says_its_prompt_moved() {
+    let dir = Scratch::new("prefix-break-unpinned");
+    let mut h = open(&dir, QUEUE, None);
+    h.submit_operator("first").expect("the first turn runs");
+    let transcript = h.transcript_id.clone();
+    drop(h);
+    // The conversation predates the pin: wipe the row this build wrote for it.
+    let store = Store::open(&dir.0.join("sessions.db")).expect("the store opens");
+    store
+        .connection_of("transcript")
+        .execute_batch(&format!(
+            "UPDATE transcript SET late_pin = NULL WHERE id = '{transcript}'"
+        ))
+        .expect("the pin goes away");
+    drop(store);
+    let mut h = open(&dir, QUEUE, None);
+    assert!(
+        warned(&h, "prefix_break").is_empty(),
+        "said on the turn that sends the bytes, not at the open that decided them"
+    );
+    h.submit_operator("second").expect("the turn runs");
+    let said = warned(&h, "prefix_break");
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("no recorded late tier"), "{said:?}");
+    h.submit_operator("third").expect("the next turn runs");
+    assert_eq!(warned(&h, "prefix_break").len(), 1, "once, not every turn");
+}
+
+/// The invariant, stated as bytes. A session opened on build N-1's prompt keeps those bytes across
+/// the restart onto build N, and the first turn it sends begins with them; the new wording arrives
+/// at the tail and lands at the fold. The fixture is a recorded prompt — the tier a live session
+/// was caught with, written back the way the daemon writes it — and the change is the class that
+/// broke it on 2026-12-30: one line of rules reworded, which cost 93k tokens of re-prefill on a
+/// live DeepSeek session for one sentence about a worktree branch.
+#[test]
+fn a_session_opened_on_the_previous_builds_prompt_keeps_its_bytes_across_the_restart() {
+    let dir = Scratch::new("prefix-frozen-across-update");
+    let id = "s-frozen-across-update";
+    let mut h = open(&dir, id, None);
+    h.submit_operator("first").expect("the first turn runs");
+    let now = h.late_system().to_string();
+    assert!(!now.is_empty(), "the seat composes a tier to be recorded");
+    // Build N-1's bytes: the same tier with one line reworded. Which line does not matter to the
+    // invariant — that a live session keeps whatever it was sent under is the whole rule.
+    let then = {
+        let mut lines: Vec<String> = now.lines().map(str::to_string).collect();
+        let first = lines.first_mut().expect("a tier with a line in it");
+        *first = format!("{first}, as the previous build worded it");
+        lines.join("\n")
+    };
+    assert_ne!(now, then);
+    // Recorded the way the daemon records it, so a resume reads the fixture through the real path.
+    h.set_late_system(then.clone());
+    h.pin_late();
+    drop(h);
+
+    let (mut h, sent) = open_recording(&dir, id);
+    h.submit_operator("second")
+        .expect("the turn after the update runs");
+    assert_eq!(
+        h.late_system(),
+        then,
+        "a resumed session sends the bytes it was seated with, not this build's composition"
+    );
+    let rounds = sent.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert_eq!(rounds.len(), 1, "{rounds:#?}");
+    assert!(
+        rounds[0].0.contains(&then),
+        "the prompt on the wire is the recorded one, from its first byte to its last"
+    );
+    assert!(
+        !rounds[0].0.contains(&now),
+        "and not this build's reworded line"
+    );
+    assert!(
+        reseat_rows(&h).is_empty(),
+        "nothing carried the conversation anywhere"
+    );
+    assert!(
+        warned(&h, "prefix_break").is_empty(),
+        "and nothing moved to be counted"
+    );
 }
