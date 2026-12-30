@@ -59,20 +59,18 @@ fn one_small_change() -> ToolEditExcerpt {
     )
 }
 
-/// One changed line in the middle of a window, with three context lines on each side and two of
-/// them long enough to wrap: the card folds, because the diff is longer than eight rows, but every
-/// changed row is already inside the window.
+/// One changed line with two short context lines in front of it and three longer ones behind: the
+/// card folds, because the diff runs past eight rows, but every changed row is already inside the
+/// window — what is under the cut is trailing context, in both views at both widths.
 fn one_line_changed_with_the_change_already_on_the_card() -> ToolEditExcerpt {
     let before = concat!(
-        "        let (tx, rx) = tokio::sync::oneshot::channel();\n",
-        "        // A waiter that never answers is dropped at the sweep, not here: the sweep owns\n",
-        "        // every timer in this room, and it runs once a minute.\n",
-        "        const PENDING_TTL: Duration = Duration::from_secs(300);\n",
-        "        rx.await.map_err(|_| Error::Dropped)?\n",
-        "    }\n",
-        "\n",
-        "    fn sweep(&mut self, now: Instant) -> usize {\n",
-        "        let mut dropped = 0;\n",
+        "fn sweep(&mut self, now: Instant) -> usize {\n",
+        "    let mut dropped = 0;\n",
+        "    let ttl = Duration::from_secs(300);\n",
+        "    for (id, w) in &self.pending {\n",
+        "        // A waiter inside the window stays: the next sweep looks at it again, and the room\n",
+        "        // keeps its order, because nothing on this path re-sorts the pending map at all.\n",
+        "        if now.duration_since(w.at) > ttl { continue; }\n",
     );
     let after = before.replace("from_secs(300)", "from_secs(900)");
     excerpt("crates/room/src/server.rs", 204, before, &after)
