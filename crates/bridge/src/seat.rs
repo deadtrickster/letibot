@@ -1779,6 +1779,78 @@ mod tests {
         );
     }
 
+    /// A package ends its turn many times while its work runs, and none of those endings is its
+    /// ending: four of them over one open row say nothing to the seat, and each one still moves
+    /// the reading, so a check blind to the difference would have spoken. The reading that speaks
+    /// is the package closing out its own last row.
+    #[test]
+    fn a_packages_turn_ends_ask_the_seat_only_at_the_ending() {
+        let window = Duration::from_millis(50);
+        let t0 = Instant::now();
+        let mut waiting = row("land the check K2 is running", TodoStatus::InProgress);
+        waiting.needs = vec![TodoNeed::Child { id: "K2".into() }];
+        let rows = vec![waiting];
+        let mut clock = TodoNagClock::with_window(window).keyed_by_plan();
+        let mut working = HashMap::new();
+        let mut armed_for = String::new();
+        // A turn runs, ends with its own row still open, and the package is woken again: the shape
+        // of a package waiting on a check on another box, a room reply, its next wake.
+        for pass in 0..8u64 {
+            let mut state = State::of("K2");
+            state.turned = true;
+            state.turn = if pass % 2 == 0 {
+                Turn::Running
+            } else {
+                Turn::Idle
+            };
+            state.todos = vec![its_own_row(true)];
+            state.seq = pass;
+            let now = t0 + window * (pass as u32 + 1);
+            let (children, jobs, signature) = read_packages(&[state], &mut working, now);
+            let moved = signature != armed_for;
+            assert!(
+                moved,
+                "a turn end the reading cannot see is no proof: {signature}"
+            );
+            armed_for = signature;
+            let said = a_pass(&mut clock, &rows, &children, &jobs, moved, t0, now);
+            assert!(
+                !matches!(&said, Some(Some(_))),
+                "pass {pass}: a turn end re-asked the seat about its row: {said:?}"
+            );
+            assert!(
+                children.child("K2").is_some(),
+                "pass {pass}: a turn end with its plan open ended the child: {children:?}"
+            );
+        }
+
+        // And the ending is heard: the row's wait is met there, so the same clock and the same
+        // board ask about it. Without this the drive above would pass by never asking at all.
+        let mut done = State::of("K2");
+        done.turned = true;
+        done.todos = vec![its_own_row(false)];
+        done.seq = 8;
+        let now = t0 + 9 * window;
+        let (children, jobs, signature) = read_packages(&[done], &mut working, now);
+        assert!(
+            children.child("K2").is_none(),
+            "a package that closed its own plan out is finished: {children:?}"
+        );
+        let said = a_pass(
+            &mut clock,
+            &rows,
+            &children,
+            &jobs,
+            signature != armed_for,
+            t0,
+            now,
+        );
+        assert!(
+            matches!(&said, Some(Some(text)) if text.contains("waits on nothing")),
+            "the ending did not release the row: {said:?}"
+        );
+    }
+
     /// What ends the wait whatever the package's board says: this bridge stopped the session, its
     /// daemon closed the connection, its boot failed, or its turn ended in a failure. A reading with
     /// nothing coming from it is an ending; a quiet one is not.
