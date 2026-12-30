@@ -837,9 +837,19 @@ makes a directory in its own cgroup and removes it, then tries the same inside t
 
 | the host answers | what the gate does |
 |---|---|
-| `cgroup=here` (and `bwrap=yes`) | nothing - the steps run byte for byte as the project wrote them |
+| `cgroup=here`, `bwrap=yes`, `manager=yes` | nothing - the steps run byte for byte as the project wrote them |
 | `cgroup=own-scope` | starts each step that carries the demand inside a transient delegated scope, and **keeps the demand** |
 | anything missing | runs nothing from **that step** on: the step is `not_run` and the verdict is `GateVerdict::Infra` (unjudged, Blocked) |
+
+The manager is the user manager, asked with `systemd-run --user --scope --quiet -- true`: a box with
+none blocks the demanding step by name instead of failing every test that reaches the user scope bus.
+A step gets a runtime dir of its own under `/tmp` (`mktemp -d`), with the host's
+`$XDG_RUNTIME_DIR/systemd/private` linked into it and no session bus - the same shape
+`scripts/gate-env.sh` gives a local step, so the manager answers and the operator's own sockets in
+the real runtime dir stay out of reach. Its `TMPDIR` is `/tmp`: tests derive AF_UNIX paths from it
+and the host's login-shell `TMPDIR` can push `-peer.sock` past `sun_path`. The apparatus variables
+take the caller's value when it names one, as `gate-env.sh` does, and the box's file only when the
+value is unset and the file exists.
 
 The wrap is `( exec systemd-run --user --scope -p Delegate=yes -p CPUWeight=20 -p IOWeight=20 --quiet --
 bash -c '<step>' )` inside the launcher's subshell: `systemd-run --scope` execs the command in place and answers
@@ -855,8 +865,8 @@ the first row, in the gate's own words, so no classifier reads it (`setup::step_
 and the verdict is `GateVerdict::Infra`, never `red`. Refusals are counted from the file the gate names in
 `LETIBOT_APPARATUS_REFUSALS`, which `apparatus::present` appends to, never from the output's words: a failing
 test that quotes the refusal stays red. One genuine failure among sixteen refusals leaves a panic with no
-refusal behind it, and the step stays red. A host step's refusals file is on the host, so a refusal there
-reads as red.
+refusal behind it, and the step stays red. A host step's refusals file is read back from the host
+after a failed step, so a refusal there is unjudged too.
 
 **On a machine where that call fails**, give it systemd's own delegation, then log out and in so the user
 manager restarts:

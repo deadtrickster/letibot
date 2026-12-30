@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use letibot_harnessd::mergequeue::gate::{GateControl, GateRun, GateVerdict, run_gate};
+use letibot_harnessd::mergequeue::gate_host::USER_MANAGER_APPARATUS;
 use letibot_tokencore::store::MergeGateOutcome;
 use letibot_tools::exec::memory::Ask;
 
@@ -641,7 +642,7 @@ fn a_repository_recreated_at_the_same_path_is_sent_whole() {
 fn a_machine_that_cannot_meet_the_demand_blocks_the_step() {
     let _only = only_rig();
     let rig = Rig::new("apparatus", FAKE_SSH_ANSWERS);
-    rig.answers("cgroup=no\nbwrap=yes\n");
+    rig.answers("cgroup=no\nbwrap=yes\nmanager=yes\n");
     let run = rig.gate(
         &[
             "echo the first step",
@@ -668,13 +669,37 @@ fn a_machine_that_cannot_meet_the_demand_blocks_the_step() {
     assert!(!run.steps[0].output.contains("TAKEN OFF"), "{run:#?}");
 }
 
+/// A box whose user manager does not answer is apparatus-missing by name: the demanding step is
+/// not run and the verdict is unjudged, never a test failing about the user scope bus later.
+#[test]
+fn a_machine_without_a_user_manager_blocks_the_demand_and_names_it() {
+    let _only = only_rig();
+    let rig = Rig::new("nomanager", FAKE_SSH_ANSWERS);
+    rig.answers("cgroup=here\nbwrap=yes\nmanager=no\n");
+    let run = rig.gate(
+        &[
+            "echo the first step",
+            "LETIBOT_REQUIRE_APPARATUS=1 sh -c 'echo demand=[$LETIBOT_REQUIRE_APPARATUS]'",
+        ],
+        120,
+    );
+    let GateVerdict::Infra(why) = &run.verdict else {
+        panic!("a missing user manager is the machine's, not the branch's: {run:#?}");
+    };
+    assert!(why.contains("UNJUDGED, not red"), "{why}");
+    assert!(why.contains(USER_MANAGER_APPARATUS), "{why}");
+    assert!(why.contains("`fake`"), "{why}");
+    assert_eq!(run.steps[0].outcome, MergeGateOutcome::Passed, "{run:#?}");
+    assert_eq!(run.steps[1].outcome, MergeGateOutcome::NotRun, "{run:#?}");
+}
+
 /// A machine that HAS the apparatus runs the project's step exactly as it was written, and the
 /// row says nothing - a gate on a box with everything is byte for byte what it was.
 #[test]
 fn a_machine_with_the_apparatus_runs_the_demand_as_the_project_wrote_it() {
     let _only = only_rig();
     let rig = Rig::new("hasapparatus", FAKE_SSH_ANSWERS);
-    rig.answers("cgroup=here\nbwrap=yes\n");
+    rig.answers("cgroup=here\nbwrap=yes\nmanager=yes\n");
     let run = rig.gate(
         &["LETIBOT_REQUIRE_APPARATUS=1 echo 'the demand is on the step'"],
         120,
@@ -699,7 +724,7 @@ fn a_machine_with_the_apparatus_runs_the_demand_as_the_project_wrote_it() {
 fn a_machine_that_can_make_a_delegated_scope_keeps_the_demand_and_gets_one() {
     let _only = only_rig();
     let rig = Rig::new("ownscope", FAKE_SSH_ANSWERS);
-    rig.answers("cgroup=own-scope\nbwrap=yes\n");
+    rig.answers("cgroup=own-scope\nbwrap=yes\nmanager=yes\n");
     // A stand-in for `systemd-run`, on the fake host's `PATH`: it records that it was asked and
     // runs what it was given, which is the contract the launcher depends on. With no arguments it
     // does nothing, which is what `write_stub`'s probe requires of every stub.
@@ -744,7 +769,7 @@ fn a_step_that_refused_to_skip_is_unjudged_and_not_red() {
     let _only = only_rig();
     let rig = Rig::new("refused", FAKE_SSH_ANSWERS);
     // The machine claims to have everything, so the demand stays and the step refuses.
-    rig.answers("cgroup=here\nbwrap=yes\n");
+    rig.answers("cgroup=here\nbwrap=yes\nmanager=yes\n");
     let refusal = [
         "thread 'a_test' panicked at crates/tools/tests/confine.rs:44:5:",
         "LETIBOT_REQUIRE_APPARATUS is set, and a cgroup v2 subtree this user may write (the \
