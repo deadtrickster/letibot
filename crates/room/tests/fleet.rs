@@ -31,7 +31,7 @@ impl Scratch {
 }
 
 impl Drop for Scratch {
-    fn drop(&self) {
+    fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }

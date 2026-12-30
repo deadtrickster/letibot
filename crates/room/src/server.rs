@@ -6032,11 +6032,11 @@ impl Server {
         match frame {
             Request::Rooms => {
                 let mut ids = Vec::new();
-                // The fleet room first where it is the caller's: it is the one room wider than
-                // this box, and the answer to "which rooms am I in" is first "where are the
-                // others". The operator reads it too - wide reads every room - but their lines
-                // still default to `host`, which stands second.
-                if seat.is_wide() || self.fleet_member(name, seat) {
+                // The fleet room first, and only for one of its members: it is the one room
+                // wider than this box, and the answer to "which rooms am I in" is first "where
+                // are the others". The operator reads it as they read every room but is not one
+                // of them, and their list stays box-shaped - `host` stands first for them.
+                if self.fleet_member(name, seat) {
                     ids.push(chat::FLEET_ROOM.to_string());
                 }
                 ids.push(chat::HOST_ROOM.to_string());
