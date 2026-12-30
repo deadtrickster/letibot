@@ -8,9 +8,8 @@
 //! {"push":true, "text":"…"}
 //! ```
 //!
-//! It answers what the bridge itself would have: `native` when the input carries one, and otherwise
-//! the room's own rule - a line that only passes by is not pushed and everything else is. A project
-//! puts a layer above this one to change the rule, because a `{"push": true}` answer widens it.
+//! It answers what the bridge would have: `native` when the input carries one, otherwise the
+//! room's own rule. A layer above changes the rule, since `{"push": true}` widens it.
 
 use letibot_guest_abi as abi;
 
