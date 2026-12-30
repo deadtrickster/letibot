@@ -280,9 +280,8 @@ pub const ALERT_EVERY_MS: u64 = 60_000;
 /// out and cleared rather than grown (bounded memory on a writer thread that must never wedge).
 pub const MAX_KEYS: usize = 4096;
 
-/// The size cap's default: 2048 MiB. The age rule is normally the binding one, so this must
-/// not fire on a healthy file and must fire long before a disk is gone - a little over twice
-/// a full retention window.
+/// The size cap's default, in MiB: the age rule is normally the binding one, so this must not
+/// fire on a healthy file and must fire long before a disk is gone.
 pub const MAX_MB: u64 = 2048;
 
 /// The size cap's low-water mark, as a percentage of the ceiling: once over the cap the writer
@@ -305,8 +304,8 @@ pub const SIZE_CHUNK: i64 = 50_000;
 /// days it can reach are gone. Bounded, so a file whose oldest rows are all marks still returns.
 pub const SIZE_SKIP_CHUNKS: usize = 4;
 
-/// Pages `PRAGMA incremental_vacuum` may give back per call - 1,024 pages is 4 MiB at this file's
-/// page size, which is a bounded wait on a thread that also writes the batch.
+/// Pages `PRAGMA incremental_vacuum` may give back per call, which bounds the wait on a thread
+/// that also writes the batch.
 pub const SIZE_PAGES_PER_PASS: i64 = 1024;
 
 /// The cap's key: what makes two events "the same event". `kind` is `&'static str` because a
@@ -505,8 +504,8 @@ pub struct Writer {
     cap: RateCap,
     /// Where a `metrics.suppressed` line goes: the daemon's log, or a test's `Vec`.
     log: Box<dyn FnMut(&str) + Send>,
-    /// Does this FILE give freed pages back? A file created before this build set
-    /// `auto_vacuum` cannot, until the operator runs one `VACUUM` - see [`Writer::shrinks`].
+    /// Does this FILE give freed pages back? A file whose `auto_vacuum` was never set cannot, until
+    /// the operator runs one `VACUUM` - see [`Writer::shrinks`].
     shrinks: bool,
     last_size_check: Option<u64>,
 }
@@ -1578,8 +1577,8 @@ mod tests {
         );
     }
 
-    /// A file created before this build set `auto_vacuum` cannot give a page back, and the
-    /// writer says so instead of pretending: the rows still go and the rollup still happens.
+    /// A file whose `auto_vacuum` was never set cannot give a page back, and the writer says so
+    /// instead of pretending: the rows still go and the rollup still happens.
     #[test]
     fn a_file_created_without_auto_vacuum_deletes_and_rolls_up_but_does_not_shrink() {
         let p = temp("noauto");
