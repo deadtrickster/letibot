@@ -245,7 +245,7 @@ impl Parser {
             0x00..=0x1f => f(Event::Control(b)),
             0x30..=0x39 => {
                 // Saturating rather than wrapping: `ESC [ 99999999 H` is a row nobody has, and a
-                // wrapped small number would be a *wrong* row rather than a clamped one.
+                // wrapped small number would be a WRONG row rather than a clamped one.
                 let d = (b - b'0') as u32;
                 self.cur = Some(
                     self.cur

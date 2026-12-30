@@ -158,10 +158,9 @@ pub struct Screen {
     /// sends them on every read - the head asked for the mode, not the pane's program - and only
     /// the program that asked may be handed them as input.
     focus: bool,
-    /// `?2033`: the program asked for surface-visibility reports (Ghostty, kitty). Recorded for the
-    /// same reason as `?1004`: the head asks the outer terminal for these, so `CSI ? 999 ; Ps n`
-    /// lands in a read the pane owns too, and a program that never set the mode would be handed
-    /// the report as typed bytes.
+    /// `?2033`: the program asked for surface-visibility reports. Recorded for the same reason as
+    /// `?1004`: the head asks the outer terminal for these, so `CSI ? 999 ; Ps n` lands in a read
+    /// the pane owns too, and would be handed to a program as typed bytes.
     visibility: bool,
 }
 
@@ -217,9 +216,8 @@ impl Screen {
         }
         self.rows = rows;
         self.cols = cols;
-        // The deferred wrap is dropped: `pending_wrap` says "the next character wraps", which
-        // was true of the old right margin and is a lie about the new one. A resized program
-        // redraws its own frame.
+        // Deferred wrap goes: `pending_wrap` says "the next character wraps", which is true of
+        // the old right margin and a lie about the new one; a resized program redraws anyway.
         self.face.pending_wrap = false;
         // A cut at the new right edge can leave half a glyph, and the invariant is not negotiable.
         for row in 0..rows {
@@ -546,8 +544,8 @@ impl Screen {
 
     fn restore_cursor(&mut self) {
         if let Some((pos, pen)) = self.decsc {
-            // Clamped, because a cursor saved before a resize can name a cell the screen no longer
-            // has - and an unclamped restore would put every later write out of bounds.
+            // Clamped, because a cursor saved before a resize can name a cell the screen does not
+            // have - and an unclamped restore would put every later write out of bounds.
             self.face.cursor = Pos {
                 row: pos.row.min(self.rows - 1),
                 col: pos.col.min(self.cols - 1),
@@ -1197,7 +1195,7 @@ mod tests {
         assert_well_formed(&s);
 
         // And a shift that cuts one in half repairs the row rather than leaving half a glyph: the
-        // glyph that was cut loses the half it no longer has, and the row keeps its shape.
+        // glyph that was cut loses the half it does not have, and the row keeps its shape.
         let mut s = screen(2, 6);
         s.feed("日本".as_bytes());
         s.feed(b"\x1b[1;1H\x1b[1P");
