@@ -208,6 +208,87 @@ fn a_step_runs_below_the_boxs_own_work() {
     );
 }
 
+/// A host step gets a runtime dir of its own with the host's user manager socket linked into it,
+/// and no session bus - the shape `scripts/gate-env.sh` gives a local step, so the user manager is
+/// reachable and the operator's own sockets in the real runtime dir are not.
+#[cfg(unix)]
+#[test]
+fn a_host_step_gets_its_own_runtime_dir_with_the_manager_socket_and_no_session_bus() {
+    use std::os::unix::net::UnixListener;
+    let root = std::env::temp_dir().join(format!("letibot-gate-rt-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let real_run = root.join("real-run");
+    std::fs::create_dir_all(real_run.join("systemd")).expect("a real runtime dir");
+    let _listener = UnixListener::bind(real_run.join("systemd/private")).expect("a manager socket");
+    std::fs::write(real_run.join("room-box.sock"), "").expect("the operator's own socket");
+    let tree = root.join("tree");
+    let target = root.join("target");
+    let run = root.join("run");
+    let tmp = root.join("tmp");
+    for d in [&tree, &run, &tmp] {
+        std::fs::create_dir_all(d).expect("a dir");
+    }
+    let f = Files {
+        launcher: run.join("step-0.sh").display().to_string(),
+        pid: run.join("step-0.pid").display().to_string(),
+        out: run.join("step-0.out").display().to_string(),
+        exit: run.join("step-0.exit").display().to_string(),
+        beat: run.join("step-0.beat").display().to_string(),
+        run_beat: run.join("beat").display().to_string(),
+        tick: Tick::new(Duration::from_millis(200), 10),
+    };
+    let step = "printf 'xdg=%s\\ndbus=%s\\nlink=%s\\n' \"$XDG_RUNTIME_DIR\" \
+                \"${DBUS_SESSION_BUS_ADDRESS-unset}\" \
+                \"$([ -S \"$XDG_RUNTIME_DIR/systemd/private\" ] && echo yes || echo no)\"";
+    let script = launcher_script(
+        step,
+        tree.to_str().expect("utf-8"),
+        target.to_str().expect("utf-8"),
+        &f,
+        false,
+    );
+    std::fs::write(&f.launcher, script).expect("the launcher");
+    let out = std::process::Command::new("/bin/bash")
+        .arg(&f.launcher)
+        .env_remove("LETIBOT_GATE_NICED")
+        .env("HOME", root.join("home"))
+        .env("TMPDIR", &tmp)
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("XDG_RUNTIME_DIR", &real_run)
+        .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/operator/bus")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("the launcher runs");
+    assert!(out.status.success(), "{out:?}");
+    let said = std::fs::read_to_string(&f.out).expect("the step's output");
+    let field = |k: &str| {
+        said.lines()
+            .find_map(|l| l.strip_prefix(k).map(str::to_string))
+            .unwrap_or_default()
+    };
+    let xdg = field("xdg=");
+    assert!(
+        xdg.starts_with(tmp.to_str().expect("utf-8")),
+        "the step's runtime dir is its own, under the step's TMPDIR: {said}"
+    );
+    assert_eq!(
+        field("link="),
+        "yes",
+        "the user manager's socket is reachable from the step's runtime dir: {said}"
+    );
+    assert_eq!(
+        field("dbus="),
+        "unset",
+        "the session bus carries the keyring and is not the step's: {said}"
+    );
+    // The step's runtime dir is gone once it ends: no socket of a finished gate is left behind.
+    assert!(
+        !Path::new(&xdg).exists(),
+        "the step's runtime dir {xdg} was left behind"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The prefix is the project's, it is one assignment at the head of the line, and everything after it
 /// is left exactly as written.
 #[test]
