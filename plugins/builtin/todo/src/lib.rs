@@ -1,8 +1,5 @@
 //! `/todo title:"…" body:"…"` - the operator's own way to add a row, as the built-in `todo` layer.
 //!
-//! `title:` and `body:` are parsed here, quoted or bare, in any order; a line with neither is all title.
-//! Writing the todo is the host's act, since this layer has no capabilities, and a line that is not an
-//! add passes to the head.
 //! ```jsonc
 //! // command_todo: in
 //! {"line": "title:\"a\" body:\"b\"",
@@ -12,8 +9,8 @@
 //!    "repo_todos": [{"text": "T1 git init", "mark": "[x]", "indent": 4, "item": true}]}}
 //! ```
 //!
-//! `nag_todo` is the plan-check's decision, in the harness's own words, so the bottom of the stack is the
-//! daemon itself. It names the input's row back, which is all an identity layer may do.
+//! `title:` and `body:` are parsed here; writing is the host's act. `nag_todo` is the plan-check
+//! decision, naming the input's row back, which is all an identity layer may do.
 
 /// The act name the host performs, and the one its `plugin.toml` declares.
 const ACT: &str = "add_todo";
