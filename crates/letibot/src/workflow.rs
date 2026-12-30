@@ -9,6 +9,7 @@ use letibot_workflow_host::board::StoreBoard;
 use letibot_workflow_host::driver::{End, ProcessRunner, drive};
 use letibot_workflow_host::grant::FILE;
 use letibot_workflow_host::journal::Ended;
+use letibot_workflow_host::progress::FileProgress;
 use letibot_workflow_host::run::{New, Run, State, list};
 use letibot_workflow_host::{root_in, step};
 
@@ -88,13 +89,31 @@ fn start(module: &str, manifest: Option<&str>, args: &[&str]) -> Result<ExitCode
 fn go(mut run: Run) -> Result<ExitCode, String> {
     let here = letibot_paths::data_dir().ok_or("no data directory: set HOME")?;
     let module = letibot_plugins_rano::load_workflow(&run.manifest.name, &run.module)?;
-    let board = StoreBoard::new(store_dir()?, &letibot_room::id::seat_host(&here));
+    let host = letibot_room::id::seat_host(&here);
+    let board = StoreBoard::new(store_dir()?, &host);
+    // The run's own picture, in its own folder, for as long as the workflow asked for one.
+    let progress = run
+        .manifest
+        .grant
+        .progress
+        .as_ref()
+        .map(|name| FileProgress::new(&run.dir, name, &host));
     let mut runner = ProcessRunner::new(vec!["workflow".into(), "exec".into()]);
     eprintln!("{} in {}", run.id(), run.dir.display());
     eprintln!("may run: {}", or_nothing(&run.manifest.grant.exec));
-    let end = drive(&mut run, &*module, &mut runner, &board, &mut |line| {
-        eprintln!("  {line}");
-    })?;
+    if let Some(models) = &run.manifest.grant.session {
+        eprintln!("may ask a session: {}", session_words(models));
+    }
+    let end = drive(
+        &mut run,
+        &*module,
+        &mut runner,
+        &board,
+        &progress,
+        &mut |line| {
+            eprintln!("  {line}");
+        },
+    )?;
     Ok(match end {
         End::Done(result) => {
             println!("{result}");
@@ -116,6 +135,15 @@ fn or_nothing(programs: &[String]) -> String {
         "nothing".into()
     } else {
         programs.join(", ")
+    }
+}
+
+/// An empty list of models is not "no session": it is the box's own default, and only that.
+fn session_words(models: &[String]) -> String {
+    if models.is_empty() {
+        "the box's default model".into()
+    } else {
+        models.join(", ")
     }
 }
 

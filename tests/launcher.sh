@@ -2584,6 +2584,15 @@ done
 out="$(run "$DEFAULT_ONLY" session bogus)"
 expect "session with an unknown verb is refused by name" "$out" "^letibot: session has no verb bogus"
 
+# A WORKFLOW'S SESSION STEP asks the launcher for a one-shot and names where its summary goes, so
+# the step can tell which session answered. The flag is the one-shot's; it must reach harnessd and
+# must not be read as part of the brief.
+out="$(run "$DEFAULT_ONLY" --summary-json "$T/summary.json" "one question")"
+expect "--summary-json reaches the one-shot" "$out" "--summary-json $T/summary.json"
+refuse "  ...and is not read as the brief" "$out" "--prompt --summary-json"
+out="$(run "$DEFAULT_ONLY" --summary-json)"
+expect "  ...and a --summary-json with no path is named" "$out" "^letibot: --summary-json PATH"
+
 # `--help` FITS ON A SCREEN, AND EVERY FLAG IT NAMES PARSES, on both pages.
 # Runs last: several flags start and stop a daemon, and a leftover record would reach the cases above.
 lines=$(run "$DEFAULT_ONLY" --help | wc -l | tr -d ' ')
