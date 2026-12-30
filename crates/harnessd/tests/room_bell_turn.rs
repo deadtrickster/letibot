@@ -430,6 +430,10 @@ fn the_clients_that_cannot_hear_a_room_event_say_so_where_a_person_looks() {
                     // Which ids are the room's own infrastructure, so the seats list can hide them
                     // by default: a prefix test on an id string that opens no lease and dials nothing.
                     "letibot_room::lease::is_coordinator_session(",
+                    // The one bound for how long a seat may be silent before a listing folds it,
+                    // read from the room crate so the seats route and the room's `who` cannot
+                    // disagree: a constant, no lease, no socket, no server.
+                    "letibot_room::seat::GONE_AFTER_MS",
                     "letibot_room::socket_path(",
                     "letibot_room::id::",
                     "letibot_room::SeatId::",
