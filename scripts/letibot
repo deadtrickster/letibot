@@ -1731,6 +1731,14 @@ while [ $# -gt 0 ]; do
       EXTRA_ARGS+=(--one-shot-budget "$2")
       shift 2
       ;;
+    # Where the one-shot writes its summary: the session's id, what it cost, how it ended. A
+    # workflow's session step names one, so a step can tell which session answered it. harnessd
+    # refuses it outside a one-shot, which is the only place it can mean anything.
+    --summary-json)
+      [ $# -ge 2 ] || die "--summary-json PATH"
+      EXTRA_ARGS+=(--summary-json "$2")
+      shift 2
+      ;;
     --model)
       [ $# -ge 2 ] || die "--model NAME"
       MODEL_OVERRIDE="$2"
