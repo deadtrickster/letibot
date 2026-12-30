@@ -2097,11 +2097,15 @@ fn no_core_dumps(cmd: &mut Command) {
     // allocates nothing; a failure is reported as the spawn's error rather than ignored.
     unsafe {
         cmd.pre_exec(|| {
-            let none = libc::rlimit {
+            let mut lim = libc::rlimit {
                 rlim_cur: 0,
                 rlim_max: 0,
             };
-            if libc::setrlimit(libc::RLIMIT_CORE, &none) != 0 {
+            if libc::getrlimit(libc::RLIMIT_CORE, &mut lim) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            lim.rlim_cur = 0;
+            if libc::setrlimit(libc::RLIMIT_CORE, &lim) != 0 {
                 return Err(std::io::Error::last_os_error());
             }
             Ok(())
