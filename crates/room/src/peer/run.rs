@@ -1,9 +1,5 @@
 //! A running peer: the TCP listener a box's links arrive at, the beacons that find the others, the
-//! tick that says a link is still there, and the one door everything else uses.
-//!
-//! It is an object rather than a thread's private state because three other things reach it - the
-//! coordinator's server to ship a message, the announce loop to dial a box that appeared, and the
-//! tick to end a link that went quiet - and it tells nobody anything directly: what it learns is
+//! tick that says a link is still there, and the one door everything else uses. What it learns is
 //! pushed into the channel [`Peer::open`] answers with, and the coordinator acts on it.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -172,10 +168,8 @@ impl PeerConfig {
 type Sender = Arc<Mutex<TcpStream>>;
 
 /// A live link, and which one of them it is. A box that reconnects makes a second link while the
-/// first one's reader may still be waking from its socket, and the reader of the OLD socket must not
-/// take the new link down: the generation is what tells them apart. `preferred` is the connection
-/// the smaller name dialled: when both boxes dial an away one at once, this is what makes them
-/// keep the same one of the two instead of each ending on the other's and shutting it.
+/// first one's reader may still be waking, so the generation is what tells them apart. `preferred`
+/// is the connection the smaller name dialled, so both boxes keep the same one of the two.
 #[derive(Clone)]
 struct Live {
     generation: u64,
@@ -502,11 +496,8 @@ impl Inner {
                 },
             )
         };
-        // The link this one REPLACES is shut down here, and that is the whole of this box's
-        // descriptor budget: a box that reconnects while its old socket is still open (both ends
-        // dial at once, and a reconnect is the same race) leaves the old reader blocked on a
-        // socket nobody closes. Its two clones and its thread stayed for the life of the
-        // coordinator - 53 rounds of `EMFILE, left the link unread` in the Mac's log.
+        // Shut the link this one REPLACES: a reader left blocked on a socket nobody closes holds
+        // clones and a thread for the life of the coordinator.
         let settled = self
             .settling
             .lock()
@@ -1016,9 +1007,8 @@ impl Peer {
     }
 
     /// Has `host` said what its seats are - the announcement its coordinator makes as it comes up?
-    /// `alive` is the socket, and a coordinator that is restarting holds one open for a moment
-    /// before it says anything. Until this is true the far side cannot answer whether a seat id of
-    /// its own is real, which is the difference between *nobody* and *not answering*.
+    /// `alive` is the socket; a restarting coordinator holds one open for a moment before saying
+    /// anything; until this is true the far side cannot tell *nobody* from *not answering*.
     pub fn announced(&self, host: &str) -> bool {
         self.inner
             .mesh
@@ -1210,10 +1200,8 @@ impl Peer {
                         stream
                     }
                     Err(e) => {
-                        // An accept that fails fails AT ONCE - a box out of descriptors will not
-                        // have one a microsecond later - so this loop waits the round out
-                        // instead of spinning on it, and says the fact once per episode: a link
-                        // is three descriptors and the Mac started this process at 256.
+                        // A failed accept fails at once, so wait the round out instead of
+                        // spinning, and say it once per episode.
                         if !said {
                             said = true;
                             eprintln!(
@@ -1252,10 +1240,8 @@ impl Peer {
     }
 
     /// Say this box is here, every `every_ms`, and survive a socket that cannot: a box started
-    /// before its network is up keeps a datagram socket the kernel never routes, and a coordinator
-    /// cut off in silence is worse than a noisy log. This loop never ends: an open that fails is
-    /// tried again on a backoff capped at half a minute, and a LAN whose interfaces changed has its
-    /// socket bound again - macOS keeps sending without an error after a sleep, to nobody.
+    /// before its network is up keeps a datagram socket the kernel never routes. A failed open is
+    /// tried again on a backoff capped at half a minute; changed interfaces rebind the socket.
     fn spawn_announce(&self, group: Ipv4Addr, port: u16) {
         let peer = self.clone();
         let cadence = self.inner.beacon;
@@ -1396,11 +1382,9 @@ impl Peer {
                 if !peer.inner.may_dial(&beacon.host, beacon.proto) {
                     continue;
                 }
-                // One dial at a time per box: beacons arrive every two seconds, and a box that is
-                // refusing the cookie would otherwise be dialled for ever. A box that is away is
-                // dialled on every beacon from it, whichever name is smaller: both may dial at
-                // once, and `linked_by` keeps the connection the smaller name dialled on both
-                // boxes rather than each ending on the other's.
+                // One dial at a time per box, so a box refusing the cookie is not dialled
+                // for ever on every beacon. Both boxes may dial at once; `linked_by` keeps
+                // the smaller name's connection on both.
                 if !peer
                     .inner
                     .dialing
@@ -1426,10 +1410,9 @@ impl Peer {
         });
     }
 
-    /// Dial the boxes an operator NAMED, and keep doing it while their link is down. This half of
-    /// peering needs no beacon, so a box whose beacon cannot get out (a Mac without Local Network
-    /// permission) still links. Its own thread, so dialling continues while the beacon fails or
-    /// reopens.
+    /// Dial the boxes an operator NAMED, and keep doing it while their link is down. This needs
+    /// no beacon, so a box whose beacon cannot get out (a Mac without Local Network access) still
+    /// links; it has its own thread, so dialling continues while the beacon fails or reopens.
     fn spawn_named(&self) {
         if self.inner.named.is_empty() {
             return;
@@ -1475,11 +1458,9 @@ impl Peer {
             }
             let inner = Arc::clone(&self.inner);
             std::thread::spawn(move || {
-                // A named box's handshake is keyed by its address: the operator named no name, and
-                // the refusal a wrong cookie earns names the address that would not answer. Only a
-                // dial that FAILS to connect is said here - the handshake says its own refusal,
-                // once - and it is said once per run, because this thread tries every ten seconds
-                // and a box that is off is not news ten seconds later.
+                // A named box's handshake is keyed by its address, and its refusal names the
+                // address that would not answer. Only a dial that fails to connect is said here,
+                // once per run; the handshake says its own refusal.
                 if let Err(e) = dial(&inner, addr, None) {
                     inner.refused_link(
                         &key,
@@ -1504,9 +1485,8 @@ enum Dialed {
 pub const LINK_FDS: u64 = 3;
 
 /// Raise this process's soft descriptor limit to its hard one, answering `(was, now)` when that
-/// changed anything. The soft limit is the one that matters and it is not the one a person thinks
-/// about: launchd starts a Mac's coordinator at 256, the hard limit there is thousands, and a box
-/// that ran out answered `EMFILE` on every link it accepted and could not say why.
+/// changed anything. The soft limit is what launchd starts low while the hard limit is thousands,
+/// so a box that ran out answered `EMFILE` on every link and could not say why.
 pub fn raise_fd_limit() -> Option<(libc::rlim_t, libc::rlim_t)> {
     let mut lim = libc::rlimit {
         rlim_cur: 0,
@@ -1902,9 +1882,8 @@ enum HandshakeErr {
 }
 
 /// One line as a frame, for a handshake: a line this build cannot read is a REFUSAL and not a skip.
-/// Before a link is up there is nothing but a handshake that could have sent it, so a frame this
-/// build does not know is the far side speaking another peering protocol - which is what an old
-/// coordinator answers a newer box with. Redialing it every two seconds would never succeed.
+/// Before a link is up only a handshake could have sent it, so an unknown frame is the far side
+/// speaking another peering protocol; redialling it every two seconds would never succeed.
 fn read_handshake_frame(
     reader: &mut BufReader<TcpStream>,
 ) -> Result<Option<PeerFrame>, HandshakeErr> {
@@ -2002,10 +1981,9 @@ mod tests {
         .0
     }
 
-    /// The link a second one replaces is SHUT DOWN, which is what lets its reader end. Its reader
-    /// holds two clones of that socket and never returns while the socket stays open, so a box
-    /// that reconnects keeps three descriptors and a thread for the life of the coordinator - the
-    /// Mac ran out of descriptors that way (53 rounds of `EMFILE, left the link unread`).
+    /// The link a second one replaces is SHUT DOWN, which is what lets its reader end: its reader
+    /// holds two clones of that socket and never returns while it stays open, so a reconnect
+    /// would keep three descriptors and a thread for the life of the coordinator.
     #[test]
     fn a_link_a_second_one_replaces_is_shut_down() {
         use std::io::Read;

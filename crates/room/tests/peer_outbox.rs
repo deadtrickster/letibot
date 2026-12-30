@@ -1,7 +1,6 @@
 //! The peer outbox is the held store: a line or mark sent live to a box that acks is written there
 //! before it goes on the wire and removed when the far box acks it. A coordinator restart - orderly
-//! or a kill -9 - therefore still owes it, and the next link ships it. The far side files a line
-//! once by its request id.
+//! or a kill -9 - still owes it, and the far side files a line once by its request id.
 
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};

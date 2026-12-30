@@ -222,10 +222,9 @@ fn a_gap_is_counted_per_event_and_taken_once() {
     );
 }
 
-/// SAFETY: nothing in the room distinguishes *an item moved* from *a session stopped*, so the count a
-/// reconnect is told (`missed`) must not include every session that went home. A session leaving is not
-/// an event - `Room::note_gone` produces the events of the CLAIMS given back and nothing else - while a
-/// message to a session IS one, addressed by name.
+/// SAFETY: nothing in the room distinguishes *an item moved* from *a session stopped*, so `missed`
+/// must not include every session that went home. A session leaving is not an event - `note_gone`
+/// produces the events of the CLAIMS given back - while a message to a session IS one.
 #[test]
 fn a_childs_completion_is_not_a_firing_and_a_message_to_it_is() {
     let mut room = Room::new();

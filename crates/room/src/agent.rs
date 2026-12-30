@@ -7,8 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
-/// One tag's agent: the derived session id, how many times it was brought back, and when the one now
-/// seated began.
+/// One tag's agent: the derived session id, its reseat count, and when the current seat began.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TagAgent {
     /// The queue it owns, normalised (`crate::normalise_tag`).

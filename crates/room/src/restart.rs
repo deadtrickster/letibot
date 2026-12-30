@@ -47,8 +47,7 @@ pub struct Marker {
     /// When the act was asked for, or when the observation was made. Milliseconds since the epoch,
     /// the room's one clock.
     pub at_ms: u64,
-    /// Which room this is about: the lease's `started_ms`, or `0` when the daemon could not read it (a
-    /// marker written before the new coordinator had taken its lease).
+    /// Which room it is about: the lease's `started_ms`, or `0` when the daemon could not read it.
     pub room_started_ms: u64,
     pub cause: Cause,
     /// The session whose pane it was, for [`Cause::Asked`]. Empty otherwise.
@@ -86,9 +85,9 @@ impl Marker {
         self.room_started_ms == instance_ms
     }
 
-    /// The sentence a pane prints. The age is measured from the act, so a restart asked for a minute ago
-    /// and finished a second ago reads as a minute - the identity sentence already says how long the
-    /// room has been up, and it is the one that says whether the queues were kept.
+    /// The sentence a pane prints. The age is measured from the act, so a restart asked long ago
+    /// and finished now reads as that age; the identity sentence says how long the room has been up
+    /// and whether the queues were kept.
     pub fn sentence(&self, now: u64) -> String {
         let age = duration(now.saturating_sub(self.at_ms));
         let mut said = match self.cause {

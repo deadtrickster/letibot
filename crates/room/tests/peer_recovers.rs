@@ -1,10 +1,6 @@
 //! Peering that recovers by itself: a beacon whose sends fail or whose LAN changed under it, a box
 //! that restarted on another port, held lines that go as soon as the link is back, and the status
-//! read an operator looks at.
-//!
-//! Two coordinators in one process, on loopback, sharing an in-memory LAN: each beacon socket
-//! delivers into the other's queue, and the test can make a socket answer `EHOSTUNREACH`, send into
-//! nothing, or refuse to open - the failures a real Wi-Fi blip, a sleep and a restart leave behind.
+//! read an operator looks at. Two coordinators in one process share an in-memory LAN on loopback.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
@@ -280,7 +276,7 @@ const TICK_MS: u64 = 60;
 const MISSES: u32 = 4;
 
 /// How long a loaded box may stall before its link is called away: the window `TICK_MS` x `MISSES`
-/// is 240 ms, which a busy test box can miss without the link being down.
+/// is short enough that a busy test box can miss it without the link being down.
 const LOAD_MARGIN_MS: u64 = 2_000;
 
 /// The test's tick with [`LOAD_MARGIN_MS`] added to its window, in whole ticks.

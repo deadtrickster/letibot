@@ -59,10 +59,9 @@ fn seat(server: &Server, name: &str, project: &str, seat: Seat) -> Seated {
     Seated { client, heard }
 }
 
-/// The seat id a bridge mints: `<the box's short name>/cc-<something>`. NOT `server.name()`,
-/// which is the ROOM's host key - the name made filename-safe with a hash after it - and is longer
-/// than a seat id's host may be on a box with a dotted name, so an id built from it is refused as
-/// no id at all. A bridge pins the box's short name in its runtime directory; this does the same.
+/// The seat id a bridge mints: `<the box's short name>/cc-<something>`, not `server.name()` - the
+/// ROOM's host key, filename-safe with a hash, and longer than a seat id's host may be on a dotted
+/// name, so an id built from it is refused as no id at all. A bridge pins the short name this way.
 fn seat_id(server: &Server) -> String {
     let dir = server
         .path()

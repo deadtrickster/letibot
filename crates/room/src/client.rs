@@ -282,9 +282,8 @@ impl Client {
     }
 
     /// Say the seat this client is, before it connects: its stable id ([`crate::SeatId`]) and the
-    /// label it is drawn by. Both ride every `Hello`, including a reconnect's - which is the whole
-    /// point of the id: a bridge that reconnects under a new name is still the same seat, and what it
-    /// missed is still its own. A client that says neither is the seat its name always was.
+    /// label it is drawn by. Both ride each `Hello`, including a reconnect's: a reconnecting bridge
+    /// under a new name is still the same seat; one saying neither is the seat its name always was.
     pub fn with_seat(&self, id: impl Into<String>, nick: impl Into<String>) {
         *self.inner.seat_id.lock().expect("the seat lock") = id.into();
         *self.inner.nick.lock().expect("the nick lock") = nick.into();
@@ -317,13 +316,9 @@ impl Client {
         }
     }
 
-    /// Hear pushed chat. Replaces any earlier hook, and hands it what arrived before this call:
-    /// the first frames on a reconnected member's socket are the messages it missed.
-    ///
-    /// The hook is installed only once the early frames are all handed over, so the reader cannot
-    /// pass it a newer frame while older ones are still being replayed. A frame that arrives during
-    /// the replay joins the queue and goes in the next round. Called outside the lock, as the
-    /// reader calls it.
+    /// Hear pushed chat. Replaces any earlier hook, and hands it what arrived before this call: the
+    /// first frames on a reconnected socket are the messages it missed. The hook is installed
+    /// only once the early frames are handed over, so the reader cannot pass a newer one meanwhile.
     pub fn on_chat(&self, hook: ChatHook) {
         loop {
             let early: Vec<(crate::chat::Message, bool)> = {
@@ -478,9 +473,8 @@ impl Client {
         let mut reader =
             BufReader::new(stream.try_clone().map_err(|e| ClientError(e.to_string()))?);
         let mut writer = stream;
-        // A handshake that cannot hang its caller: `connect` runs inside `Harness::open`, so a
-        // coordinator that is up but wedged would block every session open on this box for ever.
-        // Past two seconds the session gets its sentence and opens without a room.
+        // A wedged coordinator must not hang `Harness::open`: a session gets its sentence and opens
+        // without a room. The timeout is what keeps a handshake from blocking every session open.
         let _ = writer.set_read_timeout(Some(std::time::Duration::from_secs(2)));
         let _ = writer.set_write_timeout(Some(std::time::Duration::from_secs(2)));
         let hello = Request::Hello {

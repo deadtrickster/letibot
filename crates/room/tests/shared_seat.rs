@@ -1,8 +1,6 @@
-//! One Claude Code session is one seat. The plugin's waiter and the MCP bridge of one session are
-//! two connections of the same seat id (`Hello.share`), so a reply is said from the seat that was
-//! addressed; a seat that reconnects on its own name takes it back rather than being refused by the
-//! connection the room still holds; and a seat whose facts a bridge reports is in the roster by its
-//! repository, its branch and its row.
+//! One Claude Code session is one seat. The plugin's waiter and the MCP bridge are two connections
+//! of the same seat id (`Hello.share`), so a reply is said from the seat addressed, and a seat that
+//! reconnects takes its name back rather than being refused by the connection the room still holds.
 
 use std::path::PathBuf;
 use std::sync::Arc;

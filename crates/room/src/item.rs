@@ -1,9 +1,5 @@
-//! An item, its claim, and the two facts a lease is made of. Nothing here reads a clock, a store or a
+//! An item, its claim, and the two facts a lease is made of. Nothing here reads a clock, a store or
 //! socket: an [`Item`] is a value and every time in it was handed in by the caller.
-//!
-//! `abandoned` is not terminal - the item goes back to the queue at the head of its tag with its count
-//! up, and the state names the last thing that happened so a re-queued item cannot be mistaken for one
-//! nobody tried. [`Item::claimable`] is the predicate for *up for grabs*; `state == Open` is not it.
 //!
 //! ```text
 //! open ──claim──▶ claimed ──done──▶ done
@@ -12,8 +8,7 @@
 //!                              holder gave up on purpose)
 //! ```
 //!
-//! Two states end an item for good and neither is claimable: [`State::Done`] (the work was done) and
-//! [`State::Dropped`] (a ruling took it out).
+//! Two states end an item for good, neither claimable: [`State::Done`] and [`State::Dropped`].
 
 use std::fmt;
 

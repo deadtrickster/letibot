@@ -1,8 +1,6 @@
-//! A watch is a seat's standing rule, and these are the five facts the row names: a regex watch
-//! wakes on an unaddressed message and not on a non-matching one, a channel seat gets it through
-//! the channel, an expired watch is gone, a burst of ten matches is one wake, and a meaning watch
-//! wakes above its threshold and not below. Driven through a real coordinator socket, so what is
-//! proven is the DELIVERY and not the matcher alone.
+//! A watch is a seat's standing rule: a regex watch wakes on an unaddressed matching message, a
+//! channel seat gets it through the channel, an expired watch is gone, a burst of matches is one
+//! wake, and a meaning watch wakes above its threshold. Driven through a real coordinator socket.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -431,10 +429,9 @@ fn a_watch_is_checked_at_the_door_and_the_listing_is_a_persons() {
 
 #[test]
 fn a_sessions_unaddressed_post_reaches_the_seat_that_drives_it() {
-    // The default watch nobody writes: the seat that started a session hears what it says into
-    // the room with nobody named, which is the serenedb case the row was filed from. The room is
-    // told who started it by the project's TREE - the daemon describes a session hanging from the
-    // seat that started it, and a subagent cannot open a connection of its own to say so.
+    // The default watch: the seat that started a session hears what it says into the room with
+    // nobody named. The room is told who started it by the project's TREE - the daemon describes a
+    // session hanging from that seat, which cannot open a connection of its own to say so.
     let dir = Scratch::new();
     let server = Server::serve(&dir.0.join("room.sock"), Room::new()).expect("a coordinator");
     let driver = seat(&server, "s-driver", Seat::Session);

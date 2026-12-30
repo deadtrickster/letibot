@@ -512,11 +512,9 @@ fn read_thread(thread: u64) -> Request {
     }
 }
 
-/// A dm thread is answered by the two people in it and nobody else. The reply names the `dm`
-/// room with no `to`, and the party is read off the root, for the operator as for a seat. A third
-/// seat cannot post into the thread with a forged `to`, by `say` or by `dm`, nor read it: the root
-/// is looked up under the reader's own visibility. And a dm to one seat cannot hang from a thread
-/// whose other party is somebody else.
+/// A dm thread is answered by the two people in it and nobody else. The reply names the `dm` room
+/// with no `to`, and the party is read off the root. A third seat cannot post into it with a forged
+/// `to` nor read it; a dm to one seat cannot hang from a thread whose other party is somebody else.
 #[test]
 fn a_dm_thread_is_answered_by_its_two_and_closed_to_everyone_else() {
     let dir = Scratch::new();

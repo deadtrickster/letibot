@@ -1,12 +1,6 @@
 //! A line addressed to a seat on a box this one CANNOT reach. The addressee is an id on another
-//! box and there is no link to it: the line is an address this box can hold for, not an unknown
-//! name - a coordinator that is restarting, or one whose first announcement has not arrived yet,
-//! looks exactly like a box with nothing behind it. A seat a box that IS answering did not
-//! announce is still refused, and a box that never comes back is answered in words rather than
-//! waited on for ever.
-//!
-//! The far box is a loopback socket that speaks the peer protocol and then does whatever the test
-//! wants, including nothing at all - how a link is made to go silent without stopping a process.
+//! box with no link to it: the line is an address this box can hold for, not an unknown name. A
+//! seat a box that IS answering did not announce is refused; the far box is a loopback peer socket.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;

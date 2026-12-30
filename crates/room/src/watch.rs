@@ -1,14 +1,6 @@
-//! A seat's standing rule: what it wants to be woken by that was not addressed to it.
-//!
-//! Attention is three fixed words (`to_me`, `mentions`, `all`); a watch says what else a seat
-//! cares about. The ROOM keeps them, not the bridge, because three readers have to agree about
-//! one message - the channel, `room-wait` and `room-inbox` - and a rule kept by one of them would
-//! make the other two deaf. So a watch is filed here beside the cursors, evaluated when a message
-//! is said, and delivered through the seat's one cursor like a direct message.
-//!
-//! Every bound in this file is a decision with a number in it, because a watch is a rule that runs
-//! against EVERY message on the box: the seat's cap, the pattern's size, the haystack a matcher
-//! reads, and the burst a wake is folded into.
+//! A seat's standing rule: what it wants to be woken by that was not addressed to it. The ROOM
+//! keeps them, not the bridge, because three readers have to agree about one message; a watch is
+//! filed beside the cursors, evaluated when a message is said, and delivered by the seat's cursor.
 
 use std::collections::BTreeMap;
 
@@ -246,10 +238,9 @@ impl Watch {
             .unwrap_or_else(|| self.renewed_ms.saturating_add(LIFE_MS))
     }
 
-    /// Does `m` match this watch? `mine` says whether an author is the seat keeping the watch -
-    /// the author's own messages never match, and the caller is the one that can tell (a seat's id
-    /// and the name it writes under are two spellings the room resolves, not this file). The
-    /// filters are checked before the text, so a cheap refusal costs nothing.
+    /// Does `m` match this watch? `mine` says whether an author is the seat keeping the watch - its
+    /// own messages never match, and the caller can tell. The filters are checked before the text,
+    /// so a cheap refusal costs nothing.
     pub fn matches(
         &self,
         m: &Message,

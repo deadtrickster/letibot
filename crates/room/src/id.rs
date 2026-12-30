@@ -1,10 +1,7 @@
 //! A seat's stable identity: `<host>/<local>`, minted once and never again.
 //!
 //! Three things key on it - a todo wait, an ask and an inbox cursor - so it may not move when the
-//! seat reconnects, when its name changes, or when the box is renamed. The host half is the box's
-//! short name *at minting*, pinned in a file ([`seat_host`]); the local half is `s-<session>` for a
-//! letibot session and `cc-<Claude Code session id>` for a bridge. A nick ([`crate::chat::valid_nick`])
-//! is a label: display only, changeable, and nothing but a reader's eyes depends on it.
+//! seat reconnects, its name changes or the box is renamed; a nick is a display-only label.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -168,11 +165,8 @@ pub fn short_name(raw: &str) -> String {
 }
 
 /// This box's half of every id it mints, pinned in `<dir>/seat-host` the first time it is asked.
-///
-/// Pinned and not derived: a box is renamed (`lab1x2` becomes something else, or DHCP hands out a
-/// new name), and an id issued before the rename must still name the box it was issued on - a
-/// migration, a wait or an ask that moved with the rename would point at a seat that never existed.
-/// A file that cannot be written answers the derived name: a bridge must still connect.
+/// Pinned and not derived: a renamed box must still name the box an id was issued on, or a wait or
+/// ask points at a seat that never existed. A file that cannot be written answers the derived name.
 pub fn seat_host(dir: &Path) -> String {
     let file = dir.join(HOST_FILE);
     if let Ok(text) = std::fs::read_to_string(&file) {

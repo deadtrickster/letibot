@@ -33,8 +33,7 @@ pub const MAX_READ: usize = 200;
 /// said: the room's log still holds the line, so what an overflow costs is the crossing.
 pub const MAX_HELD: usize = 64;
 /// How long one line may sit in an away box's queue before that box is called unreachable: the
-/// line goes and its sender is told. A coordinator's restart is minutes, so an hour of silence is
-/// not a restart; without a bound a line addressed to a box that is gone for good stays in the
+/// line goes and its sender is told. Without a bound a line to a box gone for good stays in the
 /// queue until another line for that host overflows it, and the sender hears nothing either way.
 pub const HELD_MAX_MS: u64 = 60 * 60 * 1000;
 /// How long a peer box's seats stay addressees after its last announcement. The mesh holds them in
@@ -67,10 +66,9 @@ pub const NICK_MAX: usize = 24;
 /// How many numbered variants of a taken nick [`next_nick`] offers before it gives up.
 pub const NICK_TRIES: u32 = 99;
 
-/// A nick: the label a seat is drawn by, and display only. Lowercase letters, digits and `-`, at
-/// most [`NICK_MAX`], no edge `-`, and none of the three words or two prefixes that would make a
-/// label read as a name the room already means: `operator`, a bridge alias, `s-` (a session id) or
-/// `cc-` (a bridge's seat). A nick is never what anything is keyed on, so it needs no `@` or `:`.
+/// A nick: the display label a seat is drawn by. Lowercase letters, digits and `-`, at most
+/// [`NICK_MAX`], no edge `-`, and none of the words or prefixes that would make a label read as a
+/// name the room already means: `operator`, a bridge alias, `s-` (a session id) or `cc-`.
 pub fn valid_nick(nick: &str) -> bool {
     !nick.is_empty()
         && nick.len() <= NICK_MAX
@@ -96,10 +94,8 @@ pub fn label_of_handle(word: &str) -> &str {
 }
 
 /// The nick to offer when `nick` is held: `db-fuzz-fable-2`, then `-3`, and when the wanted name is
-/// already numbered, the next number (`db-fuzz-fable-2` asks for `-3`, never `-2-2`). `held` answers
-/// whether a candidate is somebody's. Every candidate is a label the room would take ([`valid_nick`])
-/// or it is skipped: the counter on a name whose prefix means something (`cc`, `s-…`) is no label.
-/// `None` when [`NICK_TRIES`] numbers are all held.
+/// already numbered, the next number (`db-fuzz-fable-2` asks for `-3`, never `-2-2`). Every
+/// candidate is a label the room would take ([`valid_nick`]); `None` when [`NICK_TRIES`] run out.
 pub fn next_nick(nick: &str, held: impl Fn(&str) -> bool) -> Option<String> {
     let (base, from) = split_number(nick);
     for n in from.saturating_add(1)..=from.saturating_add(NICK_TRIES) {
@@ -172,17 +168,9 @@ pub fn claude_label(folder: &str) -> Option<String> {
     valid_nick(&candidate).then_some(candidate)
 }
 
-/// The one free, valid label to offer a seat whose `wrote` cannot be taken - whichever way it could
-/// not be: held already, or not a label at all. `folder` is the seat's own, when it is a Claude seat
-/// (`cc@<folder>`), and it is what a label for THIS seat is built on.
-///
-/// The ladder, in order: the folder's own Claude label (`arangodb-claude`) when the word written IS
-/// that folder's name, plainly or in the room's spelling - because a folder's Claude seat is what
-/// that name is for; the clean form of a word that is no label (`Arangodb_Bad` -> `arangodb-bad`);
-/// the numbered variants of what was written (`arangodb-2`, `-3`, ...); and, when nothing of the word
-/// can be a label, the numbered variants of the seat's own folder. Every candidate is checked with
-/// [`valid_nick`] and against `held` before it is offered, so a suggestion is always one the seat can
-/// take. `None` when there is nothing left to offer.
+/// The one free, valid label to offer a seat whose `wrote` cannot be taken (held or not a label).
+/// `folder` is a Claude seat's own; the ladder is its folder label when the word is that name, the
+/// clean form, numbered variants of the word, then of the folder; each checked with `valid_nick`.
 pub fn suggest_nick(
     wrote: &str,
     folder: Option<&str>,
@@ -656,9 +644,8 @@ impl Message {
     }
 
     /// The name this message's author is DRAWN by: `nick@host` for a seat on another box, because a
-    /// nick is unique on the box that holds it and no further, and an id's host is the only half of
-    /// that name two boxes cannot disagree about. The id stays the address a send takes; a seat of
-    /// this box, and the operator, are drawn by the name they speak as.
+    /// nick is unique only on its own box, and an id's host is the half two boxes cannot agree on.
+    /// The id stays the address a send takes; this box's seats and the operator speak their name.
     pub fn drawn_author(&self) -> String {
         drawn(
             crate::SeatId::parse(&self.author),
@@ -720,10 +707,8 @@ impl Message {
     }
 
     /// Why this message reached a reader, from the room's `names_you`, so a model can stay quiet
-    /// without reasoning about it. A kind that asks nothing of the room it was said in - `fyi`,
-    /// `announce`, `decision`, and a `blocker` too - reaches a seat it does not NAME as a note
-    /// (`Passing`): the block is the operator's and the poster's lead's, and the room says so to
-    /// THEM by name rather than asking every idle package for an opinion on it.
+    /// without reasoning. A kind that asks the room nothing (`fyi`, `announce`, `decision`)
+    /// reaches a seat it does not NAME as a note: the block is the operator's and the poster's.
     pub fn reach(&self, names_you: bool) -> Reach {
         if self.kind == Seat::Operator {
             return Reach::Operator;
@@ -825,15 +810,9 @@ impl Message {
         self.to.as_deref() == Some(who) || names_in_text(&self.text, who)
     }
 
-    /// Does this message reach `who` at all - into its pen as a note or as a turn? `named` counts a
-    /// reply to your own message. The operator reaches wherever they speak; a room line reaches
-    /// that room's own sessions; talk between two others reaches nobody else. An `fyi` reaches its
-    /// room as a note (`Passing`) and whoever it names as an address. A `blocker` reaches its
-    /// target and the room, which is blocked on it - as a note to a seat the line does not name,
-    /// which is the difference between reading about a block and being asked to clear it. An
-    /// `announce` reaches EVERY seat the room may show it to, whoever that session's own room is:
-    /// it addresses the room and not a reader, so a session of another project is owed the note -
-    /// that is the whole of the kind.
+    /// Does this message reach `who`, as a note or a turn? `named` counts a reply to your own
+    /// message. The operator reaches wherever they speak; a room line reaches its room's sessions;
+    /// an `announce` reaches every seat the room may show it to; talk between others reaches none.
     pub fn reaches(&self, who: &str, named: bool, sits_in: impl Fn(&str) -> bool) -> bool {
         if self.author == who {
             return false;
@@ -843,10 +822,9 @@ impl Message {
             crate::SayKind::Blocker => {
                 return named || self.kind == Seat::Operator || sits_in(&self.room);
             }
-            // The room pushes a line to a seat only if that seat may see it
-            // (`Server::visible` -> `may_see`), so every seat this predicate is asked about is one
-            // the room already showed the announcement to. `sits_in` is not consulted: a session of
-            // another project is reached by it too, and it sits in no room but its own.
+            // The room pushes a line to a seat only if that seat may see it (`Server::visible` ->
+            // `may_see`), so every seat asked was already shown it. `sits_in` is not consulted: a
+            // session of another project is reached too, and sits in no room but its own.
             crate::SayKind::Announce => return true,
             _ => {}
         }
@@ -859,12 +837,8 @@ impl Message {
     }
 
     /// Does this message START A TURN in `who`? A line reaches a seat as a note unless something
-    /// directs it: the kinds that ask nothing of the room they are said in - `fyi`, `announce`,
-    /// `decision`, `blocker` - wake the seat they NAME and the seat the room rang for them, which
-    /// for a `blocker` is the operator's connection and the seat that drives the poster. This is
-    /// the list a `say` reports as `woke`: a seat that only holds the line for its next turn was
-    /// not woken, and a room of idle packages held for a block that is nobody's to clear is a room
-    /// of turns that say "not mine".
+    /// directs it: kinds that ask nothing of the room (`fyi`, `announce`, `decision`, `blocker`)
+    /// wake the seat they NAME and the seat the room rang for them. This is a `say`'s `woke` list.
     pub fn wakes(&self, who: &str, named: bool, sits_in: impl Fn(&str) -> bool) -> bool {
         self.reaches(who, named, sits_in) && (named || !self.say_kind().note_to_the_room())
     }
@@ -905,10 +879,9 @@ impl Message {
     }
 }
 
-/// The name a seat is DRAWN by: one printed handle `name@box` for every seat that has a seat id.
-/// `nick` is the name the seat goes by; without one its local id shortened is the name. The id
-/// stays the address a send takes, and a seat with no seat id (the operator, a system line) keeps
-/// the name it speaks as.
+/// The name a seat is DRAWN by: one printed handle `name@box` for every seat with a seat id. `nick`
+/// is the name it goes by; without one its shortened local id is the name. The id stays the address
+/// a send takes; a seat with no seat id (the operator, a system line) keeps the name it speaks as.
 pub fn drawn(id: Option<crate::SeatId>, nick: Option<&str>, who: &str) -> String {
     let nick = nick.map(str::trim).filter(|n| !n.is_empty());
     if who == OPERATOR || who == DIGEST_AUTHOR || who == "queue" || who.is_empty() {
@@ -1144,11 +1117,9 @@ pub fn echo_words(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The `seq` of a recent post `text` repeats: the same words in the same order, or a token set at
-/// or above [`ECHO_JACCARD`], **to the same reader**. The addressee is part of the key - the same
-/// words to two seats are two messages, and a dm to one seat must not be refused as a repeat of a
-/// dm to another - so a row addressed to somebody else is not the one being repeated. The newest
-/// match wins, so the refusal names the nearest one.
+/// The `seq` of a recent post `text` repeats: the same words in the same order, or a token set
+/// at or above [`ECHO_JACCARD`], to the same reader. The addressee is part of the key, so the same
+/// words to two seats are two messages; the newest match wins, so the refusal names the nearest.
 pub fn echo_of(text: &str, to: Option<&str>, recent: &[Message]) -> Option<u64> {
     let mine = echo_words(text);
     if mine.is_empty() {
@@ -1839,10 +1810,9 @@ pub struct Chat {
     /// written before the split (a bare `s-…`) is read as, so an older store's keys become seat ids
     /// on load and the next snapshot writes them that way. Empty for a chat in memory only.
     host: String,
-    /// Who may send whom a direct message across projects, by `(sender, addressee)`: `true` is for
-    /// as long as both are here (a session consent), `false` is one message and is spent by the
-    /// check that reads it. Room state, so it outlives the coordinator, and a pair learned from a
-    /// linked box is kept here the same way.
+    /// Who may send whom a direct message across projects, by `(sender, addressee)`: `true` is
+    /// for as long as both are here (a session consent), `false` is one message spent by the check
+    /// that reads it. Room state, so it outlives the coordinator; a linked box's pair stays too.
     consents: BTreeMap<(String, String), bool>,
     /// Lines this box owes a peer box, by that box's host, in the order they were said: what is
     /// held for an away box and what was sent live and not yet acked.
@@ -2773,10 +2743,9 @@ impl Chat {
             .cloned()
     }
 
-    /// How a new reply answers up the tree: the root `seq` of the message `to` answers, how deep
-    /// that answer sits (1 answers the root), and whether the operator has spoken anywhere in the
-    /// thread. `None` when `to` is not in `room`. The walk stops at [`MAX_THREAD_WALK`], so a
-    /// thread a hand-built frame bent into a circle is a depth, not a hang.
+    /// How a new reply answers up the tree: the root `seq` of `to`'s message, and how deep the
+    /// answer sits (1 answers the root), and whether the operator has spoken in the thread. `None`
+    /// when `to` is not in `room`; the walk stops at [`MAX_THREAD_WALK`], so a cycle is a depth.
     pub fn thread_shape(&self, room: &str, to: u64) -> Option<ThreadShape> {
         let root_of = |seq: u64| self.root_of(room, seq);
         let root = root_of(to)?;
@@ -3166,10 +3135,9 @@ impl Chat {
             .map_or(0, |m| m.seq)
     }
 
-    /// Messages of `room` after `since`, oldest first. `last` keeps only the newest n; `thread`
-    /// keeps the root and its replies. A read moves no cursor. `see` filters what the reader may
-    /// see. A page the ring cannot fill is paged back out of the log, which is what lets a head
-    /// read the first message of a room the coordinator has been in for weeks.
+    /// Messages of `room` after `since`, oldest first. `last` keeps the newest n; `thread` keeps
+    /// the root and its replies. A read moves no cursor; `see` filters what the reader may see. A
+    /// page the ring cannot fill is paged back out of the log, so a head can read a room's first.
     pub fn read(
         &self,
         room: &str,
@@ -3228,9 +3196,8 @@ impl Chat {
     }
 
     /// Whether the log may hold messages older than the ring's front. A room with a floor and no
-    /// ring at all is a room that went quiet before the newest segment: its messages are in the
-    /// log and nowhere else, so a read has to ask it. A room with no floor recorded is a room
-    /// nobody has written in this process, and the log may still have one.
+    /// ring went quiet before the newest segment: its messages are in the log alone. A room with no
+    /// floor recorded has not been written here, and the log may still hold one.
     fn more_older(&self, room: &str) -> bool {
         let front = self.rings.get(room).and_then(|r| r.front()).map(|m| m.seq);
         match (self.floors.get(room), front) {
@@ -3412,12 +3379,7 @@ impl Chat {
 
     /// What `id` missed: visible messages after its cursor that pass `attention`, oldest first, up
     /// to `limit`, plus how many were left out. Moves nothing. `id` is whose cursor is read (it
-    /// survives a rename), `name` how the seat is addressed in text, and `family` the name a
-    /// suffixed bridge also answers to. A watched message arrives like a direct one and carries the
-    /// watch in `via`.
-    ///
-    /// Only the cheap matchers are scored here: a `{like: …}` watch is scored where the message is
-    /// said, since scoring it here would embed texts under the chat lock.
+    /// survives a rename), `name` how the seat is addressed, and `family` a suffixed bridge's name.
     #[allow(clippy::too_many_arguments)]
     pub fn inbox(
         &self,
@@ -3785,10 +3747,9 @@ impl Chat {
         gone
     }
 
-    /// Keep a line owed to `host` until that box acks it or comes back. Bounded by `bound` (a
-    /// test's door; the room passes [`MAX_HELD`]): past it the OLDEST goes, and the caller is handed
-    /// it to say so. In the chat store, so a restart still owes it - and in memory only when the
-    /// chat has no store.
+    /// Keep a line owed to `host` until the box acks it or comes back. Bounded by `bound` (a test's
+    /// door; the room passes [`MAX_HELD`]): past it the OLDEST goes and the caller is handed it to
+    /// say so. In the chat store, so a restart still owes it; in memory only with no store.
     pub fn hold_for(&mut self, host: &str, message: Message, bound: usize) -> Option<Message> {
         let dropped = self.queue_held(host, message.clone(), bound);
         self.write(&[Record::Held {
@@ -3861,9 +3822,9 @@ impl Chat {
         gone
     }
 
-    /// Take on what a peer box announced, and keep it: the set it named REPLACES the one before,
-    /// so a seat it no longer announces stops being an addressee here. In the chat store, because
-    /// the mesh the seats came from does not outlive the coordinator.
+    /// Take on what a peer box announced, and keep it: the set it named REPLACES the one before, so
+    /// a seat it stops announcing is dropped here. In the chat store, because the mesh the seats
+    /// came from does not outlive the coordinator.
     pub fn peer_announced(&mut self, host: &str, seats: &[crate::peer::SeatProfile], now: u64) {
         // An announcement is when a box shows it is still there, so it is the moment the boxes that
         // are not can be forgotten: the store shrinks with the next state rewrite.
@@ -3931,14 +3892,9 @@ impl Chat {
             .collect()
     }
 
-    /// Take out every line that has sat in a box's queue longer than `max_ms`, and say what went,
-    /// per box: past that bound the box is not restarting, it is gone, and the room answers each
-    /// line's sender rather than keep the address.
-    ///
-    /// A queue is in `seq` order and `ts` follows `seq`, so an aged run is the queue's PREFIX: a
-    /// line younger than its successor (made while the box was back, its link dropping again before
-    /// it crossed) stays with everything behind it. One [`Record::HeldExpired`] per box that
-    /// empties, so a restart does not find the line waiting again.
+    /// Take out every line that sat in a box's queue longer than `max_ms`, and say what went:
+    /// past that bound the box is gone, not restarting. A queue is in `seq` order and `ts` follows
+    /// `seq`, so an aged run is its PREFIX; one [`Record::HeldExpired`] per box that empties.
     pub fn expire_held(&mut self, now: u64, max_ms: u64) -> Vec<(String, Vec<Message>)> {
         let mut out = Vec::new();
         for (host, mut q) in std::mem::take(&mut self.held) {
@@ -4610,10 +4566,9 @@ mod tests {
         }
     }
 
-    /// Who a message reaches: the one it names, everyone in a room that is theirs, and nobody at
-    /// all for talk between two others - which is what left the host room a room of strangers. And
-    /// what it WAKES: an `announce` and an `fyi` reach the room as a note and wake only whom they
-    /// name, so a line said for the whole room starts no turn in a seat that was not named.
+    /// Who a message reaches: the one it names, everyone in a room that is theirs, and nobody for
+    /// talk between two others. And what it WAKES: an `announce` and an `fyi` reach the room as a
+    /// note and wake only whom they name, so a line for the whole room starts no turn in a seat.
     #[test]
     fn a_wake_is_a_name_a_room_of_ones_own_or_the_operators_words() {
         let a = "project/aaaaaaaaaaaa";

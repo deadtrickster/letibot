@@ -1,12 +1,6 @@
-//! Which boxes this one is linked to, and whether each is still there.
-//!
-//! The liveness is the gate's tick (`harnessd/src/mergequeue/gate_tick.rs`) in the other
-//! direction: a box pokes, the far side counts what it hears, and a link that misses its ticks is
-//! down. Lead 66's numbers are this file's defaults - every five seconds, and down after four
-//! missed - because a single late tick is a busy machine and not a gone one.
-//!
-//! The state is a value the socket threads feed and the clock drives, so what a link's loss does
-//! can be tested without a network at all: [`Mesh::tick`] takes the time.
+//! Which boxes this one is linked to, and whether each is still there. A box pokes, the far side
+//! counts what it hears, and a link that misses its ticks is down; the state is a value the socket
+//! threads feed and the clock drives, so a link's loss is testable without a network.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;

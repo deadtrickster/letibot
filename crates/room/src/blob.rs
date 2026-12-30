@@ -12,11 +12,11 @@ use crate::room::Refused;
 /// line of JSON, and a second encoder is exactly the fact that gets written subtly wrong twice.
 pub use letibot_transcript::media::{decode_base64, encode_base64};
 
-/// The largest one blob may be. A message's four attachments are therefore 32 MiB at the very
-/// most, which bounds what one picture can cost the coordinator's disk and its heap.
+/// The largest one blob may be; four per message bound what one picture costs the coordinator's
+/// disk and heap.
 pub const MAX_BLOB: usize = 8 * 1024 * 1024;
-/// The bytes one `put_blob` or `get_blob` part carries. Four of these are a frame's payload, so a
-/// part plus its base64 and JSON stays under the server's 1 MiB line.
+/// The bytes one `put_blob` or `get_blob` part carries; four fill a frame, so a part with its
+/// base64 and JSON stays under the server's line limit.
 pub const MAX_PART: usize = 512 * 1024;
 /// How long a blob nothing references is kept. A picture is uploaded and then said a moment later,
 /// and the wider window is what stops a collection landing between the two.
@@ -245,9 +245,8 @@ impl Blobs {
     }
 
     /// One chunk of a blob a peer sent for the message that names it. Chunks may arrive in any
-    /// order and a repeat replaces itself; the store answers the attachment once the bytes named
-    /// are all here and hash to `id`, so the far box holds the blob under the same hash as the
-    /// sender. A chunk that cannot be kept is refused rather than stored under a wrong name.
+    /// order; a repeat replaces itself. The attachment answers once all bytes are here and hash to
+    /// `id`; a chunk that cannot be kept is refused rather than stored under a wrong name.
     #[allow(clippy::too_many_arguments)]
     pub fn put_chunk(
         &mut self,

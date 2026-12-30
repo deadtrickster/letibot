@@ -1,10 +1,6 @@
 //! What two coordinators say to each other: one line of JSON at a time, on a TCP connection that
-//! is one link between two boxes.
-//!
-//! The shape follows [`crate::wire`]'s for the same reason - a frame is a value, a line is a frame,
-//! and a reader that does not know a word says so rather than failing the link. What travels here
-//! is only what a peer cannot derive: the handshake's two proofs, the tick, the seats a box holds,
-//! and the messages addressed to a seat that lives on the other side.
+//! is one link between two boxes. A frame is a value, a line is a frame, and a reader that does not
+//! know a word says so rather than failing the link; what travels is what a peer cannot derive.
 
 use serde::{Deserialize, Serialize};
 
@@ -23,8 +19,8 @@ pub const OLDEST_PEER: u16 = 1;
 /// memory, not saying anything.
 pub const MAX_LINE: usize = 128 * 1024;
 
-/// The bytes one [`PeerFrame::Blob`] chunk carries: 64 KiB raw is under 88 KiB of base64, so a
-/// frame stays well inside [`MAX_LINE`], and an 8 MiB blob is 128 frames.
+/// The bytes one [`PeerFrame::Blob`] chunk carries: base64 grows raw bytes by a third, so a chunk
+/// must stay well inside [`MAX_LINE`] and a blob crosses as several chunks.
 pub const BLOB_CHUNK: usize = 64 * 1024;
 
 /// One frame of a link.
@@ -85,9 +81,8 @@ pub enum PeerFrame {
         data: String,
     },
     /// A chat message addressed to a ROOM rather than to a seat - an announcement, which names the
-    /// room and not anybody - so it crosses as itself and each box files it in its own copy of the
-    /// room. Not a protocol change: a box that does not know the word skips the line, and an
-    /// announcement is the one thing here a reader can do without.
+    /// room and not anybody - so it crosses as itself and each box files it in its own copy. A box
+    /// that does not know the word skips the line; an announcement is what a reader can do without.
     Broadcast { message: Message },
     /// Who may send whom direct messages across projects, as this box holds it: the whole table
     /// when a link comes up, and one row when a consent is given or taken back.

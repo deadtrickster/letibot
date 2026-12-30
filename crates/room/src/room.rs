@@ -337,10 +337,9 @@ pub enum Refused {
     BadSeatId {
         id: String,
     },
-    /// A nick that is not a label: 1-24 of `[a-z0-9-]`, no edge `-`, not `operator`, a bridge
-    /// alias, or a prefix that reads as a session's or a bridge's id. `next` is one free label the
-    /// seat can take instead - `arangodb-claude` for a folder's own Claude seat, else a numbered
-    /// one - so a refusal never leaves a seat guessing at the rule.
+    /// A nick that is not a label: 1-24 of `[a-z0-9-]`, no edge `-`, not `operator`, a bridge name
+    /// or a prefix that reads as a session's or a bridge's id. `next` is a free label it can take
+    /// instead, so a refusal never leaves a seat guessing at the rule.
     BadNick {
         nick: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -348,8 +347,7 @@ pub enum Refused {
     },
     /// A nick a live seat already answers to. `held_by` is who holds it, drawn as that seat names
     /// itself, and `next` is one free label the seat can take: a Claude seat asking for its own
-    /// folder's name is offered `<folder>-claude` first, then the next counter nobody has
-    /// (`db-fuzz-fable-2`) - `None` when nothing is free.
+    /// folder's name is offered `<folder>-claude` first, then the next counter nobody has.
     NickTaken {
         nick: String,
         held_by: String,
@@ -420,10 +418,9 @@ pub enum Refused {
     AskOtherHost {
         name: String,
     },
-    /// The target may not see the room the question would be asked in. This box answers with it
-    /// no more: `ask_to` asks in the dm instead, the one room no project decides, so the question
-    /// reaches the seat wherever it is. The variant stays because a frame from an older box still
-    /// decodes, and then the sentence must name the call that works.
+    /// The target may not see the room the question would be asked in. `ask_to` asks in the dm, the
+    /// one room no project decides, so the question reaches the seat wherever it is. The variant
+    /// stays for a frame from an older box; its sentence must name the call that works.
     AskCannotSee {
         session: String,
         room: String,

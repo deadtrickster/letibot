@@ -1,7 +1,6 @@
 //! A room put out of sight and brought back: what the list says about it, who may put it away, what
-//! a page-back still reads, and what a message into it does. The bar is the plan's: a room with a
-//! thousand messages is archived, leaves the list a person picks from, is listed as archived, and
-//! pages back to message 1 after it is unarchived.
+//! a page-back still reads, and what a message into it does. The bar: a room with many messages is
+//! archived, leaves the list, is listed as archived, and pages back to message 1 once unarchived.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};

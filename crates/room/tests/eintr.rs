@@ -1,7 +1,6 @@
-//! A signal that lands mid-read is not the end of a connection. Every thread of this process is
-//! signalled through a handler installed without `SA_RESTART`, so each blocking read and write on
-//! both ends of the socket can fail with `EINTR`, as a socket with a timeout does under any signal.
-//! Its own binary: the handler is process-wide.
+//! A signal that lands mid-read is not the end of a connection. Every thread is signalled through a
+//! handler installed without `SA_RESTART`, so each blocking read and write on both ends of the
+//! socket can fail with `EINTR`. Its own binary: the handler is process-wide.
 #![cfg(target_os = "linux")]
 
 use std::io::{ErrorKind, Read, Write};

@@ -1,9 +1,6 @@
-//! A link a second one replaces gives its descriptors back.
-//!
-//! One process holds both boxes, so one descriptor table holds both ends of every socket - which
-//! is what makes this measurable at all. The Mac's `rooms.log` said `a box that dialled this one
-//! left the link unread (Too many open files)` 53 times: descriptors ran out in the coordinator,
-//! and every one of them was a link whose reader was still blocked on a socket nobody closed.
+//! A link a second one replaces gives its descriptors back. One process holds both boxes, so one
+//! descriptor table holds both ends of every socket, and a reader blocked on a socket nobody
+//! closed is what exhausts the coordinator's descriptors.
 
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::mpsc::Receiver;
@@ -64,14 +61,8 @@ fn until_one_link(a: &Peer, b: &Peer, base: usize, what: &str) -> usize {
 }
 
 /// One box dials another, and then the other dials back: the second link replaces the first on both
-/// sides, and the replaced connection gives its descriptors back. A held thread on the replaced
-/// socket is the Mac's `Too many open files` - 53 of them, three descriptors each.
-///
-/// The two dials are SEQUENTIAL on purpose. Two boxes dialling at once really do make two links and
-/// both sides replace, and which connection survives is the wire's race - each side shuts down the
-/// link it replaced, and both can be the same connection, so a simultaneous double dial can end
-/// with no link at all until the next tick. That is a fact about the dialling, not about this one,
-/// and a test that raced it would be asserting which way the race fell.
+/// sides, and the replaced connection gives its descriptors back. The two dials are SEQUENTIAL on
+/// purpose: two boxes dialling at once can replace the same connection and end with no link at all.
 #[test]
 fn a_link_a_second_one_replaces_gives_its_descriptors_back() {
     let a = peer("lab1");

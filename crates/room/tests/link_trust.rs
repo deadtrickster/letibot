@@ -1,9 +1,6 @@
-//! What a line that came over a link may say. The handshake proves a box knows the cookie and
-//! nothing after it is signed, so the far box is taken at its word for one thing only: a line is
-//! what a SEAT OF THAT BOX said, in a room that box is in. The operator's name is not a seat's and
-//! crosses no link, neither does a seat of this box's, and a kind only a connection here may hold
-//! does not cross either. The far box is a loopback socket that speaks the peer protocol and then
-//! says whatever the test wants.
+//! What a line over a link may say: the handshake proves only the cookie, so a line is what a seat
+//! of that box said, in a room that box is in. The operator's name, this box's seats and
+//! connection-only kinds cross no link.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
