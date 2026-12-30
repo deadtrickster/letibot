@@ -648,6 +648,8 @@ mod tests {
             kind: letibot_room::Seat::Operator,
             to: to.map(str::to_string),
             thread: None,
+            fleet_id: None,
+            thread_fleet: None,
             refs: Vec::new(),
             attachments: Vec::new(),
             text: text.into(),

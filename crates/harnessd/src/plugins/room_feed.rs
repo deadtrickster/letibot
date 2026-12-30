@@ -539,6 +539,8 @@ mod tests {
             kind: letibot_room::Seat::Operator,
             to: None,
             thread: None,
+            fleet_id: None,
+            thread_fleet: None,
             refs: Vec::new(),
             attachments: Vec::new(),
             text: "hello".into(),

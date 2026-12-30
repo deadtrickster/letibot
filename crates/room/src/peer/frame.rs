@@ -228,6 +228,8 @@ mod tests {
             kind: Seat::Session,
             to: Some("mac/s-1".to_string()),
             thread: None,
+            fleet_id: None,
+            thread_fleet: None,
             refs: Vec::new(),
             attachments: Vec::new(),
             text: "the cache key moves with the branch".to_string(),

@@ -373,6 +373,8 @@ fn a_mark_that_arrives_before_its_line_waits_for_it() {
             kind: Seat::Session,
             to: Some("lab1/s-a1".into()),
             thread: None,
+            fleet_id: None,
+            thread_fleet: None,
             refs: Vec::new(),
             attachments: Vec::new(),
             text: "the line the mark is on".into(),

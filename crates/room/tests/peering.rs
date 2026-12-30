@@ -2507,6 +2507,8 @@ fn concurrent_mention_rooms_roster_and_identity_paths_do_not_deadlock() {
                     kind: Seat::Session,
                     to: None,
                     thread: None,
+                    fleet_id: None,
+                    thread_fleet: None,
                     refs: Vec::new(),
                     attachments: Vec::new(),
                     text: format!("@lab1/s-a1 peer line {n}"),

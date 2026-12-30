@@ -77,6 +77,8 @@ mod tests {
             kind: Seat::Session,
             to: None,
             thread: None,
+            fleet_id: None,
+            thread_fleet: None,
             refs: evidence
                 .map(|id| {
                     vec![Ref {

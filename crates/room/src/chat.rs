@@ -11,6 +11,12 @@ use crate::room::Refused;
 
 /// The room every session on the host is in.
 pub const HOST_ROOM: &str = "host";
+/// The one room across the peering mesh: the interactive seats of every linked box, so a seat on
+/// a box of its own can find and reach the seats of the others. Its membership is derived, never
+/// written: interactive seats only - a bridge, or a person's top-level session - and never a
+/// package, a child, a gatekeeper or the room's own machinery. A line said in it is filed on the
+/// poster's box and carried one hop to every linked box, each of which files its own copy.
+pub const FLEET_ROOM: &str = "fleet";
 /// The pseudo room a principal's direct messages are read from. A DM has no room of its own.
 pub const DM_ROOM: &str = "dm";
 /// The name a delivered header gives the default watch: a session's unaddressed post counts as
@@ -60,6 +66,55 @@ pub fn project_room(key: &str) -> String {
 pub fn project_of_room(room: &str) -> Option<&str> {
     room.strip_prefix("project/")
         .filter(|k| crate::is_project_key(k))
+}
+
+/// The fleet-wide id of a line of the [`FLEET_ROOM`]: `<origin box>#<author>#<seq at the origin
+/// box>`. Every box numbers its own ring, so only the box that numbered a line plus the number it
+/// gave it name the line on every box. The author is the LOCAL half - the seat id's session or
+/// handle without its box, which the box half already names.
+pub fn fleet_id(box: &str, author: &str, seq: u64) -> String {
+    format!("{box}#{}#{seq}", fleet_author_half(author))
+}
+
+/// The author half of a fleet id: a seat id without its box, any other name as written.
+fn fleet_author_half(author: &str) -> String {
+    crate::SeatId::parse(author)
+        .map(|id| id.local().to_string())
+        .unwrap_or_else(|| author.to_string())
+}
+
+/// The three parts of a fleet id: the box that numbered the line, the author's local half, and
+/// the `seq` there. `None` for anything that is not one.
+pub fn parse_fleet_id(fid: &str) -> Option<(&str, &str, u64)> {
+    let (box_, rest) = fid.split_once('#')?;
+    let (author, seq) = rest.rsplit_once('#')?;
+    if box_.is_empty() || author.is_empty() {
+        return None;
+    }
+    Some((box_, author, seq.parse().ok()?))
+}
+
+/// The fleet id of a line filed under `request` by `author` in `room`, where `seq` is the number
+/// `host` just gave it - `None` for every room but the fleet. A line a link brought is
+/// reconstructed from the request it is filed under, which names the box that numbered it, so the
+/// copy here carries the SAME id the original carries on the box that numbered it; a line this
+/// box numbered is minted from `host`. A box that names itself nothing (a chat in memory that
+/// was never given its box) mints no id.
+fn fleet_id_of(request: &str, author: &str, host: &str, room: &str, seq: u64) -> Option<String> {
+    if room != FLEET_ROOM {
+        return None;
+    }
+    match crate::server::crossed_of(request) {
+        Some((origin, author, seq)) => {
+            let origin = match origin.is_empty() {
+                false => origin,
+                true => crate::SeatId::parse(&author).map(|id| id.host().to_string())?,
+            };
+            (!origin.is_empty()).then(|| fleet_id(&origin, &author, seq))
+        }
+        None if host.is_empty() => None,
+        None => Some(fleet_id(host, author, seq)),
+    }
 }
 
 /// The longest a nick may be, in bytes. A nick is read in a roster row beside a session's title.
@@ -512,6 +567,19 @@ pub struct Message {
     /// The `seq` of the message this answers, in the same room.
     #[serde(default)]
     pub thread: Option<u64>,
+    /// For a line of the `fleet` room: its fleet-wide id, `<origin box>#<author>#<seq at the
+    /// origin box>`. Every box numbers its own ring, so a `seq` means a different line on each
+    /// box, and a reply, a reaction or an ask that names a fleet line names this id instead.
+    /// Minted where the line was said - from the request it was filed under when a link brought
+    /// it - and absent from every other room and from a box older than the fleet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fleet_id: Option<String>,
+    /// For a fleet reply that CROSSES a link: the [`fleet_id`](Message::fleet_id) of the line it
+    /// answers. `thread` is the seq on the box that ships, which means another line on the box
+    /// that reads; this means the same line everywhere. Wire only - the filed copy keeps the
+    /// local `thread` the receiving box resolved it to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_fleet: Option<String>,
     /// Todo and merge-queue rows this message is about.
     #[serde(default)]
     pub refs: Vec<Ref>,
@@ -1909,6 +1977,15 @@ impl Chat {
         Chat::default()
     }
 
+    /// Name this box for fleet ids. A chat opened on a store knows its box from the store
+    /// directory; this is the naming a chat kept in memory only needs ([`Chat::new`]), so a
+    /// fleet line filed there carries an id like any other.
+    pub fn set_fleet_box(&mut self, host: &str) {
+        if !host.is_empty() {
+            self.host = host.to_string();
+        }
+    }
+
     /// A chat kept in `path`: its log is replayed into the rings, and every change after is
     /// appended. An unreadable line is skipped and said; a missing file is an empty chat.
     pub fn open(path: &Path) -> Chat {
@@ -2539,6 +2616,7 @@ impl Chat {
         self.next += 1;
         let seq = self.next;
         let whole = (file && is_record_post(text)).then(|| text.to_string());
+        let fleet_id = fleet_id_of(request, author, &self.host, room, seq);
         let m = Message {
             seq,
             ts: now,
@@ -2547,6 +2625,8 @@ impl Chat {
             kind,
             to,
             thread,
+            fleet_id,
+            thread_fleet: None,
             refs,
             attachments,
             text: match &whole {
@@ -2630,6 +2710,7 @@ impl Chat {
         }
         self.next += 1;
         let seq = self.next;
+        let fleet_id = fleet_id_of(request, asker, &self.host, room, seq);
         let message = Message {
             seq,
             ts: now,
@@ -2638,6 +2719,8 @@ impl Chat {
             kind: Seat::Session,
             to: Some(target.to_string()),
             thread: None,
+            fleet_id,
+            thread_fleet: None,
             // The ref is how a reader sees that this line is a question with a row behind it, and
             // the ask's own number is its id - the one number `room read {thread}` takes.
             refs: vec![Ref {
@@ -2897,6 +2980,18 @@ impl Chat {
             .iter()
             .find(|((who, r), _)| who == author && r == request)
             .map(|(_, seq)| *seq)
+    }
+
+    /// The fleet line carrying this fleet id, newest first: what resolves a reply, a reaction
+    /// or an ask that names a fleet line to the local `seq` of this box's copy. The fleet ring
+    /// is the whole search - the id is fleet-only - and a line whose id the ring no longer
+    /// holds has left the window, same as a local thread that old.
+    pub fn by_fleet_id(&self, fid: &str) -> Option<&Message> {
+        self.rings
+            .get(FLEET_ROOM)?
+            .iter()
+            .rev()
+            .find(|m| m.fleet_id.as_deref() == Some(fid))
     }
 
     /// The log's first segment, for a walk made without the chat's lock held.
@@ -4160,6 +4255,8 @@ mod tests {
             kind,
             to: to.map(str::to_string),
             thread: None,
+            fleet_id: None,
+            thread_fleet: None,
             refs: Vec::new(),
             attachments: Vec::new(),
             text: text.into(),
@@ -4485,6 +4582,8 @@ mod tests {
             kind: Seat::Session,
             to: None,
             thread: None,
+            fleet_id: None,
+            thread_fleet: None,
             refs: Vec::new(),
             attachments: Vec::new(),
             text: text.into(),
@@ -4621,6 +4720,8 @@ mod tests {
             kind,
             to: to.map(str::to_string),
             thread,
+            fleet_id: None,
+            thread_fleet: None,
             refs: Vec::new(),
             attachments: Vec::new(),
             text: text.into(),

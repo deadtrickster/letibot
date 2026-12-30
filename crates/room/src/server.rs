@@ -4184,6 +4184,8 @@ impl Server {
                     kind: Seat::System,
                     to: Some(session.to_string()),
                     thread: None,
+                    fleet_id: None,
+                    thread_fleet: None,
                     refs: Vec::new(),
                     attachments: Vec::new(),
                     text,
@@ -9915,7 +9917,7 @@ fn far_mark_by(by: &str, from: &str, me: &str, relayed: bool) -> String {
 
 /// The box that numbered a crossed line, the author as it ships it and the `seq` it gave the line
 /// there, read off the request the copy here was filed under: `None` for a line this box numbered.
-fn crossed_of(request: &str) -> Option<(String, String, u64)> {
+pub(crate) fn crossed_of(request: &str) -> Option<(String, String, u64)> {
     if let Some(rest) = request.strip_prefix("peer-origin:")
         && let Some((host, tail)) = rest.split_once('/')
         && let Some((author, seq)) = tail.rsplit_once(':')

@@ -427,6 +427,8 @@ mod tests {
                     kind: crate::chat::Seat::Session,
                     to: None,
                     thread: None,
+                    fleet_id: None,
+                    thread_fleet: None,
                     refs: Vec::new(),
                     attachments: Vec::new(),
                     text: "too early".to_string(),
