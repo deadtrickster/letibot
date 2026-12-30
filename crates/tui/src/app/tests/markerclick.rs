@@ -1292,28 +1292,40 @@ fn slash_t_on_an_open_run_unfolds_its_rows_and_keeps_it_open() {
 }
 
 #[test]
-fn a_click_on_an_open_runs_rows_unfolds_them() {
+fn a_click_on_a_cards_header_unfolds_only_that_card() {
     let mut a = an_open_run_of_long_results();
-    let (x, y) = find(&a.screen(200, 60), "CONTENTS-1");
-    a.key(Key::Click { x, y });
+    // A card's body is text to select, not a door: a click there changes no fold.
+    let (bx, by) = find(&a.screen(200, 60), "CONTENTS-1");
+    a.key(Key::Click { x: bx, y: by });
+    assert!(a.run_is_open(), "the click closed the run");
+    assert!(
+        !a.screen(200, 60).join("\n").contains("LINE-0-5"),
+        "a click on a card body unfolded a card"
+    );
+    // The header is the door, and it moves that card alone.
+    let (x, y) = find(&a.screen(200, 60), "crates/tui/src/app.rs");
+    a.key(Key::Click { x: x + 1, y });
     assert!(a.run_is_open(), "the click closed the run");
     assert!(!a.tools.is_open());
     let open = a.screen(200, 60).join("\n");
     assert!(
         open.contains("LINE-0-5"),
-        "the rows did not unfold:\n{open}"
+        "the clicked card did not unfold:\n{open}"
+    );
+    assert!(
+        !open.contains("LINE-1-5"),
+        "another card unfolded with it:\n{open}"
     );
 }
 
-/// The hover reads the click's table over an OPEN RUN too: the run is one door, so every row it
-/// drew lights together, whichever of them the pointer is over - and a click on one of them acts on
-/// the run rather than on that row.
+/// The hover reads the click's table over an OPEN RUN too: a tool card's header is its own door,
+/// so the light is that header and its body rows - text to select - light nothing.
 #[test]
-fn hovering_a_row_of_an_open_run_lights_the_whole_run() {
+fn hovering_an_open_runs_card_lights_its_header_only() {
     let mut a = an_open_run_of_long_results();
     let screen = a.screen(200, 60);
-    let (x, first) = find(&screen, "CONTENTS-0");
-    let (_, last) = find(&screen, "CONTENTS-3");
+    let (x, header) = find(&screen, "crates/tui/src/app.rs");
+    let (bx, body) = find(&screen, "CONTENTS-0");
     let lit = |a: &App| -> Vec<usize> {
         a.hovered
             .as_ref()
@@ -1321,30 +1333,17 @@ fn hovering_a_row_of_an_open_run_lights_the_whole_run() {
             .unwrap_or_default()
     };
 
-    a.hover_at(x, first);
-    let run = lit(&a);
-    assert!(
-        run.contains(&usize::from(first)) && run.contains(&usize::from(last)),
-        "the open run's rows are not lit together: {run:?}"
+    a.hover_at(x + 1, header);
+    assert_eq!(
+        lit(&a),
+        vec![usize::from(header)],
+        "the card's header is the one door"
     );
-    assert!(run.len() > 2, "the run is one block, not two rows: {run:?}");
-    // The same door from another of its rows: the light is the ACT, not the row under the pointer.
-    a.hover_at(x, last);
-    assert_eq!(lit(&a), run, "two rows of one run lit different sets");
-
-    // And the click on the lowest lit row is the run's: its rows unfold, and it stays open.
-    a.hover_at(x, first);
-    let low = usize::from(first).max(usize::from(last));
-    a.key(Key::Click { x, y: low as u16 });
-    assert!(a.run_is_open(), "the click closed the run");
+    a.hover_at(bx + 1, body);
     assert!(
-        !a.tools.is_open(),
-        "the click moved the transcript-wide fold"
-    );
-    let open = a.screen(200, 60).join("\n");
-    assert!(
-        open.contains("LINE-0-5"),
-        "a lit row did not unfold the run:\n{open}"
+        lit(&a).is_empty(),
+        "a card body is not a door: {:?}",
+        lit(&a)
     );
 }
 

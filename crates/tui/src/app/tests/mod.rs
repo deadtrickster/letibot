@@ -1516,6 +1516,7 @@ mod bottom;
 mod card_at_live_end;
 mod card_field;
 mod card_wait;
+mod cardclick;
 mod cardkeys;
 mod cards;
 mod chat_plugin;
