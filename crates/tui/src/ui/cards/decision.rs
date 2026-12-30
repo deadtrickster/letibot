@@ -327,13 +327,28 @@ impl App {
                     out.push(row(&rano::agent::pane::faint(&l), p));
                 }
             }
-            let diff = edit_diff_rows(
-                e,
-                w.saturating_sub(2),
-                &self.cfg,
-                self.diff_split,
-                usize::MAX,
-            );
+            // Folded, the head chooses which twelve rows: the preamble goes first when the card
+            // would otherwise spend them on unchanged lines (see `edit_diff_folded`). Open, the
+            // card is the whole diff and there is nothing to take off it.
+            let diff = if open {
+                edit_diff_rows(
+                    e,
+                    w.saturating_sub(2),
+                    &self.cfg,
+                    self.diff_split,
+                    usize::MAX,
+                )
+            } else {
+                edit_diff_folded(
+                    e,
+                    w.saturating_sub(2),
+                    &self.cfg,
+                    self.diff_split,
+                    usize::MAX,
+                    &d.target,
+                    CARD_DIFF_ROWS,
+                )
+            };
             let rows = diff.rows_under(&d.target);
             let keep = if open {
                 rows.len()

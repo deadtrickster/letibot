@@ -395,10 +395,24 @@ pub(crate) fn tool_result_row_lines(
     };
     let verb = rano::agent::card::Verb::of(&shown);
     // An edit draws its diff, not the tool's prose - when this head holds both sides; a
-    // row it did not watch keeps the prose, which is the `Replayed` rule.
-    let diff = edit
-        .filter(|_| verb.is_an_edit())
-        .map(|e| crate::ui::edit_diff(e, w.saturating_sub(2), cfg, diff_split));
+    // row it did not watch keeps the prose, which is the `Replayed` rule. Folded, the rows under
+    // the header are the head's choice: the card's eight rows go to the change before the
+    // preamble spends them (see `edit_diff_folded`).
+    let diff = edit.filter(|_| verb.is_an_edit()).map(|e| {
+        if tools.is_open() {
+            crate::ui::edit_diff(e, w.saturating_sub(2), cfg, diff_split)
+        } else {
+            crate::ui::edit_diff_folded(
+                e,
+                w.saturating_sub(2),
+                cfg,
+                diff_split,
+                crate::ui::DIFF_MAX_ROWS,
+                &target,
+                crate::ui::SETTLED_DIFF_ROWS,
+            )
+        }
+    });
     // And a change DETECTED after a command draws one too - below the command's own output rather
     // than instead of it, since the body is what the command SAID and the change is a second thing.
     // The verb is `Ran`, so rano will not draw the panel: [`detected_diff_rows`] is this head's half.

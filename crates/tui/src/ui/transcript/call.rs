@@ -128,6 +128,19 @@ pub(crate) fn raw_call_lines(cfg: &RenderConfig, raw: &str) -> Vec<String> {
     )
 }
 
+/// The unchanged lines either side of a change the diff is drawn with.
+pub(crate) const DIFF_CONTEXT: usize = 3;
+
+/// The rows a folded card spends on a diff: `rano`'s `ToolRow` keeps the first eight rows of the
+/// diff it is handed and says how many it left out (`agent/tool_row.rs`), so a head that wants a
+/// say in WHICH eight hands it eight already chosen. The permission card folds at
+/// [`CARD_DIFF_ROWS`] instead, and by itself.
+pub(crate) const SETTLED_DIFF_ROWS: usize = 8;
+
+/// The rows a diff is drawn with when the caller asks for none: the fold takes its eight of
+/// these, and sixty is what a head has always handed over.
+pub(crate) const DIFF_MAX_ROWS: usize = 60;
+
 /// A file edit's before/after as `rano::agent` takes it: rano's own edit view at `width`.
 /// Sanitised before the diff is taken, not after it is rendered, so the two sides the differ
 /// compares are the two the reader sees and a `\r` cannot move the cursor inside a row.
@@ -137,7 +150,7 @@ pub(crate) fn edit_diff(
     cfg: &RenderConfig,
     diff_split: bool,
 ) -> EditDiff {
-    edit_diff_rows(e, width, cfg, diff_split, 60)
+    edit_diff_rows(e, width, cfg, diff_split, DIFF_MAX_ROWS)
 }
 
 /// [`edit_diff`] with the row budget given: the permission card folds the rows itself, so it asks
@@ -150,48 +163,223 @@ pub(crate) fn edit_diff_rows(
     max_rows: usize,
 ) -> EditDiff {
     use letibot_ui::text::without_control_lines;
+    let path = without_control_lines(&e.path);
+    let before = without_control_lines(&e.before);
+    let after = without_control_lines(&e.after);
+    let rows = edit_rows(
+        &path,
+        &before,
+        &after,
+        e.before_start,
+        e.after_start,
+        width,
+        cfg,
+        diff_split,
+        max_rows,
+    );
+    EditDiff {
+        path: path.into_owned(),
+        rows,
+        capped_at: e.truncated.then_some(e.after_lines),
+    }
+}
+
+/// [`edit_diff_rows`] for a card that folds: the same rows, with the preamble taken off the front
+/// when the card's window spends itself on unchanged lines and cuts the change the card exists to
+/// show. The operator's 12-29 card is the case: a note edit drew the hunk header and three context
+/// lines — one of them a paragraph that wrapped to four rows of its own — and the added text fell
+/// under `… +5 diff rows`, the only change row the eight held being an empty `+`.
+///
+/// The preamble goes and nothing else: every row of it in the window is a row of change pushed out
+/// of it, so when the fold cuts the change short the context goes first and the hunk header with it
+/// only when the change still does not reach the window. Every row that survives is a row the card
+/// drew before, byte for byte. When the card does not fold, when the window already holds all of the
+/// change, when there is no preamble to take off, or when the measurement below does not hold, the
+/// diff is handed over whole and the card is what it was.
+///
+/// One consequence, because the seam is the row's own words: it counts the rows of the diff the card
+/// was handed, so the preamble the card took off is not in its `+N` — and for the 12-29 note, where
+/// the preamble was all the card had besides the change, the eight rows then hold the whole edit and
+/// the row stops saying `+N` at all. `/t` still brings the context back.
+pub(crate) fn edit_diff_folded(
+    e: &letibot_transcript::ToolEditExcerpt,
+    width: usize,
+    cfg: &RenderConfig,
+    diff_split: bool,
+    max_rows: usize,
+    target: &str,
+    budget: usize,
+) -> EditDiff {
+    use letibot_ui::text::without_control_lines;
+    let path = without_control_lines(&e.path);
+    let before = without_control_lines(&e.before);
+    let after = without_control_lines(&e.after);
+    let full = edit_rows(
+        &path,
+        &before,
+        &after,
+        e.before_start,
+        e.after_start,
+        width,
+        cfg,
+        diff_split,
+        max_rows,
+    );
+    let rows = without_preamble(
+        &path, &before, &after, e, &full, width, cfg, diff_split, max_rows, target, budget,
+    );
+    EditDiff {
+        rows: rows.unwrap_or(full),
+        path: path.into_owned(),
+        capped_at: e.truncated.then_some(e.after_lines),
+    }
+}
+
+/// The folded card's rows with the preamble off the front, or `None` to hand the diff over as drawn.
+///
+/// The preamble is measured, not assumed: the excerpt's own unchanged head comes off both sides and
+/// the same diff is drawn again. Both lists are the name line, a hunk header and the rows from there
+/// on, so the two differ by exactly the rows drawn before the first change — the leading context of
+/// the first hunk, wrapped as the card draws it — and from there on they are the same rows. A render
+/// that does not line up — a diff that gave up, a `max_rows` cap that cut one of the two, a syntax
+/// grid that moved with the lines — is left alone: a card that folds the change is a worse card than
+/// one that folds the change and its own guess.
+#[allow(clippy::too_many_arguments)]
+fn without_preamble(
+    path: &str,
+    before: &str,
+    after: &str,
+    e: &letibot_transcript::ToolEditExcerpt,
+    full: &[rano::render::Line],
+    width: usize,
+    cfg: &RenderConfig,
+    diff_split: bool,
+    max_rows: usize,
+    target: &str,
+    budget: usize,
+) -> Option<Vec<rano::render::Line>> {
+    // The row the widget drops from the front: the name line, except where the card's own header
+    // already names the file (`EditDiff::rows_under`). Every row's place in the window is its place
+    // in the list minus this.
+    let off = usize::from(rano::agent::text::header_names_the_file(target, path));
+    // The whole diff fits the window, so nothing is folded and nothing needs to go.
+    if full.len().saturating_sub(off) <= budget {
+        return None;
+    }
+    // The lines both sides hold at the front: the first hunk's leading context, plus anything the
+    // excerpt carries before it that no hunk reaches and so nothing draws.
+    let lead = before
+        .lines()
+        .zip(after.lines())
+        .take_while(|(a, b)| a == b)
+        .count();
+    if lead == 0 {
+        return None;
+    }
+    let off_front = |text: &str| text.lines().skip(lead).collect::<Vec<_>>().join("\n");
+    let crop = edit_rows(
+        path,
+        &off_front(before),
+        &off_front(after),
+        e.before_start + lead,
+        e.after_start + lead,
+        width,
+        cfg,
+        diff_split,
+        max_rows,
+    );
+    // Both lists are the name line, a hunk header, and the change onwards; the crop's hunk starts
+    // at the change, so what the two differ by is the rows drawn between the header and the first
+    // row they share — the leading context, wrapped as the card draws it, preamble and nothing else.
+    let preamble = full.len().checked_sub(crop.len())?;
+    // The crop is the name line, its own hunk header and the change onwards. No preamble means the
+    // first hunk opens on the change and there is nothing to take off; a crop shorter than its own
+    // two rows is not this list minus a preamble at all.
+    if preamble == 0 || crop.len() < 2 {
+        return None;
+    }
+    let change_at = 2 + preamble;
+    if !is_hunk_header(full.get(1)?) || !is_hunk_header(crop.get(1)?) {
+        return None;
+    }
+    if full[change_at..] != crop[2..] {
+        return None;
+    }
+    // How much of the change the window holds now, and how much it would hold with the context gone,
+    // and with the hunk header gone too. The name line is at the front of the list and the header
+    // behind it, so those are the rows — less the one the widget drops — that stand between the top
+    // of the window and the change.
+    let now = budget.saturating_sub(change_at - off);
+    let with_header = budget.saturating_sub(2 - off);
+    let without_header = budget.saturating_sub(1 - off);
+    if with_header <= now && without_header <= now {
+        // Nothing to gain: the card has no rows to give the change either way.
+        return None;
+    }
+    // The context goes first. The hunk header goes after it only on a card with a row or two left
+    // for its diff, where keeping it would leave the window no room for the change at all. The name
+    // line stays either way: it is the row that says which file this is.
+    let mut kept = vec![full[0].clone()];
+    if with_header > 0 {
+        kept.push(full[1].clone());
+    }
+    kept.extend_from_slice(&full[change_at..]);
+    Some(kept)
+}
+
+/// A `@@ -a,b +c,d @@` line: one faint row, the marker first, in either view.
+fn is_hunk_header(l: &rano::render::Line) -> bool {
+    l.plain().starts_with("@@")
+}
+
+/// One excerpt's diff rows, from the strings the renderer is handed rather than from the excerpt:
+/// a folded card draws the same diff with its leading context off both sides, and the two renders
+/// have to be one renderer, one config and one cache.
+fn edit_rows(
+    path: &str,
+    before: &str,
+    after: &str,
+    before_start: usize,
+    after_start: usize,
+    width: usize,
+    cfg: &RenderConfig,
+    diff_split: bool,
+    max_rows: usize,
+) -> Vec<rano::render::Line> {
     let dcfg = rano::diff::DiffConfig {
         width,
         palette: cfg.palette(),
         // The excerpt already carries ±3 lines of context around the change; re-diffing
         // with the same keeps it intact.
-        context: 3,
+        context: DIFF_CONTEXT,
         line_numbers: true,
         intra_line: false,
         max_rows,
     };
-    let path = without_control_lines(&e.path);
-    let before = without_control_lines(&e.before);
-    let after = without_control_lines(&e.after);
     // Drawn once per input: the diff and its highlighting re-ran on every frame for every card on
     // screen, which is what made a long session scroll slowly.
     let key = {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        (&path, &before, &after, e.before_start, e.after_start).hash(&mut h);
+        (path, before, after, before_start, after_start).hash(&mut h);
         (width, diff_split, max_rows, cfg.color, cfg.light, cfg.exact).hash(&mut h);
         h.finish()
     };
-    let rows = match diff_cache_get(key) {
+    match diff_cache_get(key) {
         Some(rows) => rows,
         None => {
             let rows = rano::sidediff::render_edit_view(
-                &path,
-                &before,
-                &after,
-                e.before_start,
-                e.after_start,
+                path,
+                before,
+                after,
+                before_start,
+                after_start,
                 &dcfg,
                 rano::sidediff::edit_view(diff_split),
             );
             diff_cache_put(key, rows.clone());
             rows
         }
-    };
-    EditDiff {
-        path: path.into_owned(),
-        rows,
-        capped_at: e.truncated.then_some(e.after_lines),
     }
 }
 
@@ -358,15 +546,25 @@ pub(crate) fn detected_diff_rows(
         }
         // One file's block, drawn through the widget an edit call is drawn by so the two cannot
         // drift: the header is the row's own, and only the diff under it is this file's.
+        // The row's own header names the command, so the diff keeps its name line - that is
+        // where the reader learns which file this is.
+        let named = if i == 0 { target } else { "" };
+        let diff = if fold.is_open() {
+            edit_diff(e, width, cfg, diff_split)
+        } else {
+            edit_diff_folded(
+                e,
+                width,
+                cfg,
+                diff_split,
+                DIFF_MAX_ROWS,
+                named,
+                SETTLED_DIFF_ROWS,
+            )
+        };
         let row = ToolRow {
-            // The row's own header names the command, so the diff keeps its name line - that is
-            // where the reader learns which file this is.
-            target: if i == 0 {
-                target.to_string()
-            } else {
-                String::new()
-            },
-            diff: Some(edit_diff(e, width, cfg, diff_split)),
+            target: named.to_string(),
+            diff: Some(diff),
             fold: fold.into(),
             ..ToolRow::new("edit", "", Outcome::Ok, Vec::new())
         };

@@ -1531,6 +1531,7 @@ mod detected;
 mod diagnostics;
 mod diagram_sel;
 mod diffcard;
+mod diffpreamble;
 mod draft;
 mod drawio;
 mod editor;
