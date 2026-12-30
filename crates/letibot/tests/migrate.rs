@@ -41,9 +41,8 @@ impl Fixture {
         Fixture::build(name, false, false)
     }
 
-    /// The same world with a workspace that is a PLAIN FOLDER rather than a checkout: the shape of
-    /// the operator's 3.1 GB planner folder, which has no repository in it and so cannot go as a
-    /// branch. `--tree rsync` and `--tree there` are about this fixture.
+    /// The same world with a workspace that is a PLAIN FOLDER rather than a checkout: no repository
+    /// in it, so it cannot go as a branch. `--tree rsync` and `--tree there` are about this fixture.
     fn plain(name: &str) -> Fixture {
         Fixture::build(name, true, false)
     }
@@ -137,14 +136,9 @@ impl Fixture {
         self.write_fake_ssh_with("");
     }
 
-    /// The same fake, with a prelude - how a test makes a host misbehave. `prelude` runs before
-    /// the command is dispatched, so a `sleep 300` there is a host that has stopped answering and an
-    /// `exit 255` is one whose connection went away.
-    ///
-    /// The remote command is `"$*"`, joined - which is what real ssh does with it, and the shape a
-    /// multi-word one needs (`rsync --server -logDtpr… . /path`). And `-l` is skipped as an option
-    /// WITH its argument, because rsync names the login that way rather than as `user@host`: without
-    /// it the fake takes `dead` for the target and hands `lab2x1 rsync --server …` to a shell.
+    /// The same fake, with a prelude - how a test makes a host misbehave: `prelude` runs before the
+    /// command is dispatched. The remote command is `"$*"`, joined, as real ssh does, and `-l` is
+    /// skipped with its argument because rsync names the login that way rather than as `user@host`.
     fn write_fake_ssh_with(&self, prelude: &str) {
         // `[ $# -eq 0 ] && exit 0` first: `write_stub`'s probe runs this with no arguments, and
         // the prelude is how a test makes a host misbehave - a `sleep 300` run by the probe would
@@ -175,8 +169,8 @@ impl Fixture {
         letibot_tools::testing::write_stub(&self.ssh, &body);
     }
 
-    /// The tree a host is built from: a tiny checkout, because the real one is 226 MB of history
-    /// that this test has no business bundling to prove an argv is right.
+    /// The tree a host is built from: a tiny checkout, because the real one's history has no business
+    /// being bundled to prove an argv is right.
     fn make_fake_source(&self) {
         std::fs::create_dir_all(self.src.join("crates/harnessd")).unwrap();
         std::fs::write(self.src.join("Cargo.toml"), "[workspace]\n").unwrap();
@@ -333,10 +327,9 @@ impl Fixture {
         }
     }
 
-    /// A fleet deploy on a fake host: `~/.local/bin/harnessd` answering `--version` with
-    /// `answer`, and the `letibot-multi` beside it that answers the far verbs. This is the
-    /// directory `install.sh` puts binaries in, so it is what a host that has ever been
-    /// deployed to has - and what the move looks for before it reaches for a compiler.
+    /// A fleet deploy on a fake host: `~/.local/bin/harnessd` answering `--version` with `answer`,
+    /// and the `letibot-multi` beside it that answers the far verbs. This is the directory
+    /// `install.sh` puts binaries in, which the move looks for before it reaches for a compiler.
     fn install_harnessd(&self, host: &str, answer: &str) {
         let dir = self.remotes.join(host).join(".local/bin");
         std::fs::create_dir_all(&dir).unwrap();
@@ -367,18 +360,13 @@ impl Fixture {
             ),
             ("XDG_RUNTIME_DIR".into(), self.run.display().to_string()),
             ("TMPDIR".into(), self.root.join("tmp").display().to_string()),
-            // EMPTY, which is how both readings say unset: `letibot_paths::absolute` drops a
-            // relative value and the far probe's `${XDG_DATA_HOME:-…}` an empty one. An outer one
-            // would send the host's data directory - and so every destination store - outside this
-            // world, because the fake ssh hands the child this process's environment.
+            // EMPTY, which is how both readings say unset: `letibot_paths::absolute` drops a relative
+            // value and the far probe's `${XDG_DATA_HOME:-…}` an empty one. An outer one would send
+            // every destination store outside this world, since the fake ssh hands the child our env.
             ("XDG_DATA_HOME".into(), String::new()),
             // The store door ABORTS a debug binary that opens its own default data directory
-            // (`letibot_paths::refuse_the_default_store`) — a guard against a test writing the
-            // operator's rows. A moved session's store on a host IS that host's default data
-            // directory, which is the whole point of `--migrate`, so the far side of these moves
-            // opens it by design. `0` is that guard's own escape hatch, and it is safe here for one
-            // reason: every path this world can name is inside `root` — `HOME` is the fixture's, and
-            // `XDG_DATA_HOME` above is empty, so no operator store is reachable from a child.
+            // (`letibot_paths::refuse_the_default_store`), which the far side of these moves does by
+            // design. `0` is that guard's escape hatch, safe here because every path is in `root`.
             ("LETIBOT_REFUSE_DEFAULT_STORE".into(), "0".into()),
             ("LETIBOT_STORE".into(), self.store.display().to_string()),
             ("LETIBOT_HOSTS".into(), self.hosts.display().to_string()),
@@ -413,10 +401,8 @@ impl Fixture {
     }
 
     /// The same verb with NO tree to build from - the laptop with an installed `letibot` and no
-    /// checkout, which is the case that must not be refused when the host already runs this build.
-    /// An empty `$LETIBOT_SRC` is how the fixture says "none": the test binary itself sits under a
-    /// target dir that could otherwise be walked up into a checkout, and an empty variable is what
-    /// a shell means by unsetting one.
+    /// checkout, which must not be refused when the host already runs this build. An empty
+    /// `$LETIBOT_SRC` is how the fixture says "none": the test binary could otherwise walk up into one.
     fn migrate_without_src(&self, args: &[&str]) -> Output {
         let mut cmd = letibot_testenv::command(env!("CARGO_BIN_EXE_letibot-multi"));
         cmd.arg("--migrate").args(args);
@@ -454,10 +440,9 @@ impl Fixture {
         project_key(&self.checkout.display().to_string())
     }
 
-    /// Where a host's OWN store is: that box's data directory - the store its daemons, its
-    /// launcher and its `letibot --session ID` all read. Not a file inside the migration root:
-    /// a daemon started against the split set cannot see one, so a moved session there is
-    /// unopenable.
+    /// Where a host's OWN store is: that box's data directory - the store its daemons, its launcher
+    /// and its `letibot --session ID` all read. Not a file inside the migration root, which a daemon
+    /// started against the split set cannot see.
     fn remote_data(&self, host: &str) -> PathBuf {
         self.remotes.join(host).join(".local/share/letibot")
     }
@@ -666,8 +651,7 @@ fn a_move_to_a_host_carries_the_rows_the_tree_and_the_socket() {
 
 /// The daemon a move starts on the host carries the SEAT the source recorded: the point from the
 /// session's own row, and the shell and its read-only grants from the record `scripts/letibot` left
-/// beside its socket. Without them the moved session has no shell - `harnessd`'s default - and
-/// opens at the destination's default point, since a box has no mode row for a new folder.
+/// beside its socket. Without them the moved session has no shell and opens at the default point.
 #[test]
 fn the_daemon_a_move_starts_carries_the_seat_the_source_recorded() {
     let f = Fixture::new("seat");
@@ -818,9 +802,8 @@ fn an_installed_harnessd_from_another_commit_is_not_used_and_the_reason_is_said(
     );
 }
 
-/// Every install from BEFORE this row printed two words and no commit. It cannot be proved to be
-/// this build, and a daemon of a different build writing the session's rows is the failure this
-/// whole check exists to avoid - so the tree is built there.
+/// An install that names no commit cannot be proved to be this build, and a daemon of a different
+/// build writing the session's rows is the failure this check avoids - so the tree is built.
 #[test]
 fn an_installed_harnessd_that_names_no_commit_is_not_used() {
     let f = Fixture::new("installed-no-commit");
@@ -1056,8 +1039,8 @@ fn a_host_without_provider_keys_is_refused_unless_the_keys_are_copied() {
     assert_eq!(mode, 0o600, "the keys land mode 600, not 644");
 }
 
-/// A step that gets no answer is killed at its bound, on the second caller of an ssh call. The fake ssh sleeps for ever, so the whole run is one `STEP_BOUND`. The breaker is
-/// NOT measured here: every invocation is its own process, and the breaker is per process.
+/// A step that gets no answer is killed at its bound. The fake ssh sleeps for ever, so the whole
+/// run is one `STEP_BOUND`. The breaker is not exercised here: every invocation is its own process.
 #[test]
 fn a_step_that_never_answers_is_killed_at_its_bound() {
     use std::time::Instant;
@@ -1241,8 +1224,7 @@ fn a_host_path_and_a_branch_are_two_placements_and_are_refused_together() {
 }
 
 /// The other shape of the same fact: an operator who keeps one folder at one path on two boxes, so
-/// the workspace is ALREADY there. `--tree there` copies nothing, checks the path, and moves the
-/// rows - which is what a 3.1 GB folder costs when it does not have to be copied.
+/// the workspace is ALREADY there. `--tree there` copies nothing, checks the path, moves the rows.
 #[test]
 fn a_folder_already_on_the_host_moves_with_there_and_copies_nothing() {
     let f = Fixture::plain("folder-there");
@@ -1422,10 +1404,9 @@ fn no_src_is_asked_when_the_host_already_runs_this_build() {
 
 // --- which store on the far side the rows go into -------------------------------------------------
 
-/// A session whose rows come out of a SPLIT store - which is every box an operator runs - carries
-/// `session.project`, and a single file inside the migration root has never had that column. The
-/// rows land in the store that box's own `letibot` reads: `~/.local/share/letibot`, its index and
-/// the project file that index names.
+/// A session whose rows come out of a SPLIT store carries `session.project`, a column a single file
+/// inside the migration root has never had. The rows land in the store that box's own `letibot`
+/// reads: `~/.local/share/letibot`, its index and the project file that index names.
 #[test]
 fn a_split_store_lands_in_the_hosts_own_data_directory() {
     let f = Fixture::split("split-destination");
@@ -1472,10 +1453,9 @@ fn a_split_store_lands_in_the_hosts_own_data_directory() {
         "a single-file store was written inside the migration root"
     );
 
-    // The moved daemon runs against the same store, so `letibot --session ID` on that box opens
-    // the conversation its rows describe. The argument is pulled out of the logged script and
-    // unquoted, because the line legitimately names the root twice more - the socket and the log
-    // live in `{root}/.letibot` - so a `contains` over the whole line tests nothing.
+    // The moved daemon runs against the same store, so `letibot --session ID` on that box opens the
+    // conversation its rows describe. The argument is pulled out of the logged script and unquoted:
+    // the line names the root twice more, so a `contains` over the whole line tests nothing.
     let log = f.ssh_log();
     let started = log
         .lines()
@@ -1540,8 +1520,7 @@ fn a_host_with_only_a_legacy_store_is_refused_with_the_file_and_the_column() {
 
 /// The same rule read from the other side: a session an OLDER build parked in a host's
 /// `{root}/.letibot/sessions.db` is still found - the read asks that box's own store first and the
-/// parked file second - and its rows go into the destination's own store. Without the second
-/// candidate this change would strand every session an earlier build moved.
+/// parked file second - and its rows go into the destination's own store.
 #[test]
 fn a_session_parked_in_a_host_root_store_is_found_and_moved_on() {
     let f = Fixture::new("parked-on-host");

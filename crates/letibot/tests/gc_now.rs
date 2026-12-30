@@ -1,9 +1,6 @@
-//! One `letibot gc --now` ends what a killed daemon left, and `letibot hold` stops it.
-//!
-//! The verb is driven as a person runs it - the real binary, its own `$HOME`, store, cache and
-//! runtime dir in a fixture - because the claim is about what a process that never talks to a
-//! daemon does to a box nobody is looking after. Everything it could kill is a fixture's own: a
-//! `sleep` standing in for a job, a script named `firecracker` standing in for a VM.
+//! One `letibot gc --now` ends what a killed daemon left, and `letibot hold` stops it. The
+//! verb is driven as a person runs it - the real binary, its own `$HOME` and runtime dir - and
+//! everything it could kill is a fixture's own: a `sleep`, a script named `firecracker`.
 
 // The VM half of this file is Linux only.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
@@ -219,11 +216,9 @@ fn wait_dead(pid: u32) -> bool {
     false
 }
 
-/// A daemon SIGKILLed with a job and a VM running leaves neither after one `letibot gc --now`,
-/// run by a process that never talks to a daemon. The job is found by the `process` row's
-/// `(pid, start)`, as on a box with no cgroup, and both are proved gone by `/proc` and by
-/// firecode's own records rather than by what the verb printed.
-/// Firecracker and the `/proc` it is found by are Linux only.
+/// A daemon SIGKILLed with a job and a VM running leaves neither after one `letibot gc --now`, run
+/// by a process that never talks to a daemon. Both are proved gone by `/proc` and by firecode's own
+/// records rather than by what the verb printed. Firecracker and `/proc` are Linux only.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_dead_daemons_job_and_vm_are_ended_by_one_gc_now() {
@@ -367,9 +362,8 @@ fn a_hold_is_a_clock_and_an_unknown_owner_is_refused() {
 }
 
 /// The user manager's table is printed by the plan, and `gc --now` resets a failed unit named
-/// `letibot-*` while leaving one of another name alone: that unit is the record of a crash this
-/// box did not cause. The manager is a script in the fixture's own
-/// `bin/`, first on the verb's `PATH`, so nothing here reaches the real one.
+/// `letibot-*` while leaving another name alone. The manager is a fixture script on the verb's
+/// `PATH`, so nothing here reaches the real one.
 #[test]
 fn the_plan_names_the_unit_table_and_only_letibots_failed_units_are_reset() {
     let f = Fixture::new("units");

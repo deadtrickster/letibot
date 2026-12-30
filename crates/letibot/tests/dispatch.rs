@@ -122,9 +122,8 @@ fn the_help_lists_every_verb_and_keeps_its_descriptions_indented() {
     }
 }
 
-/// A mistyped `stats` verb is a command-line mistake, and says so. The verb was once
-/// matched only after the metrics file was opened, so on a box that has never written one the
-/// answer to `stats turn` was "no metrics file" - a sentence about the box, not the typo.
+/// A mistyped `stats` verb is a command-line mistake, and says so: the verb is answered before the
+/// metrics file is opened, so a box that never wrote one is not blamed for a typo.
 #[test]
 fn a_stats_verb_that_does_not_exist_is_named_before_the_file_is_opened() {
     let absent = std::env::temp_dir()

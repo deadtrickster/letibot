@@ -19,11 +19,8 @@ use support::wait_until;
 const NEVER: Duration = support::PATIENCE;
 
 /// A launcher run as the shell sees it: its own status and how long ITS process took.
-///
-/// `Command::output()` is not that number. It reads both pipes to EOF, so a child the launcher
-/// leaves behind holds the run open for as long as it lives - which is the same hang a caller
-/// would meet as `x=$(letibot ...)`. Here the clock stops when the launcher is reaped, and the
-/// streams are collected separately with a bound of their own.
+/// `Command::output()` is not that number, since it reads both pipes to EOF and a child the
+/// launcher leaves behind holds the run open; here the clock stops when the launcher is reaped.
 struct Ran {
     status: ExitStatus,
     took: Duration,
@@ -106,12 +103,9 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
-/// The binary under test, put beside the stubs under the name the launcher resolves.
-///
-/// A link when the filesystems allow it, else an install by `copy_exec`: this test binary forks
-/// constantly, a fork inherits an open write fd until it execs, and exec'ing the name then fails
-/// with `ETXTBSY` - which is the flake. The copy is written under a temp name and renamed, so the
-/// name the launcher resolves never exists while a descriptor holds it open for writing.
+/// The binary under test, put beside the stubs under the name the launcher resolves: a link when
+/// the filesystems allow it, else an install by `copy_exec` written under a temp name and renamed,
+/// so the name never exists while a forked child still holds a descriptor open for writing.
 fn letibot_multi(bin: &Path) -> PathBuf {
     let me = bin.join("letibot-multi");
     let built = Path::new(env!("CARGO_BIN_EXE_letibot-multi"));

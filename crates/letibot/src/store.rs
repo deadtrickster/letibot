@@ -1,9 +1,7 @@
 //! `letibot store forget-import SESSION` - the operator's repair of a half-finished move.
 //!
-//! An import writes its marker in a commit of its own before the rows, and clears it after, so a
-//! run that dies between a set's two files' commits leaves one behind. Every retry of that move
-//! then refuses by name until somebody has looked at what landed, and this is the door that says
-//! "looked, forget it".
+//! An import writes its marker in its own commit before the rows and clears it after, so a run that
+//! dies leaves one behind, and every retry refuses until this door says "looked, forget it".
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;

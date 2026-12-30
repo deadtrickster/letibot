@@ -1,8 +1,6 @@
 //! `letibot doctor`: what this box gives letibot, measured. One row per check as `ok`, `warn` or
-//! `FAIL`, and for each warn or FAIL the command that fixes it. Exit 0 all ok, 1 warnings, 2 a FAIL.
-//!
-//! Read-only. Secrets are never printed: `providers.toml` is parsed for key NAMES only, the keys
-//! directory is stat'ed and never opened, and `~/.claude.json` is read for `mcpServers` names.
+//! `FAIL`, with the fixing command. Exit 0 all ok, 1 warnings, 2 a FAIL. Read-only: secrets are
+//! never printed; `providers.toml` is parsed for key names only and the keys dir is never opened.
 
 use std::collections::BTreeSet;
 use std::io::{Read, Write};

@@ -1,9 +1,7 @@
 //! `letibot where` - which daemon serves a folder, in the bridge's own spelling.
 //!
-//! A program that drives letibot from outside (rano's editor panel) must not re-derive
-//! `<rundir>/<sha256(folder)[..12]>.sock`: that rule is `bridge::daemon`'s, and a second
-//! spelling of it names a socket no daemon ever listened on. `--ensure` starts the daemon when
-//! nothing is listening, and never touches one that is.
+//! A program that drives letibot from outside must not re-derive the socket name: that rule is
+//! `bridge::daemon`'s. `--ensure` starts the daemon when none is listening, never touches one.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;

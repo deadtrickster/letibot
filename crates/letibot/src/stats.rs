@@ -118,8 +118,7 @@ pub fn stats_text(args: &[String]) -> Result<String, String> {
     let a = parse(args)?;
     let since = stats::floor(letibot_metrics::now_ms(), a.since);
     let verb: Vec<&str> = a.verb.iter().map(String::as_str).collect();
-    // The verb is a fact about the command line, so it is answered before the file is opened:
-    // on a box with no metrics file the old order blamed the file for a typo.
+    // The verb is a fact about the command line, so it is answered before the file is opened.
     if !known_verb(&verb) {
         let problem = format!("stats: unknown verb {:?}", verb.join(" "));
         return Err(mistake(&problem, "stats"));

@@ -1,9 +1,6 @@
 //! `letibot holds` and `letibot gc` - what every owner holds, and what would be reaped
-//! (`docs/lifecycle.md`).
-//!
-//! Both read-only verbs run without a daemon: the owner index is in the store's shared file and
-//! the proof of every holding is on the resource itself, so a person whose daemons are all dead can
-//! still see the disk they are holding. Plain `gc` prints the plan and changes nothing.
+//! (`docs/lifecycle.md`). Both read-only verbs run without a daemon: the owner index is in the
+//! store and each holding's proof is on the resource; plain `gc` prints the plan only.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -471,10 +468,9 @@ fn print_remote(by_host: &std::collections::BTreeMap<String, Vec<HoldingRow>>) {
     }
 }
 
-/// Every firecode VM this box knows of, and what it costs: item 6 of the wiring. Read from
-/// `state ls --json` and `pool status --json`, with the owner's session resolved to its title so a
-/// person reads `fc-wiring` and not `s-1794509750373521593`. `None` is a box with no firecode, or
-/// one too old to list its state: `holds` is a report and must never fail over a missing tool.
+/// Every firecode VM this box knows of, and what it costs. Read from `state ls --json` and
+/// `pool status --json`, with the owner's session resolved to its title. `None` is a box with no
+/// firecode, or one too old to list its state: `holds` is a report and must never fail over it.
 struct FirecodeVms {
     rows: Vec<FirecodeVm>,
     pool: Vec<letibot_tools::firecode::cli::PoolRow>,
@@ -915,10 +911,8 @@ fn gc_now(owner: Option<&str>, folder: Option<&Path>, json: bool) -> Result<(), 
         }
     };
     let pass = lifecycle::pass(&store, &places, &ops, owner, now).map_err(|e| e.to_string())?;
-    // Rotated logs past the kept count belong to no owner, so the box pass trims them here; a
-    // session's record streams are rotated here too, because rotation is an act and the plan only
-    // reads. What the plan listed as due - a session archived past `age_days`, the rotated files
-    // past `keep` - is removed by the same branch.
+    // Rotated logs past the kept count belong to no owner, so the box pass trims them here;
+    // rotation is an act and the plan only reads; what it listed as due goes in the same branch.
     let rotated = lifecycle::logs::rotate_session_logs(
         &lifecycle::session_logs_dir(&places),
         &places.settings.logs,
@@ -1411,10 +1405,9 @@ fn release(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// The store for a verb that ACTS: `$LETIBOT_STORE` else this box's data directory, opened for
-/// writing. A split directory is opened as the SET of the owner's own project file, because the
-/// `process` rows a reap ends are kept per project - an owner named with no row still opens the
-/// index alone.
+/// The store for a verb that acts: `$LETIBOT_STORE` else this box's data directory, opened for
+/// writing. A split directory opens as the owner's own project file plus the index, since the
+/// `process` rows a reap ends are kept per project.
 fn open_for_acts(owner: Option<&str>) -> Result<(Store, Places), String> {
     let target = std::env::var_os("LETIBOT_STORE")
         .map(PathBuf::from)
