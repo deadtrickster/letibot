@@ -16,6 +16,7 @@ use serde_json::Value;
 use crate::Proc;
 use crate::board::Board;
 use crate::journal::{Ended, Entry};
+use crate::progress::Progress;
 use crate::run::Run;
 use crate::step::{self, Seen};
 
@@ -108,6 +109,7 @@ pub fn drive(
     module: &dyn Module,
     runner: &mut dyn Runner,
     board: &dyn Board,
+    progress: &dyn Progress,
     say: &mut dyn FnMut(&str),
 ) -> Result<End, String> {
     Driver {
@@ -115,6 +117,7 @@ pub fn drive(
         module,
         runner,
         board,
+        progress,
         say,
         started: HashSet::new(),
         processes: HashMap::new(),
@@ -128,6 +131,7 @@ struct Driver<'a> {
     module: &'a dyn Module,
     runner: &'a mut dyn Runner,
     board: &'a dyn Board,
+    progress: &'a dyn Progress,
     say: &'a mut dyn FnMut(&str),
     /// Step directories this process started a runner for.
     started: HashSet<PathBuf>,
@@ -309,8 +313,12 @@ impl Driver<'_> {
             // Journaled by a driver that died before its runner took the step.
             Seen::Unclaimed => self.start(&dir),
             Seen::Lost => {
-                let Step::Command(c) = &self.run.state.steps[i].asked.step;
-                if c.idempotent && attempts < ATTEMPTS_MAX {
+                // Only a command the guest called idempotent starts again. A session that lost its
+                // runner may have answered already: it is in the store, and a second one would do
+                // the work twice and cost twice.
+                let again =
+                    matches!(&self.run.state.steps[i].asked.step, Step::Command(c) if c.idempotent);
+                if again && attempts < ATTEMPTS_MAX {
                     return self.dispatch(i, attempts + 1);
                 }
                 Ok(Some(error(
@@ -326,11 +334,10 @@ impl Driver<'_> {
 
     fn dispatch(&mut self, i: usize, attempt: u32) -> Result<Option<Outcome>, String> {
         let asked = self.run.state.steps[i].asked.clone();
-        let Step::Command(command) = asked.step;
         let dir = self.run.step_dir(i, attempt);
         let spec = step::Spec {
             key: asked.key.clone(),
-            command,
+            step: asked.step,
             folder: self.run.state.started.folder.clone(),
         };
         if let Err(why) = step::prepare(&dir, &spec) {
@@ -382,7 +389,8 @@ impl Driver<'_> {
         Ok(End::Parked(why))
     }
 
-    /// The board is a picture of the journal: a run goes on without it, and says so once.
+    /// The board and the run's own progress file are pictures of the journal: a run goes on without
+    /// either, and says so once.
     fn draw(&mut self) {
         let drawn = self.board.draw(&self.run.state, &self.processes);
         if let Err(why) = drawn
@@ -391,6 +399,7 @@ impl Driver<'_> {
             self.board_said = true;
             (self.say)(&format!("the board was not written: {why}"));
         }
+        self.progress.write(&self.run.state);
     }
 }
 
@@ -409,6 +418,7 @@ fn error(error: ErrorKind, why: String) -> Outcome {
 pub fn words(outcome: &Outcome) -> String {
     match outcome {
         Outcome::Command(r) => format!("exit {} after {} ms", r.exit, r.elapsed_ms),
+        Outcome::Session(r) => format!("answered after {} ms", r.elapsed_ms),
         Outcome::Error(e) => format!("{}: {}", e.error.words(), e.why),
     }
 }
