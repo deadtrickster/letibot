@@ -37,10 +37,12 @@ const REPO: &str = "/w/a-package";
 
 /// A run id of each fixture's own. The tests share `/proc`, and a pass reaps every firecracker
 /// whose `--id` names a run it has a record of, so a shared id lets one test's pass take another's VM.
+/// The pid is in it because nextest runs every test in a process of its own, and a counter in one
+/// process would hand each of them the same first number.
 fn run_id() -> String {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(4242);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    format!("firecode-20261113-101010-{n}")
+    format!("firecode-20261113-101010-{}-{n}", std::process::id())
 }
 
 /// A box in a directory: the split store, the owner root, firecode's records, the cache and the
