@@ -14,11 +14,16 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::{
-    CommandResult, CommandSpec, Event, Outcome, RunInput, RunOutput, Scheduled, Step, StepError, V,
+    CommandResult, CommandSpec, Event, Outcome, RunInput, RunOutput, Scheduled, SessionResult,
+    SessionSpec, Step, StepError, V,
 };
 
 /// The deadline of a command that names none.
 pub const DEFAULT_DEADLINE_S: u32 = 3600;
+
+/// The deadline of a session that names none. A session reads a tree and answers at its own pace,
+/// and the step's deadline is the only clock it has - a round waiting on a held door is running.
+pub const DEFAULT_SESSION_DEADLINE_S: u32 = 4 * 3600;
 
 /// Why a workflow stopped short.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,6 +130,79 @@ impl Ran {
     }
 }
 
+/// A session to ask for: a brief, and the shape its final answer has to be in.
+#[derive(Debug, Clone)]
+pub struct Session(SessionSpec);
+
+impl Session {
+    pub fn new(prompt: impl Into<String>) -> Session {
+        Session(SessionSpec {
+            prompt: prompt.into(),
+            schema: None,
+            model: None,
+            cwd: None,
+            deadline_s: DEFAULT_SESSION_DEADLINE_S,
+        })
+    }
+
+    /// The model to answer on. The grant may name the only ones this workflow may ask for.
+    pub fn model(mut self, model: impl Into<String>) -> Session {
+        self.0.model = Some(model.into());
+        self
+    }
+
+    /// The shape the answer has to be in. The host checks it before the workflow sees the answer,
+    /// so a session that answered the wrong shape is a step error, not a value to re-check.
+    pub fn answer(mut self, schema: serde_json::Value) -> Session {
+        self.0.schema = Some(schema);
+        self
+    }
+
+    pub fn dir(mut self, dir: impl Into<String>) -> Session {
+        self.0.cwd = Some(dir.into());
+        self
+    }
+
+    pub fn deadline_s(mut self, seconds: u32) -> Session {
+        self.0.deadline_s = seconds;
+        self
+    }
+}
+
+/// A session's final answer, already the shape the step asked for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Answered {
+    pub key: String,
+    pub result: SessionResult,
+}
+
+impl Answered {
+    /// The answer as the type the workflow asked for.
+    pub fn json<T: DeserializeOwned>(self) -> Result<T, Error> {
+        serde_json::from_value(self.result.answer).map_err(|e| {
+            Error::Own(format!(
+                "`{}` did not answer the type expected: {e}",
+                self.key
+            ))
+        })
+    }
+
+    /// The answer as JSON text.
+    pub fn text(&self) -> String {
+        self.result.answer.to_string()
+    }
+
+    /// The session that answered, as its own summary named it.
+    pub fn session(&self) -> &str {
+        &self.result.session
+    }
+
+    /// What answered, when the run said.
+    pub fn model(&self) -> &str {
+        &self.result.model
+    }
+}
+
 struct State {
     run: String,
     /// The digest of every request the history answers.
@@ -180,6 +258,16 @@ impl Ctx {
     pub fn run(&self, label: impl Into<String>, command: Command) -> Running {
         let key = self.ask(label.into(), Step::Command(command.0));
         Running {
+            ctx: self.clone(),
+            key,
+        }
+    }
+
+    /// Ask for a session. Like [`Ctx::run`], it is asked for here, so several calls before the
+    /// first `await` run side by side.
+    pub fn session(&self, label: impl Into<String>, session: Session) -> RunningSession {
+        let key = self.ask(label.into(), Step::Session(session.0));
+        RunningSession {
             ctx: self.clone(),
             key,
         }
@@ -282,6 +370,34 @@ struct Branch<F: Future> {
     future: Pin<Box<F>>,
     front: BTreeSet<String>,
     output: Option<F::Output>,
+}
+
+/// A session asked for; its answer is the `await`.
+pub struct RunningSession {
+    ctx: Ctx,
+    key: String,
+}
+
+impl Future for RunningSession {
+    type Output = Result<Answered, Error>;
+
+    fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Self::Output> {
+        match self.ctx.read(&self.key) {
+            None => Poll::Pending,
+            Some(Outcome::Session(result)) => Poll::Ready(Ok(Answered {
+                key: self.key.clone(),
+                result,
+            })),
+            Some(Outcome::Error(error)) => Poll::Ready(Err(Error::Step {
+                key: self.key.clone(),
+                error,
+            })),
+            Some(Outcome::Command(_)) => Poll::Ready(Err(Error::Own(format!(
+                "`{}` answered as a command, not a session",
+                self.key
+            )))),
+        }
+    }
 }
 
 /// [`Ctx::all`]'s future: the outputs in the order the futures were given.
